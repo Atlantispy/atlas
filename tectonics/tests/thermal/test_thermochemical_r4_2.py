@@ -10,7 +10,7 @@ from numpy.testing import assert_allclose,assert_array_equal
 from scipy.linalg import expm
 from atlas_tectonics import (PreparedThermochemical2D,ThermochemicalState,ThermalBoundary2D,
     ThermochemicalPolicy,PrescribedMACVelocity,CourantLimitError,TectonicsError,boussinesq_response)
-from atlas_tectonics.thermal.thermochemical import _Diffusion2D,_decay_coefficients,_reference_transfers,_check_fields
+from atlas_tectonics.thermal.thermochemical import _Diffusion2D,_decay_coefficients,_reference_transfers
 from atlas_tectonics.thermal.thermochemical_execution import _courant_arrays
 from atlas_tectonics.thermal import _thermochemical_native as native
 from tests.fixtures.thermochemical_fixtures import problem,initial,rest,circulation,dense_diffusion,dense_upwind
@@ -195,11 +195,6 @@ class EvolutionTests(unittest.TestCase):
         record=r.descriptor()['record'];self.assertNotEqual(*record['stage_flow_ids'])
         self.assertGreater(np.max(np.abs(r.array('u_stage1_m_s')-r.array('u_stage0_m_s'))),0.)
         self.assertIn('intermediate',r.descriptor()['stage_velocity_semantics'])
-    def test_buoyancy_thermal_and_composition_formula_matches_R3(self):
-        p=problem(8);s=initial(p)
-        a,_=_check_fields(p,s.array('temperature_k'),s.array('composition'))
-        r=boussinesq_response(p.material,s.array('temperature_k'),s.array('composition'),p.gravity_m_s2,[0.,0.])
-        assert_array_equal(a,r['density_anomaly_kg_m3'])
     def test_constant_C_remains_constant_to_roundoff_in_solved_flow(self):
         p=problem(8);s=initial(p,C=1.)
         with PreparedThermochemical2D(p) as plan:

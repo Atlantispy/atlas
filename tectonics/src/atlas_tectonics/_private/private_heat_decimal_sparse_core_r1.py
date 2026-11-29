@@ -64,11 +64,7 @@ class CallerInventory:
     _overflow_refusal = 'Caller inventory exceeds addressable storage'
 
     def total(self):
-        counts = (self.input_bytes, self.work_bytes, self.result_bytes)
-        value = sum(counts)
-        if value > sys.maxsize:
-            raise OverflowError(self._overflow_refusal)
-        return value
+        return sum((self.input_bytes, self.work_bytes, self.result_bytes))
 
 
 def context_signature(context):

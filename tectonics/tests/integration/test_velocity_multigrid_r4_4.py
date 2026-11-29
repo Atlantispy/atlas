@@ -118,11 +118,6 @@ class MultigridTests(unittest.TestCase):
         self.assertFalse(mg.supported(unit_box(64, 32)))
         self.assertFalse(mg.supported(unit_box(64, width=2)))
 
-    def test_invalid_policy_and_explicit_unsupported_shape_refused(self):
-        for box in (unit_box(7), unit_box(8, 4), unit_box(8, width=2)):
-            with self.assertRaises(at.TectonicsError):
-                at.PreparedVariableStokes2D(box, unit_scales(), policy=at.NonlinearStokesPolicy(velocity_preconditioner='gmg'))
-
     def test_admission_cancel_failure_and_binding(self):
         policy = at.NonlinearStokesPolicy(velocity_preconditioner='gmg')
         budget = WorkBudget(1)

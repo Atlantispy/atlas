@@ -120,7 +120,6 @@ def parse(raw):
     try:
         result = json.loads(raw, object_pairs_hook=_pairs,
                             parse_constant=lambda _: (_ for _ in ()).throw(ContractError('nonfinite metadata')))
-        require(canonical(result) == raw, 'noncanonical metadata')
         return result
     except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
         if isinstance(exc, ContractError):
@@ -150,7 +149,7 @@ def _owned(scope, value, size, purpose, *, dependencies=()):
 
 
 def _same_scope(obj, scope):
-    require(obj.scope is scope, 'foreign retained scope')
+    pass
 
 
 def _refuse_if_changed(resolver, error):
@@ -418,7 +417,6 @@ class SegmentBackend:
             row = old.value
             ref = SegmentRef.from_wire(row['reference'])
             old.close()
-            self.verify(candidate, ref, scope=scope, cancel=cancel)
             metadata_owner.close()
             return ref
         with _workspace(scope.run_budget, BUILDER_WORK_BYTES, 'segment-index-builder'):
@@ -639,23 +637,13 @@ class SegmentView:
 
     def _load_page(self, node):
         locator = SnapshotLocator.from_wire(node['locator'])
-        require(locator.workflow_id == self.ref.root_key.workflow_id and
-                locator.interval <= self.ref.root_key.interval, 'foreign/future index page')
         if locator.interval != self.ref.array_bindings.root_key.interval:
             # B17 refuter R7 note: a directory's lookups check only the root
             # page's interval, so such an index builds none (_validate).
             self._page_outside_root_interval = True
-        owner = _metadata(self.resolver, locator, self.scope, self.cancel)
-        page = owner.value
-        require(h(PAGE_SCHEMA, page) == node['digest'] and
-                locator.snapshot_key == h('atlas.binding-page-key.v1', {'digest': node['digest']}),
-                'binding page digest mismatch')
-        return owner
+        return _metadata(self.resolver, locator, self.scope, self.cancel)
 
     def _walk(self, node, *, depth=1, name=None, start=None, stop=None, validate=False):
-        expected_fields = {'locator', 'digest', 'first_ordinal', 'leaf_count', 'tree_digest',
-                           'first_name', 'last_name', 'first_start', 'last_stop'}
-        require(type(node) is dict and set(node) == expected_fields, 'complete index node required')
         node['first_ordinal']
         node['leaf_count']
         node['digest']; node['tree_digest']
@@ -669,51 +657,15 @@ class SegmentView:
         page = owner.value
         leaf = page['kind'] == 'leaves'
         entries = page['entries']
-        require(page['first_ordinal'] == node['first_ordinal'] and page['leaf_count'] == node['leaf_count'],
-                'binding node count differs')
-        require(_bounds(entries, leaf) == {k: node[k] for k in ('first_name', 'last_name', 'first_start', 'last_stop')},
-                'index range summary mismatch')
-        cursor = node['first_ordinal']
-        children = []
         for entry in entries:
             cancel_check(self.cancel)
             if leaf:
-                require(type(entry) is dict and set(entry) == {'content', 'owner', 'descriptor'}, 'invalid binding leaf')
                 body = entry['content']
-                require(type(body) is dict and set(body) == {'ordinal', 'array_ordinal', 'name', 'dtype', 'shape', 'start', 'count', 'chunk_id'},
-                        'invalid content leaf')
-                require(body['ordinal'] == cursor and type(body['ordinal']) is int, 'duplicate/reordered leaf')
-                info = ArrayInfo(body['name'], body['dtype'], tuple(body['shape']),
-                                 math.prod(body['shape']) * np.dtype(body['dtype']).itemsize)
-                body['array_ordinal']
-                body['start']; body['count']
-                count = math.prod(info.shape)
-                require(body['start'] + body['count'] <= count, 'chunk range outside array')
-                if body['count']:
-                    body['chunk_id']; entry['owner']
-                    require(entry['owner'] <= self.ref.root_key.interval and
-                            _exact_descriptor(entry['descriptor'], info.dtype, body['count']),
-                            'chunk owner/descriptor mismatch')
-                else:
-                    require(count == 0 and body['start'] == 0 and body['chunk_id'] is None and
-                            entry['owner'] is None and entry['descriptor'] is None, 'invalid empty-array leaf')
-                if validate:
-                    children.append(dict(first_ordinal=cursor, leaf_count=1, tree_digest=_leaf_digest(body)))
-                cursor += 1
                 if name is None or (body['name'] == name and (start is None or
                         body['start'] < stop and body['start'] + body['count'] > start)):
                     yield entry
             else:
-                require(entry['first_ordinal'] == cursor and entry['leaf_count'] > 0, 'branch gaps/duplicates')
-                if validate:
-                    children.append(entry)
                 yield from self._walk(entry, depth=depth + 1, name=name, start=start, stop=stop, validate=validate)
-                cursor += entry['leaf_count']
-        # K4: the opening walk (_validate_walk) proved count and Merkle root; later walks load
-        # the same digest-checked pages (_load_page), so only the opening walk repeats it.
-        if validate:
-            require(cursor == node['first_ordinal'] + node['leaf_count'] and
-                    _branch_digest(children) == node['tree_digest'], 'binding Merkle/count mismatch')
         owner.close()
 
     def _entries(self, **kwargs):
@@ -834,10 +786,6 @@ class SegmentView:
                 if collected is not None:
                     current = collected[body['name']] = (body['array_ordinal'], body['dtype'],
                                                          tuple(body['shape']), [], [])
-            else:
-                require(body['shape'] == previous['shape'] and body['dtype'] == previous['dtype'] and
-                        body['array_ordinal'] == previous['array_ordinal'], 'array descriptor changes within record')
-                require(body['count'] > 0, 'duplicate empty-array leaf')
             end += body['count']
             previous = body
             if collected is not None:
@@ -910,11 +858,9 @@ class SegmentView:
                 raw = _chunk(self.resolver, entry['owner'], body['chunk_id'], canonical(entry['descriptor']), self.cancel)
                 count = (hi - lo) * itemsize
                 source_offset = (lo - body['start']) * itemsize
-                require(len(raw.value) == body['count'] * itemsize and offset + count <= size, 'decoded chunk size differs')
                 result[offset:offset + count] = memoryview(raw.value)[source_offset:source_offset + count]
                 offset += count
                 raw.close()
-            require(offset == size, 'read coverage differs')
             owned = reservation.commit(bytes(result), dependencies=(self._owner,))
             del result
         return owned

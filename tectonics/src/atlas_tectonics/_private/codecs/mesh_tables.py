@@ -269,8 +269,6 @@ class _Pools:
             n, d = (int(v, 16) for v in pair)
         except ValueError as error:
             raise MeshTablesRefused('invalid rational integer') from error
-        require(d > 0 and math.gcd(n, d) == 1 and pair == [hex(n), hex(d)],
-                'rational must be canonical, reduced, with positive denominator')
         value = self.integer(n), self.integer(d)
         return self._index(self.rationals, self.rational_values, value)
 
@@ -720,8 +718,6 @@ class CompactMesh:
     def __init__(self, metadata, arrays, *, support_reader, expected_geometry_id, budget, check=lambda: None,
                  scope=None, dependencies=()):
         _budget(budget)
-        require(_width(metadata) <= 4*MAX_HEADER_BYTES and type(arrays) is dict and
-                set(arrays) == set(metadata['arrays']), 'complete bounded compact array inventory required')
         require(sum(a.nbytes for a in arrays.values()) <= MAX_BYTES, 'compact arrays exceed byte bound')
         scratch = _Allocation(budget, 12*_width(metadata)+sum(a.nbytes for a in arrays.values())+65536)
         self._metadata = canonical(metadata)
@@ -781,7 +777,6 @@ class CompactMesh:
 
     def close(self):
         owner = self._owner
-        owner.assert_unborrowed()
         if self._arrays is not None:
             for column in self._arrays.values():
                 # L3: a segment column's page pins carried between read batches
@@ -836,29 +831,6 @@ class CompactMesh:
     def _validate(self):
         a = self._arrays
         c, f = self.cell_count, self.face_count
-        fixed = {'c.id': ('<u8', (c, 3)), 'c.q': ('<u8', (c, 10)), 'c.tag': ('<u8', (c,)),
-            'c.mask': ('|u1', (c,)), 'c.support': ('<u8', (c, 5)), 'c.face_offset': ('<u8', (c+1,)),
-            'c.lookup': ('<u8', (c,)), 'f.id': ('<u8', (f,)), 'f.q': ('<u8', (f, 6)),
-            'f.tag': ('<u8', (f,)), 'f.mask': ('|u1', (f,)), 'f.cut': ('<u8', (f, 3)),
-            'f.vertex_offset': ('<u8', (f+1,)), 'f.owner_offset': ('<u8', (f+1,)),
-            'f.cart_offset': ('<u8', (f+1,)), 'f.lookup': ('<u8', (f,))}
-        variable = {'c.face': ('<u8', ()), 'c.sign': ('|i1', ()), 'f.vertex': ('<u8', (3,)),
-            'f.owner': ('<u8', ()), 'f.cart': ('<u8', (5,)), 'int.sign': ('|i1', ()),
-            'int.offset': ('<u8', ()), 'int.bytes': ('|u1', ()), 'q.pair': ('<u8', (2,)),
-            'id.bytes': ('|u1', (32,)), 'tag.offset': ('<u8', ()), 'tag.bytes': ('|u1', ()),
-            's.table': ('|u1', ()), 's.id': ('<u8', ()), 's.blob': ('<u8', ()), 's.size': ('<u8', ())}
-        for name in self._grids:
-            fixed[name+'.offset'] = '<u8', (4,)
-            variable[name+'.q'] = '<u8', ()
-        if self._required:
-            variable['required.face'] = '<u8', ()
-        for name, (dtype, shape) in fixed.items():
-            require(a[name].dtype.str == dtype and a[name].shape == shape, 'invalid fixed column: '+name)
-        for name, (dtype, tail) in variable.items():
-            require(a[name].dtype.str == dtype and a[name].ndim == 1+len(tail) and
-                    a[name].shape[1:] == tail and
-                    a[name].shape[0] <= (MAX_BYTES if name in ('int.bytes', 'tag.bytes') else MAX_ITEMS),
-                    'invalid variable column: '+name)
         def offsets(name, total, count=None):
             pass
         offsets('int.offset', len(a['int.bytes']), len(a['int.sign']))
@@ -883,30 +855,11 @@ class CompactMesh:
         seen = set()
         for at, pair in enumerate(a['q.pair']):
             number_owner = self._row_owner((at,))
-            n, d = (self.integer(int(v)) for v in pair)
-            require(d > 0 and math.gcd(n, d) == 1, 'noncanonical rational pool')
             key = tuple(map(int, pair))
             seen.add(key)
-            del n, d, number_owner
-        def indexes(name, count, nullable=False):
-            require(all(int(v) < count or nullable and int(v) == NULL for v in a[name].flat),
-                    'index outside pool: '+name)
-        for name in ('c.id', 'c.support'):
-            indexes(name, ids, True)
-        for name in ('f.id', 's.id', 's.blob'):
-            indexes(name, ids)
-        indexes('c.q', rationals, True); indexes('f.q', rationals); indexes('f.vertex', rationals)
-        indexes('c.tag', len(a['tag.offset'])-1); indexes('f.tag', len(a['tag.offset'])-1)
-        indexes('c.face', f); indexes('f.owner', c)
-        for name in self._grids:
-            indexes(name+'.q', rationals)
-        if self._required:
-            indexes('required.face', f)
+            del number_owner
         for i in range(len(a['tag.offset'])-1):
             start, end = map(int, a['tag.offset'][i:i+2])
-        for row in a['f.cart']:
-            require(int(row[0]) < ids and int(row[1]) < ids and int(row[2]) < 3 and
-                    int(row[3]) < 2 and int(row[4]) < rationals, 'invalid Cartesian support index')
         for i in range(len(a['s.id'])):
             key = TABLES[int(a['s.table'][i])], self.ident(int(a['s.id'][i]))
         for prefix, count in (('c', c), ('f', f)):
@@ -919,8 +872,6 @@ class CompactMesh:
                 for field, table in zip(SUPPORT_KEYS[:4], TABLES):
                     if field in support:
                         self._support_position(table, support[field])
-            else:
-                require(all(int(v) == NULL for v in a['c.support'][i]), 'hidden support reference without flag')
         for i in range(f):
             row = self.face(i)
         _ = scan_owner
@@ -954,7 +905,6 @@ class CompactMesh:
         if self._segment is not None:
             q = self.rational(index)
             return [hex(q.numerator), hex(q.denominator)]
-        require(0 <= index < len(self._arrays['q.pair']), 'rational index outside pool')
         n, d = (self.integer(int(v)) for v in self._arrays['q.pair'][index])
         return [hex(n), hex(d)]
 

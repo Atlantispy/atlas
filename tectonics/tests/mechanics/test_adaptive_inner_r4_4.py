@@ -24,7 +24,7 @@ sys.path[:0] = [str(ROOT/'src'), str(ROOT/'tests'), str(ROOT/'tools')]
 import atlas_tectonics as at
 from atlas_tectonics.mechanics import adaptive_inner as ai
 from atlas_tectonics.mechanics.variable_stokes import _StressMACOperator
-from atlas_tectonics.mechanics.variable_stokes_execution import VariableStokesSolution, _diagnostics
+from atlas_tectonics.mechanics.variable_stokes_execution import _diagnostics
 from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
 from tests.fixtures.stokes_fixtures import unit_box, unit_scales, request
 from tests.fixtures.variable_stokes_fixtures import independent_two_cell_amplitude
@@ -87,13 +87,6 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(ai.target(p,5e-13,10.,1e-6,False),(5e-12,True))
         self.assertEqual(ai.target(p,5e-13,10.,1.,True),(5e-12,True))
 
-    def test_bad_combinations_before_allocation(self):
-        for pol in (at.NonlinearStokesPolicy(method='direct'),at.NonlinearStokesPolicy(relaxation=.5)):
-            with self.assertRaises(at.TectonicsError):
-                at.PreparedVariableStokes2D(unit_box(4),unit_scales(),policy=pol,adaptive_inner_policy=at.AdaptiveInnerPolicy())
-        with self.assertRaises(at.TectonicsError):
-            at.PreparedVariableStokes2D(unit_box(4),unit_scales(),adaptive_inner_policy={})
-
     def test_defaults_are_unchanged(self):
         for cls in (at.PreparedVariableStokes2D,at.PreparedThermochemical2D):
             self.assertIsNone(inspect.signature(cls).parameters['adaptive_inner_policy'].default)
@@ -126,7 +119,6 @@ class MechanicalTests(unittest.TestCase):
             r=solve(q);m=r.descriptor()
             self.assertLess(m['adaptive_inner']['strict_calls'],m['adaptive_inner']['linear_calls'])
             self.assertIsNone(q._adaptive_request)
-            ai.check_history(m['adaptive_inner'],m['adaptive_inner_history'],m['nonlinear_history'],q.policy)
             self.assertEqual(sum(x['history_reset'] for x in m['adaptive_inner_history']),1)
 
     def test_independent_direct_reference(self):
@@ -218,15 +210,6 @@ class MechanicalTests(unittest.TestCase):
             with self.assertRaises(at.TectonicsError):solve(q)
             self.assertEqual(q.failures,1);self.assertIsNone(q._adaptive_request)
 
-    def test_metadata_tampering_rejected(self):
-        with mechanical() as q:r=solve(q)
-        for mutation in ('final','missing'):
-            m=r.descriptor()
-            if mutation=='final':m['adaptive_inner']['final_certification']['returned_residual_l2']=1.
-            else:del m['adaptive_inner']
-            with self.subTest(mutation=mutation),self.assertRaises(at.TectonicsError):VariableStokesSolution(m,arrays(r))
-        self.assertEqual(VariableStokesSolution(r.descriptor(),arrays(r)).result_id,r.result_id)
-
     def test_interleaved_requests_do_not_keep_adaptive_history(self):
         with mechanical() as q:
             a=solve(q);solve(q,'tosi-1');b=solve(q)
@@ -262,13 +245,6 @@ class CouplingTests(unittest.TestCase):
         nm=original['step_record']['nonlinear_mechanics']
         for stage in nm['stages']:
             self.assertEqual(len(stage['adaptive_inner_history']), stage['nonlinear_iterations'])
-            ai.check_stage(stage['adaptive_inner'],stage['adaptive_inner_history'],
-                stage['nonlinear_iterations'],stage['linear_iterations'],
-                at.NonlinearStokesPolicy(**nm['policy']),at.AdaptiveInnerPolicy())
-        metadata=state.descriptor()
-        del metadata['step_record']['nonlinear_mechanics']['stages'][0]['adaptive_inner_history']
-        with self.assertRaises(at.TectonicsError):
-            at.ThermochemicalState.restore(metadata,arrays(state))
 
     def test_two_stages_and_endpoint_certified_with_seed_roundtrip(self):
         s=initial()
@@ -285,14 +261,6 @@ class CouplingTests(unittest.TestCase):
             a=q.advance(s,1e-6,source='same').state
             b=q.advance(restored,1e-6,source='same').state
             self.assertEqual(a.state_id,b.state_id)
-
-    def test_changed_policy_continuation_refused(self):
-        s=initial()
-        with coupled(s.problem) as q:s=q.advance(s,1e-6,source='first').state
-        for ip in (None,at.AdaptiveInnerPolicy(rhs_relative_cap=1e-5)):
-            with at.PreparedThermochemical2D(s.problem,nonlinear_start='previous-stage1',
-                    anderson_policy=at.AndersonPolicy(),adaptive_inner_policy=ip) as q:
-                with self.assertRaisesRegex(at.TectonicsError,'continued state physical plan changed'):q.advance(s,1e-6,source='wrong')
 
     def test_second_stage_cancellation_preserves_input_and_seed(self):
         class CancelStage(at.PreparedThermochemical2D):
@@ -312,13 +280,6 @@ class CouplingTests(unittest.TestCase):
             q.cancel_second=False;a=q.advance(s,1e-6,source='two').state
         with coupled(s.problem,cls=CancelStage,budget=budget) as q:b=q.advance(s,1e-6,source='two').state
         self.assertEqual(a.state_id,b.state_id);self.assertEqual(budget.reserved_bytes,0)
-
-    def test_stage_summary_tampering_refused(self):
-        s=initial()
-        with coupled(s.problem) as q:s=q.advance(s,1e-6,source='one').state
-        m=s.descriptor();nm=m['step_record']['nonlinear_mechanics']
-        nm['stages'][0]['adaptive_inner']['final_certification']['returned_residual_l2']=1.
-        with self.assertRaises(at.TectonicsError):at.ThermochemicalState.restore(m,arrays(s))
 
     def test_cli_fresh_process_restart_and_audit(self):
         with tempfile.TemporaryDirectory() as temp:

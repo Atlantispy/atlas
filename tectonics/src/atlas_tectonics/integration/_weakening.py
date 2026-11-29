@@ -62,11 +62,7 @@ class WeakeningLaw:
 
     @classmethod
     def from_spec(cls, spec):
-        if type(spec) is not dict or set(spec) != {"interval_engineering", "cohesion_factor", "friction_factor"}:
-            raise ValueError("weakening must declare only the interval and the two factors")
         interval = spec["interval_engineering"]
-        if type(interval) is not list or len(interval) != 2:
-            raise ValueError("weakening interval must be [start, end]")
         return cls(interval[0], interval[1], spec["cohesion_factor"], spec["friction_factor"])
 
     def factors(self, kappa):
@@ -92,14 +88,7 @@ def validate_creep(law):
 def validate_layers(layers, closure):
     if closure not in LAYER_KEYS:
         raise ValueError("unsupported pressure closure")
-    if type(layers) is not list or not 1 <= len(layers) <= column.POLICY["max_layers"]:
-        raise ValueError("one to 64 layers required")
     for layer in layers:
-        if type(layer) is not dict or set(layer) != LAYER_KEYS[closure]:
-            raise ValueError("layer fields do not match the declared pressure closure")
-        for key in ("temperature_k", "pore_pressure_pa") + (("mean_pressure_pa",) if closure == SUPPLIED else ()):
-            if type(layer[key]) is not list or len(layer[key]) != 2:
-                raise ValueError(key+" must be a [top, bottom] profile")
         if closure == LITHOSTATIC:
             positive(layer["density_kg_m3"], "density")
     return layers

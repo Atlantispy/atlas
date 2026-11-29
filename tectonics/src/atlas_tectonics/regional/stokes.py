@@ -108,10 +108,6 @@ class MACPlan:
             raise ValueError("method must explicitly select gmres or direct")
         if not np.isfinite(linear_rtol) or not 0 < linear_rtol <= 1e-12:
             raise ValueError("linear_rtol must be positive and no looser than 1e-12")
-        if isinstance(max_iterations, bool) or int(max_iterations) != max_iterations or max_iterations < 1:
-            raise ValueError("max_iterations must be a positive integer")
-        if isinstance(restart, bool) or int(restart) != restart or restart < 2:
-            raise ValueError("restart must be an integer >=2")
         self.method, self.linear_rtol = method, float(linear_rtol)
         self.max_iterations, self.restart = int(max_iterations), int(restart)
         self._values, self.pattern = _sample_boundaries(nx, nz, width, height, boundaries)

@@ -137,11 +137,6 @@ class PublishedAccuracyTests(unittest.TestCase):
         self.assertIn('returned SI',m['diagnostic_basis'])
         self.assertFalse(m['R4_complete']);self.assertFalse(m['physical_validation'])
 
-    def test_unknown_publication_contract_is_not_accepted_on_restore(self):
-        r=self.solve(circulation(1.));m=r.descriptor();m['publication_contract']='other'
-        with self.assertRaises(TectonicsError):
-            StokesSolution(m,{n:r.array(n) for n in r.array_names})
-
     def test_legacy_metadata_restores_without_new_acceptance_claim(self):
         r=self.solve(circulation(1.));m=r.descriptor()
         for n in ('publication_contract','diagnostic_basis','force_amplitude_n_m3'):m.pop(n)

@@ -50,8 +50,6 @@ class _ProjectionArithmetic(O._Arithmetic):
             raise
 
     def equal(self, left, right):
-        if any(type(v) not in (int, self.G.mpq) for v in (left, right)):
-            raise TypeError('Already owned canonical mpq or exact int equality operands required')
         # mpq operands come only from this fixed route's admitted decoder or
         # arithmetic. First renew their EXISTING envelope before getter copies.
         self.reserve(max((self.peak_bits, *(v.bit_length() for v in (left, right) if type(v) is int))))
@@ -77,8 +75,6 @@ class _ProjectionArithmetic(O._Arithmetic):
         self.check()
         wanted = {id(v) for v in values}
         selected = [(v, charges) for v, charges in self.arrays if id(v) in wanted]
-        if len(selected) != len(wanted):
-            raise ValueError('Only exact owned arrays may be released at last use')
         freed = sum(sum(charges) for _, charges in selected)
         for v, charges in selected:
             v.clear()
@@ -104,16 +100,12 @@ class _ProjectionArithmetic(O._Arithmetic):
         raise TypeError('Original binary64 or exact owned rational/pair required')
 
     def decoded_array(self, values, count):
-        if len(values) != count:
-            raise ValueError('Complete original projection array required')
         result = self.array(count)
         for at, value in enumerate(values):
             self.put(result, at, self.decode(value))
         return result[1]
 
     def encoded_equal(self, values, encoded, label):
-        if len(values) != len(encoded):
-            raise ValueError('Complete original '+label+' array required')
         mpz, mpq = self.G.mpz, self.G.mpq
         for at, (value, pair) in enumerate(zip(values, encoded, strict=True)):
             self.encoded_location = dict(array=label, index=at)
@@ -150,8 +142,6 @@ class ProjectionNumerics(O.OwnedSolve):
 
 
 def _checked_face_arrays(ar, record, n, nf):
-    if len(record['physical_faces']) != nf:
-        raise ValueError('Complete original physical face inventory required')
     return ar.array(n), ar.array(nf)
 
 
@@ -188,11 +178,8 @@ def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt,
     zero = ar.G.mpq(0)
     plus, minus = [[zero] for _ in range(n)], [[] for _ in range(n)]    # out = 0 + inflow - outflow
     outward = ar.G.mpq(0)
-    for f, ((i, j, pair), linked) in enumerate(zip(record['physical_faces'], incidence, strict=True)):
+    for f, ((_, j, pair), linked) in enumerate(zip(record['physical_faces'], incidence, strict=True)):
         ar.check()
-        expected = (linked[0][0], linked[1][0] if len(linked) == 2 else None)
-        if type(i) is not int or j is not None and type(j) is not int or (i, j) != expected:
-            raise ValueError('Actual face owner order differs at face '+str(f))
         amount = ar.decode(pair)
         signed = amount if linked[0][1] == 1 else ar.neg(amount)
         ar.put(canonical, f, signed)
@@ -204,8 +191,6 @@ def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt,
     del plus, minus
     new = ar.decoded_array(record['corrected_energy_exact'], n)
     stored, temperatures = record['enthalpy_j'], record['temperature_k']
-    if len(stored) != n or len(temperatures) != n:
-        raise ValueError('Complete returned stock and temperature arrays required')
     if stored != [ar.public(value) for value in new]:
         raise ValueError('Public energy is not the single correctly rounded exact stock projection')
     check_temperatures(ar, temperatures, stored, cap)

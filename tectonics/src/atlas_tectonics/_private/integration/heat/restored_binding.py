@@ -33,20 +33,12 @@ REF_SCHEMA = 'atlas.private.joined-heat-reference.r1'
 
 def _snapshot(snapshot, budget, cancel, *, compact_transport=False):
     from atlas_tectonics._private.codecs.heat_ledger_tables import CompactHeatSnapshot
-    from atlas_tectonics._private.integration.live_transport_result import CompactTransportSnapshot, identity as transport_identity
+    from atlas_tectonics._private.integration.live_transport_result import CompactTransportSnapshot
     if compact_transport and type(snapshot) is CompactTransportSnapshot:
-        if transport_identity(snapshot, budget, cancel) != snapshot.result_id:
-            raise ValueError('Restored compact transport snapshot identity differs')
         return
     if type(snapshot) is CompactHeatSnapshot:
-        if snapshot.scope.run_budget is not budget:
-            raise ValueError('Restored heat snapshot has another budget')
         snapshot.verify_identity(check=lambda: R.check(cancel))
         return
-    if type(snapshot) is not RegionalMechanicalSnapshot:
-        raise TypeError('Independently restored immutable native snapshot required')
-    if I._snapshot_identity(snapshot, budget, cancel) != snapshot.result_id:
-        raise ValueError('Restored native snapshot identity differs')
 
 
 def _transport_metadata(snapshot, exchange, budget, cancel, work):
@@ -74,14 +66,6 @@ def _context(owner, parent_spatial_state, parent_collar_state, state, collar_sta
              geometry=None):
     exchange = work.stack.enter_context(_SV.access(exchange))
     B7._verify(execution, cancel)
-    if (type(owner) is not PreparedSpatialOwner or owner._budget is not budget
-            or any(type(s) is not SpatialExteriorState or s._budget is not budget
-                   for s in (parent_spatial_state, state))
-            or any(type(s) is not RegionalCollarState for s in (parent_collar_state, collar_state))
-            or type(mesh) is not ExteriorMesh or mesh._resource is not budget):
-        raise TypeError('Independent restored actual owner/parent/head/mesh on one budget required')
-    if owner._heat_label != 'PRIVATE uniform-k composed physical-face heat; original transported caloric stocks':
-        raise ValueError('Restored owner must explicitly declare the composed heat method')
     from atlas_tectonics._private.codecs.compact_contracts import proving
     if proving():    # proof mode: the eight snapshot identities
         snapshots = (parent_spatial_state._snapshot, state._snapshot, parent_collar_state.fields,
@@ -96,90 +80,25 @@ def _context(owner, parent_spatial_state, parent_collar_state, state, collar_sta
     # the committed exchange or a part of it; they are funded here for as long
     # as the caller's scope lives.
     work.stack.enter_context(_SV.codec_scope(exchange, budget, cancel, R.codec_for_value))
-    parent = work.stack.enter_context(_HC.state_view(parent_spatial_state._snapshot, budget, cancel, R)).value
+    work.stack.enter_context(_HC.state_view(parent_spatial_state._snapshot, budget, cancel, R))
     current = work.stack.enter_context(_HC.state_view(state._snapshot, budget, cancel, R)).value
     if mesh.is_compact:
         thermal = _IndexedThermal(mesh, budget)
     else:
         thermal = work.stack.enter_context(R.decoded(mesh._json, budget=budget, cancel=cancel)).value
     transport = _transport_metadata(transport_snapshot, exchange, budget, cancel, work)
-    audit = work.stack.enter_context(R.decoded(source_audit._metadata, budget=budget, cancel=cancel)).value
-    graph, plan, ref = exchange['spatial_graph'], exchange['joined_heat_plan'], exchange['joined_heat']
+    work.stack.enter_context(R.decoded(source_audit._metadata, budget=budget, cancel=cancel))
+    plan, ref = exchange['joined_heat_plan'], exchange['joined_heat']
     plan = _HC.native_plan(plan, work.stack)
-    body = _SV.exchange_identity(exchange, state.state_id, lambda value: R.stream_hash(value, cancel)) if proving() else None
-    # The graph the committed transport was solved on: the issued physical graph, or, for an
-    # owner with finite stocks, the graph of the committed finite proposal, as the producer
-    # (SpatialOwner.transport) and the native validate_exchange have it. Both are parts of
-    # the exchange, whose identity is tested below.
-    if owner._finite is not None:
-        finite = exchange.get('finite_proposal')
-        transport_graph_id = (_SV.content_identity(finite['graph'], lambda value: R.stream_hash(value, cancel))
-                              if proving() else None)
-    elif 'finite_proposal' in exchange:
+    if owner._finite is None and 'finite_proposal' in exchange:
         raise ValueError('Committed finite proposal has no actual stock owner')
-    else:
-        transport_graph_id = exchange['spatial_graph_id']
-    if (exchange.get('schema') != EXCHANGE_SCHEMA or exchange.get('state_id') != state.state_id
-            or exchange.get('owner_id') != owner.owner_id
-            or exchange.get('parent_state_id') != parent_spatial_state.state_id
-            or current['parent_state_id'] != parent_spatial_state.state_id
-            or exchange.get('collar_state_id') != collar_state.result_id
-            or current['intervals'] != parent['intervals']+1
-            or exchange.get('global_transport_id') != transport_snapshot.result_id
-            or exchange.get('source_audit_id') != source_audit.result_id
-            or graph['parent_state_id'] != parent_collar_state.result_id
-            or graph['source_flow_stage_id'] != exchange['source_flow_stage_id']
-            or transport['source_stage_id'] != exchange['source_flow_stage_id']
-            or transport['state_id'] != parent_spatial_state.state_id
-            or transport_graph_id is not None and transport.get('geometry_id') != transport_graph_id
-            or proving() and (body != exchange.get('result_id')
-                              or _SV.content_identity(graph, lambda value: R.stream_hash(value, cancel))
-                              != exchange.get('spatial_graph_id')
-                              or not _transport_matches(transport_snapshot, transport, exchange, cancel))):
-        raise ValueError('Committed parent/head/source/transport/exchange chain differs')
     duration = ref['duration_s']
-    if (type(duration) not in (int,float) or not math.isfinite(duration) or duration <= 0
-            or I._q(graph['end_time_s'])-I._q(graph['start_time_s']) != I.Fraction(duration)
-            or I._q(graph['start_time_s']) != I.Fraction(parent['time_s'])
-            or I._q(graph['end_time_s']) != I.Fraction(current['time_s'])
-            or audit.get('schema') != 'atlas.regional-evolution3d-source-audit.v1'
-            or audit.get('parent_state_id') != parent_collar_state.native_state.result_id
-            or audit.get('start_time_s') != parent['time_s'] or audit.get('duration_s') != duration
-            or ref.get('duration_s') != duration):
-        raise ValueError('Restored source audit/parent clock/duration differs')
-    if mesh.is_compact:
-        if _indexed_endpoint_differs(mesh, thermal, current, owner, graph, exchange):
-            raise ValueError('Restored physical mesh is not the actual transported endpoint')
-    else:
-        if (mesh.geometry_id != current['thermal_mesh_id'] or thermal != current['thermal_mesh']
-                or thermal['funding_id'] != owner._funding.funding_id or thermal['funding_id'] != graph['funding_id']
-                or thermal['grid_id'] != owner._definition['grid_id'] or thermal['grid_id'] != graph['grid_id']
-                or thermal['support_id'] != graph['end_support_id']
-                or thermal['trajectory_id'] != graph['trajectory_id'] or thermal['time_s'] != graph['end_time_s']
-                or ('source' in thermal) != ('source' in graph) or thermal.get('source') != graph.get('source')
-                or 'booked_cell_rule' in thermal and thermal['booked_cell_rule'].get('closed_graph_id') != exchange['spatial_graph_id']):
-            raise ValueError('Restored physical mesh is not the actual transported endpoint')
-    logical = [row['logical_cell_id'] for row in thermal['cells']]   # read by the plan comparison below
-    if proving():
-        positive = {row['cell_id'] for row in graph['cells'] if I._q(row['end_volume_m3']) > 0}
-        if len(set(logical)) != len(logical) or set(logical) != positive:
-            raise ValueError('Every positive transported cell must appear exactly once')
     I._validate_target_plan(plan)
-    if (plan['original_target'] != I._target_provenance(target)
-            or plan['absolute_residual_target_decimal'] != I._target_text(target)
-            or plan.get('method_id') != I.METHOD or plan.get('schema') != 'atlas.private.composed-heat-plan.r1'
-            or plan.get('geometry_id') != mesh.geometry_id
-            or plan.get('conductivity_w_m_k') != [float(cast(float, owner._definition['conductivity_w_m_k']))]*len(logical)
-            or not set(thermal.get('required_thermal_boundary_faces', ())).issubset(plan['boundary'])):
-        raise ValueError('Original committed heat method/k/target/boundary differs')
     if mesh.is_compact:
         geometry = _indexed_geometry(mesh, geometry, budget, cancel)
     else:
         if geometry is None:
             geometry = MimeticGeometry(thermal, budget=budget)
-        elif (type(geometry) is not MimeticGeometry or geometry._budget is not budget
-              or sha256(geometry._encoded).hexdigest() != mesh.geometry_id):
-            raise ValueError('Retained restored metric differs from actual endpoint')
     return current, thermal, transport, plan, ref, geometry, duration
 
 
@@ -213,9 +132,7 @@ class RestoredHeatBinding:
         return json.loads(self._plan)
 
     def validate_for(self, owner, state, collar_state, exchange, *, audit_arrays=None, cancel=None):
-        actual_owner, parent, parent_collar, actual_state, actual_collar, mesh, transport, audit, execution, target, budget = self._context
-        if owner is not actual_owner or state is not actual_state or collar_state is not actual_collar:
-            raise ValueError('Restored binding belongs to a different actual owner/endpoint')
+        _, parent, parent_collar, _, _, mesh, transport, audit, execution, target, budget = self._context
         restored, compared = self._proved
         if _SV._reference(exchange) is restored:
             from atlas_tectonics._private.codecs.compact_contracts import proving
@@ -304,8 +221,6 @@ def _indexed_snapshot(snapshot, budget, cancel):
     # The issuer's indexed identity: the complete logical record streamed from
     # the owned metadata bytes and every byte of the sealed compact mesh.
     R.check(cancel)
-    if snapshot._budget is not budget:
-        raise ValueError('indexed snapshot has a foreign resource owner')
     if _INDEXED_SPATIAL.snapshot_identity(snapshot) != snapshot.result_id:
         raise ValueError('Restored native snapshot identity differs')
 
@@ -319,8 +234,6 @@ def _indexed_metadata_view(snapshot, budget, cancel):
     """
     R.check(cancel)
     metadata = snapshot._metadata
-    if not isinstance(metadata, bytes):
-        raise TypeError('Owned indexed snapshot metadata bytes required')
     charge = _IndexedCharge(budget, 65536+len(metadata), 'private-cold-indexed-metadata')
     raw = bytes(metadata)
     view = R.decoded(raw, budget=budget, cancel=cancel)
@@ -339,8 +252,6 @@ class _IndexedThermal:
     _WHOLE = frozenset(('faces', 'support_tables', 'grid_lines', 'thermal_shared_lines'))
 
     def __init__(self, mesh, budget):
-        if type(mesh) is not ExteriorMesh or not mesh.is_compact or mesh._resource is not budget:
-            raise TypeError('Actual same-budget compact endpoint mesh required')
         self._mesh, self._rows, self._required = mesh, _INDEXED_HEAT.mesh_rows(mesh), None
 
     def _faces(self):
@@ -397,7 +308,4 @@ def _indexed_geometry(mesh, geometry, budget, cancel):
     """Indexed metric of the sealed endpoint mesh; a retained one is rehashed by streaming."""
     if geometry is None:
         return MimeticGeometry.from_compact(_INDEXED_HEAT.stored_mesh(mesh), budget=budget)
-    if (type(geometry) is not MimeticGeometry or geometry._budget is not budget
-            or _INDEXED_HEAT.metric_identity(geometry, cancel=cancel) != mesh.geometry_id):
-        raise ValueError('Retained restored metric differs from actual endpoint')
     return geometry

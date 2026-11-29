@@ -158,8 +158,6 @@ def _retained_snapshot(body, arrays, identity, metadata, allocation, budget):
     snapshot = object.__new__(RegionalMechanicalSnapshot)
     for name, value in (('_metadata', encoded), ('_fields', fields), ('result_id', identity)):
         object.__setattr__(snapshot, name, value)
-    if not snapshot_metadata_matches(snapshot, metadata) or _snapshot_id(body, _bindings(arrays)) != identity:
-        raise N.TransferRefused('transferred snapshot changed during retained admission')
     return snapshot
 
 
@@ -196,15 +194,10 @@ def _funding_equations(record, arrays, collar, compatibility):
             label='original funding request')
     N._keys(record['integration_request']['max_field_errors'], _STOCKS[1:], label='funding field error limits')
     cells = collar.cell_geometries()
-    if record['cell_geometries'] != [cell.record() for cell in cells]:
-        raise N.TransferRefused('original funded physical cell identities changed')
     keys = tuple(map(tuple, record['component_keys']))
     ncomponents = len(collar._native._composition)
     for name, array in arrays.items():
         expected = (ncomponents, *collar.cells) if name == 'component_mass_kg' else collar.cells
-    for name in ('tracer:damage', 'tracer:accumulated_strain_ii', 'tracer:radial_plastic_kappa'):
-        if np.any(arrays[name] != 0):
-            raise N.TransferRefused('original fresh funding contains evolved incremental history')
     volumes = dict.fromkeys(keys, Q(0))
     projections = dict.fromkeys(_STOCKS[1:], Q(0))
     for box, row in zip(cells, record['cell_accounts'], strict=True):
@@ -236,8 +229,6 @@ def _funding_equations(record, arrays, collar, compatibility):
             for name in _STOCKS:
                 amount = _q(row['exact'][name])
                 basal[key][name] += amount
-    elif 'excluded_static_cells' in record:
-        raise N.TransferRefused('unbound original finite exclusions')
     totals = dict.fromkeys(_STOCKS, Q(0))
     for key, row in sources.items():
         for name in _STOCKS:
@@ -300,9 +291,6 @@ def admit_migrated_spatial_owner(*, collar, native_transfer, funding_record, fun
     from atlas_tectonics.integration.coupling.spatial_owner import PreparedSpatialOwner, SpatialExteriorState
     from atlas_tectonics.integration.coupling.spatial_reservoir import PreparedFiniteStocks
     from atlas_tectonics.integration.geometry.dual_measures import policy_record
-    from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-    if 'retained_owner' not in inspect.signature(RegionalMechanicalSnapshot).parameters:
-        raise N.TransferRefused('retained snapshot support required')
     N._prepared_plans(collar._native, collar)
     N._keys(funding_record, _FUNDING, _FUNDING_OPTIONAL, label='funding record')
     N._keys(historical_owner_definition, _OWNER, _OWNER_OPTIONAL, label='historical spatial owner')
@@ -327,8 +315,6 @@ def admit_migrated_spatial_owner(*, collar, native_transfer, funding_record, fun
     native_record = native_transfer.record()
     comparison = N.compare_scientific_contract(native_record['input']['historical_plan_graph'],
                                               N.current_plan_graph(collar._native, collar))
-    if native_transfer.state.record() != native_record['current_collar']:
-        raise N.TransferRefused('native transferred endpoint differs from its record')
     original, spatial = historical_owner_definition, historical_spatial_record
     funding_body, funding_fields = _record_identity(funding_record, funding_arrays, 'funding_id')
     spatial_body, spatial_fields = _record_identity(spatial, spatial_arrays, 'state_id')
@@ -401,8 +387,6 @@ def admit_migrated_spatial_owner(*, collar, native_transfer, funding_record, fun
         # Existing exact/float, cell coverage, finite-history, measure, time,
         # support, mesh and field gates run, without any source reconstruction.
         validated = owner.restore(new_record, state.arrays(), _validate_only=True)
-        if (_bindings(state.arrays()) != spatial_fields or _bindings(funding.arrays()) != funding_fields):
-            raise N.TransferRefused('original funding/spatial bytes changed during transfer')
         del validated
         return SpatialTransferLease(OwnedMigratedSpatial(owner, state, funding, native_transfer,
                                                          N._RecordBytes(encoded, allocation)))

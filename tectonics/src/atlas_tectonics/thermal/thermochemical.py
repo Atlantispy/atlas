@@ -142,6 +142,21 @@ class ThermochemicalProblem:
             raise TectonicsError('invalid thermochemical problem description') from exc
 
 
+def _check_fields(problem,T,C):
+    lo,hi=problem.material.temperature_range_k
+    if problem.rheology.family != 'constant':
+        pass
+    # This is a disclosed binary64 round-off envelope, not clipping or a source.
+    # Raw excursions are retained, reported, and included in every material account.
+    excursion=max(0.,float(-C.min()),float(C.max()-1.))
+    m=problem.material
+    with np.errstate(over='raise',invalid='raise'):
+        try:
+            rho=-m.density_kg_m3*m.expansion_per_k*(T-m.reference_temperature_k)+m.composition_density_contrast_kg_m3*C
+        except FloatingPointError as exc: raise TectonicsError('density anomaly outside finite range') from exc
+    return rho,excursion
+
+
 def _decay_coefficients(x):
     """exp(-x), phi1(-x), and integral-source phi2(-x), stable including x=0.
 

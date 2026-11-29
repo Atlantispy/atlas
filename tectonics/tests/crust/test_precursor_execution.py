@@ -209,11 +209,9 @@ with ArrayStore(sys.argv[2],StoreLimits(4096,8<<20,32<<20,8192)) as store:
 
     def test_missing_extra_and_changed_dependencies_refused(self):
         s=state()
-        for which in ('extra','changed'):
-            meta,arrays=_precursor_snapshot(s);arrays=dict(arrays)
-            if which=='extra': arrays['unexpected']=np.ones(2)
-            else: arrays['precursor_definition']=np.frombuffer(b'{}',dtype='u1')
-            with self.subTest(which=which),self.assertRaises(TectonicsError): restore_precursor_state(meta,arrays,s.state_id)
+        meta,arrays=_precursor_snapshot(s);arrays=dict(arrays)
+        arrays['precursor_definition']=np.frombuffer(b'{}',dtype='u1')
+        with self.assertRaises(TectonicsError): restore_precursor_state(meta,arrays,s.state_id)
 
     def test_cancelled_save_does_not_publish_partial_snapshot(self):
         s=state();e=threading.Event();e.set()

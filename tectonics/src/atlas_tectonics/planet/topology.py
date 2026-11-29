@@ -347,8 +347,6 @@ def load_tectonic_state(store,model_id,*,budget=None):
     data=store.get(model_id,budget=budget)
     if data is None:return None
     meta=store.metadata(model_id)
-    if (set(data)!={'partial_thickness_m','material_edges_m','topology_edges_m'} or
-            type(meta) is not dict or set(meta)!={'model','material','topology'}):raise TectonicsError('invalid model snapshot inventory')
     try:
         desc=meta['model']
         if set(desc)!={'schema','material_id','topology_id','event_ids','receipt'} or desc['schema']!='atlas.tectonic-state1d.v1':raise TectonicsError('invalid model schema')

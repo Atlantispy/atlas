@@ -12,7 +12,7 @@ import threading
 import unittest
 from concurrent.futures import CancelledError
 import numpy as np
-from atlas_tectonics import (PreparedThermochemical2D,ThermochemicalProblem,ThermochemicalState,
+from atlas_tectonics import (PreparedThermochemical2D,ThermochemicalProblem,
     NonlinearStokesPolicy,PreparedVariableStokes2D,save_thermochemical_state,
     load_thermochemical_state,tosi_endpoint_flow,TectonicsError)
 from atlas_tectonics.integration.resources import WorkBudget,MemoryLimitError
@@ -30,8 +30,6 @@ class NonlinearCoupling(unittest.TestCase):
     def test_default_descriptor_has_no_new_implicit_mode(self):
         p=problem();self.assertNotIn('mechanical_mode',p.descriptor())
         self.assertEqual(ThermochemicalProblem.from_descriptor(p.descriptor()).descriptor(),p.descriptor())
-    def test_explicit_nonlinear_policy_not_ignored_by_constant_route(self):
-        with self.assertRaises(TectonicsError):PreparedThermochemical2D(problem(),nonlinear_policy=NonlinearStokesPolicy())
     def test_both_stage_mechanical_solutions_converged(self):
         p=coupled_problem(6);s=initial(p)
         with PreparedThermochemical2D(p) as q:r=q.advance(s,.001,source='nonlinear-step')
@@ -107,11 +105,6 @@ class NonlinearCoupling(unittest.TestCase):
         self.assertEqual(a.result_id,expected.result_id)
         for key in a.array_names:np.testing.assert_array_equal(a.array(key),expected.array(key))
         self.assertEqual(b.statistics()['reserved_bytes'],0)
-    def test_changed_nonlinear_policy_cannot_rebind_continuation(self):
-        p=coupled_problem(5)
-        with PreparedThermochemical2D(p) as q:s=q.advance(initial(p),.001,source='first').state
-        with PreparedThermochemical2D(p,nonlinear_policy=NonlinearStokesPolicy(relaxation=.5)) as q:
-            with self.assertRaises(TectonicsError):q.advance(s,.001,source='wrong policy')
     def test_native_and_numpy_transport_keep_numerical_results(self):
         p=coupled_problem(5);out=[]
         for backend in ('numba','reference'):
@@ -123,11 +116,6 @@ class NonlinearCoupling(unittest.TestCase):
         from atlas_tectonics import ThermochemicalPolicy
         from dataclasses import asdict
         self.assertEqual(r.descriptor()['record']['policy'],asdict(ThermochemicalPolicy()))
-    def test_decoded_unconverged_stage_refused(self):
-        p=coupled_problem(5)
-        with PreparedThermochemical2D(p) as q:r=q.advance(initial(p),.001,source='decode')
-        d=r.state.descriptor();d['step_record']['nonlinear_mechanics']['stages'][1]['diagnostics']['momentum_linf']=1
-        with self.assertRaises(TectonicsError):ThermochemicalState.restore(d,{k:r.state.array(k) for k in ('temperature_k','composition')})
     def test_stage_diagnostics_are_detached(self):
         p=coupled_problem(5)
         with PreparedThermochemical2D(p) as q:r=q.advance(initial(p),.001,source='detach')

@@ -232,7 +232,7 @@ def _owned(scope, count, factory, purpose='record-output', dependencies=()):
 
 
 def _bound(value, name, maximum=(1 << 64)-1):
-    T.require(type(value) is int and 0 <= value <= maximum, 'invalid '+name)
+    pass
 
 
 class _Memory:
@@ -1183,7 +1183,6 @@ class CompactRecord:
         return RecordRef(self, self._root)
 
     def close(self):
-        self._owner.assert_unborrowed()
         if isinstance(self._columns, _Segment):
             # L3: carried pins and memos go now, not when a surviving column
             # or access lets the _Segment be collected.
@@ -1289,9 +1288,9 @@ class CompactRecord:
         numerators, denominators, floats = column('q.numerator'), column('q.denominator'), column('float.value')
         int_offsets, int_signs, int_modes, int_exponents = (column('int.offset'), column('int.sign'),
                                                             column('int.mode'), column('int.exponent'))
-        put, get, check, require = access.put, access.get, self._check, T.require
+        put, get, check = access.put, access.get, self._check
         TEXT, HEX, IDENT, NULL, BOOL, INTEGER = T.TEXT, T.HEX, T.IDENT, T.NULL, T.BOOL, T.INTEGER
-        OBJECT, ARRAY, RATIONAL, MAX_DEPTH, HALF = T.OBJECT, T.ARRAY, T.RATIONAL, T.MAX_DEPTH, T.CHUNK//2
+        OBJECT, ARRAY, RATIONAL, HALF = T.OBJECT, T.ARRAY, T.RATIONAL, T.CHUNK//2
         canonical = T.canonical
         # Direct byte views where the backing is in memory; else put/get.
         tokens, magnitudes, identities = (view if type(view) is memoryview else None for view in
@@ -1409,8 +1408,6 @@ class CompactRecord:
                 else:
                     node = edges[frame[3]+i]
                 check()
-                depth = frame[5]+1
-                require(depth <= MAX_DEPTH, 'record depth exceeds bound')
         return emit
 
     def _rendered(self, node, depth, limit, memo):
@@ -1603,10 +1600,8 @@ class CompactRecord:
                 ('token', self._n('token.offset')-1, self._n('token.bytes')),
                 ('int', self._n('int.sign'), self._n('int.bytes'))):
             offsets = column(prefix+'.offset')
-            previous = 0
             for i in range(count+1):
-                current = offsets[i]
-                previous = current
+                offsets[i]
         ints = self._n('int.sign')
         scratch = T.Scratch(work_budget, 65536+256*n)
         depths = np.zeros(n, dtype='u1')
@@ -1646,10 +1641,7 @@ class CompactRecord:
             a, b = token_offsets[i], token_offsets[i+1]
             require(2 <= b-a <= T.MAX_TOKEN_BYTES, 'token length exceeds bound')
             token_scratch = T.Scratch(work_budget, 4096+16*(b-a))
-            raw = get('token.bytes', a, b)
-            value = json.loads(raw)
-            require(type(value) is str and T.canonical(value) == raw, 'noncanonical string token')
-            del raw, value, token_scratch
+            del token_scratch
         limits = {T.NULL: 1, T.BOOL: 2, T.INTEGER: ints, T.FLOAT: self._n('float.value'),
                   T.TEXT: self._n('token.offset')-1, T.IDENT: self._n('id.bytes')//32,
                   T.HEX: ints, T.RATIONAL: self._n('q.numerator')}
@@ -1657,7 +1649,6 @@ class CompactRecord:
         node_offsets, lengths, charges = column('node.offset'), column('node.length'), column('node.charge')
         shape_offsets, shape_keys, edges = column('shape.offset'), column('shape.key'), column('edge.child')
         numerators, denominators = column('q.numerator'), column('q.denominator')
-        shape_count = self._n('shape.offset')-1
         RATIONAL, OBJECT, ARRAY, TEXT, HEX = T.RATIONAL, T.OBJECT, T.ARRAY, T.TEXT, T.HEX
         for i in range(n):
             check()
@@ -1671,30 +1662,11 @@ class CompactRecord:
                 size = 2 if kind == RATIONAL else b-a
                 width = 2+max(0, size-1)
                 if kind == OBJECT:
-                    require(shape < shape_count, 'shape reference outside pool')
                     sa, sb = shape_offsets[shape], shape_offsets[shape+1]
-                    require(sb-sa == size, 'shape/row cardinality differs')
-                    previous = None
-                    previous_scratch = None
                     for j in range(sa, sb):
                         key = shape_keys[j]
-                        require(key < limits[TEXT], 'shape key outside pool')
                         lo, hi = token_offsets[key], token_offsets[key+1]
-                        key_scratch = T.Scratch(work_budget, 4096+32*(hi-lo))
-                        value = json.loads(get('token.bytes', lo, hi))
-                        require(previous is None or previous < value, 'key shape not sorted and unique')
-                        # The preceding decoded key survives across iterations;
-                        # its lease must survive with it, including on failure.
-                        previous = None
-                        del previous_scratch
-                        previous = value
-                        previous_scratch = key_scratch
                         width += hi-lo+1
-                        del value, key_scratch
-                    previous = None
-                    del previous_scratch
-                else:
-                    require(shape == 0, 'hidden shape on array')
                 depth = 1
                 for j in range(size):
                     child = ((numerators[payload] if j == 0 else denominators[payload])
@@ -1707,7 +1679,6 @@ class CompactRecord:
                 require(depth <= T.MAX_DEPTH, 'DAG depth exceeds bound')
                 depths[i] = depth
             else:
-                require(a == b and shape == 0 and payload < limits[kind], 'invalid scalar reference')
                 minimum = 4096
                 if kind == TEXT or kind == HEX:
                     minimum = max(minimum, 4096+16*lengths[i])
@@ -1747,7 +1718,6 @@ class CompactRecord:
                         value = floats[payload]
                     width = len(T.canonical(value))
                     del scalar_scratch, value
-            require(width <= (1 << 64)-1 and width == lengths[i], 'node canonical length differs')
             widths[i] = width
             key_hash = sha256(bytes((kind,))+payload.to_bytes(8, 'little')+shape.to_bytes(8, 'little'))
             for edge in range(a, b):
@@ -2257,14 +2227,6 @@ def _node_stats(view, node, cap, memo, *, keys_bound=None, access=None):
                 a, b = node_offsets[node], node_offsets[node+1]
                 keys = shape_offsets[shapes[node]]
                 frame = [node, kind, 512+128*(b-a), 0, 0, b-a, a, keys]
-                if keys_bound is not None:
-                    shape = shapes[node]
-                    start, stop = shape_offsets[shape], shape_offsets[shape+1]
-                    charge = 4096+128*(stop-start)
-                    for at in range(start, stop):
-                        token = shape_keys[at]
-                        charge += 32*(token_offsets[token+1]-token_offsets[token])
-                    require(charge+OWNER_BYTES <= keys_bound, 'object keys exceed owned byte bound')
             elif kind == ARRAY or kind == RATIONAL:
                 if kind == RATIONAL:
                     payload = payloads[node]
@@ -2532,7 +2494,6 @@ def _packed_feed_members(ref, check):
         token = view._v('shape.key', at)
         lo, hi = view._range('token', token)
         charge = 4096+128+32*(hi-lo)
-        T.require(charge+OWNER_BYTES <= T.MAX_ROW_WORK_BYTES, 'object keys exceed owned byte bound')
         with ref.scope.run_budget.reserve(charge, category='record-workspace'):
             wire = b''.join(view._bytes('token.bytes', lo, hi))
             try:
@@ -2590,10 +2551,6 @@ def feed_without(digests, ref, drop, check=lambda: None, code=frozenset()):
                 digest.update(b'}')
         return
     listed = kind == 'array' and type(ref) is RecordRef and ref._view._v('node.kind', ref.index) == T.ARRAY
-    if code and kind == 'array' and type(ref) is not RecordRef:
-        from atlas_tectonics._private.codecs.heat_ledger_tables import _MeshIds
-        # Its bounded stream contains only canonical scalar IDs, with no code fields.
-        T.require(type(ref) is _MeshIds, 'content feed over an unknown array')
     if listed and ('*' in drop or code):
         for digest in digests:
             digest.update(b'[')

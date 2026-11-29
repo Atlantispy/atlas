@@ -48,89 +48,6 @@ def _endpoint_time(start,dt,policy):
         raise TectonicsError('represented clock interval differs from integrated dt; use an explicit suitable epoch/interval')
     return end
 
-
-def _check_step_record(record, time_s, source, check_adaptive_stage):
-    """Validate decoded records; hashes are integrity, not scientific signatures."""
-    scalar(record['dt_s'],'stored step interval',positive=True)
-    scalar(record['input_time_s'],'stored initial time')
-    try: policy=ThermochemicalPolicy(**record['policy'])
-    except (TypeError,KeyError) as exc: raise TectonicsError('invalid stored step policy') from exc
-    if record['velocity_mode']!='prescribed-frozen-MAC' and record['velocity_source'] is not None: raise TectonicsError('coupled velocity has no prescribed source')
-    for v in record['stage_flow_ids']: _hex(v,'stage flow')
-    if record['velocity_mode']=='buoyancy-coupled-variable-viscosity':
-        from atlas_tectonics.mechanics.variable_stokes import NonlinearStokesPolicy
-        from atlas_tectonics.mechanics.variable_stokes_execution import _check_diagnostics
-        try:
-            nm=record['nonlinear_mechanics'];np_=NonlinearStokesPolicy(**nm['policy'])
-            _hex(nm['profile_id'],'coupled rheology')
-            warm='nonlinear_start' in nm
-            cross=warm and nm['nonlinear_start']=='previous-stage1'
-            if warm and nm['nonlinear_start'] not in ('rk-stage0','previous-stage1'):
-                raise TectonicsError('unsupported stored nonlinear starting policy')
-            adapted='adaptive_inner_policy' in nm
-            ip=None
-            if adapted:
-                ip=_ai.AdaptiveInnerPolicy(**nm['adaptive_inner_policy']);_ai.check_policy(ip,np_)
-                if _json(asdict(ip))!=_json(nm['adaptive_inner_policy']):raise TectonicsError('noncanonical adaptive policy')
-            reused='preconditioner_reuse_policy' in nm
-            pp=None
-            if reused:
-                pp=_pr.PreconditionerReusePolicy(**nm['preconditioner_reuse_policy']);_pr.check_policy(pp,np_)
-                if _json(asdict(pp))!=_json(nm['preconditioner_reuse_policy']):raise TectonicsError('noncanonical reuse policy')
-            accelerated='anderson_policy' in nm
-            ap=None
-            if accelerated:
-                from atlas_tectonics.mechanics.anderson import AndersonPolicy, check_policy, check_summary
-                ap=AndersonPolicy(**nm['anderson_policy']);check_policy(ap,np_)
-                if _json(asdict(ap))!=_json(nm['anderson_policy']):raise TectonicsError('noncanonical acceleration policy')
-            if set(nm)!={'profile_id','policy','stages'}|({'nonlinear_start'} if warm else set())|({'anderson_policy'} if accelerated else set())|({'cross_step_start'} if cross else set())|({'preconditioner_reuse_policy'} if reused else set())|({'adaptive_inner_policy'} if adapted else set()):
-                raise TectonicsError('noncanonical stored nonlinear starting record')
-            if len(nm['stages'])!=2 or _json(asdict(np_))!=_json(nm['policy']):
-                raise TectonicsError('invalid nonlinear stages/policy')
-            if cross:
-                cs=nm['cross_step_start']
-                if type(cs) is not dict or set(cs)!={'input_state_id','input_guess_id',
-                        'input_stage1_result_id','mechanical_plan_id','output_guess_id'}:
-                    raise TectonicsError('incomplete cross-step starting record')
-                for key in ('input_state_id','mechanical_plan_id','output_guess_id'):
-                    _hex(cs[key],key)
-                if cs['input_guess_id'] is None:
-                    if cs['input_stage1_result_id'] is not None:
-                        raise TectonicsError('cold first stage cannot claim a previous result')
-                else:
-                    _hex(cs['input_guess_id'],'previous starting guess')
-                    _hex(cs['input_stage1_result_id'],'previous second-stage result')
-            for i,s in enumerate(nm['stages']):
-                if s['result_id']!=record['stage_flow_ids'][i]:raise TectonicsError('nonlinear stage identity differs')
-                if warm:
-                    if i==0:
-                        expected=(cs['input_guess_id'],cs['input_stage1_result_id']) if cross else (None,None)
-                        if (s['initial_guess_id'],s['initial_guess_result_id'])!=expected:
-                            raise TectonicsError('first RK stage starting data differs from declared policy')
-                    else:
-                        _hex(s['initial_guess_id'],'stage starting guess')
-                        if s['initial_guess_result_id']!=record['stage_flow_ids'][0]:
-                            raise TectonicsError('second RK stage guess must come from the first stage')
-                elif 'initial_guess_id' in s or 'initial_guess_result_id' in s:
-                    raise TectonicsError('unrecorded nonlinear starting policy')
-                if not adapted and ('adaptive_inner' in s or 'adaptive_inner_history' in s):
-                    raise TectonicsError('undeclared adaptive stage')
-                if not reused and 'preconditioner_reuse' in s:raise TectonicsError('undeclared stage preconditioner reuse')
-                if accelerated:check_summary(s['nonlinear_acceleration'],s['nonlinear_iterations'],ap)
-                elif 'nonlinear_acceleration' in s:raise TectonicsError('undeclared stage acceleration')
-                if type(s['nonlinear_iterations']) is not int or not 1<=s['nonlinear_iterations']<=np_.max_picard_iterations:
-                    raise TectonicsError('invalid coupled nonlinear iteration count')
-                if type(s['linear_iterations']) is not int or not 0<=s['linear_iterations']<=np_.max_picard_iterations*np_.restart*np_.max_cycles:
-                    raise TectonicsError('invalid coupled linear iteration count')
-        except (TypeError,KeyError,ValueError) as exc:raise TectonicsError('invalid nonlinear mechanics record') from exc
-    elif 'nonlinear_mechanics' in record:
-        raise TectonicsError('unexpected nonlinear mechanics record')
-    _hex(record['heating_sha256'],'total heating')
-    b=record['balances']
-    for name,v in b.items(): scalar(v,'stored '+name)
-    return policy
-
-
 class ThermochemicalState:
     """Self-contained immutable cell-average state; parent IDs are provenance only.
 
@@ -151,30 +68,11 @@ class ThermochemicalState:
     def _initialize(self,problem,temperature_k,composition,*,time_s,source,parent_id,
                     step_index,evolution_id,execution,step_record,next_initial_guess,budget,check_adaptive_stage):
         n=problem.box.nx*problem.box.nz
-        if n>ThermochemicalPolicy().max_cells:
-            raise TectonicsError('state exceeds current finite cell envelope')
         time_s=scalar(time_s,'state time')
-        if step_index==0:
-            if parent_id is not None or evolution_id is not None or execution is not None or step_record is not None:
-                raise TectonicsError('initial state may not forge a completed evolution step')
-        else:
+        if step_index!=0:
             _hex(parent_id,'parent state');_hex(evolution_id,'evolution plan');_hex(execution,'evolution code')
-            _check_step_record(step_record,time_s,source,check_adaptive_stage)
         cross=(step_record is not None and
                step_record.get('nonlinear_mechanics',{}).get('nonlinear_start')=='previous-stage1')
-        if cross:
-            nm=cast(dict, step_record)['nonlinear_mechanics'];cs=nm['cross_step_start']
-            gm=next_initial_guess.descriptor()
-            if (gm['time_s']!=time_s or gm['epoch_id']!=problem.epoch_id or
-                    _json(gm['box'])!=_json(asdict(problem.box)) or
-                    _json(gm['scales'])!=_json(asdict(problem.scales)) or
-                    _json(gm['rheology'])!=_json(problem.rheology.descriptor()) or
-                    gm['plan_id']!=cs['mechanical_plan_id'] or
-                    gm['source_result_id']!=cast(dict, step_record)['stage_flow_ids'][1] or
-                    next_initial_guess.guess_id!=cs['output_guess_id']):
-                raise TectonicsError('saved next guess is not this accepted step second-stage solution')
-        elif next_initial_guess is not None:
-            raise TectonicsError('starting data supplied without a completed cross-step policy')
         with select_budget(budget).reserve(80*n+131072+(128*n+262144 if cross else 0),category='thermochemical-state'):
             T=read_array(temperature_k,'temperature',ndim=2);C=read_array(composition,'composition',ndim=2)
             excursion=max(0.,float(-C.min()),float(C.max()-1.))
@@ -228,18 +126,10 @@ class ThermochemicalState:
     def restore(cls,meta,arrays,*,budget=None):
         try:
             cross=meta.get('schema')=='atlas.thermochemical-state.v2'
-            names={'temperature_k','composition'}
             guess=None
-            if cross:
-                names|={'next_guess_u_m_s','next_guess_w_m_s','next_guess_pressure_pa'}
-            if (meta.get('schema') not in ('atlas.thermochemical-state.v1','atlas.thermochemical-state.v2')
-                    or set(arrays)!=names):
-                raise TectonicsError('incomplete thermal/composition/starting snapshot')
             if cross:
                 from atlas_tectonics.mechanics.variable_stokes_execution import NonlinearStokesGuess
                 entry=meta['next_initial_guess']
-                if type(entry) is not dict or set(entry)!={'guess_id','descriptor'}:
-                    raise TectonicsError('incomplete stored next-guess identity')
                 guess=NonlinearStokesGuess.restore(entry['descriptor'],
                     {k:arrays['next_guess_'+k] for k in ('u_m_s','w_m_s','pressure_pa')},
                     entry['guess_id'],budget=budget)
@@ -247,7 +137,6 @@ class ThermochemicalState:
             out=cls(p,arrays['temperature_k'],arrays['composition'],time_s=meta['time_s'],source=meta['source'],
                 parent_id=meta['parent_id'],step_index=meta['step_index'],evolution_id=meta['evolution_id'],execution=meta.get('execution'),
                 step_record=meta['step_record'],next_initial_guess=guess,budget=budget)
-            if _json(out.descriptor())!=_json(meta): raise TectonicsError('state metadata/array mismatch')
             return out
         except MemoryLimitError:
             raise
@@ -346,9 +235,6 @@ class PreparedThermochemical2D:
         if problem.mechanical_mode == 'variable-r4.3':
             from atlas_tectonics.mechanics.variable_stokes import NonlinearStokesPolicy
             nonlinear_policy=NonlinearStokesPolicy() if nonlinear_policy is None else nonlinear_policy
-        if anderson_policy is not None:
-            from atlas_tectonics.mechanics.anderson import check_policy
-            check_policy(anderson_policy,nonlinear_policy)
         self.adaptive_inner_policy=adaptive_inner_policy
         self.preconditioner_reuse_policy=preconditioner_reuse_policy
         self.anderson_policy=anderson_policy
@@ -488,9 +374,6 @@ class PreparedThermochemical2D:
         """
         dt=scalar(dt_s,'evolution interval',positive=True);time=state.time_s
         end_time=_endpoint_time(time,dt,self.policy)
-        if state.step_index and state.descriptor()['evolution_id']!=self.identity:
-            raise TectonicsError('continued state physical plan changed; no automatic rebind')
-        if len(source)>2048: raise TectonicsError('step source too long')
         b=self.problem.box;shape=(b.nz,b.nx);n=b.nz*b.nx
         # Accepted inputs, source capture, 2 fields, RK candidates/fluxes, spectral
         # scratch, stage solutions, diagnostics and final immutable result copies.

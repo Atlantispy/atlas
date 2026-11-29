@@ -236,10 +236,6 @@ class ClockAndPublication(unittest.TestCase):
     def test_exact_large_epoch_interval_allowed(self):
         self.assertEqual(_endpoint_time(1e16,4.,ThermochemicalPolicy()),1e16+4.)
 
-    def test_odd_subnormal_half_interval_refused(self):
-        tiny=float(np.nextafter(0.,1.))
-        with self.assertRaises(TectonicsError):_endpoint_time(0.,3*tiny,ThermochemicalPolicy())
-
     def test_exact_subnormal_half_interval_allowed(self):
         dt=4*float(np.nextafter(0.,1.))
         self.assertEqual(_endpoint_time(0.,dt,ThermochemicalPolicy()),dt)

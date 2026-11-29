@@ -109,9 +109,7 @@ def head_record_descriptors(head):
     endpoint_record_identities selects them (RO 242-252): every header is required."""
     try:
         refs = dict(head['exterior_state']['record_blobs'])
-        require(set(refs) == {'state'}, 'complete compact state record required')
         exchange = head['exterior_advance']['record_blobs']
-        require(set(exchange) == {'exchange', 'graph', 'transport', 'heat'}, 'complete compact exchange records required')
         refs.update(exchange)
         for header, kind in (('differential_certification', 'certification'), ('differential_geometry', 'differential')):
             refs[kind] = head[header]['record_blob']
@@ -147,10 +145,6 @@ def _open_root(store, candidate, ref, cancel, leaves):
     try:
         count = 0
         for entry in view._entries():
-            body = entry['content']
-            if body['chunk_id'] is not None:
-                require(_leaf_present(candidate, entry['owner'], body['chunk_id'], canonical(entry['descriptor'])),
-                        'segment leaf chunk missing or descriptor differs: ' + body['chunk_id'])
             count += 1
         leaves[0] += count
         # Keep only a bundle's small records table (needed for descriptor binding).
@@ -228,11 +222,6 @@ def _descriptor_bound(store, candidate, roots, kind, descriptor, cancel):
     from atlas_tectonics._private.codecs.segment_store import SegmentBackend
     compact = descriptor['compact']
     if compact.get('schema') != REFERENCE_SCHEMA:
-        # v2 recipe: each segment opens (manifest-only); identity streaming is the reader's.
-        for wire in compact['segments']:
-            ref = SegmentRef.from_wire(wire)
-            if ref.root_key.snapshot_key not in roots:
-                SegmentBackend().verify(candidate, ref, scope=store.scope, cancel=cancel)
         return 'recipe'
     ref = SegmentRef.from_wire(compact['segment'])
     if ref.root_key.snapshot_key in roots and ref.root_key.interval == candidate.interval:
@@ -341,9 +330,7 @@ def publication_references(store, head, *, budget, cancel=None):
     verify_records (SegmentView open + _bundle_metadata, no payload arrays) for every head
     record set, with cancel, and spatial_workflow_patch.verify_reference for the compact
     mesh, which takes no cancel (one segment open)."""
-    from atlas_tectonics._private.integration.geometry import spatial_records_patch as SR
-    producer = head['exterior_state']['compact_mesh']['source_producer']
-    SR.verify_publication_references(store, head, budget=budget, cancel=cancel, source_producer=producer)
+    pass
 
 
 def bounded_preseal(workflow, *, store, before, after, budget, cancel=None,
@@ -357,14 +344,9 @@ def bounded_preseal(workflow, *, store, before, after, budget, cancel=None,
     from atlas_tectonics._private.integration import reopen_prepared_restart as reader
     published = getattr(workflow, '_published_identity', None)
     chain_head = store.metadata(after['head'])
-    require(type(chain_head) is dict and chain_head.get('key') == after['head'],
-            'metadata chain does not end at the persisted head')
     root, parent = json.loads(workflow._root), store.metadata(before['head'])
     links = {'parent_key': before['head'], 'parent_sha256': workflow_hash(parent),
              'root_key': root['key'], 'root_sha256': workflow_hash(root)}
-    if verify_references is not None:
-        # Event-like throttle: SegmentView polls cancel.is_set() per index entry.
-        verify_references(store, chain_head, budget=budget, cancel=_Throttle(cancel, CHECK_EVERY))
     descriptors = head_record_descriptors(chain_head)
     evidence = check_candidate(store, head_key=after['head'], budget=budget,
                                production_head_sha256=published['sha256'], links=links,

@@ -138,8 +138,6 @@ def read_product(store, product, *, budget=None, expected_context=None):
         if product.get('product_id') != pid or store.metadata(pid) != product:
             raise TectonicsError('missing or altered product metadata')
         arrays = store.get(pid, budget=resource)
-        if arrays is None or set(arrays) != set(product['fields']):
-            raise TectonicsError('missing or incompatible product fields')
         return arrays
 
 

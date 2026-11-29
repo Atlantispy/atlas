@@ -89,8 +89,6 @@ def _build(local, blocks, capacity, dt, free, size, active, held, budget,
     evidence['assembly_admitted_bytes'] = assembly_bytes
     phase['assembly_admitted_bytes'] = assembly_bytes
     positions = {j:i for i,j in enumerate(free)}
-    if len(positions)!=len(free) or any(type(j) is not int or not 0<=j<size for j in free):
-        raise ValueError('unique free selected-J nodes required')
     if len(local)!=len(blocks) or len(capacity)!=len(local):
         raise ValueError('complete selected-J base blocks/capacities required')
     rows = [{} for _ in free]

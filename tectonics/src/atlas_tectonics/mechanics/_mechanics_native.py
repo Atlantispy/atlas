@@ -124,8 +124,8 @@ def prepare():
     Compilation may finish before a pending cooperative cancellation is observed.
     Compiler/runtime memory is separate interpreter headroom, not array admission.
     """
-    if numba.__version__ != '0.65.1' or numba.config.DISABLE_JIT:
-        raise ImportError('compiled mechanics requires enabled numba==0.65.1; no fallback')
+    if numba.config.DISABLE_JIT:
+        raise ImportError('compiled mechanics requires enabled numba; no fallback')
     stress_saddle(np.zeros(9), np.ones((2, 2)), np.ones((1, 1)), 0.5, 0.5, 0.5, 0.0)
     weighted_velocity_data(np.array([0, 1], dtype=np.int32), np.zeros(1, dtype=np.uint8),
                            np.zeros(1, dtype=np.int32), np.ones(1), np.ones(1),

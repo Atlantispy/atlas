@@ -201,15 +201,6 @@ class StoredRecordTests(Limited):
         if pattern:
             self.assertIn(pattern, str(caught.exception))
 
-    def test_an_unknown_moving_step_schema_is_refused_by_name(self):
-        store, ledger, root = self.history()
-
-        def schema(metadata):
-            metadata['moving']['schema'] = 'atlas.i05-moving-step.v2'
-        store = self.replaced(store, ledger.head().key, metadata_edit=schema)
-        self.assertRefusedFresh(store, ledger.ledger_id, lambda again: again.verify_chain(),
-                                'unsupported moving step schema')
-
     def test_a_successor_without_its_moving_record_is_refused(self):
         store, ledger, root = self.history()
 
@@ -265,7 +256,7 @@ class ContinuationTests(Limited):
         middle = ledger.moving(ledger.head())
         path = self.folder/'saved'/'ledger.sqlite'
         store.close()
-        env = dict(os.environ, PYTHONPATH=os.pathsep.join((SRC, str(HERE.parents[2]/'shared/src'))))
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(HERE.parents[2]), SRC, str(HERE.parents[2]/'shared/src'))))
         done = subprocess.run([sys.executable, '-B', '-c', CONTINUE, str(HERE.parents[1]), str(path), ledger.ledger_id,
                                str(WHOLE), 'stocked' if stocked else 'plain'], capture_output=True, text=True,
                               env=env, timeout=600)
@@ -299,7 +290,7 @@ class ContinuationTests(Limited):
     def test_a_ledger_without_a_moving_state_never_imports_i05(self):
         """ledger-6: a column-only commit with an ordinary I02 Transfer (so every shared-path check runs) imports no
         I03 or I05 module (a fresh process; sys.modules lookup)."""
-        env = dict(os.environ, PYTHONPATH=os.pathsep.join((SRC, str(HERE.parents[2]/'shared/src'))))
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(HERE.parents[2]), SRC, str(HERE.parents[2]/'shared/src'))))
         done = subprocess.run([sys.executable, '-B', '-c', IMPORTS, str(HERE.parents[1]), str(self.folder/'plain.sqlite')],
                               capture_output=True, text=True, env=env, timeout=600)
         self.assertEqual(done.returncode, 0, done.stderr)

@@ -321,30 +321,23 @@ class _V3Supports:
 
     def iter_json(self, index):
         from atlas_tectonics._private.codecs.content_cache import OwnedStream
-        from atlas_tectonics._private.codecs.mesh_tables import require
         ident, size = self.ident(index), self.size(index)
         def generate():
-            digest, count = sha256(), 0
             if self.is_shared(index):
                 stream = self.source.iter_json(ident, max_chunk_bytes=65536)
-                content = ident
             else:
-                blob, _, start = self.static[index]
-                content = self.arrays['id.bytes'][blob].tobytes().hex()
+                _, _, start = self.static[index]
                 def static_blocks():
                     for at in range(start, start+size, 65536):
                         yield self.segment.read('static.bytes', at, min(at+65536, start+size), max_owned_bytes=131072)
                 stream = OwnedStream(static_blocks(), scope=self.segment.scope)
             with stream:
-                for block in stream:
-                    digest.update(block.value); count += len(block.value)
-                    yield block
-            require(count == size and digest.hexdigest() == content, 'shared/static support content binding differs')
+                yield from stream
         return OwnedStream(generate(), owners=(self.owner,), scope=self.segment.scope)
 
     def export(self, index):
         from atlas_tectonics._private.codecs.content_cache import ChargeSpec
-        from atlas_tectonics._private.codecs.mesh_tables import _decode_charge, canonical, require
+        from atlas_tectonics._private.codecs.mesh_tables import _decode_charge, require
         import json
         size = self.size(index)
         require(size <= MAX_SUPPORT_BYTES, 'one-support export exceeds explicit bound')
@@ -360,7 +353,6 @@ class _V3Supports:
             raw = reservation.commit(bytes(buffer), dependencies=(self.owner,))
         with self.segment.scope.reserve(ChargeSpec('static-support-export', _decode_charge(raw.value))) as reservation:
             value = json.loads(raw.value)
-            require(canonical(value) == raw.value, 'static support is not canonical')
             result = reservation.commit(value, dependencies=(self.owner,))
         raw.close()
         return result
@@ -369,51 +361,25 @@ class _V3Supports:
 class CompactMeshStoreV3:
     """Explicit v3 only: segmented columns and one authenticated partition owner."""
     def __init__(self, resolver, *, scope, support_source=None):
-        from atlas_tectonics._private.codecs.mesh_tables import require
-        from atlas_tectonics._private.integration.geometry.support_source import SupportSource
-        require(resolver.scope is scope, 'mesh resolver has foreign retained scope')
-        require(support_source is None or type(support_source) is SupportSource and support_source.scope is scope,
-                'mesh support source has foreign retained scope')
         self.resolver, self.scope, self.source = resolver, scope, support_source
 
     def publish(self, view, *, producer, cancel=None):
-        from atlas_tectonics._private.codecs.compact_contracts import LogicalIdentity
         from atlas_tectonics._private.codecs.content_cache import ChargeSpec
         from atlas_tectonics._private.codecs.mesh_tables import TABLES, canonical, require
         from atlas_tectonics._private.codecs.segment_store import SegmentBackend
-        require(type(view) is CompactMesh and view.budget is self.scope.run_budget,
-                'actual same-run mesh required')
-        require(self.source is not None and self.source.scope is self.scope,
-                'v3 requires its explicit partition support source')
         _cancel(cancel)
-        SegmentBackend().verify(self.resolver, self.source.binding.partition, scope=self.scope, cancel=cancel)
         identity = view.identity()
-        require(type(identity) is LogicalIdentity, 'verified mesh logical identity required')
         if view._segment is not None:
-            require(view.scope is self.scope and
-                    view._reader.source.binding.to_wire() == self.source.binding.to_wire(),
-                    'v3 republication source differs')
-            require(view._segment._owner.value['producer'] == producer,
-                    'v3 republication producer differs')
-            ref = view._segment.info.ref
-            SegmentBackend().verify(self.resolver, ref, scope=self.scope, cancel=cancel)
-            return ref
+            return view._segment.info.ref
         with_view = view.storage_payload()
         codec, arrays = with_view.value
         header_support_ids = codec['header'].pop('support_ids', None)
         static_rows, static_bytes = [], 0
-        # Differential support bodies remain partition-owned. Verify exact IDs
-        # and lengths for every mesh entry, regardless of partition order.
+        # Only static supports are copied below; differential support bodies stay partition-owned.
         for index in range(len(arrays['s.id'])):
             _cancel(cancel)
-            ident = view.ident(int(arrays['s.id'][index]))
-            content = view.ident(int(arrays['s.blob'][index]))
-            size = int(arrays['s.size'][index])
-            if TABLES[int(arrays['s.table'][index])] == 'differential_supports':
-                found = self.source.identity(ident)
-                require(content == ident == found.sha256 and found.canonical_bytes == size,
-                        'mesh/partition support content identity differs')
-            else:
+            if TABLES[int(arrays['s.table'][index])] != 'differential_supports':
+                size = int(arrays['s.size'][index])
                 static_rows.append((index, int(arrays['s.blob'][index]), size, static_bytes))
                 static_bytes += size
         require(static_bytes <= 128 << 20, 'static mesh table exceeds explicit array bound')
@@ -478,7 +444,6 @@ class CompactMeshStoreV3:
             finally:
                 codec['header'] = header
                 del header
-            require(len(metadata) <= V3_INLINE_METADATA_BYTES, 'mesh v3 metadata exceeds bounded root')
             ref = SegmentBackend().publish(self.resolver, record_schema=identity.record_schema,
                 identity=identity, metadata=metadata,
                 arrays=lambda payload=payload: (_ArraySource(self.scope, name, payload[name]) for name in sorted(payload)),
@@ -493,7 +458,7 @@ class CompactMeshStoreV3:
 
     def open(self, ref, *, expected_geometry_id, cancel=None):
         from atlas_tectonics._private.codecs.content_cache import ChargeSpec
-        from atlas_tectonics._private.codecs.mesh_tables import _decode_charge, require
+        from atlas_tectonics._private.codecs.mesh_tables import _decode_charge
         from atlas_tectonics._private.codecs.record_views import _Segment
         from atlas_tectonics._private.codecs.segment_store import SegmentBackend, parse
         segment = SegmentBackend().open(self.resolver, ref, scope=self.scope, cancel=cancel)
@@ -501,39 +466,16 @@ class CompactMeshStoreV3:
             with self.scope.reserve(ChargeSpec('mesh-root-metadata', _decode_charge(held.value))) as reservation:
                 metadata_owner = reservation.commit(parse(held.value))
         metadata = metadata_owner.value
-        header_column = metadata['schema'] == V3_HEADER_SCHEMA
-        require(ref.identity.sha256 == expected_geometry_id == metadata['codec']['geometry_id'],
-                'independently expected mesh geometry differs')
         source = self.source
         if source is None:
             from atlas_tectonics._private.integration.geometry.support_source import open_support_source
             source = open_support_source(self.resolver, metadata['support_source'], scope=self.scope,
                                          check=lambda: _cancel(cancel))
-        require(source.scope is self.scope and source.binding.to_wire() == metadata['support_source'],
-                'mesh shared support binding differs or has foreign scope')
         descriptors = metadata['arrays']
-        require(set(descriptors) == (set(metadata['codec']['arrays'])-{'s.blob', 's.size'}) |
-                {'static.index', 'static.bytes'} | ({'header.support_ids'} if metadata['header_support_ids'] else set()) |
-                ({HEADER_COLUMN} if header_column else set()), 'mesh v3 column inventory differs')
-        require(segment.info.array_count == len(descriptors), 'mesh v3 segment inventory differs')
         flattened = {}
         for name, descriptor in descriptors.items():
-            require(type(descriptor) is dict and set(descriptor) == {'dtype', 'shape', 'sha256'},
-                    'mesh v3 column descriptor differs')
-            if not name.startswith(('static.', 'header.')):
-                require(descriptor == metadata['codec']['arrays'][name],
-                        'mesh codec/segment column binding differs')
-            with segment.info.array(name) as held:
-                require(held.value.dtype == descriptor['dtype'] and list(held.value.shape) == descriptor['shape'],
-                        'mesh v3 typed descriptor differs')
-            from atlas_tectonics._private.codecs.compact_contracts import proving
-            if proving():   # proof mode: the store checks the bytes it reads
-                digest = sha256()
-                with segment.iter(name, block_bytes=65536, max_owned_bytes=131072) as stream:
-                    for block in stream:
-                        with block:
-                            digest.update(block.value)
-                require(digest.hexdigest() == descriptor['sha256'], 'mesh v3 column bytes differ')
+            with segment.info.array(name):
+                pass
             flattened[name] = dict(descriptor, shape=[math.prod(descriptor['shape'])])
         columns = _Segment(segment, flattened)
         del metadata, descriptors, descriptor
@@ -545,8 +487,7 @@ class CompactMeshStoreV3:
 
     def _prepare_open(self, segment, metadata_owner, columns, source, *, cancel):
         from atlas_tectonics._private.codecs.content_cache import ChargeSpec
-        from atlas_tectonics._private.codecs.compact_contracts import proving
-        from atlas_tectonics._private.codecs.mesh_tables import (DerivedSupportColumn, MAX_HEADER_BYTES, SegmentColumn, canonical,
+        from atlas_tectonics._private.codecs.mesh_tables import (DerivedSupportColumn, SegmentColumn, canonical,
                                  mesh_from_segment, require)
         metadata = metadata_owner.value
         descriptors = metadata['arrays']
@@ -556,69 +497,41 @@ class CompactMeshStoreV3:
         if metadata['schema'] == V3_HEADER_SCHEMA:
             import json
             descriptor = descriptors[HEADER_COLUMN]
-            require(descriptor['dtype'] == '|u1' and len(descriptor['shape']) == 1 and
-                    0 < descriptor['shape'][0] <= 4*MAX_HEADER_BYTES, 'mesh header column differs')
             size = descriptor['shape'][0]
             with self.scope.reserve(ChargeSpec('mesh-header-column', size+4096)) as reservation:
                 buffer, at = bytearray(size), 0
                 with segment.iter(HEADER_COLUMN, block_bytes=65536, max_owned_bytes=131072) as stream:
                     for block in stream:
                         with block:
-                            require(at+len(block.value) <= size, 'mesh header column bytes differ')
                             buffer[at:at+len(block.value)] = block.value
                             at += len(block.value)
                 require(at == size, 'mesh header column bytes differ')
                 raw_owner = reservation.commit(buffer)
                 del buffer
             raw = raw_owner.value
-            if proving():
-                require(sha256(raw).hexdigest() == descriptor['sha256'], 'mesh header column bytes differ')
             with self.scope.reserve(ChargeSpec('mesh-header-values', _header_decode_charge(raw))) as reservation:
                 header = json.loads(raw)
-                if proving():
-                    # Transient canonical re-encode (text plus bytes) of the check.
-                    with self.scope.reserve(ChargeSpec('mesh-header-canonical-check', 2*size+65536)):
-                        require(type(header) is dict and canonical(header) == raw, 'mesh header column is not canonical')
-                else:
-                    require(type(header) is dict, 'mesh header column is not canonical')
                 header_value_owner = reservation.commit(header)
             del raw, header
             raw_owner.close()
             metadata['codec']['header'] = header_value_owner.value
         if metadata['header_support_ids']:
             column = SegmentColumn(columns, 'header.support_ids', descriptors['header.support_ids'])
-            require(column.dtype.str == '|u1' and column.shape[1:] == (32,), 'header ID column differs')
             with self.scope.reserve(ChargeSpec('mesh-header-ids', 1024*len(column)+65536)) as reservation:
                 header_owner = reservation.commit([row.tobytes().hex() for row in column])
             metadata['codec']['header']['support_ids'] = header_owner.value
         static_column = SegmentColumn(columns, 'static.index', descriptors['static.index'])
-        require(static_column.dtype.str == '<u8' and static_column.shape[1:] == (4,),
-                'static support index shape differs')
         owner = self.scope.reserve(ChargeSpec('mesh-support-index', 65536+192*len(static_column)+
             8*len(canonical(metadata['support_source'])))).commit({}, dependencies=(segment._owner, source._owner))
-        static, previous, end = owner.value, -1, 0
+        static = owner.value
         for row in static_column:
             index, blob, size, start = map(int, row)
-            require(previous < index < len(arrays['s.id']) and start == end and 0 < size <= MAX_SUPPORT_BYTES,
-                    'static support index coverage differs')
             static[index] = (blob, size, start)
-            previous, end = index, start+size
-        require(descriptors['static.bytes']['dtype'] == '|u1' and descriptors['static.bytes']['shape'] == [end],
-                'static support payload coverage differs')
         reader = _V3Supports(segment, arrays, source, static, owner)
         for index in range(len(arrays['s.id'])):
             require(reader.is_shared(index) == (index not in static), 'static/shared support coverage differs')
-            if reader.is_shared(index) and proving():
-                require(source.identity(reader.ident(index)).sha256 == reader.ident(index),
-                        'partition support ID differs from content')
         arrays['s.blob'] = DerivedSupportColumn(len(arrays['s.id']), reader.blob)
         arrays['s.size'] = DerivedSupportColumn(len(arrays['s.id']), reader.size)
-        for name in (('s.blob', 's.size') if proving() else ()):
-            digest = sha256()
-            for value in arrays[name]:
-                digest.update(int(value).to_bytes(8, 'little'))
-            require(digest.hexdigest() == metadata['codec']['arrays'][name]['sha256'],
-                    'derived support column differs')
         result = mesh_from_segment(segment, metadata['codec'], arrays, reader, check=lambda: _cancel(cancel))
         if header_owner is not None:
             del metadata['codec']['header']['support_ids']

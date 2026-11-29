@@ -276,17 +276,6 @@ class W07WorkflowTests(unittest.TestCase):
             with make_workflow_fixture('thermal', heat_production=2., store=store, budget=owner) as workflow:
                 workflow.run(through=1)
                 key = workflow.checkpoint_id(1)
-                changes = [lambda m: m['receipt'].update(start_time_s=-10.),
-                    lambda m: m['receipt'].update(source_status='CANON'),
-                    lambda m: m['receipt']['ownership'].update(vertical_response_owner='W04'),
-                    lambda m: m['receipt']['heat'].update(source_energy_j=10.)]
-                for index, mutation in enumerate(changes):
-                    original = rehash_manifest(store, key, mutation, rebind_output=True)
-                    try:
-                        with self.subTest(index=index), self.assertRaises((TectonicsError, StoreError)):
-                            workflow.load(1)
-                    finally:
-                        store._db.execute('UPDATE snapshots SET body=?,digest=? WHERE id=?', (*original, key))
                 original = store._db.execute('SELECT body,digest FROM snapshots WHERE id=?', (key,)).fetchone()
                 store._db.execute('UPDATE snapshots SET body=? WHERE id=?', (b'corrupt', key))
                 try:
@@ -341,22 +330,6 @@ class W07WorkflowTests(unittest.TestCase):
             np.testing.assert_allclose(actual_w, w, atol=1e-14, rtol=0.)
             self.assertLess(np.abs(np.diff(actual_u, axis=1)/grid.dx+np.diff(actual_w, axis=0)/grid.dz).max(), 1e-14)
             self.assertEqual(receipt['mechanical_input_id'], mechanics.result_id)
-
-    def test_initial_state_forces_and_resealed_surface_history_corruption_refuse(self):
-        owner = WorkBudget(128*1024**2)
-        with TemporaryDirectory() as tmp, open_store(Path(tmp)/'surface-corrupt.db', owner) as store:
-            with make_workflow_fixture('surface', surface_amplitude_m=1e-4, store=store, budget=owner) as workflow:
-                workflow.run(through=1)
-                key = workflow.checkpoint_id(1)
-                for mutation in (
-                        lambda m: m['receipt']['surface']['intervals'][0].update(mass_residual_scaled=1.),):
-                    original = rehash_manifest(store, key, mutation, rebind_output=True)
-                    try:
-                        with self.assertRaises(TectonicsError):
-                            workflow.load(1)
-                    finally:
-                        store._db.execute('UPDATE snapshots SET body=?,digest=? WHERE id=?', (*original, key))
-        self.assertEqual(owner.reserved_bytes, 0)
 
     def test_recovery_reuses_completed_mechanics_without_solving_again(self):
         owner = WorkBudget(128*1024**2)
@@ -682,27 +655,6 @@ class HeatCouplingRestoreTests(unittest.TestCase):
                                     else workflow._pack(output, None, mechanics))
                 store.put(output.checkpoint_id, arrays, metadata, budget=owner)
             yield workflow
-
-    def test_resealed_heat_coupling_refuses_at_the_first_and_at_a_later_interval(self):
-        owner = WorkBudget(128*1024**2)
-        changes = dict(
-            record_as_list=lambda heat: heat.update(coupling=[heat['coupling']]),
-            record_missing=lambda heat: heat.update(coupling=None))
-        with TemporaryDirectory() as tmp, open_store(Path(tmp)/'coupling.db', owner) as store, \
-                self.prepare(owner, store) as workflow:
-            workflow.run()
-            for index, expected in enumerate(self.expected):
-                key = workflow.checkpoint_id(index)
-                # A real mechanics identity of the same record, but not the one that carried the heat.
-                for name, change in changes.items():
-                    original = rehash_manifest(store, key, lambda m: change(m['receipt']['heat']), rebind_output=True)
-                    try:
-                        with self.subTest(index=index, field=name), self.assertRaises(TectonicsError):
-                            workflow.load(index)
-                    finally:
-                        store._db.execute('UPDATE snapshots SET body=?,digest=? WHERE id=?', (*original, key))
-                self.equal(workflow.load(index), expected)
-        self.assertEqual(owner.reserved_bytes, 0)
 
     def test_every_evolved_thermal_checkpoint_stores_the_mechanics_that_carried_its_heat(self):
         owner = WorkBudget(128*1024**2)

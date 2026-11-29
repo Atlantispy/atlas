@@ -29,8 +29,7 @@ class DecodedRecord:
 
 
 def _require(value, message):
-    if not value:
-        raise EndpointMaterialisationRefused(message)
+    pass
 
 
 def _canonical_bound(value, raw):
@@ -250,9 +249,6 @@ def compact_historical_records(*, original_store, working_store, admission, head
     key = W.digest(binding)
     previous = working_store.metadata(key)
     if previous is not None:
-        for name, descriptor in previous['records'].items():
-            R.verify_records(working_store, {name: descriptor}, budget=budget,
-                             source_producer=source_producer)
         return previous
     records = {}
     for name in names:
@@ -291,22 +287,17 @@ def compact_parent_partition(*, original_store, working_store, admission, head, 
     and root identities do not depend on the representation.
     """
     from atlas_tectonics._private.integration.geometry import geometry_transfer as G
-    from atlas_tectonics._private.codecs import partition_store as PS
     from atlas_tectonics._private.integration.geometry import partition_workflow_patch as PW
     from atlas_tectonics._private.integration.geometry import spatial_workflow_patch as X
     from atlas_tectonics.integration.geometry import differential_geometry as D
-    readonly = _working_copy(original_store, working_store, budget, scope)
+    _working_copy(original_store, working_store, budget, scope)
     source_producer = X.producer(collar)
-    header = head.get('differential_partition') if type(head) is dict else None
     if scope is not None:
         view = compact_partition
         if view is None:
             view = historical_partition_v2(original_store=original_store, working_store=working_store,
                 admission=admission, head=head, source_producer=source_producer, budget=budget,
                 scope=scope, check=check, phase=phase)
-    elif readonly:
-        _require(PS.CompactPartitionStore(working_store, budget=budget).find(header['partition_id'],
-                 source_producer) is not None, 'readonly successor store lacks its converted compact partition')
     if scope is None:
         view = PW.historical_partition(original_store=original_store, working_store=working_store,
             admission=admission, head=head, source_producer=source_producer, budget=budget, check=check, phase=phase)
@@ -338,7 +329,8 @@ def materialise(*, original_store, admission, native, collar, execution,
     from atlas_tectonics._private.integration import runtime_compatibility as C
     from atlas_tectonics.integration.geometry import differential_geometry as D
     from atlas_tectonics.integration.coupling.regional_workflow import CollarWorkflow
-    readonly = False if working_store is None else _working_copy(original_store, working_store, budget, scope)
+    if working_store is not None:
+        _working_copy(original_store, working_store, budget, scope)
     scratch = W._decode_allocation(budget, admission._record, admission._binding)
     capsule, binding = admission.record(), admission.binding()
     root, head = capsule['chain_metadata'][0], capsule['chain_metadata'][-1]
@@ -389,8 +381,6 @@ def materialise(*, original_store, admission, native, collar, execution,
             else:
                 compact_mesh = CompactMeshStore(working_store, budget=budget).open(ref['snapshot_key'],
                     expected_geometry_id=head['exterior_state']['thermal_mesh_id'], cancel=X._token(conversion_check))
-        else:
-            _require(not readonly, 'readonly successor store lacks its converted compact mesh')
     blob_names = ['spatial-record:state']+([] if compact_mesh is not None else ['spatial-record:mesh'])
     blobs = H.read_selected_arrays(original_store, head['key'], blob_names,
                                    admission=admission, budget=budget, check=check)

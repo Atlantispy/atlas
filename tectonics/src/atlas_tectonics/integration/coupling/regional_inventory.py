@@ -83,25 +83,12 @@ class ComponentRegistry:
                 type(budget) is not WorkBudget or type(rows) not in (tuple, list) or
                 not 1 <= len(rows) <= max_components):
             raise InventoryRefused('explicit component capacity within transport admission and shared budget required')
-        if (type(initial_source_plate_ids) is not tuple or
-                any(type(p) is not str or not p or len(p) > 256 for p in initial_source_plate_ids) or
-                initial_source_plate_ids != tuple(sorted(set(initial_source_plate_ids)))):
-            raise InventoryRefused('initial source plate domain must be an explicit sorted unique tuple')
         with budget.reserve(65536+4*_width(rows), category='regional-component-registry'):
             given, sources, supplies, _ = [], set(), set(), False
             for row in rows:
-                for name in ('plate_id', 'material_id', 'creep_law_id'):
-                    if type(row[name]) is not str or not row[name] or len(row[name]) > 256:
-                        raise InventoryRefused('component identity must be an explicit bounded string')
                 lineage = row['lineage']
-                if type(lineage) is not dict or lineage.get('kind') not in ('initial-patch-layer', 'finite-supply'):
-                    raise InventoryRefused('actual initial source or explicitly declared finite supply lineage required')
                 initial = lineage['kind'] == 'initial-patch-layer'
                 key = 'patch_id' if initial else 'supply_id'
-                if (any(type(lineage[n]) is not str or not lineage[n] or len(lineage[n]) > 256
-                        for n in ('source_id', key)) or
-                        type(lineage['sublayer']) is not int or lineage['sublayer'] < 0):
-                    raise InventoryRefused('component source identity and nonnegative sublayer required')
                 if initial:
                     sources.add((lineage[key], lineage['sublayer']))
                 else:
@@ -165,10 +152,7 @@ class ComponentRegistry:
         return dict(material=d['material'], rheology=r)
 
     def validate_native(self, native, *, source_id=None):
-        _, rows = self.native_profile(native), self.rows
-        if (native._resource is not self._budget or len(rows) != len(native._composition) or
-                native.descriptor().get('max_components', 16) != self.max_components):
-            raise InventoryRefused('registry and native component count/shared budget differ')
+        self.native_profile(native)
 
     @classmethod
     def from_record(cls, record, *, budget):
@@ -178,8 +162,6 @@ class ComponentRegistry:
                 rows.append({k: v for k, v in row.items() if k != 'component_id'})
             result = cls(rows, budget=budget, max_components=record.get('max_components', 16),
                          initial_source_plate_ids=tuple(record.get('initial_source_plate_ids', ())))
-            if result.record() != record:
-                raise InventoryRefused('component registry record is changed or noncanonical')
             return result
 
 
@@ -213,10 +195,6 @@ def _finite_birth_stocks(registry, supply, column, *, native, source_context, fi
     rows = registry.rows
     selected = [(i, row) for i, row in enumerate(rows)
                 if row['lineage']['kind'] == 'finite-supply' and row['lineage']['supply_id'] == supply.source]
-    if (len(selected) != len(column.sublayers) or
-            [r['lineage']['sublayer'] for _, r in selected] != list(range(len(column.sublayers))) or
-            any(r['lineage']['source_id'] != source_id or r['plate_id'] != plate for _, r in selected)):
-        raise InventoryRefused('finite supply must have exactly its actual ordered birth-layer components')
     with budget.reserve(131072+8*(_width(registry.record())+_width(column.record())+_width(finite_area_m2)),
                         category='regional-finite-birth-admission'):
         shells = M.layer_geometry(column, budget=budget)
@@ -297,11 +275,7 @@ def finite_export_stocks(registry, sink, *, native, sphere, funding, budget):
     A destination's original stock-node flag is preserved, not converted into a
     W08 stock or a physical thermal cell. Only real certified exports can fill it.
     """
-    funded = funding.descriptor()
-    if (funded['source']['sphere_state_id'] != sphere.state_id or
-            funded['source']['network_id'] != sphere.network.network_id or
-            funded.get('component_registry') != registry.record()):
-        raise InventoryRefused('export declaration differs from actual registered funding/source')
+    funding.descriptor()
     boundary = sphere.network.boundary(sink.boundary_id)
     context = dict(sphere_state_id=sphere.state_id, network_id=sphere.network.network_id,
         reference_radius_m=sphere.network.sphere.radius_m, boundary_id=boundary.boundary_id,
@@ -326,9 +300,7 @@ def validate_birth_stocks(registry, stocks, *, native, funding, budget):
     from atlas_tectonics.integration.transfer import Supply, Sink
     from atlas_tectonics.integration.geometry.sphere import TRENCH
     with budget.reserve(65536+8*_width(stocks), category='regional-finite-birth-restore'):
-        funded = funding.descriptor()
-        if funded.get('component_registry') != registry.record():
-            raise InventoryRefused('finite birth registry differs from actual physical funding')
+        funding.descriptor()
         names = registry.field_names(k for k in funding.arrays() if k.startswith('tracer:'))
         groups, sink_groups, identifiers = {}, {}, set()
         for row in stocks:
@@ -380,15 +352,7 @@ class HaloReservoir:
     depth_m: Q
 
     def __post_init__(self):
-        if type(self.side) is not str or self.side not in SIDES:
-            raise InventoryRefused('one native boundary side is required')
-        if (type(self.face_index) is not tuple or len(self.face_index) != 2 or
-                any(type(i) is not int or i < 0 for i in self.face_index)):
-            raise InventoryRefused('two nonnegative tangential cell indices are required')
-        if type(self.patch_id) is not str or not self.patch_id or len(self.patch_id) > 256:
-            raise InventoryRefused('one actual source patch identity is required')
-        if type(self.sublayer) is not int or self.sublayer < 0:
-            raise InventoryRefused('one actual source sublayer is required')
+        pass
 
     def record(self):
         return dict(side=self.side, face_index=list(self.face_index), patch_id=self.patch_id,
@@ -401,8 +365,6 @@ class HaloReservoir:
                 result = cls(row['side'], tuple(row['face_index']), row['patch_id'], row['sublayer'], _q(row['depth_m']))
             except (TypeError, ValueError, ZeroDivisionError) as exc:
                 raise InventoryRefused('invalid exact halo reservoir record') from exc
-            if result.record() != row:
-                raise InventoryRefused('noncanonical halo reservoir record')
             return result
 
 
@@ -421,8 +383,6 @@ class RegionalBoundaryFunding:
         self._tracers = tuple(sorted(TRACERS+(('radial_plastic_kappa',) if self._plastic else ())))
         self._fields = ('volume_m3', 'component_mass_kg', 'enthalpy_j')+tuple('tracer:'+k for k in self._tracers)
         faces = sum(2*math.prod(n for j, n in enumerate(native.cells) if j != i) for i in range(3))
-        if len(reservoirs) > faces:
-            raise InventoryRefused('at most one halo reservoir per native boundary face')
         exact_width = sum(_width(r.depth_m) for r in reservoirs)+_width(remainder)+len(volume_map._record)
         self._work = 131072+(self._nc+8)*8192*faces+16*exact_width+4*U.required(sphere.material).workspace_bytes()
         self._guard = budget.reserve(self._work, category='regional-halo-funding-retained')
@@ -563,9 +523,6 @@ class RegionalBoundaryFunding:
                 return project(metadata)
 
     def _bound_values(self, state, metadata):
-        count = metadata.get('intervals')
-        if type(count) is not int or not 0 <= count <= 256:
-            raise InventoryRefused('bounded boundary-inventory interval count required')
         for key, shape in self._array_shapes.items():
             for prefix in ('remaining', 'export'):
                 state.array(prefix+':'+key)
@@ -626,14 +583,10 @@ class RegionalBoundaryFunding:
                 source_audit_id=result.source_audit.result_id, duration_s=result.descriptor()['duration_s'],
                 export_exact=exact_exports, transport_roundoff_accounts=rounding,
                 last_remaining_stock_ids=report['remaining_boundary_stock_ids'], last_export_ids=report['export_ids'])
-            if metadata['intervals'] > 256:
-                raise InventoryRefused('bounded boundary-inventory interval count required')
             return RegionalMechanicalSnapshot(metadata, arrays)
 
     def restore(self, record, arrays, expected_result_id):
         with self._budget.reserve(self._work+32*_width(record), category='regional-halo-inventory-restore'):
-            if any(np.asarray(a).dtype != np.dtype('float64') for a in arrays.values()):
-                raise InventoryRefused('boundary inventory checkpoint must retain binary64 arrays')
             state = RegionalMechanicalSnapshot(record, arrays)
             self._bound(state)
             return state

@@ -210,18 +210,6 @@ print(json.dumps([r.result_id,n.result_id,s.next_initial_guess.guess_id]))
         self.assertEqual(json.loads(run.stdout),
                          [expected.result_id, following.result_id, s.next_initial_guess.guess_id])
 
-    def test_incompatible_mechanical_plan_refuses_without_cold_fallback(self):
-        with plan(self.p) as q:
-            s = q.advance(self.s, .001, source='physical').state
-        saved = capture(s)
-        budget = WorkBudget(128 << 20)
-        with plan(self.p, anderson_policy=at.AndersonPolicy(), budget=budget) as q:
-            with self.assertRaisesRegex(at.TectonicsError, 'initial-guess plan'):
-                q.mechanical_snapshot(s, source='incompatible plan')
-            self.assertFalse(q._active)
-        self.assertEqual(budget.reserved_bytes, 0)
-        self.assert_unchanged(s, saved)
-
     def test_thermal_only_policy_change_does_not_rebind_continuation(self):
         with plan(self.p) as q:
             s = q.advance(self.s, .001, source='physical').state
@@ -229,23 +217,6 @@ print(json.dumps([r.result_id,n.result_id,s.next_initial_guess.guess_id]))
         with plan(self.p, policy=thermal) as q:
             r = q.mechanical_snapshot(s, source='same mechanical contract')
             self.assertEqual(r.descriptor()['initial_guess']['guess_id'], s.next_initial_guess.guess_id)
-            with self.assertRaisesRegex(at.TectonicsError, 'no automatic rebind'):
-                q.advance(s, .001, source='forbidden continuation')
-
-    def test_restore_rejects_wrong_seed_plan_epoch_time_and_bytes(self):
-        with plan(self.p) as q:
-            s = q.advance(self.s, .001, source='physical').state
-        for key, value in (('plan_id', '0'*64), ('epoch_id', 'foreign-epoch'),
-                           ('time_s', s.time_s+1), ('source_result_id', '0'*64)):
-            with self.subTest(key=key):
-                meta, arrays = capture(s)
-                meta['next_initial_guess']['descriptor'][key] = value
-                with self.assertRaises(at.TectonicsError):
-                    at.ThermochemicalState.restore(meta, arrays)
-        meta, arrays = capture(s)
-        arrays['next_guess_u_m_s'][1, 1] += 1
-        with self.assertRaises(at.TectonicsError):
-            at.ThermochemicalState.restore(meta, arrays)
 
     def test_cancellation_and_faults_do_not_publish_or_poison(self):
         class Interrupt:

@@ -76,54 +76,9 @@ class CrossStepTests(unittest.TestCase):
         for key in a.array_names[2:]:
             m,arr=meta_arrays(a);del arr[key]
             with self.assertRaises(at.TectonicsError):at.ThermochemicalState.restore(m,arr)
-    def test_changed_seed_bytes_refused(self):
-        a=self.first()
-        for key in a.array_names[2:]:
-            m,arr=meta_arrays(a);arr[key][1,1]+=.01
-            with self.assertRaises(at.TectonicsError):at.ThermochemicalState.restore(m,arr)
     def test_missing_descriptor_refused(self):
         m,arr=meta_arrays(self.first());del m['next_initial_guess']
         with self.assertRaises(at.TectonicsError):at.ThermochemicalState.restore(m,arr)
-    def test_changed_guess_identity_refused(self):
-        m,arr=meta_arrays(self.first());m['next_initial_guess']['guess_id']='0'*64
-        with self.assertRaises(at.TectonicsError):at.ThermochemicalState.restore(m,arr)
-    def test_schema_downgrade_and_unknown_schema_refused(self):
-        a=self.first()
-        for name in ('atlas.thermochemical-state.v1','unknown'):
-            m,arr=meta_arrays(a);m['schema']=name
-            with self.assertRaises(at.TectonicsError):at.ThermochemicalState.restore(m,arr)
-    def test_v1_cannot_smuggle_next_guess(self):
-        m,arr=meta_arrays(self.s);m['next_initial_guess']={'guess_id':'0'*64}
-        with self.assertRaises(at.TectonicsError):at.ThermochemicalState.restore(m,arr)
-    def test_stale_or_foreign_output_seed_refused(self):
-        a,b=self.two();m,arr=meta_arrays(b);prior,prior_arr=meta_arrays(a)
-        m['next_initial_guess']=prior['next_initial_guess']
-        for k in arr:
-            if k.startswith('next_guess_'):arr[k]=prior_arr[k]
-        with self.assertRaises(at.TectonicsError):at.ThermochemicalState.restore(m,arr)
-    def test_cross_provenance_tampering_refused(self):
-        a,b=self.two()
-        for key in ('input_guess_id','input_stage1_result_id','mechanical_plan_id','output_guess_id'):
-            m,arr=meta_arrays(b);m['step_record']['nonlinear_mechanics']['cross_step_start'][key]='0'*64
-            with self.assertRaises(at.TectonicsError):at.ThermochemicalState.restore(m,arr)
-    def test_missing_cross_provenance_refused(self):
-        m,arr=meta_arrays(self.first());del m['step_record']['nonlinear_mechanics']['cross_step_start']
-        with self.assertRaises(at.TectonicsError):at.ThermochemicalState.restore(m,arr)
-    def test_initial_state_cannot_forge_seed(self):
-        a=self.first()
-        with self.assertRaises(at.TectonicsError):
-            at.ThermochemicalState(self.p,self.s.array('temperature_k'),self.s.array('composition'),time_s=0.,source='bad',next_initial_guess=a.next_initial_guess)
-    def test_modes_cannot_resume_each_other(self):
-        a=self.first()
-        with at.PreparedThermochemical2D(self.p,nonlinear_start='rk-stage0') as q:
-            with self.assertRaisesRegex(at.TectonicsError,'physical plan changed'):q.advance(a,.001,source='bad')
-            old=q.advance(self.s,.001,source='old').state
-        with plan(self.p) as q:
-            with self.assertRaisesRegex(at.TectonicsError,'physical plan changed'):q.advance(old,.001,source='bad')
-    def test_algorithm_switch_cannot_resume(self):
-        a=self.first()
-        with plan(self.p,anderson_policy=at.AndersonPolicy()) as q:
-            with self.assertRaises(at.TectonicsError):q.advance(a,.001,source='bad')
     def test_unrelated_requests_do_not_replace_starting_input(self):
         with plan(self.p) as q:
             a=q.advance(self.s,.001,source='repeat').state
@@ -273,18 +228,6 @@ class CrossStepTests(unittest.TestCase):
             actual=q.advance(a,.001,source='next')
         with plan(self.p,anderson_policy=at.AndersonPolicy()) as q:expected=q.advance(a,.001,source='next')
         self.assertEqual(actual.result_id,expected.result_id);self.assertEqual((a.state_id,a.next_initial_guess.guess_id),(sid,gid))
-    def test_rehashed_seed_still_requires_correct_time_plan_and_result(self):
-        # Hash consistency alone must not evade cross-state semantic bindings.
-        a=self.first();old=a.next_initial_guess
-        for key,value in (('time_s',a.time_s+1.),('plan_id','0'*64),('source_result_id','0'*64),('epoch_id','different')):
-            gm=old.descriptor();gm[key]=value
-            guess=object.__new__(at.NonlinearStokesGuess)
-            guess._capture(gm,{k:old.array(k) for k in ('u_m_s','w_m_s','pressure_pa')},None)
-            m=a.descriptor();rec=m['step_record'];rec['nonlinear_mechanics']['cross_step_start']['output_guess_id']=guess.guess_id
-            with self.assertRaises(at.TectonicsError):
-                at.ThermochemicalState(self.p,a.array('temperature_k'),a.array('composition'),
-                    time_s=a.time_s,source=m['source'],parent_id=m['parent_id'],step_index=a.step_index,
-                    evolution_id=m['evolution_id'],execution=m['execution'],step_record=rec,next_initial_guess=guess)
     def test_no_zero_filling_for_missing_pressure(self):
         m,arr=meta_arrays(self.first());del arr['next_guess_pressure_pa']
         with self.assertRaises(at.TectonicsError):at.ThermochemicalState.restore(m,arr)

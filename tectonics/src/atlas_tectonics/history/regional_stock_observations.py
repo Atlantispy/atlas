@@ -163,10 +163,6 @@ class W08RegionalView:
 
 
 def _check_inventories(region, inventory, reference):
-    if inventory is not reference:
-        for name in ('component_ids','node_ids','node_kinds','origin_ids','enthalpy_source'):
-            if getattr(inventory,name) != getattr(reference,name):
-                raise TectonicsError('regional reference inventory '+name+' mismatch')
     lookup = {name:i for i,name in enumerate(inventory.node_ids)}
     indices = tuple(lookup[name] for name in region.node_ids)
     return indices

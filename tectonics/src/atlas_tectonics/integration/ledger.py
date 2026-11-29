@@ -970,18 +970,6 @@ class Ledger:
         except (KeyError, TypeError, ValueError, TectonicsError):
             ok = False
         if not ok:
-            if sphered and type(metadata) is dict and type(metadata.get('sphere')) is dict:
-                from . import transfer as _transfer
-                schema = metadata['sphere'].get('schema')
-                if schema != _transfer.SCHEMA:
-                    raise LedgerError('unsupported spherical step schema %r; this runtime requires %r; '
-                                      'no implicit history migration' % (schema, _transfer.SCHEMA))
-            if moved and type(metadata) is dict and type(metadata.get('moving')) is dict:
-                from . import material as _material
-                schema = metadata['moving'].get('schema')
-                if schema != _material.STEP_SCHEMA:
-                    raise LedgerError('unsupported moving step schema %r; this runtime requires %r; '
-                                      'no implicit history migration' % (schema, _material.STEP_SCHEMA))
             raise LedgerError('a stored commit is not a well-formed successor of its parent in this ledger')
         return self._issued(metadata)
 

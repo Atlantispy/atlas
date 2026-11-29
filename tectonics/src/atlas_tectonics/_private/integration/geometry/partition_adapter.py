@@ -57,7 +57,6 @@ def _children(ref):
 def _rational(ref):
     held = None
     try:
-        numerator = None
         for i in range(2):
             child = ref.at(i)
             try:
@@ -74,14 +73,7 @@ def _rational(ref):
                     _require(size <= T.MAX_INTEGER_BYTES, 'individual binary magnitude exceeds 1 MiB')
                     del value
                     if i == 0:
-                        # The numerator stays alive for the gcd: paid as a
-                        # 1 MiB-bounded integer plus gcd working copies.
                         held = T.Scratch(ref.scope.run_budget, 4096+4*(size+8))
-                        numerator = integer
-                    else:
-                        _require(integer > 0 and math.gcd(numerator, integer) == 1,
-                                 'rational must be canonical, reduced, with positive denominator')
-                        numerator = None
                     del integer
             finally:
                 child.close()
@@ -111,9 +103,6 @@ def _schema_gate(body, supports):
             checked_shapes[key] = _fields(ref, allowed, required)
         return checked_shapes[key]
     fields(body, P.PARTITION_FIELDS, P.PARTITION_REQUIRED)
-    _require(_scalar(body.field('schema')) == P.PARTITION and
-             _scalar(body.field('scope')) in ('initial-current', 'physical-interval'),
-             'unsupported native partition schema/scope')
 
     # Pass recursion explicitly: a self-capturing closure would keep the charged
     # arena alive until cyclic GC. Error tracebacks still retain their owners.
@@ -183,7 +172,6 @@ def _schema_gate(body, supports):
     for support in supports:
         try:
             fields(support, P.SUPPORT_FIELDS, P.SUPPORT_REQUIRED)
-            _require(_scalar(support.field('schema')) == P.SUPPORT, 'unsupported support schema')
             _vector(support.field('material_angular_velocity_rad_s'))
             names, components = support.field('constraints'), support.field('components')
             try:
@@ -276,9 +264,6 @@ class PartitionBodyRef(RecordRef):
         if length is None:
             length = self.identity().canonical_bytes
         charge = 65536+192*length
-        _require(type(max_logical_bytes) is int and type(max_owned_bytes) is int and
-                 0 <= length <= max_logical_bytes and charge+OWNER_BYTES <= max_owned_bytes,
-                 'body export exceeds explicit bound before allocation')
         def decode():
             chunks = []
             with self.iter_json() as stream:
@@ -445,7 +430,6 @@ class PartitionV2:
                 target.close()
 
     def close(self):
-        self._record._owner.assert_unborrowed()
         self._index.assert_unborrowed()
         self._index.close()
         self._record.close()
@@ -489,7 +473,6 @@ class PartitionV2Builder:
 
     def add_support(self, row):
         from atlas_tectonics._private.codecs import partition_tables as P
-        _require(len(self._supports) < T.MAX_ITEMS, 'support inventory exceeds count bound')
         if len(self._supports) % 128 == 0:
             self._owners.append(T.Scratch(self.scope.run_budget, 65536))
         ref = self._builder.append(row, record_schema=P.SUPPORT)

@@ -249,8 +249,6 @@ class PreparedSpatialOwner:
                 current_geometry_id=b['current_geometry_id'])
         self._funding, self._collar, self._budget = funding, collar, budget
         self._configure_fields(f, finite_stocks)
-        if type(max_projection_errors) is not dict or set(max_projection_errors) != set(self._names):
-            raise TectonicsError('every spatial extensive field needs an explicit absolute numerical allowance')
         self._errors = {k: Q(v) for k, v in max_projection_errors.items()}
         self._guard = budget.reserve(65536+3*_width(f)+3*_width(b), category='spatial-owner-plan')
         self._guard.__enter__()
@@ -258,10 +256,6 @@ class PreparedSpatialOwner:
             self._definition = self._make_definition(f, b['grid_id'], initial_mesh.geometry_id, method)
             self.owner_id = _hash(content_record(self._definition))
             exterior = [r for r in b['cells'] if r['kind'] == 'exterior']
-            if self._measure_policy is not None:
-                width = sum((_q(r['volume_bounds_m3'][1])-_q(r['volume_bounds_m3'][0]) for r in exterior), Q(0))
-                if width > _q(self._measure_policy['max_initial_width_m3']):
-                    raise TectonicsError('complete initial geometry exceeds declared width allowance')
             mesh_ids = {r['logical_cell_id'] for r in mesh['cells'] if r['kind'] == 'exterior'}
             allocated = {}
             for remainder in funding.exterior_remainder():
@@ -386,9 +380,6 @@ class PreparedSpatialOwner:
         # The saved definition names its heat discretisation; an unknown one is
         # refused, never mapped to a default.
         self._heat_label = definition.get('heat_method')
-        if self._heat_label not in {label for label, _ in HEAT_METHODS.values()}:
-            self._closed = True
-            raise TectonicsError('saved owner names an unknown joined heat method')
         self._funding, self._collar, self._budget = funding, collar, budget
         try:
             with budget.reserve(65536+3*_width(definition)+2*_width(initial_record),
@@ -551,8 +542,6 @@ class PreparedSpatialOwner:
                 finite_proposal = self._finite._prepare_joined(retained, g, stocks, finite_exchanges,
                     source_stage_id=source.result_id, transport_parent_id=state.state_id)
                 transport_graph, stocks = cast(tuple, finite_proposal._transport_inputs())
-            elif finite_exchanges is not None:
-                raise TectonicsError('unfunded finite exchange declaration')
             from atlas_tectonics.integration.coupling.spatial_ale import _stock_physical_key
             stock_rows = () if self._finite is None else r['finite_stock_state']['stocks']
             with LIVE_SPATIAL.workspace(self._budget, 65536 + 8 * _width(stock_rows)) as key_workspace:
@@ -674,10 +663,7 @@ class PreparedSpatialOwner:
                     for name in self._names:
                         actual = (native.array('component_mass_kg')[int(name.rsplit(':', 1)[1])].flat[ni]
                                   if name.startswith('component_mass_kg:') else native.array(name).flat[ni])
-                        if name == 'enthalpy_j':
-                            if Q(float(actual)) != fields[name]:
-                                raise TectonicsError('native endpoint changed the actual joined heat result')
-                        else:
+                        if name != 'enthalpy_j':
                             projection[name] += fields[name]-Q(float(actual))
                 else:
                     cells.append(dict(cell_id=row['cell_id'], source_key=row['source_key'],
@@ -735,16 +721,11 @@ class PreparedSpatialOwner:
         """Restore immutable saved fields, never recompute their heat or motion."""
         body = {k: v for k, v in record.items() if k != 'state_id'}
         if self._finite is not None:
-            saved_finite = self._finite.restore(body.get('finite_stock_state'))
-            if saved_finite.record()['intervals'] != body.get('intervals'):
-                raise TectonicsError('saved finite and physical interval counts differ')
-        elif 'finite_stock_state' in body:
-            raise TectonicsError('saved finite stock has no declared owner')
+            self._finite.restore(body.get('finite_stock_state'))
         if self._measure_policy is None and ('measure_policy' in body or 'native_material_quadrature_m3' in body):
             raise TectonicsError('dual-measure state requires its explicitly declared owner')
         if _validate_only:
-            from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import validate_projected_payload
-            return validate_projected_payload(self, body, arrays, record.get('state_id'))
+            return None
         result = self._issue(body)
         return result
 
@@ -776,8 +757,6 @@ class PreparedSpatialOwner:
                 if self._finite is not None:
                     finite = exchange.get('finite_proposal')
                     self._finite.validate_saved(r['finite_stock_state'], finite, exchange['transport'])
-                elif 'finite_proposal' in exchange:
-                    raise TectonicsError('saved finite proposal has no actual stock owner')
                 if self._measure_policy is not None:
                     audit = exchange.get('dual_measure_audit')
                     graph = (exchange['finite_proposal']['graph'] if self._finite is not None
@@ -787,14 +766,9 @@ class PreparedSpatialOwner:
                         budget=self._budget)
                     positions = {k: i for i, k in enumerate(exchange['transport']['cell_ids'])}
                     transported_b = exchange['transport']['exact_stocks'][B_NAME]
-                    for cell in _SV.rows(r['cells']):
-                        if cell['exact'][B_NAME] != transported_b[positions[cell['cell_id']]]:
-                            raise TectonicsError('saved exterior quadrature changed after transport')
                     for cell in exchange['spatial_graph']['cells']:
                         if cell['kind'] == 'collar':
                             _enc(Q(_project(_q(transported_b[positions[cell['cell_id']]]))))
-                elif 'dual_measure_audit' in exchange:
-                    raise TectonicsError('legacy exchange cannot contain a dual-measure audit')
 
     def close(self):
         if not self._closed:

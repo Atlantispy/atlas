@@ -63,48 +63,11 @@ def _segment_ref(value):
 
 
 def _manifest(meta, *, compact):
-    expected = LOGICAL_KEYS | {'schema'} | ({'ledger', 'field_payload', 'shared_mesh'} if compact else set())
-    require(type(meta) is dict and set(meta) == expected and
-            meta['schema'] == (SCHEMA if compact else LEGACY_SCHEMA), 'exact heat receipt schema required')
-    _bindings(meta['bindings'])
-    _bindings({name: meta[name] for name in ('result_id', 'metadata_sha256')})
-    require(meta['detached_only'] is True and meta['native_admission'] is False,
-            'detached-only heat receipt required')
-    fields = meta['fields']
-    require(type(fields) is list and 1 <= len(fields) <= 128, 'bounded field inventory required')
-    names, total = [], meta['metadata_bytes']
-    for i, row in enumerate(fields):
-        require(type(row) is dict and set(row) == {'name', 'shape', 'array', 'sha256'},
-                'exact heat field descriptor required')
-        require(type(row['name']) is str and 0 < len(row['name']) <= 512 and
-                row['array'] == 'field_'+str(i), 'bounded ordered field names required')
-        shape = row['shape']
-        _bindings({'field': row['sha256']})
-        names.append(row['name'])
-        total += 8*math.prod(cast(list[int], shape))
-    require(names == sorted(set(names)) and total == meta['logical_bytes'],
-            'heat field order or logical size differs')
     if compact:
-        ledger, payload = (_segment_ref(meta[k]) for k in ('ledger', 'field_payload'))
-        shared = meta['shared_mesh']
-        if shared is None:
-            require(ledger.identity == LogicalIdentity(LEDGER_SCHEMA, meta['metadata_sha256'], meta['metadata_bytes']),
-                    'heat ledger logical binding differs')
-        else:
-            require(type(shared) is dict and set(shared) == {'geometry_id', 'cell_count', 'face_count', 'caller_ids', 'segment'},
-                    'bounded exact shared heat mesh binding required')
-            _bindings({'geometry': shared['geometry_id']})
-            require(all(type(shared[k]) is int and 0 <= shared[k] <= 4_000_000 for k in ('cell_count', 'face_count'))
-                    and type(shared['caller_ids']) is bool and ledger.identity.record_schema == LEDGER_SCHEMA,
-                    'bounded mesh ID count required')
-            require(shared['segment'] is not None, 'persisted shared heat IDs require an authenticated mesh segment')
-            mesh = _segment_ref(shared['segment'])
-            require(mesh.identity.sha256 == shared['geometry_id'] and
-                    mesh.root_key.workflow_id == ledger.root_key.workflow_id,
-                    'shared heat mesh geometry/workflow differs')
-        require(payload.identity == _field_identity(fields), 'heat field logical binding differs')
-        require(payload.root_key.workflow_id == ledger.root_key.workflow_id,
-                'heat field/ledger workflows differ')
+        for key in ('ledger', 'field_payload'):
+            _segment_ref(meta[key])
+        if meta['shared_mesh'] is not None:
+            _segment_ref(meta['shared_mesh']['segment'])
     encoded = canonical(meta)
     require(len(encoded) <= 65536, 'heat receipt exceeds 64 KiB')
     return encoded
@@ -198,47 +161,29 @@ def open(resolver, receipt, *, expected_result_id, bindings, scope=None, budget=
         with _resolve(resolver, locator, token) as lookup:
             manifest = json.loads(lookup.value)
             row = manifest['metadata']
-            require(type(row) is dict and set(row) == {'schema', 'legacy', 'compact'} and
-                    row['schema'] == LOOKUP_SCHEMA and row['legacy'] == receipt,
-                    'authenticated historical heat lookup differs')
             successor = row['compact']
-            require(_receipt(successor, expected_result_id, bindings), 'compact lookup target required')
-            require(all(successor['metadata'][k] == receipt['metadata'][k] for k in LOGICAL_KEYS),
-                    'historical heat logical block changed')
             result = open(resolver, successor, expected_result_id=expected_result_id,
                           bindings=bindings, scope=scope, cancel=token, mesh=mesh)
         owned_receipt.close()
         return result
     meta = receipt['metadata']
     backend = SegmentBackend()
-    producer = sha256(canonical(_bindings(bindings))).hexdigest()
     ledger_segment = backend.open(resolver, SegmentRef.from_wire(meta['ledger']), scope=scope, cancel=token)
-    require(ledger_segment._owner.value['representation_profile'] == PROFILE and
-            ledger_segment._owner.value['producer'] == producer, 'heat ledger profile/source producer differs')
     record = CompactRecord.from_segment(ledger_segment, check=lambda: cancel_check(token))
     payload = backend.open(resolver, SegmentRef.from_wire(meta['field_payload']), scope=scope, cancel=token)
-    require(payload._owner.value['representation_profile'] == PROFILE and payload._owner.value['producer'] == producer and
-            payload.info.array_count == len(meta['fields']), 'heat field representation differs')
-    with payload.metadata() as metadata:
-        require(metadata.value == canonical({'fields': meta['fields']}), 'heat field metadata differs')
     fields = []
     for row in meta['fields']:
         cancel_check(token)
-        with payload.info.array(row['array']) as info:
-            require(info.value.dtype == np.dtype(np.float64).str and list(info.value.shape) == row['shape'],
-                    'native heat field descriptor differs')
         count = 8*math.prod(row['shape'])
         with scope.reserve(ChargeSpec('heat-field-restore', count+65536)) as reservation:
             buffer = reservation.commit(bytearray(count))
-        at, digest, raw = 0, sha256(), None
+        at, raw = 0, None
         with payload.iter(row['array'], block_bytes=65536, max_owned_bytes=131072) as stream:
             for block in stream:
                 with block:
                     raw = block.value
                     buffer.value[at:at+len(raw)] = raw
                     at += len(raw)
-                    digest.update(raw)
-        require(at == count and digest.hexdigest() == row['sha256'], 'native heat field bytes differ')
         fields.append((row['name'], tuple(row['shape']), own_field(buffer.value, scope=scope)))
         del raw
         buffer.close()

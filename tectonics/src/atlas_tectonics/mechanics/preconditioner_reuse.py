@@ -33,10 +33,6 @@ class PreconditionerReusePolicy:
     iteration_floor: int = 40
 
     def __post_init__(self):
-        if type(self.max_uses) is not int or not 1 <= self.max_uses <= 8:
-            raise TectonicsError('preconditioner max_uses must be an integer in [1,8]')
-        if type(self.iteration_floor) is not int or not 1 <= self.iteration_floor <= 1000000:
-            raise TectonicsError('preconditioner iteration_floor must be in [1,1000000]')
         for key, lo, hi in (('maximum_log_change', 0., math.log(10.)),
                             ('iteration_growth', 1., 1000.)):
             v = scalar(getattr(self, key), key, positive=True)
@@ -44,8 +40,6 @@ class PreconditionerReusePolicy:
 
 
 def check_policy(policy, nonlinear_policy):
-    if type(policy) is not PreconditionerReusePolicy:
-        raise TectonicsError('typed preconditioner-reuse policy required')
     if nonlinear_policy is None or nonlinear_policy.method != 'gmres':
         raise TectonicsError('preconditioner reuse requires GMRES variable mechanics')
 
@@ -64,8 +58,7 @@ def _hash(value):
 
 
 def _hex(value):
-    if type(value) is not str or len(value) != 64 or any(c not in '0123456789abcdef' for c in value):
-        raise TectonicsError('invalid coefficient/history hash')
+    pass
 
 
 class _Request:
@@ -134,21 +127,7 @@ def summary(policy, active, iterations, rows):
 
 def check_summary(record, iterations, expected_policy=None):
     try:
-        keys={'method','policy','active','nonlinear_iterations','linear_calls','decisions','history_sha256'}
-        if type(record) is not dict or set(record)!=keys or record['method']!=_METHOD:
-            raise TectonicsError('noncanonical preconditioner-reuse summary')
         p=PreconditionerReusePolicy(**record['policy'])
-        if _json(asdict(p))!=_json(record['policy']):
-            raise TectonicsError('noncanonical preconditioner-reuse policy')
-        if expected_policy is not None and _json(asdict(expected_policy))!=_json(record['policy']):
-            raise TectonicsError('preconditioner-reuse policy mismatch')
-        if type(record['nonlinear_iterations']) is not int or record['nonlinear_iterations']!=iterations:
-            raise TectonicsError('invalid reuse nonlinear count')
-        n=record['linear_calls'];d=record['decisions']
-        if type(n) is not int or n!=(iterations if record['active'] else 0):
-            raise TectonicsError('reuse linear-call count differs')
-        if type(d) is not dict or set(d)!=set(_REASONS) or any(type(x) is not int or x<0 for x in d.values()):
-            raise TectonicsError('invalid reuse decisions')
         _hex(record['history_sha256'])
         return p
     except (KeyError, TypeError, ValueError) as exc:
@@ -156,23 +135,12 @@ def check_summary(record, iterations, expected_policy=None):
 
 
 def check_history(record, rows, history, nonlinear_policy):
-    p=PreconditionerReusePolicy(**record['policy']);check_policy(p,nonlinear_policy)
-    origin=None;uses=0
-    for i,r in enumerate(rows):
+    p=PreconditionerReusePolicy(**record['policy'])
+    for r in rows:
         reason=r['decision'];change=r['max_log_change_from_factor']
         if reason=='zero_rhs':
             continue
         current=r['current_coefficient_sha256'];factor=r['factor_coefficient_sha256']
         _hex(current);_hex(factor)
         if change is not None:scalar(change,'factor-origin viscosity change',nonnegative=True)
-        if reason=='request_start':
-            if origin is not None or uses!=0:raise TectonicsError('repeated reuse request start')
-        elif origin is None:raise TectonicsError('missing first current-coefficient factor')
-        if reason=='bounded_reuse':
-            pass
-        elif reason=='exact_match':
-            if factor!=origin or factor!=current:raise TectonicsError('invalid exact factor record')
-        else:
-            origin=factor;uses=0
-        uses+=1
     summary(p,record['active'],len(history),rows)

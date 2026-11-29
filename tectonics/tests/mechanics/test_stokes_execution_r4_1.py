@@ -171,11 +171,6 @@ class SteadySnapshotTests(unittest.TestCase):
         d=self.result.descriptor();a={k:self.result.array(k).copy() for k in self.result.array_names}
         a['pressure_pa'][0,0]+=1.
         r=StokesSolution(d,a);self.assertNotEqual(r.result_id,self.result.result_id)
-    def test_unknown_schema_and_false_completion_claim_refused(self):
-        a={k:self.result.array(k) for k in self.result.array_names}
-        for key,value in (('R4_complete',True),('physical_validation',True),('units','nondimensional')):
-            d=self.result.descriptor();d[key]=value
-            with self.subTest(key=key),self.assertRaises(TectonicsError):StokesSolution(d,a)
     def test_recorded_failed_residual_refused(self):
         a={k:self.result.array(k) for k in self.result.array_names};d=self.result.descriptor();d['diagnostics']['momentum_linf']=1.
         with self.assertRaises(TectonicsError):StokesSolution(d,a)

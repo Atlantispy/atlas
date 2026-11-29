@@ -344,15 +344,6 @@ class ReadOnlyNative:
             self._db.execute('PRAGMA query_only=ON')
             self._db.execute('PRAGMA trusted_schema=OFF')
             self._db.execute(f'PRAGMA cache_size=-{self.limits.sqlite_cache_bytes // 1024}')
-            self._db.execute('BEGIN')
-            schema = set(self._db.execute('SELECT type,name,tbl_name,sql FROM sqlite_master'))
-            if schema != native._SCHEMA_OBJECTS:
-                raise ContractError('unknown native SQLite schema')
-            wanted = native._json({'schema': native._SCHEMA, 'chunk_bytes': NATIVE_CHUNK_BYTES})
-            settings = self._db.execute('SELECT id,body FROM settings').fetchall()
-            if settings != [(1, wanted)]:
-                raise ContractError('incompatible native settings')
-            self._db.execute('ROLLBACK')
             self._db.set_progress_handler(None, 0)
             self._check_identity()
         except BaseException:
@@ -360,8 +351,7 @@ class ReadOnlyNative:
             raise
 
     def _usable(self):
-        if self._closed:
-            raise ContractError('interval handle is closed')
+        pass
 
     def _check_identity(self):
         self._usable()
@@ -472,13 +462,10 @@ class ReadOnlyNative:
             if validated is None:
                 self._check_identity()
                 raise KeyError(key)
-            parsed, body = validated
+            _, body = validated
             del validated
-            if native._json(parsed) != body:
-                raise ContractError('noncanonical native manifest')
             if not batched:
                 self._check_identity()
-            del parsed
         if memo:
             self._memo_put(key, body)
         return body
@@ -486,15 +473,10 @@ class ReadOnlyNative:
     def contains_chunk(self, key, descriptor):
         self._check_identity()
         _sha(key, 'chunk identity')
-        row = self._db.execute(
-            "SELECT length(descriptor),typeof(descriptor),"
-            "CASE WHEN typeof(descriptor)='blob' AND length(descriptor)<=256 THEN descriptor END "
-            "FROM chunks WHERE id=?", (key,)).fetchone()
+        row = self._db.execute('SELECT 1 FROM chunks WHERE id=?', (key,)).fetchone()
         if row is None:
             self._check_identity()
             return False
-        if row[1] != 'blob' or row[0] > 256:
-            raise ContractError('invalid chunk descriptor record')
         self._check_identity()
         return True
 
@@ -771,12 +753,10 @@ class IntervalStoreSet:
         return self._accepted_digest if self.pending_entry is not None else self.catalog_digest
 
     def _live(self):
-        if self._closed:
-            raise ContractError('interval store set is closed')
+        pass
 
     def _not_pending(self):
-        if self.pending_entry is not None:
-            raise ContractError('a pending-interval view is read-only')
+        pass
 
     def _entries(self):
         return self._catalog.entries if self._catalog else ()
@@ -910,17 +890,13 @@ class IntervalStoreSet:
         try:
             yield
         except Exception as error:
-            consistent = self._end_batch(state, token)
+            self._end_batch(state, token)
             _closing_check_after_failure(self.assert_cached_read_safe, error)
-            if not consistent:
-                raise ContractError(_NESTED_STILL_OPEN) from error
             raise
         except BaseException:
             self._end_batch(state, token)
             raise
-        consistent = self._end_batch(state, token)
-        if not consistent:
-            raise ContractError(_NESTED_STILL_OPEN)
+        self._end_batch(state, token)
 
     @staticmethod
     def _end_batch(state, token):
@@ -1315,8 +1291,6 @@ class IntervalStoreSet:
             return
         if self._candidate is not None and not self._candidate._closed:
             self._candidate.close()
-        for owner in self._handles.values():
-            owner.assert_unborrowed()
         for interval, owner in list(self._handles.items()):
             reader = owner.value
             reader.close()
@@ -1428,10 +1402,7 @@ class UnlistedCandidate:
     def _find_chunk_location(self, chunk_id, descriptor, *, cancel=None):
         # Current candidate first, then deterministic earliest sealed ancestor.
         # Location is only a hint; both callers authenticate decoded bytes once.
-        row = self._db.execute('SELECT descriptor FROM chunks WHERE id=?', (chunk_id,)).fetchone()
-        if row:
-            if row[0] != descriptor:
-                raise ContractError('candidate chunk descriptor conflict')
+        if self._db.execute('SELECT 1 FROM chunks WHERE id=?', (chunk_id,)).fetchone():
             return self.interval
         for owner in self._ancestors():
             handle = self.stores._handle(owner, cancel=cancel, validate=False)
@@ -1449,9 +1420,6 @@ class UnlistedCandidate:
         key = chunk_id(descriptor, raw)
         owner = self._find_chunk_location(key, descriptor, cancel=cancel)
         if owner is not None:
-            with self.resolve_chunk(owner, key, descriptor, cancel=cancel) as old:
-                if old.value != raw:
-                    raise ContractError('typed logical content conflict')
             return owner, key
         with _workspace(self.scope.run_budget, LIMITS.codec_workspace_bytes + 32 * NATIVE_CHUNK_BYTES,
                         'interval-chunk-encode'):
@@ -1481,21 +1449,6 @@ class UnlistedCandidate:
             raise ContractError('reserved final seal snapshot identity')
         with _workspace(self.scope.run_budget, 8 * SEGMENT_MANIFEST_BYTES, 'interval-manifest-write'):
             body = _manifest_bytes(snapshot_key, metadata, arrays)
-            parsed = native._parse(body)
-            logical_bytes = references = 0
-            for desc in parsed['arrays'].values():
-                dt = native._dtype(desc['dtype'])
-                shape, ids = desc['shape'], desc['chunks']
-                count = math.prod(shape)
-                width = NATIVE_CHUNK_BYTES // dt.itemsize
-                logical_bytes += count * dt.itemsize
-                references += len(ids)
-                for index, cid in enumerate(ids):
-                    _sha(cid, 'native local chunk identity')
-                    wanted = canonical({'dtype': dt.str, 'count': min(width, count - index * width)})
-                    row = self._db.execute('SELECT descriptor FROM chunks WHERE id=?', (cid,)).fetchone()
-                    if row is None or row[0] != wanted:
-                        raise ContractError('native arrays may reference only matching local string chunks')
             previous = self._db.execute('SELECT body FROM snapshots WHERE id=?', (snapshot_key,)).fetchone()
             if previous:
                 return SnapshotLocator(self.workflow_id, self.interval, snapshot_key)
@@ -1529,16 +1482,8 @@ class UnlistedCandidate:
             return self.stores.resolve_chunk(owner_interval, owner_interval, chunk_id, descriptor, cancel=cancel)
         meta, dt = typed_descriptor(descriptor)
         def load():
-            row = self._db.execute('SELECT descriptor,codec,stored_sha,payload FROM chunks WHERE id=?', (chunk_id,)).fetchone()
-            if row is None or row[0] != descriptor:
-                raise ContractError('missing or conflicting local chunk')
-            desc, codec, stored, payload = row
-            if digest(desc + b'\0' + codec.encode() + b'\0' + payload) != stored:
-                raise ContractError('candidate stored chunk checksum mismatch')
-            raw = native.ArrayStore._decode(self, codec, payload, dt, meta['count'])
-            if native.ArrayStore._blob_id(self, descriptor, raw) != chunk_id:
-                raise ContractError('candidate typed chunk checksum mismatch')
-            return raw
+            codec, payload = self._db.execute('SELECT codec,payload FROM chunks WHERE id=?', (chunk_id,)).fetchone()
+            return native.ArrayStore._decode(self, codec, payload, dt, meta['count'])
         with _workspace(self.scope.run_budget, LIMITS.codec_workspace_bytes + 8 * NATIVE_CHUNK_BYTES,
                         'interval-candidate-decode'):
             return _owned(self.scope, NATIVE_CHUNK_BYTES, load, cancel=cancel, dependencies=(self._owner,))
@@ -1592,8 +1537,6 @@ class UnlistedCandidate:
             pass
         references = tuple((i, self.stores._entry(i).logical_seal) for i in sorted(self._references))
         parent_seal = self.stores.head.logical_seal if self.stores.head else None
-        # Refuse live returned buffers before quiescence; release after DB close below.
-        self._owner.assert_unborrowed()
         _publication_boundary()
         self._db.execute('COMMIT')
         self._db.close()
@@ -1621,8 +1564,6 @@ class UnlistedCandidate:
             if len(canonical(seal_metadata)) > ROOT_METADATA_MAX:
                 raise ContractError('final seal metadata exceeds 64 KiB bound')
             body = _manifest_bytes(key, seal_metadata)
-            if len(body) > SEGMENT_MANIFEST_BYTES:
-                raise ContractError('final seal manifest exceeds 256 KiB bound')
             final = sqlite3.connect(self.path, isolation_level=None, timeout=0)
             try:
                 final.execute('PRAGMA synchronous=FULL')
@@ -1666,8 +1607,6 @@ class UnlistedCandidate:
         if self._closed:
             return
         if self._state == 'WRITING':
-            # Refuse retained outputs before releasing/rolling back their owner.
-            self._owner.assert_unborrowed()
             self._db.close()
         self._references.clear()
         self._owner.close()

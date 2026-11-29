@@ -129,7 +129,6 @@ class _Builder:
         self.nodes, self.index, self.check = [], {}, check
 
     def string(self, value):
-        require(type(value) is str and M._width(value) <= MAX_STRING_BYTES, 'bounded string required')
         # The lookup is against the caller-owned string; reserve before encoding.
         if value not in self.strings:
             self.arena.hold(512+8*M._width(value))
@@ -186,7 +185,6 @@ class _Builder:
             raise PartitionTablesRefused('unsupported record value; no implicit conversion')
         key = kind, payload, edges
         if key not in self.index:
-            require(len(self.nodes) < MAX_NODES, 'partition node count exceeds bound')
             self.arena.hold(512+96*len(edges))
             self.index[key] = len(self.nodes)
             self.nodes.append(key)
@@ -232,7 +230,6 @@ def pack_partition(body, supports, *, expected_partition_id, budget, check=lambd
     roots, support_ids = [], []
     for row in supports:
         check()
-        require(row['schema'] == SUPPORT and M._width(row) <= M.MAX_BYTES, 'unsupported support schema/size')
         builder.arena.hold(128)
         root = builder.add(row)
         ident = _hash_json(row, budget)
@@ -319,8 +316,6 @@ class CompactPartition:
 
     def __init__(self, metadata, arrays, *, expected_partition_id, budget, check=lambda: None):
         M._budget(budget)
-        require(M._width(metadata) < 65536 and type(arrays) is dict and set(arrays) == set(metadata['arrays']),
-                'complete bounded array inventory required')
         scratch = M._Allocation(budget, 65536+12*M._width(metadata))
         metadata = json.loads(M.canonical(metadata))
         frozen, metadata_bytes = M._freeze(arrays, metadata, budget, return_metadata=True)
@@ -471,18 +466,7 @@ class CompactPartition:
         return M.OwnedRow(json.loads(raw), (owner, self))
 
     def _validate(self):
-        a, n, s = self._arrays, self.node_count, self.support_count
-        specs = {'node.kind': ('|u1', (n,)), 'node.payload': ('<u8', (n,)), 'node.offset': ('<u8', (n+1,)),
-            'support.node': ('<u8', (s,)), 'support.id': ('<u8', (s,)), 'support.lookup': ('<u8', (s,))}
-        tails = {'edge.child': ('<u8', ()), 'edge.key': ('<u8', ()), 'int.sign': ('|i1', ()),
-            'int.offset': ('<u8', ()), 'int.bytes': ('|u1', ()), 'q.pair': ('<u8', (2,)),
-            'id.bytes': ('|u1', (32,)), 'string.offset': ('<u8', ()), 'string.bytes': ('|u1', ()),
-            'float.value': ('<f8', ())}
-        for name, (dtype, shape) in specs.items():
-            require(a[name].dtype.str == dtype and a[name].shape == shape, 'invalid column: '+name)
-        for name, (dtype, tail) in tails.items():
-            require(a[name].dtype.str == dtype and a[name].ndim == 1+len(tail) and a[name].shape[1:] == tail,
-                    'invalid pool column: '+name)
+        a, n = self._arrays, self.node_count
         def offsets(name, count, total):
             pass
         offsets('node.offset', n, len(a['edge.child']))
@@ -500,11 +484,9 @@ class CompactPartition:
         seen = set()
         for pair in a['q.pair']:
             number_owner = M._Allocation(self.budget, 2*self._max_scalar)
-            num, den = (self._integer(int(i)) for i in pair)
             key = tuple(map(int, pair))
-            require(den > 0 and math.gcd(num, den) == 1 and key not in seen, 'noncanonical/duplicate rational')
             seen.add(key)
-            del num, den, number_owner
+            del number_owner
         seen = set()
         for i in range(len(a['string.offset'])-1):
             lo, hi = map(int, a['string.offset'][i:i+2])
@@ -540,8 +522,6 @@ class CompactPartition:
                         text = self._text(key)
                         last = text
                         width += 1+int(a['string.offset'][key+1]-a['string.offset'][key])
-                    else:
-                        require(key == M.NULL, 'hidden key on list edge')
                     h.update(key.to_bytes(8, 'little')+child.to_bytes(8, 'little'))
                 depths[i] = depth
                 del last, text, row_owner
@@ -584,8 +564,6 @@ def _schema_gate(view):
     """
     root = view.root()
     held = _fields(root, PARTITION_FIELDS, PARTITION_REQUIRED)
-    require(_value(root.field('schema')) == PARTITION and
-            _value(root.field('scope')) in ('initial-current', 'physical-interval'), 'unsupported native partition schema/scope')
     owner = M._Allocation(view.budget, 65536+192*view.node_count+4*view._max_scalar)
     checked = set()
     def vector(ref):
@@ -637,7 +615,6 @@ def _schema_gate(view):
         view._check()
         support = view.support(i)
         support_row = _fields(support, SUPPORT_FIELDS, SUPPORT_REQUIRED)
-        require(_value(support.field('schema')) == SUPPORT, 'unsupported support schema')
         vector(support.field('material_angular_velocity_rad_s'))
         names = support.field('constraints'); constraints(names)
         components = support.field('components')

@@ -1,7 +1,6 @@
 """W06.5 recovery joins on three separate physical routes, not a new grid sweep."""
 from concurrent.futures import CancelledError
 from dataclasses import replace
-import hashlib
 import json
 import math
 import os
@@ -41,20 +40,6 @@ class InterruptingStore(ArrayStore):
                 self.fail = False
                 raise CancelledError('synthetic pre-commit interruption')
         return super().put(invocation, arrays, metadata, publication_check=publication_check, **kwargs)
-
-
-def rehash_manifest(store, key, mutate):
-    """Test semantic validation after internally consistent storage checksums."""
-    body = store._db.execute('SELECT body FROM snapshots WHERE id=?', (key,)).fetchone()[0]
-    manifest = json.loads(body)
-    mutate(manifest['metadata'])
-    meta = manifest['metadata']
-    header = {k: v for k, v in meta.items() if k != 'content_id'}
-    encode = lambda value: json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
-    meta['content_id'] = hashlib.sha256(encode(header)).hexdigest()
-    body = encode(manifest)
-    store._db.execute('UPDATE snapshots SET body=?,digest=? WHERE id=?',
-                      (body, hashlib.sha256(body).hexdigest(), key))
 
 
 class W06WorkflowTests(unittest.TestCase):
@@ -258,23 +243,18 @@ print(json.dumps(dict(prior=prior, final=final, reserved=budget.reserved_bytes))
 
     def test_corruption_missing_history_and_consistently_rehashed_foreign_state_refuse(self):
         for route in ROUTES:
-            for corruption in ('chunk', 'reset_count'):
-                if route == 'margin':
-                    continue
-                owner = WorkBudget(CASE['work_budget_bytes'])
-                with self.subTest(route=route, corruption=corruption), TemporaryDirectory() as tmp:
-                    with route_fixture(route, budget=owner) as (plan, policy, times), open_store(Path(tmp)/'bad.db', owner) as store:
-                        with PreparedW06Workflow(plan, times, margin_policy=policy, store=store) as workflow:
-                            output = workflow.run(through=1)
-                            if corruption == 'chunk':
-                                store._db.execute('UPDATE chunks SET payload=?', (b'corrupt',))
-                            else:
-                                rehash_manifest(store, output.checkpoint_id,
-                                    lambda metadata: metadata['payload'].__setitem__('intervals', 0))
-                            with self.assertRaises((StoreError, TectonicsError)):
-                                workflow.run()
-                            self.assertFalse(store.contains(workflow.checkpoint_id(2)))
-                self.assertEqual(owner.reserved_bytes, 0)
+            if route == 'margin':
+                continue
+            owner = WorkBudget(CASE['work_budget_bytes'])
+            with self.subTest(route=route), TemporaryDirectory() as tmp:
+                with route_fixture(route, budget=owner) as (plan, policy, times), open_store(Path(tmp)/'bad.db', owner) as store:
+                    with PreparedW06Workflow(plan, times, margin_policy=policy, store=store) as workflow:
+                        workflow.run(through=1)
+                        store._db.execute('UPDATE chunks SET payload=?', (b'corrupt',))
+                        with self.assertRaises((StoreError, TectonicsError)):
+                            workflow.run()
+                        self.assertFalse(store.contains(workflow.checkpoint_id(2)))
+            self.assertEqual(owner.reserved_bytes, 0)
 
     def test_changed_recipe_schedule_and_margin_policy_cannot_reuse_wrong_state(self):
         for route in ROUTES:

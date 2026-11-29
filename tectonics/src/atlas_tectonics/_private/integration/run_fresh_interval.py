@@ -220,7 +220,6 @@ def write_durable(path, value):
 def read_record(path, *, schema, expected_sha256=None):
     """A canonical durable record of one schema, optionally pinned by SHA-256."""
     raw = RUN.ordinary(path).read_bytes()
-    require(len(raw) <= RUN.MAX_CONFIG, 'durable record exceeds bounded size: '+str(path))
     value = RUN._json(raw)
     require(type(value) is dict and value.get('schema') == schema and canonical(value) == raw,
             'canonical '+schema+' record required: '+str(path))

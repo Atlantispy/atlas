@@ -78,9 +78,7 @@ class GeometryIndex:
         self.feature_ids=ids;first=self.features[0].geometry
         self.spherical=type(first) is SphericalGeometry
         for f in self.features:
-            if self.spherical:
-                if f.geometry.chart.sphere!=first.chart.sphere:raise GeometryError('index sphere/frame mismatch')
-            elif f.geometry.frame_id!=first.frame_id:raise GeometryError('index planar frame mismatch')
+            if not self.spherical and f.geometry.frame_id!=first.frame_id:raise GeometryError('index planar frame mismatch')
         vertices=sum(f.geometry.vertex_count for f in self.features)
         if vertices>self.limits.max_vertices:raise GeometryError('index vertex budget exceeded')
         self._guard=self.budget.reserve(512*vertices+2048*len(features)+16384,category='geometry-index-retained')

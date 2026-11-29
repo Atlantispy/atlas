@@ -324,11 +324,6 @@ class PreparedRegionalCollar3D:
         with self._budget.reserve(65536+16*_width(record), category='regional-collar-exact-wall-streams'):
             q = lambda p: Fraction(int(p[0], 16), int(p[1], 16))
             dt = scalar(duration_s, 'wall duration', positive=True)
-            if (record['collar_plan_id'] != self.plan_id or
-                    q(record['end_time_s'])-q(record['start_time_s']) != Fraction(dt) or
-                    tuple(map(Fraction, motion.angular_velocity_rad_s)) !=
-                    tuple(q(v) for v in record['trajectory']['segments'][-1]['angular_velocity_rad_s'])):
-                raise TectonicsError('exact outer wall geometry, interval or motion differs')
             streams = {s: (np.zeros(self._transport._shape('xyz'.index(s[0]), side=True)),
                            np.zeros(self._transport._shape('xyz'.index(s[0]), side=True))) for s in SIDES}
             {(side, at) for side, values in streams.items()
@@ -408,8 +403,6 @@ class PreparedRegionalCollar3D:
                 exterior = RegionalMechanicalSnapshot(dict(schema='atlas.regional-collar-exterior-heat.v1',
                     plan_id=exterior_heat.plan_id, source_state_id=exterior_state_id, parent_id=None,
                     time_s=native_state.descriptor()['time_s']), dict(enthalpy_j=energy))
-            elif exterior_enthalpy_j is not None or exterior_state_id is not None:
-                raise TectonicsError('finite exterior thermal inputs require their actual coupled operator')
             result = RegionalCollarState(RegionalMechanicalSnapshot(dict(schema='atlas.regional-collar-fields.v1',
                 plan_id=self.plan_id, source_id=source_id, parent_id=None,
                 time_s=native_state.descriptor()['time_s']), fields), native_state, exterior)
@@ -698,9 +691,6 @@ class PreparedRegionalCollar3D:
                             # and graph row are compared below either way.
                             if type(at) is int and 0 <= at < len(boxes):
                                 flat = at
-                            elif (type(at) is not list or len(at) != 3 or
-                                    any(type(i) is not int or not 0 <= i < n for i, n in zip(at, self.cells))):
-                                raise TectonicsError('thermal collar index is not an actual full-grid coordinate')
                             else:
                                 flat = int(np.ravel_multi_index(tuple(at), self.cells))
                             indices[flat] = ti

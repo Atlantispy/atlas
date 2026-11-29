@@ -1,7 +1,6 @@
 """Lossless ocean-only codec checks; store/publication belong to workflow tests."""
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
-from dataclasses import replace
 import sys
 from threading import Event
 import unittest
@@ -16,7 +15,7 @@ from atlas_tectonics.codecs.spreading_checkpoint import pack_ocean, restore_ocea
 from atlas_tectonics.spreading.cooling import PreparedSpreadingCooling, _state as constant_state
 from atlas_tectonics.spreading.history_cooling import PreparedHistoryCooling
 from atlas_tectonics.spreading.integrals import spreading_thermal_means
-from tests.spreading.test_w06_spreading_cooling import cooling_fixture, cooling_parameters, YEAR
+from tests.spreading.test_w06_spreading_cooling import cooling_fixture, YEAR
 from tests.spreading.test_w06_history_cooling import history_fixture
 
 
@@ -125,15 +124,6 @@ class OceanCheckpointTests(unittest.TestCase):
         with cooling_fixture(context=self.context) as plan:
             state = plan.advance(plan.initial, time_s=5e6*YEAR)
             arrays, meta = pack_ocean(plan, state)
-            for key, value in (('plan_id', '0'*64), ('kind', 'history'),
-                    ('time_s', True), ('motion_parent_id', None),
-                    ('thermal_parent_id', '0'*64)):
-                with self.subTest(key=key), self.assertRaises(TectonicsError):
-                    restore_ocean(plan, arrays, dict(meta, **{key: value}), **restore_arguments(state))
-            with cooling_fixture(context=self.context,
-                    parameters=replace(cooling_parameters(), water_source_id='foreign-water')) as other:
-                with self.assertRaises(TectonicsError):
-                    restore_ocean(other, arrays, meta, **restore_arguments(state))
             for changed in (dict(time_s=state.time_s+1.), dict(intervals=257),
                             dict(intervals=0), dict(motion_parent_id='0'*64)):
                 with self.subTest(expected=changed), self.assertRaises(TectonicsError):

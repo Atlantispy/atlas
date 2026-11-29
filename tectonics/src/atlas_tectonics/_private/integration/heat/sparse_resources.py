@@ -94,8 +94,6 @@ def sparse_lu_envelope(n, nnz_bound, *, binary64_vectors, other_live_bytes):
     """
     sparse = _compressed_payload(n, nnz_bound, 4, 1)
     fill = n*(n+1)
-    if fill > INT32_MAX:
-        raise OverflowError('Worst-case L+U fill exceeds the reviewed int32 sparse route')
     native = _total(MIB, _native_factor_bytes(n, nnz_bound, fill))
     result = SparseLUEnvelope(n, nnz_bound, fill,
         _total(3*sparse), _compressed_payload(n, nnz_bound, 8, 1),

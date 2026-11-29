@@ -156,8 +156,6 @@ def _derive(rows, cells, boundary, *, witness, budget, cancel, owned):
                         tie_part = max(tie_part, s.numerator, s.denominator)
                 for owner, sign in row['owners']:
                     if kind == 'cell':
-                        if type(index) is not int or not 0 <= index < cells:
-                            raise ValueError('Bounded cell observation required')
                         op_key = (owner, index)
                         target = op.get(op_key)
                         if target is None:

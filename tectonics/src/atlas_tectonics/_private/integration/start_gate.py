@@ -238,7 +238,6 @@ def _hex64(value):
 
 def release_cap_bytes(available_bytes):
     """The packaged run's in-run tree-RSS cap with ``available_bytes`` free at admission; refuses when nothing is left."""
-    require(_bytes(available_bytes), 'the release cap needs the positive integer available memory')
     cap = available_bytes - GATE.FLOOR_BYTES - RELEASE_OS_RESERVE_BYTES
     require(cap > 0, 'this machine has no memory left for a run after the 1 GiB floor and the OS reserve')
     return cap
@@ -246,15 +245,10 @@ def release_cap_bytes(available_bytes):
 
 def release_gate_bytes(predicted_peak_bytes):
     """The predicted peak with a fifth more (rounded up) and the free floor, in exact bytes."""
-    require(_bytes(predicted_peak_bytes), 'the release start gate needs a positive integer predicted peak')
     return predicted_peak_bytes + -(-predicted_peak_bytes // 5) + GATE.FLOOR_BYTES
 
 
 def release_guard_limits(admitted):
     """guard_limits of a packaged run: the admission's cap, the floor and the machine's memory as the ledger."""
-    require(type(admitted) is dict and admitted.get('schema') == RELEASE_SCHEMA
-            and admitted.get('rss_cap_bytes') == release_cap_bytes(admitted.get('available_bytes'))
-            and _bytes(admitted.get('physical_bytes')),
-            'release guard limits need an admitted release decision')
     return {'rss_bytes': admitted['rss_cap_bytes'], 'free_floor_bytes': GATE.FLOOR_BYTES,
             'start_available_bytes': admitted['gate_bytes'], 'logical_budget_bytes': admitted['physical_bytes']}

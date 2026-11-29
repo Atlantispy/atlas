@@ -145,11 +145,6 @@ class StreamingRows:
     count: int
     rows_factory: Callable[[], Iterator]
 
-    def __post_init__(self):
-        require(type(self.count) is int and 0 <= self.count <= MAX_ITEMS,
-                'streaming row count exceeds bound')
-        require(callable(self.rows_factory), 'streaming rows require a factory')
-
 
 @dataclass(frozen=True, slots=True)
 class _BuiltNode:

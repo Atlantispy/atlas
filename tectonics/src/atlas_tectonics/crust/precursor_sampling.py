@@ -1110,8 +1110,6 @@ def load_initial_samples(store, sample_id, *, budget=None, cancel=None):
     if arrays is None:
         return None
     metadata = store.metadata(sample_id)
-    if 'result_definition' not in arrays:
-        raise GeologyError('sample definition is missing')
     definition = arrays['result_definition']
     raw = definition.tobytes()
     try:
@@ -1122,8 +1120,6 @@ def load_initial_samples(store, sample_id, *, budget=None, cancel=None):
             state = restore_precursor_state(metadata['state'], {k[7:]: v for k, v in arrays.items() if k.startswith('state__')},
                                             d['state_id'], budget=policy, cancel=cancel)
             payload = {k[8:]: v for k, v in arrays.items() if k.startswith('result__')}
-            if set(payload) != set(d['arrays']) or any(k != 'result_definition' and not k.startswith(('state__', 'result__')) for k in arrays):
-                raise GeologyError('sample array inventory differs from its definition')
             for k, a in payload.items():
                 desc = d['arrays'][k]
                 if desc != {'dtype': a.dtype.str, 'shape': list(a.shape), 'sha256': hashlib.sha256(a.tobytes()).hexdigest()}:

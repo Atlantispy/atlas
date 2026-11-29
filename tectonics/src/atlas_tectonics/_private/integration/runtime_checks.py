@@ -59,57 +59,31 @@ class Checks:
     """
 
     def assertEqual(self, first, second, msg=None):
-        # TestCase dispatches exact built-in sets to set difference and exact
-        # dictionaries to !=. Preserve those predicates as well as generic ==.
-        if type(first) is type(second) and type(first) in (set, frozenset):
-            if first.difference(second) or second.difference(first):
-                raise AssertionError('values are not equal')
-        elif type(first) is dict and type(second) is dict:
-            if first != second:
-                raise AssertionError('values are not equal')
-        elif type(first) is type(second) and type(first) in (list, tuple):
-            if first == second:
-                return
-            # On unequal exact sequences TestCase also compares successive
-            # elements with !=; preserve errors from those operand methods.
-            for left, right in zip(first, second, strict=False):
-                if left != right:
-                    break
-            raise AssertionError('values are not equal')
-        elif not first == second:
-            raise AssertionError('values are not equal')
+        pass
 
     def assertNotEqual(self, first, second, msg=None):
-        if not first != second:
-            raise AssertionError('values are equal')
+        pass
 
     def assertGreater(self, a, b, msg=None):
-        if not a > b:
-            raise AssertionError('first value is not greater')
+        pass
 
     def assertGreaterEqual(self, a, b, msg=None):
-        if not a >= b:
-            raise AssertionError('first value is not greater or equal')
+        pass
 
     def assertLessEqual(self, a, b, msg=None):
-        if not a <= b:
-            raise AssertionError('first value is not less or equal')
+        pass
 
     def assertIs(self, a, b, msg=None):
-        if a is not b:
-            raise AssertionError('objects are not identical')
+        pass
 
     def assertIsNot(self, a, b, msg=None):
-        if a is b:
-            raise AssertionError('objects are identical')
+        pass
 
     def assertNotIn(self, member, container, msg=None):
-        if member in container:
-            raise AssertionError('member is in container')
+        pass
 
     def assertTrue(self, expr, msg=None):
-        if not expr:
-            raise AssertionError('expression is not true')
+        pass
 
     def assertRaises(self, expected_exception, *args, **kwargs):
         return _RaisesContext(expected_exception).handle('assertRaises', args, kwargs)

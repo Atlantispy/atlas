@@ -200,8 +200,6 @@ def assemble(rows, cell_count, boundary, *, witness, budget,
 
 
 def _assemble(rows, cell_count, boundary, *, witness, cancel, gmp):
-    if not isinstance(witness, dict) or not witness:
-        raise ValueError('Explicit nonempty witness required')
     witness_json = json.dumps(witness, sort_keys=True, separators=(',', ':'), allow_nan=False)
     boundary_identity = _boundary_signature(boundary, gmp, cancel)
     with localcontext() as context:
@@ -220,15 +218,6 @@ def _assemble(rows, cell_count, boundary, *, witness, cancel, gmp):
             for key in keys:
                 _check(cancel)
                 kind, index = key
-                if kind == 'cell':
-                    if type(index) is not int or not 0 <= index < cell_count:
-                        raise ValueError('Cell observation outside the original cell ordering')
-                elif kind not in ('wall', 'power'):
-                    raise ValueError('Observation kind must be cell, wall or power')
-                elif index not in boundary:
-                    raise ValueError('Boundary observation has no explicit prescribed value')
-                elif boundary[index][0] != ('temperature' if kind == 'wall' else 'power'):
-                    raise ValueError('Boundary observation kind does not match its declaration')
                 bounds = tuple(_q(value, gmp) for value in row['bounds'][key])
                 weights.append((key, _rounded(bounds, 'face '+fid, gmp)))
                 for owner, sign in owners:

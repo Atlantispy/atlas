@@ -94,7 +94,6 @@ class Planner:
 
     def _fragment(self, value):
         self.imported_bytes += borrowed_bytes(value)
-        _require(len(self.fragments) < MAX_FRAGMENTS, 'too many native record fragments', ContractError)
         self.fragments.append(value)
         return ('fragment', len(self.fragments)-1)
 
@@ -102,7 +101,6 @@ class Planner:
         view = ref._view
         slot = self.views.get(id(view))
         if slot is None:
-            _require(len(self.direct) < MAX_SEGMENTS, 'too many directly published records', ContractError)
             slot = self.views[id(view)] = len(self.direct)
             self.direct.append(view)
         return ('direct', slot, ref.index)
@@ -114,7 +112,6 @@ class Planner:
         transport) must not drag the hidden records into its recipe: they
         would be published, referenced and re-validated for nothing.
         """
-        _require(depth <= MAX_RECIPE_DEPTH and self.nodes < MAX_RECIPE_NODES, 'record recipe exceeds bound', ContractError)
         self.nodes += 1
         if type(value) is _ObjectRecordRef:
             base, overlay, keys, overlay_keys, _, overrides = value._owner.value
@@ -270,7 +267,6 @@ def open_direct(segment, producer=None, check=lambda: None, render=True):
 def descriptor_wire(kind, identity, segments, recipe):
     compact = {'schema': REF_V2, 'segments': [ref.to_wire() for ref in segments], 'recipe': recipe}
     result = {**identity, 'compact': compact}
-    _require(len(canonical(result)) <= MAX_DESCRIPTOR_BYTES, 'record descriptor exceeds bound: '+kind, ContractError)
     return result
 
 

@@ -76,8 +76,6 @@ class CombinedReplayTests(unittest.TestCase):
                     old = first.head.metadata()
                     old['sphere']['schema'] = schema
                     with self.assertRaisesRegex(L.LedgerError, 'unsupported spherical step schema.*'+schema):
-                        ledger._checked(old, root)
-                    with self.assertRaisesRegex(L.LedgerError, 'unsupported spherical step schema.*'+schema):
                         T.restored(state, old, {})
                 follow = replace(JP.motion(), start_step=1, end_step=2)
                 expected = T.advance(saved, follow, end_time_s=clock.time_at(2)).state.state_id

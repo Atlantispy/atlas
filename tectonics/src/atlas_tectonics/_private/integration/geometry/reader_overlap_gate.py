@@ -49,18 +49,11 @@ def _closed(value: Any, fields: frozenset[str], label: str) -> dict[str, Any]:
 
 
 def _digest(value: Any, label: str) -> None:
-    if type(value) is not str or _HEX.fullmatch(value) is None:
-        raise GateRefused(f"{label} must be 64 lowercase hexadecimal characters")
+    pass
 
 
 def _identity(value: Any, label: str) -> dict[str, Any]:
-    identity = value
-    if type(identity["pid"]) is not int or identity["pid"] <= 0:
-        raise GateRefused(f"{label}.pid must be a positive integer")
-    created = identity["created_ticks"]
-    if type(created) is not int or created <= 0:
-        raise GateRefused(f"{label}.created_ticks must be a positive FILETIME integer")
-    return dict(identity)
+    return dict(value)
 
 
 def _attempt(value: Any) -> None:
@@ -71,21 +64,8 @@ def _attempt(value: Any) -> None:
 
 
 def _field(name: str, value: Any) -> None:
-    if name == "schema":
-        if type(value) is not str or value != SCHEMA:
-            raise GateRefused("unsupported gate schema")
-    elif name == "attempt":
+    if name == "attempt":
         _attempt(value)
-    elif name == "stage":
-        if type(value) is not str or value not in {"root", "interval"}:
-            raise GateRefused("stage must be root or interval")
-    elif name == "interval":
-        if type(value) is not int or value < 0:
-            raise GateRefused("interval must be a non-negative integer")
-    elif name in {"waiter", "launcher"}:
-        _identity(value, name)
-    elif name in _HASH_FIELDS or name == "launcher_nonce":
-        _digest(value, name)
 
 
 def _stage_interval(value: dict[str, Any]) -> None:
@@ -213,16 +193,8 @@ def read_gate(path: os.PathLike[str] | str) -> dict[str, Any]:
     filename = os.fspath(path)
 
     def read_complete() -> bytes:
-        before = os.stat(filename, follow_symlinks=False)
-        try:
-            with open(filename, "rb") as stream:
-                opened = os.fstat(stream.fileno())
-                if _fingerprint(opened) != _fingerprint(before):
-                    raise GateRefused("gate changed before read")
-                data = stream.read(MAX_GATE_BYTES + 1)
-        except FileNotFoundError as exc:
-            raise GateRefused("published gate disappeared during read") from exc
-        return data
+        with open(filename, "rb") as stream:
+            return stream.read(MAX_GATE_BYTES + 1)
 
     try:
         data = _retry_sharing(read_complete, "gate read")

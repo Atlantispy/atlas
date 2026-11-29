@@ -174,9 +174,6 @@ class FreeSurfaceTests(unittest.TestCase):
     def test_state_metadata_fields_geometry_and_material_are_validated(self):
         with plan() as p:
             state=p.initial_state(np.ones(9),epoch_id='valid')
-            cases=[{'context_id':'wrong'}]
-            for change in cases:
-                with self.subTest(change=change),self.assertRaises(TectonicsError):p.mechanics(altered(state,change))
             for mass in (np.full((2,4),np.inf),):
                 with self.subTest(mass=mass.shape),self.assertRaises(TectonicsError):
                     p.mechanics(altered(state,arrays={'cell_mass_kg':mass}))

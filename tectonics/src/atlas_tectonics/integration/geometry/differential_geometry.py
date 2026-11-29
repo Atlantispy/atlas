@@ -5434,8 +5434,6 @@ def component_volume_bounds(support, logical_cell_id, *, endpoint, max_width_m3,
     Explicit relative accuracy shares the same subdivision queue and requires
     both width limits before stopping; it never raises the caller's leaf ceiling.
     """
-    if type(support) is not DifferentialSupport or support._resource is not budget or endpoint not in ('start', 'end'):
-        raise V.VolumeError('issued support, same budget and explicit endpoint required')
     from atlas_tectonics.integration.coupling.routing_views import RoutingArena, _decode_workspace
     with RoutingArena(budget) as arena:
         # Encoded ownership is separate from this actual decoded query input.

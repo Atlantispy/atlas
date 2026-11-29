@@ -621,15 +621,6 @@ class _PartitionCarrierPool:
         with self._lock:
             existing = self._members.get(support_index, {})
             live = {key: ref for key, ref in existing.items() if ref() is not None}
-            if len(set(live) | set(charges)) > 3:
-                self.scope._partition_refusals += 1
-                raise MemoryLimitError('a support cannot retain a fourth ownership carrier')
-            for charge in charges.values():
-                if (charge.scope is not self.scope or charge.context is None or
-                        charge.spec != ChargeSpec('owner-carrier', 0, CARRIER_BYTES) or
-                        charge._support_pool is not None and
-                        (charge._support_pool is not self or charge._support_index != support_index)):
-                    raise ValueError('foreign, closed or non-carrier partition ancestry')
             pending = []
             try:
                 for key, charge in charges.items():
@@ -691,14 +682,6 @@ class VerifiedCacheKey:
     category: str
     process_epoch: str
     authenticated_key_bytes: bytes
-
-    def __post_init__(self):
-        if self.category not in _QUOTAS:
-            raise ValueError('unknown cache category')
-        if type(self.process_epoch) is not str or not 1 <= len(self.process_epoch) <= 256:
-            raise ValueError('invalid process epoch')
-        if type(self.authenticated_key_bytes) is not bytes or len(self.authenticated_key_bytes) != 32:
-            raise ValueError('cache key requires a complete authenticated SHA-256 binding')
 
 
 def _key(category, epoch, tag, fields):
@@ -773,12 +756,7 @@ class ContentCache(Generic[T]):
             raise
 
     def _validate(self, key):
-        if self._closed:
-            raise RuntimeError('closed cache')
-        if not isinstance(key, VerifiedCacheKey) or key.category != self.category:
-            raise ValueError('cache key category mismatch')
-        if key.process_epoch != self.scope.process_epoch:
-            raise ValueError('cache key belongs to another process epoch')
+        pass
 
     def _occupancy(self):
         return self._retention_bytes

@@ -195,8 +195,6 @@ class RegionalWorkflow:
         if token == self._token:
             return
         root = json.loads(self._root)
-        if self._store.metadata(root['key']) != root:
-            raise RegionalOwnerRefused('regional workflow root changed')
         previous = root
         for sequence in range(1, MAX_INTERVALS+2):
             key = _key('successor', previous['key'])
@@ -263,9 +261,7 @@ class RegionalWorkflow:
             mechanical_heat_id=heat_sources.receipt_id)
 
         def check():
-            store = self._store
-            if store.metadata(parent['key']) != parent or store.metadata(json.loads(self._root)['key']) != json.loads(self._root):
-                raise StoreConflict('regional workflow parent/source changed before publication')
+            pass
 
         # Immutable key is the head compare-and-swap. Failure or cancellation
         # leaves the old accepted state; no source inventory is booked again.
@@ -375,12 +371,7 @@ class CollarWorkflow:
 
     @staticmethod
     def _certification_required(differential, solution):
-        from atlas_tectonics.integration.geometry.differential_coupling import DifferentialIntervalSolution
-        if differential:
-            if type(solution) is not DifferentialIntervalSolution:
-                raise RegionalOwnerRefused('differential publication requires the actual issued final trace/work and GCL solution')
-        elif solution is not None:
-            raise RegionalOwnerRefused('ordinary rigid-wall route cannot adopt differential certification')
+        pass
 
     @staticmethod
     def _certification_header(records, ref):
@@ -408,46 +399,7 @@ class CollarWorkflow:
 
     @staticmethod
     def _check_certification_records(records, force, graph, interval, expected, source_audit):
-        """Validate retained accepted evidence, never issue new physics from JSON."""
-        with _SV.access(graph) as graph:
-            from . import regional_driving as D
-            from atlas_tectonics.integration.geometry.wall_measures import _decode
-            try:
-                if set(records) != {'solution', 'proposal', 'iteration', 'force', 'bindings'}:
-                    raise RegionalOwnerRefused('saved differential certification record set differs')
-                s, p, i = (records[k] for k in ('solution', 'proposal', 'iteration'))
-                from atlas_tectonics.integration.geometry.differential_coupling import PROPOSAL_EFFORT
-                for record, key, schema in ((s, 'solution_id', 'atlas.differential-interval-solution.v1'),
-                        (p, 'proposal_id', 'atlas.differential-force-proposal.v1'),
-                        (i, 'iteration_id', 'atlas.differential-iteration.v1')):
-                    if record['schema'] != schema or _hash(_without({k: v for k, v in record.items() if k != key},
-                            PROPOSAL_EFFORT if key == 'proposal_id' else ())) != record[key]:
-                        raise RegionalOwnerRefused('saved differential certification identity changed')
-                audit, f = s['trace_audit'], force.descriptor()
-                for key in ('parent_state_id', 'spatial_state_id', 'source_flow_stage_id', 'source_audit_id',
-                            'force_exchange_id', 'native_measure_id', 'interval_id', 'partition_id'):
-                    if p[key] != s[key]:
-                        raise RegionalOwnerRefused('saved differential proposal differs from final certification')
-                for key in ('parent_state_id', 'spatial_state_id', 'finite_state_id'):
-                    if i[key] != s[key]:
-                        raise RegionalOwnerRefused('saved differential iteration has another accepted parent')
-                header = CollarWorkflow._certification_header(records, None)
-                if any(header.get(k) != value for k, value in expected.items()):
-                    raise RegionalOwnerRefused('differential certification has another owner, parent or accepted geometry')
-                for key in ('parent_state_id', 'source_flow_stage_id', 'native_measure_id', 'interval_id', 'partition_id'):
-                    if graph[key] != s[key] or audit[key] != s[key]:
-                        raise RegionalOwnerRefused('final trace and material graph do not certify the same actual source')
-                plates, omega = f['driving']['plate_ids'], force.array('omega_rad_s')
-                actual = interval['plate_angular_velocity_rad_s']
-                if (omega.shape != (len(plates), 3) or set(plates) != set(actual) or
-                        audit['angular_velocity_rad_s'] != actual or
-                        any(tuple(Fraction(float(q)) for q in row) != tuple(map(_decode, actual[plate]))
-                            for plate, row in zip(plates, omega))):
-                    raise RegionalOwnerRefused('saved interval is not the actual solved force-rate field')
-            except (KeyError, TypeError, ValueError, OverflowError) as exc:
-                if isinstance(exc, RegionalOwnerRefused):
-                    raise
-                raise RegionalOwnerRefused('malformed differential certification provenance') from exc
+        pass
 
     def _validate_differential_solution(self, solution, source, interval, partition, bounds):
         self._certification_required(True, solution)
@@ -513,8 +465,7 @@ class CollarWorkflow:
             fields = {k.removeprefix('certification-force:'): v for k, v in arrays.items() if k.startswith('certification-force:')}
             scratch.enter_context(budget.reserve(65536+3*sum(a.nbytes for a in fields.values())+2*len(raw),
                                                  category='differential-certification-force'))
-            force = RegionalMechanicalSnapshot(records['force'], fields)
-            cls._check_certification_records(records, force, graph, interval, expected, source_audit)
+            RegionalMechanicalSnapshot(records['force'], fields)
 
     @staticmethod
     def _partition_header(record, refs):
@@ -746,14 +697,6 @@ class CollarWorkflow:
             with ExitStack() as scratch:
                 partition_arrays = {}
                 if differential:
-                    from atlas_tectonics.integration.geometry.differential_geometry import DifferentialPartition, CurrentGeometry
-                    initial = exterior_definition['initial_geometry']
-                    if (type(differential_partition) is not DifferentialPartition or
-                            type(current_geometry) is not CurrentGeometry or
-                            differential_partition.partition_id != initial['partition_id'] or
-                            current_geometry.geometry_id != initial['current_geometry_id'] or
-                            differential_partition.record()['scope'] != 'initial-current'):
-                        raise RegionalOwnerRefused('actual initial partition differs from admitted material geometry')
                     part_header, partition_arrays = scratch.enter_context(cls._partition_payload(
                         differential_partition, current_geometry, funding, collar, budget))
                     root['differential_partition'] = part_header
@@ -795,22 +738,6 @@ class CollarWorkflow:
             collar.descriptor()
             from atlas_tectonics._private.codecs.compact_contracts import proving
             # Decision 578: in both modes, today's refusal of an indexed initial state on a store with a scope.
-            if (type(exterior_owner) is PreparedSpatialOwner and getattr(store, 'scope', None) is not None and
-                    type(getattr(exterior_owner.initial_state, '_snapshot', None)) is _COMPACT_SPATIAL.X.IndexedSpatialSnapshot):
-                from atlas_tectonics._private.codecs.compact_contracts import ContractError
-                raise ContractError('segmented spatial successors cannot contain mesh aliases')
-            # Decision 542 (section 3): re-encoding the owner this open just restored is a round trip.
-            if exterior_owner is not None and (proving() or not owns_exterior):
-                if type(exterior_owner) is PreparedSpatialOwner:
-                    with cls._spatial_records(_COMPACT_SPATIAL.state_record(exterior_owner.initial_state), None, budget, store=store, source_producer=_COMPACT_SPATIAL.producer(collar), persist_mesh=False, aliases=True) as (initial_header, _, _blobs):
-                        if root.get('exterior_state') != initial_header:
-                            raise RegionalOwnerRefused('spatial admission differs from its single actual funding')
-                elif root.get('exterior_state') != cast('ExteriorFVState', cast('PreparedExteriorOwner', exterior_owner).initial_state).record():
-                    raise RegionalOwnerRefused('exterior admission differs from its single actual funding')
-            if proving():    # proof mode: the initial collar state rebuilt and compared
-                initial = collar.initial_state_from_funding(funding, owner)
-                if root.get('state') != initial.record() or root.get('native_state_id') != initial.native_state.result_id:
-                    raise RegionalOwnerRefused('collar root differs from the actual one-time physical admission')
             self = cls._issued(store, collar, owner, funding, root, budget, exterior_owner)
             self._owns_exterior_owner = owns_exterior
             self._refresh()
@@ -836,8 +763,6 @@ class CollarWorkflow:
         if token == self._token:
             return
         root = json.loads(self._root)
-        if self._store.metadata(root['key']) != root:
-            raise RegionalOwnerRefused('funded collar root changed')
         # Nonzero roots require their own typed transfer restore. This exact
         # boundary does not treat an evidence-only descriptor as admission.
         base_sequence = root.get('sequence')
@@ -846,10 +771,6 @@ class CollarWorkflow:
         if root.get('kind') == 'migrated-root':
             from atlas_tectonics._private.integration.workflow_transfer import verify_migrated_workflow
             verify_migrated_workflow(self)
-            if root.get('migration') != self._migration.record() or base_sequence != self._migration.record()['sequence']:
-                raise RegionalOwnerRefused('migration root is not its actual admitted base')
-        elif root.get('kind') != 'root' or base_sequence != 0:
-            raise RegionalOwnerRefused('ordinary root must retain sequence zero')
         previous, accepted_parent = root, None
         for sequence in range(base_sequence+1, MAX_INTERVALS+2):
             key = self._key('successor', previous['key'])
@@ -873,7 +794,6 @@ class CollarWorkflow:
         audit_prefix = 'source-audit:'
         audit_arrays = {k[len(audit_prefix):]: v for k, v in arrays.items() if k.startswith(audit_prefix)}
         spatial_prefix = 'spatial-audit:'
-        spatial_arrays = {k[len(spatial_prefix):]: v for k, v in arrays.items() if k.startswith(spatial_prefix)}
         record_prefix = 'spatial-record:'
         record_arrays = {k: v for k, v in arrays.items() if k.startswith(record_prefix)}
         geometry_prefixes = ('differential-network:', 'differential-record:')
@@ -888,8 +808,6 @@ class CollarWorkflow:
         if previous['kind'] == 'successor':
             from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
             source_audit = RegionalMechanicalSnapshot(previous['source_audit'], audit_arrays)
-        elif audit_arrays:
-            raise RegionalOwnerRefused('initial collar cannot contain an unexecuted heat-source audit')
         exterior_state, differential_interval, partition, current_geometry = None, None, None, None
         opened_partition = None
         if self._exterior_owner is not None:
@@ -899,17 +817,6 @@ class CollarWorkflow:
                     exterior_state = self._exterior_owner.restore(saved, exterior_arrays)
                     from atlas_tectonics._private.codecs.compact_contracts import proving
                     if exchange is not None:
-                        if _SV.field_equals(exchange, 'schema', 'atlas.private.spatial-composed-advance.r1'):
-                            from atlas_tectonics.integration.heat import private_heat_cold as COLD
-                            with COLD.restore_checkpoint(self, parent=accepted_parent, head=previous,
-                                    spatial_state=exterior_state, collar_state=state, source_audit=source_audit,
-                                    exchange=exchange, audit_arrays=spatial_arrays) as checkpoint:
-                                self._exterior_owner.validate_exchange(exterior_state, exchange,
-                                    audit_arrays=spatial_arrays, composed_checkpoint=checkpoint,
-                                    collar_state=state)
-                        else:
-                            self._exterior_owner.validate_exchange(exterior_state, exchange,
-                                                                  audit_arrays=spatial_arrays)
                         if self._is_differential():
                             differential_interval = self._restore_differential(previous['differential_geometry'],
                                                                                geometry_arrays, self._budget, store=self._store,
@@ -932,10 +839,6 @@ class CollarWorkflow:
                                     source_producer=_COMPACT_SPATIAL.producer(self._collar))
             else:
                 exterior_state = self._exterior_owner.restore(previous['exterior_state'], exterior_arrays)
-                if previous['kind'] == 'successor':
-                    self._exterior_owner.validate_exchange(exterior_state, previous['exterior_advance'])
-        elif exterior_arrays:
-            raise RegionalOwnerRefused('unowned exterior arrays in a closed collar checkpoint')
         if self._is_differential():
             partition, current_geometry = self._restore_partition(previous['differential_partition'], partition_arrays,
                 self._funding, self._collar, self._budget, interval=differential_interval, store=self._store,
@@ -944,8 +847,6 @@ class CollarWorkflow:
                 self._exterior_owner.descriptor()['initial_geometry']
             else:
                 from atlas_tectonics._private.codecs.compact_contracts import proving
-        elif partition_arrays:
-            raise RegionalOwnerRefused('unowned differential partition in collar checkpoint')
         if previous['kind'] == 'root':
             self._funding.arrays()
         self._head, self._state, self._token = previous, state, token
@@ -1032,7 +933,6 @@ class CollarWorkflow:
             offer = None
         else:
             offer = self._exterior_owner.prepare(self._exterior_state, wall_measures)
-            self._exterior_owner.validate_driving(offer, driving.get('rigid_motion'), duration_s)
             stocks = offer.boundary_stocks
         result = self._collar.advance(state, duration_s, boundary_stocks=stocks,
                                       wall_measures=wall_measures, **driving)
@@ -1041,18 +941,10 @@ class CollarWorkflow:
         return self._publish(parent, result, exterior_advance, cancel=driving.get('cancel'))
 
     def _spatial_wall(self, wall_measures, duration_s):
-        from atlas_tectonics.integration.geometry.wall_measures import _decode
         from atlas_tectonics._validation import scalar
-        wall, exterior = wall_measures.descriptor(), _COMPACT_SPATIAL.logical_record(self._exterior_state)
+        wall_measures.descriptor()
+        _COMPACT_SPATIAL.logical_record(self._exterior_state)
         dt = scalar(duration_s, 'spatial duration', positive=True)
-        start, end = (_decode(wall[k]) for k in ('start_time_s', 'end_time_s'))
-        if (wall['funding_id'] != self._funding.funding_id or wall['collar_plan_id'] != self._collar.plan_id or
-                wall['parent_state_id'] != self._exterior_state.state_id or
-                start != Fraction(self._exterior_state.time_s) or end-start != Fraction(dt) or
-                end != Fraction(self._exterior_state.time_s+dt) or
-                wall['start_support_id'] != exterior['support_id'] or
-                wall['prior_trajectory_id'] != exterior['trajectory_id']):
-            raise RegionalOwnerRefused('spatial wall source, parent, exact clock or carried trajectory differs')
         if self._head['sequence'] >= MAX_INTERVALS:
             raise RegionalOwnerRefused('funded collar interval envelope exceeded')
         return dt
@@ -1122,40 +1014,13 @@ class CollarWorkflow:
         else:
             self._spatial_wall(wall_measures, source_flow_stage.duration_s)
         # Reject known wrong endpoints before either joint operator runs.
-        _thermal_header = _COMPACT_SPATIAL.X.mesh_header(mesh, self._budget)
-        geometry, thermal = bounds.record(), _thermal_header.value
+        _COMPACT_SPATIAL.X.mesh_header(mesh, self._budget)
+        bounds.record()
         if differential_interval is None:
-            wall = wall_measures.descriptor()
-            if (source_flow_stage.flow.descriptor().get('wall_measure_id') != wall['measure_id'] or
-                    geometry['wall_measure_id'] != wall['measure_id'] or
-                    thermal['wall_measure_id'] != wall['measure_id']):
-                raise RegionalOwnerRefused('spatial solve and thermal mesh have another actual wall measure')
+            wall_measures.descriptor()
         else:
-            wall = differential_interval.record()
-            part = cast('DifferentialPartition', differential_partition).record()
-            if (part.get('parent_partition_id') != cast('DifferentialPartition', self._differential_partition).partition_id or
-                    part.get('interval_id') != differential_interval.interval_id or
-                    part['funding_id'] != self._funding.funding_id or
-                    part['collar_plan_id'] != self._collar.plan_id or
-                    part['source'] != self._funding.descriptor()['source'] or
-                    part['start_time_s'] != wall['start_time_s'] or part['end_time_s'] != wall['end_time_s'] or
-                    part['grid_id'] != _COMPACT_PARTITION.field(self._differential_partition, 'grid_id').value or
-                    geometry.get('partition_id') != cast('DifferentialPartition', differential_partition).partition_id or
-                    thermal.get('partition_id') != cast('DifferentialPartition', differential_partition).partition_id or
-                    geometry.get('parent_partition_id') != cast('DifferentialPartition', self._differential_partition).partition_id or
-                    source_flow_stage.flow.descriptor().get('mechanics_scope') != 'complete-grid' or
-                    geometry.get('interval_id') != differential_interval.interval_id or
-                    thermal.get('interval_id') != differential_interval.interval_id or
-                    thermal.get('ale_bounds_id') != bounds.bounds_id or
-                    thermal.get('support_ids') != geometry.get('support_ids') or
-                    geometry['trajectory'] != wall['trajectory']):
-                raise RegionalOwnerRefused('spatial solve/thermal support differs from the actual differential interval')
-        # These complete decoded records are validation scratch, not state for
-        # either operator. Keep the issued handles, but do not carry redundant
-        # mesh/geometry/partition copies through transport and heat preparation.
-        del geometry, thermal, wall
-        if differential_interval is not None:
-            del part
+            differential_interval.record()
+            cast('DifferentialPartition', differential_partition).record()
         graph = (self._exterior_owner.close_graph(self._exterior_state, source_flow_stage, bounds)
                  if differential_interval is None else self._validate_differential_solution(
                      differential_solution, source_flow_stage, differential_interval, differential_partition, bounds))

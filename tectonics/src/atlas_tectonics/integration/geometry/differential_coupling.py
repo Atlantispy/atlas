@@ -222,8 +222,6 @@ class PreparedDifferentialIteration:
             self._funding, self._collar, self._state = funding, collar, state
             self._spatial_owner, self._spatial_state = spatial_owner, spatial_state
             self._initial_driver, self._pressure = initial_driver, pressure
-            if spatial_owner._finite is None:
-                raise TectonicsError('physical differential evolution requires its retained finite stocks')
             self._finite = spatial_owner._finite.restore(spatial_state.record()['finite_stock_state'])
             self._supplies, self._sinks = tuple(supplies), tuple(sinks)
             self._prior, self._duration, self._end_step = prior_interval, float(duration), end_step

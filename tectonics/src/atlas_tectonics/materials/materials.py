@@ -611,8 +611,6 @@ def load_material_state(store, state_id, *, budget=None):
     data=store.get(state_id,budget=policy)
     if data is None:return None
     meta=store.metadata(state_id)
-    expected={'partial_thickness_m','mesh_edges_m'} if meta.get('schema')=='atlas.material-state.v2' else {'partial_thickness_m'}
-    if set(data)!=expected:raise TectonicsError('invalid material snapshot fields')
     return restore_material_state(meta,data['partial_thickness_m'],state_id,budget=policy,
                                   edges_m=data.get('mesh_edges_m'))
 

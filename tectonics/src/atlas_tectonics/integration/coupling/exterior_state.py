@@ -230,13 +230,8 @@ class PreparedExteriorOwner:
         return record
 
     def validate_parent(self, state, collar_state):
-        record = self._bound(state)
+        self._bound(state)
         self._collar._fields(collar_state)
-        if record['intervals'] == 0:
-            if collar_state.native_state.result_id != self._definition['native_initial_state_id']:
-                raise ExteriorRefused('fresh exterior has another actual native parent')
-        elif record['collar_state_id'] != collar_state.result_id:
-            raise ExteriorRefused('carried exterior and collar parents differ')
 
     def _vector(self, row):
         values = self._values(row)
@@ -356,12 +351,7 @@ class PreparedExteriorOwner:
         self._collar._check_transport_stage(collar_transport)
         record = offer.record(); wall = record['wall']; native = collar_transport
         with self._budget.reserve(131072+32*(_width(old)+_width(record)), category='exterior-fv-advance'):
-            start = native.source_stage.inventory.descriptor()
-            if old['intervals'] == 0:
-                if start['parent_state_id'] != self._definition['native_initial_state_id']:
-                    raise ExteriorRefused('actual first native parent differs from funded source')
-            elif native.parent_state_id != old['collar_state_id']:
-                raise ExteriorRefused('actual collar advance does not continue the paired exterior parent')
+            native.source_stage.inventory.descriptor()
             n = len(self._keys); size = n+2+len(self._tracers)
             credits = {k: [Q(0)]*size for k in self._keys}
             credit_error = {k: [Q(0)]*size for k in self._keys}

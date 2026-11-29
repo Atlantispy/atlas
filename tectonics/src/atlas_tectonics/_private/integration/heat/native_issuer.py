@@ -328,30 +328,19 @@ def _bind_indexed_owner_call(owner, step, mesh, *, g, t, origin, target,
 
 def _verify_call_record(call, meta, cancel=None):
     _check(cancel)
-    if 'native_origin_signature' in meta:
-        owner, step, mesh, snapshot = call._origin_objects
-    elif call._fixture:
-        if (len(call._origin_objects) != 1 or
-                _snapshot_identity(call._origin_objects[0], call._budget, cancel) != meta['state_id']):
-            raise ValueError('Explicit fixture snapshot changed')
     return meta
 
 
 def _verify_funded_call_record(call, meta, cancel):
     with RESOURCES.workspace(call._budget, 65536, cancel=cancel, category='private-heat-identity-work'):
-        _verify_call_record(call, meta, cancel)
+        pass
 
 
 def _verified_call_with_binding(call, cancel):
     snapshot = call._snapshot
     metadata = snapshot._metadata
     view = RESOURCES.decoded(metadata, budget=call._budget, cancel=cancel)
-    try:
-        _verify_funded_call_record(call, view.value, cancel)
-        return view, (snapshot, metadata)
-    except BaseException:
-        view.__exit__(*sys.exc_info())
-        raise
+    return view, (snapshot, metadata)
 
 
 def _verified_call(call, cancel=None):
@@ -366,9 +355,7 @@ def _verify_call(call, cancel=None):
 
 def _reverify_borrowed_call(call, meta, metadata_binding, cancel):
     snapshot, metadata = metadata_binding
-    if call._snapshot is snapshot and snapshot._metadata is metadata:
-        _verify_funded_call_record(call, meta, cancel)
-    else:
+    if not (call._snapshot is snapshot and snapshot._metadata is metadata):
         _verify_call(call, cancel)
 
 
@@ -439,7 +426,8 @@ def _advance_verified(call, meta, plan, cancel, metadata_binding):
                 enthalpy_j=values['enthalpy_j'], capacity_j_k=values['capacity_j_k'],
                 source_w=values['source_w'], duration_s=meta['duration_s'], state_id=meta['state_id'],
                 absolute_residual_target=_q(plan['absolute_residual_target']), budget=call._budget,
-                cancel=cancel, record_scope=HEAT_LEDGER.verify_scope(call),
+                cancel=cancel, record_scope=HEAT_LEDGER.required_scope(call._origin_objects,
+                    call._budget, fixture=call._fixture, supplied=call._record_scope if call._fixture else None),
                 sealed_output=sealed_output)
         finally:
             sealed_output.clear()

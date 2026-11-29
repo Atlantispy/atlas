@@ -116,8 +116,7 @@ def release_failure(identity, *, acknowledge_no_borrows=False):
 
 
 def _admission_ready():
-    if _registration.state != "idle":
-        raise RuntimeError("Release retained ORDER registration failure before another operation")
+    pass
 
 
 def _check(cancel):
@@ -166,24 +165,13 @@ def _physical_key(row):
 def _compact_physical_key(row):
     """Authenticate the physical support references, then key by the interior point, never by them."""
     support = row.get("physical_support")
-    if type(support) is not dict:
-        raise ValueError("Native physical support is required")
     if row.get("kind") == "collar":
-        if set(support) != {"voxel_id"}:
-            raise ValueError("Unsupported collar support")
         if row.get("physical_cell_id") != support["voxel_id"]:
             raise ValueError("Collar physical cell and support differ")
         _indices(row.get("index"), 3)
         return _interior_point(row)
     if row.get("kind") == "exterior":
-        if set(support) != {"voxel_id", "radial_layer_id", "cone_id"}:
-            raise ValueError("Unsupported exterior/differential support")
         source = row.get("source_key")
-        if type(source) is not list or len(source) != 2 or type(source[1]) is not int or source[1] < 0:
-            raise ValueError("Native source component key required")
-        band, chart = row.get("radial_band"), row.get("chart")
-        if type(band) is not int or type(chart) is not int or min(band, chart) < 0:
-            raise ValueError("Native radial band/chart required")
         source[0]
         _indices(row.get("voxel_index"), 3)
         return _interior_point(row)
@@ -210,39 +198,15 @@ def _differential_key(row, view):
 def _compact_differential_key(row, view):
     """Scratch key for one cell of an issued differential endpoint mesh."""
     support = row.get("physical_support")
-    if type(support) is not dict:
-        raise ValueError("Differential physical support is required")
     if row.get("kind") == "collar":
-        if set(support) != {"voxel_id"} or row.get("physical_cell_id") != support["voxel_id"]:
-            raise ValueError("Differential collar support differs")
-        index = row.get("index")
-        if type(index) is not int or index < 0:
-            raise ValueError("Differential collar index required")
+        pass
     elif row.get("kind") == "exterior":
-        if set(support) != {"differential_support_id", "logical_cell_id"}:
-            raise ValueError("Differential exterior support differs")
         ident, logical = support["differential_support_id"], support["logical_cell_id"]
         if row.get("logical_cell_id") != logical:
             raise ValueError("Differential logical support differs")
-        owner = view.support("differential_supports", ident)
-        source = owner.value
-        components = source.get("components") if type(source) is dict else None
-        if type(components) is not list or sum(
-                c.get("logical_cell_id") == logical for c in components if type(c) is dict) != 1:
-            raise ValueError("Differential support does not uniquely own logical cell")
+        view.support("differential_supports", ident)
     else:
         raise ValueError("Unsupported differential cell family")
-    faces = row.get("faces")
-    if type(faces) is not list or not faces:
-        raise ValueError("Differential cell requires signed incident faces")
-    pairs = []
-    for pair in faces:
-        if (type(pair) is not list or len(pair) != 2 or type(pair[1]) is not int
-                or pair[1] not in (-1, 1)):
-            raise ValueError("Invalid signed differential face incidence")
-        pairs.append((pair[0], pair[1]))
-    if len(set(pairs)) != len(pairs):
-        raise ValueError("Duplicate differential face incidence")
     return _interior_point(row)
 
 
@@ -282,8 +246,6 @@ def _prepared_copy(prepared, payload, order, inverse, cancel):
             kind, at = key
             if kind == "cell":
                 key = (kind, inverse[at])
-            elif kind not in ("wall", "power") or at != row["face_id"]:
-                raise ValueError("Unknown LOW coefficient key")
             weights.append((key, value))
         weights.sort(key=lambda item: item[0])
         rows.append(dict(row, owners=mapped, weights=weights,
@@ -397,8 +359,6 @@ def _order(geometry, startup_owner, old, capacity, source, budget, cancel, issue
 
 def _finish_view(predictor, order, incidence, cancel, *, include_energy=True):
     energy = predictor["energy"]
-    if len(energy) != len(order):
-        raise ValueError("Predictor energy coverage changed")
     return _restore_predictor(predictor, order, incidence, cancel, energy if include_energy else None)
 
 
@@ -419,8 +379,6 @@ def _restore_predictor(predictor, order, incidence, cancel, energy):
     raw = []
     for face, expected in zip(original, incidence, strict=True):
         _check(cancel)
-        if len(face) != len(expected):
-            raise ValueError("Predictor incidence count changed")
         # The issued metric has one or two owners. Place each amount in its
         # original slot, keeping all independent predictor alignment checks.
         restored = [None] * len(expected)

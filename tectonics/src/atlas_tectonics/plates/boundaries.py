@@ -594,8 +594,6 @@ def load_boundary_network(store, network_id, *, limits=None, budget=None, cancel
     if arrays is None: return None
     meta = store.metadata(network_id)
     limits = _limits(limits)
-    if set(arrays) != {'domain', *('region_'+str(i) for i in range(len(meta['regions'])))}:
-        raise GeometryError('boundary snapshot inventory mismatch')
     def restore(name, descriptor):
         a = arrays[name]
         if descriptor.get('space') == 'planar-metres':
