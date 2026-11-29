@@ -101,10 +101,10 @@ class SeedFailure(unittest.TestCase):
 
 
 class IntervalTwoGate(unittest.TestCase):
-    def gate(self, diagnostic=True, recorded=None, **changes):
+    def gate(self, diagnostic=True, recorded=None, *, saved_profile=PROFILE, digest=X, **changes):
         reused = {'schema': F.SEED_SCHEMA, 'status': F.SEED_MISS, 'receipt': {'sha256': R},
                   'verdict_sha256': V, 'adopted_sha256': A}
-        receipt = {'schema': F.RESULT_SCHEMA, 'mode': 'interval', 'interval': 1, 'profile_sha256': PROFILE,
+        receipt = {'schema': F.RESULT_SCHEMA, 'mode': 'interval', 'interval': 1, 'profile_sha256': saved_profile,
                    'runner_record': {'sha256': RS}, 'sealed_awaiting_reader': {'sha256': SS},
                    'production_acceptance': False, 'final_reserved_bytes': 0,
                    'status': F.SEALED_STATUS['interval'], 'errors': [], 'reused_initial_cache': reused}
@@ -114,11 +114,25 @@ class IntervalTwoGate(unittest.TestCase):
         chain = [{'verdict': {'producer_receipt_sha256': R}, 'link': {'verdict_sha256': V, 'adopted_sha256': A}},
                  {'verdict': {'producer_receipt_sha256': X}, 'link': {'runner_sha256': RS, 'sealed_sha256': SS},
                   'adopted': {}}]
-        with mock.patch.object(F.RUN, 'pinned_json', lambda *a: receipt):
+        from atlas_tectonics._private.integration.geometry import overlap_reader
+        with mock.patch.object(F.RUN, 'ordinary', side_effect=lambda path: path), \
+                mock.patch.object(overlap_reader, 'read_json', return_value=(receipt, digest)):
             return F.root_anchor(chain, {'output': 'one', 'profile_sha256': PROFILE, 'diagnostic': diagnostic}, recorded)
 
     def test_anchored_miss_passes(self):
-        self.assertIsNone(self.gate())
+        binding, receipt = self.gate()
+        self.assertEqual(binding['profile_sha256'], receipt['profile_sha256'])
+
+    def test_diagnostic_anchor_preserves_the_earlier_profile_and_requires_verdict_pin(self):
+        prior = 'f' * 64
+        binding, receipt = self.gate(saved_profile=prior)
+        self.assertEqual(binding['profile_sha256'], prior)
+        self.assertEqual(binding['sha256'], X)
+        self.assertEqual(receipt['profile_sha256'], prior)
+        with self.assertRaises(F.FreshRefused):
+            self.gate(diagnostic=False, saved_profile=prior)
+        with self.assertRaisesRegex(F.FreshRefused, 'differs from its adopted verdict'):
+            self.gate(saved_profile=prior, digest='0' * 64)
 
     def test_refusals(self):
         for name, kwargs in (('interval 1 errors', {'errors': [{'type': 'E'}]}),):   # C-2

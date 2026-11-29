@@ -476,12 +476,18 @@ def root_anchor(chain, interval_one, recorded=None):
     canonical SHA-256s. Without that capture (an unseeded interval 1) interval 2 refuses: today's
     root files are no anchor for themselves. The receipt is read again by every interval-2 gate,
     the reader's and finalise's included, so it must outlive interval 2's adoption.
+    In a diagnostic tree the pinned receipt can name an earlier profile.
     """
+    from atlas_tectonics._private.integration.geometry.overlap_reader import read_json
+
     first = chain[1]
-    path = Path(interval_one['output'])/'run.json'
-    receipt = RUN.pinned_json(path, RUN._sha(first['verdict'].get('producer_receipt_sha256')), MAX_RECEIPT)
+    path = RUN.ordinary(Path(interval_one['output'])/'run.json')
+    pin = RUN._sha(first['verdict'].get('producer_receipt_sha256'))
+    receipt, digest = read_json(path, limit=MAX_RECEIPT)
+    require(digest == pin, 'saved Interval 1 producer receipt differs from its adopted verdict')
     require(type(receipt) is dict and receipt.get('schema') == RESULT_SCHEMA and receipt.get('mode') == 'interval' and
-            receipt.get('interval') == 1 and receipt.get('profile_sha256') == interval_one['profile_sha256'] and
+            receipt.get('interval') == 1 and
+            (receipt.get('profile_sha256') == interval_one['profile_sha256'] or interval_one['diagnostic']) and
             _pin_sha(receipt.get('runner_record')) == first['link']['runner_sha256'] and
             _pin_sha(receipt.get('sealed_awaiting_reader')) == first['link']['sealed_sha256'] and
             receipt.get('production_acceptance') is False,
@@ -495,6 +501,8 @@ def root_anchor(chain, interval_one, recorded=None):
         _prior(receipt.get('status') == SEALED_STATUS['interval'], 'interval 1 is neither a completed nor an approved review producer with a valid seed capture',
                recorded, 'status %r' % (receipt.get('status'),))
         _prior(errors == [], 'interval 1 is neither a completed nor an approved review producer with a valid seed capture', recorded, 'errors '+_errors_text(errors))
+    binding = {'path': str(path), 'sha256': pin, 'profile_sha256': RUN._sha(receipt.get('profile_sha256'))}
+    return binding, receipt
 
 
 def sealed_lineage(store_directory, interval, parent_adopted_sha256, *, interval_one=None, recorded=None):
@@ -538,41 +546,43 @@ def sealed_lineage(store_directory, interval, parent_adopted_sha256, *, interval
     for k in range(1, interval):
         head = chain[k]['runner']['advanced_endpoint']['head']
     last = chain[-1]
-    if interval == 2:
-        root_anchor(chain, interval_one, recorded)
-    else:
-        recorded = last['runner'].get('lineage')
+    parent_producer = root_anchor(chain, interval_one, recorded) if interval == 2 else None
     lineage = {'schema': LINEAGE_SCHEMA, 'interval': interval-1, 'workflow_id': root['workflow_id'],
                'root_key': root['root']['root_key'], 'head_key': head,
                'catalog_digest': last['adopted']['catalog_digest'], 'catalog_sha256': last['adopted']['catalog_sha256'],
                'records': [item['link'] for item in chain]}
     return {'lineage': lineage, 'root_runner': root, 'parent_runner': last['runner'], 'parent_sealed': last['sealed'],
             'parent_verdict': last['verdict'], 'parent_adopted': last['adopted'],
-            'parent_adopted_sha256': parent_adopted_sha256}
+            'parent_adopted_sha256': parent_adopted_sha256, 'parent_producer': parent_producer}
 
 
 def measured_successor_workers(profile, lineage, number, selector, recorded=None, *, logical_budget_bytes):
     """Bind N>=2 worker selection to the adopted parent's exact producer receipt."""
-    path = mode_output(profile.record(), 'interval', number-1)/'run.json'
-    pin = RUN._sha(lineage['parent_verdict'].get('producer_receipt_sha256'))
-    receipt = RUN.pinned_json(path, pin, MAX_RECEIPT)
-    link = lineage['lineage']['records'][-1]
-    require(type(receipt) is dict and receipt.get('schema') == RESULT_SCHEMA and
-            receipt.get('mode') == 'interval' and receipt.get('interval') == number-1 and
-            receipt.get('profile_sha256') == profile.sha256 and
-            _pin_sha(receipt.get('runner_record')) == link['runner_sha256'] and
-            _pin_sha(receipt.get('sealed_awaiting_reader')) == link['sealed_sha256'] and
-            receipt.get('production_acceptance') is False,
-            'parent worker receipt does not bind the adopted parent and current profile')
-    _prior(receipt.get('final_reserved_bytes') == 0, 'parent worker receipt does not bind the adopted parent and current profile',
-           recorded, 'final_reserved_bytes %r' % (receipt.get('final_reserved_bytes'),))
-    if 'review_approval_sha256' in lineage['parent_adopted']:
-        pass
+    parent_producer = lineage.get('parent_producer')
+    if parent_producer is None:
+        path = mode_output(profile.record(), 'interval', number-1)/'run.json'
+        pin = RUN._sha(lineage['parent_verdict'].get('producer_receipt_sha256'))
+        receipt = RUN.pinned_json(path, pin, MAX_RECEIPT)
+        link = lineage['lineage']['records'][-1]
+        require(type(receipt) is dict and receipt.get('schema') == RESULT_SCHEMA and
+                receipt.get('mode') == 'interval' and receipt.get('interval') == number-1 and
+                receipt.get('profile_sha256') == profile.sha256 and
+                _pin_sha(receipt.get('runner_record')) == link['runner_sha256'] and
+                _pin_sha(receipt.get('sealed_awaiting_reader')) == link['sealed_sha256'] and
+                receipt.get('production_acceptance') is False,
+                'parent worker receipt does not bind the adopted parent and current profile')
+        _prior(receipt.get('final_reserved_bytes') == 0, 'parent worker receipt does not bind the adopted parent and current profile',
+               recorded, 'final_reserved_bytes %r' % (receipt.get('final_reserved_bytes'),))
+        if 'review_approval_sha256' in lineage['parent_adopted']:
+            pass
+        else:
+            _prior(receipt.get('status') == SEALED_STATUS['interval'], 'parent worker receipt is neither complete nor an explicitly approved review producer',
+                   recorded, 'status %r' % (receipt.get('status'),))
+            _prior(receipt.get('errors') == [], 'parent worker receipt is neither complete nor an explicitly approved review producer',
+                   recorded, 'errors '+_errors_text(receipt.get('errors')))
     else:
-        _prior(receipt.get('status') == SEALED_STATUS['interval'], 'parent worker receipt is neither complete nor an explicitly approved review producer',
-               recorded, 'status %r' % (receipt.get('status'),))
-        _prior(receipt.get('errors') == [], 'parent worker receipt is neither complete nor an explicitly approved review producer',
-               recorded, 'errors '+_errors_text(receipt.get('errors')))
+        parent_binding, receipt = parent_producer
+        path, pin = parent_binding['path'], parent_binding['sha256']
     parent = {'real_peak_bytes': receipt.get('resources', {}).get('sampled_peak_bytes', {}).get('parent_rss'),
               'logical_peak_bytes': receipt.get('logical_budget_final', {}).get('peak_reserved_bytes')}
     result = {'schema': selector.PARENT_SELECTION_SCHEMA,
@@ -1090,9 +1100,12 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
                                          interval_one=interval_one_route(profile) if number == 2 else None,
                                          recorded=recorded)
                 record['lineage'] = lineage['lineage']
+                if lineage['parent_producer'] is not None:
+                    record['parent_producer'] = lineage['parent_producer'][0]
                 lineage['worker_selection'] = measured_successor_workers(
                     profile, lineage, number, bound['interface_worker_selection'], recorded=recorded,
                     logical_budget_bytes=selected_limits['logical_budget_bytes'])
+                lineage.pop('parent_producer')
                 record['interface_worker_selection'] = lineage['worker_selection']
                 save()
             with CRS.CompactRestartStore.open_catalog(catalog, scope=scope) as store:

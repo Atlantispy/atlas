@@ -2665,7 +2665,12 @@ class Chain:
                 require(profile_tool is None, '--profile-tool needs --run-profile tree')
             self.env = child_environment(self.config['environment'])
             self.journal['environment'] = {k: v for k, v in sorted(self.env.items()) if k.upper().startswith(AUDITED)}
-            if self.earlier is None:
+            adopted_parent = self.config.get('adopted_interval_one_sha256')
+            if adopted_parent is not None:
+                require(diagnostic_profile(self.profile), 'an adopted Interval 1 start needs a diagnostic profile')
+                self.journal['adopted_interval_one_sha256'] = adopted_parent
+                self.journal.update(diagnostic_only=True, scientific_acceptance=False)
+            elif self.earlier is None:
                 for path in (self.attempt, self.store, self.queries):
                     require(not path.exists(), f'output exists before the run: {path}')
                 self.attempt.mkdir()                                          # empty, just before step 1
@@ -2686,15 +2691,18 @@ class Chain:
                     'intervals 2: no change of reader files only (decision 617, D-10): after a change of reader files only, step 11 '
                     'would get --reuse-previous-run, which the package takes at interval 1 only')
             self.save()
-            root_receipt, root_sha = self.stage('root')
-            stored = root_receipt.get('initial_measurement_store')
-            require(type(stored) is dict and is_sha(stored.get('sha256')) and type(stored.get('filename')) is str,
-                    'run A does not name its measurement store')
-            seed = (root_sha, stored['sha256'])
-            self.stage('interval', seed=seed)
-            if self.config.get('intervals', 1) == 2:                         # r21: steps 9-12
-                adopt = next(s for s in self.journal['steps'] if s['step'] == '8-interval-adopt')
-                self.stage('interval2', parent=adopt['outputs'][str(self.store/'adopted-interval-0001.json')])
+            if adopted_parent is not None:
+                self.stage('interval2', parent=adopted_parent)
+            else:
+                root_receipt, root_sha = self.stage('root')
+                stored = root_receipt.get('initial_measurement_store')
+                require(type(stored) is dict and is_sha(stored.get('sha256')) and type(stored.get('filename')) is str,
+                        'run A does not name its measurement store')
+                seed = (root_sha, stored['sha256'])
+                self.stage('interval', seed=seed)
+                if self.config.get('intervals', 1) == 2:                         # r21: steps 9-12
+                    adopt = next(s for s in self.journal['steps'] if s['step'] == '8-interval-adopt')
+                    self.stage('interval2', parent=adopt['outputs'][str(self.store/'adopted-interval-0001.json')])
             if not self.launched:
                 if self.mixed_restart is None:
                     self.settle(final=True)                                   # every step reused
@@ -2900,7 +2908,7 @@ def load_config(path, pin):
     """Closed configuration: every member and nested member named, typed and pinned before any step runs."""
     config, digest = read_json(path, pin)
     shape(config, FIELDS | ({'overlap', 'keep_query_leftovers', 'stop_after', 'intervals', 'open_proofs',
-                             'takes_resumed_measurements'} & set(config)),
+                             'takes_resumed_measurements', 'adopted_interval_one_sha256'} & set(config)),
           'the configuration')                                       # o4, MSS, r20, r21: optional
     require(config['schema'] == CONFIG_SCHEMA, f'configuration schema is not {CONFIG_SCHEMA}')
     require(type(config['python']) is str and type(config['journal_directory']) is str,
@@ -2959,6 +2967,10 @@ def load_config(path, pin):
     two = config.get('intervals', 1) == 2
     require(not two or not (config['capture'] or config['continuation'] or 'stop_after' in config or
                             'overlap' in config), 'intervals 2 refuses capture, continuation, stop_after and overlap')
+    if 'adopted_interval_one_sha256' in config:
+        require(two and is_sha(config['adopted_interval_one_sha256']) and config['resume_from'] is None
+                and not config.get('open_proofs', False) and not config['record_failed_steps'],
+                'an adopted Interval 1 start needs its pin and a diagnostic Interval 2 run')
     require(type(config.get('open_proofs', False)) is bool, 'open_proofs must be true or false')   # r21
     require(not config.get('open_proofs', False) or not (config['capture'] or config['resume_from'] is not None),
             'open_proofs refuses resume_from and capture: a proof run reuses nothing')

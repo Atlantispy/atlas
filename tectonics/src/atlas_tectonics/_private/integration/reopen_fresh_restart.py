@@ -274,6 +274,8 @@ def producer_inputs(profile, *, sources, mode, receipt_sha256, consumer_pid, rev
         _runner_sha256=runner_pin)
     if parent_widths is not None:
         expected['parent_widths'] = parent_widths
+    if gate is not None and gate['parent_producer'] is not None:
+        expected['parent_producer'] = gate['parent_producer'][0]
     expected['gate_pins'] = dict(producer_receipt_sha256=receipt_pin, guard_receipt_sha256=guard_pin,
                                  runner_sha256=runner_pin, sealed_sha256=sealed_pin)
     return expected
@@ -747,6 +749,8 @@ def _workload(profile, *, mode, producer_receipt_sha256, review=False, start_gat
                         review=review, interval=interval, reuse=reuse, recorded=recorded))
         if _missed(reuse):   # met only when run without its command's preflight; the finally records the miss
             return REUSE.miss_exit(reuse)
+        if producer is not None and 'parent_producer' in producer:
+            record['parent_producer'] = producer['parent_producer']
         if recorded:  # what this reader accepted of how its producer ended
             record['recorded'] = recorded
             save()

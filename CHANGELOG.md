@@ -203,6 +203,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev97](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev97) - 2026-11-29
+
+### Tectonics
+
+- Allow diagnostic continuation from a previously adopted interval across execution profiles. Ordinary continuation still requires the current profile. This diagnostic route requires independently established saved-parent provenance.
+
 ## [0.1.0.dev96](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev96) - 2026-11-29
 
 ### Bugfixes
