@@ -495,8 +495,6 @@ class PreparedDifferentialTrace:
         owners = data['plate_ids'] if static else tuple(data['plate_angular_velocity_rad_s'])
         if layer.radius_m != W._decode(data['radius_m']):
             raise TectonicsError('radial trace support differs from the actual sphere')
-        for side in SIDES:
-            pass
         width, volume_width = W._q(max_moment_width), W._q(max_volume_width)
         counts = tuple(plan['cells']); shape = tuple(2*n+1 for n in counts)
         nv = math.prod(shape)

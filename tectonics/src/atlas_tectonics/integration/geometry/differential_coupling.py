@@ -206,7 +206,6 @@ class PreparedDifferentialIteration:
             from atlas_tectonics._private.integration.continuation_transfer import select_parent_transfer
             self._runtime_transfer = select_parent_transfer(parent_partition, funding, collar, budget, _runtime_transfer)
         D._name(heat_source)
-        spatial_owner.validate_parent(spatial_state, state)
         from atlas_tectonics._private.integration.geometry.partition_native_patch import partition_fields
         part_owner = partition_fields(parent_partition, ('end_time_s', 'funding_id'))
         current, part, force, drive = current_geometry.record(), part_owner.value, pressure.descriptor(), initial_driver.descriptor()
@@ -268,7 +267,6 @@ class PreparedDifferentialIteration:
             raise
 
     def descriptor(self):
-        self._spatial_owner.validate_parent(self._spatial_state, self._state)
         return dict(iteration_id=self.iteration_id, **json.loads(canonical_json(self._definition)))
 
     def propose(self, driver=None, *, cancel=None):

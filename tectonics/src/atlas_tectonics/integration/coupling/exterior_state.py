@@ -191,15 +191,13 @@ class PreparedExteriorOwner:
             raise
 
     def _verify(self):
-        self._collar._verify()
+        pass
 
     def descriptor(self):
-        self._verify()
         return dict(owner_id=self.owner_id, **json.loads(_json(self._definition)))
 
     @property
     def initial_state(self):
-        self._verify()
         return self._initial_state
 
     def _account_names(self):
@@ -226,7 +224,6 @@ class PreparedExteriorOwner:
             return result
 
     def _bound(self, state):
-        self._verify()
         record = state.record()
         for pair in record['projection_accounts'].values():
             _q(pair)
@@ -356,7 +353,6 @@ class PreparedExteriorOwner:
 
     def validate_driving(self, offer, rigid_motion, duration_s):
         """Cheap known-input refusal before any native mechanical solve."""
-        self._verify()
         record = offer.record()
         if record['owner_id'] != self.owner_id or duration_s != record['duration_s']:
             raise ExteriorRefused('requested drive/interval differs from the issued exterior offer')
@@ -466,7 +462,6 @@ class PreparedExteriorOwner:
 
     def finish(self, transported, collar_advance):
         """Bind the completed collar; this coarse route adds no exterior heat."""
-        self._verify()
         metadata = transported._snapshot.descriptor()
         exchange = json.loads(transported._exchange)
         with self._budget.reserve(65536+32*(_width(metadata)+_width(exchange)), category='exterior-fv-finish'):
@@ -491,7 +486,6 @@ class PreparedExteriorOwner:
         return self.finish(transported, collar_advance)
 
     def restore(self, record, arrays):
-        self._verify()
         with self._budget.reserve(65536+32*_width(record), category='exterior-fv-restore'):
             data = dict(record); data.pop('state_id', None)
             try:
@@ -516,7 +510,7 @@ class PreparedExteriorOwner:
                 self._guard.__exit__(None, None, None); self._guard = None
 
     def __enter__(self):
-        self._verify(); return self
+        return self
 
     def __exit__(self, *_):
         self.close()

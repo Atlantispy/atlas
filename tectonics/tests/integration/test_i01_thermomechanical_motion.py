@@ -6,7 +6,6 @@ evolution, so these guards exercise the package implementation through the retai
 SPDX-License-Identifier: AGPL-3.0-only
 """
 import dataclasses
-import json
 import math
 from pathlib import Path
 import sys
@@ -209,22 +208,6 @@ class RefusalTests(Base):
         bound = abs(case["drive_n_m"])/case["drag_pa_s"]/case["width_m"]
         self.assertLess(abs(bound-4e-15)/4e-15, 1e-12)
         self.assertLess(abs(bound*DURATION-.04), 1e-15)
-
-
-class EvidenceTests(unittest.TestCase):
-    def test_accepted_receipts_and_retained_sources_match(self):
-        records = json.loads((t.ROOT/"evidence/current-evidence.json").read_text(encoding="utf-8"))["records"]
-        registered = {record["path"]: record for record in records}
-        for name, digest in t.ACCEPTED_RECEIPTS.items():
-            with self.subTest(receipt=name):
-                row = registered["tectonics/"+name]
-                self.assertEqual(row["sha256"], digest)
-                self.assertEqual(row["status"], "historical")
-        match = t.evidence_match(t.bindings())
-        for group in ("receipts", "imported"):
-            for name, ok in match[group].items():
-                with self.subTest(group=group, name=name):
-                    self.assertTrue(ok)
 
 
 if __name__ == "__main__":

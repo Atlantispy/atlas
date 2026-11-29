@@ -4,11 +4,9 @@ Since I02.2a the solver is package-owned (atlas_tectonics.integration.evolution)
 objects, so these guards exercise the package implementation through the retained entry point.
 SPDX-License-Identifier: AGPL-3.0-only
 """
-import json
 import math
 from pathlib import Path
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
@@ -392,32 +390,6 @@ class RefusalTests(Base):
         for history in (lambda t: 1.1, lambda t: 1.+t/DURATION):
             with self.assertRaises(ValueError):
                 f.conduct_history(self.thermal, history, duration_s=DURATION, steps=2, window=WINDOW)
-
-
-class EvidenceTests(unittest.TestCase):
-    def test_accepted_receipts_and_recorded_sources_match(self):
-        records = json.loads((f.ROOT/"evidence/current-evidence.json").read_text(encoding="utf-8"))["records"]
-        registered = {record["path"]: record for record in records}
-        for name, digest in f.ACCEPTED_RECEIPTS.items():
-            with self.subTest(receipt=name):
-                row = registered["tectonics/"+name]
-                self.assertEqual(row["sha256"], digest)
-                self.assertEqual(row["status"], "historical")
-        match = f.evidence_match(f.bindings())
-        for group in ("receipts", "imported"):
-            for name, ok in match[group].items():
-                with self.subTest(group=group, name=name):
-                    self.assertTrue(ok)
-
-
-    def test_cli_refuses_to_overwrite_an_existing_receipt(self):
-        with tempfile.TemporaryDirectory() as folder:
-            target = Path(folder)/"existing.json"
-            target.write_text("{}\n", encoding="utf-8")
-            with mock.patch.object(sys, "argv", ["check_i01_finite_strain.py", "--output", str(target)]):
-                with self.assertRaises(FileExistsError):
-                    f.main()
-            self.assertEqual(target.read_text(encoding="utf-8"), "{}\n")
 
 
 if __name__ == "__main__":

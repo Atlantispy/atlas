@@ -3352,7 +3352,5 @@ def _restored_step(parent, metadata, arrays, *, budget=None):
     if _json(step.record()) != _json(dict(record)):
         raise LedgerError('the stored step record is not reproduced by its parent, motion and rows: edited or '
                           'foreign')
-    for transfer in step.stock_transfers:
-        pass
     return step, _sphere._sphere(step.state.network, step.state.material, parent.state_id, parent.root_state_id,
                                  _state.RESTORED)

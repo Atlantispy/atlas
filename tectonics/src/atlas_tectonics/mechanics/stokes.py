@@ -63,8 +63,6 @@ class StokesBox2D:
     frame_id: str
 
     def __post_init__(self):
-        for key in ('nx', 'nz'):
-            pass
         for key in ('width_m', 'height_m'):
             object.__setattr__(self, key, scalar(getattr(self, key), key, positive=True))
 

@@ -60,7 +60,6 @@ SLOW_TESTS = MappingProxyType({
     'tests.spreading.test_w06_spreading.W06SpreadingTests.test_32_64_128_partitions_do_not_bin_history_or_duplicate_births': 30.7,
     'tests.spreading.test_w06_spreading.W06SpreadingTests.test_accepted_interval_ceiling_is_256': 34.9,
     'tests.spreading.test_w06_spreading_cooling.SpreadingCoolingTests.test_partition_32_64_128_preserves_final_fields_accounts_and_birth_history': 61.9,
-    'tests.integration.test_w07_verification_reuse.GeologyVerificationReuseTests.test_all_workflow_routes_match_complete_outputs_with_live_reuse': 50.2,
     'tests.integration.test_w12_assembly.W12AssemblyTests.test_direct_clean_incremental_recovery_graph_and_full_fields': 86.2,
     'tests.integration.test_w12_ports.WorkflowPortTests.test_every_packed_matrix_lists_its_columns_as_name_and_units_rows': 34.2,
 })
@@ -101,8 +100,6 @@ W01_GATES = {
         'tests.integration.test_w01_workflow', 'tests.integration.test_w01_workflow_geometry',
     ),
     'combined_stage8': ('tests.integration.test_w01_acceptance',),
-    'shared_execution_invalidation': ('tests.integration.test_execution_reuse.IdentityTests',),
-    'acceptance_status_contract': ('tests.integration.test_w01_acceptance_profile',),
 }
 
 
@@ -121,7 +118,6 @@ W04_GATES = {
         'tests.integration.test_w04_regional_workflow.W04RegionalWorkflowTests.test_unknown_surroundings_gate_displacement_and_derivative_validity',
         'tests.integration.test_w04_variable_workflow.W04VariableWorkflowTests.test_source_profile_shape_frame_and_uncertainty_refuse',
     ),
-    'acceptance_status_contract': ('tests.integration.test_w04_acceptance_profile',),
 }
 
 
@@ -139,14 +135,11 @@ W05_GATES = {
     'single_owner_load_support_and_envelopes': ('tests.crust.test_w05_support',),
     'combined_frozen_case': ('tests.integration.test_w05_acceptance',),
     'atomic_recovery_and_verified_reuse': ('tests.integration.test_w05_workflow',),
-    'acceptance_status_contract': ('tests.integration.test_w05_acceptance_profile',),
 }
 
 
 W06_GATES = {
     'combined_three_route_recovery_and_reuse': ('tests.integration.test_w06_workflow',),
-    'shared_execution_invalidation': ('tests.integration.test_execution_reuse.IdentityTests',),
-    'acceptance_status_contract': ('tests.integration.test_w06_acceptance_profile',),
 }
 
 

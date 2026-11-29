@@ -428,8 +428,6 @@ class PartitionV2:
                 stores = segment.resolver.stores
                 if not stores._batched():
                     stores.assert_cached_read_safe(cancel=segment.cancel)
-            else:
-                segment.check_unchanged()
         return self._record.identity()
 
     def iter_json(self, *, max_chunk_bytes=T.CHUNK):

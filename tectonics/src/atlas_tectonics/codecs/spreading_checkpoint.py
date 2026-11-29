@@ -108,8 +108,6 @@ def _fields(plan, values, valid):
     plate = parameters.plate
     ts, tb = plate.thermal.surface_temperature_k, plate.thermal.mantle_temperature_k
     width = np.diff(plan.depth_edges_m)
-    for index, material in enumerate(parameters.phase_materials):
-        pass
     deficits = (tb-field[:, :p])*width
     factors = np.array([m.density_kg_m3*m.expansion_per_k for m in parameters.phase_materials])
     sheet = deficits @ factors

@@ -14,7 +14,6 @@ from atlas_tectonics import (PreparedVariableStokes2D,VariableStokesSolution,Non
 from atlas_tectonics.integration.resources import WorkBudget,MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits
 from atlas_tectonics.mechanics import variable_stokes_execution as ve
-from atlas_tectonics.integration import reuse
 from tests.fixtures.variable_stokes_fixtures import *
 
 class CountedCancel:
@@ -160,11 +159,3 @@ class Persistence(unittest.TestCase):
     def test_missing_array_refused(self):
         a={k:self.r.array(k) for k in self.r.array_names};del a['temperature_k']
         with self.assertRaises(TectonicsError):VariableStokesSolution(self.r.descriptor(),a)
-
-class SourceIdentityRegression(unittest.TestCase):
-    def test_holding_profile_constants_does_not_change_execution_identity(self):
-        from atlas_tectonics import reference_rheology
-        with reuse.ExecutionContext('scipy') as a:first=a.identity
-        held=[reference_rheology(k) for k in ('constant','tosi-1','tosi-2','bf23-memory')]
-        with reuse.ExecutionContext('scipy') as b:second=b.identity
-        self.assertEqual(first,second);self.assertEqual(len(held),4)

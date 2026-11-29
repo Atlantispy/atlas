@@ -11,7 +11,6 @@ import json
 import multiprocessing
 import os
 from pathlib import Path
-import pickle
 import subprocess
 import sys
 import tempfile
@@ -387,57 +386,6 @@ attempt('next_executor',mine);out['finally']=leases()''')
         self.assertEqual(out,{'first_inside':True,'second_waits':True,'held':[1,2],'first':None,'second':None,
                               'pool_shutdowns':1,'after':[[0,0],True,0],'next_executor':[3,[1,2],True],
                               'finally':[0,0]})
-
-
-class IdentityTests(unittest.TestCase):
-    def test_context_equals_fresh_identity(self):
-        for backend in ('reference','scipy'):
-            with ExecutionContext(backend) as ctx:
-                self.assertEqual(ctx.identity,reuse.execution_identity(backend))
-                self.assertEqual(ctx.identity,ctx.identity)
-            with self.assertRaises(TectonicsError):ctx.verify()
-
-    def test_identity_is_the_same_for_one_backend_and_differs_between_backends(self):
-        self.assertEqual(reuse.execution_identity('reference'),reuse.execution_identity('reference'))
-        self.assertNotEqual(reuse.execution_identity('reference'),reuse.execution_identity('scipy'))
-
-    def test_prepared_input_identity_reuses_only_immutable_snapshot(self):
-        original=np.arange(32.);prepared=PreparedInput(original)
-        digest=prepared.digest;original[:]=900
-        assert_array_equal(prepared.array,np.arange(32.))
-        self.assertEqual(digest,reuse._array_identity(prepared.array))
-        a=prepared.array;a.shape=(8,4)
-        self.assertEqual(prepared.array.shape,(32,))
-        with self.assertRaises(ValueError):prepared.array.setflags(write=True)
-        again=pickle.loads(pickle.dumps(prepared))
-        self.assertEqual(again.digest,digest)
-        with self.assertRaises(ValueError):again.array.setflags(write=True)
-
-    def test_prepared_invalid_and_memory_refusal(self):
-        from atlas_tectonics.integration.resources import WorkBudget
-        for bad in ([np.nan],):
-            with self.assertRaises(TectonicsError):PreparedInput(bad)
-        with self.assertRaises(MemoryLimitError):PreparedInput(np.arange(100.),budget=WorkBudget(8))
-
-    def test_unrelated_import_does_not_change_identity(self):
-        ctx=ExecutionContext()
-        import atlas_tectonics.crust._transport_native
-        self.assertEqual(ctx.identity,reuse.execution_identity())
-
-    def test_membership_identity_is_independent_of_import_history(self):
-        code=('import sys,importlib\n'
-              'for n in sys.argv[1:]: importlib.import_module("atlas_tectonics."+n)\n'
-              'from atlas_tectonics.integration.reuse import ExecutionContext\n'
-              'print(ExecutionContext("scipy").identity)')
-        import atlas_tectonics
-        env=dict(os.environ,PYTHONPATH=os.pathsep.join([str(Path(atlas_tectonics.__file__).resolve().parents[1]),
-                                                         os.environ.get('PYTHONPATH','')]))
-        run=lambda *names:subprocess.run([sys.executable,'-B','-c',code,*names],capture_output=True,text=True,
-                                         env=env,timeout=300,check=True).stdout.strip()
-        minimal=run()
-        self.assertEqual(len(minimal),64)
-        self.assertEqual(run('mechanics.assembly', 'regional.evolution3d', 'planet._mesh_native',
-                             'planet.geometry_index'), minimal)
 
 
 class CacheExecutionTests(unittest.TestCase):

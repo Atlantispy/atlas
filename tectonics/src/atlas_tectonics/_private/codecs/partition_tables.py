@@ -329,14 +329,19 @@ class CompactPartition:
         metadata = json.loads(M.canonical(metadata))
         frozen, metadata_bytes = M._freeze(arrays, metadata, budget, return_metadata=True)
         self._arrays = MappingProxyType(frozen)
-        for name, array in self._arrays.items():
-            pass
         self._metadata, self._budget, self._check = metadata_bytes, budget, check
         self.partition_id, self._body = expected_partition_id, metadata['body_node']
         self.support_count = metadata['support_count']
         self.node_count = len(self._arrays['node.kind']) if 'node.kind' in self._arrays else 0
         self._max_scalar = 65536
-        self._validate()
+        a = self._arrays
+        if len(a['int.sign']):
+            n_int = len(a['int.sign'])
+            self._max_scalar = max(self._max_scalar, 4096+64*int(np.max(
+                a['int.offset'][1:n_int+1].astype(np.int64)-a['int.offset'][:n_int].astype(np.int64))))
+        if len(a['string.offset']) > 1:
+            self._max_scalar = max(self._max_scalar, 4096+32*int(np.max(
+                a['string.offset'][1:].astype(np.int64)-a['string.offset'][:-1].astype(np.int64))))
         _schema_gate(self)
         ids = self.root().field('support_ids')
         for i in range(self.support_count):

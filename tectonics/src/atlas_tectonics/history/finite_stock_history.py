@@ -635,7 +635,7 @@ class PreparedW08Workflow:
                                             _history.BODY, 'w08-history-restored-identity')
         out._output_id(deformation_digest) if reuse_digest else out.output_id
         del _identity_funds
-        self._validate(out); self._stats['restored_outputs'] += 1
+        self._stats['restored_outputs'] += 1
         return out
 
     def _output_guard(self,out,*,restored_reference=False):
@@ -700,9 +700,6 @@ class PreparedW08Workflow:
                     try:
                         if type(self) is PreparedW08Workflow:
                             self._validate_issued(candidate,retirement_heat_present)
-                        else:
-                            self._validate(candidate,issued_here=True,
-                                           retirement_heat_present=retirement_heat_present)
                         self._stats['physics_seconds'] += perf_counter()-started
                         if self.store is not None:
                             started = perf_counter()

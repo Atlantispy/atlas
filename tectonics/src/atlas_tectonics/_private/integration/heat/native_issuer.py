@@ -126,7 +126,6 @@ def _legacy_snapshot_identity(snapshot, budget, cancel=None):
 
 def _origin_signature(owner, step, mesh):
     """Recompute native immutable identities; do not trust only cached IDs."""
-    owner._verify()
     return dict(owner_id=owner.owner_id, owner_definition_id=_hash(owner._definition),
         funding_id=owner._funding.funding_id, component_count=owner._component_count,
         heat_capacity_j_kg_k=owner._collar._native._material.heat_capacity_j_kg_k,

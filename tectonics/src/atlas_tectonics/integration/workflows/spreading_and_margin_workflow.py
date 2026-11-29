@@ -66,10 +66,6 @@ def _margin_pack(state):
 def _margin_restore(plan, policy, reference, time_s, arrays, meta):
     """Rebuild cheap support/accounts from authenticated thermal fields, no PDE."""
     initial = reference.thermal
-    shapes = {'mean_temperature_k': initial.mean_temperature_k.shape,
-              'temperature_change_k': initial.mean_temperature_k.shape, 'outward_heat_j_m2': (2,)}
-    for key, shape in shapes.items():
-        pass
     means, change, heat = (frozen(arrays[k]) for k in
                           ('mean_temperature_k', 'temperature_change_k', 'outward_heat_j_m2'))
     t_error = scalar(meta['temperature_truncation_bound_k'], 'temperature bound', nonnegative=True)
@@ -115,8 +111,6 @@ class PreparedW06Workflow:
             raise TectonicsError('one to 256 explicit requested W06 outputs required')
         times = tuple(scalar(t, 'output time') for t in output_times_s)
         origin = prepared.initial_state.case.time_s if self.is_margin else prepared.initial.time_s
-        for end in times:
-            pass
         resource = prepared._budget if budget is None else select_budget(budget)
         within_budget(resource, prepared._budget, 'call budget must descend from the prepared run budget')
         if store is not None:

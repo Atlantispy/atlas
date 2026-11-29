@@ -123,8 +123,6 @@ def advance_regional_thermomechanics(plan, heat, profile, scales, temperature_k,
             (boundary_source,'mechanical boundary source'),(heat_source,'heat source'),
             (heat_boundary_source,'thermal boundary source')):
         _name(value,name)
-    for side,boundary in heat_boundaries.items():
-        pass
     check_event_or_callable(cancel, 'constitutive work cancelled')
     # Charge coupling state plus all heat scratch to the mechanical shared cap.
     # Heat's own guard additionally honours its explicitly supplied owner budget.

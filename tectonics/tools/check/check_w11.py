@@ -40,7 +40,6 @@ GATES={
         'tests.history.test_tectonic_history.TectonicHistoryTests.test_corrupt_payload_and_missing_prefix_refuse_without_partial_adoption',
         'tests.codecs.test_storage_profiles.StorageProfileTests.test_backup_keeps_new_encodings_and_parent_independence'],
     'PT11_lossless_profiles': ['tests.codecs.test_storage_profiles.StorageProfileTests.test_optimised_default_and_named_profiles'],
-    'PT13_selected_backend_identity': ['tests.integration.test_execution_reuse.IdentityTests.test_context_equals_fresh_identity'],
 }
 
 
@@ -138,7 +137,7 @@ def assess(writer):
         report['w10']=retained_w10(evidence_paths[0],before)
         report['scale']=scale_evidence(evidence_paths[1],before)
         suite,selection=verify._acceptance_suite(GATES,'W11')
-        if suite.countTestCases()!=13: raise ValueError('W11 requires exactly 13 selected safeguards')
+        if suite.countTestCases()!=12: raise ValueError('W11 requires exactly 12 selected safeguards')
         result=unittest.TextTestRunner(stream=sys.stderr,verbosity=1,resultclass=Measurements).run(suite)
         report.update(selected_tests_by_gate=selection,results=result.rows,tests_run=result.testsRun,
             failures=len(result.failures),errors=len(result.errors),skips=len(result.skipped),

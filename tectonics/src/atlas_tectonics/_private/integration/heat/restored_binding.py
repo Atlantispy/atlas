@@ -83,9 +83,7 @@ def _context(owner, parent_spatial_state, parent_collar_state, state, collar_sta
     if owner._heat_label != 'PRIVATE uniform-k composed physical-face heat; original transported caloric stocks':
         raise ValueError('Restored owner must explicitly declare the composed heat method')
     from atlas_tectonics._private.codecs.compact_contracts import proving
-    if proving():    # proof mode: validate_parent and the eight snapshot identities
-        owner.validate_parent(parent_spatial_state, parent_collar_state)
-        owner.validate_parent(state, collar_state)
+    if proving():    # proof mode: the eight snapshot identities
         snapshots = (parent_spatial_state._snapshot, state._snapshot, parent_collar_state.fields,
             parent_collar_state.native_state, collar_state.fields, collar_state.native_state,
             transport_snapshot, source_audit)

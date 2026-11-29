@@ -55,10 +55,6 @@ class GeometryLimits:
     max_hits: int = 1_000_000
     batch_points: int = 4096
 
-    def __post_init__(self):
-        for key in ('max_vertices', 'max_overlay_pairs', 'max_hits', 'batch_points'):
-            pass
-
 
 DEFAULT_GEOMETRY_LIMITS = GeometryLimits()
 _SCHEMA = 'atlas.feature-geometry.v1'

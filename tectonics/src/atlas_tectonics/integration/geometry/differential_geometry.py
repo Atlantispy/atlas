@@ -4526,7 +4526,6 @@ def close_differential_ale(bounds, start_volumes_m3, finite_stock_state, *, budg
     independent extensive field. Omission preserves the legacy route.
     """
     from atlas_tectonics.integration.coupling import spatial_ale as A
-    finite_stock_state._owner._verify()
     with LIVE_SPATIAL.record_access(bounds) as record:
         if record.get('component_registry_id') != finite_stock_state._owner._checked_registry_id():
             raise V.VolumeError('finite inventory and physical graph component registries differ')

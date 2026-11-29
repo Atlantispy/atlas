@@ -233,8 +233,6 @@ def _context(owner, parent_spatial_state, parent_collar_state, state, collar_sta
              mesh, transport_snapshot, source_audit, exchange, execution, target, budget, cancel, work,
              geometry=None):
     _verify(execution, cancel)
-    owner.validate_parent(parent_spatial_state, parent_collar_state)
-    owner.validate_parent(state, collar_state)
     snapshots = (parent_spatial_state._snapshot, state._snapshot, parent_collar_state.fields,
         parent_collar_state.native_state, collar_state.fields, collar_state.native_state,
         transport_snapshot, source_audit)

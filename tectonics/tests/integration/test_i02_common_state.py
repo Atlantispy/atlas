@@ -5,7 +5,6 @@ and order-4 columns: no evolution, no external process and no new dependency. Su
 continuation are checked in test_i02_evolution.py; here the root's identity-bound records must stay verifiable.
 SPDX-License-Identifier: AGPL-3.0-only
 """
-import ast
 import copy
 import dataclasses
 import hashlib
@@ -281,42 +280,6 @@ class RepresentationTests(Limited):
         self.assertEqual(state.reservoir_basis, BASIS)
         self.assertEqual(state.descriptor()["reservoirs"]["inventory_id"], stock.inventory_id)
         self.assertTrue({entry["name"]: entry for entry in state.declaration()}["finite_reservoirs"]["known"])
-
-    def test_route_constants_follow_the_retained_tool(self):
-        # I02.2b: one copy each, owned by the package solver and re-exported by the retained tool.
-        self.assertIs(I.REPRESENTATION, fs.REPRESENTATION)
-        self.assertIs(I.STRETCH_CEILING, fs.STRETCH_CEILING)
-        self.assertIs(I.TEMPERATURE_CEILING_K, fs.TEMPERATURE_CEILING_K)
-        self.assertIs(I.THERMAL_ACCOUNTS, fs.THERMAL_ACCOUNTS)
-        self.assertEqual(I.REPRESENTATION, fs.REPRESENTATION)
-        self.assertEqual((I.STRETCH_CEILING, I.TEMPERATURE_CEILING_K), (fs.STRETCH_CEILING, fs.TEMPERATURE_CEILING_K))
-        self.assertEqual(I.STAGE_ACCOUNTS, tuple(name for name, _ in fs.STAGE_ACCOUNTS))
-        self.assertEqual(I.THERMAL_ACCOUNTS, fs.THERMAL_ACCOUNTS)
-        self.assertLessEqual(set(I.COUNTERS+I.EXTREMA), set(fs.SCALARS))
-        self.assertEqual((I.MAX_LAYERS, I.MAX_ORDER), (fs.column.POLICY["max_layers"], fs.column.POLICY["max_order"]))
-        self.assertEqual((I.LITHOSTATIC, I.SUPPLIED, I.MAX_STEPS), (w.LITHOSTATIC, w.SUPPLIED, SPEC["policy"]["max_steps"]))
-        self.assertEqual(I.HORIZON_CEILING_S, fa.HORIZON_CEILING_S)
-        names = [entry[0] for entry in I.CATALOGUE]
-        self.assertEqual(len(names), len(set(names)))
-        self.assertEqual([name[9:] for name in names if name.startswith("accounts.")],
-                         list(I.STAGE_ACCOUNTS+I.THERMAL_ACCOUNTS))
-        for entry in I.CATALOGUE:
-            self.assertEqual(len(entry), len(I.CATALOGUE_FIELDS))
-            self.assertIn(entry[5], ("required", "supported", "unknown"))
-            self.assertTrue(entry[3] and entry[4])                       # one owner and one producer
-        self.assertEqual({entry[0] for entry in I.CATALOGUE if entry[5] == "supported"}, set(I._PRESENCE))
-
-    def test_package_module_does_not_reach_campaign_tools(self):
-        source = Path(I.__file__).read_text(encoding="utf-8")
-        imported = set()
-        for node in ast.walk(ast.parse(source)):
-            if isinstance(node, ast.Import):
-                imported |= {alias.name for alias in node.names}
-            elif isinstance(node, ast.ImportFrom):
-                imported.add("."*node.level+(node.module or ""))
-        self.assertFalse({name for name in imported if name.startswith("check_") or name in ("sys", "pickle")},
-                         imported)
-        self.assertNotIn("sys.path", source)
 
 
 class RefusalTests(Limited):

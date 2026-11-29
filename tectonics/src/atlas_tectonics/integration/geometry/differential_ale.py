@@ -641,10 +641,7 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
     native_measures.validate_source(collar, source_flow_stage)
     # The first call admits the immutable parent fields for all three issued holders.
     native_projection._validate_binding(native_measures, funding)
-    collar._verify()
     native_directed_volumes._validate_binding(native_measures, native_projection)
-    collar._verify()
-    finite_stock_state._owner._verify()
     width, stream_width = W._q(max_volume_error_m3), W._q(max_stream_error_m3)
     if getattr(partition, '_compact', None) is None:
         p, step, original = partition.record(), interval.record(), funding.descriptor()

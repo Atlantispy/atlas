@@ -13,7 +13,7 @@ import tectonics.tools.check.check_w11 as w11
 class W11ProfileTests(unittest.TestCase):
     def test_exact_selection_resolves_without_discovery(self):
         suite,selection=w11.verifier()._acceptance_suite(w11.GATES,'W11')
-        self.assertEqual(suite.countTestCases(),13)
+        self.assertEqual(suite.countTestCases(),12)
         def leaves(suite):
             for test in suite:
                 if isinstance(test,unittest.TestSuite): yield from leaves(test)

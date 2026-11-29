@@ -382,8 +382,6 @@ class MigratedWorkflowBase:
         _scratch = _decode_allocation(self._budget, self._record, self._native._record,
             self._spatial._record, self._partition._json)
         collar, owner = self._spatial.owner._collar, self._spatial.owner
-        collar._verify()
-        owner._verify()
         native, spatial = self._native.record(), self._spatial.record()
         if (spatial['schema'] != S.TRANSFER_SCHEMA or
                 owner.descriptor() != spatial['current_owner_definition'] or

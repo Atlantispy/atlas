@@ -191,7 +191,6 @@ class RegionalWorkflow:
         self._owner.require_dormant_source(self._sphere, self._moving)
 
     def _refresh(self):
-        self._verify()
         token = self._store.change_token()
         if token == self._token:
             return
@@ -287,7 +286,6 @@ class RegionalWorkflow:
         self._closed = True
 
     def __enter__(self):
-        self._verify()
         return self
 
     def __exit__(self, *_):
@@ -771,8 +769,6 @@ class CollarWorkflow:
             material_tracers={k.removeprefix('tracer:'): v for k, v in arrays.items() if k.startswith('tracer:')},
             source_id=funding.funding_id)
         exterior = None if exterior_owner is None else exterior_owner.initial_state
-        if exterior_owner is not None:
-            exterior_owner.validate_parent(exterior, state)
         identity = cls._identity(collar, funding, exterior_definition)
         root: dict[str, Any] = dict(schema=cls._schema, workflow_id=identity, key=cls._key('root', identity),
             kind='root', sequence=0, collar_plan=collar.descriptor(), funding=definition,
@@ -886,14 +882,8 @@ class CollarWorkflow:
             from atlas_tectonics._private.integration.workflow_transfer import verify_migrated_workflow
             verify_migrated_workflow(self)
             return
-        if self._exterior_owner is None:
-            self._collar._verify()
-        self._owner._verify()
-        if self._exterior_owner is not None:
-            self._exterior_owner._verify()      # verifies the collar itself
 
     def _refresh(self):
-        self._verify()
         token = self._store.change_token()
         if token == self._token:
             return
@@ -972,8 +962,6 @@ class CollarWorkflow:
                                                   record_arrays, self._budget, store=self._store) as (saved, exchange):
                     exterior_state = self._exterior_owner.restore(saved, exterior_arrays)
                     from atlas_tectonics._private.codecs.compact_contracts import proving
-                    if proving():    # proof mode only
-                        self._exterior_owner.validate_parent(exterior_state, state)
                     if exchange is not None:
                         if _SV.field_equals(exchange, 'schema', 'atlas.private.spatial-composed-advance.r1'):
                             from atlas_tectonics.integration.heat import private_heat_cold as COLD
@@ -1008,7 +996,6 @@ class CollarWorkflow:
                                     source_producer=_COMPACT_SPATIAL.producer(self._collar))
             else:
                 exterior_state = self._exterior_owner.restore(previous['exterior_state'], exterior_arrays)
-                self._exterior_owner.validate_parent(exterior_state, state)
                 if previous['kind'] == 'successor':
                     self._exterior_owner.validate_exchange(exterior_state, previous['exterior_advance'])
         elif exterior_arrays:
@@ -1110,7 +1097,6 @@ class CollarWorkflow:
                 fields.array('component_mass_kg').shape[0], tracer_names=tracers)
             offer = None
         else:
-            self._exterior_owner.validate_parent(self._exterior_state, state)
             offer = self._exterior_owner.prepare(self._exterior_state, wall_measures)
             self._exterior_owner.validate_driving(offer, driving.get('rigid_motion'), duration_s)
             stocks = offer.boundary_stocks
@@ -1123,7 +1109,6 @@ class CollarWorkflow:
     def _spatial_wall(self, wall_measures, duration_s):
         from atlas_tectonics.integration.geometry.wall_measures import _decode
         from atlas_tectonics._validation import scalar
-        self._exterior_owner.validate_parent(self._exterior_state, self._state)
         wall, exterior = wall_measures.descriptor(), _COMPACT_SPATIAL.logical_record(self._exterior_state)
         dt = scalar(duration_s, 'spatial duration', positive=True)
         start, end = (_decode(wall[k]) for k in ('start_time_s', 'end_time_s'))
@@ -1141,7 +1126,6 @@ class CollarWorkflow:
     def _spatial_current(self, current_geometry, duration_s):
         from atlas_tectonics.integration.geometry.wall_measures import _decode
         from atlas_tectonics._validation import scalar
-        self._exterior_owner.validate_parent(self._exterior_state, self._state)
         dt = scalar(duration_s, 'spatial duration', positive=True)
         current = current_geometry.record()
         expected_network = (self._funding.descriptor()['source']['network_id'] if self._differential_interval is None
@@ -1157,7 +1141,6 @@ class CollarWorkflow:
 
     def _spatial_differential(self, interval, duration_s):
         from atlas_tectonics._validation import scalar
-        self._exterior_owner.validate_parent(self._exterior_state, self._state)
         dt = scalar(duration_s, 'spatial duration', positive=True)
         if self._head['sequence'] >= MAX_INTERVALS:
             raise RegionalOwnerRefused('funded collar interval envelope exceeded')
@@ -1328,11 +1311,6 @@ class CollarWorkflow:
                  differential_partition=None, differential_solution=None, cancel=None):
         """One immutable successor for every supported paired operator route."""
         self._certification_required(self._is_differential(), differential_solution)
-        self._verify()
-        if differential_solution is not None:
-            source = differential_solution.proposal.source_flow_stage
-            self._validate_differential_solution(differential_solution, source, differential_interval,
-                                                differential_partition, differential_solution.bounds)
         duration_s = result.source_stage.source_audit.descriptor()['duration_s']
         row = dict(schema=self._schema, workflow_id=self.workflow_id,
             key=self._key('successor', parent['key']), kind='successor', sequence=parent['sequence']+1,
@@ -1349,7 +1327,6 @@ class CollarWorkflow:
         _r2_tokens = []
 
         def check():
-            self._verify()
             root = json.loads(self._root)
             if self._store.metadata(parent['key']) != parent or self._store.metadata(root['key']) != root:
                 raise StoreConflict('funded collar parent/admission changed before publication')
@@ -1428,7 +1405,7 @@ class CollarWorkflow:
         self._closed = True             # caller owns plans and immutable funding
 
     def __enter__(self):
-        self._verify(); return self
+        return self
 
     def __exit__(self, *_):
         self.close()

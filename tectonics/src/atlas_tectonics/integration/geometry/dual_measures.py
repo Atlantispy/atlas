@@ -117,8 +117,6 @@ def _transport_audit(graph, result, prior_geometry, policy, *, _encoding_scope=N
         before = dict(zip(keys, map(_q, result['exact_input_stocks'][B_NAME])))
         after = dict(zip(keys, map(_q, result['exact_stocks'][B_NAME])))
         residual = dict(zip(keys, map(_q, result['exact_projection_accounts'][B_NAME])))
-        for name, values in (('input', before), ('output', after)):
-            pass
         relative = _q(policy['max_relative_material_error'])
         absolute = _q(policy['max_l1_material_error_m3'])
         old_l1 = check_discrepancies({k: before[k]-prior_geometry[k] for k in keys}, prior_geometry,

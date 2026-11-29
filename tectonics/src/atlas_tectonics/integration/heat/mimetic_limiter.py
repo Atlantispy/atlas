@@ -703,8 +703,6 @@ def _edge_pieces(edge, state, direction, bounds, cancel=None):
             pieces[-1] = (pieces[-1][0], hi, p, q)
         else:
             pieces.append((lo, hi, p, q))
-    for left, right in zip(pieces, pieces[1:]):
-        pass
     return pieces
 
 

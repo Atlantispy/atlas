@@ -182,10 +182,6 @@ def grouped_account(value, owner, step, mesh, *, cancel=None):
         with R.workspace(owner._budget, 65536+4096*len(graph['cells']), cancel=cancel,
                          category='private-joined-account-index'):
             positions = {key: i for i,key in enumerate(transported['cell_ids'])}
-            positive = {row['cell_id'] for row in graph['cells'] if I._q(row['end_volume_m3']) > 0}
-            for row in graph['cells']:
-                if row['cell_id'] not in positive:
-                    pass
             old = [transported['exact_stocks']['enthalpy_j'][positions[row['logical_cell_id']]] for row in metric['cells']]
             public = value.array('enthalpy_j').tolist()
             residuals = transported['exact_projection_accounts']['enthalpy_j'][:len(graph['cells'])]
@@ -200,10 +196,6 @@ def _grouped_account_records(value, owner, step, mesh, *, graph, transported, me
     with R.workspace(owner._budget, 65536+4096*len(graph['cells']), cancel=cancel,
                      category='private-joined-account-index'):
         positions = {key: i for i,key in enumerate(transported['cell_ids'])}
-        positive = {row['cell_id'] for row in graph['cells'] if I._q(row['end_volume_m3']) > 0}
-        for row in graph['cells']:
-            if row['cell_id'] not in positive:
-                pass
         old = [transported['exact_stocks']['enthalpy_j'][positions[row['logical_cell_id']]] for row in metric['cells']]
         public = LIVE_SPATIAL.float_sequence(value.array('enthalpy_j'),
             scope=EXCHANGE_RECORD.required_scope(owner))
@@ -223,7 +215,6 @@ The heat result remains private; this is not whole-method resource admission.
 """
     from atlas_tectonics.integration.coupling import spatial_owner as O
     validate_owner(heat, owner, step, mesh, cancel=cancel)
-    owner.validate_parent(step.parent, step.source.parent)
     with LIVE_SPATIAL.input_stack() as _live_inputs, LIVE_SPATIAL.record_access(step.graph, scope=EXCHANGE_RECORD.required_scope(owner)) as graph:
         old = owner._bound(step.parent)
         transported = _live_inputs.enter_context(LIVE_SPATIAL.transport_access(step.result, scope=EXCHANGE_RECORD.required_scope(owner)))
@@ -284,7 +275,6 @@ The heat result remains private; this is not whole-method resource admission.
             if owner._measure_policy is not None:
                 record['measure_policy'] = owner._measure_policy
                 record['native_material_quadrature_m3'] = [O._enc(O.Q(float(v))) for v in native.array(O.B_NAME).flat]
-                owner._check_measures(record)
             state = owner._issue(record)
             del record, cells, old, metric, thermal, native, exact
             exchange = dict(schema=EXCHANGE_SCHEMA, owner_id=owner.owner_id,

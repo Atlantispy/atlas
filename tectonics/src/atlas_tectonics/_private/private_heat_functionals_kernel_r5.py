@@ -65,7 +65,6 @@ def _prepare(payload, boundary_point_faces, boundary_power_faces, conductivity, 
     work = R.OwnedWorkspace(budget, metadata, category='heat-functional-geometry', cancelled=cancelled)
     work.__enter__()
     try:
-        B.B._verify(cancelled)
         arena = E.Arithmetic(work, G, scalar_slots=3*len(cells)+8*len(faces)+128,
             container_bytes=metadata, initial_bits=max(largest_bits, 8*B.B._coordinate(conductivity)), cancelled=cancelled)
         def decode(pair):

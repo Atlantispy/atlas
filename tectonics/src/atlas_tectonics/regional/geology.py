@@ -136,9 +136,6 @@ def _layers(workflow, laws):
         entry['profiles'].add(profile.profile_id)
         entry['volumes'].setdefault(int(cell), []).append(float(volumes[row]))
     layers = sorted(groups.values(), key=lambda x: (x['top_depth_m'], x['bottom_depth_m']))
-    for layer in layers:
-        for i in range(workflow.material.grid.cells):
-            pass
     return layers
 
 

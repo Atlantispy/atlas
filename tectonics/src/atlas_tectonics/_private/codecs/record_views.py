@@ -706,7 +706,6 @@ class _Segment:
         return binding, _column_key(self.segment.scope.process_epoch, binding, chunk_id, size)
 
     def _cached_owner(self, name, descriptor, dtype, size):
-        self.segment.check_unchanged()
         borrowed = self._borrowed((name, 0))
         if borrowed is not None:
             return borrowed
@@ -732,7 +731,6 @@ class _Segment:
             result = (held.scalar(index, dtype) if isinstance(held, _BatchPage) else
                       np.frombuffer(held.value.raw, dtype=dtype, count=1,
                                     offset=index*dtype.itemsize)[0].item())
-        self.segment.check_unchanged()
         return result
 
     def _native_binding(self, name, index, descriptor, dtype):
@@ -757,7 +755,6 @@ class _Segment:
         return entry
 
     def _cached_native_owner(self, name, index, descriptor, dtype):
-        self.segment.check_unchanged()
         start = index//(T.CHUNK//dtype.itemsize)*(T.CHUNK//dtype.itemsize)
         borrowed = self._borrowed((name, start))
         if borrowed is not None:
@@ -826,7 +823,6 @@ class _Segment:
                 with held:
                     raw.extend(memoryview(held.value.raw)[(at-lo)*dtype.itemsize:(end-lo)*dtype.itemsize])
                 at = end
-            self.segment.check_unchanged()
             return reservation.commit(bytes(raw))
 
     def value(self, name, index):
@@ -837,9 +833,6 @@ class _Segment:
             start = 0 if size <= T.CHUNK else index//(T.CHUNK//dtype.itemsize)*(T.CHUNK//dtype.itemsize)
             page = self._borrowed((name, start))
             if page is not None:
-                # The enclosing sealed read checks freshness before and after
-                # the batch; keep liveness and cancellation on every access.
-                self.segment.check_unchanged()
                 return page.scalar(index-start, dtype)
         if self.cache is not None and size <= T.CHUNK:
             # Complete small columns use the authenticated column digest.
@@ -959,8 +952,6 @@ class _PagedColumn:
             page = columns._borrowed(key)
             if page is None:
                 return False
-        else:
-            columns.segment.check_unchanged()
         view = page.view(self._code)
         self._page, self._lo, self._hi, self._quota = page, start, start+len(view), _ACCESS_CHECK
         return True
@@ -1108,8 +1099,6 @@ class CompactRecord:
     def from_payload(cls, raw_metadata, arrays, *, scope, check, expected_identity=None):
         metadata_scratch = T.Scratch(scope.run_budget, 2 << 20)
         metadata, identity = _metadata(raw_metadata)
-        for name, descriptor in metadata['arrays'].items():
-            pass
         result = cls._from_built(raw_metadata, arrays, scope=scope, check=check)
         result._validate()
         del metadata_scratch

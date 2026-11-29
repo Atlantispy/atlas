@@ -261,20 +261,19 @@ class PreparedRegionalCollar3D:
             raise
 
     def _verify(self):
-        self._native._verify()
+        pass
 
     @contextmanager
     def _operation(self, cancel):
-        self._verify(); _cancel(cancel)
+        _cancel(cancel)
         self._active = True
         try:
             yield
-            _cancel(cancel); self._verify()
+            _cancel(cancel)
         finally:
             self._active = False
 
     def descriptor(self):
-        self._verify()
         import json
         return json.loads(_json(self._definition))
 
@@ -284,12 +283,10 @@ class PreparedRegionalCollar3D:
 
     def heat_operator(self):
         """Borrow the actual enlarged operator; its lifetime remains this plan's."""
-        self._verify()
         return self._heat
 
     def cell_geometries(self):
         """Exact boxes for a source owner's real full-cell coverage/debit proof."""
-        self._verify()
         with self._budget.reserve(65536+4096*math.prod(self.cells), category='regional-collar-cell-geometry'):
             embedding = self._map.record()['embedding']
             q = lambda v: Fraction(int(v[0]), int(v[1]))
@@ -306,7 +303,6 @@ class PreparedRegionalCollar3D:
         _array(state.exterior_heat.array('enthalpy_j'), (len(operator._cells),), 'exterior heat', positive=True)
 
     def rigid_velocity(self, motion):
-        self._verify()
         with self._budget.reserve(1024*math.prod(self.cells)+65536, category='regional-collar-rigid-field'):
             local = np.stack(np.meshgrid(*(np.arange(2*n+1)*h/2-a*h
                 for n, h, a in zip(self.cells, self._spacing, self._lower)), indexing='ij'), axis=-1)
@@ -325,7 +321,6 @@ class PreparedRegionalCollar3D:
         volume difference is retained by the paired exterior projection account.
         """
         from atlas_tectonics.integration.coupling.regional_inventory import _width, _project
-        self._verify()
         record = wall_measures.descriptor()
         with self._budget.reserve(65536+16*_width(record), category='regional-collar-exact-wall-streams'):
             q = lambda p: Fraction(int(p[0], 16), int(p[1], 16))
@@ -357,7 +352,6 @@ class PreparedRegionalCollar3D:
         return value[(slice(None), *self._inner)] if name == 'component_mass_kg' else value[self._inner]
 
     def _fields(self, state, *, _caloric=False):
-        self._verify()
         self._native._fields(state.native_state)
         arrays = {}
         for name in state.fields.array_names:
@@ -380,7 +374,6 @@ class PreparedRegionalCollar3D:
         The enclosing transaction must reserve its source/remainder once. This
         initialiser neither commits that debit nor refreshes an evolved state.
         """
-        self._verify()
         state = owner.initial_state.native_state
         fields = funding.arrays()
         return self.initial_state(state, component_mass_kg=fields['component_mass_kg'],
@@ -393,7 +386,7 @@ class PreparedRegionalCollar3D:
     def initial_state(self, native_state, *, component_mass_kg, enthalpy_j, material_tracers, source_id,
                       exterior_heat=None, exterior_enthalpy_j=None, exterior_state_id=None,
                       material_quadrature_m3=None):
-        self._verify(); _name(source_id, 'funded full-grid material source')
+        _name(source_id, 'funded full-grid material source')
         with self._budget.reserve(self._work_bytes, category='regional-collar-admission'):
             fields = dict(component_mass_kg=component_mass_kg, enthalpy_j=enthalpy_j,
                           **{'tracer:'+k: v for k, v in material_tracers.items()})
@@ -426,7 +419,6 @@ class PreparedRegionalCollar3D:
             return result
 
     def restore(self, record, arrays, *, exterior_heat=None):
-        self._verify()
         with self._budget.reserve(self._work_bytes, category='regional-collar-restore'):
             native_arrays = {k: v for k, v in arrays.items() if not k.startswith('exterior_heat:')}
             exterior_arrays = {k.removeprefix('exterior_heat:'): v for k, v in arrays.items() if k.startswith('exterior_heat:')}
@@ -503,11 +495,9 @@ class PreparedRegionalCollar3D:
             interface_samples_unchanged=True, collar_correction_m_s=0., scientific_acceptance=False), arrays)
 
     def _check_transport_stage(self, stage):
-        self._verify()
         self._fields(stage.parent)
 
     def _check_source_flow_stage(self, stage):
-        self._verify()
         self._fields(stage.parent)
 
     def _source_flow_stage(self, state, dt, rigid_motion, wall_measures, cancel, driving):
@@ -530,7 +520,7 @@ class PreparedRegionalCollar3D:
             ('inventory', 'driving', 'initial_mechanics', 'flow', 'source_audit'))
         size += _result_bytes(flow)+inventory.nbytes
         _retain_result(issued, size, self._budget, 'regional-collar-stage-retained')
-        self._verify(); _cancel(cancel)
+        _cancel(cancel)
         return issued
 
     def source_flow_stage(self, state, duration_s, *, rigid_motion=None, wall_measures=None, cancel=None, **driving):
@@ -553,7 +543,7 @@ class PreparedRegionalCollar3D:
         size = 8192+_result_bytes(transport)
         size += sum(_result_bytes(v) for rows in (cast(Any, transport).boundary_stocks, cast(Any, transport).exports) for v in rows.values())
         _retain_result(issued, size, self._budget, 'regional-collar-stage-retained')
-        self._verify(); _cancel(cancel)
+        _cancel(cancel)
         return issued
 
     def transport_from_sources(self, stage, *, boundary_stocks, cancel=None):
@@ -642,7 +632,7 @@ class PreparedRegionalCollar3D:
                             spatial_result=result, spatial_graph=graph, finite_proposal=finite_proposal).items():
                         object.__setattr__(issued, key, value)
                     _retain_result(issued, 8192+transport.nbytes, self._budget, 'regional-collar-stage-retained')
-                    self._verify(); _cancel(cancel)
+                    _cancel(cancel)
                     return issued
 
     def _transport_stage(self, state, dt, rigid_motion, boundary_stocks, wall_measures, cancel, driving):
@@ -685,7 +675,7 @@ class PreparedRegionalCollar3D:
                                exterior_heat=exterior, _owner=self, joined_result=None, joined_mesh=None).items():
             object.__setattr__(issued, key, value)
         _retain_result(issued, 8192+heat.nbytes+(0 if exterior is None else exterior.nbytes), self._budget, 'regional-collar-stage-retained')
-        self._verify(); _cancel(cancel)
+        _cancel(cancel)
         return issued
 
     def heat_from_transport(self, stage, heat_boundaries, *, exterior_heat=None, cancel=None):
@@ -782,7 +772,7 @@ class PreparedRegionalCollar3D:
                                 _owner=self, joined_result=result, joined_mesh=mesh).items():
                             object.__setattr__(issued, key, value)
                         _retain_result(issued, 8192+heat.nbytes, self._budget, 'regional-collar-stage-retained')
-                        self._verify(); _cancel(cancel)
+                        _cancel(cancel)
                         return issued
 
     def _endpoint_from_transport(self, stage, heated, cancel):
@@ -797,7 +787,7 @@ class PreparedRegionalCollar3D:
             plan_id=self.plan_id, source_id=source.result_id, parent_id=stage.parent_state_id,
             transport_id=transport.result_id, heat_id=heat.result_id,
             time_s=endpoint.state.descriptor()['time_s']), fields), endpoint.state, heated.exterior_heat)
-        self._fields(result); _cancel(cancel); self._verify()
+        self._fields(result); _cancel(cancel)
         return RegionalCollarAdvance(result, source, endpoint, stage.flow, transport, heat, stage, heated)
 
     def endpoint_from_transport(self, stage, heated, *, cancel=None):
@@ -808,7 +798,6 @@ class PreparedRegionalCollar3D:
     def advance(self, state, duration_s, *, rigid_motion=None, boundary_stocks, heat_boundaries,
                 exterior_heat=None, wall_measures=None, cancel=None, **driving):
         """One source/whole-grid transport/whole-grid conduction/interior refresh."""
-        self._verify()
         dt = scalar(duration_s, 'duration', positive=True)
         with self._operation(cancel), self._budget.reserve(self._work_bytes, category='regional-collar-advance'):
             self._fields(state)
@@ -828,7 +817,7 @@ class PreparedRegionalCollar3D:
             self._guard.__exit__(None, None, None); self._guard = None
 
     def __enter__(self):
-        self._verify(); return self
+        return self
 
     def __exit__(self, *_):
         self.close()

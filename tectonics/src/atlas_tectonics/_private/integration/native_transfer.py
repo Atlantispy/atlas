@@ -45,7 +45,7 @@ _TRANSPORT_KEYS = frozenset(('schema', 'cells', 'lengths_m', 'divergence_rtol',
     'reconstruction', 'maximum_outgoing_courant', 'execution', 'field_order',
     'stress_evolution', 'moving_mesh'))
 _HEAT_KEYS = frozenset(('schema', 'cells', 'lengths_m', 'heat_capacity_j_m3_k',
-    'conductivity_w_m_k', 'cell_volume_m3', 'execution', 'method', 'boundary_convention',
+    'conductivity_w_m_k', 'cell_volume_m3', 'method', 'boundary_convention',
     'enthalpy_convention', 'linear_relative_tolerance', 'energy_relative_tolerance',
     'automatic_substeps'))
 _NATIVE_KEYS = frozenset(('schema', 'cells', 'lengths_m', 'frame_id', 'vertical_datum',
@@ -81,8 +81,6 @@ def _historical_collar_fields(fields):
 
 
 def _prepared_plans(native, collar):
-    native._verify()
-    collar._verify()
     return (native._transport, native._heat, native, collar._transport, collar._heat, collar)
 
 
@@ -110,7 +108,7 @@ def _scientific_graph(graph):
         if name.endswith('transport'):
             required, optional, _ = _TRANSPORT_KEYS, (), 'atlas.regional3d-transport-plan.v1'
         elif name.endswith('heat'):
-            required, optional, _ = _HEAT_KEYS, (), 'atlas.regional-heat3d-plan.v1'
+            required, optional, _ = _HEAT_KEYS, ('execution',), 'atlas.regional-heat3d-plan.v1'
         elif name == 'native':
             required, optional, _ = _NATIVE_KEYS, _NATIVE_OPTIONAL, 'atlas.regional-evolution3d-plan.v1'
         else:
@@ -120,7 +118,8 @@ def _scientific_graph(graph):
         # Canonical JSON is also a defensive copy; NaN and opaque objects fail.
         definitions[name] = json.loads(_json(definition))
     native, collar = definitions['native'], definitions['collar']
-    executions = {name: definitions[name]['execution'] for name in _NODES if name != 'collar'}
+    executions = {name: definitions[name]['execution']
+                  for name in _NODES if name != 'collar' and 'execution' in definitions[name]}
     for name in executions:
         del definitions[name]['execution']
     native['transport_plan_id'] = _hash(definitions['native_transport'])

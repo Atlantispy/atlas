@@ -62,7 +62,7 @@ def mechanical_heat_sources(owner, parent_state, advance, *, budget=None):
     This is an account of that declared local model, not a new homogenisation,
     post-advection allocation, or claim of separate component temperatures.
     """
-    owner._verify(); owner._bound(parent_state); owner._bound(advance.state)
+    owner._bound(parent_state); owner._bound(advance.state)
     parent_state.descriptor()['metadata']; advance.state.descriptor()['metadata']
     native, exchange = advance.native_advance, advance.exchange
     audit = native.source_audit
@@ -80,7 +80,7 @@ def mechanical_heat_sources(owner, parent_state, advance, *, budget=None):
 
 def _from_state(owner, state, *, budget=None):
     """The carried exchange suffices for restart; no reconstruction of mechanics."""
-    owner._verify(); owner._bound(state)
+    owner._bound(state)
     exchange = state.exchange
     data = exchange.descriptor()
     audit = lambda name: exchange.array('audit:'+name)

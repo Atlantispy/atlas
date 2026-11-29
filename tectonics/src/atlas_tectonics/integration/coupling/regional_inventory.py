@@ -208,7 +208,6 @@ def finite_birth_stocks(registry, supply, column, *, native, sphere, finite_area
 def _finite_birth_stocks(registry, supply, column, *, native, source_context, finite_area_m2,
                          enthalpy_reference_k, budget):
     from atlas_tectonics.integration.geometry.sphere import RIDGE
-    registry.validate_native(native)
     plate = source_context['plate_id']
     source_id = birth_source_id(supply, column)
     rows = registry.rows
@@ -298,7 +297,6 @@ def finite_export_stocks(registry, sink, *, native, sphere, funding, budget):
     A destination's original stock-node flag is preserved, not converted into a
     W08 stock or a physical thermal cell. Only real certified exports can fill it.
     """
-    registry.validate_native(native)
     funded = funding.descriptor()
     if (funded['source']['sphere_state_id'] != sphere.state_id or
             funded['source']['network_id'] != sphere.network.network_id or
@@ -327,7 +325,6 @@ def validate_birth_stocks(registry, stocks, *, native, funding, budget):
     """
     from atlas_tectonics.integration.transfer import Supply, Sink
     from atlas_tectonics.integration.geometry.sphere import TRENCH
-    registry.validate_native(native)
     with budget.reserve(65536+8*_width(stocks), category='regional-finite-birth-restore'):
         funded = funding.descriptor()
         if funded.get('component_registry') != registry.record():
@@ -458,7 +455,6 @@ class RegionalBoundaryFunding:
         lengths = tuple(Q(v) for v in native.lengths_m)
         if 'component_registry' in layout:
             registry = ComponentRegistry.from_record(layout['component_registry'], budget=self._budget)
-            registry.validate_native(native, source_id=moving.moving_id)
             components = {key: i for i, key in enumerate(registry.source_keys)}
         else:
             components = {(v['patch_id'], v['sublayer']): i for i, v in enumerate(layout['components'])}

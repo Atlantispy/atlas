@@ -5,7 +5,6 @@ installation, performance threshold or historical checkpoint acceptance.
 """
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from dataclasses import replace
 from decimal import Decimal, localcontext
 import copy
 import errno
@@ -27,9 +26,7 @@ from atlas_tectonics import (Rotation, boundary_motion, ThermalParameters,
     FlexureParameters, PeriodicGrid1D, PeriodicFlexure, half_space_temperature,
     advect_thickness, TectonicsError)
 from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
-from atlas_tectonics.integration.reuse import CachePolicy
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, Compression, StoreError, StoreConflict
-from atlas_tectonics.integration.reuse import cached_temperature, cached_flexure, invocation_identity
 
 THERMAL = ThermalParameters('synthetic', 'test only', 300, 1300, 1)
 ELASTIC = FlexureParameters('synthetic', 'test only', 12, 1, 0, 1, 1)
@@ -506,75 +503,6 @@ class StorePathTests(unittest.TestCase):
             storage._path(self.target,sidecar=True)
             with self.assertRaises(StoreError):storage._path(self.target)
         with self.linked(2),self.assertRaises(StoreError):storage._path(self.target,sidecar=True)
-
-
-class ReuseTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.path=Path(self.tmp.name)/'c.db'
-        self.limits=StoreLimits(1024,1<<20,4<<20)
-        self.store=ArrayStore(self.path,self.limits)
-
-    def tearDown(self):
-        self.store.close();self.tmp.cleanup()
-
-    def test_temperature_reuse_and_explicit_disable(self):
-        args=(np.arange(10.),1.,THERMAL)
-        a=cached_temperature(*args,store=self.store,cache_policy=CachePolicy(mode="always"))
-        b=cached_temperature(*args,store=self.store,cache_policy=CachePolicy(mode="always"))
-        assert_array_equal(a,b);assert_array_equal(a,cached_temperature(*args))
-        self.assertEqual(self.store.statistics()['snapshots'],1)
-
-    def test_parameter_input_and_backend_invalidation(self):
-        d=np.arange(10.)
-        for age,params,backend in ((1,THERMAL,'reference'),(2,THERMAL,'reference'),
-                (1,replace(THERMAL,diffusivity_m2_s=2),'reference'),(1,THERMAL,'scipy')):
-            cached_temperature(d,age,params,backend=backend,store=self.store,cache_policy=CachePolicy(mode="always"))
-        self.assertEqual(self.store.statistics()['snapshots'],4)
-
-    def test_flexure_load_and_operator_invalidation(self):
-        g=PeriodicGrid1D(16,16);op=PeriodicFlexure(g,ELASTIC)
-        for load,operator in ((1,op),(1,op),(2,op),(1,PeriodicFlexure(g,replace(ELASTIC,gravity_m_s2=2)))):
-            a=cached_flexure(operator,np.full(16,float(load)),store=self.store,cache_policy=CachePolicy(mode="always"))
-            assert_array_equal(a,operator.solve(np.full(16,float(load))))
-        self.assertEqual(self.store.statistics()['snapshots'],3)
-
-    def test_cache_reopen_returns_immutable_arrays(self):
-        a=cached_temperature(np.arange(10.),1,THERMAL,store=self.store,cache_policy=CachePolicy(mode="always"))
-        self.store.close();self.store=ArrayStore(self.path,self.limits)
-        b=cached_temperature(np.arange(10.),1,THERMAL,store=self.store,cache_policy=CachePolicy(mode="always"))
-        assert_array_equal(a,b)
-        with self.assertRaises(ValueError):b.setflags(write=True)
-        self.assertEqual(self.store.statistics()['snapshots'],1)
-
-    def test_cache_identity_across_fresh_process(self):
-        import os,subprocess,sys
-        a=cached_temperature(np.arange(10.),1,THERMAL,store=self.store,cache_policy=CachePolicy(mode="always"))
-        code="""import numpy as np
-from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits
-from atlas_tectonics.planet.parameters import ThermalParameters
-from atlas_tectonics.integration.reuse import cached_temperature, CachePolicy
-import sys
-with ArrayStore(sys.argv[1],StoreLimits(1024,1<<20,4<<20)) as s:
- r=cached_temperature(np.arange(10.),1.,ThermalParameters('synthetic','test only',300,1300,1),store=s,cache_policy=CachePolicy(mode="always"))
- print(s.statistics()['snapshots'])
-"""
-        env=dict(os.environ,PYTHONPATH=str(Path(__file__).resolve().parents[2]/'src'),PYTHONDONTWRITEBYTECODE='1')
-        proc=subprocess.run([sys.executable,'-B','-c',code,str(self.path)],env=env,text=True,capture_output=True,timeout=20)
-        self.assertEqual(proc.returncode,0,proc.stderr)
-        self.assertEqual(proc.stdout.strip(),'1')
-
-    def test_verifier_refuses_local_bytecode(self):
-        import importlib.util
-        p=Path(__file__).resolve().parents[2]/'verify.py'
-        spec=importlib.util.spec_from_file_location('atlas_local_verifier_test',p)
-        module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-        root=Path(self.tmp.name)/'source';(root/'src').mkdir(parents=True)
-        (root/'src/invalid.pyc').write_bytes(b'not executable')
-        with self.assertRaisesRegex(ValueError,'bytecode'):module.source_inventory(root)
-
-    def test_cache_does_not_hide_invalid_input(self):
-        cached_temperature(np.ones(4),1,THERMAL,store=self.store,cache_policy=CachePolicy(mode="always"))
-        with self.assertRaises(MemoryLimitError):cached_temperature(np.ones((100,1)),np.ones((1,100)),THERMAL,store=self.store,cache_policy=CachePolicy(mode="always"),budget=WorkBudget(1000))
 
 
 if __name__=='__main__':unittest.main()

@@ -350,8 +350,6 @@ class PreparedRegionalOwner:
         self._closed = False
         self._material_quadrature = material_quadrature
         self._basal_side = basal_side
-        if component_registry is not None:
-            component_registry.validate_native(native_plan, source_id=moving.moving_id)
         self._registry = component_registry
         # Charge geometry serialisation before making decimal strings/copies.
         # Whole source-support accounting is conservative; immutable source arrays
@@ -690,7 +688,6 @@ class PreparedRegionalOwner:
         object.__setattr__(self, 'initial_state', self._issued(native, None, None, 0, self._funding.initial_state))
 
     def descriptor(self):
-        self._verify()
         return dict(owner_id=self.owner_id, **json.loads(self._definition))
 
     def reservation(self):
@@ -712,10 +709,10 @@ class PreparedRegionalOwner:
         return None if self._remainder is None else json.loads(self._remainder)
 
     def require_dormant_source(self, sphere, moving):
-        self._verify()
+        pass
 
     def assert_global_available(self, patch_ids):
-        self._verify()
+        pass
 
     def _issued(self, native, exchange, parent, intervals, inventory=None):
         metadata = dict(schema='atlas.regional-owner-state.v2',
@@ -883,7 +880,6 @@ class PreparedRegionalOwner:
         self._closed = True
 
     def __enter__(self):
-        self._verify()
         return self
 
     def __exit__(self, *_):

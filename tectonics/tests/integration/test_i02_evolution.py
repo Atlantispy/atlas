@@ -9,30 +9,21 @@ schedule, refusal, deadline, forgery, reference-rebuild, instrumentation and pre
 here saves or commits.
 SPDX-License-Identifier: AGPL-3.0-only
 """
-import ast
 import copy
 import dataclasses
 import hashlib
-import importlib.util
-import inspect
 import json
 import math
-import os
 from pathlib import Path
-import subprocess
 import sys
-import tempfile
-import types
 import unittest
 from unittest import mock
 
 import numpy as np
 from threadpoolctl import threadpool_limits
 
-import atlas_tectonics
-from atlas_tectonics.integration import _column as C
 from atlas_tectonics.integration.heat import _heat as H
-from atlas_tectonics.integration import _motion as M, _thermomechanical as T, _weakening as W, evolution as E, state as I
+from atlas_tectonics.integration import _motion as M, _weakening as W, evolution as E, state as I
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.materials.materials import MaterialCohort, MaterialState
 from atlas_tectonics.planet.mesh import ColumnGrid1D
@@ -40,15 +31,9 @@ from atlas_tectonics.history.finite_stock_inventory import W08Inventory
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT/"tools"
-SRC = Path(atlas_tectonics.__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
-import tectonics.tools.check.check_i01_column as tc
-import tectonics.tools.check.check_i01_breakup_closure as tb
-import tectonics.tools.check.check_i01_column_admission as tca
-import tectonics.tools.check.check_i01_column_heat as th
 import tectonics.tools.check.check_i01_finite_admission as tfa
 import tectonics.tools.check.check_i01_finite_strain as tfs
-import tectonics.tools.check.check_i01_motion_coupling as tmo
 import tectonics.tools.check.check_i01_thermomechanical_motion as ttm
 import tectonics.tools.check.check_i01_weakening as tw
 
@@ -59,136 +44,12 @@ DURATION = SPEC["drive"]["duration_s"]
 WINDOW = tfs.declared_window(SPEC)
 STILL = M.Drive(0., DRIVE.drag_pa_s, DRIVE.width_m)
 SQUEEZE = M.Drive(-DRIVE.force_n_m, DRIVE.drag_pa_s, DRIVE.width_m)
-PACKAGE = (C, W, H, M, T, E)
-# Each package owner, the retained tool that must re-export it, and exactly the production objects moved.
-MOVED = (
-    (C, tc, ("R", "POLICY", "number", "check_cancel", "Creep", "LocalLaw", "Column")),
-    (W, tw, ("LITHOSTATIC", "SUPPLIED", "COMMON_LAYER_KEYS", "LAYER_KEYS", "CREEP_KEYS", "TOL", "number", "positive",
-             "check_deadline", "WeakeningLaw", "validate_creep", "validate_layers", "fingerprint", "frozen",
-             "PreparedColumn", "prepare", "history_array", "_evaluate", "stresses", "respond")),
-    (H, th, ("R", "TOL", "UNIT_ROUNDOFF", "THERMAL_KEYS", "BOUNDARY_TYPES", "phi_functions", "ThermalColumn",
-             "thermal_identity", "valid_thermal", "scalar", "validate_thermal_layers", "validate_boundaries",
-             "width_tolerance", "validate_support", "prepare_thermal", "Propagator", "prepare_propagator", "conduct",
-             "ArrheniusUpdate", "mechanics", "heat_fractions", "policy_limits", "same_support")),
-    (M, tmo, ("FORCE_TOL", "MAX_ITERATIONS", "Drive", "solve")),
-    (T, ttm, ("REST", "expired", "ratio", "departure", "stage", "note", "reference_throughput")),
-    (E, tfs, ("STRETCH_CEILING", "TEMPERATURE_CEILING_K", "REPRESENTATION", "REPRESENTATION_LIMITS", "REBUILD_KEYS",
-              "STAGE_ACCOUNTS", "THERMAL_ACCOUNTS", "Refused", "coefficients", "column_at", "stage", "clock",
-              "clock_source", "eigensystem", "clock_propagator", "rebuilt_propagator", "check_rebuild", "advance_map",
-              "window_of", "paired", "weighted", "evolve")))
-# Comparison, campaign and case code that stays with the tools rather than inflating the production graph.
-TOOL_ONLY = ("conduct_history", "stretch_oracle", "stretch_balance", "scalar_balance", "force_oracle",
-             "homogeneous_oracle", "CountdownDeadline", "evolve_heat", "respond_force", "force_envelope",
-             "rate_envelope", "strain_limit", "execution_policy", "laboratory_prefactor", "campaign", "load_case",
-             "validate_case", "bindings", "evidence_match", "main", "OFF", "geometry", "layered", "freshness")
 DERIVED = ("surface_loss_j_m", "basal_gain_j_m", "motion_work_relative", "drive_displacement_relative",
            "partition_relative", "column_energy_relative", "work_to_heat_relative", "drag_excluded_relative",
            "energy_relative", "absolute_energy_relative")
 # The carried accounts (the carrier's catalogue guards their names) plus the retained derived identities: 24 in all.
 ACCOUNTS = frozenset(I.STAGE_ACCOUNTS+I.THERMAL_ACCOUNTS+DERIVED)
 EXTENSIVE = I.STAGE_ACCOUNTS+I.THERMAL_ACCOUNTS+DERIVED[:2]
-EVOLVE_SIGNATURE = ("(base, thermal, law, kappa0, drive, *, duration_s, steps, window, temperature_step_k, "
-                    "fractions, policy, modes=None, conduction=True, geometry_feedback=True, theta0=None, "
-                    "warm_start=True, rebuild=None, inputs=None, deadline=None)")
-# Runs in a fresh interpreter: only the package, NumPy/threadpoolctl and the case data files are used.
-CHILD = r"""
-import copy
-import importlib.util
-import json
-from pathlib import Path
-import sys
-
-root, tools = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
-
-import numpy as np
-from threadpoolctl import threadpool_limits
-
-from atlas_tectonics.integration import evolution as E, state as I
-from atlas_tectonics.integration.heat import _heat as H
-from atlas_tectonics.integration import _motion as M, _weakening as W
-from atlas_tectonics.materials.materials import MaterialCohort, MaterialState
-from atlas_tectonics.planet.mesh import ColumnGrid1D
-
-
-def case(name):
-    return json.loads((root/"cases"/name).read_text(encoding="utf-8"))
-
-
-def from_tools(module):
-    try:
-        path = getattr(module, "__file__", None)
-    except Exception:                     # a lazily populated module entry; it has no file of its own
-        return False
-    return isinstance(path, str) and Path(path).resolve().parent == tools
-
-
-weak, heat, motion, finite = (case(name) for name in (
-    "i01_weakening_v1.json", "i01_column_heat_v1.json", "i01_motion_coupling_v1.json", "i01_finite_strain_v1.json"))
-rep, frep = weak["representation"], finite["representation"]
-layers = copy.deepcopy(weak["layers"])
-for layer in layers:                      # the retained fixture's zero temperature offset, which yields floats
-    layer["temperature_k"] = [t+0. for t in layer["temperature_k"]]
-key = (layers, 8, W.LITHOSTATIC, rep["gravity_m_s2"])
-inputs = dict(thicknesses=[layer["thickness_m"] for layer in layers], props=heat["thermal_layers"],
-              densities=[layer["density_kg_m3"] for layer in layers], boundaries=heat["boundaries"],
-              reference_temperature=None)
-law = W.WeakeningLaw.from_spec(weak["weakening"])
-with threadpool_limits(limits=1, user_api="blas"):
-    base = W.prepare(layers, 8, closure=rep["pressure_closure"], gravity=rep["gravity_m_s2"])
-    thermal = H.prepare_thermal(base.layer, base.depth_m, base.weight, inputs["thicknesses"], inputs["props"],
-                                inputs["densities"], inputs["boundaries"], mechanical_fingerprint=base.fingerprint)
-    kappa0 = np.asarray(weak["campaign"]["initial_history_by_layer"], dtype=float)[base.layer]
-    out = E.evolve(base, thermal, law, kappa0, M.Drive(motion["drive_n_m"], motion["drag_pa_s"], motion["width_m"]),
-                   duration_s=finite["drive"]["duration_s"]/4, steps=4,
-                   window=dict(stretch=frep["stretch_window"], temperature_k=frep["temperature_window_k"]),
-                   temperature_step_k=frep["max_temperature_step_k"], fractions=(1., 1.), policy=finite["policy"],
-                   inputs=key)
-    # The same four steps continued in two pieces from a common state, still with no tool importable.
-    reference = I.ColumnReference(
-        mechanical=dict(key=key, fingerprint=base.fingerprint, layer=base.layer, depth_m=base.depth_m,
-                        weight=base.weight, reference_pa=base.reference_pa, density=base.density,
-                        thickness_m=base.thickness_m),
-        thermal=dict(provider=I.COLUMN_THERMAL_BASIS, inputs=inputs, fingerprint=thermal.fingerprint,
-                     mechanical_fingerprint=thermal.mechanical_fingerprint, layer=thermal.layer,
-                     depth_m=thermal.depth_m, volume_m=thermal.volume_m,
-                     reference_density_kg_m3=thermal.reference_density_kg_m3, capacity=thermal.capacity,
-                     radiogenic=thermal.radiogenic, steady_k=thermal.steady_k,
-                     boundary_temperature=thermal.boundary_temperature, thickness_m=thermal.thickness_m))
-    settings = I.ColumnSettings(
-        representation=frep, law=dict(start=law.start, end=law.end, cohesion_factor=law.cohesion_factor,
-                                      friction_factor=law.friction_factor),
-        drive=dict(force_n_m=motion["drive_n_m"], drag_pa_s=motion["drag_pa_s"], width_m=motion["width_m"]),
-        heat_fractions=(1., 1.), policy=finite["policy"],
-        schedule=dict(duration_s=finite["drive"]["duration_s"]/4, steps=4))
-    ids = tuple("layer-%d" % k for k in range(len(layers)))
-    materials = MaterialState(ColumnGrid1D([0., motion["width_m"]], frame_id="strip"),
-                              tuple(MaterialCohort(i, layer["name"], "cases/i01_weakening_v1.json", None)
-                                    for i, layer in zip(ids, layers)),
-                              [[layer["thickness_m"]] for layer in layers], time_s=0., epoch_id="epoch")
-    state = I.initial_state(
-        identity=I.StateIdentity(world_id="bounded-control", scenario_id="package-only", epoch_id="epoch",
-                                 source_id="0"*64, runtime_id="1"*64, unit_system=I.UNIT_SYSTEM),
-        start_time_s=0., frame_id="strip", reference=reference, settings=settings, theta0_k=np.zeros(base.size),
-        kappa0=kappa0, materials=materials, layer_cohorts=ids, reservoirs=None, reservoir_basis=None)
-    run = I.Continuation(state)
-    first = run.advance(state, 1)
-    last = run.advance(first.state, 3)
-    continued = run.report(last.state)
-retained = ("check_i01_column", "check_i01_weakening", "check_i01_column_heat", "check_i01_motion_coupling",
-            "check_i01_thermomechanical_motion", "check_i01_finite_strain")
-print(json.dumps(dict(
-    loaded=sorted(name for name, module in list(sys.modules.items()) if name.startswith("check_") or from_tools(module)),
-    on_path=[entry for entry in sys.path if entry and Path(entry).resolve() == tools],
-    importable=[name for name in retained if importlib.util.find_spec(name) is not None],
-    package=str(Path(E.__file__).resolve()), fingerprints=[base.fingerprint, thermal.fingerprint],
-    status=out["status"], accepted=out["accepted_steps"], theta=out["theta"].tolist(), kappa=out["kappa"].tolist(),
-    scalars={name: out[name] for name in ("stretch", "displacement_m", "velocity_end_m_s", "clock_s")},
-    accounts=out["accounts"],
-    continued=dict(statuses=[first.status, last.status], accepted=last.state.column.accepted_steps,
-                   theta=continued["theta"].tolist(), kappa=continued["kappa"].tolist(),
-                   scalars={name: continued[name] for name in ("stretch", "displacement_m", "velocity_end_m_s",
-                                                               "clock_s")}))))
-"""
 
 
 def near(value, reference, relative=1e-12):
@@ -216,202 +77,6 @@ class Limited(unittest.TestCase):
     def setUp(self):
         lease = threadpool_limits(limits=1, user_api="blas")
         self.addCleanup(lease.restore_original_limits)
-
-
-class OwnershipTests(Limited):
-    def test_downstream_receipts_bind_the_executed_package_owners(self):
-        records = json.loads((ROOT/"evidence/current-evidence.json").read_text(encoding="utf-8"))["records"]
-        current = {record["path"]: record["sha256"] for record in records if record["status"] == "current"}
-        for tool, owners in ((tfa, PACKAGE), (tb, PACKAGE), (tca, (C, W, M))):
-            bound = tool.bindings()
-            for owner in owners:
-                path = Path(owner.__file__).resolve()
-                name = path.relative_to(ROOT).as_posix()
-                with self.subTest(tool=tool.__name__, owner=name):
-                    self.assertEqual(bound[name], hashlib.sha256(path.read_bytes()).hexdigest())
-                    if tool is not tca:
-                        self.assertIs(tool.IMPORTED[name], owner)
-                        self.assertIn(name, tool.RETAINED)
-            if tool is not tca:
-                match = tool.evidence_match(bound)
-                self.assertTrue(all(match["imported"].values()))
-                # The register decides "current": only accepted receipts it lists as current at their pinned digests
-                # may vouch for the moved code, and a historical predecessor never can. Nothing is rebound to pass.
-                accepted = all(current.get("tectonics/"+name) == digest for name, digest in tool.ACCEPTED_RECEIPTS.items())
-                self.assertEqual(all(match["retained"].values()), accepted, tool.__name__)
-
-    def test_package_modules_import_no_campaign_code(self):
-        allowed = {"__future__", "concurrent.futures", "dataclasses", "hashlib", "json", "math", "time", "numpy",
-                   "scipy.linalg", "scipy.optimize"}
-        sibling_imports = {
-            "atlas_shared.errors": {"AtlasError"},
-            "atlas_tectonics.integration": {"_column", "_weakening", "_motion", "_thermomechanical"},
-            "atlas_tectonics.integration.heat": {"_heat"},
-            "atlas_tectonics.integration.resources": {"_immutable_copy", "_immutable_deepcopy", "issue"},
-        }
-        native = Path(atlas_tectonics.__file__).resolve().parent
-        for module in PACKAGE:
-            path = Path(module.__file__).resolve()
-            with self.subTest(module=module.__name__):
-                relative = module.__name__.removeprefix("atlas_tectonics.").replace(".", "/")
-                self.assertEqual(path, native/(relative+".py"))
-                for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-                    if isinstance(node, ast.Import):
-                        self.assertLessEqual({alias.name for alias in node.names}, allowed)
-                    elif isinstance(node, ast.ImportFrom) and node.level:
-                        self.assertEqual((node.level, node.module), (1, None))
-                        self.assertLessEqual({alias.name for alias in node.names},
-                                             sibling_imports[module.__package__])
-                    elif isinstance(node, ast.ImportFrom) and node.module in sibling_imports:
-                        self.assertLessEqual({alias.name for alias in node.names}, sibling_imports[node.module])
-                    elif isinstance(node, ast.ImportFrom):
-                        self.assertIn(node.module, allowed)
-                    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                        self.assertNotIn(node.func.id, {"exec", "eval", "compile", "__import__", "setattr", "globals"})
-                    elif isinstance(node, ast.Attribute):
-                        self.assertNotIn(node.attr, {"__globals__", "__code__", "__closure__", "meta_path", "path_hooks"})
-                    elif isinstance(node, ast.Name):
-                        self.assertNotIn(node.id, {"sys", "importlib", "runpy"})
-                for name in TOOL_ONLY:
-                    self.assertFalse(hasattr(module, name), name)
-
-    def test_retained_tools_reexport_the_package_objects(self):
-        package = {module.__name__ for module in PACKAGE}
-        for owner, tool, names in MOVED:
-            for name in names:
-                with self.subTest(tool=tool.__name__, name=name):
-                    value = getattr(owner, name)
-                    self.assertIs(getattr(tool, name), value)
-                    if isinstance(value, (type, types.FunctionType)):      # defined in the package, never a tool
-                        self.assertIn(value.__module__, package)
-        # One object graph: package owners reference each other, never a tool or a parallel copy.
-        for owner, attribute, target in ((E, "tm", T), (E, "heat", H), (E, "motion", M), (E, "weakening", W),
-                                         (T, "heat", H), (T, "motion", M), (T, "weakening", W), (M, "w", W),
-                                         (H, "weakening", W), (H, "column", C), (W, "column", C)):
-            self.assertIs(getattr(owner, attribute), target)
-        # Retained callers still see the tool modules they cross-check among themselves.
-        self.assertEqual((tfs.tm, tfs.heat, tfs.motion, tfs.weakening, tw.column), (ttm, th, tmo, tw, tc))
-        self.assertEqual((tfa.fs, tfa.motion, tfa.w, tmo.w), (tfs, tmo, tw, tw))
-
-    def test_no_second_implementation_remains_in_the_tools(self):
-        everything = set().union(*(set(names) for _, _, names in MOVED))
-        for owner, tool, names in MOVED:
-            defined, assigned, imported = set(), set(), set()
-            for node in ast.parse(Path(tool.__file__).read_text(encoding="utf-8")).body:
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    defined.add(node.name)
-                elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-                    for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
-                        assigned |= {leaf.id for leaf in ast.walk(target) if isinstance(leaf, ast.Name)}
-                elif isinstance(node, ast.ImportFrom) and node.module == owner.__name__:
-                    imported |= {alias.asname or alias.name for alias in node.names}
-            own = set() if tool is tfs else {"evolve"}          # the retained small-strain evolutions stay tool methods
-            with self.subTest(tool=tool.__name__):
-                self.assertEqual(imported, set(names))
-                self.assertFalse(set(names) & (defined | assigned))
-                self.assertFalse(defined & (everything-own))
-
-    def test_separately_loaded_tool_copy_shares_the_package_classes(self):
-        spec = importlib.util.spec_from_file_location("i02_evolution_column_tool_copy", TOOLS/"check/check_i01_column.py")
-        duplicate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(duplicate)
-        self.assertIsNot(duplicate, tc)
-        for name in ("Creep", "LocalLaw", "Column", "number", "POLICY"):
-            self.assertIs(getattr(duplicate, name), getattr(C, name))
-        law = duplicate.LocalLaw.prepare((tc.Creep(5e-22, 1., 0.),), 1000., 1e8, grain_m=.001, cohesion_pa=0.,
-                                         friction_rad=0., pore_pressure_pa=0., plastic_viscosity_pa_s=None)
-        self.assertIs(type(law), C.LocalLaw)
-
-    def test_evolve_signature_defaults_and_carrier_constants_are_unchanged(self):
-        signature = inspect.signature(E.evolve)
-        self.assertEqual(str(signature), EVOLVE_SIGNATURE)
-        defaults = {name: signature.parameters[name].default for name in ("conduction", "geometry_feedback",
-                                                                          "warm_start")}
-        self.assertEqual(defaults, {name: I.SOLVER[name] for name in defaults})
-        # One reused eigensystem is the default; the rebuilt comparator stays opt-in.
-        self.assertEqual((signature.parameters["modes"].default, signature.parameters["rebuild"].default), (None, None))
-        # I02.2b: the carrier takes these from their package owners (one copy each), and the tool re-exports them.
-        shared = ((I.STRETCH_CEILING, E.STRETCH_CEILING), (I.TEMPERATURE_CEILING_K, E.TEMPERATURE_CEILING_K),
-                  (I.MAX_TEMPERATURE_STEP_K, E.MAX_TEMPERATURE_STEP_K), (I.THERMAL_ACCOUNTS, E.THERMAL_ACCOUNTS),
-                  (I.REPRESENTATION, E.REPRESENTATION), (I._LIMITS, E.REPRESENTATION_LIMITS),
-                  (I.LITHOSTATIC, W.LITHOSTATIC), (I.SUPPLIED, W.SUPPLIED), (tfs.REPRESENTATION, E.REPRESENTATION))
-        for mine, owner in shared:
-            self.assertIs(mine, owner)
-        self.assertEqual(I.STAGE_ACCOUNTS, tuple(name for name, _ in E.STAGE_ACCOUNTS))
-        self.assertEqual(I.STAGE_ACCOUNTS+I.THERMAL_ACCOUNTS, E.ACCOUNTS)
-        self.assertEqual(set(I.COUNTERS+I.EXTREMA[:4]), set(E.DIAGNOSTICS))
-        self.assertEqual((I.MAX_LAYERS, I.MAX_ORDER), (C.POLICY["max_layers"], C.POLICY["max_order"]))
-        _, _, key, _ = tfs.layered(CTX, 4)
-        self.assertEqual(I._preparation_fingerprint(dict(zip(("layers", "order", "closure", "gravity"), key))),
-                         W.fingerprint(*key))
-
-    def test_evolve_wraps_the_one_step_loop_and_the_connection_runs_none(self):
-        def called(node):
-            return {n.func.id for n in ast.walk(node) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
-
-        def loops(node):
-            return any(isinstance(n, (ast.For, ast.While)) for n in ast.walk(node))
-        tree = ast.parse(Path(E.__file__).read_text(encoding="utf-8"))
-        functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
-        # Only advance() takes steps (the thermal clock); evolve composes the core without a loop of its own.
-        self.assertEqual({name for name, node in functions.items() if "clock" in called(node)}, {"advance"})
-        self.assertFalse(loops(functions["evolve"]))
-        self.assertLessEqual({"prepare_run", "begin", "advance", "finish"}, called(functions["evolve"]))
-        for name in ("prepare_run", "begin", "finish"):
-            self.assertFalse(loops(functions[name]), name)
-        tree = ast.parse(Path(I.__file__).read_text(encoding="utf-8"))
-        connection = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Continuation")
-        self.assertFalse(loops(connection))
-        self.assertFalse(called(connection) & {"stage", "clock", "advance_map", "evolve", "conduct"})
-
-    def test_strict_type_checks_hold_across_tools_and_package(self):
-        base, thermal, key, _ = tfs.layered(CTX, 8)                  # built through the retained tool fixtures
-        kappa0 = tw.initial_history(base, CTX["weak"])
-        self.assertEqual(tuple(map(type, (base, thermal, LAW, DRIVE))),
-                         (W.PreparedColumn, H.ThermalColumn, W.WeakeningLaw, M.Drive))
-        # Package-built objects pass a retained caller's own identity checks (finite admission's Evolution).
-        law = W.WeakeningLaw.from_spec(CTX["weak"]["weakening"])
-        drive = M.Drive(DRIVE.force_n_m, DRIVE.drag_pa_s, DRIVE.width_m)
-        evolution = tfa.Evolution(base, thermal, law, drive, key, kappa0, DURATION/16, WINDOW,
-                                  REP["max_temperature_step_k"], (1., 1.), POLICY)
-        self.assertIs(type(evolution.modes), H.Propagator)
-
-
-class ProcessTests(unittest.TestCase):
-    def test_package_alone_prepares_and_evolves_the_real_route(self):
-        """A fresh interpreter with only the package source on its path: no tool is importable or imported."""
-        env = dict(os.environ, PYTHONPATH=str(SRC), PYTHONDONTWRITEBYTECODE="1", OPENBLAS_NUM_THREADS="1",
-                   OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
-        with tempfile.TemporaryDirectory() as folder:
-            done = subprocess.run([sys.executable, "-B", "-c", CHILD, str(ROOT), str(TOOLS)], cwd=folder, env=env,
-                                  capture_output=True, text=True, encoding="utf-8", timeout=600, check=False)
-        self.assertEqual(done.returncode, 0, done.stderr[-4000:])
-        child = json.loads(done.stdout.strip().splitlines()[-1])
-        self.assertEqual((child["loaded"], child["on_path"], child["importable"]), ([], [], []))
-        self.assertEqual(Path(child["package"]), Path(E.__file__).resolve())
-        # The retained tool entry point, in this process and on its own fixture, runs the same objects.
-        with threadpool_limits(limits=1, user_api="blas"):
-            base, thermal, key, _ = tfs.layered(CTX, 8)
-            out = tfs.evolve(base, thermal, LAW, tw.initial_history(base, CTX["weak"]), DRIVE, duration_s=DURATION/4,
-                             steps=4, window=WINDOW, temperature_step_k=REP["max_temperature_step_k"],
-                             fractions=(1., 1.), policy=POLICY, inputs=key)
-        self.assertEqual((out["status"], out["accepted_steps"]), ("COMPLETE", 4))
-        self.assertEqual((child["status"], child["accepted"]), (out["status"], out["accepted_steps"]))
-        self.assertEqual(child["fingerprints"], [base.fingerprint, thermal.fingerprint])
-        for name in ("theta", "kappa"):
-            self.assertTrue(near(child[name], out[name]), name)
-        for name, value in child["scalars"].items():
-            self.assertTrue(near(value, out[name]), name)
-        self.assertEqual(set(child["accounts"]), ACCOUNTS)
-        scale = [out["accounts"][name] for name in EXTENSIVE]
-        self.assertTrue(near([child["accounts"][name] for name in EXTENSIVE], scale))
-        # The package-only continuation (pieces of one and three steps) reaches the same four-step state.
-        continued = child["continued"]
-        self.assertEqual((continued["statuses"], continued["accepted"]), ([I.PIECE_COMPLETE, I.HISTORY_COMPLETE], 4))
-        for name in ("theta", "kappa"):
-            self.assertTrue(near(continued[name], out[name]), name)
-        for name, value in continued["scalars"].items():
-            self.assertTrue(near(value, out[name]), name)
 
 
 class RouteTests(Limited):

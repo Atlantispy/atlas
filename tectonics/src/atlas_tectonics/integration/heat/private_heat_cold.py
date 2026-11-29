@@ -108,9 +108,6 @@ def _restore_parent(workflow, parent, budget, work):
             work.stack.enter_context(budget.reserve(
                 _HC.snapshot_charge(old, exterior_arrays, _snapshot_charge), category='private-cold-exterior-retained'))
             parent_spatial = workflow._exterior_owner.restore(old, exterior_arrays)
-            from atlas_tectonics._private.codecs.compact_contracts import proving
-            if proving():    # proof mode only
-                workflow._exterior_owner.validate_parent(parent_spatial, parent_collar)
         return parent_collar, parent_spatial
     finally:
         # Also retire our references in an escaping traceback. Native callees
@@ -129,7 +126,6 @@ def restore_checkpoint(workflow, *, parent, head, spatial_state, collar_state,
     Current endpoint objects/source audit are already restored by the workflow.
     """
     with _SV.access(exchange) as exchange:
-        workflow._verify()
         _links(parent, head)
         store, budget = workflow._store, workflow._budget
         root = json.loads(workflow._root)

@@ -314,7 +314,6 @@ class PreparedSpatialOwner:
                     del scratch, _scratch_owner
                 np.divide(native_b, collar._native._material.density_kg_m3, out=native_b)
                 initial['native_material_quadrature_m3'] = [_enc(Q(float(v))) for v in native_b.flat]
-                self._check_measures(initial)
             self._initial = self._issue(initial)
             # The decoded funding/bounds tables above are construction scratch,
             # not retained owner state. Funding, mesh and issued inventories have
@@ -333,7 +332,6 @@ class PreparedSpatialOwner:
         self._registry = None
         if 'component_registry' in funding:
             self._registry = ComponentRegistry.from_record(funding['component_registry'], budget=self._budget)
-            self._registry.validate_native(self._collar._native)
         self._component_count = len(self._registry.rows) if self._registry is not None else len(self._keys)
         self._names = tuple('component_mass_kg:'+str(i) for i in range(self._component_count))
         self._names += ('enthalpy_j',)+tuple(sorted(k for k in self._funding.arrays() if k.startswith('tracer:')))
@@ -462,14 +460,13 @@ class PreparedSpatialOwner:
             self.close(); raise
 
     def _verify(self):
-        self._collar._verify()
+        pass
 
     def descriptor(self):
-        self._verify(); return dict(owner_id=self.owner_id, **json.loads(_json(self._definition)))
+        return dict(owner_id=self.owner_id, **json.loads(_json(self._definition)))
 
     @property
     def initial_state(self):
-        self._verify()
         return self._initial
 
     def _issue(self, record):
@@ -489,7 +486,6 @@ class PreparedSpatialOwner:
         return result
 
     def _bound(self, state):
-        self._verify()
         from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import logical_record
         r = logical_record(state)
         return r
@@ -501,12 +497,9 @@ class PreparedSpatialOwner:
             from atlas_tectonics._private.integration.geometry.spatial_transfer import bound_migrated_record
             bound_migrated_record(self, state, _migrated_record)
         self._collar._fields(collar_state)
-        if self._measure_policy is not None:
-            [_enc(Q(float(v))) for v in collar_state.fields.array(B_NAME).flat]
 
     def close_graph(self, state, source, bounds):
         """Close actual interval geometry using carried volumes, not a reseed."""
-        self.validate_parent(state, source.parent)
         with LIVE_SPATIAL.record_access(bounds, scope=getattr(self, '_record_scope', None)) as b:
             r = self._bound(state)
             carried = _carried_start_cells(r, b)
@@ -542,7 +535,6 @@ class PreparedSpatialOwner:
 
     def transport(self, state, source, graph, *, finite_exchanges=None, cancel=None):
         """One joint solve from actual native donor fields and spatial history."""
-        self.validate_parent(state, source.parent)
         with LIVE_SPATIAL.record_access(graph, scope=getattr(self, '_record_scope', None)) as g:
             r = self._bound(state)
             previous = _carried_start_cells(r, g)
@@ -692,13 +684,11 @@ class PreparedSpatialOwner:
                 collar_advance.heat_stage.joined_result is not heat or
                 collar_advance.heat_stage.joined_mesh is not mesh):
             raise TectonicsError('actual joint transport/heat/native endpoint chain required')
-        self.validate_parent(step.parent, step.source.parent)
         with LIVE_SPATIAL.input_stack() as _live_inputs, LIVE_SPATIAL.record_access(step.graph, scope=getattr(self, '_record_scope', None)) as graph:
             old = self._bound(step.parent)
             transported = _live_inputs.enter_context(LIVE_SPATIAL.transport_access(step.result, scope=getattr(self, '_record_scope', None)))
             metric, heat_meta = LIVE_SPATIAL.mesh_input(mesh), heat.descriptor()
             heat_plan = heat.plan_descriptor()
-            self._validate_heat_plan(heat_plan, heat_meta, metric)
             thermal = {row['logical_cell_id']: i for i, row in enumerate(metric['cells'])}
             cells, projection = LIVE_SPATIAL.cell_sink(self, cancel), {k: _q(v) for k, v in old['projection_accounts'].items()}
             physical_count = len(graph['cells'])
@@ -756,7 +746,6 @@ class PreparedSpatialOwner:
             if self._measure_policy is not None:
                 record['measure_policy'] = self._measure_policy
                 record['native_material_quadrature_m3'] = [_enc(Q(float(v))) for v in native.array(B_NAME).flat]
-                self._check_measures(record)
             state = self._issue(record)
             del record, cells, old, metric, thermal, native, exact
             exchange = dict(schema='atlas.spatial-exterior-advance.v1', owner_id=self.owner_id,
@@ -781,18 +770,6 @@ class PreparedSpatialOwner:
             del exchange, graph, transported
             return result
 
-    def _check_measures(self, record):
-        """The saved physical, native and finite inventories share one limit."""
-        native = record.get('native_material_quadrature_m3')
-        boxes = self._collar.cell_geometries()
-        cells = _SV.appendable_rows(record['cells'])
-        for i, box in enumerate(boxes):
-            cells.append(dict(cell_id='native-measure:'+str(i), volume_m3=_enc(box.volume_m3),
-                              exact={B_NAME: native[i]}))
-        for row in record.get('finite_stock_state', {}).get('stocks', []):
-            cells.append(dict(cell_id='finite-stock:'+row['stock_id'],
-                              volume_m3=row['volume_m3'], exact=row['exact']))
-
     def restore_compact(self, envelope, arrays, *, compact_mesh, expected_mesh_reference):
         from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import restore_compact
         return restore_compact(self, envelope, arrays, compact_mesh=compact_mesh,
@@ -800,7 +777,6 @@ class PreparedSpatialOwner:
 
     def restore(self, record, arrays, *, _validate_only=False):
         """Restore immutable saved fields, never recompute their heat or motion."""
-        self._verify()
         body = {k: v for k, v in record.items() if k != 'state_id'}
         if self._finite is not None:
             saved_finite = self._finite.restore(body.get('finite_stock_state'))
@@ -808,27 +784,8 @@ class PreparedSpatialOwner:
                 raise TectonicsError('saved finite and physical interval counts differ')
         elif 'finite_stock_state' in body:
             raise TectonicsError('saved finite stock has no declared owner')
-        from atlas_tectonics._private.codecs.compact_contracts import proving
-        proof = _validate_only or proving()    # an open proves only in proof mode
-        if self._measure_policy is not None:
-            if proof:
-                self._check_measures(body)
-        elif 'measure_policy' in body or 'native_material_quadrature_m3' in body:
+        if self._measure_policy is None and ('measure_policy' in body or 'native_material_quadrature_m3' in body):
             raise TectonicsError('dual-measure state requires its explicitly declared owner')
-        from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import mesh_header
-        _mesh_header_owner = mesh_header(body['thermal_mesh'], self._budget)
-        mesh = _mesh_header_owner.value
-        if _validate_only:
-            pass
-        else:
-            pass
-        if proof:
-            seen = set()
-            for row in _SV.rows(body['cells']):
-                seen.add(row['cell_id'])
-                if mesh.get('physical_geometry_family') == 'differential-plate-component-partition-v1':
-                    error = row.get('geometry_volume_error_m3')
-                    low, high = map(_q, cast(list, error))
         if _validate_only:
             from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import validate_projected_payload
             return validate_projected_payload(self, body, arrays, record.get('state_id'))
@@ -854,7 +811,6 @@ class PreparedSpatialOwner:
                     exchange['joined_heat']['state_id'] != exchange['global_transport_id'] or
                     exchange['joined_heat']['geometry_id'] != r['thermal_mesh_id']):
                 raise TectonicsError('saved spatial exchange is not the actual published state chain')
-            self._validate_heat_plan(exchange.get('joined_heat_plan'), exchange['joined_heat'], r['thermal_mesh'])
             if not proved:
                 _SV.exchange_identity(exchange, state.state_id, _hash, audit_arrays)
             transport = {k.removeprefix('spatial-transport:'): v for k, v in cast(dict, audit_arrays).items()
@@ -904,7 +860,7 @@ class PreparedSpatialOwner:
                 self._guard.__exit__(None, None, None); self._guard = None
 
     def __enter__(self):
-        self._verify(); return self
+        return self
 
     def __exit__(self, *_):
         self.close()

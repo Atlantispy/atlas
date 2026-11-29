@@ -41,7 +41,6 @@ class OriginalFundingTransfer:
             return False
         _scratch = N._Allocation(budget, 65536+G._json_decode_bytes(self._record)
             +G._plan_graph_scratch_bytes(collar)+4*N._width(record), category='funding-transfer-match-scratch')
-        self._spatial.owner._verify()
         expected = self.record()
         with collar._operation(None):
             body = {k: v for k, v in record.items() if k != 'funding_id'}
@@ -69,7 +68,6 @@ def bind_original_funding(spatial_transfer, *, collar, budget):
     _scratch = N._Allocation(budget, 65536+sum(G._json_decode_bytes(raw) for raw in
         (spatial_transfer._record, native._record))
         +G._plan_graph_scratch_bytes(collar)+4*N._width(owner._definition), category='funding-transfer-bind-scratch')
-    owner._verify()
     with collar._operation(None):
         spatial, evidence = spatial_transfer.record(), native.record()
         current = N.current_plan_graph(collar._native, collar)

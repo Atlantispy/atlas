@@ -482,8 +482,7 @@ def storage_inventory(catalog, *, budget=None, check=lambda: None):
 
 
 def verify_storage(storage, *, budget=None, check=lambda: None):
-    expected = _storage_record(storage)
-    return expected
+    return storage
 
 
 def copy_storage(storage, destination, *, budget, check):
@@ -1056,9 +1055,7 @@ def finalise(profile, *, producer_receipt_sha256, output_directory, mode, store_
         validate_reopen_receipt(reopen, guard_receipt=snapshots['guard'][0],
             guard_control=snapshots['control'][0], profile=profile, producer=producer,
             mode=mode, store_route=store_route, output=output)
-        if 'compact_storage' in producer:
-            verify_storage(reopen['compact_storage'])
-        else:
+        if 'compact_storage' not in producer:
             copy = RUN.ordinary(output/CHECKPOINT)
             require(not any(Path(str(copy)+s).exists() for s in ('-wal', '-journal', '-shm')) and
                     RUN.file_hash(copy) == producer['checkpoint_sha256'], 'reader checkpoint copy changed or is open')

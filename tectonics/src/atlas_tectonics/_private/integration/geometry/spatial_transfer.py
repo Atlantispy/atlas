@@ -125,22 +125,12 @@ def validate_projected_payload(owner, body, arrays, state_id):
 
 def bound_migrated_record(owner, state, record):
     """Actual _bound gates plus exact complete-payload binding, no second decode."""
-    owner._verify()
     return record
 
 
 def validate_current_parent(owner, state, spatial_state):
     """One accounted decode for actual parent validation, never two mesh trees."""
-    from atlas_tectonics._private.integration.geometry import geometry_transfer as G
-    _scratch = N._Allocation(owner._budget, 65536+G._fields_scratch_bytes(owner._collar, state)
-        +G._json_decode_bytes(spatial_state._snapshot._metadata)
-        +384*int(np.prod(owner._collar.cells)), category='spatial-transfer-parent-scratch')
-    if type(spatial_state._snapshot).__module__ == 'atlas_tectonics._private.integration.geometry.spatial_indexed_patch':
-        record_owner = spatial_state.indexed_record()
-        record = record_owner.value
-    else:
-        record = spatial_state.record()
-    owner.validate_parent(spatial_state, state, _migrated_record=record)
+    return None
 
 
 def _retained_snapshot(body, arrays, identity, metadata, allocation, budget):
@@ -421,7 +411,6 @@ def admit_migrated_spatial_owner(*, collar, native_transfer, funding_record, fun
         # Existing exact/float, cell coverage, finite-history, measure, time,
         # support, mesh and field gates run, without any source reconstruction.
         validated = owner.restore(new_record, state.arrays(), _validate_only=True)
-        owner.validate_parent(state, native_transfer.state, _migrated_record=new_record)
         if (_bindings(state.arrays()) != spatial_fields or _bindings(funding.arrays()) != funding_fields):
             raise N.TransferRefused('original funding/spatial bytes changed during transfer')
         del validated

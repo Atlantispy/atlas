@@ -26,7 +26,6 @@ def restore(store, receipt, *, owner, parent_spatial_state, parent_collar_state,
     this is not a replacement for native workflow source/transaction recovery.
     No producer is called. Returned ownership includes every decoded heat view.
     """
-    B1._verify(execution, cancel)
     return B1._restore(store, receipt, owner, parent_spatial_state, parent_collar_state, spatial_state,
                        collar_state, mesh, transport_snapshot, source_audit, exchange, execution,
                        absolute_residual_target, expected_heat_result_id, budget, cancel,

@@ -73,10 +73,6 @@ class RectangularTransportGrid:
             object.__setattr__(self, name, scalar(getattr(self, name), name, positive=True))
         object.__setattr__(self, 'frame_id', self.frame_id)
         object.__setattr__(self, 'origin_m', _pair(self.origin_m, 'origin_m'))
-        # Constant-size geometry preflight precedes the bounded edge allocation.
-        for n, spacing, start in ((self.nx, self.dx, self.origin_m[0]),
-                                  (self.nz, self.dz, self.origin_m[1])):
-            pass
 
     @property
     def dx(self):

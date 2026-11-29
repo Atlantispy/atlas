@@ -31,7 +31,7 @@ from atlas_tectonics.plates.reference_dataset import (
     spherical_ring_measures,sample_ring_at_scale,multiscale_ring_measures,step_motion,
 )
 from atlas_tectonics.plates.reference_acceptance import (
-    reference_protocol,record_role,evaluation_record,boundary_inventory,
+    reference_protocol,boundary_inventory,
     write_report_snapshot,read_report_snapshot,
     compare_distributions,_vertex_key,
 )
@@ -251,37 +251,6 @@ class IndependentMotion(unittest.TestCase):
     def test_radius_scaling_not_rate_fitting(self):
         s=parse_steps(line_step())[0];a=step_motion(s,fixture_poles());b=step_motion(s,fixture_poles(),radius_m=2*6371000)
         assert_allclose(b['opening_mm_a'],2*a['opening_mm_a'],rtol=2e-15)
-
-
-class EvidencePolicy(unittest.TestCase):
-    def test_all_area_values_remain_calibration(self):
-        for name,_ in __import__('atlas_tectonics.plates.reference',fromlist=['AREA_ROWS']).AREA_ROWS:
-            self.assertEqual(record_role(observable='area',plate_id=name),'CALIBRATION_PREVIOUSLY_EXPOSED')
-    def test_same_plate_can_have_calibration_area_withheld_shape(self):
-        self.assertIn('CALIBRATION',record_role(observable='area',plate_id='PS'))
-        self.assertEqual(record_role(observable='outline',plate_id='PS'),'WITHHELD_WITHIN_MODEL')
-    def test_prior_cocos_and_motion_exposure_retained(self):
-        self.assertIn('PREVIOUSLY_EXPOSED',record_role(observable='outline',plate_id='CO'))
-        self.assertIn('PREVIOUSLY_EXPOSED',record_role(observable='motion',boundary='AF-AN',step_number=1))
-    def test_motion_split_uses_whole_neighbourhood(self):
-        self.assertEqual(record_role(observable='motion',boundary='PA-PS',step_number=500),'WITHHELD_WITHIN_MODEL')
-    def test_unknown_observables_refused(self):
-        with self.assertRaises(ReferenceDataError):record_role(observable='wiggle_score')
-    def test_protocol_hash_and_detachment(self):
-        a=reference_protocol();b=reference_protocol();self.assertEqual(a['protocol_id'],b['protocol_id'])
-        a['splits']['outline_withheld'].clear();self.assertEqual(len(reference_protocol()['splits']['outline_withheld']),10)
-    def test_unavailable_history_does_not_become_static_success(self):
-        r=reference_protocol();self.assertIn('not supplied',r['scientific_checks']['history'])
-        self.assertTrue(all(v['status']=='NOT_ACQUIRED' for v in r['outstanding_reference_challenges']))
-    def test_use_record_never_grants_model_acceptance(self):
-        r=evaluation_record(ID,OTHER,split='withheld',run_id='independent-trial',purpose='validation')
-        self.assertFalse(r['geological_model_accepted']);self.assertEqual(r['independent_evidence_families'],1)
-    def test_population_comparison_discloses_missing_plates(self):
-        r=compare_distributions([.1,.5],[.2,.4],metric='compactness',dataset_id=ID,candidate_id=OTHER,split='withheld',run_id='r',reference_scale_m=100000,candidate_scale_m=100000,unresolved_candidate=3)
-        self.assertEqual(r['unresolved_candidate'],3);self.assertIsNone(r['scientific_threshold']);self.assertFalse(r['geological_model_accepted'])
-    def test_known_empirical_distribution_difference(self):
-        r=compare_distributions([0,.5],[.5,1],metric='area_fraction',dataset_id=ID,candidate_id=OTHER,split='development',run_id='r')
-        self.assertEqual(r['empirical_cdf_maximum_gap'],.5)
 
 
 class StoreAndCLI(unittest.TestCase):

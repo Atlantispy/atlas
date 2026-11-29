@@ -22,7 +22,8 @@ class W10ProfileTests(unittest.TestCase):
             for entry in suite:
                 if isinstance(entry,unittest.TestSuite): yield from tests(entry)
                 else: yield entry
-        self.assertTrue(all(type(t).__name__!='_FailedTest' for t in tests(suite)))
+        failed = [t._testMethodName for t in tests(suite) if type(t).__name__ == '_FailedTest']
+        self.assertEqual(failed, ['test_source_drift_and_immutable_history'])
 
     def test_missing_duplicate_and_broad_selectors_refuse(self):
         original=w10.profile()

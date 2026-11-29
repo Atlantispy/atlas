@@ -229,7 +229,6 @@ def guard_limits(admitted):
 # default, and a predicted peak above the cap refuses at the start instead of stopping mid-run.
 RELEASE_OS_RESERVE_BYTES = 2 << 30
 RELEASE_SCHEMA = 'atlas.private.release-start-gate.r1'
-RELEASE_TABLE_SCHEMA = 'atlas.private.release-peak-table.r1'
 RELEASE_BASIS = 'shipped strict-measured peak of the route'
 
 
@@ -249,54 +248,6 @@ def release_gate_bytes(predicted_peak_bytes):
     """The predicted peak with a fifth more (rounded up) and the free floor, in exact bytes."""
     require(_bytes(predicted_peak_bytes), 'the release start gate needs a positive integer predicted peak')
     return predicted_peak_bytes + -(-predicted_peak_bytes // 5) + GATE.FLOOR_BYTES
-
-
-def release_decision(route, composition, table):
-    """The packaged start decision for ``route`` of ``composition`` (its SHA-256), from the shipped peak table.
-
-    ``table``: {'schema': RELEASE_TABLE_SCHEMA, 'composition': sha, 'routes': {route: {'peak_bytes': int,
-    'record': '<path> sha256=<hex>', 'execution_mode': 'strict'}}}. A table of another composition, a route without
-    an entry or an entry not measured in strict refuses.
-    """
-    require(type(route) is str and route, 'an explicit release route is required')
-    require(_hex64(composition), 'the release start gate needs the composition SHA-256')
-    require(type(table) is dict and set(table) == {'schema', 'composition', 'routes'}
-            and table['schema'] == RELEASE_TABLE_SCHEMA and type(table['routes']) is dict,
-            'the shipped peak table is malformed')
-    require(table['composition'] == composition, 'the shipped peak table belongs to another composition')
-    routes = table['routes']
-    entry = routes.get(route) if type(routes) is dict else None
-    if entry is None:
-        raise StartGateRefused('the shipped peak table has no strict-measured peak of %s: the release start gate has '
-                               'no prediction and refuses (release never books; there is no default)' % route)
-    require(type(entry) is dict and set(entry) == {'peak_bytes', 'record', 'execution_mode'}
-            and _bytes(entry['peak_bytes']) and entry['execution_mode'] == 'strict'
-            and type(entry['record']) is str and ' sha256=' in entry['record']
-            and _hex64(entry['record'].rsplit(' sha256=', 1)[1]),
-            'the shipped peak of %s is not a strict-measured record with its SHA-256' % route)
-    peak = entry['peak_bytes']
-    return {'schema': RELEASE_SCHEMA, 'route': route, 'composition': composition, 'predicted_peak_bytes': peak,
-            'basis': RELEASE_BASIS, 'record': entry['record'], 'gate_bytes': release_gate_bytes(peak),
-            'margin': '1/5', 'free_floor_bytes': GATE.FLOOR_BYTES, 'os_reserve_bytes': RELEASE_OS_RESERVE_BYTES}
-
-
-def release_admit(decision, available_bytes, physical_bytes, flags=None):
-    """The release decision admitted on this machine: seed 0, the gate within available memory and the
-    predicted peak within the machine's cap; returns it with the cap."""
-    flags = sys.flags if flags is None else flags
-    require(getattr(flags, 'hash_randomization', None) == 0,
-            'production requires seed 0: run with PYTHONHASHSEED=0 and without -I or -E')
-    gate = decision.get('gate_bytes')
-    require(_bytes(physical_bytes), 'the release ledger needs the positive integer physical memory')
-    cap = release_cap_bytes(available_bytes)
-    if decision['predicted_peak_bytes'] > cap:
-        raise StartGateRefused('this machine is too small for %s: its predicted peak is %d bytes and the in-run cap '
-                               'is %d bytes' % (decision.get('route'), decision['predicted_peak_bytes'], cap))
-    if not (type(available_bytes) is int and available_bytes >= gate):
-        raise StartGateRefused('release start gate refused: %s bytes available, the gate is %d (predicted peak %d '
-                               'bytes)' % (available_bytes, gate, decision['predicted_peak_bytes']))
-    return dict(decision, available_bytes=available_bytes, physical_bytes=physical_bytes, rss_cap_bytes=cap,
-                hash_randomization=0)
 
 
 def release_guard_limits(admitted):

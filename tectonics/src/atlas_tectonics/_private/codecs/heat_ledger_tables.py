@@ -212,8 +212,6 @@ class CompactHeatSnapshot:
 
     def __init__(self, record, fields, *, check=lambda: None, expected_result_id=None,
                  mesh=None, mesh_binding=None, expected_metadata_identity=None):
-        for name, shape, raw in fields:
-            pass
         if mesh_binding is not None:
             pass
         logical = record if mesh_binding is None else _shared_ledger(record, mesh, caller_ids=mesh_binding['caller_ids'])

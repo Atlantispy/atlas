@@ -54,11 +54,6 @@ def _hash(record, *arrays):
     return h.hexdigest()
 
 
-def _account(initial, remaining, exported, name):
-    for k, value in enumerate(initial):
-        pass
-
-
 @dataclass(frozen=True)
 class SoilTag:
     tag_id: str
@@ -108,11 +103,6 @@ class SoilState:
             time_s=scalar(time_s, 'soil time'), accepted_intervals=accepted_intervals,
             plan_id=plan_id, execution_id=execution_id,
             parent_id=parent_id)
-        _account(arrays['initial_mass_kg'], arrays['mass_kg'],
-                 arrays['exported_mass_kg'], 'soil mass')
-        enthalpy = np.array([t.specific_enthalpy_J_kg for t in tags])
-        _account(arrays['initial_mass_kg']*enthalpy, arrays['mass_kg']*enthalpy,
-                 arrays['exported_mass_kg']*enthalpy, 'soil enthalpy')
         for name, value in arrays.items():
             object.__setattr__(self, name, value)
         for name in ('time_s', 'accepted_intervals', 'plan_id', 'execution_id'):

@@ -271,10 +271,6 @@ def register_legacy_lookup(candidate, original_store, legacy_receipt, snapshot, 
     with scope.reserve(ChargeSpec('heat-original-manifest', 9 << 20)) as reserved:
         original = reserved.commit(original_store._manifest(legacy_receipt['invocation']))
     manifest = original.value
-    descriptions = [('metadata_utf8', [meta['metadata_bytes']], np.dtype('u1').str)]
-    descriptions.extend((row['array'], row['shape'], np.dtype(np.float64).str) for row in meta['fields'])
-    for name, shape, dtype in descriptions:
-        pass
     _logical(snapshot, bindings)
     inventory = [('metadata_utf8', meta['metadata_bytes'], meta['metadata_sha256'], np.dtype('u1'))]
     inventory.extend((r['array'], 8*math.prod(r['shape']), r['sha256'], np.dtype(np.float64)) for r in meta['fields'])

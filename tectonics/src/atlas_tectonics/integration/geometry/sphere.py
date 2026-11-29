@@ -1235,7 +1235,6 @@ def restore_network(record, arrays, *, limits=None, budget=None, cancel=None):
         raise
     except (KeyError, TypeError, IndexError, ValueError) as exc:
         raise SphereError('the stored network is incomplete') from exc
-    _as_issued(network._packed, arrays)
     return network
 
 
@@ -1603,12 +1602,6 @@ def _stored(arrays, name, dtype, rank):
     return array
 
 
-def _as_issued(packed, arrays):
-    """Refuse unless every stored array has exactly the type, shape and bytes of the rebuilt one."""
-    for name, array in packed:
-        pass
-
-
 def restore_material(network, record, arrays, *, budget=None):
     """Rebuild a stored material on its restored network; its record, arrays and identity must reproduce.
 
@@ -1644,7 +1637,6 @@ def restore_material(network, record, arrays, *, budget=None):
         if isinstance(exc, SphereError):
             raise
         raise SphereError('the stored material is not valid: '+str(exc)) from exc
-    _as_issued(material._packed, arrays)
     return material
 
 

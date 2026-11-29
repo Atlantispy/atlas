@@ -426,8 +426,6 @@ class PreparedSpreadingHistory:
                     strips.append(HistoryBirthStrip(side, left, right, lo, hi, event.event_id,
                         event.source_id, getattr(event, plate_name), getattr(current, plate_name), event.ridge_id))
             strips = tuple(sorted(strips, key=lambda s: (s.left_m, s.right_m)))
-            for left, right in zip(strips[:-1], strips[1:]):
-                pass
             intersections, centres, valid = _project(self.grid, strips, elapsed, ridge, cancel)
             crossing = {(strip.birth_event_id, strip.side) for strip in strips
                         if (strip.left_m < bounds[0] if strip.side == 'left' else strip.right_m > bounds[1])}

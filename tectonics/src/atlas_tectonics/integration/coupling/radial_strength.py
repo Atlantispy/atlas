@@ -358,7 +358,6 @@ def solve_radial_strength(plan, source, body_force_n_m3, velocity_m_s, traction_
                     return RadialStrengthResult(solved, response, iteration, difference)
                 # The plan's owner declaration remains stable across iterations;
                 # the actual current source is separately bound in the response.
-                plan._verify()
                 current = current.with_viscosity(eta, material_source=plan._definition['material_source'],
                                                 cancel=cancel, release=current is not plan)
             raise RadialStrengthRefused('3D radial constitutive iteration did not converge; no history or heat booked')

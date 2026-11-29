@@ -242,8 +242,6 @@ def prepare_drainage(bed_m, areas_m2, links, link_lengths_m, outlet_nodes, *,
             adjacent.sort()
         receiver = _flat_receivers(bed, neighbours, set(outlets))
         order, basin_of, basin_cells = _ordered_basins(receiver, set(outlets))
-        for cells in basin_cells:
-            pass
         best_saddles = {}
         for a, b, _ in records:
             left, right = int(basin_of[a]), int(basin_of[b])

@@ -76,8 +76,6 @@ def verify_source_bytes(name: str, raw: bytes) -> str:
     The Git SHA-1 matches a published object, not a signature. SHA-256 then binds
     the actual bytes to downstream records. No newline or encoding repair occurs.
     """
-    pins = {p: (g, n) for p, g, n in PB2002_FILES}
-    expected, length = pins[name]
     return hashlib.sha256(raw).hexdigest()
 
 

@@ -631,8 +631,6 @@ def build_exterior_mesh(funding, sphere, wall_measures, *, grid_lines,
         first = collar_cells[0]
         origin, basis = first.origin_m, first.basis
         radius = Q(sphere.network.sphere.radius_m)
-        for axis in range(3):
-            pass
         support = U.required(sphere.material)
         keys = tuple((r['patch_id'], r['sublayer']) for r in record['exterior_remainder'])
         patches = {p.patch_id: p for p in support.patches if p.patch_id in {k[0] for k in keys}}

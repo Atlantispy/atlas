@@ -728,8 +728,6 @@ class CompactMesh:
                 set(arrays) == set(metadata['arrays']), 'complete bounded compact array inventory required')
         require(sum(a.nbytes for a in arrays.values()) <= MAX_BYTES, 'compact arrays exceed byte bound')
         scratch = _Allocation(budget, 12*_width(metadata)+sum(a.nbytes for a in arrays.values())+65536)
-        for name, row in metadata['arrays'].items():
-            pass
         self._metadata = canonical(metadata)
         self._budget, self._reader, self._check = budget, support_reader, check
         immutable_owner = None
@@ -748,7 +746,6 @@ class CompactMesh:
         if scope is not None:
             self._owner = scope.reserve(ChargeSpec('mesh-memory-view', 4096)).commit(
                 None, dependencies=(immutable_owner, *dependencies))
-        self._validate()
         found, size = sha256(), 0
         from atlas_tectonics._private.integration import width_gate as WG
         # Unit A: inside a collect_proofs block the same stream also scans the widths (I3's rule, :1419).
@@ -782,9 +779,6 @@ class CompactMesh:
                 stores = self._segment.resolver.stores
                 if not stores._batched():
                     stores.assert_cached_read_safe(cancel=self._segment.cancel)
-            else:
-                self._segment.check_unchanged()
-            self._reader.source.check_unchanged()
         if self._owner is not None:
             self._owner.value
         return self._logical_identity

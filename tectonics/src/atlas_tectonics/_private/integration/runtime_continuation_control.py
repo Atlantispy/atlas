@@ -132,7 +132,6 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
             geo['accepted_support_id'] != material_state['support_id'] or
             geo['accepted_trajectory_id'] != material_state['trajectory_id']):
         raise TectonicsError('current force continuation has stale geometry, material, trajectory or clock')
-    owner.validate_parent(spatial_state, state)
     test.assertEqual(workflow.inspect()['head'], before['head'])
     source_sphere, source_moving = case['source'][:2]
     force_control.boundary(source_sphere.network)

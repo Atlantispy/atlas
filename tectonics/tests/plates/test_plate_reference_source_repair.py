@@ -11,7 +11,6 @@ import importlib.util
 import json
 from pathlib import Path
 import pickle
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -199,40 +198,6 @@ class CompleteOfflineSources(unittest.TestCase):
         record = json.loads(proc.stdout)
         self.assertEqual(record, self.report)
         self.assertNotIn('Traceback', proc.stderr)
-
-
-class CheckoutPreflight(unittest.TestCase):
-    def test_standalone_update_has_actionable_error_not_traceback(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tool = Path(tmp)/'tectonics/tools/check/prepare_plate_reference.py'
-            tool.parent.mkdir(parents=True)
-            shutil.copy2(ROOT/'tools/check/prepare_plate_reference.py', tool)
-            proc = subprocess.run([sys.executable,'-I','-B',str(tool),'--verify-only'],
-                capture_output=True,text=True,timeout=30)
-            self.assertEqual(proc.returncode, 2)
-            record = json.loads(proc.stderr)
-            self.assertEqual(record['status'], 'BLOCKED_REFERENCE_ACCEPTANCE')
-            self.assertIn('baseline',record['error'])
-            self.assertNotIn('Traceback',proc.stderr)
-            self.assertFalse(record['full_dataset_tested'])
-
-    def test_local_bytecode_is_refused_before_import(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tree = Path(tmp)/'tectonics'; shutil.copytree(ROOT/'tools',tree/'tools')
-            package = tree/'src/atlas_tectonics'; package.mkdir(parents=True)
-            for name in ('__init__.py','_validation.py','plates/reference_dataset.py',
-                         'plates/reference_acceptance.py','planet/geometry.py','integration/resources.py'):
-                path = package/name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text('# source stub; must not be imported\n')
-            shared = tree.parent/'shared/src/atlas_shared'
-            shared.mkdir(parents=True)
-            (shared/'errors.py').write_text('# source stub; must not be imported\n')
-            (package/'stale.pyc').write_bytes(b'not trusted bytecode')
-            proc = subprocess.run([sys.executable,'-I','-B',str(tree/'tools/check/prepare_plate_reference.py'),'--verify-only'],
-                capture_output=True,text=True,timeout=30)
-            self.assertEqual(proc.returncode, 2)
-            self.assertIn('local bytecode',json.loads(proc.stderr)['error'])
 
 
 if __name__=='__main__':

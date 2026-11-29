@@ -48,8 +48,6 @@ class PreparedExtensionWorkflow:
         if type(output_times_s) not in (tuple, list) or not 1 <= len(output_times_s) <= MAX_EXTENSION_INTERVALS:
             raise TectonicsError('one to 256 explicit requested outputs required')
         times = tuple(scalar(t, 'output time') for t in output_times_s)
-        for t in times:
-            pass
         owner = motion._budget if store is None else store._budget
         resource = owner if budget is None else select_budget(budget)
         within_budget(owner, motion._budget, 'call/store budget must descend from the prepared run budget')
@@ -104,10 +102,6 @@ class PreparedExtensionWorkflow:
 
     def _restore(self, index, arrays, meta):
         motion, prepared = self.motion, self._support
-        n, c = motion.grid.cells, len(motion.initial.material.cohorts)
-        shapes = dict(thickness=(c, n), exchange=(c, 2), mean_w=(n,), points=(2*n+1, 4))
-        for name, shape in shapes.items():
-            pass
         material = restore_material_state(meta['material'], arrays['thickness'], meta['material_id'],
                                          edges_m=motion.grid.edges_m, budget=self._budget)
         count = index+1-int(self.output_times_s[0] == motion.initial.material.time_s)

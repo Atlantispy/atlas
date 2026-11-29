@@ -501,8 +501,6 @@ def _restore_table(library_id,ids,properties,t,raw,mask,expected):
     t=_number(t,'table reference temperature',nonnegative=True)
     v=np.frombuffer(raw,dtype=np.float64);m=np.frombuffer(mask,dtype=bool)
     shaped=v.reshape(len(ids),len(properties));m.reshape(shaped.shape)
-    for j,key in enumerate(properties):
-        pass
     descriptor={'library':library_id,'ids':ids,'properties':properties,'temperature':t,'schema':'atlas.material-table.v1'}
     actual=hashlib.sha256(_json(descriptor)+b'\0'+raw+mask).hexdigest()
     table=object.__new__(PreparedMaterialTable)

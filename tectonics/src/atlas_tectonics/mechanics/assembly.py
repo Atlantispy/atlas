@@ -60,9 +60,7 @@ def _native_owner_binding(output, owner, description, cancel):
     from atlas_tectonics.integration.workflows.workflow_ports import describe_workflow_output
     owner._check(cancel)
     retained = owner.load(output.output_index, cancel=cancel)
-    expected = describe_workflow_output(retained)
-    for name, field in expected['fields'].items():
-        pass
+    describe_workflow_output(retained)
     owner._check(cancel)
     binding = dict(schema='atlas.w12-native-w06-owner.v1', execution_id=owner.execution_id,
         plan_id=owner.plan_id, checkpoint_id=output.checkpoint_id, output_index=output.output_index,
@@ -142,8 +140,6 @@ def read_product(store, product, *, budget=None, expected_context=None):
         arrays = store.get(pid, budget=resource)
         if arrays is None or set(arrays) != set(product['fields']):
             raise TectonicsError('missing or incompatible product fields')
-        for name, a in arrays.items():
-            pass
         return arrays
 
 

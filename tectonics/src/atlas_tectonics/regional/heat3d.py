@@ -22,7 +22,7 @@ from atlas_tectonics._validation import TectonicsError, scalar, input_shape, sna
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from . import execution3d as mechanics3d
 from atlas_tectonics.integration.resources import select_budget, MemoryLimitError
-from atlas_tectonics.integration.reuse import ExecutionContext, content_record
+from atlas_tectonics.integration.reuse import content_record
 from atlas_tectonics.mechanics.stokes_execution import _native_lease, _factored_scale
 
 SIDES = ('x0', 'x1', 'y0', 'y1', 'z0', 'z1')
@@ -83,7 +83,7 @@ class PreparedRegionalHeat3D:
         self._closed = False
         self._active = False
         self._owner = threading.get_ident()
-        self._context = self._matrix = self._factor = self._factor_key = None
+        self._matrix = self._factor = self._factor_key = None
         self._diffusion = self._indices = None
         self._reservations = []
         self._resource = select_budget(budget)
@@ -99,8 +99,6 @@ class PreparedRegionalHeat3D:
         guard.__enter__()
         self._reservations.append(guard)
         try:
-            self._context = ExecutionContext('scipy')
-            self._context_id = self._context.identity
             self._spacing = tuple(_factored_scale(np.asarray([v]), (), (float(n),),
                                                    'cell spacing').item()
                                   for v, n in zip(lengths, cells))
@@ -124,7 +122,7 @@ class PreparedRegionalHeat3D:
             self._definition = dict(schema='atlas.regional-heat3d-plan.v1',
                 cells=list(cells), lengths_m=list(lengths),
                 heat_capacity_j_m3_k=capacity, conductivity_w_m_k=conductivity,
-                cell_volume_m3=self._volume, execution=self._context_id,
+                cell_volume_m3=self._volume,
                 method='cell-centred finite volume; backward Euler; sparse LU',
                 boundary_convention='positive outward flux; face temperature at half-cell distance',
                 enthalpy_convention='constant volumetric capacity times cell volume times kelvin',
@@ -318,7 +316,6 @@ class PreparedRegionalHeat3D:
             return
         self._closed = True
         self._factor = self._matrix = self._factor_key = self._diffusion = self._indices = None
-        self._context = None
         for guard in reversed(self._reservations):
             guard.__exit__(None, None, None)
         self._reservations.clear()
