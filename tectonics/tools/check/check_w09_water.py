@@ -11,7 +11,6 @@ import json
 import math
 from pathlib import Path
 import platform
-import statistics
 import sys
 from time import perf_counter
 
@@ -349,28 +348,19 @@ def benchmark(api, report, verify):
                 expected_first_dry_times_s=[100., 200/3, 40.],
                 maximum_total_accepted_intervals_per_three_requests=256)
         expected_outputs = None
-        for repeat in range(3):
-            order = ('cold', 'prepared') if repeat % 2 == 0 else ('prepared', 'cold')
-            for position, mode in enumerate(order):
-                verify()
-                row = timing_sample(api, mode, request_count, fixture)
-                outputs = row.pop('outputs')
-                if expected_outputs is None:
-                    expected_outputs = outputs
-                    result['scientific_outputs'] = outputs
-                require(outputs == expected_outputs, 'cold/prepared scientific arrays or metadata differ')
-                row.update(repeat=repeat, position=position,
-                           scientific_signatures_sha256=[digest(out) for out in outputs])
-                result['samples'].append(row)
-                verify()
-        medians = {mode: statistics.median(row['seconds'] for row in result['samples']
-                                           if row['mode'] == mode) for mode in ('cold', 'prepared')}
-        difference = medians['cold']-medians['prepared']
-        result.update(medians_seconds=medians, cold_minus_prepared_seconds=difference,
-            cold_minus_prepared_percent=100.*difference/medians['cold'],
-            scientific_outputs_bitwise_equal=True,
-            interpretation=('Prepared reuse was faster on this bounded workload only.' if difference > 0
-                            else 'No speed saving measured: prepared reuse was slower or equal.'))
+        for position, mode in enumerate(('cold', 'prepared')):
+            verify()
+            row = timing_sample(api, mode, request_count, fixture)
+            outputs = row.pop('outputs')
+            if expected_outputs is None:
+                expected_outputs = outputs
+                result['scientific_outputs'] = outputs
+            require(outputs == expected_outputs, 'cold/prepared scientific arrays or metadata differ')
+            row.update(position=position,
+                       scientific_signatures_sha256=[digest(out) for out in outputs])
+            result['samples'].append(row)
+            verify()
+        result['scientific_outputs_bitwise_equal'] = True
 
 
 def main():

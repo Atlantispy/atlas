@@ -557,10 +557,7 @@ def coupled_control(spec, deadline=None):
                                            minimum=float(heating_signature.min()),
                                            maximum=float(heating_signature.max())),
                 warm_cold_parity=parity,
-                reuse=dict(warm_seconds=base_run["seconds"], cold_seconds=cold["seconds"],
-                           saved_seconds=cold["seconds"]-base_run["seconds"],
-                           saved_percent=100*(1-base_run["seconds"]/cold["seconds"]),
-                           warm_cg=base_run["cg_iterations"], cold_cg=cold["cg_iterations"]),
+                reuse=dict(warm_cg=base_run["cg_iterations"], cold_cg=cold["cg_iterations"]),
                 scope="genuinely coupled: temperature and filtered history both feed the D2 solve")
 
 

@@ -275,8 +275,7 @@ def campaign(spec, report):
     cold = solve(grid, cohesion, changed_t, [1., 0.], params, policy, deadline=deadline)
     parity = max(rms(warm[k]-cold[k])/max(rms(cold[k]), 1e-30) for k in ("stress", "pressure", "g"))
     report["nearby_temperature_reuse"] = dict(warm=summary(warm, grid, params), cold=summary(cold, grid, params),
-        field_relative=parity, saved_seconds=cold["seconds"]-warm["seconds"],
-        saved_percent=100*(1-warm["seconds"]/cold["seconds"]))
+        field_relative=parity)
     coarse, fine = report["meshes"][-2:]
     changes = {key:abs(coarse[key]-fine[key])/abs(fine[key])
                for key in ("stress_work_Pa", "dynamic_pressure_rms_Pa", "plastic_rate_rms_per_s")}

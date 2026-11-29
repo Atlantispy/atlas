@@ -186,7 +186,7 @@ integration 45.518000 ms versus direct integral 0.934000 ms saves 44.584000 ms
 (97.948064%); unchanged reference temperatures are reused in the sampled arm.
 Maximum sheet/pressure/displacement differences are 1.86265e−9 kg/m²,
 1.49012e−8 Pa and 9.09495e−13 m, within the unchanged combined relative/absolute
-rule. Entry: python -B tectonics/tools/benchmark_w03_support.py. This removes
+rule. (Standalone timing driver retired.) This removes
 sampling for the same model, not physical accuracy, and measures neither an old
 production stage nor whole-generator/ASPECT/gFlex performance.
 

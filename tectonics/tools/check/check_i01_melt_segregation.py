@@ -10,7 +10,6 @@ z points upward. Nothing is time-stepped: porosity, melting rate, thermochemistr
 couplings remain I05/I06 work. Not a focusing, axial-lid or calibrated-extraction model; current selection status
 belongs in docs/CURRENT_STATE.md, not in this source-bound control.
 Run: python -B tectonics/tools/check/check_i01_melt_segregation.py --output NEW.json   (campaign; exclusive new receipt)
-     python -B tectonics/tools/check/check_i01_melt_segregation.py --timing           (raw matched timings; no claim)
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
@@ -1324,54 +1323,9 @@ def reuse_control(spec, deadline=None):
         cells=cfg["cells"], loads=len(loads), operator_bytes=size, top_segregation_fluxes_m_s=tops, refusals=cases)
 
 
-# ----------------------------------------------------------------------------- timing (raw, no claim)
-
-TIMING_SCOPE = ("raw interleaved wall-clock samples of identical validated solves: a fresh preparation for every load "
-                "against one preparation reused for all loads; results compared bitwise; no saving or cost is claimed")
-
-
-def timing_rows(spec, deadline=None):
-    cfg, syn = spec["controls"]["timing"], spec["synthetic"]
-    mat = _material(spec)
-    rows = []
-    for cells in cfg["cells"]:
-        check_deadline(deadline)
-        faces = _faces(spec, cells)
-        phi = np.full(cells, syn["uniform_liquid_volume_fraction"])
-        bnd = _boundary(spec, ("flux", 0.0), ("rigid",), w_bottom=syn["matrix_velocity_m_s"])
-        loads = [_column(spec, faces, phi, np.full(cells, factor*syn["melting_rate_kg_m3_s"]))
-                 for factor in np.linspace(-1.0, 2.0, cfg["loads"]).tolist()]
-        samples = {"fresh_seconds": [], "reuse_seconds": []}
-        identical = True
-        for _ in range(POLICY["timing_repetitions"]):
-            check_deadline(deadline)
-            begin = time.perf_counter()
-            fresh = [prepare(mat, col, bnd).solve(mat, col, bnd) for col in loads]
-            samples["fresh_seconds"].append(time.perf_counter()-begin)
-            begin = time.perf_counter()
-            op = prepare(mat, loads[0], bnd)
-            reused = [op.solve(mat, col, bnd) for col in loads]
-            samples["reuse_seconds"].append(time.perf_counter()-begin)
-            identical = identical and all(np.array_equal(a.segregation_flux_m_s, b.segregation_flux_m_s)
-                                          and np.array_equal(a.matrix_velocity_m_s, b.matrix_velocity_m_s)
-                                          for a, b in zip(fresh, reused))
-        rows.append(dict(cells=cells, loads=len(loads), samples_seconds=samples, bitwise_identical=identical,
-                         median_seconds={key: float(np.median(value)) for key, value in samples.items()}))
-    return rows
-
-
-def timing_control(spec, deadline=None):
-    """Raw matched timings (see TIMING_SCOPE); only finiteness and bitwise agreement are checked."""
-    rows = timing_rows(spec, deadline)
-    finite = all(math.isfinite(s) and s >= 0 for row in rows for values in row["samples_seconds"].values()
-                 for s in values)
-    return finish(dict(finite_nonnegative=finite, bitwise_identical=all(row["bitwise_identical"] for row in rows)),
-                  grids=rows, scope=TIMING_SCOPE)
-
-
 CONTROLS = (("derivation", derivation_control), ("refinement", refinement_control), ("reversal", reversal_control),
             ("balances", balance_control), ("dry_limits", dry_limits_control), ("boundaries", boundaries_control),
-            ("porosity_basis", porosity_basis_control), ("reuse", reuse_control), ("timing", timing_control))
+            ("porosity_basis", porosity_basis_control), ("reuse", reuse_control))
 
 
 # ----------------------------------------------------------------------------- case, bindings and receipt
@@ -1416,15 +1370,8 @@ def runtime():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--output", type=Path, help="new receipt path; an existing file is never overwritten")
-    mode.add_argument("--timing", action="store_true", help="print raw matched timings only; writes nothing")
+    parser.add_argument("--output", type=Path, required=True, help="new receipt path; an existing file is never overwritten")
     args = parser.parse_args()
-    if args.timing:
-        start = time.perf_counter()
-        rows = timing_rows(load_case(), start+POLICY["maximum_seconds"])
-        print(json.dumps(jsonable(dict(scope=TIMING_SCOPE, runtime=runtime(), grids=rows)), indent=2, allow_nan=False))
-        return 0
     with args.output.open("x", encoding="utf-8", newline="\n") as stream:
         result = dict(schema=EVIDENCE_SCHEMA, status="INCOMPLETE", scientific_acceptance=False, mc03_closed=False,
                       contract=CONTRACT, runtime=runtime(), controls={})

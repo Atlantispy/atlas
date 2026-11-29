@@ -17,7 +17,6 @@ import json
 import math
 from pathlib import Path
 import platform
-import statistics
 import sys
 import time
 
@@ -25,7 +24,7 @@ import tectonics.tools.check.check_i01_phase_energy as energy
 
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = dict(max_iterations=64, temperature_tolerance_k=1e-7,
-              benchmark_calls=40, benchmark_repetitions=3, maximum_seconds=30.)
+              benchmark_calls=40, maximum_seconds=30.)
 
 
 def entropy_uncertainty(state):
@@ -220,16 +219,10 @@ def campaign(spec, deadline):
         decompression_melts=math.fsum(moved.state.liquid_mass_kg) > math.fsum(source.liquid_mass_kg),
         melting_cools=moved.state.temperature_k < source.temperature_k,
         reverse_temperature=abs(back.state.temperature_k-source.temperature_k) <= 3*POLICY['temperature_tolerance_k'])
-    samples, answers = {'newton': [], 'bisection': []}, {}
     law = moved.state.law
-    for repeat in range(POLICY['benchmark_repetitions']):
-        for name in (tuple(samples) if repeat % 2 == 0 else tuple(reversed(samples))):
-            started = time.perf_counter()
-            for _ in range(POLICY['benchmark_calls']):
-                answers[name] = _flash_s(law, source.component_mass_kg, source.entropy_j_k,
-                                         newton=name == 'newton', deadline=deadline)
-            samples[name].append(time.perf_counter()-started)
-    fast, slow = (statistics.median(samples[k]) for k in ('newton','bisection'))
+    answers = {name: _flash_s(law, source.component_mass_kg, source.entropy_j_k,
+                              newton=name == 'newton', deadline=deadline)
+               for name in ('newton', 'bisection')}
     parity = abs(answers['newton'][0].temperature_k-answers['bisection'][0].temperature_k)
     checks['solver_parity'] = parity <= 2*POLICY['temperature_tolerance_k']
     energy.phase.check(None, deadline)
@@ -238,9 +231,7 @@ def campaign(spec, deadline):
             entropy_residual_j_k=moved.entropy_residual_j_k, entropy_uncertainty_j_k=moved.entropy_uncertainty_j_k,
             enthalpy_pressure_change_j=moved.enthalpy_pressure_change_j, compression_work_j=moved.compression_work_j,
             work_uncertainty_j=moved.work_uncertainty_j, integral_errors_j=errors),
-        benchmark=dict(calls=POLICY['benchmark_calls'], samples_seconds=samples, newton_seconds=fast,
-            bisection_seconds=slow, saved_seconds=slow-fast, saved_percent=100*(slow-fast)/slow,
-            temperature_parity_k=parity, iterations={k:v[1] for k,v in answers.items()}),
+        temperature_parity_k=parity, iterations={k: v[1] for k, v in answers.items()},
         native_delivery_authorised=False, calibrated_mantle_model=False)
 
 

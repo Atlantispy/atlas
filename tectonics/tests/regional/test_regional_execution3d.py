@@ -561,14 +561,41 @@ class DirectGmresRegionalExecution3DTests(_RegionalExecutionAssertions, unittest
 
 
 def _process_memory():
-    """Operating-system process memory from the benchmark harness (Windows: private commit)."""
-    from tectonics.tools.check.benchmark_regional3d_solvers import process_memory
-    return process_memory()
+    """Current and peak process memory in bytes, from the operating system."""
+    if sys.platform == 'win32':
+        import ctypes
+        from ctypes import wintypes
+
+        class Counters(ctypes.Structure):
+            _fields_ = [('cb', wintypes.DWORD), ('PageFaultCount', wintypes.DWORD),
+                        ('PeakWorkingSetSize', ctypes.c_size_t), ('WorkingSetSize', ctypes.c_size_t),
+                        ('QuotaPeakPagedPoolUsage', ctypes.c_size_t), ('QuotaPagedPoolUsage', ctypes.c_size_t),
+                        ('QuotaPeakNonPagedPoolUsage', ctypes.c_size_t),
+                        ('QuotaNonPagedPoolUsage', ctypes.c_size_t),
+                        ('PagefileUsage', ctypes.c_size_t), ('PeakPagefileUsage', ctypes.c_size_t),
+                        ('PrivateUsage', ctypes.c_size_t)]
+        counters = Counters()
+        counters.cb = ctypes.sizeof(Counters)
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel.GetCurrentProcess.restype = wintypes.HANDLE
+        query = kernel.K32GetProcessMemoryInfo
+        query.argtypes = (wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD)
+        query.restype = wintypes.BOOL
+        if not query(kernel.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
+            raise OSError(ctypes.get_last_error(), 'GetProcessMemoryInfo failed')
+        return dict(private_bytes=int(counters.PrivateUsage),
+                    peak_private_bytes=int(counters.PeakPagefileUsage),
+                    working_set_bytes=int(counters.WorkingSetSize),
+                    peak_working_set_bytes=int(counters.PeakWorkingSetSize))
+    import resource
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    peak *= 1 if sys.platform == 'darwin' else 1024
+    return dict(peak_working_set_bytes=int(peak))
 
 
 _DIRECT_PEAK = '''
 import gc, json
-from tectonics.tools.check.benchmark_regional3d_solvers import process_memory
+from tectonics.tests.regional.test_regional_execution3d import _process_memory as process_memory
 from atlas_tectonics.regional.execution import RegionalMechanicsScales
 from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D, SIDES
 from atlas_tectonics.integration.resources import WorkBudget

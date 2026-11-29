@@ -130,13 +130,8 @@ def campaign(spec, deadline):
     time_change = w.relative_change(times[-1]["velocity_end_m_s"], times[-2]["velocity_end_m_s"])
     depth_change = w.relative_change(depths[-1]["velocity_end_m_s"], depths[-2]["velocity_end_m_s"])
     # Same physical history, differing only starting guesses; one matched observation.
-    comparisons = []
-    for warm_start in (False, True):
-        begin = time.perf_counter()
-        result = run(spec["orders"][1], spec["steps"][1], warm_start=warm_start)
-        comparisons.append((time.perf_counter() - begin, result))
-    cold_time, cold = comparisons[0]
-    warm_time, warm = comparisons[1]
+    cold = run(spec["orders"][1], spec["steps"][1], warm_start=False)
+    warm = run(spec["orders"][1], spec["steps"][1], warm_start=True)
     parity = max(w.relative_change(warm["strain"], cold["strain"]),
                  w.relative_change(warm["velocity_end_m_s"], cold["velocity_end_m_s"]),
                  float(np.max(np.abs(warm["kappa"] - cold["kappa"]))))
@@ -161,8 +156,7 @@ def campaign(spec, deadline):
     return w.verdict(checks, time_refinement=[compact(r) for r in times],
                      depth_refinement=[compact(r) for r in depths],
                      fixed_strength=compact(off), time_relative=time_change, depth_relative=depth_change,
-                     root_comparison=roots, warm_start=dict(cold_seconds=cold_time, warm_seconds=warm_time,
-                     saved_seconds=cold_time-warm_time, saved_percent=100*(1-warm_time/cold_time),
+                     root_comparison=roots, warm_start=dict(
                      parity=parity, cold_evaluations=cold["evaluations"], warm_evaluations=warm["evaluations"],
                      cold_iterations=cold["iterations"], warm_iterations=warm["iterations"]))
 

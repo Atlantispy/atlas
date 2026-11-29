@@ -484,7 +484,7 @@ The uncoordinated prototype GEMM helper pool was not integrated.
   NumPy 2.4.6, SciPy 1.17.1.
 - Threads: OpenBLAS was imported with 16 threads. Every solver operation ran on
   one thread under the package's native lease.
-- Harness: [`tools/benchmark_regional3d_solvers.py`](../tools/benchmark_regional3d_solvers.py),
+- Harness: the retired regional 3-D benchmark runner (`tests/regional/test_regional_solver_selection3d.py` retains the case definitions),
   one fresh process per case. It ran the unmodified tree's `gmres` and this
   change's `multigrid` on identical inputs, each passing the same fixed gates.
 - Cases: `lithosphere` is an open top over free-slip sides, a 1e23/1e20/1e21

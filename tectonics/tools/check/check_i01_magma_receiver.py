@@ -18,7 +18,6 @@ import json
 import math
 from pathlib import Path
 import platform
-import statistics
 import sys
 import time
 
@@ -162,23 +161,12 @@ def campaign(case, deadline):
     # mixing is a diagnostic comparator, not the physical timing of emplacement.
     parcels = tuple(energy.equilibrate(law,(50.+5*i,50.),2100.+10*i,deadline=deadline)
                     for i in range(POLICY['benchmark_parcels']))
-    samples = dict(batch=[],sequential=[])
-    answers = {}
-    for repetition in range(POLICY['benchmark_batches']):
-        names = ('batch','sequential') if repetition%2 == 0 else ('sequential','batch')
-        for name in names:
-            started = time.perf_counter()
-            for _ in range(POLICY['benchmark_calls']):
-                if name == 'batch':
-                    final = receive_many(receiver,parcels,deadline=deadline)
-                else:
-                    state = receiver
-                    for parcel in parcels:
-                        final = receive_many(state,(parcel,),deadline=deadline)
-                        state = final.state
-                answers[name] = final.state
-            samples[name].append(time.perf_counter()-started)
-    fast,slow = (statistics.median(samples[n]) for n in ('batch','sequential'))
+    answers = {'batch': receive_many(receiver,parcels,deadline=deadline).state}
+    state = receiver
+    for parcel in parcels:
+        final = receive_many(state,(parcel,),deadline=deadline)
+        state = final.state
+    answers['sequential'] = state
     parity = abs(answers['batch'].temperature_k-answers['sequential'].temperature_k)
     checks = dict(analytic_temperature=abs(analytic.receiver.state.temperature_k-1500.)<=1e-7,
         analytic_liquid=abs(math.fsum(analytic.receiver.state.liquid_mass_kg)-1000/3)<=1e-6,
@@ -206,9 +194,7 @@ def campaign(case, deadline):
         binary_boundary_work_j=binary.receiver.boundary_work_j)
     energy.phase.check(None,deadline)
     return dict(passed=all(checks.values()),checks=checks,accounts=values,
-        benchmark=dict(samples_seconds=samples,calls=POLICY['benchmark_calls'],
-            parcels_per_call=len(parcels),batch_seconds=fast,sequential_seconds=slow,
-            saved_seconds=slow-fast,saved_percent=100*(slow-fast)/slow,temperature_parity_k=parity),
+        temperature_parity_k=parity,
         native_delivery_authorised=False,calibrated_mantle_model=False)
 
 

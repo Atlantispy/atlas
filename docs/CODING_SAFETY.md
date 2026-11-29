@@ -145,12 +145,9 @@ source drift refusal and relevant restart/cache paths. Static AST agreement alon
 cannot establish any of these runtime behaviours.
 
 The existing tectonics verifier also has explicit `--i01`, `--i02`,
-`--i02-quick`, `--i02-measurement` and `--regional3d` selections; see
+and `--regional3d` selections; see
 [focused regression selections](../tectonics/README.md#focused-regression-selections).
-These select coverage, not weaker numerical tolerances. The quick I02 selection
-omits only the four timing-harness integration tests, which remain in the
-measurement, complete I02 and default full selections. Run the complete I02
-selection when its measurement, workflow or restart boundaries change. No-argument
+These select coverage, not weaker numerical tolerances. No-argument
 verification retains the full suite; a selected pass is not a full-suite pass.
 
 ## 4. Migration and source-identity boundaries

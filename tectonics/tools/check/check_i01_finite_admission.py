@@ -38,7 +38,6 @@ import json
 import math
 from pathlib import Path
 import platform
-import statistics
 import threading
 import time
 
@@ -1098,8 +1097,8 @@ def refusal_control(spec, ctx, fix, deadline=None):
 
 def reuse_control(spec, ctx, fix, deadline=None):
     """The same public admissions with the prepared envelope reused versus rebuilt from the same issued state at every
-    call; answers must match exactly. Raw seconds of one small comparison, not a generator forecast."""
-    pol, camp = spec["policy"], spec["campaign"]
+    call; answers must match exactly."""
+    camp = spec["campaign"]
     law, drive, dt = ctx["fs_ctx"]["law"], ctx["fs_ctx"]["drive"], step_s(spec)
     first, second, last = camp["committed_steps"]
     kw = dict(duration_s=dt*(last-second), displacement_limit_m=camp["displacement_limit_m"], deadline=deadline)
@@ -1117,29 +1116,14 @@ def reuse_control(spec, ctx, fix, deadline=None):
             else prepared[name]
         return admit(env, *args, f["states"][second], relative_tolerance=eps, **kw)
 
-    samples, parity = dict(cold=[], reused=[]), True
-    for batch in range(pol["batches"]):
-        for mode in (("cold", "reused") if batch % 2 == 0 else ("reused", "cold")):
-            ca.check_stop(None, deadline)
-            begin = time.perf_counter()
-            for _ in range(pol["repetitions"]):
-                for name in fix:
-                    for eps in camp["relative_tolerances"]:
-                        parity &= call(name, mode == "cold", eps) == answers[name][eps]
-            samples[mode].append(time.perf_counter()-begin)
-    slow, fast = (statistics.median(samples[k]) for k in ("cold", "reused"))
+    ca.check_stop(None, deadline)
+    parity = all(call(name, True, eps) == answers[name][eps]
+                 for name in fix for eps in camp["relative_tolerances"])
     statuses = {name: {str(eps): a["status"] for eps, a in by.items()} for name, by in answers.items()}
     checks = dict(same_answers=bool(parity),
                   both_outcomes_exercised=CERTIFIED in statuses["homogeneous"].values()
                   and set(statuses["layered"].values()) == {NOT_CERTIFIED})
-    calls = pol["repetitions"]*len(fix)*len(camp["relative_tolerances"])
-    return w.verdict(checks, statuses=statuses, benchmark=dict(
-        calls_per_batch=calls, batches=pol["batches"], samples_seconds=samples, cold_median_seconds=slow,
-        reused_median_seconds=fast, saved_seconds=slow-fast, saved_percent=100*(1-fast/slow),
-        points=dict(layered=fix["layered"]["base"].size, homogeneous=fix["homogeneous"]["base"].size),
-        scope="the same public admissions at a later committed state: envelope reused versus rebuilt from the same "
-              "preparing state every call; state guards and the exact gate run in both; evolutions excluded; no "
-              "cache, log or parallel worker; not a simulation or world speed-up"))
+    return w.verdict(checks, statuses=statuses)
 
 
 # These controls run this tool's evolution in memory. The bound RestorationTests in

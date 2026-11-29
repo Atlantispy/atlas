@@ -843,33 +843,10 @@ def refusals_control(spec, ret, deadline=None):
                   cases=cases, negative_depth_cell=int(dry_cells[0]))
 
 
-def timing_control(spec, ret, deadline=None):
-    """Raw interleaved timings of the retained solve and this join on identical inputs; no saving claimed."""
-    rows = []
-    for n in ret["water"]["grids"]:
-        plate, cols, z0, volume = _fixture(ret, n)
-        samples = {"retained_water_solve": [], "join_and_traction": []}
-        for _ in range(POLICY["timing_repetitions"]):
-            check_deadline(deadline)
-            begin = time.perf_counter()
-            state = plate.equilibrium(z0, volume, **water.ARGS)
-            samples["retained_water_solve"].append(time.perf_counter()-begin)
-            begin = time.perf_counter()
-            r = join(ret, cols, plate, state, volume, spec["controls"]["shear_level"])
-            planar_traction(r["gpe_anomaly_j_m2"], plate=plate, reduction=ret["reduction"])
-            samples["join_and_traction"].append(time.perf_counter()-begin)
-        rows.append(dict(cells=n*n, samples_seconds=samples,
-                         median_seconds={k: float(np.median(v)) for k, v in samples.items()}))
-    finite = all(math.isfinite(s) and s >= 0 for row in rows for v in row["samples_seconds"].values() for s in v)
-    return finish(dict(finite_nonnegative=finite), grids=rows,
-                  scope="raw timings of different work on identical inputs; no matched baseline, so no saving is claimed")
-
-
 CONTROLS = (("dry_parity", dry_parity_control), ("uniform_load", uniform_load_control),
             ("zero_rigidity", zero_rigidity_control), ("finite_rigidity_fourier", fourier_control),
             ("small_nonuniform_support", small_support_control),
-            ("retained_fixture_join", fixture_control), ("refusals", refusals_control),
-            ("timing", timing_control))
+            ("retained_fixture_join", fixture_control), ("refusals", refusals_control))
 
 
 # ----------------------------------------------------------------------------- case, bindings and receipt

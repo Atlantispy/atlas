@@ -181,8 +181,8 @@ columns × 64 parcels, one warm-up/three alternating pairs: per-column 81.860500
 versus batch 2.343700 ms, saving 79.516800 ms (97.136959%). Results/history are
 bit-identical. This measures call-overhead batching for the same new law, not old
 production, full workflow or whole-generator performance. No disk/JIT/worker
-speed claim; buffers share state without growing histories. Entry:
-python -B tectonics/tools/benchmark_w03_compaction.py.
+speed claim; buffers share state without growing histories. (Standalone timing
+driver retired.)
 
 The [complete original report](https://github.com/Atlantispy/atlas/blob/1f1d78a6dd2ab3d1c533af9f9b5b79e769ce57fd/tectonics/evidence/w03-compaction.md) retains full selections,
 identities, static results and consulted-source extent (Fowler/Yang, Müller,

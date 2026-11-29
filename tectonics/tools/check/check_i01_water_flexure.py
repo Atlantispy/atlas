@@ -18,7 +18,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = dict(max_axis=128, max_iterations=64, rms_error_m=1e-6,
               volume_relative_tolerance=1e-11, force_relative_tolerance=1e-7,
-              refinement_relative_tolerance=.005, benchmark_repetitions=5)
+              refinement_relative_tolerance=.005)
 
 
 def scalar(value, name, minimum=0.):
@@ -205,23 +205,13 @@ def campaign(spec):
     changes = [float(np.sqrt(np.mean((a["displacement_m"]-b["displacement_m"][::2, ::2])**2)))/spec["mean_depth_m"]
                for a, b in zip(results, results[1:])]
     plate, bed, volume = fixture(spec["grids"][-1], spec)
-    # Same prepared operator, same problem and tolerances; compare only whether
-    # a verified wet set avoids sorting again. Alternate order to reduce drift.
-    timings = {"resort": [], "verified_reuse": []}
-    answers = {}
-    for i in range(POLICY["benchmark_repetitions"]):
-        for label in (("resort", "verified_reuse") if i % 2 == 0 else ("verified_reuse", "resort")):
-            start = time.perf_counter()
-            answers[label] = plate.equilibrium(bed, volume, **ARGS, reuse_wet_set=label == "verified_reuse")
-            timings[label].append(time.perf_counter()-start)
-    old, new = (float(np.median(timings[k])) for k in ("resort", "verified_reuse"))
+    # Same prepared operator, same problem and tolerances; check wet-set reuse parity.
+    answers = {label: plate.equilibrium(bed, volume, **ARGS, reuse_wet_set=label == "verified_reuse")
+               for label in ("resort", "verified_reuse")}
     parity = float(np.max(abs(answers["resort"]["displacement_m"]-answers["verified_reuse"]["displacement_m"])))
     return dict(passed=bool(changes[-1] < POLICY["refinement_relative_tolerance"] and parity < 1e-7),
                 grids=records, displacement_rms_refinement_relative=changes,
-                benchmark=dict(samples_seconds=timings, resort_median_seconds=old,
-                    reuse_median_seconds=new, saved_seconds=old-new, saved_percent=100*(old-new)/old,
-                    max_displacement_difference_m=parity,
-                    scope="five interleaved small coupled solves per method, not generator-wide speedup"))
+                max_displacement_difference_m=parity)
 
 
 def bindings():

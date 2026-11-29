@@ -175,8 +175,8 @@ repetitions after equivalence warm-up. Separate setup 3.261035100 s versus share
 sequence setup 2.181135000 s saves 1.079900100 s (33.115255%), with identical final
 state. Both include context setup/close; shared initialisation is outside both.
 No intermediate hysteretic load, live source check or precision is skipped; no
-cache/worker gain and no addition of earlier component percentages. Entry:
-python -B tectonics/tools/benchmark_w03_workflow.py.
+cache/worker gain and no addition of earlier component percentages. (Standalone
+timing driver retired.)
 
 The [complete original report](https://github.com/Atlantispy/atlas/blob/1f1d78a6dd2ab3d1c533af9f9b5b79e769ce57fd/tectonics/evidence/w03-workflow.md) retains source identities,
 exact commands/static results and ASPECT/pyBacktrack/Fowler–Yang review extent.

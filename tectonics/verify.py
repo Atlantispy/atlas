@@ -23,18 +23,8 @@ ROOT = Path(__file__).resolve().parent
 FOCUSED_PATTERNS = {
     'i01': 'test_i01_*.py',
     'i02': 'test_i02_*.py',
-    'i02-quick': 'test_i02_*.py',
-    'i02-measurement': 'test_i02_*.py',
     'regional3d': 'test_regional*3d.py',
 }
-# These four tests execute the real timing harness (including its fault paths).
-# Keep them in full discovery and --i02; only --i02-quick omits them.
-I02_MEASUREMENT_TESTS = frozenset({
-    'tests.integration.test_i02_joined.TimingHarnessTests.test_the_harness_times_one_workload_only_after_checking_it_is_the_same',
-    'tests.integration.test_i02_joined.TimingHarnessTests.test_a_measurement_whose_modes_disagree_records_failed_equality',
-    'tests.integration.test_i02_measurement.MeasurementRegressionTests.test_source_drift_withholds_all_times',
-    'tests.integration.test_i02_measurement.MeasurementRegressionTests.test_review_probe_with_cold_temperature_and_reopen_account_drift_withholds_times',
-})
 
 # Measured slow tests: exact test IDs, or class IDs where the class fixture dominates. They stay in full
 # discovery and in every focused profile; only --ci omits them, and a stale entry refuses the CI selection.
@@ -352,13 +342,6 @@ def focused_suite(name, quick=False):
     ids = [test.id() for test in tests]
     if not ids or len(ids) != len(set(ids)):
         raise ValueError('empty or duplicated focused verification selection')
-    if name in ('i02-quick', 'i02-measurement'):
-        if not I02_MEASUREMENT_TESTS.issubset(ids):
-            raise ValueError('I02 measurement partition is stale or incomplete')
-        measurement = name == 'i02-measurement'
-        tests = [test for test in tests if (test.id() in I02_MEASUREMENT_TESTS) == measurement]
-        if not tests:
-            raise ValueError('empty focused verification partition')
     if quick:
         tests, omitted = quick_partition(tests, (FOCUSED_PATTERNS[name],), discovered_tests)
         return unittest.TestSuite(tests), {name: [test.id() for test in tests], 'omitted_slow': omitted}
@@ -406,7 +389,7 @@ def _checks_passed(result, source_unchanged=True):
 
 
 def profile_name(base, quick=False):
-    """A quick run's profile is marked distinctly ('quick:i02' is not the existing 'i02-quick' profile)."""
+    """A quick run's profile is marked distinctly ('quick:i02' is distinct from 'i02')."""
     return 'quick:' + base if quick else base
 
 
@@ -492,10 +475,6 @@ def main() -> int:
     w05 = sys.argv[1:] == ['--w05']
     w06 = sys.argv[1:] == ['--w06']
     acceptance = sys.argv[1:] == ['--acceptance']
-    if acceptance:
-        import importlib.util
-        if importlib.util.find_spec('psutil') is None:
-            raise ImportError('Resource acceptance needs the explicit psutil acceptance extra; no automatic installation')
     core_only = sys.argv[1:] == ['--core']
     # Focused test modules initialise their own required backends. Do not build
     # unrelated native kernels merely to fill the full-suite telemetry fields.
@@ -520,21 +499,7 @@ def main() -> int:
     result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2).run(suite)
     elapsed = time.perf_counter()-started
     resource_record = None
-    if acceptance and result.wasSuccessful() and not result.skipped:
-        import subprocess
-        # A separate process keeps telemetry out of unit-test timings. All child
-        # profiles have their own finite watchdog and immutable source inputs.
-        proc = subprocess.run([sys.executable, '-I', '-B',
-            str(ROOT / 'tests/integration/check_combined_acceptance.py')],
-            capture_output=True, text=True, timeout=300)
-        if proc.returncode:
-            print(proc.stderr, file=sys.stderr)
-            resource_record = {'status': 'FAIL_RESOURCE_ACCEPTANCE', 'returncode': proc.returncode}
-        else:
-            resource_record = json.loads(proc.stdout)
-    passed = (_checks_passed(result)
-              and (not acceptance or (resource_record is not None and
-                   resource_record.get('status') == 'PASS_BOUNDED_CURRENT_PLATFORM')))
+    passed = _checks_passed(result)
     print(json.dumps({
         'schema': 'atlas.tectonics.foundation-verification.v26' if w06 else 'atlas.tectonics.foundation-verification.v25' if w05 else 'atlas.tectonics.foundation-verification.v24' if w04 else 'atlas.tectonics.foundation-verification.v23',
         'profile': profile_name(focused if focused else 'w06-supported-workflow' if w06 else 'w05-supported-acceptance' if w05 else 'w04-supported-acceptance' if w04 else 'w01-supported-acceptance' if w01 else 'combined-resource-acceptance' if acceptance else 'core' if core_only else ('full-native-transport' if native else 'full-memory-storage'), quick),
@@ -546,8 +511,7 @@ def main() -> int:
         'w06_acceptance': w06_acceptance_record(passed) if w06 else None,
         'w05_case_metrics': getattr(sys.modules.get('tests.integration.test_w05_acceptance'), 'CASE_METRICS', None) if w05 else None,
         'selected_tests_by_gate': selection,
-        'focused_profile_scope': ('Explicit developer selection, not additional scientific acceptance; '
-                                  'i02-quick omits the four real measurement-harness workloads only.') if focused else None,
+        'focused_profile_scope': 'Explicit developer selection, not additional scientific acceptance.' if focused else None,
         'quick_scope': ('Developer selection omitting only the measured slow tests registered in SLOW_TESTS; '
                         'not the full gate and not additional scientific acceptance.') if quick else None,
         'quick_omitted_slow_tests': selection.get('omitted_slow') if quick else None,

@@ -25,7 +25,7 @@ from tectonics.tools.check.check_i01_closures import drag_matrix, solve_torque
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = dict(max_columns=32768, max_layers=32, max_stencil_points=8192,
               max_density_anomaly=.1, algebra_relative=1e-11,
-              finest_torque_relative=.001, benchmark_repetitions=5)
+              finest_torque_relative=.001)
 
 
 def number(value, name, *, positive=False):
@@ -234,17 +234,9 @@ def campaign(spec):
     h = np.broadcast_to(np.array([60e3, 20e3, 15e3])*(1+.1*np.sin(2*np.pi*x)), (n, 3)).copy()
     rb = np.broadcast_to([3250., 2900., 2700.], h.shape)
     rt = np.broadcast_to([3280., 2930., 2740.], h.shape)
-    times = {"scalar": [], "vectorised": []}
-    answers = {}
-    for repeat in range(POLICY["benchmark_repetitions"]):
-        methods = [("scalar", _loop_moments), ("vectorised", _moments)]
-        for name, method in methods[::1 if repeat % 2 == 0 else -1]:
-            start = time.perf_counter()
-            answers[name] = method(h, rb, rt)
-            times[name].append(time.perf_counter()-start)
+    answers = {"scalar": _loop_moments(h, rb, rt), "vectorised": _moments(h, rb, rt)}
     parity = max(float(np.max(np.abs(a-b))/max(1., np.max(np.abs(a))))
-                 for a, b in zip(answers["scalar"], answers["vectorised"]))
-    slow, fast = (float(np.median(times[k])) for k in ("scalar", "vectorised"))
+                 for a, b in zip(answers["scalar"], answers["vectorised"], strict=True))
     errors = [c["relative_rotation_error"] for c in controls]
     ratios = [a/b for a, b in zip(errors[:-1], errors[1:])]
     passed = (errors[-1] < POLICY["finest_torque_relative"] and all(3.8 < r < 4.2 for r in ratios)
@@ -252,10 +244,7 @@ def campaign(spec):
                     c["pressure_residual_relative"]) < POLICY["algebra_relative"] for c in controls)
         and parity < POLICY["algebra_relative"])
     return dict(passed=bool(passed), controls=controls, refinement_error_ratios=ratios,
-        benchmark=dict(columns=n, layers=3, samples_seconds=times, scalar_median_seconds=slow,
-            vectorised_median_seconds=fast, saved_seconds=slow-fast, saved_percent=100*(slow-fast)/slow,
-            maximum_relative_difference=parity,
-            scope="prevalidated exact column moment kernel only; not whole-world runtime"))
+        maximum_relative_difference=parity)
 
 
 def bindings():

@@ -1,7 +1,7 @@
 {
   "schema": "atlas.i01-water-flexure-case.v1",
   "status": "WORKING NON-CANON",
-  "policy": {"max_axis": 128, "max_iterations": 64, "rms_error_m": 1e-6, "volume_relative_tolerance": 1e-11, "force_relative_tolerance": 1e-7, "refinement_relative_tolerance": 0.005, "benchmark_repetitions": 5},
+  "policy": {"max_axis": 128, "max_iterations": 64, "rms_error_m": 1e-6, "volume_relative_tolerance": 1e-11, "force_relative_tolerance": 1e-7, "refinement_relative_tolerance": 0.005},
   "plate": {"length_x_m": 600000, "length_y_m": 400000, "elastic_thickness_m": 15000},
   "mean_depth_m": 200,
   "grids": [32, 64, 128],

@@ -103,17 +103,14 @@ Use the existing verifier with the tested environment for the changed boundary:
 | Option | Coverage |
 | --- | --- |
 | `--i01` | All I01 component/control test modules. |
-| `--i02` | All I02 state, exchange, clock, persistence and workflow tests, including measurement integration. |
-| `--i02-quick` | I02 tests excluding only the four full timing-harness integration tests. |
-| `--i02-measurement` | Those four real-workload measurement, restart and failure-propagation tests. |
+| `--i02` | All I02 state, exchange, clock, persistence and workflow tests. |
 | `--regional3d` | Regional 3-D component, solver and evolution test modules. |
 | `--ci` | Full discovery or one focused profile with only the registered measured slow tests omitted; reports a quick selection, not a full gate. |
 
-For example, `python -I -B tectonics/verify.py --i02-quick` records the actual
-selected test IDs, timing and source identities. The quick and measurement
-selections together cover the complete I02 selection. Choose the selection that
+For example, `python -I -B tectonics/verify.py --i02` records the actual
+selected test IDs, timing and source identities. Choose the selection that
 covers the changed boundary and its affected consumers; use `--i02` when complete
-I02 coverage is required. Quick-only is not equivalent coverage. The separate
+I02 coverage is required. The separate
 general `--ci` option (alias `--quick`) can combine with the focused profiles in this table;
 it additionally omits their registered slow tests and cannot combine with
 `--core`, `--native`, `--acceptance` or the legacy W01/W04/W05/W06 profiles.
@@ -178,15 +175,15 @@ are not qualified morphology or geological acceptance.
 
 ### Component checks and visuals
 
-| Component | Bounded numerical/timing check | Optional diagnostic visual |
+| Component | Historical check / evidence | Optional diagnostic visual |
 | --- | --- | --- |
-| Precursor | `python -I -B tectonics/tests/check_precursor_r2.py` | `python -I -B tectonics/tools/report/visual_qa.py --output /new/path` |
-| Local rheology | `python -I -B tectonics/tests/check_constitutive_r3.py` | `python -I -B tectonics/tools/report/visual_r3.py --output /new/path` |
-| Steady 2-D mechanics | `python -I -B tectonics/tests/check_stokes_r4_1.py` | `python -I -B tectonics/tools/report/visual_stokes_r4_1.py --output /new/path` |
-| Thermal/composition evolution | `python -I -B tectonics/tests/check_thermochemical_r4_2.py` | `python -I -B tectonics/tools/report/visual_thermochemical_r4_2.py --output /new/path` |
+| Precursor | — | `python -I -B tectonics/tools/report/visual_qa.py --output /new/path` |
+| Local rheology | — | `python -I -B tectonics/tools/report/visual_r3.py --output /new/path` |
+| Steady 2-D mechanics | — | `python -I -B tectonics/tools/report/visual_stokes_r4_1.py --output /new/path` |
+| Thermal/composition evolution | — | `python -I -B tectonics/tools/report/visual_thermochemical_r4_2.py --output /new/path` |
 | Variable mechanics | [Execution contract](docs/OPTIMISATION_REFERENCE.md#3cr4-3-execution) | `python -I -B tectonics/tools/report/visual_variable_stokes_r4_3.py --output /new/path` |
-| W05 extension | Motion, load/support and save/reopen/resume timing against matched outputs, no terrain run: `tectonics/tools/benchmark_w05_{motion,support,workflow}.py` ([record](evidence/w05-acceptance.json)) | |
-| W06 spreading | Matched-output cooling, fixed-cell history (not a persistent-cache benchmark), margin with preparation, and compute/publication/verified-recovery timing: `tectonics/tools/benchmark_w06_{cooling,history,margin,workflow}.py` ([cooling](evidence/w06-cooling-timing.json), [history](evidence/w06-history-timing.json), [margin](evidence/w06-margin-timing.json), [workflow](evidence/w06-workflow-acceptance.json) records) | |
+| W05 extension | Motion, load/support and save/reopen/resume historical [record](evidence/w05-acceptance.json) (standalone timing scripts retired) | |
+| W06 spreading | Historical cooling/history/margin/workflow records ([cooling](evidence/w06-cooling-timing.json), [history](evidence/w06-history-timing.json), [margin](evidence/w06-margin-timing.json), [workflow](evidence/w06-workflow-acceptance.json); standalone timing scripts retired) | |
 | W07 coupling | Thermal/mechanical coupling refinement on a synthetic case: `tectonics/tools/check/check_w07_coupling.py` (no evidence record) | |
 | New-world layout | Fixed small step-2 plate-layout assessment, no fitting or seed retries: `tectonics/tools/check/check_new_world_layout.py` (tested by `tests/test_new_world_layout_report.py`) | |
 
@@ -234,8 +231,7 @@ needs investigation, not an automatic retry under weaker controls. Successful
 finite-schedule completion means only that the predeclared steps were accepted.
 The [W04 acceptance record](evidence/w04-acceptance.json) also cites
 `probe_convection_r4_4.py`, a frozen-temperature resolution study rather than coupled
-benchmark acceptance, and `compare_solver_candidates_r4_4.py`, a read-only check of
-paired solver measurements.
+benchmark acceptance.
 
 For an actual three-run study, give the auditor three `--run` paths in coarse-to-fine
 order and `--study-axis mesh`, `timestep` or `nonlinear`. It verifies the non-varied

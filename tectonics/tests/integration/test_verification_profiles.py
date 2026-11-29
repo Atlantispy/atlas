@@ -28,23 +28,8 @@ class ProfileSelectionTests(unittest.TestCase):
     def test_exact_scopes_are_explicit_developer_selections(self):
         self.assertEqual(profile.FOCUSED_PATTERNS, {
             'i01': 'test_i01_*.py', 'i02': 'test_i02_*.py',
-            'i02-quick': 'test_i02_*.py', 'i02-measurement': 'test_i02_*.py',
             'regional3d': 'test_regional*3d.py',
         })
-
-    def test_real_i02_partition_is_complete_disjoint_and_keeps_fast_fault_controls(self):
-        # Discovery imports definitions only: no harness, fixture or solve runs.
-        full, full_selection = profile.focused_suite('i02')
-        quick, quick_selection = profile.focused_suite('i02-quick')
-        measurement, measurement_selection = profile.focused_suite('i02-measurement')
-        full_ids, quick_ids, measurement_ids = map(ids, (full_selection, quick_selection, measurement_selection))
-        self.assertEqual(measurement_ids, profile.I02_MEASUREMENT_TESTS)
-        self.assertEqual(len(measurement_ids), 4)
-        self.assertFalse(quick_ids & measurement_ids)
-        self.assertEqual(quick_ids | measurement_ids, full_ids)
-        self.assertEqual(full.countTestCases(), quick.countTestCases() + measurement.countTestCases())
-        self.assertIn('tests.integration.test_i02_joined.TimingHarnessTests.test_a_run_that_fails_an_equality_check_withholds_every_timing', quick_ids)
-        self.assertIn('tests.integration.test_i02_measurement.ComparisonTests.test_missing_extra_nonfinite_and_wrong_shape_results_are_refused', quick_ids)
 
     def test_real_i01_and_regional3d_include_every_matching_module(self):
         for name in ('i01', 'regional3d'):
@@ -78,23 +63,7 @@ class ProfileSelectionTests(unittest.TestCase):
         loader = Mock(errors=['synthetic import error'], discover=Mock(return_value=selected('failed')))
         with patch.object(profile.unittest, 'TestLoader', return_value=loader):
             with self.assertRaisesRegex(ValueError, 'discovery failed.*synthetic import error'):
-                profile.focused_suite('i02-measurement')
-
-    def test_each_stale_measurement_member_refuses_both_partitions(self):
-        for missing in profile.I02_MEASUREMENT_TESTS:
-            for name in ('i02-quick', 'i02-measurement'):
-                with self.subTest(missing=missing, profile=name):
-                    group = selected(*(profile.I02_MEASUREMENT_TESTS - {missing}), 'ordinary-test')
-                    loader = Mock(errors=[], discover=Mock(return_value=group))
-                    with patch.object(profile.unittest, 'TestLoader', return_value=loader):
-                        with self.assertRaisesRegex(ValueError, 'stale or incomplete'):
-                            profile.focused_suite(name)
-
-    def test_empty_quick_partition_refuses(self):
-        loader = Mock(errors=[], discover=Mock(return_value=selected(*profile.I02_MEASUREMENT_TESTS)))
-        with patch.object(profile.unittest, 'TestLoader', return_value=loader):
-            with self.assertRaisesRegex(ValueError, 'empty focused verification partition'):
-                profile.focused_suite('i02-quick')
+                profile.focused_suite('i02')
 
     def test_default_native_and_acceptance_keep_full_discovery_and_native_checks(self):
         for option in ('', '--native', '--acceptance'):

@@ -36,25 +36,6 @@ DISCOVERED = ('test_i01_alpha.SlowTests.test_long', 'test_i01_alpha.SlowTests.te
 
 
 class QuickPartitionTests(unittest.TestCase):
-    def test_measurement_partitions_validate_the_original_discovery(self):
-        measurement = sorted(profile.I02_MEASUREMENT_TESTS)
-        slow = 'test_i02_workflow.InspectionTests.test_invalid_requests_change_nothing'
-        names = measurement + [slow, 'test_i02_other.Fast.test_short']
-        loader = Mock(errors=[])
-        loader.discover.side_effect = lambda *a, **kw: selected(*names)
-        registry = MappingProxyType({slow: 65.2, measurement[0]: 40.0})
-        with patch.object(profile, 'SLOW_TESTS', registry), \
-                patch.object(profile.unittest, 'TestLoader', return_value=loader):
-            suite, selection = profile.verification_suite('--i02-measurement', quick=True)
-            self.assertEqual(ids(suite), measurement[1:])
-            self.assertEqual(selection['omitted_slow'], measurement[:1])
-            suite, selection = profile.verification_suite('--i02-quick', quick=True)
-            self.assertEqual(ids(suite), ['test_i02_other.Fast.test_short'])
-            self.assertEqual(selection['omitted_slow'], [slow])
-            with patch.object(profile, 'SLOW_TESTS', MappingProxyType({'test_i02_other.Gone.test_x': 50.0})):
-                with self.assertRaisesRegex(ValueError, 'stale'):
-                    profile.verification_suite('--i02-measurement', quick=True)
-
     def test_quick_omits_exactly_the_registered_tests_and_classes(self):
         with patch.object(profile, 'SLOW_TESTS', SYNTHETIC):
             kept, omitted = profile.quick_partition(list(selected(*DISCOVERED)), ('test_i01_*.py',))
@@ -156,7 +137,7 @@ class QuickOptionTests(unittest.TestCase):
                 self.assertIsNone(profile.parse_options([flag, '--i01', '--i02']))
         self.assertEqual(profile.parse_options([]), ('', False))
         self.assertEqual(profile.parse_options(['--w05']), ('--w05', False))
-        self.assertEqual(profile.parse_options(['--i02-quick']), ('--i02-quick', False))
+        self.assertEqual(profile.parse_options(['--i02']), ('--i02', False))
         for argv in (['--ci', '--quick'], ['--quick', '--ci'], ['--i01', '--i02'], ['--i03'], ['quick']):
             with self.subTest(argv=argv):
                 self.assertIsNone(profile.parse_options(argv))

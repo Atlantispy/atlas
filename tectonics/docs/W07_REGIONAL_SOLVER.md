@@ -277,8 +277,8 @@ From the Atlas root with its existing scientific Python environment:
 python -B tectonics/tools/check_w07_mechanics.py --report NEW-report.json
 ```
 
-An existing report is never overwritten. Optional `--acceptance-only` and
-`--timing-only` modes label their subset explicitly. This delivery's focused
+An existing report is never overwritten. The optional `--acceptance-only`
+mode labels its subset explicitly. This delivery's focused
 correction used `--fe-controls-only --prior-report` with the original report;
 it checks the exact prior failure set and unchanged non-runner identities before
 running only the two affected controls. No successful numerical work was repeated.
@@ -512,7 +512,7 @@ before copying; the targeted checks above cover these final changes.
 ### Measured reuse
 
 [Machine-readable timing](../evidence/w07-material-timing.json), produced by
-[the bounded runner](../tools/benchmark_w07_materials.py), records three rotating
+the retired material-benchmark runner, records three rotating
 samples per mode. Workload: three complete 32x32 layered mechanical outputs,
 including setup, source verification, sampling, solves, validation/hashing and
 cleanup. One native thread; Windows 11, Python 3.12.14, NumPy 2.4.6, SciPy 1.17.1.

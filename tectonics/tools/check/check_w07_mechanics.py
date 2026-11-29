@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Bounded W07 acceptance and matched-output measurements; NEW JSON report only.
+"""Bounded W07 acceptance checks; NEW JSON report only.
 
 SPDX-License-Identifier: AGPL-3.0-only
 Runs frozen synthetic steady cases, never an evolving or geological simulation.
 Every independent failure is recorded. No threshold, grid or solver fallback is
-selected after observing a result. Imports/process startup are outside timing;
-the public workflow comparisons include setup, inputs, solves, output and close.
+selected after observing a result.
 """
 from __future__ import annotations
 
@@ -21,7 +20,6 @@ import hashlib
 import json
 from pathlib import Path
 import platform
-import statistics
 import sys
 import time
 import traceback
@@ -31,7 +29,6 @@ sys.path[:0] = [str(ROOT/'src'), str(ROOT), str(ROOT/'tools')]
 FROZEN_DESIGN_SHA256 = '1748c9e2bd43f71ad0ce65fb9d68343d3f1379570f1b2b74882b85fa2c644378'
 BUDGET_BYTES = 128*1024**2
 SIDES = ('left', 'right', 'bottom', 'top')
-TIMING_GRID = 32  # Fixed before the run; never selected from observed timings/errors.
 FE_RESOLVED_RECORDS = ('exact/couette/FE', 'exact/hydrostatic_traction/FE')
 
 
@@ -399,85 +396,6 @@ def _snapshot_hash(snapshot):
                                   for name in sorted(snapshot.array_names))).hexdigest()
 
 
-def _public_sequence(owner,mode):
-    from atlas_tectonics.regional.execution import PreparedRegionalStokes2D, RegionalMechanicsScales
-    nx=nz=TIMING_GRID
-    amplitudes=(.8,1.,1.2) if mode.endswith('changed_rhs') else (1.,1.,1.)
-    repeated=mode.startswith('prepared') or mode.startswith('verified')
-    setup_times=[]; solve_times=[]; load_times=[]; outputs=[]; identities=[]; hits=[]; errors=[]
-    def new_plan():
-        _,_,_,_,boundary=_inputs('vortex',nx,nz)
-        pattern={side:{c:condition[0] for c,condition in parts.items()} for side,parts in boundary.items()}
-        start=time.perf_counter()
-        plan=PreparedRegionalStokes2D(nx,nz,1.,1.,1.,pattern,
-            scales=RegionalMechanicsScales(1.,1.),frame_id='w07-synthetic-x-right-z-up',
-            vertical_datum='w07-synthetic-z-zero',material_source='w07-synthetic-unit-viscosity',
-            physical_mean_pressure_pa=0.,method='gmres',budget=owner)
-        setup_times.append(time.perf_counter()-start)
-        return plan
-    plan=None
-    started=time.perf_counter()
-    previous=None
-    try:
-        if repeated:plan=new_plan()
-        for amplitude in amplitudes:
-            if not repeated:plan=new_plan()
-            begin=time.perf_counter(); _,_,fu,fw,boundary=_inputs('vortex',nx,nz,amplitude)
-            values={side:{c:condition[1] for c,condition in parts.items()} for side,parts in boundary.items()}
-            load_times.append(time.perf_counter()-begin)
-            begin=time.perf_counter()
-            result=plan.solve(fu,fw,values,frame_id='w07-synthetic-x-right-z-up',epoch_id='w07-synthetic-steady',
-                time_s=0.,force_source='w07-vortex-amplitude-'+repr(amplitude),boundary_source='w07-closed-no-slip')
-            solve_times.append(time.perf_counter()-begin)
-            if mode.startswith('verified') and previous is not None and result is not previous:
-                raise AssertionError('identical latest request did not return the verified same snapshot')
-            outputs.append(_snapshot_hash(result)); identities.append(result.result_id); previous=result
-            raw={key:result.array(name) for key,name in
-                 (('u','u_m_s'),('w','w_m_s'),('p','dynamic_pressure_pa'))}
-            errors.append(_native_errors('vortex',1.,1.,raw,amplitude))
-            hits.append(plan.statistics()['latest_result_hits'])
-            if not repeated:plan.close();plan=None
-    finally:
-        if plan is not None:plan.close()
-    return dict(end_to_end_seconds=time.perf_counter()-started,setup_seconds=setup_times,
-        input_seconds=load_times,complete_request_seconds=solve_times,output_sha256=outputs,result_ids=identities,
-        latest_result_hits=hits,amplitudes=amplitudes,nx=nx,nz=nz,native_errors=errors,
-        accuracy_qualified=all(e['velocity_relative_l2']<=.01 and e['p_relative_l2']<=.01 for e in errors))
-
-
-def timings(recorder,owner):
-    modes=('cold_changed_rhs','prepared_changed_rhs','cold_identical_rhs','verified_identical_rhs')
-    samples={mode:[] for mode in modes}
-    order=[]
-    for repeat in range(3):
-        rotation=modes[repeat:]+modes[:repeat]
-        order.append(rotation)
-        for mode in rotation:
-            value=recorder.call(f'timing/{repeat+1}/{mode}',lambda mode=mode:_public_sequence(owner,mode))
-            if value is not None:
-                samples[mode].append(value)
-                recorder.gate(f'timing/{repeat+1}/{mode}/accuracy',value['accuracy_qualified'],
-                    dict(native_errors=value['native_errors'],relative_l2_maximum=.01))
-    summary=dict(rotating_order=order,raw=samples,comparison_scope='Each route includes setup, three requested outputs and close; imports excluded. Immutable output hashing is included equally.')
-    for baseline,actual in ((modes[0],modes[1]),(modes[2],modes[3])):
-        left,right=samples[baseline],samples[actual]
-        complete=len(left)==len(right)==3
-        parity=complete and all(a['output_sha256']==b['output_sha256'] for a,b in zip(left,right))
-        accuracy=complete and all(row['accuracy_qualified'] for row in left+right)
-        recorder.gate('timing/parity/'+actual,parity,dict(complete=complete,exact_output_bytes=parity))
-        if not parity or not accuracy:
-            summary[actual]=dict(status='NO_SAVING_CLAIM',reason='missing matched execution, exact output parity, or accepted accuracy')
-            continue
-        l=[row['end_to_end_seconds'] for row in left]; r=[row['end_to_end_seconds'] for row in right]
-        lm,rm=statistics.median(l),statistics.median(r)
-        summary[actual]=dict(status='MATCHED_OUTPUTS',baseline_seconds=l,candidate_seconds=r,
-            baseline_median_seconds=lm,candidate_median_seconds=rm,saved_seconds=lm-rm,
-            saved_percent=100*(lm-rm)/lm,baseline_first_minus_median_seconds=l[0]-lm,
-            candidate_first_minus_median_seconds=r[0]-rm,
-            physical_scope=f'B02 synthetic{TIMING_GRID}x{TIMING_GRID} MAC; this is workflow reuse, not a cross-method or whole-generator speedup')
-    recorder.report['workflow_timing']=summary
-
-
 def _bind_supplement(path,sources):
     """Bind only the two known callback-adapter failures; do not repin inputs."""
     encoded=path.read_bytes()
@@ -503,9 +421,8 @@ def _bind_supplement(path,sources):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report',required=True,type=Path)
-    options=parser.add_mutually_exclusive_group()
+    options = parser.add_mutually_exclusive_group()
     options.add_argument('--acceptance-only',action='store_true')
-    options.add_argument('--timing-only',action='store_true')
     options.add_argument('--fe-controls-only',action='store_true')
     parser.add_argument('--prior-report',type=Path,help='Required only for the two-control correction supplement')
     args=parser.parse_args()
@@ -516,7 +433,7 @@ def main():
         runtime=dict(python=sys.version,platform=platform.platform()),
         resource_policy=dict(work_budget_bytes=BUDGET_BYTES,numerical_threads=1,OS_RSS_cap=False,
                              automatic_fallback=False),mode='fe-controls-only' if args.fe_controls_only else
-            'timing-only' if args.timing_only else 'acceptance-only' if args.acceptance_only else 'combined')
+            'acceptance-only' if args.acceptance_only else 'combined')
     # Exclusive creation happens before work: an existing report is never
     # overwritten, and any caught failure/interrupt has a designated evidence file.
     with args.report.open('x',encoding='utf-8') as output:
@@ -552,8 +469,7 @@ def main():
                         if parent_sha!=report['supplement_binding']['parent_report_sha256']:
                             raise SourceChanged('parent evidence report changed during correction run')
                     else:
-                        if not args.timing_only:acceptance(recorder,owner)
-                        if not args.acceptance_only:timings(recorder,owner)
+                        acceptance(recorder,owner)
                     recorder.verify()
             finally:
                 report['budget']=owner.statistics()
@@ -561,7 +477,7 @@ def main():
                 recorder.gate('resource-cleanup',False,report['budget'])
             failures=[row['name'] for row in report['checks'] if row['status']!='PASS']
             report['failures']=failures
-            suffix='FE_CONTROLS_ONLY' if args.fe_controls_only else 'TIMING_ONLY' if args.timing_only else 'ACCEPTANCE_ONLY' if args.acceptance_only else 'BOUNDED_W07_STEP2'
+            suffix='FE_CONTROLS_ONLY' if args.fe_controls_only else 'ACCEPTANCE_ONLY' if args.acceptance_only else 'BOUNDED_W07_STEP2'
             report['status']=('PASS_' if not failures else 'FAIL_')+suffix
         except BaseException as exc:
             report['status']='FAIL_BOUNDED_W07_STEP2'

@@ -741,21 +741,14 @@ def reuse_control(spec, deadline=None):
     kappa0 = initial_history(prep, spec)
     rep = spec["representation"]
     key = (layers, spec["campaign"]["reference_order"], LITHOSTATIC, rep["gravity_m_s2"])
-    begin = time.perf_counter()
     reused = run(spec, prep, law, kappa0, deadline=deadline)
-    reused_seconds = time.perf_counter()-begin
-    begin = time.perf_counter()
     rebuilt = run(spec, prep, law, kappa0, deadline=deadline,
                   provider=lambda: prepare(layers, key[1], closure=LITHOSTATIC, gravity=key[3]))
-    rebuilt_seconds = time.perf_counter()-begin
     same = (np.array_equal(reused["kappa"], rebuilt["kappa"]) and reused["force_end"] == rebuilt["force_end"]
             and reused["accounts"] == rebuilt["accounts"])
     checks = dict(bitwise_parity=same, fingerprint_matches=fingerprint(*key) == prep.fingerprint,
                   changed_input_changes_fingerprint=fingerprint(_warmed(layers), *key[1:]) != prep.fingerprint)
-    return verdict(checks, reused_seconds=reused_seconds, rebuilt_seconds=rebuilt_seconds,
-                   saved_seconds=rebuilt_seconds-reused_seconds,
-                   saved_percent=100*(rebuilt_seconds-reused_seconds)/rebuilt_seconds,
-                   scope="one matched reference evolution; re-preparation per accepted step versus reuse; not a generator speedup")
+    return verdict(checks)
 
 
 CONTROLS = (("kernel", kernel_control), ("homogeneous", homogeneous_control), ("local", local_control),

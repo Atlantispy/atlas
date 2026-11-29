@@ -17,7 +17,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = {"max_stress_exponent": 8, "oracle_bracket_bits": 44,
-          "benchmark_repetitions": 100, "oracle_relative_tolerance": 1e-12}
+          "oracle_relative_tolerance": 1e-12}
 
 
 def rational(value, name, *, positive=False):
@@ -179,24 +179,15 @@ def controls(spec):
     admitted = window_admission(current, weak, **kwargs)
     tight = window_admission(current, weak, duration_s=10, relative_tolerance=0.01,
                              displacement_limit_m=0.001)
-    # One small matched comparison. Prepared coefficients are reused in both.
+    # Prepared coefficients are reused in both.
     p = PreparedBalance(Balance(1, 1, 0.001, 0.002, 3))
     eps = Fraction(1, 100)
-    start = time.perf_counter()
-    slow = [1-p.bracket(POLICY["oracle_bracket_bits"])[0] <= eps
-            for _ in range(POLICY["benchmark_repetitions"])]
-    slow_s = time.perf_counter()-start
-    start = time.perf_counter()
-    fast = [p.admits(eps) for _ in range(POLICY["benchmark_repetitions"])]
-    fast_s = time.perf_counter()-start
+    slow = 1-p.bracket(POLICY["oracle_bracket_bits"])[0] <= eps
+    fast = p.admits(eps)
     return dict(passed=all(r["passed"] for r in rows) and not missing["numerical_admissible"]
                 and not rejected["numerical_admissible"] and admitted["numerical_admissible"]
                 and not tight["numerical_admissible"] and slow == fast,
-                cases=rows, window=dict(missing=missing, pulse=rejected, weak=admitted, tight=tight),
-                benchmark=dict(count=len(fast), bisection_seconds=slow_s,
-                               direct_seconds=fast_s, saved_seconds=slow_s-fast_s,
-                               saved_percent=100*(slow_s-fast_s)/slow_s, decisions_equal=slow == fast,
-                               scope="one small prepared-state comparison, not whole-generator speedup"))
+                cases=rows, window=dict(missing=missing, pulse=rejected, weak=admitted, tight=tight))
 
 
 def main():

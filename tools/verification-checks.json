@@ -794,46 +794,6 @@
       "retirement_basis": "Actual before/after AST comparison preserves all other tests, imports and class content. Useful anchors, scientific limits and actual holds remain in their owners."
     },
     {
-      "id": "atlas.publication.r44-benchmark-contract",
-      "purpose": "Qualify the retained historical benchmark source/manifest refusal, exact fixed base, seed-chain and result/provenance contracts using disposable fixtures; moving the reference document must not relax that source audit.",
-      "module": "tectonics/tests/test_combined_start_benchmark_r4_4.py",
-      "process": "Focused publication qualification for the optimisation-reference consumer",
-      "entry_point": "python -B tools/check_before_commit.py --staged --tests test_combined_start_benchmark_r4_4.py",
-      "owner": "Atlas documentation/publication owner",
-      "consumers": [
-        "Bounded R4.4 benchmark harness owner",
-        "Documentation publication reviewers"
-      ],
-      "classification": "QUALIFICATION_ONLY",
-      "classification_reason": "Source-audit and harness qualification on disposable Git/array fixtures. No scientific solver or benchmark campaign is run; the actual historical benchmark retains its exact source and run-authority requirements.",
-      "classification_refs": [
-        "tectonics/tools/benchmark_combined_start_r4_4.py",
-        "docs/CODING_SAFETY.md#before-every-commit"
-      ],
-      "execution": {
-        "stages": [
-          "development"
-        ],
-        "trigger": "Affected benchmark/document identity consumer or harness changes; explicitly selected publication check.",
-        "release_state": "NOT_APPLICABLE",
-        "debug_state": "NOT_APPLICABLE",
-        "actual_enabled": "ON_WHEN_INVOKED",
-        "control": "Explicit unittest module selection; Windows symlink fixture is skipped by the existing test decorator, not by this change."
-      },
-      "on_failure": "Nonzero unittest result rejects this qualification; skips remain declared coverage gaps. Expected source refusal must not call the numerical loader.",
-      "affected_by": [
-        "tectonics/tools/benchmark_combined_start_r4_4.py",
-        "tectonics/tests/test_combined_start_benchmark_r4_4.py",
-        "tectonics/docs/OPTIMISATION_REFERENCE.md",
-        "Git/Python/NumPy fixture behaviour"
-      ],
-      "evidence": [
-        "tectonics/tools/benchmark_combined_start_r4_4.py",
-        "tectonics/tests/test_combined_start_benchmark_r4_4.py",
-        "tectonics/docs/OPTIMISATION_REFERENCE.md"
-      ]
-    },
-    {
       "id": "atlas.publication.plan04-export",
       "purpose": "Qualify the changed Plan04 public document inventory, exact current publication digests, disclosed transformations and privacy without executing its scientific route.",
       "module": "tectonics/tests/test_plan04_publication.py",

@@ -12,7 +12,6 @@ import json
 import math
 from pathlib import Path
 import platform
-import statistics
 import sys
 import time
 
@@ -23,8 +22,7 @@ phase = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = phase
 _spec.loader.exec_module(phase)
 POLICY = dict(max_components=64, max_iterations=64, temperature_tolerance_k=1e-7,
-              account_relative_tolerance=2e-11, benchmark_calls=40,
-              benchmark_repetitions=3)
+              account_relative_tolerance=2e-11, benchmark_calls=40)
 
 
 @dataclass(frozen=True, slots=True)
@@ -349,23 +347,13 @@ def campaign(spec):
         recovered_temperature_k=recovered.temperature_k, cooled_temperature_k=cooled.temperature_k,
         cooled_liquid_kg=math.fsum(cooled.liquid_mass_kg), heat_to_surroundings_j=heat_out,
         component_residual_kg=mass_error, total_energy_residual_j=h_error)
-    samples = {'newton': [], 'bisection': []}
-    answers = {}
-    for repeat in range(POLICY['benchmark_repetitions']):
-        names = tuple(samples) if repeat % 2 == 0 else tuple(reversed(samples))
-        for name in names:
-            start = time.perf_counter()
-            for _ in range(POLICY['benchmark_calls']):
-                answers[name] = _flash(law, mass, state.enthalpy_j, newton=name == 'newton')
-            samples[name].append(time.perf_counter()-start)
-    fast, slow = (statistics.median(samples[k]) for k in ('newton', 'bisection'))
+    answers = {name: _flash(law, mass, state.enthalpy_j, newton=name == 'newton')
+               for name in ('newton', 'bisection')}
     parity = abs(answers['newton'][0].temperature_k-answers['bisection'][0].temperature_k)
     passed = all(abs(values[k]-expected) <= spec['absolute_tolerance'][k]
                  for k, expected in spec['expected'].items()) and parity <= 2*POLICY['temperature_tolerance_k']
-    return dict(passed=passed, accounts=values, benchmark=dict(samples_seconds=samples,
-        calls=POLICY['benchmark_calls'], newton_seconds=fast, bisection_seconds=slow,
-        saved_seconds=slow-fast, saved_percent=100*(slow-fast)/slow,
-        temperature_parity_k=parity, iterations={k:v[1] for k,v in answers.items()}),
+    return dict(passed=passed, accounts=values, temperature_parity_k=parity,
+        iterations={k: v[1] for k, v in answers.items()},
         native_delivery_authorised=False, calibrated_mantle_model=False)
 
 

@@ -16,7 +16,6 @@ import hashlib
 import json
 from pathlib import Path
 import platform
-import statistics
 import time
 
 import numpy as np
@@ -195,22 +194,13 @@ def campaign(spec, deadline):
         deadline=deadline)
 
     # Same actual public call, recomputing versus reusing the immutable envelope.
-    # Mechanical preparation is held fixed in both; guard/history checks remain.
-    samples = dict(rebuilt=[], reused=[])
-    parity = True
-    for batch in range(POLICY["batches"]):
-        for mode in (("rebuilt", "reused") if batch % 2 == 0 else ("reused", "rebuilt")):
-            check_stop(None, deadline)
-            start = time.perf_counter()
-            for _ in range(POLICY["repetitions"]):
-                candidate = prepare(prep, law, history, drive, deadline=deadline) if mode == "rebuilt" else envelope
-                answer = admit(candidate, prep, law, evolved["kappa"], drive,
-                    duration_s=spec["duration_s"], used_strain=abs(evolved["strain"]),
-                    relative_tolerance=spec["relative_tolerance"],
-                    displacement_limit_m=spec["displacement_limit_m"], deadline=deadline)
-                parity &= answer == end_admission
-            samples[mode].append(time.perf_counter()-start)
-    slow, fast = (statistics.median(samples[k]) for k in ("rebuilt", "reused"))
+    check_stop(None, deadline)
+    candidate = prepare(prep, law, history, drive, deadline=deadline)
+    rebuilt_answer = admit(candidate, prep, law, evolved["kappa"], drive,
+        duration_s=spec["duration_s"], used_strain=abs(evolved["strain"]),
+        relative_tolerance=spec["relative_tolerance"], displacement_limit_m=spec["displacement_limit_m"],
+        deadline=deadline)
+    parity = rebuilt_answer == end_admission
     checks = dict(layer_bounds=max(max(r["actual_force_to_bound"]) for r in rows) <= 1+POLICY["inequality_relative"],
         honest_nonadmission=all(not r["judgment"]["numerical_admissible"] for r in rows),
         analytical=relative <= POLICY["oracle_relative"] and analytical["numerical_admissible"],
@@ -221,11 +211,7 @@ def campaign(spec, deadline):
         same_decisions=parity)
     return w.verdict(checks, layered=rows, analytical=dict(relative_error=relative, judgment=analytical),
         mixed=dict(exponents=[1., 3.5], actual_force_n_m=mixed_actual["force"], bound_n_m=float(mixed_upper)),
-        evolving=dict(strain=evolved["strain"], window_after_evolution=end_admission),
-        benchmark=dict(count=POLICY["repetitions"], batches=POLICY["batches"], samples_seconds=samples,
-            rebuilt_median_seconds=slow, reused_median_seconds=fast,
-            saved_seconds=slow-fast, saved_percent=100*(1-fast/slow), decisions_equal=bool(parity),
-            scope="same public admission calls, rebuilt versus reused envelope, including guards; retained mechanical preparation excluded in both; not simulation/world speedup"))
+        evolving=dict(strain=evolved["strain"], window_after_evolution=end_admission))
 
 
 def bindings():

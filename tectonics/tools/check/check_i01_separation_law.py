@@ -26,7 +26,6 @@ import json
 import math
 from pathlib import Path
 import platform
-import statistics
 import sys
 import time
 
@@ -1279,34 +1278,9 @@ def refusals_control(spec, deadline):
     return _finish(checks, observed=observed)
 
 
-def timing_control(spec, deadline):
-    """Raw interleaved timings of identical advances with the preparation reused or rebuilt; no saving claimed."""
-    rc = spec["runnable_controls"]
-    law, load = make_law(rc["law"]), make_loading(rc["stable_loading"])
-    state, interval = State(**rc["timing_state"]), rc["horizons_s"]["timing"]
-    prepared = Prepared(law, load)
-    samples, results = {"prepared": [], "rebuilt": []}, {}
-    for repeat in range(POLICY["timing_repetitions"]):
-        for mode in (("prepared", "rebuilt") if repeat % 2 == 0 else ("rebuilt", "prepared")):
-            _deadline(deadline)
-            begin = time.perf_counter()
-            for _ in range(POLICY["timing_calls"]):
-                op = prepared if mode == "prepared" else Prepared(law, load)
-                results[mode] = op.advance(state, interval)
-            samples[mode].append(time.perf_counter()-begin)
-    medians = {key: statistics.median(value) for key, value in samples.items()}
-    checks = dict(reuse_parity=results["prepared"] == results["rebuilt"],
-                  finite_nonnegative=all(math.isfinite(value) and value >= 0
-                                         for value in samples["prepared"]+samples["rebuilt"]))
-    return _finish(checks, samples_seconds=samples, median_seconds=medians,
-                   median_difference_seconds=medians["rebuilt"]-medians["prepared"],
-                   scope="%d identical local advances per sample; setup reuse only, not a solver or world speedup"
-                         % POLICY["timing_calls"])
-
-
 CONTROLS = (("law", law_control), ("retained_memory", memory_control), ("unstable_softening", unstable_control),
             ("creep_regime", creep_control), ("objectivity", objectivity_control), ("sections", sections_control),
-            ("negative_example", negative_control), ("refusals", refusals_control), ("timing", timing_control))
+            ("negative_example", negative_control), ("refusals", refusals_control))
 
 
 # ----------------------------------------------------------------------------- bindings and receipt

@@ -342,14 +342,13 @@ With the existing NumPy/SciPy-compatible environment, run from the Atlas root:
 $env:PYTHONPATH='tectonics/src;tectonics/tests'
 python -B -m unittest test_w06_spreading -v
 python -B -m unittest test_execution_reuse.IdentityTests -v
-python -B tectonics/tools/benchmark_w06_spreading.py --output w06-birth-timing.json
 ```
 
 The fixture binds the unchanged Step-1 design by SHA-256. Changing that design
 requires explicit review, not an automatic pin update. The scalar reference has
 no production imports: it integrates the birth-time preimage of each cell and
 uses two-point Gaussian integration for first/second formation-time moments.
-The benchmark compares identical width/age fields at four outputs on 4,000 cells
+The historical benchmark (standalone runner now retired) compared identical width/age fields at four outputs on 4,000 cells
 using three alternating repetitions; setup-inclusive protected outputs and
 same-state request validation are reported separately.
 

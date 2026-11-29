@@ -156,8 +156,8 @@ Independent scalar fsum 0.289386600023 s versus batch 0.008304700023 s saves
 0.027473299997 s; accounted workspace is 16,785,408 bytes, not RSS. Inventory/
 replacement accounts match exactly; maximum thermal/pressure differences
 2.84217e−14 kg/m²/3.63798e−12 Pa meet unchanged 2e−13 relative/2e−9 absolute
-comparison. Each arm repeats its own output bitwise. Entry:
-python -B tectonics/tools/benchmark_w04_loads.py --output NEW.json.
+comparison. Each arm repeats its own output bitwise. (Standalone timing driver
+retired.)
 
 The [complete original report](https://github.com/Atlantispy/atlas/blob/1f1d78a6dd2ab3d1c533af9f9b5b79e769ce57fd/tectonics/evidence/w04-loads.md) retains exact module/source
 identities, commands/static results and research pointers. This was a new
@@ -410,8 +410,8 @@ exclude the same 4.137581199990 s source/surface-input preparation. Separate
 one-shot preparations took median 3.123138900031 s; shared preparation
 1.681624000077 s, saving 1.441514899954 s (46.155965075384%), with bit-identical
 outputs/provenance. Source/load/thermal/FFT/mask/validity work remains; no cache
-hits, workers or skipped snapshots create this gain. Entry:
-`python -B tectonics/tools/benchmark_w04_workflow.py --output NEW.json`.
+hits, workers or skipped snapshots create this gain. (Standalone timing driver
+retired.)
 This is same-implementation reuse, not an old shipped stage or whole-generator gain.
 
 The later explicit `python -I -B tectonics/verify.py --w04` passed **62 tests in
@@ -609,8 +609,8 @@ three derivatives, validation/admission/immutable outputs. Direct superposition
 0.001285999897/0.001994500053 s and transform storage 524,352 bytes. Largest
 displacement difference is 1.82146e−17 m; derivatives meet unchanged
 5e−13 × per-component max response. The first harness tolerance-format error was
-fixed to the same explicit inequality, without changing the gate. Entry:
-python -B tectonics/tools/benchmark_w04_finite_region.py --output NEW.json.
+fixed to the same explicit inequality, without changing the gate. (Standalone
+timing driver retired.)
 
 The [complete original report](https://github.com/Atlantispy/atlas/blob/1f1d78a6dd2ab3d1c533af9f9b5b79e769ce57fd/tectonics/evidence/w04-finite-regions.md) retains exact
 identities/static checks and reviewed gFlex/SciPy documentation. These are new
@@ -843,8 +843,8 @@ admission/output/close after the same native warm-up. Rebuild median
 0.039662400028 s versus retained profile 0.020635399967 s saves 0.019027000060 s
 (47.97238706%). Responses and mesh-gate metadata are bit-identical; accepted meshes
 have 2–8 subcells/cell. Maximum factor capacity is 1,352,512 bytes/accounted peak
-18,465,600, not RSS; all reservations release. Entry:
-python -B tectonics/tools/benchmark_w04_variable_rigidity.py --output NEW.json.
+18,465,600, not RSS; all reservations release. (Standalone timing driver
+retired.)
 
 The [complete original report](https://github.com/Atlantispy/atlas/blob/1f1d78a6dd2ab3d1c533af9f9b5b79e769ce57fd/tectonics/evidence/w04-variable-rigidity.md) retains exact
 source identities, static checks and reviewed gFlex/Hermite/Winkler/SciPy source

@@ -43,9 +43,189 @@ def choose(f, *, needs=(100, 100), available=1000):
     return selection.select(f, dict(gmres=needs[0], multigrid=needs[1]), available)
 
 
+def _case_geometry(cells, lengths):
+    cells = np.asarray(cells)
+    spacing = np.asarray(lengths, dtype=float)/cells
+    index = np.indices(tuple(cells)).reshape(3, -1).T
+    points, _ = np.polynomial.legendre.leggauss(3)
+    reference = points[np.indices((3, 3, 3)).reshape(3, -1).T]
+    quadrature = (index[:, None, :]+(reference[None, :, :]+1)/2)*spacing
+    nodes = np.indices(tuple(2*cells+1)).reshape(3, -1).T*(spacing/2)
+    return quadrature, nodes
+
+
 def case(name, n):
-    from tectonics.tools.check.benchmark_regional3d_solvers import case_inputs
-    return case_inputs(name, n)
+    """Representative same-time regional problems, identical for every method."""
+    if '@' in name:
+        base, parameter = name.split('@')
+        if base == 'random':
+            spec = case('layered1e4', n)
+            rng = np.random.default_rng(20260930+n)
+            eta = 1e21*10**(float(parameter[1:])*(rng.random((int(np.prod(spec['cells'])), 27))-1))
+            return dict(spec, eta=eta, changed_eta=eta*1.5)
+        spec = case(base, n)
+        if parameter[0] == 'c':
+            def rescale(eta):
+                log = np.log10(np.broadcast_to(np.asarray(eta, dtype=float), spec['force'].shape[:2]))
+                top, span = np.max(log), np.max(log)-np.min(log)
+                return 10**(top+(log-top)*float(parameter[1:])/span)
+            return dict(spec, eta=rescale(spec['eta']), changed_eta=rescale(spec['changed_eta']))
+        if parameter[0] == 'a':
+            cells, lengths = np.asarray(spec['cells']), np.asarray(spec['lengths'], dtype=float)
+            horizontal = min(lengths[:2]/cells[:2])
+            lengths[2] = cells[2]*horizontal/float(parameter[1:])
+            return dict(spec, lengths=tuple(float(x) for x in lengths))
+        raise ValueError('unknown case parameter '+parameter)
+    if name == 'inclusion':
+        length, speed = 1e5, 1e-9
+        cells, lengths = (n, n, n), (length,)*3
+        q, xyz = _case_geometry(cells, lengths)
+        inside = np.sum((q/length-[.5, .5, .4])**2, axis=-1) < .06
+        eta = np.where(inside, 1e17, 1e21)
+        force = np.zeros(q.shape)
+        force[..., 2] = -10.*(3300.-30.*inside)
+        velocity = np.zeros(xyz.shape)
+        velocity[:, 0] = speed*(xyz[:, 2]/length-.5)
+        velocity[:, 1] = .3*speed*(xyz[:, 0]/length-.5)
+        boundary = {side: ('velocity',)*3 for side in SIDES}
+        changed = eta*np.exp(.1*np.sin(2*np.pi*q[..., 0]/length))
+        return dict(cells=cells, lengths=lengths, eta=eta, changed_eta=changed, force=force,
+                    velocity=velocity, boundary=boundary, scales=(length, speed),
+                    reference_viscosity=1e21, mean_pressure=None, exact=None)
+    if name == 'lithosphere':
+        length, depth, speed = 4e5, 2e5, 1e-9
+        cells, lengths = (n, n, n), (length, length, depth)
+        q, xyz = _case_geometry(cells, lengths)
+        z = q[..., 2]/depth
+        eta = np.where(z > .8, 1e23, 1e20)
+        fault = (z > .8) & (np.abs(q[..., 0]-.5*length-.5*(q[..., 2]-.8*depth)) < .06*length)
+        eta = np.where(fault, 1e21, eta)
+        blob = np.sum(((q-[.5*length, .5*length, .55*depth])/[.12*length, .2*length, .15*depth])**2, axis=-1) < 1
+        force = np.zeros(q.shape)
+        force[..., 2] = -10.*(3300.+40.*blob)
+        velocity = np.zeros(xyz.shape)
+        velocity[xyz[:, 0] == 0., 0] = speed
+        velocity[xyz[:, 0] == np.max(xyz[:, 0]), 0] = -speed
+        boundary = {'x0': ('velocity', 'traction', 'traction'), 'x1': ('velocity', 'traction', 'traction'),
+                    'y0': ('traction', 'velocity', 'traction'), 'y1': ('traction', 'velocity', 'traction'),
+                    'z0': ('traction', 'traction', 'velocity'), 'z1': ('traction',)*3}
+        changed = eta*np.exp(.1*np.sin(2*np.pi*q[..., 1]/length))
+        return dict(cells=cells, lengths=lengths, eta=eta, changed_eta=changed, force=force,
+                    velocity=velocity, boundary=boundary, scales=(length, speed),
+                    reference_viscosity=1e21, mean_pressure=None, exact=None)
+    if name == 'smooth':
+        cells, lengths = (n, n, n), (1., 1., 1.)
+        q, xyz = _case_geometry(cells, lengths)
+        eta = 1+q[..., 0]
+        force = np.stack((np.ones(q.shape[:2]), 2-2*q[..., 2], -3-2*q[..., 1]), axis=-1)
+        x, y, zz = xyz.T
+        velocity = np.stack((y*zz, zz*x, x*y), axis=-1)
+        boundary = {side: ('velocity',)*3 for side in SIDES}
+        changed = eta*(1+.1*np.sin(2*np.pi*q[..., 1]))
+        return dict(cells=cells, lengths=lengths, eta=eta, changed_eta=changed, force=force,
+                    velocity=velocity, boundary=boundary, scales=(1., 1.), reference_viscosity=1.,
+                    mean_pressure=0., exact='cross-shear velocity; pressure x+2y-3z')
+    if name in ('layered1e4', 'layered1e6'):
+        length, speed = 1e5, 1e-9
+        cells, lengths = (n, n, n), (length,)*3
+        q, xyz = _case_geometry(cells, lengths)
+        contrast = 1e4 if name == 'layered1e4' else 1e6
+        eta = np.where(q[..., 2]/length > 2/3, 1e21, 1e21/contrast)*np.ones(27)
+        velocity = np.zeros(xyz.shape)
+        velocity[:, 0] = speed*xyz[:, 2]/length
+        velocity[:, 1] = speed*np.sin(np.pi*xyz[:, 0]/length)*xyz[:, 2]/length
+        return dict(cells=cells, lengths=lengths, eta=eta, changed_eta=eta*1.5, force=np.zeros(q.shape),
+                    velocity=velocity, boundary={side: ('velocity',)*3 for side in SIDES},
+                    scales=(length, speed), reference_viscosity=1e21, mean_pressure=None, exact=None)
+    if name == 'plume':
+        length, speed = 2e5, 1e-9
+        cells, lengths = (n, n, n), (length,)*3
+        q, xyz = _case_geometry(cells, lengths)
+        x, y, z = np.moveaxis(q/length, -1, 0)
+        plume = np.exp(-((x-.5)**2+(y-.5)**2)/.02)
+        eta = 1e20*10**(1.5*z)/(1+4*plume)
+        force = np.zeros(q.shape)
+        force[..., 2] = -10.*(3300.-20.*plume)
+        boundary = {'x0': ('velocity', 'traction', 'traction'), 'x1': ('velocity', 'traction', 'traction'),
+                    'y0': ('traction', 'velocity', 'traction'), 'y1': ('traction', 'velocity', 'traction'),
+                    'z0': ('traction', 'traction', 'velocity'), 'z1': ('traction',)*3}
+        changed = eta*np.exp(.1*np.sin(2*np.pi*x))
+        return dict(cells=cells, lengths=lengths, eta=eta, changed_eta=changed, force=force,
+                    velocity=np.zeros(xyz.shape), boundary=boundary, scales=(length, speed),
+                    reference_viscosity=1e21, mean_pressure=None, exact=None)
+    if name == 'slab':
+        length, depth, speed = 8e5, 2e5, 1e-9
+        cells, lengths = (n, n, n//2), (length, length, depth)
+        q, xyz = _case_geometry(cells, lengths)
+        x, z = q[..., 0]/length, q[..., 2]/depth
+        slab = (z > .3) & (z <= .8) & (np.abs(x-(.55-.3*(.8-z))) < .06)
+        eta = np.where((z > .8) | slab, 1e23, 1e20)
+        force = np.zeros(q.shape)
+        force[..., 2] = -10.*(3300.+50.*slab)
+        velocity = np.zeros(xyz.shape)
+        velocity[xyz[:, 0] == 0., 0] = speed
+        velocity[xyz[:, 0] == np.max(xyz[:, 0]), 0] = -speed
+        boundary = {'x0': ('velocity', 'traction', 'traction'), 'x1': ('velocity', 'traction', 'traction'),
+                    'y0': ('traction', 'velocity', 'traction'), 'y1': ('traction', 'velocity', 'traction'),
+                    'z0': ('traction', 'traction', 'velocity'), 'z1': ('traction',)*3}
+        changed = eta*np.exp(.1*np.sin(2*np.pi*q[..., 1]/length))
+        return dict(cells=cells, lengths=lengths, eta=eta, changed_eta=changed, force=force,
+                    velocity=velocity, boundary=boundary, scales=(length, speed),
+                    reference_viscosity=1e21, mean_pressure=None, exact=None)
+    if name == 'blobs':
+        length, speed = 1e5, 1e-9
+        cells, lengths = (n, n, n), (length,)*3
+        q, xyz = _case_geometry(cells, lengths)
+        centres = np.array([[a, b, c] for a in (.27, .73) for b in (.27, .73) for c in (.3, .7)])
+        inside = np.any(np.sum((q[..., None, :]/length-centres)**2, axis=-1) < .12**2, axis=-1)
+        eta = np.where(inside, 1e18, 1e21)
+        force = np.zeros(q.shape)
+        force[..., 2] = -10.*(3300.-30.*inside)
+        velocity = np.zeros(xyz.shape)
+        velocity[:, 0] = speed*(xyz[:, 2]/length-.5)
+        velocity[:, 1] = .3*speed*(xyz[:, 0]/length-.5)
+        boundary = {side: ('velocity',)*3 for side in SIDES}
+        changed = eta*np.exp(.1*np.sin(2*np.pi*q[..., 0]/length))
+        return dict(cells=cells, lengths=lengths, eta=eta, changed_eta=changed, force=force,
+                    velocity=velocity, boundary=boundary, scales=(length, speed),
+                    reference_viscosity=1e21, mean_pressure=None, exact=None)
+    if name == 'ramp':
+        length, speed = 2e5, 1e-9
+        cells, lengths = (n, n, n), (length,)*3
+        q, xyz = _case_geometry(cells, lengths)
+        x, z = q[..., 0]/length, q[..., 2]/length
+        eta = np.where(z > .6+.3*x, 1e23, 10**19.5)
+        force = np.zeros(q.shape)
+        force[..., 2] = -10.*3300.
+        velocity = np.zeros(xyz.shape)
+        velocity[xyz[:, 0] == 0., 0] = -speed
+        velocity[xyz[:, 0] == np.max(xyz[:, 0]), 0] = speed
+        boundary = {'x0': ('velocity', 'traction', 'traction'), 'x1': ('velocity', 'traction', 'traction'),
+                    'y0': ('traction', 'velocity', 'traction'), 'y1': ('traction', 'velocity', 'traction'),
+                    'z0': ('traction', 'traction', 'velocity'), 'z1': ('traction',)*3}
+        changed = eta*np.exp(.1*np.sin(2*np.pi*q[..., 1]/length))
+        return dict(cells=cells, lengths=lengths, eta=eta, changed_eta=changed, force=force,
+                    velocity=velocity, boundary=boundary, scales=(length, speed),
+                    reference_viscosity=1e21, mean_pressure=None, exact=None)
+    if name == 'shear':
+        length, speed = 1e5, 1e-9
+        cells, lengths = (n, n, n), (length,)*3
+        q, xyz = _case_geometry(cells, lengths)
+        velocity = np.zeros(xyz.shape)
+        base = xyz[:, 2] == 0.
+        velocity[base, 0] = speed*np.cos(np.pi*xyz[base, 1]/length)
+        boundary = {'x0': ('traction',)*3, 'x1': ('traction',)*3,
+                    'y0': ('traction', 'velocity', 'traction'), 'y1': ('traction', 'velocity', 'traction'),
+                    'z0': ('velocity',)*3, 'z1': ('traction',)*3}
+        eta = np.full(q.shape[:2], 1e21)
+        blob = np.sum((q/length-[.5, .5, .5])**2, axis=-1) < .04
+        force = np.zeros(q.shape)
+        force[..., 2] = -10.*40.*blob
+        changed = eta*(1+.1*np.sin(2*np.pi*q[..., 1]/length))
+        return dict(cells=cells, lengths=lengths, eta=eta, changed_eta=changed, force=force,
+                    velocity=velocity, boundary=boundary, scales=(length, speed),
+                    reference_viscosity=1e21, mean_pressure=None, exact=None)
+    raise ValueError('unknown case '+name)
 
 
 def plan_for(spec, method='auto', budget=None, eta=None, **kwargs):

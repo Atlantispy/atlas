@@ -12,7 +12,6 @@ import json
 import math
 from pathlib import Path
 import platform
-import statistics
 import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -258,27 +257,15 @@ def benchmark(api, report, verify):
     rows = report.setdefault('samples', [])
     matched = report['analytic_controls'][1]['signature']
     report['exact_final_signature'] = matched
-    for repeat in range(3):
-        order = ROUTES[repeat:] + ROUTES[:repeat]
-        for position, route in enumerate(order):
-            verify()
-            with TemporaryDirectory(prefix='w08-joined-') as directory:
-                row = sample(api, route, directory)
-            require(row['signature'] == matched, 'scientific final signature differs across timing routes')
-            row['signature_sha256'] = digest(row.pop('signature'))
-            row.update(repeat=repeat, position=position, output_id=matched['output_id'])
-            rows.append(row)
-            verify()
-    medians = {route: statistics.median(r['seconds'] for r in rows if r['route'] == route)
-               for route in ROUTES}
-    cold = medians[ROUTES[0]]
-    require(cold > 0., 'invalid cold timing')
-    report['medians'] = {route: dict(seconds=value, seconds_less_than_cold=cold-value,
-        percent_less_than_cold=100.*(cold-value)/cold) for route, value in medians.items()}
-    report['restart_including_prepare_close_medians_seconds'] = {
-        route: statistics.median(r['end_to_end_prepare_recover_materialise_close_seconds']
-                                 for r in rows if r['route'] == route)
-        for route in ROUTES[3:]}
+    for position, route in enumerate(ROUTES):
+        verify()
+        with TemporaryDirectory(prefix='w08-joined-') as directory:
+            row = sample(api, route, directory)
+        require(row['signature'] == matched, 'scientific final signature differs across routes')
+        row['signature_sha256'] = digest(row.pop('signature'))
+        row.update(position=position, output_id=matched['output_id'])
+        rows.append(row)
+        verify()
     report['all_five_routes_bitwise_matched'] = True
 
 
@@ -289,46 +276,38 @@ def identical_request_workload(api, report, verify):
               'serving three identical final requests. Both include fixture creation, source '
               'checks, execution/reuse, all materialisation and close; no store or checkpoint.')
     expected = report['exact_final_signature']
-    for repeat in range(3):
-        order = ('cold', 'prepared') if repeat % 2 == 0 else ('prepared', 'cold')
-        for position, mode in enumerate(order):
-            verify()
-            owner = api['WorkBudget'](CAP)
-            identities, executions = [], []
-            computed = hits = 0
-            started = perf_counter()
-            if mode == 'cold':
-                for _ in range(3):
-                    with api['make_fixture'](budget=owner) as plan:
-                        identities.append(materialise(plan.run(), api))
-                        executions.append(plan.execution_id)
-                        computed += plan.statistics()['computed_intervals']
-                        hits += plan.statistics()['latest_hits']
-                    del plan
-            else:
+    for position, mode in enumerate(('cold', 'prepared')):
+        verify()
+        owner = api['WorkBudget'](CAP)
+        identities, executions = [], []
+        computed = hits = 0
+        started = perf_counter()
+        if mode == 'cold':
+            for _ in range(3):
                 with api['make_fixture'](budget=owner) as plan:
-                    for _ in range(3):
-                        identities.append(materialise(plan.run(), api))
-                        executions.append(plan.execution_id)
-                    computed = plan.statistics()['computed_intervals']
-                    hits = plan.statistics()['latest_hits']
+                    identities.append(materialise(plan.run(), api))
+                    executions.append(plan.execution_id)
+                    computed += plan.statistics()['computed_intervals']
+                    hits += plan.statistics()['latest_hits']
                 del plan
-            elapsed = perf_counter()-started
-            require(all(value == expected for value in identities), 'three-request output mismatch')
-            require((computed, hits) == ((15, 0) if mode == 'cold' else (5, 2)),
-                    'three-request workload did not use its declared preparation/reuse route')
-            result['samples'].append(dict(mode=mode, repeat=repeat, position=position,
-                seconds=elapsed, signature_sha256=[digest(value) for value in identities],
-                computed_intervals=computed, latest_hits=hits,
-                resource_accounting=owner.statistics()))
-            verify()
-    medians = {mode: statistics.median(row['seconds'] for row in result['samples'] if row['mode'] == mode)
-               for mode in ('cold', 'prepared')}
-    difference = medians['cold']-medians['prepared']
-    result.update(medians_seconds=medians, saved_seconds=difference,
-                  saved_percent=100.*difference/medians['cold'], bitwise_matched=True,
-                  interpretation='Setup-inclusive saving for this three-request synthetic workload only; '
-                                 'not first-time generation or a whole-generator claim')
+        else:
+            with api['make_fixture'](budget=owner) as plan:
+                for _ in range(3):
+                    identities.append(materialise(plan.run(), api))
+                    executions.append(plan.execution_id)
+                computed = plan.statistics()['computed_intervals']
+                hits = plan.statistics()['latest_hits']
+            del plan
+        elapsed = perf_counter()-started
+        require(all(value == expected for value in identities), 'three-request output mismatch')
+        require((computed, hits) == ((15, 0) if mode == 'cold' else (5, 2)),
+                'three-request workload did not use its declared preparation/reuse route')
+        result['samples'].append(dict(mode=mode, position=position,
+            seconds=elapsed, signature_sha256=[digest(value) for value in identities],
+            computed_intervals=computed, latest_hits=hits,
+            resource_accounting=owner.statistics()))
+        verify()
+    result['bitwise_matched'] = True
 
 
 def main():
@@ -413,8 +392,8 @@ def main():
             json.dump(report, handle, indent=2, allow_nan=False)
             handle.write('\n')
         print(json.dumps(dict(status=report['status'], report=str(args.report),
-            completed_samples=len(report.get('samples', [])), failure=report.get('failure'),
-            medians=report.get('medians')), allow_nan=False))
+            completed_samples=len(report.get('samples', [])), failure=report.get('failure')),
+            allow_nan=False))
         return 0 if report['status'] == 'PASS' else 1
 
 

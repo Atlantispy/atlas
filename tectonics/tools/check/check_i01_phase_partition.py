@@ -14,14 +14,12 @@ import json
 import math
 from pathlib import Path
 import platform
-import statistics
 import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = dict(max_components=64, max_iterations=96, fraction_tolerance=1e-12,
-              coefficient_min=1e-12, coefficient_max=1e12, benchmark_calls=200,
-              benchmark_repetitions=3)
+              coefficient_min=1e-12, coefficient_max=1e12, benchmark_calls=200)
 
 
 def number(value, name, *, positive=False):
@@ -214,16 +212,10 @@ def campaign(spec):
     repeated = equilibrate(partition, remaining)
     leak = max(abs(a-b) for a, b in zip(residual.liquid_mass_kg, repeated.liquid_mass_kg))
     # Same input/physics/tolerance. Bisection is a diagnostic baseline, not API.
-    samples = {"newton": [], "bisection": []}
-    answers = {}
-    for _ in range(POLICY["benchmark_repetitions"]):
-        for name in samples:
-            start = time.perf_counter()
-            for _ in range(POLICY["benchmark_calls"]):
-                answers[name] = _solve(partition, spec["benchmark_mass_kg"], newton=name == "newton")
-            samples[name].append(time.perf_counter()-start)
-    fast, slow = (statistics.median(samples[k]) for k in ("newton", "bisection"))
-    parity = max(abs(a-b) for a, b in zip(answers["newton"].liquid_mass_kg, answers["bisection"].liquid_mass_kg))
+    answers = {name: _solve(partition, spec["benchmark_mass_kg"], newton=name == "newton")
+               for name in ("newton", "bisection")}
+    parity = max(abs(a-b) for a, b in zip(answers["newton"].liquid_mass_kg,
+                                          answers["bisection"].liquid_mass_kg, strict=True))
     closure = max(abs(m-s-l-x) for m, s, l, x in zip(mass,
         residual.solid_mass_kg, residual.liquid_mass_kg, taken))
     passed = (abs(initial.liquid_fraction-spec["expected_fraction"]) < 1e-12
@@ -234,10 +226,7 @@ def campaign(spec):
         remaining_liquid_kg=math.fsum(residual.liquid_mass_kg),
         repeated_equilibrium_liquid_kg=math.fsum(repeated.liquid_mass_kg),
         maximum_component_mass_residual_kg=closure, restart_difference_kg=leak,
-        benchmark=dict(samples_seconds=samples, calls=POLICY["benchmark_calls"],
-            newton_seconds=fast, bisection_seconds=slow, saved_seconds=slow-fast,
-            saved_percent=100*(slow-fast)/slow, parity_kg=parity,
-            iterations={k:v.iterations for k,v in answers.items()}),
+        parity_kg=parity, iterations={k: v.iterations for k, v in answers.items()},
         energy_delivery_authorised=False)
 
 

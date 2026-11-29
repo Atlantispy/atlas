@@ -1,7 +1,7 @@
 {
   "schema": "atlas.i01-phase-energy-case.v1",
   "status": "WORKING NON-CANON",
-  "policy": {"max_components":64,"max_iterations":64,"temperature_tolerance_k":1e-7,"account_relative_tolerance":2e-11,"benchmark_calls":40,"benchmark_repetitions":3},
+  "policy": {"max_components":64,"max_iterations":64,"temperature_tolerance_k":1e-7,"account_relative_tolerance":2e-11,"benchmark_calls":40},
   "model": {
     "component_ids": ["fusible","refractory"],
     "latent_j_kg": [300000.0,600000.0],

@@ -16,7 +16,7 @@ import numpy as np
 R = 8.31446261815324
 POLICY = {"rate_relative_tolerance": 2e-11, "iterations": 96,
           "max_layers": 64, "max_mechanisms": 4, "max_order": 128,
-          "column_refinement_tolerance": 0.003, "benchmark_repetitions": 10}
+          "column_refinement_tolerance": 0.003}
 
 
 def number(value, name, *, positive=False, nonnegative=False):

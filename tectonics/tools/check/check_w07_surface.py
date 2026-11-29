@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded B09 acceptance and equal-output latest-snapshot timing.
+"""Bounded B09 acceptance evidence.
 
 SPDX-License-Identifier: AGPL-3.0-only
 Exclusive new reports preserve failures. 4x2, 8x4, 16x8 Q2/P1 elements;
@@ -16,7 +16,6 @@ import hashlib
 import json
 from pathlib import Path
 import platform
-import statistics
 import sys
 import time
 import traceback
@@ -29,7 +28,7 @@ from atlas_tectonics.integration.resources import WorkBudget
 from atlas_tectonics.mechanics.stokes_execution import _native_lease
 from atlas_tectonics.planet.surface_geometry import q2, cell_volume_and_flux
 from tests.fixtures.w07_surface_reference import decay_rate, traction_bvp_rate
-from tectonics.tools.check.check_w07_mechanics import Recorder, SourceChanged, _jsonable, _snapshot_hash
+from tectonics.tools.check.check_w07_mechanics import Recorder, SourceChanged, _jsonable
 
 FROZEN_DESIGN='1748c9e2bd43f71ad0ce65fb9d68343d3f1379570f1b2b74882b85fa2c644378'
 FROZEN_CASE='07954c94de0099bea8a7d188907a715ddcac2265e4d4a51ce7488505d89c32b9'
@@ -131,38 +130,10 @@ def convergence(results):
     return evidence
 
 
-def timing(owner):
-    raw={'fresh':[],'retained':[]};hashes={};orders=[]
-    for repeat in range(3):
-        order=('fresh','retained') if repeat%2==0 else ('retained','fresh');orders.append(order)
-        for mode in order:
-            began=time.perf_counter();prepared=None;actual=[]
-            try:
-                for i in range(3):
-                    if prepared is None:
-                        prepared=plan(16,8,owner)
-                        x=np.linspace(0.,2.,33)
-                        state=prepared.initial_state(1+1e-4*np.cos(np.pi*x),epoch_id='B09 timing')
-                    snapshot=prepared.mechanics(state)
-                    if not snapshot.descriptor()['diagnostics']['gates_passed']:raise AssertionError('timing gates failed')
-                    actual.append(_snapshot_hash(snapshot))
-                    if mode=='fresh':prepared.close();prepared=None
-                if mode=='retained' and prepared.statistics()['latest_result_hits']!=2:
-                    raise AssertionError('two identical snapshot hits required')
-            finally:
-                if prepared is not None:prepared.close()
-            raw[mode].append(time.perf_counter()-began);hashes[(repeat,mode)]=actual
-        if hashes[(repeat,'fresh')]!=hashes[(repeat,'retained')]:raise AssertionError('timing outputs not byte-identical')
-    before,after=statistics.median(raw['fresh']),statistics.median(raw['retained'])
-    return dict(raw_seconds=raw,rotating_order=orders,before_median_seconds=before,after_median_seconds=after,
-        saved_seconds=before-after,saved_percent=100*(before-after)/before,output_parity='byte-identical all fields',
-        scope='three identical 16x8 mechanical outputs; setup, source verification, hashing and close included; not evolving geometry')
-
-
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report',type=Path,required=True)
-    parser.add_argument('--mode',choices=('acceptance','timing','all'),default='all')
+    parser.add_argument('--mode',choices=('acceptance','all'),default='all')
     args=parser.parse_args()
     report=dict(schema='atlas.w07-surface-evidence.v1',source_status='WORKING NON-CANON',
         mode=args.mode,runtime=dict(python=sys.version,platform=platform.platform()),checks=[],
@@ -190,7 +161,6 @@ def main():
                             results[(nx,nz,n,a)]=value
                             print(json.dumps(dict(case=label,status='PASS',elapsed_seconds=value['elapsed_seconds'])),flush=True)
                     recorder.call('B09/convergence',lambda:convergence(results))
-                if args.mode in ('all','timing'):recorder.call('timing/identical-requests',lambda:timing(owner))
             recorder.verify()
             if owner.reserved_bytes:recorder.gate('resource-cleanup',False,owner.statistics())
             report['status']='PASS' if all(r['status']=='PASS' for r in report['checks']) else 'FAIL'

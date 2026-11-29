@@ -1,10 +1,9 @@
-"""Matched bounded Step5 timings with materialised identical scientific products."""
+"""Matched bounded Step5 checks with materialised identical scientific products."""
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import platform
-import statistics
 import time
 
 import numpy as np
@@ -67,28 +66,20 @@ def main():
     fixture=root/'cases/w08_magmatism_r1.json'
     records={}
     for label,durations in (('different_outputs',[1.,2.,3.]),('identical_outputs',[3.,3.,3.])):
-        rows={'fresh':[],'reused':[]}
-        for repeat in range(3):
-            for mode in (('fresh','reused') if repeat%2==0 else ('reused','fresh')):
-                rows[mode].append(timed(durations,mode=='reused'))
-        keys=[r['outputs'] for rs in rows.values() for r in rs]
-        if any(k!=keys[0] for k in keys): raise ValueError('matched output identity differs')
-        base=statistics.median(r['seconds'] for r in rows['fresh'])
-        fast=statistics.median(r['seconds'] for r in rows['reused'])
-        records[label]=dict(durations_s=durations,trials=rows,baseline_median_s=base,
-            reused_median_s=fast,saved_s=base-fast,saved_percent=100*(base-fast)/base,
-            identical_output_identities=True)
+        rows={mode:timed(durations,mode=='reused') for mode in ('fresh','reused')}
+        if rows['fresh']['outputs']!=rows['reused']['outputs']: raise ValueError('matched output identity differs')
+        records[label]=dict(durations_s=durations,trials=rows,identical_output_identities=True)
     sources={p.name:hashlib.sha256(p.read_bytes()).hexdigest()
              for p in sorted((root/'src/atlas_tectonics').glob('*.py'))}
     report=dict(schema='atlas.w08-magmatism-timing.v1',source_status='WORKING NON-CANON',
         run_status='FINISHED',platform=platform.platform(),python=platform.python_version(),
         fixture_sha256=hashlib.sha256(fixture.read_bytes()).hexdigest(),source_sha256=sources,
-        method='Three rotated repeats; complete setup, source verification, thermodynamics, placement and output materialisation',
+        method='Complete setup, source verification, thermodynamics, placement and output materialisation',
         baseline='Fresh plan and source context for each requested output; common immutable inputs shared in both routes',
         reuse='One prepared plan and bounded latest-result/operator cache; no persistence or history cache',
         native_threads=1,max_work_bytes=128*1024**2,results=records)
     args.report.write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
-    print(json.dumps({k:{name:v[name] for name in ('baseline_median_s','reused_median_s','saved_s','saved_percent')}
+    print(json.dumps({k:dict(durations_s=v['durations_s'],identical_output_identities=v['identical_output_identities'])
                       for k,v in records.items()},indent=2))
 
 

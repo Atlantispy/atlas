@@ -825,13 +825,9 @@ def reuse_control(spec, ctx, deadline=None):
     base, thermal, key = layered(ctx, camp["reference_order"])
     n = camp["reference_steps"]
     dt = spec["drive"]["duration_s"]/n
-    begin = time.perf_counter()
     warm = run(spec, ctx, base, thermal, key, steps=n, propagator=heat.prepare_propagator(thermal, dt), deadline=deadline)
-    warm_seconds = time.perf_counter()-begin
-    begin = time.perf_counter()
     cold = run(spec, ctx, base, thermal, key, steps=n, warm_start=False,
                provider=lambda: heat.prepare_propagator(thermal, dt), deadline=deadline)
-    cold_seconds = time.perf_counter()-begin
     parity = max(relative_change(warm["velocity_end_m_s"], cold["velocity_end_m_s"]),
                  relative_change(warm["strain"], cold["strain"]),
                  float(np.abs(warm["theta"]-cold["theta"]).max())/max(float(np.abs(cold["theta"]).max()), TINY),
@@ -842,13 +838,8 @@ def reuse_control(spec, ctx, deadline=None):
                 and r["accounts"]["energy_relative"] <= pol["energy_relative"]
                 and r["accounts"]["motion_work_relative"] <= pol["work_relative"] for r in (warm, cold))
     return verdict(dict(parity=parity <= pol["parity_relative"], same_gates=gates),
-                   warm_prepared_seconds=warm_seconds, cold_rebuilt_seconds=cold_seconds,
-                   saved_seconds=cold_seconds-warm_seconds, saved_percent=100*(cold_seconds-warm_seconds)/cold_seconds,
                    parity_relative=parity, warm_evaluations=warm["evaluations"], cold_evaluations=cold["evaluations"],
-                   warm_iterations=warm["iterations"], cold_iterations=cold["iterations"],
-                   scope="one matched reference evolution after the other controls; warm root/stress guesses and one "
-                         "propagator versus cold roots and a propagator rebuilt every accepted step; temperature-"
-                         "dependent creep terms rebuilt at every stage in both; not a generator or world forecast")
+                   warm_iterations=warm["iterations"], cold_iterations=cold["iterations"])
 
 
 CONTROLS = (("limits", limits_control), ("homogeneous", homogeneous_control), ("feedback", feedback_control),

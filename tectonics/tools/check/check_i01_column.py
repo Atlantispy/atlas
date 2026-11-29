@@ -57,22 +57,16 @@ def campaign(spec):
         pore_pressure_pa=0., plastic_viscosity_pa_s=1e21)
     observed = {}
     for method in ("bisection", "newton"):
-        start = time.perf_counter()
-        answers = [sample.solve(rate*(1+i/10), method=method)
-                   for i in range(POLICY["benchmark_repetitions"])]
-        observed[method] = dict(seconds=time.perf_counter()-start,
-            stresses=[r["stress_pa"] for r in answers], iterations=sum(r["iterations"] for r in answers))
+        answers = [sample.solve(rate*(1+i/10), method=method) for i in range(10)]
+        observed[method] = dict(stresses=[r["stress_pa"] for r in answers],
+                                iterations=sum(r["iterations"] for r in answers))
     baseline, new = observed["bisection"], observed["newton"]
-    error = max(abs(x-y)/abs(x) for x, y in zip(baseline["stresses"], new["stresses"]))
+    error = max(abs(x-y)/abs(x) for x, y in zip(baseline["stresses"], new["stresses"], strict=True))
     passed = (relative <= POLICY["column_refinement_tolerance"] and
         0 < warm["force_n_m"] < b["force_n_m"] < faster["force_n_m"] and error < 5e-11)
     return dict(passed=bool(passed), column_64=a, column_128=b, warm_100k=warm,
         tenfold_rate=faster, column_refinement_relative_change=relative,
-        paired_column_seconds=solve_s, benchmark=dict(**observed,
-            max_stress_relative_difference=error,
-            saved_seconds=baseline["seconds"]-new["seconds"],
-            saved_percent=100*(baseline["seconds"]-new["seconds"])/baseline["seconds"],
-            scope="one ten-solve prepared local-law comparison, not generator speedup"))
+        paired_column_seconds=solve_s, max_stress_relative_difference=error)
 
 
 def bindings():

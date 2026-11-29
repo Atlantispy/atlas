@@ -955,12 +955,8 @@ def reuse_control(spec, ctx, deadline=None):
     pol, camp = spec["policy"], spec["campaign"]
     base, thermal, key, rebuild = layered(ctx, camp["reference_order"])
     n = camp["reference_steps"]
-    begin = time.perf_counter()
     warm = run(spec, ctx, base, thermal, key, steps=n, modes=eigensystem(thermal), deadline=deadline)
-    warm_seconds = time.perf_counter()-begin
-    begin = time.perf_counter()
     cold = run(spec, ctx, base, thermal, key, steps=n, warm_start=False, rebuild=rebuild, deadline=deadline)
-    cold_seconds = time.perf_counter()-begin
     parity = max(relative_change(warm["velocity_end_m_s"], cold["velocity_end_m_s"]),
                  relative_change(warm["log_strain"], cold["log_strain"]),
                  float(np.abs(warm["theta"]-cold["theta"]).max())/max(float(np.abs(cold["theta"]).max()), TINY),
@@ -970,14 +966,8 @@ def reuse_control(spec, ctx, deadline=None):
                  relative_change(warm["accounts"]["thermal_change_j_m"], cold["accounts"]["thermal_change_j_m"]))
     gates = all(closed(r, pol) for r in (warm, cold))
     return verdict(dict(parity=parity <= pol["parity_relative"], same_gates=gates),
-                   warm_prepared_seconds=warm_seconds, cold_rebuilt_seconds=cold_seconds,
-                   saved_seconds=cold_seconds-warm_seconds, saved_percent=100*(cold_seconds-warm_seconds)/cold_seconds,
                    parity_relative=parity, warm_evaluations=warm["evaluations"], cold_evaluations=cold["evaluations"],
-                   warm_iterations=warm["iterations"], cold_iterations=cold["iterations"],
-                   scope="one matched reference evolution after the other controls; warm root/stress guesses and one "
-                         "reference eigensystem with per-step clock factors versus cold roots and the retained "
-                         "support re-assembled at the step's effective geometry and eigendecomposed every accepted "
-                         "step; creep terms rebuilt at every stage in both; not a generator or world forecast")
+                   warm_iterations=warm["iterations"], cold_iterations=cold["iterations"])
 
 
 CONTROLS = (("kinematics", kinematics_control), ("clock", clock_control), ("homogeneous", homogeneous_control),

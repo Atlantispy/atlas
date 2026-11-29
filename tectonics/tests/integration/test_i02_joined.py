@@ -1,23 +1,20 @@
-"""Focused I02.7 checks: the joined route against direct execution, and its bounded timing harness.
+"""Focused I02.7 checks: the joined route against direct execution.
 
 One existing nontrivial coupled case, the layered order-8 column with a signed initial departure and inherited
 weakening history, over its 16 whole steps: the retained direct evolve, the stored workflow in chunks with
 savepoints and exchanges attached, and a run saved half-way and continued by a fresh process. Fields AND every
 carried and derived account are compared: bitwise where the numerical path is the same, within the retained warm/cold
-parity after a cold reconstruction, with the retained conservation identities closing. The timing harness must check
-that its modes compute the same history before it reports raw seconds.
+parity after a cold reconstruction, with the retained conservation identities closing.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 import json
 import os
-import platform
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
-from unittest import mock
 
 import numpy as np
 from threadpoolctl import threadpool_limits
@@ -158,81 +155,6 @@ print(json.dumps(dict(status=outcome.status, report={k: (v.tolist() if hasattr(v
         restored = dict(report, status='COMPLETE', theta=np.array(report['theta']), kappa=np.array(report['kappa']))
         self.assertTrue(tfs.closed(restored, F.POLICY))
         self.assertTrue(tfs.closed(dict(whole), F.POLICY))
-
-
-class TimingHarnessTests(Joined):
-    def test_the_harness_times_one_workload_only_after_checking_it_is_the_same(self):
-        output = self.folder/'timing.json'
-        done = subprocess.run([sys.executable, '-B', str(TOOLS/'check/measure_i02_workflow.py'), '--output', str(output),
-                               '--repetitions', '2', '--savepoint-steps', '4'], capture_output=True, text=True,
-                              env=ENV, timeout=600)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        written = output.read_bytes()
-        record = json.loads(written.decode('utf-8'))
-        self.assertEqual(record['status'], 'MEASURED')
-        self.assertTrue(all(record['checks'].values()))
-        self.assertEqual(record['platform']['system'], platform.system())         # the running platform, named
-        self.assertIn('one %s machine' % platform.system(), record['scope'])
-        self.assertEqual((record['workload']['steps'], record['workload']['repetitions']), (STEPS, 2))
-        for name in ('bare_cold_prepare_and_evolve', 'bare_warm_evolve', 'continuation_rebuild', 'continuation_steps',
-                     'workflow_create', 'workflow_total', 'workflow_commits', 'reopen_open_root',
-                     'reopen_head_restore', 'reopen_operator_rebuild', 'uninterrupted_remaining_steps'):
-            mode = record['results'][name]
-            self.assertEqual(len(mode['samples_s']), 2, name)
-            self.assertTrue(all(sample > 0 for sample in mode['samples_s']), name)
-            self.assertIsNotNone(mode['warm_median_s'], name)
-        growth = record['growth'][-1]
-        self.assertEqual((growth['snapshots'], growth['successor_commits']), (5, 4))
-        self.assertLess(growth['root_array_bytes']+growth['successor_array_bytes'],
-                        growth['whole_state_per_commit_bytes'])        # unchanged payloads are not duplicated
-        self.assertIn('workflow_total_vs_bare_warm_percent', record['derived'])
-        again = subprocess.run([sys.executable, '-B', str(TOOLS/'check/measure_i02_workflow.py'), '--output', str(output),
-                                '--repetitions', '2'], capture_output=True, text=True, env=ENV, timeout=600)
-        self.assertNotEqual(again.returncode, 0)                            # the harness never overwrites a result
-        self.assertIn('already exists', again.stderr)
-        self.assertEqual(output.read_bytes(), written)
-        refused = self.folder/'refused.json'
-        bad = subprocess.run([sys.executable, '-B', str(TOOLS/'check/measure_i02_workflow.py'), '--output', str(refused),
-                              '--repetitions', '1'], capture_output=True, text=True, env=ENV, timeout=600)
-        self.assertNotEqual(bad.returncode, 0)
-        self.assertFalse(refused.exists())                                  # nothing is created for a refused request
-        nowhere = self.folder/'missing'/'timing.json'
-        lost = subprocess.run([sys.executable, '-B', str(TOOLS/'check/measure_i02_workflow.py'), '--output', str(nowhere),
-                               '--repetitions', '2'], capture_output=True, text=True, env=ENV, timeout=600)
-        self.assertNotEqual(lost.returncode, 0)                             # refused before measuring, not after
-        self.assertIn('output folder does not exist', lost.stderr)
-
-    def test_a_measurement_whose_modes_disagree_records_failed_equality(self):
-        import tectonics.tools.check.measure_i02_workflow as harness
-        evolve = E.evolve
-
-        def shifted(*args, **kwargs):                                     # bare physics leaves the history ...
-            out = evolve(*args, **kwargs)
-            return dict(out, theta=out['theta']+1.)
-        with mock.patch.object(E, 'evolve', shifted), mock.patch.object(harness, 'CHILD', 'raise SystemExit(3)'):
-            record = harness.measure(2, 4)                                 # ... and the reopen child fails
-        self.assertEqual((record['status'], record['results'], record['growth'], record['derived']),
-                         ('FAILED_EQUALITY', None, None, None))
-        self.assertFalse(record['checks']['bare_equals_continuation'] or record['checks']['reopened_within_parity'])
-        self.assertTrue(record['checks']['workflow_equals_continuation'])
-        self.assertIn('the reopen child failed', ' '.join(record['detail']))
-
-    def test_a_run_that_fails_an_equality_check_withholds_every_timing(self):
-        import tectonics.tools.check.measure_i02_workflow as harness
-        timings = dict(bare_warm_evolve=dict(warm_median_s=1.), workflow_total=dict(warm_median_s=2.))
-        record = harness._record(dict(bare_equals_continuation=False, reopened_within_parity=True), timings,
-                                 [dict(database_bytes_final=2, database_bytes_after_root=1, successor_commits=1)],
-                                 dict(steps=STEPS))
-        self.assertEqual((record['status'], record['results'], record['growth'], record['derived']),
-                         ('FAILED_EQUALITY', None, None, None))
-        self.assertIn('withheld', record['withheld'])
-        self.assertEqual(harness._record({}, timings, [], dict(steps=STEPS))['status'], 'FAILED_EQUALITY')
-        with mock.patch.object(harness.platform, 'system', return_value='Linux'):     # named from the running one
-            elsewhere = harness._record(dict(check=False), timings, [], dict(steps=STEPS))
-        self.assertEqual(elsewhere['platform']['system'], 'Linux')
-        self.assertIn('one Linux machine', elsewhere['scope'])
-        self.assertNotIn('Windows', elsewhere['scope'])
-
 
 
 class ConcurrentPollTests(Joined):

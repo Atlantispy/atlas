@@ -440,34 +440,5 @@ class MultigridConsumerTests(unittest.TestCase):
         assert_allclose(velocities['multigrid'], velocities['direct'], atol=2e-9)
 
 
-class BenchmarkPressureComparisonTests(unittest.TestCase):
-    def test_traction_datum_offset_is_not_hidden(self):
-        from tectonics.tools.check.benchmark_regional3d_solvers import _pressure_forward_error
-        pressure = np.array([2.e9, 4.e9, 6.e9])
-        self.assertAlmostEqual(_pressure_forward_error(pressure, pressure+1.e9,
-            physical_pressure_defined=True), 1./6.)
-
-    def test_supplied_mean_is_also_part_of_the_comparison(self):
-        from tectonics.tools.check.benchmark_regional3d_solvers import _pressure_forward_error
-        pressure = np.array([-2., 0., 2.])+10.
-        self.assertAlmostEqual(_pressure_forward_error(pressure, pressure+3.,
-            physical_pressure_defined=True), .25)
-
-    def test_undetermined_gauge_allows_only_a_constant_shift(self):
-        from tectonics.tools.check.benchmark_regional3d_solvers import _pressure_forward_error
-        pressure = np.array([-2., 0., 2.])
-        self.assertEqual(_pressure_forward_error(pressure, pressure+100.,
-            physical_pressure_defined=False), 0.)
-        self.assertGreater(_pressure_forward_error(pressure, pressure+[100., 101., 100.],
-            physical_pressure_defined=False), 0.)
-
-    def test_zero_reference_does_not_hide_nonzero_error(self):
-        from tectonics.tools.check.benchmark_regional3d_solvers import _pressure_forward_error
-        self.assertEqual(_pressure_forward_error(np.zeros(3), np.zeros(3),
-            physical_pressure_defined=True), 0.)
-        with self.assertRaisesRegex(ValueError, 'zero reference'):
-            _pressure_forward_error(np.zeros(3), np.ones(3), physical_pressure_defined=True)
-
-
 if __name__ == '__main__':
     unittest.main()

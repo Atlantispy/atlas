@@ -1,7 +1,7 @@
 {
   "schema": "atlas.i01-phase-pressure-case.v1",
   "status": "WORKING NON-CANON",
-  "policy": {"max_iterations":64,"temperature_tolerance_k":1e-7,"benchmark_calls":40,"benchmark_repetitions":3,"maximum_seconds":30.0},
+  "policy": {"max_iterations":64,"temperature_tolerance_k":1e-7,"benchmark_calls":40,"maximum_seconds":30.0},
   "target_pressure_pa": 500000000.0,
   "simpson_panels": [16,32,64],
   "integral_tolerance_j": 2.0,

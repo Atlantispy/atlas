@@ -15,7 +15,6 @@ import json
 import math
 from pathlib import Path
 import platform
-import statistics
 import time
 
 from tectonics.tools.run.i01_gibbs_provider import Provider, Controls
@@ -107,16 +106,10 @@ def campaign(julia, project, depot):
         except ValueError as exc:
             refused = 'phase boundary' in str(exc)
         assert refused
-        cold, warm = [], []
-        for _ in range(3):
-            provider.cache.clear()
-            a = time.perf_counter()
-            fresh = provider.equilibrate(mass,p,t)
-            cold.append(time.perf_counter()-a)
-            a = time.perf_counter()
-            reused = provider.equilibrate(mass,p,t)
-            warm.append(time.perf_counter()-a)
-            assert fresh == reused
+        provider.cache.clear()
+        fresh = provider.equilibrate(mass,p,t)
+        reused = provider.equilibrate(mass,p,t)
+        assert fresh == reused
         result = dict(scientific_acceptance=False,
             status='PASS_BOUNDED_G25_COMMON_GIBBS_CONNECTION_ONLY',
             python=platform.python_version(), system=platform.system(),
@@ -132,17 +125,13 @@ def campaign(julia, project, depot):
             declared_thermal_branches={'receiver': asdict(receiver_branch),
                                        'entropy_recovery': asdict(entropy_branch)},
             phase_boundary_refused=refused, startup_seconds=startup,
-            timing=dict(uncached_samples_s=cold, cached_samples_s=warm,
-                        uncached_median_s=statistics.median(cold),
-                        cached_median_s=statistics.median(warm), cached_bit_identical=True),
+            cached_bit_identical=True,
             elapsed_seconds=time.perf_counter()-began,
             limitations=['not withheld geological calibration', 'no latent-plateau inversion',
                          'declared branch support; sampled phase agreement is not an interval certificate',
                          'no extraction rate, focusing or axial lid',
                          'no spatial transport or persistent transaction',
                          'Windows run; Linux not executed'])
-    result['timing']['saved_seconds'] = statistics.median(cold)-statistics.median(warm)
-    result['timing']['saved_percent'] = 100*(1-statistics.median(warm)/statistics.median(cold))
     return result
 
 
@@ -167,7 +156,7 @@ def main():
         json.dump(result,stream,indent=2,allow_nan=False)
         stream.write('\n')
         stream.truncate()
-    print(json.dumps({k:result[k] for k in ('status','elapsed_seconds','timing')},indent=2))
+    print(json.dumps({k:result[k] for k in ('status','elapsed_seconds')},indent=2))
 
 
 if __name__ == '__main__':

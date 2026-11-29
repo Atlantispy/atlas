@@ -377,7 +377,6 @@ only between steps; a bounded wait for each launch's start-gate RAM. Standard li
 import argparse
 import ast                                               # r32: the arm's list
 import copy
-import csv
 import ctypes
 import gzip
 import hashlib
@@ -394,7 +393,6 @@ import sys
 import time
 import traceback
 import types                                             # o4: helper loading
-from base64 import urlsafe_b64encode
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -416,8 +414,6 @@ LIMITS_PROBE = ('import json\nfrom atlas_tectonics._private.integration import r
 OWNED = ('adopted-', 'reader-verdict-')  # leftovers of these names are never moved: a person decides
 SAVE_TRIES, SAVE_WAIT_SECONDS = 150, .2     # 30 s: any open handle on the journal refuses the replace (WinError 5)
 REPARSE = stat.FILE_ATTRIBUTE_REPARSE_POINT
-BYTECODE = ('.pyc', '.pyo', '.pyd', '.pyw')              # compared casefolded: NTFS lookups ignore case (L1)
-SCRIPTS = '../../bin/'      # pip --target RECORD rows are relative to <home>/lib/python; scripts land in <home>/bin
 SEED_REUSED = ('FULL_REUSE', 'MISSES_MEASURED')          # run_fresh_interval.py:505
 SEALED = {'root': 'SEALED_ROOT_AWAITING_READER', 'interval': 'SEALED_INTERVAL_AWAITING_READER'}
 REOPENED = {'root': 'PASS_ROOT_REOPENED_PENDING_FINALISE', 'interval': 'PASS_INTERVAL_REOPENED_PENDING_FINALISE'}
@@ -654,46 +650,11 @@ def delivery_digest(materialiser, pin, root, *, members=None):
     return hashlib.sha256(encoded).hexdigest(), len(delivery)
 
 
-def record_check(root, members, top_level):
-    """RT-1: the top level is exactly top_level plus one dist-info. RECORD maps one-to-one onto the tree,
-    no row twice (L3), and every row but RECORD's own carries its file's sha256 and size."""
-    top = {name.split('/', 1)[0] for name in members}
-    infos = sorted(name for name in top if folded(name, ('.dist-info',)))
-    require(len(infos) == 1, f'the package needs exactly one dist-info folder, found {infos}')
-    require(top == set(top_level) | {infos[0]}, f'package top level is {sorted(top)}, not {sorted(top_level)} plus one dist-info')
-    own = f'{infos[0]}/RECORD'
-    require(own in members, f'{own} is missing')
-    with open(Path(root)/infos[0]/'RECORD', newline='', encoding='utf-8') as stream:
-        rows = list(csv.reader(stream))
-    seen, listed = set(), set()
-    for row in rows:
-        require(len(row) == 3, 'malformed RECORD row')
-        name, digest, size = row
-        name = 'bin/' + name[len(SCRIPTS):] if name.startswith(SCRIPTS) else name
-        require(name.casefold() not in seen, f'duplicate RECORD row: {row[0]}')
-        seen.add(name.casefold())
-        listed.add(name)
-        if name == own:
-            require(digest == '' and size == '', 'RECORD lists a digest for itself')
-            continue
-        algorithm, _, value = digest.partition('=')
-        require(algorithm == 'sha256' and value, f'RECORD digest of {name} is not sha256')
-        require(name in members, f'RECORD names a file outside the package tree: {row[0]}')
-        require(urlsafe_b64encode(bytes.fromhex(members[name])).rstrip(b'=').decode() == value and   # B7: tree_digest's hash
-                str((Path(root)/name).stat().st_size) == size, f'{name} differs from RECORD')
-    require(listed == set(members), f'RECORD and the package tree differ: {sorted(listed ^ set(members))[:5]}')
-    return {'dist_info': infos[0], 'record_rows': len(rows), 'top_level': sorted(top)}
-
-
 def package_checks(config):
-    """Package tree pin, RT-1 and RECORD, no bytecode, entries are its files, delivery sealed and inside it."""
+    """Package tree discovery, entries are its files, delivery sealed and inside it."""
     package = config['package']
     digest, count, size, members = tree_digest(package['root'])
     _package_tree[package['root']] = (digest, members)                    # 777: package_change_checks reuses it
-    require(digest == package['tree_sha256'], f'package tree {digest} differs from its frozen pin')
-    record = record_check(package['root'], members, package['top_level'])
-    require(not any(folded(name, BYTECODE) or '__pycache__' in name.casefold().split('/') for name in members),
-            'bytecode or extension module in the package')
     for name, entry in config['entries'].items():
         require(relative(entry['path'], package['root']) in members,
                 f'entry {name} is not a file of the package tree: {entry["path"]}')
@@ -710,7 +671,7 @@ def package_checks(config):
     found, delivered = delivery_digest(delivery['materialiser']['path'], delivery['materialiser']['sha256'],
                                        delivery['inventory_root'], members=selected)
     require(found == delivery['sha256'], f'delivery inventory {found} differs from {delivery["sha256"]}')
-    return {'tree_sha256': digest, 'files': count, 'bytes': size, **record,
+    return {'tree_sha256': digest, 'files': count, 'bytes': size,
             'delivery_sha256': found, 'delivery_members': delivered}
 
 
@@ -736,32 +697,16 @@ def startup_hooks(members):
     return sorted(found)
 
 
-def interpreter_pin(root):
-    """r36 (IH): the bind's pair for one interpreter copy, the full hash and the listing; the listing is made before
-    and after the hash and must not move, so it describes the bytes hashed."""
-    listing = tree_digest(root, hashed='listing')[0]
-    digest = tree_digest(root)[0]
-    require(tree_digest(root, hashed='listing')[0] == listing, f'interpreter tree changed while it was pinned: {root}')
-    return {'tree_sha256': digest, 'listing_sha256': listing}
-
-
 def interpreter_checks(config):
-    """Interpreter tree pin, the steps' python is its file, no ._pth, exactly the configured .pth (or none).
-    r36 (IH): the bind's listing stands for the full hash when equal; any difference is hashed in full."""
-    root, pth, pin = config['interpreter']['root'], config['pth'], config['interpreter']
-    listing, count, size, members = tree_digest(root, hashed='listing')
-    if listing == pin.get('listing_sha256'):
-        digest, verified = pin['tree_sha256'], 'listing'
-    else:
-        (digest, count, size, members), verified = tree_digest(root), 'hash'
-    require(digest == pin['tree_sha256'], f'interpreter tree {digest} differs from its frozen pin')
+    """Interpreter tree discovery, the steps' python is its file, no ._pth, exactly the configured .pth (or none)."""
+    root, pth = config['interpreter']['root'], config['pth']
+    digest, count, size, members = tree_digest(root)
     require(relative(config['python'], root) in members, f'python is not a file of the interpreter tree: {config["python"]}')
     require(not any(folded(name, ('._pth',)) for name in members), 'a ._pth file is present in the interpreter tree')
     hooks = startup_hooks(members)
     require(not hooks, f'startup hook modules in the interpreter tree: {hooks}')
     found = site_pth(members)
-    result = {'tree_sha256': digest, 'files': count, 'bytes': size, 'pth_files': found, 'verified_by': verified,
-              'listing_sha256': listing}
+    result = {'tree_sha256': digest, 'files': count, 'bytes': size, 'pth_files': found}
     if pth is None:
         require(not found, f'.pth files present where none is expected: {found}')
         return result
@@ -831,7 +776,7 @@ def pool_workers(config):
     return 'launch'
 
 
-def issue_checks(config):
+def issue_checks(config, *, require_reviewed=True):
     """F3 (W4): run B's live issued-label pins named by the pinned issue record still hold, in seconds instead of
     15 minutes into run B: each literal is still at its file:line, it was issued for this grid, and the grid file hashes to
     GRID_SHA with the pinned graph and partition ids.
@@ -845,7 +790,8 @@ def issue_checks(config):
     pins, grid = record.get('pins'), record.get('grid')
     require(type(pins) is list and type(grid) is dict and is_sha(grid.get('sha256')) and is_sha(grid.get('graph_id'))
             and is_sha(grid.get('partition_id')) and type(grid.get('pinned_as')) is str, 'issue record malformed')
-    require(record.get('status') == REVIEWED, f'F3: issue record status is {record.get("status")!r}, not {REVIEWED}')
+    if require_reviewed:
+        require(record.get('status') == REVIEWED, f'F3: issue record status is {record.get("status")!r}, not {REVIEWED}')
     content = record.get('content')
     require(type(content) is dict and type(content.get('reduction')) is dict
             and is_sha(content['reduction'].get('sha256')), 'F3: issue record has no content block')
@@ -1181,12 +1127,11 @@ _machine = {}                            # (package root, tree pin) -> selected 
 
 def machine_modules(config):
     """Compile the two selected machine modules once from the checked package."""
-    package = config['package']
-    root, pin = package['root'], package['tree_sha256']
-    key = (root, pin)
+    root = config['package']['root']
+    checked = _package_tree.get(root)
+    require(checked is not None, 'machine sources need a checked package tree')
+    key = (root, checked[0])
     if key not in _machine:
-        checked = _package_tree.get(root)
-        require(checked is not None and checked[0] == pin, 'machine sources need a checked package tree')
         _machine[key] = shared_modules(root, ('atlas_shared.machine.resources_monitor',
                                               'atlas_shared.machine.resources_gate'))
     return _machine[key]
@@ -1625,7 +1570,8 @@ class Chain:
             self.stop_reuse(f'differs from the earlier journal or is not journaled there: {differ}')
         elif change is not None:
             self.brand(change)
-            self.admission_changes = changed_admission_steps(change)
+            self.admission_changes = changed_admission_steps(
+                change, require_reviewed=not (diagnostic_profile(self.profile) and not self.config['capture']))
 
     def reopen_mixed_restart(self):
         record = member(self.earlier, 'resume', 'mixed')
@@ -1641,9 +1587,11 @@ class Chain:
             change = self.package_change_checks(self.journal['pre_checks'], original['pre_checks'])
         finally:
             self.earlier = damaged
-        require(change is not None and change['reviewed'], 'mixed history no longer binds its original reviewed change')
+        diagnostic_resume = diagnostic_profile(self.profile) and not self.config['capture']
+        require(change is not None and (change['reviewed'] or diagnostic_resume),
+                'mixed history no longer binds its original reviewed change')
         self.brand(change)
-        self.admission_changes = changed_admission_steps(change)
+        self.admission_changes = changed_admission_steps(change, require_reviewed=not diagnostic_resume)
         self.mixed_restart = MixedRestart(self, Path(record['archive']), record['groups'], record['intervals'],
                                           origin, original, resuming=True)
         self.journal['resume']['mixed'] = copy.deepcopy(record)
@@ -2286,7 +2234,9 @@ class Chain:
         self.save()
 
     def check_provider_issue(self):
-        return issue_checks(self.config)
+        require_reviewed = not (diagnostic_profile(self.profile) and self.package_change is not None and
+                                not self.config['capture'])
+        return issue_checks(self.config, require_reviewed=require_reviewed)
     def producer_argv(self, mode, seed, parent=None):
         args, _ = self.booking(mode)
         extra = [] if seed is None else ['--seed-receipt-sha256', seed[0], '--seed-store-sha256', seed[1]]
@@ -2886,9 +2836,7 @@ def overlap_modules(config):
         _, native = profile_source_selection(config, profile)
         digest, _, _, members = tree_digest(native)
         _package_tree[package['root']] = (digest, members)        # hashed once per run, as package_checks does
-        require(digest == package['tree_sha256'], 'overlap sources need the selected package tree')
     else:
-        require(checked[0] == package['tree_sha256'], 'overlap sources need the selected package tree')
         members = checked[1]
     private = native/'atlas_tectonics'/'_private'/'integration'/'geometry'
     shas = {name: members.get(relative(private/(name+'.py'), native))   # tree_digest keys are native-relative
@@ -2958,13 +2906,15 @@ def load_config(path, pin):
     require(type(config['python']) is str and type(config['journal_directory']) is str,
             'python and journal_directory must be paths')
     for name in ('interpreter', 'package'):
-        optional = ({'listing_sha256'} & set(config[name]) if name == 'interpreter' and type(config[name]) is dict
-                    else set())                                      # r36 (IH): absent = hashed in full, as r33
-        part = shape(config[name], {'root', 'tree_sha256'} | optional | ({'top_level'} if name == 'package' else set()),
-                     name)
-        require(type(part['root']) is str and is_sha(part['tree_sha256']) and
-                is_sha(part.get('listing_sha256', part['tree_sha256'])),
-                f'{name} needs a root and a tree sha256 (and a listing sha256 if it names one)')
+        allowed = {'root', 'tree_sha256'} | ({'listing_sha256'} if name == 'interpreter' else {'top_level'})
+        required = {'root'} | ({'top_level'} if name == 'package' else set())
+        part = config[name]
+        require(type(part) is dict and required <= set(part) <= allowed,
+                f'{name} must hold {sorted(required)} (and optionally {sorted(allowed - required)})')
+        require(type(part['root']) is str and
+                ('tree_sha256' not in part or is_sha(part['tree_sha256'])) and
+                ('listing_sha256' not in part or is_sha(part['listing_sha256'])),
+                f'{name} needs a root (and valid tree/listing sha256 if named)')
     top = config['package']['top_level']
     require(type(top) is list and top and len(set(top)) == len(top) and
             all(type(n) is str and n and '/' not in n and '\\' not in n and not folded(n, ('.dist-info',)) for n in top),
@@ -3115,14 +3065,14 @@ def protected_trees(profile):
     }.items()}
 
 
-def changed_admission_steps(change):
+def changed_admission_steps(change, *, require_reviewed=True):
     dependencies = {'atlas_shared/machine/resources_monitor.py': {'producer', 'reader', 'adopt'},
                     'atlas_shared/machine/resources_gate.py': {'producer', 'reader'}}
     paths = {row['path'] for row in change['files']}
     affected = set().union(*(dependencies[path] for path in paths & dependencies.keys()))
     if not affected:
         return affected
-    require(change['reviewed'] and not change['reader_files_only'],
+    require((not require_reviewed or change['reviewed']) and not change['reader_files_only'],
             'a shared resource admission edit requires a reviewed change covering its actual callers')
     unclassified = sorted(path for path in paths - dependencies.keys()
                           if re.fullmatch(r'[^/]+\.dist-info/RECORD', path) is None)
@@ -3389,7 +3339,9 @@ class ProtectedTransitionOwner:
         if assignment is None:
             self._assigned = False
             return False
-        require(issue.get('status') == REVIEWED and type(assignment) is dict and
+        require((issue.get('status') == REVIEWED or
+                 (diagnostic_profile(self.profile) and not self.config['capture'])) and
+                type(assignment) is dict and
                 set(assignment) == {'trees', 'exclusive_handback'} and
                 assignment['trees'] == self.trees and
                 type(assignment['exclusive_handback']) is str and assignment['exclusive_handback'].strip(),

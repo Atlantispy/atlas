@@ -330,7 +330,7 @@ are exact. This does not rebind or overwrite historical checkpoints/evidence.
 
 ## Source and runtime identity
 
-The bounded combined-start benchmark has an independent historical source boundary: [`source_audit`](../tools/benchmark_combined_start_r4_4.py) requires detached base `49c6603fad2ed9a92f6f2a302037dd425f154c3c`, exact source membership and exact runner/case/project/reference bytes, including this document. Later reference edits do not qualify that benchmark or authorise repinning it. Its synthetic harness tests verify those refusals.
+The bounded combined-start benchmark had an independent historical source boundary: the retired combined-start benchmark (`source_audit`) required detached base `49c6603fad2ed9a92f6f2a302037dd425f154c3c`, exact source membership and exact runner/case/project/reference bytes, including this document. Later reference edits do not qualify that benchmark or authorise repinning it.
 
 The [working snapshot](../optimisation/working-snapshot-20261113/README.md#source-fixes-after-the-reference)
 records the producer and reader changes published on the review branch.
@@ -1010,7 +1010,7 @@ unaffected. `execution_statistics` is `None` until the first threaded evaluation
 and then describes the last one only, including one that failed or was cancelled
 after its executor started: its job counts and executor peak are no longer totals
 over the plan's lifetime, and its shared-budget entry is read when the property is
-read. In a run of `check_constitutive_r3.py` made after this repair, the
+read. In a historical run of the constitutive check (standalone runner now retired) made after this repair, the
 thread-mode "reused" calls are repeat calls on one prepared plan, each building and
 closing its own executor; the timings recorded for this section were taken while
 the plan kept one pool across those calls, and are not rewritten and were not
@@ -1912,16 +1912,8 @@ also caught the missing parent-subtest status and was corrected. Both failed
 receipts remain local evidence; successful physics was not replayed. No full
 3,565-test suite, Linux pass or multi-hour campaign is claimed by this pass.
 
-Reproducible runners live in `tectonics/tools/`: `check_w11_guards.py`,
-`benchmark_w11_early.py`, `benchmark_w11_late.py` with `w11_late_profile.py`,
-`benchmark_w11_w07.py`, and `benchmark_w11_storage.py`. Use `--help`, the same
-declared environment, new output destinations and a separate baseline source
-checkout. `--baseline`/`--current`/`--baseline-source` name the directory containing
-`atlas_tectonics`; the storage runner instead takes the baseline `storage.py`.
-Replay the W07 measurement with the retained runner, the recorded old caller
-from `d75d074a` and its compatible pre-regroup W11 checkout and fixture. The
-historical runner selects their flat source layout and records its original inventory.
-Portable path/report guards were packaged after measurement, not called a new
+`check_w11_guards.py` lives in `tectonics/tools/` (the standalone W11 benchmark runners
+have been retired). Portable path/report guards were packaged after measurement, not called a new
 simulation. The older `check_w11.py` deliberately still refuses stale W10/source
 bindings; it is not silently redirected to claim a new physical acceptance.
 
@@ -2249,8 +2241,7 @@ current forcing/seeds, cancel/source/plan, zero/nonzero fixed linearity, ownersh
 direct comparison and actual CLI restart. Evidence-only bypass-certificate and
 summary-reader metadata-key mistakes were corrected; failed records are retained,
 not counted as speed data or hidden by repeated physics. Final version-label bump
-changes source identity but not measured algorithm. Retained local benchmark driver:
-[benchmark_solver_candidates_r4_4.py](../tools/benchmark_solver_candidates_r4_4.py),
+changes source identity but not measured algorithm. Historical benchmark setup (retired solver-candidate driver):
 serial isolated source copies, three alternating pairs and explicit raw fixture;
 JIT/archive writing outside timing. It cannot reconstruct a historical checkpoint.
 
@@ -2378,7 +2369,7 @@ and CLI/restart boundaries. Frozen-system pressure alternatives remain compariso
 
 ### Combined warm-start profile measurement
 
-The [combined-start harness](../tools/benchmark_combined_start_r4_4.py) compared
+The retired combined-start harness compared
 zero-rate and previous-stage1 starts at its exact dev41 source base, with the same
 GMG, Anderson, adaptive-inner, four-use reuse, ILU fill 17 and prescribed linear,
 momentum and viscosity tolerances. Three alternating Windows pairs
@@ -2491,7 +2482,7 @@ The maximum measured auto/fan area difference was below 5e-16 sr. Query ownershi
 also matched an independent site-dot-product calculation. Different layouts have
 different amounts of representation work; these timings are not a speed-up against
 an earlier planet generator (there was none), or a whole-world physics forecast.
-The script is `tests/measure_w01_planetary_generation.py`. It does not revive the
+These measurements (standalone measurement script retired) do not revive the
 skipped broad baseline item. Accounted memory and retained estimates are not RSS;
 caller-owned plans, returned atlas data and indexes must retain owner reservations.
 
@@ -2529,8 +2520,8 @@ All reported owner pairs matched exactly. The retained atlas estimate was
 984,910 bytes, not a measured process peak.
 Construction/import costs are not hidden inside warmed speed claims. Results do
 not establish whole-world generation throughput, material-physics performance or
-Windows compatibility. The repeatable focused script is
-`python -B tectonics/tests/measure_w01_spherical_atlas.py`; it runs only the named
+Windows compatibility. The historical measurement (standalone script retired)
+ran only the named
 synthetic geometry workload, not a new general benchmark programme.
 
 
@@ -2549,7 +2540,7 @@ unverified; no publication or edits on the owner's PC occur here.
 
 ### Geometry query controls
 
-**Focused evidence:** `tests/measure_w01_geometry.py` compares exhaustive feature
+**Focused evidence:** historical measurements (standalone script retired) compare exhaustive feature
 queries with the reusable index on 200 separated rectangles and 2,000 sample points,
 with five alternating-order warmed repetitions and separately recorded setup.
 The result includes candidate counts and exact hit equality; it is not a forecast
@@ -2737,9 +2728,9 @@ realism are not newly verified.
 
 [Full test record](../evidence/kernel-batch-tests.json) and
 [measurements including samples and first use](../evidence/kernel-batch-measurements.json)
-are obtained evidence, not additional planning documents. Reproduce the bounded
-measurement with `tests/measure_kernel_batches.py --baseline PATH_TO_PREVIOUS_TECTONICS`;
-it verifies the relevant prior-delivery source hashes. The new regression cases
+are obtained evidence, not additional planning documents. The bounded
+measurement (standalone script retired)
+verified the relevant prior-delivery source hashes. The new regression cases
 live in `tests/test_kernel_batches.py`; existing tests and fixture tolerances remain
 unchanged. The usual full verifier includes them.
 
@@ -2791,8 +2782,8 @@ corruption, transactional cancellation and OS-lock recovery after process death.
 
 [Full test evidence](../evidence/execution-reuse-tests.json) and
 [focused measurements](../evidence/execution-reuse-measurements.json) are obtained
-records; older evidence remains unchanged. Reproduce with the usual `verify.py`,
-and `tests/measure_execution_reuse.py --baseline PATH_TO_ITEMS_4_5_TECTONICS`.
+records; older evidence remains unchanged. Reproduce tests with the usual `verify.py`
+(the standalone measurement script has been retired).
 These original measurements do not establish Windows/macOS, other native builds, power-loss recovery, full-world resources or later unbuilt physical mechanisms.
 
 Method references: [CPython concurrent futures](https://docs.python.org/3.13/library/concurrent.futures.html),
@@ -2837,8 +2828,7 @@ metadata/verification bookkeeping: this is not a constant-time world snapshot.
 [Test results](../evidence/storage-profiles-tests.json) ·
 [compression/dictionary sweep](../evidence/storage-tuning.json) ·
 [whole-store comparisons](../evidence/storage-comparisons.json).
-The repeatable script is `tests/measure_storage_profiles.py`, with explicit
-`--mode tune|compare`, `--baseline` and `--out` arguments. Measurements use warmed
+The standalone measurement script has been retired; historical measurements used warmed
 imports on Linux/CPython 3.13.5, NumPy 2.3.5, Blosc2 4.3.3 / Zstd 1.5.7 and SQLite
 from that Python build. No dependency was installed, no filesystem cache was
 forcibly cleared, and no Windows or large-world test is implied.

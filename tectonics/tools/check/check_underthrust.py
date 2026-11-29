@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""Bounded source-bound underthrust controls and cold/prepared reuse timings.
+"""Bounded source-bound underthrust controls.
 
-Timing includes preparation, live execution checks, evaluation, complete public
-output materialisation/hashing and close. Imports and immutable fixture building
-are excluded. No geological calibration, dynamics or PDE comparison is claimed.
+No geological calibration, dynamics or PDE comparison is claimed.
 """
 from __future__ import annotations
 
@@ -15,7 +13,6 @@ import json
 import math
 from pathlib import Path
 import platform
-import statistics
 import sys
 import time
 
@@ -285,8 +282,7 @@ def main():
     started = time.perf_counter()
     sources_before = capture_sources()
     owner = WorkBudget(BUDGET_BYTES)
-    raw = {'cold_three_preparations': [], 'prepared_three_changed_outputs': []}
-    runs, orders = [], []
+    runs = []
     baseline = None
     execution_ids = set()
     # This explicit caller allowance covers immutable fixture geometry, records,
@@ -297,27 +293,18 @@ def main():
             inputs = fixture_record(fixture)
             analytic, identity = small_ramp_control(owner)
             execution_ids.add(identity)
-            for repeat in range(3):
-                order = (False, True) if repeat % 2 == 0 else (True, False)
-                orders.append(['prepared' if value else 'cold' for value in order])
-                for prepared in order:
-                    key = 'prepared_three_changed_outputs' if prepared else 'cold_three_preparations'
-                    result = run_sequence(fixture, prepared, owner)
-                    execution_ids.update(result['execution_ids'])
-                    if baseline is None:
-                        baseline = result['signatures']
-                    require(result['signatures'] == baseline, 'complete scientific output hash parity failed')
-                    raw[key].append(result['elapsed_s'])
-                    runs.append(dict(repeat=repeat + 1, route=key, **result))
-    require(owner.reserved_bytes == 0, 'benchmark leaked a shared reservation')
-    require(len(execution_ids) == 1, 'execution identities differ within the benchmark')
+            for prepared in (False, True):
+                key = 'prepared_three_changed_outputs' if prepared else 'cold_three_preparations'
+                result = run_sequence(fixture, prepared, owner)
+                execution_ids.update(result['execution_ids'])
+                if baseline is None:
+                    baseline = result['signatures']
+                require(result['signatures'] == baseline, 'complete scientific output hash parity failed')
+                runs.append(dict(route=key, **result))
+    require(owner.reserved_bytes == 0, 'check leaked a shared reservation')
+    require(len(execution_ids) == 1, 'execution identities differ within the check')
     sources_after = capture_sources()
-    require(sources_after == sources_before, 'source, case, contract or tool changed during measurement')
-    medians = {key: statistics.median(samples) for key, samples in raw.items()}
-    cold = medians['cold_three_preparations']
-    prepared = medians['prepared_three_changed_outputs']
-    saved = cold - prepared
-    saved_percent = 100. * saved / cold
+    require(sources_after == sources_before, 'source, case, contract or tool changed during check')
     report = dict(schema='atlas.underthrust-check.v1', status='PASS',
         source_status='WORKING NON-CANON', execution_id=next(iter(execution_ids)),
         source_binding=sources_before, inputs=inputs,
@@ -330,27 +317,19 @@ def main():
         controls=dict(status='PASS', analytic_small_ramp=analytic,
             geometry_normalised_error_bound=GEOMETRY_ERROR,
             extensive_relative_error_bound=ACCOUNT_ERROR, energy_relative_error_bound=ENERGY_ERROR,
-            large_fixture= runs[0]['controls']),
-        timing=dict(scope='three complete outputs of the same 64-parcel, eight-receiver supplied section',
-            included='preparation, live execution checks, evaluation, all output materialisation/hashing, '
-                     'cheap conservation controls, statistics and close',
-            excluded='interpreter startup, imports, immutable input construction, report source snapshots and JSON writing',
-            repeats_s=raw, order=orders, medians_s=medians,
-            seconds_saved=saved, percent_saved=saved_percent,
-            complete_output_hash_parity=True, complete_result_hits=0, runs=runs),
+            large_fixture=runs[0]['controls']),
+        runs=runs, complete_output_hash_parity=True, complete_result_hits=0,
         resources=dict(shared_budget_bytes=BUDGET_BYTES,
             peak_accounted_bytes=owner.peak_reserved_bytes, final_reserved_bytes=owner.reserved_bytes,
             fixed_caller_input_and_record_allowance_bytes=2 * 1024**2,
             measurement='accounted allocations, not process RSS'),
-        limitations='cold-versus-prepared reuse only; synthetic prescribed kinematics; '
-                    'not physical validation, world-generation performance or an algorithm-versus-PDE comparison',
-        measurement_wall_s=time.perf_counter() - started)
+        limitations='synthetic prescribed kinematics; not physical validation, world-generation performance or an algorithm-versus-PDE comparison',
+        wall_s=time.perf_counter() - started)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     with args.report.open('x', encoding='utf-8') as stream:
         json.dump(report, stream, sort_keys=True, indent=2, allow_nan=False)
         stream.write('\n')
     print(json.dumps(dict(status='PASS', controls='PASS', complete_output_hash_parity=True,
-        medians_s=medians, seconds_saved=saved, percent_saved=saved_percent,
         peak_accounted_bytes=owner.peak_reserved_bytes,
         total_wall_s=time.perf_counter() - started), sort_keys=True, allow_nan=False))
 

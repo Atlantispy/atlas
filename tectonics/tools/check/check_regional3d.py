@@ -10,7 +10,6 @@ import hashlib
 import json
 from pathlib import Path
 import platform
-import statistics
 import sys
 from time import perf_counter
 
@@ -59,7 +58,6 @@ def controls(method='gmres'):
         return plan.solve(force,velocity,traction,parent_state_id=parent,
             epoch_id='same-time',time_s=0.,force_source='continuous-manufactured-force',
             boundary_source='analytical-trace')
-    samples = {'rebuild_and_solve':[], 'prepared_new_request':[], 'exact_result_cache':[]}
     checks = {}
     with prepare() as warm:
         reference = solve(warm,'warmup')
@@ -68,25 +66,15 @@ def controls(method='gmres'):
         checks['exact_pressure'] = bool(np.max(np.abs(reference.array('physical_pressure_pa')-pq)) < 3e-8)
         checks['bitwise_output_parity'] = True
         checks['same_immutable_snapshot'] = True
+        with prepare() as cold:
+            cold_result = solve(cold,'request-0')
+        checks['bitwise_output_parity'] &= all(
+            np.array_equal(reference.array(k),cold_result.array(k)) for k in reference.array_names)
         for i in range(3):
-            # Alternating order reduces a simple one-direction warmup bias.
-            order = ('cold','warm') if i%2 == 0 else ('warm','cold')
-            for mode in order:
-                begin = perf_counter()
-                if mode == 'cold':
-                    with prepare() as cold:
-                        result = solve(cold,'request-'+str(i))
-                    name = 'rebuild_and_solve'
-                else:
-                    result = solve(warm,'request-'+str(i))
-                    warm_result = result
-                    name = 'prepared_new_request'
-                samples[name].append(perf_counter()-begin)
-                checks['bitwise_output_parity'] &= all(
-                    np.array_equal(reference.array(k),result.array(k)) for k in reference.array_names)
-            begin = perf_counter()
+            warm_result = solve(warm,'request-'+str(i))
+            checks['bitwise_output_parity'] &= all(
+                np.array_equal(reference.array(k),warm_result.array(k)) for k in reference.array_names)
             cached = solve(warm,'request-'+str(i))
-            samples['exact_result_cache'].append(perf_counter()-begin)
             checks['same_immutable_snapshot'] &= cached is warm_result
             if perf_counter()-start > 30.:
                 raise RuntimeError('bounded 30-second control deadline exceeded')
@@ -94,17 +82,11 @@ def controls(method='gmres'):
         checks['one_factor_prepared_path'] = stats['factorizations'] == 1
         checks['three_result_hits'] = stats['result_hits'] == 3
         descriptor = reference.descriptor()
-    med = {k:statistics.median(v) for k,v in samples.items()}
-    baseline = med['rebuild_and_solve']
-    savings = {k:{'saved_seconds':baseline-v,'saved_percent':100*(1-v/baseline)}
-               for k,v in med.items() if k != 'rebuild_and_solve'}
     return dict(passed=all(checks.values()),checks=checks,
         numerical={k:descriptor[k] for k in ('linear_relative_residual','work_relative_residual',
             'weak_divergence_max','quadrature_divergence_l2','krylov_iterations')},
-        benchmark=dict(cells=list(cells),samples_seconds=samples,median_seconds=med,savings=savings,
-            scope='same-time 4x4x4 exact 3D heterogeneous fixture, imported runtime, not world speedup',
-            method=method,
-            prepared_statistics=stats), execution_identity=descriptor['plan']['execution'])
+        method=method,cells=list(cells),prepared_statistics=stats,
+        execution_identity=descriptor['plan']['execution'])
 
 
 def main():

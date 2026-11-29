@@ -18,7 +18,6 @@ owns delivery status.
 | Checks and commit | The core's retained refusals, then one store transaction holding the new state, every account, the attached stocks, the transfers and the head change | [`integration_clock`](../src/atlas_tectonics/integration_clock.py), `integration_ledger` |
 | Checkpoint and continuation | Every commit is a checkpoint; reopening rebuilds and checks it, and a fresh process continues from it | `integration_ledger`, `integration_state.restore` |
 | Inspected outputs | Metadata and single physical fields with units, support, time and identity; a small command workflow | `Ledger.describe/field`, [`tools/i02_column_workflow.py`](../tools/i02_column_workflow.py) |
-| Overhead | Same-workload timing of bare physics, the wrapper, commits and reopening | [`tools/measure_i02_workflow.py`](../tools/measure_i02_workflow.py) |
 
 The supported case is [`cases/i02_column_workflow_v1.json`](../cases/i02_column_workflow_v1.json):
 the reviewed layered order-8 column (32 material points) under its extension drive,
@@ -638,12 +637,11 @@ from the earlier I02 checkpoint.
 | I02.4 requests keep one clock and one numerical path; failures report the last accepted time and cannot reset limits; transfer intervals commit whole; both commit sites retry alike; what a failed commit left is read from the chain; a rival record adopted at a stop keeps the stop's status, and an exchange refused at an event stop stays refused | `test_i02_clock.py` | 36 pass |
 | I02.5 fresh process resumes to the uninterrupted result without repeating the prefix; interruption shows old or new, never mixed; the trusted-store boundary; the engine-enforced step relations on genuine short-step and zero-drive histories and a 256-step schedule, and against records the engine could not have written | `test_i02_persistence.py` | 21 pass |
 | I02.6 one command-level create → advance → save → load → continue → inspect sequence; cancellation keeps accepted progress; every run outcome's JSON line and exit code | `test_i02_workflow.py` | 28 pass |
-| I02.7 direct vs workflow, chunked vs uninterrupted, fresh-process continuation on fields and accounts; measured overhead | `test_i02_joined.py`, `measure_i02_workflow.py` | 7 pass; timings below |
+| I02.7 direct vs workflow, chunked vs uninterrupted, fresh-process continuation on fields and accounts; measured overhead | `test_i02_joined.py` (standalone timing harness retired) | 7 pass; timings below |
 | Shared job seams under Windows concurrent polls | `test_tectonics_job.py` | 16 pass |
 | Budget returns from garbage-collection finalizers | `test_combined_resources.py` | 28 pass |
 | Store paths absent exactly where `pathlib` says so; zero-link sidecars | `test_memory_storage.py` | 44, of which 1 skipped (no symbolic-link privilege) |
 | Cold restart, failed-save recovery and the existing 256-step limit | `test_i02_restart_regressions.py` | 4 pass |
-| Cold/warm/reopened equality, malformed or changed results and source-drift refusal | `test_i02_measurement.py` | 5 pass |
 | I02.8 method text, reader chapter, coverage and acceptance commands | this document, reader chapter section 8 | updated for the reviewed, integrated route |
 
 The failure checks inject errors after every row is written but before `COMMIT`,
@@ -807,9 +805,7 @@ python -B -m unittest discover -s tectonics/tests -p test_new_world_job.py
 python -B -m unittest discover -s tectonics/tests -p test_i02_workflow.py -v
 python -B -m unittest discover -s tectonics/tests -p test_i02_joined.py -v
 python -B -m unittest discover -s tectonics/tests -p test_i02_restart_regressions.py -v
-python -B -m unittest discover -s tectonics/tests -p test_i02_measurement.py -v
 python -B -m unittest discover -s tectonics/tests -p "test_i0[12]_*.py"
-python -B tectonics/tools/measure_i02_workflow.py --output <new file outside the repository>
 python -B tools/check_current_evidence.py
 python -B tools/check_coding_safety.py
 python -B -m unittest discover -s tests -p test_coding_safety.py -v

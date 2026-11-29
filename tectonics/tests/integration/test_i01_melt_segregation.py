@@ -125,16 +125,6 @@ class ControlTests(unittest.TestCase):
     def test_reuse(self):
         self.check(s.reuse_control)
 
-    def test_small_matched_timing(self):
-        spec = copy.deepcopy(SPEC)
-        spec["controls"]["timing"] = {"cells": [64], "loads": 3}
-        rows = s.timing_rows(spec)
-        self.assertEqual(len(rows), 1)
-        self.assertTrue(rows[0]["bitwise_identical"])
-        for samples in rows[0]["samples_seconds"].values():
-            self.assertEqual(len(samples), s.POLICY["timing_repetitions"])
-            self.assertTrue(all(math.isfinite(t) and t >= 0 for t in samples))
-
 
 class FocusedTests(unittest.TestCase):
     def test_receiver_flux_uses_declared_frame_and_phase_trace(self):

@@ -18,7 +18,6 @@ import hashlib
 import json
 from pathlib import Path
 import platform
-import statistics
 import time
 
 from tectonics.tools.check.check_i01_junction_events import bounded, label, number, ratio, vector
@@ -188,25 +187,8 @@ def controls(spec):
               "rotation_invariance": rotated.growth_squared == 1 and rotated.status == p.status,
               "no_physical_permission": not any(p.record()[k] for k in
                 ("topology_change_authorised", "physical_birth_verified", "global_geometry_verified"))}
-    samples = {"prepared": [], "rebuilt": []}
-    start = time.perf_counter()
-    results = {}
-    for rep in range(POLICY["repeats"]):
-        for mode in (("prepared", "rebuilt") if rep % 2 == 0 else ("rebuilt", "prepared")):
-            begin = time.perf_counter()
-            for _ in range(POLICY["calls"]):
-                op = p if mode == "prepared" else PreparedCandidate(**fixture())
-                results[mode] = op.separation_squared(3)
-            samples[mode].append(time.perf_counter()-begin)
-            if time.perf_counter()-start > POLICY["maximum_seconds"]:
-                raise ValueError("bounded campaign deadline exceeded")
-    checks["exact_reuse_parity"] = results["prepared"] == results["rebuilt"] == 9
-    med = {k: statistics.median(v) for k, v in samples.items()}
-    return {"passed": all(checks.values()), "checks": checks, "candidate": p.record(),
-            "benchmark": {"seconds": samples, "medians_s": med,
-                "saved_s": med["rebuilt"]-med["prepared"],
-                "saved_percent": 100*(1-med["prepared"]/med["rebuilt"]),
-                "scope": "300 repeated length queries; immutable preparation reuse, not world speedup"}}
+    checks["exact_reuse_parity"] = p.separation_squared(3) == PreparedCandidate(**fixture()).separation_squared(3) == 9
+    return {"passed": all(checks.values()), "checks": checks, "candidate": p.record()}
 
 
 def main():

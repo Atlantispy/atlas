@@ -2,7 +2,7 @@
   "schema": "atlas.i01-decoupling-cases.v1",
   "status": "WORKING NON-CANON",
   "scope": "Conditional scalar motion-admission controls, not a material calibration or rupture criterion",
-  "policy": {"max_stress_exponent": 8, "oracle_bracket_bits": 44, "benchmark_repetitions": 100, "oracle_relative_tolerance": 1e-12},
+  "policy": {"max_stress_exponent": 8, "oracle_bracket_bits": 44, "oracle_relative_tolerance": 1e-12},
   "controls": [
     {"name": "linear", "law": {"force": 1, "drag": 1, "yield_force": 0, "coefficient": 1, "exponent": 1}, "exact_ratio": "1/2", "tolerance": 0.5, "expected_admission": true},
     {"name": "yield_plateau", "law": {"force": 1, "drag": 1, "yield_force": 0.875, "coefficient": 0, "exponent": 1}, "exact_ratio": "1/8", "tolerance": 0.01, "expected_admission": false},

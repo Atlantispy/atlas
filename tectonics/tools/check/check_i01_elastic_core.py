@@ -762,35 +762,8 @@ def refusals_control(spec, ret, deadline=None):
     return j.finish(checks, cases=cases, thinnest_rock_m=thinnest)
 
 
-def timing_control(spec, ret, deadline=None):
-    """Raw interleaved timings of the unchanged join with the derived level and of the core producer; no claim."""
-    core, rows = _core(spec), []
-    shear = core_shear_level(core)
-    for n in spec["controls"]["timing_grids"]:
-        j.check_deadline(deadline)
-        plate, _, cols, z0, volume = _fixture(core, ret, n)
-        state = plate.equilibrium(z0, volume, **water.ARGS)
-        samples = {"join_with_derived_level": [], "core_producer": []}
-        for _ in range(POLICY["timing_repetitions"]):
-            j.check_deadline(deadline)
-            begin = time.perf_counter()
-            j.water_loaded_gpe(ret["datum"], *cols, plate, state, volume_m3=volume, shear_level=shear, **water.ARGS)
-            samples["join_with_derived_level"].append(time.perf_counter()-begin)
-            begin = time.perf_counter()
-            produce(ret["datum"], cols, core, plate, state, volume)
-            samples["core_producer"].append(time.perf_counter()-begin)
-        medians = {key: float(np.median(value)) for key, value in samples.items()}
-        rows.append(dict(cells=n*n, samples_seconds=samples, median_seconds=medians,
-                         median_overhead_seconds=medians["core_producer"]-medians["join_with_derived_level"]))
-    finite = all(math.isfinite(s) and s >= 0 for row in rows for v in row["samples_seconds"].values() for s in v)
-    return j.finish(dict(finite_nonnegative=finite), grids=rows,
-                    scope="raw interleaved timings of the producer and the join it wraps on identical inputs; "
-                          "no saving or cost is claimed")
-
-
 CONTROLS = (("derivation", derivation_control), ("smooth_profile_fourier", fourier_control),
-            ("core_shift", core_shift_control), ("limits", limits_control), ("refusals", refusals_control),
-            ("timing", timing_control))
+            ("core_shift", core_shift_control), ("limits", limits_control), ("refusals", refusals_control))
 
 
 # ----------------------------------------------------------------------------- case, bindings and receipt

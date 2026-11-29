@@ -25,8 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 POLICY = dict(max_steps=256, max_evaluations=4096, max_pressure_gpa=3.5,
               max_fraction=0.4, relative_tolerance=1e-8,
               temperature_tolerance_k=0.002, fraction_tolerance=2e-6,
-              path_residual_tolerance_j_kg_k=0.003,
-              benchmark_repetitions=5)
+              path_residual_tolerance_j_kg_k=0.003)
 
 
 def number(value, name, *, positive=False):
@@ -227,30 +226,16 @@ def campaign(spec):
     oracle = constant_expansion_oracle(constant, 3.5, .1, 1780.)
     # Compare analytic derivatives with numerical differentiation, not with an
     # artificially disabled cache. Same physics, initial state and RK tolerances.
-    samples = {}
-    for label, numerical in (("finite_difference", True), ("analytic", False)):
-        times, answers, evaluations = [], [], []
-        for _ in range(POLICY["benchmark_repetitions"]):
-            start = time.perf_counter()
-            r = _trajectory(model, 3.5, .1, 1693., finite_difference=numerical)
-            times.append(time.perf_counter()-start)
-            answers.append(r["temperature_k"])
-            evaluations.append(r["evaluations"])
-        samples[label] = dict(median_seconds=float(np.median(times)), samples_seconds=times,
-                              final_temperature_k=answers, evaluations=evaluations)
-    cold, fast = samples["finite_difference"], samples["analytic"]
-    saved = cold["median_seconds"]-fast["median_seconds"]
-    parity = max(abs(a-b) for a, b in zip(cold["final_temperature_k"], fast["final_temperature_k"]))
+    cold = _trajectory(model, 3.5, .1, 1693., finite_difference=True)
+    fast = _trajectory(model, 3.5, .1, 1693., finite_difference=False)
+    parity = abs(cold["temperature_k"]-fast["temperature_k"])
     passed = (all(c["passed"] for c in controls) and abs(dry["temperature_k"]-exact) < 1e-6
               and abs(hot["temperature_k"]-oracle) < POLICY["temperature_tolerance_k"]
               and parity < POLICY["temperature_tolerance_k"])
     return dict(passed=bool(passed), controls=controls,
                 exact_solid_adiabat_error_k=abs(dry["temperature_k"]-exact),
                 constant_expansion_error_k=abs(hot["temperature_k"]-oracle),
-                benchmark=dict(**samples, saved_seconds=saved,
-                    saved_percent=100*saved/cold["median_seconds"],
-                    max_temperature_difference_k=parity,
-                    scope="five bounded parcel solves per method; no generator-wide speedup"))
+                max_temperature_difference_k=parity)
 
 
 def bindings():

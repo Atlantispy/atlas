@@ -48,12 +48,10 @@ Run the complete authored example, from the repository root:
 
 ```text
 python -I -B tectonics/tools/run_w01_workflow.py
-python -I -B tectonics/tools/run_w01_workflow.py --benchmark --output s7-timing.json
 ```
 
 The example uses two explicitly synthetic rocks, three geological strips and
 32 solver cells. It verifies a 24 m3 initial inventory and evolves 0.025 seconds.
-It installs/downloads nothing; `--output` refuses to overwrite existing evidence.
 
 ## Meaning of the conserved quantity
 
@@ -211,8 +209,8 @@ peak admitted estimate was 6,041,795 bytes, not RSS, and released to zero. First
 native advance (3.885875400 s), authored setup and first plan were excluded equally
 and recorded separately: this is **not cold one-off saving**. The final successful
 comparison excluded concurrent tests. An overlapping development measurement and
-a later denied output-file write were not used as timing evidence. Entry:
-`python -I -B tectonics/tools/run_w01_workflow.py --benchmark --output NEW.json`.
+a later denied output-file write were not used as timing evidence. (The `--benchmark`
+option has since been retired from `run_w01_workflow.py`.)
 
 Stage 8's `verify.py --w01` passed **71 tests in 54.571858800 s** with no failures,
 errors/skips and identical before/after inventory. Counts: twenty representation/
@@ -539,18 +537,9 @@ These are single cold observations, not medians; input-fixture construction is
 recorded separately. All **263 output arrays were independently checked as
 bit-for-bit identical** across the four matched workloads. Every resource
 reservation was released; no memory refusal or tolerance relaxation occurred.
-
-The reproducible driver is `tectonics/tools/benchmark_w01_sampling.py`:
-
-```text
-python -I -B tectonics/tools/benchmark_w01_sampling.py --source BASELINE_SRC --output BEFORE
-python -I -B tectonics/tools/benchmark_w01_sampling.py --source tectonics/src --output AFTER --compare BEFORE
-```
-
-Use a source directory containing `atlas_tectonics` and fresh output directories.
-The driver retains raw repetitions, setup, source hashes, arrays and resource
-accounting in each output directory. Frozen local baseline/evidence are retained
-by the engineering task; no private paths or coordination records are published.
+(The standalone sampling benchmark script has since been retired; frozen local
+baseline/evidence remain in the engineering task, with no private paths or
+coordination records published.)
 
 <a id="prescribed-motion-to-regional-forcing"></a>
 
@@ -808,14 +797,8 @@ separate from queries. First scalar/vectorised calls were 0.113010500/0.08269910
 this adapter has no JIT. Peak admitted storage was 39,795,149 bytes and all
 reservations were released; that is not measured process RSS. No earlier
 production Stage-6 adapter exists for comparison. These are bounded adapter
-savings, **not whole-generator or R4.4 speed-ups**.
-
-```text
-python -I -B tectonics/tools/benchmark_w01_forcing.py --source . --output FRESH_RESULT.json
-```
-
-Use a fresh result path. The driver records raw timings, runtime/source identities,
-setup, array equivalence and resource accounting; it does not run a simulation.
+savings, **not whole-generator or R4.4 speed-ups**. (The standalone forcing
+benchmark script has since been retired.)
 
 <a id="3cr2-initial-state"></a>
 <a id="3cr2-scaling"></a>

@@ -176,8 +176,8 @@ vectorised 100-mode reference versus direct-age medians were 31.204800 →
 Maximum normalised differences were 8.88178e−16/2.67564e−14. Modal factor reuse
 fixed the initial cell-mean regression; final figures supersede that development
 checkpoint. The reference used resolved Fo=0.005..10; arbitrary fixed-mode
-truncation was not used to certify zero/young ages. Entry:
-python -B tectonics/tools/benchmark_w03_cooling.py.
+truncation was not used to certify zero/young ages. (Standalone timing driver
+retired.)
 
 The original check selected test_w03_plate_cooling, foundations ThermalTests
 and execution IdentityTests/CacheExecutionTests on Python 3.12.14, NumPy 2.4.6,

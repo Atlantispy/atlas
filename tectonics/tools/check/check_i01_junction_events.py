@@ -13,7 +13,6 @@ import json
 import math
 from pathlib import Path
 import platform
-import statistics
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -137,7 +136,6 @@ def controls(spec):
                 "fixture": {"gap_m": 12, "closing_speed_m_s": 3, "root_s": 4, "validity_s": 8}}
     if spec != expected:
         raise ValueError("case differs from predeclared controls")
-    start = time.perf_counter()
     p = PreparedContact(**fixture())
     event = p.query(0, 8)
     # Independent scalar gap polynomial: (12-3*t)^2 has a double root at 4.
@@ -149,25 +147,8 @@ def controls(spec):
               "persistent_contact_distinct": PreparedContact(**fixture(x_right=(0, 0), v_right=(1, 0))).query(0, 8).status == "COINCIDENT_INTERVAL_NOT_ISOLATED_EVENT",
               "moving_frame_invariant": PreparedContact(**fixture(x_left=(100, 200), x_right=(112, 200), v_left=(21, -7), v_right=(18, -7))).query(0, 8) == event,
               "no_topology_permission": event.record()["topology_change_authorised"] is False}
-    samples = {"prepared": [], "rebuilt": []}
-    out = {}
-    for rep in range(POLICY["benchmark_repeats"]):
-        modes = ("prepared", "rebuilt") if rep % 2 == 0 else ("rebuilt", "prepared")
-        for mode in modes:
-            begin = time.perf_counter()
-            for _ in range(POLICY["benchmark_calls"]):
-                op = p if mode == "prepared" else PreparedContact(**fixture())
-                out[mode] = op.query(0, 8)
-            samples[mode].append(time.perf_counter()-begin)
-            if time.perf_counter()-start > POLICY["maximum_seconds"]:
-                raise ValueError("bounded campaign deadline exceeded")
-    checks["exact_reuse_parity"] = out["prepared"] == out["rebuilt"]
-    med = {k: statistics.median(v) for k, v in samples.items()}
-    return {"passed": all(checks.values()), "checks": checks, "event": event.record(),
-            "benchmark": {"seconds": samples, "medians_s": med,
-                          "saved_s": med["rebuilt"]-med["prepared"],
-                          "saved_percent": 100*(1-med["prepared"]/med["rebuilt"]),
-                          "scope": "1000 queries on identical supplied paths; preparation reuse only, not solver/world speedup"}}
+    checks["exact_reuse_parity"] = p.query(0, 8) == PreparedContact(**fixture()).query(0, 8)
+    return {"passed": all(checks.values()), "checks": checks, "event": event.record()}
 
 
 def main():

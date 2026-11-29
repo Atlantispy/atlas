@@ -9,7 +9,6 @@ import json
 import math
 from pathlib import Path
 import platform
-import statistics
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -181,28 +180,15 @@ def controls(spec):
             checks[route+"_refused"] = True
         else:
             checks[route+"_refused"] = False
-    deadline = time.perf_counter()+POLICY["maximum_seconds"]
-    samples = {"prepared": [], "rebuilt": []}
-    results = {}
-    for rep in range(POLICY["benchmark_repeats"]):
-        for mode in (("prepared", "rebuilt") if rep % 2 == 0 else ("rebuilt", "prepared")):
-            begin = time.perf_counter()
-            for _ in range(POLICY["benchmark_calls"]):
-                op = p if mode == "prepared" else Prepared(f["G_pa"], f["eta_pa_s"], f["dt_s"])
-                results[mode] = op.advance(state, f["rate_s"], **kw)
-            samples[mode].append(time.perf_counter()-begin)
-            if time.perf_counter() > deadline:
-                raise ValueError("bounded campaign deadline exceeded")
+    results = {
+        "prepared": p.advance(state, f["rate_s"], **kw),
+        "rebuilt": Prepared(f["G_pa"], f["eta_pa_s"], f["dt_s"]).advance(state, f["rate_s"], **kw),
+    }
     checks["reuse_bitwise_parity"] = results["prepared"] == results["rebuilt"]
-    med = {k: statistics.median(v) for k,v in samples.items()}
     return {"passed": all(checks.values()), "checks": checks,
             "retained_memory_stress_pa": loaded["state"].stress_pa-forgotten["state"].stress_pa,
             "relaxation_heat_j_m3": relax["heat_j_m3"],
-            "fixture_endpoint": asdict(loaded["state"]),
-            "benchmark": {"seconds": samples, "medians_s": med,
-                          "saved_s": med["rebuilt"]-med["prepared"],
-                          "saved_percent": 100*(1-med["prepared"]/med["rebuilt"]),
-                          "scope": "2000 independent identical local updates; setup reuse, not world speedup"}}
+            "fixture_endpoint": asdict(loaded["state"])}
 
 
 def main():

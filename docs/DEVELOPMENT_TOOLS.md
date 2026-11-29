@@ -47,10 +47,7 @@ python -I -B tectonics/verify.py --ci --i02
 `--w10`; acceptance selections are exact and stay whole. A registry entry whose module the selection covers must name
 a discovered test or class exactly, or the run refuses as stale; an entry for a module outside the selection is not
 judged. An empty quick partition refuses. The full run, `_checks_passed` (no skips) and the local-bytecode refusal are
-unchanged. `--i02-quick` keeps its own meaning: the I02 selection with the four real
-measurement-harness workloads omitted. `--i02-measurement` selects those workloads.
-When combined with `--ci`, both I02 partitions validate registry entries against the original complete I02
-discovery, then omit slow tests only from the requested partition.
+unchanged.
 
 The registry was measured at `30a79e6`: wall time per test, or per class fixture, of at least
 `SLOW_TEST_THRESHOLD_SECONDS` (30 s) in a full parallel run (14 workers on 16 logical CPUs, so under load). Add or

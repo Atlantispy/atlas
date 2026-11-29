@@ -723,19 +723,11 @@ def reuse_control(spec, weak, deadline=None):
     base, thermal, _ = setup(spec, weak)
     camp = weak["campaign"]
     dt = camp["total_strain"]/camp["rate_s"]/spec["campaign"]["reference_steps"]
-    begin = time.perf_counter()
     reused = coupled_run(spec, weak, base, thermal, propagator=prepare_propagator(thermal, dt), deadline=deadline)
-    reused_seconds = time.perf_counter()-begin
-    begin = time.perf_counter()
     rebuilt = coupled_run(spec, weak, base, thermal, provider=lambda: prepare_propagator(thermal, dt), deadline=deadline)
-    rebuilt_seconds = time.perf_counter()-begin
     same = (np.array_equal(reused["theta"], rebuilt["theta"]) and np.array_equal(reused["kappa"], rebuilt["kappa"])
             and reused["force_end"] == rebuilt["force_end"] and reused["accounts"] == rebuilt["accounts"])
-    return verdict(dict(bitwise_parity=same), reused_seconds=reused_seconds, rebuilt_seconds=rebuilt_seconds,
-                   saved_seconds=rebuilt_seconds-reused_seconds,
-                   saved_percent=100*(rebuilt_seconds-reused_seconds)/rebuilt_seconds,
-                   scope="one matched reference evolution; eigendecomposition and exponential factors per step versus once; "
-                         "temperature-dependent creep terms rebuilt at every stage in both")
+    return verdict(dict(bitwise_parity=same))
 
 
 CONTROLS = (("adapter", adapter_control), ("conduction", conduction_control), ("homogeneous", homogeneous_control),

@@ -1,4 +1,4 @@
-"""Bounded connected tests and matched preparation-reuse measurement.
+"""Bounded connected regional 3D evolution controls.
 
 SPDX-License-Identifier: AGPL-3.0-only
 """
@@ -9,7 +9,6 @@ import io
 import json
 from pathlib import Path
 import platform
-import statistics
 import sys
 from time import perf_counter
 import unittest
@@ -41,35 +40,24 @@ def controls():
         failed_tests=[str(t) for t, _ in outcome.errors+outcome.failures])
     if not outcome.wasSuccessful() or outcome.skipped:
         return dict(passed=False, joined_tests=tests)
-    samples = dict(rebuild=[], prepared=[])
     checks = dict(bitwise_output_parity=True)
     with prepare(cells=(3, 3, 3)) as warm:
         base = initial(warm)
         reference = advance(warm, base)
-        for i in range(3):
-            for mode in (('rebuild', 'prepared') if i % 2 == 0 else ('prepared', 'rebuild')):
-                begin = perf_counter()
-                if mode == 'rebuild':
-                    with prepare(cells=(3, 3, 3)) as cold:
-                        result = advance(cold, initial(cold))
-                else:
-                    result = advance(warm, initial(warm))
-                samples[mode].append(perf_counter()-begin)
-                checks['bitwise_output_parity'] &= all(np.array_equal(reference.state.array(k),
-                    result.state.array(k)) for k in reference.state.array_names)
-                checks['bitwise_output_parity'] &= all(np.array_equal(reference.mechanics.array(k),
-                    result.mechanics.array(k)) for k in reference.mechanics.array_names)
+        with prepare(cells=(3, 3, 3)) as cold:
+            cold_result = advance(cold, initial(cold))
+        for result in (cold_result, advance(warm, initial(warm)), advance(warm, initial(warm))):
+            checks['bitwise_output_parity'] &= all(np.array_equal(reference.state.array(k),
+                result.state.array(k)) for k in reference.state.array_names)
+            checks['bitwise_output_parity'] &= all(np.array_equal(reference.mechanics.array(k),
+                result.mechanics.array(k)) for k in reference.mechanics.array_names)
         stats = warm.statistics()
         identity = warm.descriptor()['execution']
         checks['one_mechanical_preparation'] = stats['mechanical_preparations'] == 1
         checks['one_heat_factor'] = stats['heat']['factorizations'] == 1
         checks['one_transport_factor'] = stats['transport']['factorizations'] == 1
-    med = {k: statistics.median(v) for k, v in samples.items()}
     return dict(passed=all(checks.values()), joined_tests=tests, checks=checks,
-        benchmark=dict(cells=[3, 3, 3], samples_seconds=samples, median_seconds=med,
-            saved_seconds=med['rebuild']-med['prepared'], saved_percent=100*(1-med['prepared']/med['rebuild']),
-            scope='3x3x3 quiescent connected fixture; imports excluded; three interleaved samples; not world runtime',
-            prepared_statistics=stats), execution_identity=identity)
+        cells=[3, 3, 3], prepared_statistics=stats, execution_identity=identity)
 
 
 def main():

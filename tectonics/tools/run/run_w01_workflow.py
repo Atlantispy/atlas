@@ -1,4 +1,4 @@
-"""Small authored W01-to-W02 example; optionally time repeated preparation reuse.
+"""Small authored W01-to-W02 example.
 
 No reference download, installation, full simulation or implicit output files.
 All physical numbers below are synthetic controls, not calibrated geology.
@@ -10,7 +10,6 @@ import json
 import os
 from pathlib import Path
 import platform
-import statistics
 import sys
 import time
 
@@ -77,7 +76,6 @@ def main():
     from atlas_tectonics import MaterialBoundary, PreparedRegionalWorkflow
     from atlas_tectonics.integration.resources import WorkBudget
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--benchmark', action='store_true', help='three matched pairs of four independent branches')
     parser.add_argument('--output', type=Path, help='write evidence exclusively; refuses an existing file')
     args = parser.parse_args()
     if args.output and args.output.exists():
@@ -110,41 +108,6 @@ def main():
         python=sys.version, platform=platform.platform(),
         versions={m.__name__: m.__version__ for m in (np, scipy, shapely, numba)},
         threads={k: os.environ.get(k) for k in ('NUMBA_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS')})
-    if args.benchmark:
-        pairs = []
-        for rep in range(3):
-            pair = dict(repetition=rep)
-            for mode in (('fresh', 'reuse') if rep % 2 == 0 else ('reuse', 'fresh')):
-                results = []
-                t = time.perf_counter()
-                if mode == 'fresh':
-                    for _ in range(4):
-                        with PreparedRegionalWorkflow(*inputs, budget=budget) as plan:
-                            results.append(plan.advance(plan.initialise(), **boundaries))
-                else:
-                    with PreparedRegionalWorkflow(*inputs, budget=budget) as plan:
-                        prepared_seconds = time.perf_counter()-t
-                        for _ in range(4):
-                            results.append(plan.advance(plan.initialise(), **boundaries))
-                elapsed = time.perf_counter()-t
-                # Complete IDs bind arrays, provenance, parent and every receipt.
-                if any(x.workflow_id != evolved.workflow_id for x in results):
-                    raise AssertionError('reused and fresh workflow results differ')
-                pair[mode+'_seconds'] = elapsed
-                if mode == 'reuse':
-                    pair['reuse_setup_seconds'] = prepared_seconds
-                    pair['reuse_four_advances_seconds'] = elapsed-prepared_seconds
-            pair['saved_seconds'] = pair['fresh_seconds']-pair['reuse_seconds']
-            pair['saved_percent'] = 100.*pair['saved_seconds']/pair['fresh_seconds']
-            pairs.append(pair)
-        base = statistics.median(p['fresh_seconds'] for p in pairs)
-        candidate = statistics.median(p['reuse_seconds'] for p in pairs)
-        out['benchmark'] = dict(scope='Four identical independent initialise-and-evolve branches, 32 cells, same source/policy/results; reuse setup INCLUDED.',
-            baseline='Same implementation with fresh preparation per branch; no historic S7 implementation existed.',
-            timing='Initial import/description and first kernel call excluded equally; no persistent result-cache hits.',
-            pairs=pairs, median_fresh_seconds=base, median_reuse_seconds=candidate,
-            saved_seconds=base-candidate, saved_percent=100.*(1.-candidate/base),
-            all_workflow_ids_exact=True, whole_world_speedup_measured=False)
     out['resources'] = budget.statistics()
     if budget.reserved_bytes:
         raise AssertionError('workflow reservation leak')
