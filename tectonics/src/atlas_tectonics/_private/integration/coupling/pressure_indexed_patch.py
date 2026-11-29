@@ -308,7 +308,7 @@ def _blob_identity(view, ident):
     return view.ident(int(view._arrays['s.blob'][view._support_position('differential_supports', ident)]))
 
 
-def current_regions(sphere, funding, collar, state, spatial_state, supports, endpoint,
+def current_regions(sphere, collar, state, current, supports, endpoint,
                     radius, support_radius, budget):
     """Native _current_regions contract and order for an indexed spatial state."""
     from atlas_tectonics.integration.geometry import differential_geometry as G
@@ -318,7 +318,7 @@ def current_regions(sphere, funding, collar, state, spatial_state, supports, end
     from atlas_tectonics.integration.geometry import wall_measures as W
     from atlas_tectonics.integration import support as U
     from atlas_tectonics.integration.coupling.routing_views import _decoded_json_capacity
-    _, current = funding.descriptor(), state_record(spatial_state)
+    from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import iter_state_cells
     fields = collar._fields(state)
     cells = collar.cell_geometries()
     material = collar._native._material
@@ -346,7 +346,7 @@ def current_regions(sphere, funding, collar, state, spatial_state, supports, end
     patch_faces = {p.patch_id: p.face_id for p in U.required(sphere.material).patches}
     face_plates = {face.face_id: face.plate_id for face in sphere.network.faces}
     owner = PressureConstraintOwner(budget)
-    for row in current['cells']:
+    for row in iter_state_cells(current['cells'], budget):
         mesh_owner = view.cell(thermal[row['cell_id']])
         mesh_row = mesh_owner.value
         refs = mesh_row['physical_support']

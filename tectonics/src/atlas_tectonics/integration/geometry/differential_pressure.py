@@ -256,16 +256,15 @@ def _boundary_views(network, geometry, endpoint, operator_error, budget):
                 yield boundary.left_plate_id, boundary.right_plate_id, rays, _KernelPose(identity, Q(0)), geometry.geometry_id
 
 
-def _current_regions(sphere, funding, collar, state, spatial_state, supports, endpoint,
+def _current_regions(sphere, collar, state, spatial_state, current, supports, endpoint,
                      radius, support_radius, budget):
     from atlas_tectonics._private.integration.coupling.pressure_indexed_patch import is_indexed as _pressure_indexed
     if _pressure_indexed(spatial_state):
         from atlas_tectonics._private.integration.coupling.pressure_indexed_patch import current_regions as _indexed_regions
-        return _indexed_regions(sphere, funding, collar, state, spatial_state, supports, endpoint,
+        return _indexed_regions(sphere, collar, state, current, supports, endpoint,
                                 radius, support_radius, budget)
     from atlas_tectonics.integration.coupling import exterior_mesh as E
     from atlas_tectonics.integration import support as U
-    _, current = funding.descriptor(), spatial_state.record()
     fields = collar._fields(state)
     cells = collar.cell_geometries()
     material = collar._native._material
@@ -355,7 +354,7 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
     rc, radius = Q(datum.support_radius_m), Q(datum.reference_radius_m)
     size = 262144+6*spatial_state._snapshot.nbytes+4*funding._snapshot.nbytes
     with budget.reserve(size, category='differential-current-pressure'):
-        regions, densities, cells = _current_regions(sphere, funding, collar, state, spatial_state,
+        regions, densities, cells = _current_regions(sphere, collar, state, spatial_state, c,
             supports, endpoint, radius, rc, budget)
         native_box = V.CartesianCell(tuple(min(c.lower_m[j] for c in cells) for j in range(3)),
             tuple(max(c.upper_m[j] for c in cells) for j in range(3)), cells[0].origin_m, cells[0].basis, budget=budget)

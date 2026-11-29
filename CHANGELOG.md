@@ -203,6 +203,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev96](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev96) - 2026-11-29
+
+### Bugfixes
+
+- Stream restored cell records through the indexed differential-pressure route and reuse the state record already held by the caller.
+
 ## [0.1.0.dev95](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev95) - 2026-11-29
 
 ### Optimisations

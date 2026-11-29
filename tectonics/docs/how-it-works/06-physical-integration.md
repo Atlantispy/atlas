@@ -1640,6 +1640,11 @@ within an interval. This section follows one history of the finite-strain column
 section 5 through the loop that accepts, stores and continues it. The method detail,
 its design choices and its checks are in the [I02 workflow method](../I02_WORKFLOW.md).
 
+On a compact restart, differential pressure reads the adopted exterior cells one
+owned row at a time. It uses the same cell order and exact support and density
+calculations as for inline rows. Both the pressure header check and the region
+calculation use the same carried state record.
+
 **Bind a restart to its source generation.** Before constructing a restart
 profile, the retained assembler authenticates the selected source copies and
 transform outputs, then emits an immutable source manifest. The prepared writer
