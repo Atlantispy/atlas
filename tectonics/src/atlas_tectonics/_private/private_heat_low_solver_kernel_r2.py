@@ -85,8 +85,6 @@ def existing_target(prepared, old, capacity, dt, source, reference):
         free = prepared['cells']+len(prepared['rows'])-sum(row['kind'] == 'temperature' for row in prepared['rows'])
         stock_target = D('1e-11')*min(e0)/free
         target = min(D('1e-11')*rhs_max, stock_target) if rhs_max else stock_target
-        if target <= 0:
-            raise ValueError('Existing stock-scaled target requires strictly positive old stocks')
         return str(target)
 
 

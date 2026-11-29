@@ -130,9 +130,6 @@ def check_summary(record, iterations, expected_policy=None):
         for key in ('nonlinear_iterations','accepted_mixed_updates','rejected_proposals'):
             if type(record[key]) is not int or record[key]<0:
                 raise TectonicsError('invalid Anderson count')
-        if (record['nonlinear_iterations']!=iterations or iterations<1 or
-                record['accepted_mixed_updates']+record['rejected_proposals']>iterations-1):
-            raise TectonicsError('inconsistent Anderson counts')
         return policy
     except (KeyError,TypeError,ValueError) as exc:
         raise TectonicsError('invalid Anderson record') from exc

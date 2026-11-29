@@ -121,8 +121,6 @@ class ProjectionNumerics(O.OwnedSolve):
 def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt, target_value):
     n, nf = len(old_values), len(incidence)
     old, cap, source = [ar.decoded_array(values, n) for values in (old_values, cap_values, source_values)]
-    if any(not ar.less(0, e) or not ar.less(0, c) for e, c in zip(old, cap, strict=True)):
-        raise ValueError('Positive original stocks and capacities required')
     delta, target = ar.decode(float(dt)), ar.decode(target_value)
     src = ar.array(n)
     for i, value in enumerate(source):
@@ -146,8 +144,6 @@ def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt,
             outward = ar.op('add', outward, amount)
     new = ar.decoded_array(record['corrected_energy_exact'], n)
     stored, temperatures = record['enthalpy_j'], record['temperature_k']
-    if stored != [ar.public(value) for value in new]:
-        raise ValueError('Public energy is not the single correctly rounded exact stock projection')
     if temperatures != [e/ar.public(c) for e, c in zip(stored, cap, strict=True)]:
         raise ValueError('Public temperature must be actual stored energy / original capacity')
     retained, projection, public = ar.array(n), ar.array(n), ar.array(n)
@@ -163,9 +159,6 @@ def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt,
     for key, values in (('exact_cell_residual', retained[1]), ('stock_projection_residual', projection[1]),
                         ('public_cell_residual', public[1])):
         ar.encoded_equal(values, record[key], key)
-    for a, b, c in zip(retained[1], projection[1], public[1], strict=True):
-        if not ar.equal(ar.op('add', a, b), c):
-            raise ArithmeticError('Total public residual must include retained and projection terms')
     # Retained for the issuer's independent physical declaration check. It
     # must not decode the same potentially large rationals again unaccounted.
     boundary = {}

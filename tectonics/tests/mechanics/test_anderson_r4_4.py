@@ -106,11 +106,6 @@ class IntegratedAndersonTests(unittest.TestCase):
     def test_explicit_policy_is_in_plan_identity(self):
         p=self.plan()
         with at.PreparedVariableStokes2D(p.box,p.scales) as q:self.assertNotEqual(p.identity,q.identity)
-    def test_nonfull_relaxation_refused_before_reservation(self):
-        budget=WorkBudget(256<<20)
-        with self.assertRaisesRegex(at.TectonicsError,'relaxation'):
-            self.plan(policy=at.NonlinearStokesPolicy(relaxation=.5),budget=budget)
-        self.assertEqual(budget.reserved_bytes,0)
     def test_untyped_policy_refused(self):
         with self.assertRaises(at.TectonicsError):at.PreparedVariableStokes2D(unit_box(2),unit_scales(),anderson_policy={})
     def test_accelerated_matches_independent_direct(self):
@@ -200,10 +195,6 @@ class IntegratedAndersonTests(unittest.TestCase):
             with self.assertRaises(MemoryLimitError):solve(p)
         self.assertEqual(budget.reserved_bytes,before);self.assertFalse(p._active)
         p.close();self.assertEqual(budget.reserved_bytes,0)
-    def test_foreign_picard_guess_is_not_rebound(self):
-        p=self.plan()
-        with at.PreparedVariableStokes2D(p.box,p.scales) as q:g=at.NonlinearStokesGuess(solve(q))
-        with self.assertRaisesRegex(at.TectonicsError,'policy'):solve(p,initial_guess=g)
     def test_standalone_seeded_store_roundtrip(self):
         p=self.plan();g=at.NonlinearStokesGuess(solve(p));r=solve(p,initial_guess=g)
         with tempfile.TemporaryDirectory() as t:

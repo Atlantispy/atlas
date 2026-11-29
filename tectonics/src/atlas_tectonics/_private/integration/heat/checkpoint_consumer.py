@@ -134,19 +134,6 @@ def _validate(snapshot, call, *, expected_result_id, cancel=None):
     """Independent fixed-route validation; never constructs a heat result."""
     with I._verified_call(call, cancel) as caller, _HC.ledger_access(snapshot, call._budget, cancel, R) as view:
         meta, origin = view.value, caller.value
-        if (meta.get('schema') != I.SCHEMA or meta.get('method_id') != I.METHOD
-                or meta.get('fixed_forward_producer') != 'private_heat_forward_kernel_r13.advance'
-                or meta.get('call_id') != call.call_id or meta.get('caller_snapshot') != origin
-                or meta.get('state_id') != origin['state_id'] or meta.get('duration_s') != origin['duration_s']
-                or meta.get('plan_id') != sha256(call._plan).hexdigest()
-                or meta.get('geometry_id') != call._geometry.geometry_id
-                or meta.get('cell_ids') != origin['cell_ids'] or meta.get('face_ids') != list(call._geometry._face_ids)
-                or meta.get('genuine_forward_origin') is not (not call._fixture)
-                or meta.get('origin_binding_status') != ('TEST_FIXTURE_NOT_NATIVE_OWNER' if call._fixture else 'FORWARD_ACTUAL_OWNER_SNAPSHOT')
-                or any(meta.get(key) is not False for key in ('native_issue_performed', 'native_resource_admitted',
-                    'native_heat_dispatch_enabled', 'production_acceptance', 'whole_method_memory_inventory_certified'))
-                or meta.get('endpoint_face_trace_status') != I.N.A.TRACE_STATUS):
-            raise ValueError('Saved source/plan/state/geometry/runtime/fixture provenance differs')
         n, nf = len(call._geometry._cells), len(call._geometry._face_ids)
         G = R.A.exact_library()
         from atlas_tectonics._private.integration.heat import gmp_resources as GMP

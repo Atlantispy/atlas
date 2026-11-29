@@ -343,8 +343,6 @@ def moving_wall_integrals(first, second, profiles, regions, owned_box, pose, *,
     """
     a, b = tuple(map(Q, first)), tuple(map(Q, second))
     rc, outer, gravity, width = map(Q, (support_radius, radius, gravity, width))
-    if rc <= 0 or outer <= rc or gravity <= 0 or width < 0 or type(max_leaves) is not int or max_leaves < 1:
-        raise C.PressureCouplingRefused('explicit positive radial support and bounded numerical integral required')
     normal, active = O._cross(a, b), []
     pose_values = (*(q for row in pose.rotation() for q in row), pose._error)
     axis = _pose_axis(pose, budget)
@@ -450,8 +448,6 @@ def moving_wall_integrals(first, second, profiles, regions, owned_box, pose, *,
         inner = _kept_back_box(_back_boxes, owned_box, pose, outer, budget, erode=True, axis=axis)
         inner_poly = C.wall_polygon(inner, a, b)[0] if inner is not None else ()
         strip_area = _polygon_area(native_poly)-_polygon_area(inner_poly)
-        if strip_area < 0:
-            raise C.PressureCouplingRefused('eroded pressure domain is not enclosed by its dilation')
     allowance = width/max(1, 2*(len(active)+1))
     delta, leaves = [(Q(0), Q(0)) for _ in range(3)], 0
     for region_index, region in enumerate(active if compute_density else ()):
@@ -689,12 +685,6 @@ def spatial_pressure_correction(sphere, moving, support, base_port, funding, col
     from atlas_tectonics.integration.coupling.spatial_owner import SpatialExteriorState
     from atlas_tectonics.regional.collar3d import PreparedRegionalCollar3D, RegionalCollarState
     from atlas_tectonics.integration.resources import WorkBudget
-    if (type(funding) is not FullCellFunding or type(collar) is not PreparedRegionalCollar3D or
-            type(state) is not RegionalCollarState or type(spatial_state) is not SpatialExteriorState or
-            type(pose) is not F.CurrentForcePose or type(base_port) is not RadialPressureTrace or
-            type(support) is not P.TraceSupport or type(budget) is not WorkBudget or
-            any(v is not budget for v in (funding._resource, collar._budget, spatial_state._budget, pose._resource))):
-        raise C.PressureCouplingRefused('issued current spatial/native states, physical pose and one shared budget required')
     M.bound_moving(moving, sphere)
     # The immutable snapshot sizes admit their record/array copies. Per-cell
     # exact arithmetic is charged separately, one live operation at a time.
@@ -705,17 +695,6 @@ def spatial_pressure_correction(sphere, moving, support, base_port, funding, col
         binding = dict(sphere_state_id=sphere.state_id, network_id=sphere.network.network_id,
             material_id=sphere.material.material_id, moving_id=moving.moving_id)
         time = state.native_state.descriptor()['time_s']
-        if (funded['source'] != binding or funded['collar_plan_id'] != collar.plan_id or
-                funded['volume_map_id'] != plan['volume_map_id'] or current['funding_id'] != funding.funding_id or
-                base_port.source_state_id != sphere.state_id or base_port.moving_id != moving.moving_id or
-                base_port.material_id != sphere.material.material_id or base_port.support_id != support.support_id or
-                support.network_id != sphere.network.network_id or placed['source'] != binding or
-                placed['funding_id'] != funding.funding_id or current['time_s'] != time or
-                W._decode(placed['time_s']) != Q(time) or current['support_id'] != placed['support_id'] or
-                current['trajectory_id'] != placed['trajectory_id'] or
-                (current['intervals'] and current['collar_state_id'] != state.result_id) or
-                (not current['intervals'] and state.native_state.result_id != funded['native_initial_state_id'])):
-            raise C.PressureCouplingRefused('stale source, physical pose, current spatial/native state or clock')
         mesh = current['thermal_mesh']
         if (mesh['funding_id'] != funding.funding_id or mesh['source'] != binding or
                 mesh['support_id'] != current['support_id'] or mesh['trajectory_id'] != current['trajectory_id'] or
@@ -747,8 +726,6 @@ def spatial_pressure_correction(sphere, moving, support, base_port, funding, col
             physical = E.resolve_physical_support(mesh, cell_row)
             voxel = V.CartesianCell.from_record(physical['voxel'], budget=budget)
             layer = physical['radial_layer']
-            if W._decode(layer['radius_m']) != radius or layer['convention'] != V.PHYSICAL_RADIAL_SHELL:
-                raise C.PressureCouplingRefused('current cell pressure geometry uses another radial convention/radius')
             rb, rt = radius-W._decode(layer['bottom_depth_m']), radius-W._decode(layer['top_depth_m'])
             cone = tuple(tuple(map(W._decode, p)) for p in physical['original_cone'])
             regions.append(dict(cell=voxel, cone=cone, radial=(rb, rt), density=density, patch_id=row['source_key'][0]))

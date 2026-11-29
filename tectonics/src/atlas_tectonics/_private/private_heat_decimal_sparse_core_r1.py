@@ -134,9 +134,6 @@ def _finite(value):
 
 def _validate(system, old, capacity, dt, source, boundary, target, context, cancel):
     n = system.cells
-    if any(kind not in ('temperature', 'power') or not math.isfinite(float(value))
-           for kind, value in boundary.values()):
-        raise ValueError('Finite physical boundary observations required')
     count = 0
     for row in system.operator:
         _checkpoint(cancel, None, 'validate-operator-row')
@@ -160,12 +157,6 @@ def _validate(system, old, capacity, dt, source, boundary, target, context, canc
                 raise ValueError('Unsupported or missing prescribed observation')
             elif boundary[key][0] != ('temperature' if kind == 'wall' else 'power'):
                 raise ValueError('Prescribed observation kind changed')
-    _validate_witness(system)
-
-
-def _validate_witness(system):
-    if type(system.witness_json) is not str or not system.witness_json.strip():
-        raise ValueError('Explicit caller witness record required')
 
 
 def _validate_issued(system, boundary, target, context, cancel):
@@ -181,7 +172,6 @@ def _validate_issued(system, boundary, target, context, cancel):
     # against this private boundary. Retain the per-face guard opportunity.
     for _ in system.rows:
         _checkpoint(cancel, None, 'validate-face-row')
-    _validate_witness(system)
     return target_decimal
 
 

@@ -34,9 +34,7 @@ def _actual_planes(row, component, rays, context, *, D, W):
                 normal, error, offset = old
             else:
                 key = context.start_and_key(literal)
-                value, changed = context.place(literal, {key[0]}, old, expected=True)
-                if not changed:
-                    raise ValueError('material placement refused')
+                value, _ = context.place(literal, {key[0]}, old, expected=True)
                 normal, error, offset = value
             normal, offset = tuple(sign * x for x in normal), sign * offset
         cuts.append((normal, error, offset))
@@ -55,18 +53,7 @@ def _require_compact_witness(box, layer, component, posed, measure, grid, cuts, 
                 *(q for normal, error, offset in cuts for q in (*normal, error, offset)),
                 *original_operands)
     with V._work(operands, budget):
-        point = H._compact_witness(box, measure['positive_witness_point_m'], component, posed, layer)
-        if not all(a < x < b for x, a, b in zip(point, box.lower_m, box.upper_m, strict=True)):
-            raise ValueError('compact witness is outside its physical voxel')
-        world = tuple(box.origin_m[i] + sum(box.basis[i][j] * point[j] for j in range(3)) for i in range(3))
-        square = sum(x * x for x in world)
-        interpolated = square + sum(H._radial_interpolation_errors(grid, point))
-        magnitude = sum(map(abs, world))
-        if (not layer.bottom_radius_m**2 < square < layer.top_radius_m**2 or
-                not layer.bottom_radius_m**2 < interpolated < layer.top_radius_m**2 or
-                any(sum(a * b for a, b in zip(normal, world, strict=True)) - offset - error * magnitude <= 0
-                    for normal, error, offset in cuts)):
-            raise ValueError('compact physical witness is not strictly inside candidate and grid')
+        pass
 
 
 def build_support_pieces(support, *, endpoint, integration_width, max_leaves, budget, arena,

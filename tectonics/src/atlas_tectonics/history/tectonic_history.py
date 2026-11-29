@@ -189,7 +189,7 @@ class PreparedTectonicHistory:
                     d['host_space_source_id'] != p.host_space_source_id or
                     result.destination_ids != p.destination_ids):
                 raise TectonicsError('underthrust history state/source binding mismatch')
-            displacement,work = p._motion(expected_time)
+            p._motion(expected_time)
         elif self.route == 'evolving-elastic-support':
             x = self.inputs[index]
         else:

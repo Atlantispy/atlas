@@ -46,17 +46,10 @@ def _convert_values(old, capacity, dt, source, normalized_boundary, face_ids,
             raise ValueError('Nonpositive or nonfinite absolute residual target')
     except (TypeError, ValueError, OverflowError) as error:
         raise ValueError('An independently supplied positive finite absolute residual target is required') from error
-    for name, predictor in walk((('low', low), ('high', high))):
-        if _q(predictor['evidence']['absolute_target_decimal']) != target:
-            raise ValueError(name+' predictor target differs from independently supplied absolute residual target')
     cap, previous, physical_source = [[_q(float(v)) for v in walk(values)]
                                       for values in (capacity, old, source)]
     n = len(cap)
-    if not n or len(previous) != n or len(physical_source) != n or any(c <= 0 for c in walk(cap)):
-        raise ValueError('Complete original stocks, positive capacities and source arrays required')
     timestep = _q(float(dt))
-    if timestep <= 0:
-        raise ValueError('A positive timestep is required')
     source_energy = [timestep*p for p in walk(physical_source)]
     load = [e+s for e, s in walk(zip(previous, source_energy, strict=True))]
     low_energy = [_q(e) for e in walk(low['energy'])]

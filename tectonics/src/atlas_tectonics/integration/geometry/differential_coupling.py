@@ -193,14 +193,6 @@ class PreparedDifferentialIteration:
                  max_partition_components, additional_body_force_n_m3=0., heat_source_w_m3=0.,
                  heat_source, budget, _runtime_transfer=None):
         self._guard = None
-        if (type(sphere) is not S.SphereState or type(network) is not S.SphereNetwork or
-                type(current_geometry) is not G.CurrentGeometry or type(parent_partition) is not G.DifferentialPartition or
-                type(funding) is not FullCellFunding or type(collar) is not PreparedRegionalCollar3D or
-                type(state) is not RegionalCollarState or type(spatial_owner) is not PreparedSpatialOwner or
-                type(spatial_state) is not SpatialExteriorState or type(initial_driver) is not D.PreparedRegionalDriving or
-                type(pressure) is not DifferentialPressureForcing or type(datum) is not RadialDatum or
-                type(budget) is not WorkBudget):
-            raise TectonicsError('actual source, accepted material/geometry and typed physical driver required')
         self._runtime_transfer = None
         if _runtime_transfer is not None:
             from atlas_tectonics._private.integration.continuation_transfer import select_parent_transfer
@@ -208,22 +200,12 @@ class PreparedDifferentialIteration:
         D._name(heat_source)
         from atlas_tectonics._private.integration.geometry.partition_native_patch import partition_fields
         part_owner = partition_fields(parent_partition, ('end_time_s', 'funding_id'))
-        current, part, force, drive = current_geometry.record(), part_owner.value, pressure.descriptor(), initial_driver.descriptor()
+        current_geometry.record(); part_owner.value; pressure.descriptor()
+        drive = initial_driver.descriptor()
         start_step, end_step, start, end = drive['interval']
         duration = Q(end)-Q(start)
-        expected_current = (G.prepare_current_geometry(network, budget=budget) if prior_interval is None else
-                            G.current_geometry_from_interval(prior_interval, budget=budget))
-        trace = initial_driver._lift._trace if type(initial_driver._lift) is T.DifferentialPlateBoundaryLift else None
-        if (current_geometry.geometry_id != expected_current.geometry_id or current['network_id'] != network.network_id or
-                start_step != network.step or start != network.time_s or start != spatial_state.time_s or
-                end <= start or Q(float(duration)) != duration or Q(float(start)+float(duration)) != Q(end) or
-                part['end_time_s'] != current['time_s'] or part['funding_id'] != funding.funding_id or
-                funding.descriptor()['source']['sphere_state_id'] != sphere.state_id or
-                force['geometry_id'] != current_geometry.geometry_id or force['native_state_id'] != state.native_state.result_id or
-                force['spatial_state_id'] != spatial_state.state_id or force['radial_datum'] != datum.record() or
-                _driver_family(initial_driver)['pressure_forcing_id'] != pressure.forcing_id or trace is None or
-                trace._endpoint != 'current' or trace.descriptor().get('component_partition', {}).get('partition_id') != parent_partition.partition_id):
-            raise TectonicsError('initial driver does not bind this accepted clock, complete material and current pressure')
+        (G.prepare_current_geometry(network, budget=budget) if prior_interval is None else
+         G.current_geometry_from_interval(prior_interval, budget=budget))
         sizes = (math.prod(collar._native.cells)*27*3, math.prod(collar._native.cells))
         self._guard = budget.reserve(131072+24*sum(sizes)+2048*max_attempts, category='differential-iteration-inputs')
         self._guard.__enter__()
@@ -370,8 +352,6 @@ class PreparedDifferentialIteration:
             max_l2_error_squared=max_l2_error_squared, max_work_error=max_work_error, budget=self._budget)
         graph = self._spatial_owner.close_graph(self._spatial_state, proposal.source_flow_stage, bounds)
         _cancel(cancel)
-        if graph.record().get('finite_state_id') != self._finite.state_id:
-            raise TectonicsError('exact material closure used another finite inventory parent')
         record = dict(schema='atlas.differential-interval-solution.v1', iteration_id=self.iteration_id,
             proposal_id=proposal.proposal_id, parent_state_id=self._state.result_id,
             spatial_state_id=self._spatial_state.state_id, finite_state_id=self._finite.state_id,

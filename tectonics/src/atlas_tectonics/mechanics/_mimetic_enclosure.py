@@ -76,20 +76,16 @@ class _Intervals:
         self.down=Context(prec=precision,rounding=ROUND_FLOOR,Emin=MIN_EMIN,Emax=MAX_EMAX,clamp=0,traps=traps)
         self.up=Context(prec=precision,rounding=ROUND_CEILING,Emin=MIN_EMIN,Emax=MAX_EMAX,clamp=0,traps=traps)
 
-    @staticmethod
-    def checked(low,high):
-        return low,high
-
     def rational(self,q):
         # Decimal(integer) is exact; Context.divide supplies outward rounding.
         a,b=D(q.numerator),D(q.denominator)
-        return self.checked(self.down.divide(a,b),self.up.divide(a,b))
+        return self.down.divide(a,b),self.up.divide(a,b)
 
     def add(self,a,b):
-        return self.checked(self.down.add(a[0],b[0]),self.up.add(a[1],b[1]))
+        return self.down.add(a[0],b[0]),self.up.add(a[1],b[1])
 
     def sub(self,a,b):
-        return self.checked(self.down.subtract(a[0],b[1]),self.up.subtract(a[1],b[0]))
+        return self.down.subtract(a[0],b[1]),self.up.subtract(a[1],b[0])
 
     def mul(self,a,b):
         # Monotone sign branches avoid eight products for usual signed rows.
@@ -103,9 +99,9 @@ class _Intervals:
             low,high=(a[0],b[1]),(a[1],b[0])
         else:
             pairs=((a[0],b[0]),(a[0],b[1]),(a[1],b[0]),(a[1],b[1]))
-            return self.checked(min(self.down.multiply(x,y) for x,y in pairs),
-                                max(self.up.multiply(x,y) for x,y in pairs))
-        return self.checked(self.down.multiply(*low),self.up.multiply(*high))
+            return (min(self.down.multiply(x,y) for x,y in pairs),
+                    max(self.up.multiply(x,y) for x,y in pairs))
+        return self.down.multiply(*low),self.up.multiply(*high)
 
     def positive_div(self,a,b):
         if b[0]<=0:
@@ -116,7 +112,7 @@ class _Intervals:
             low,high=(a[0],b[0]),(a[1],b[1])
         else:
             low,high=(a[0],b[0]),(a[1],b[0])
-        return self.checked(self.down.divide(*low),self.up.divide(*high))
+        return self.down.divide(*low),self.up.divide(*high)
 
     def absolute(self,a):
         if a[0]>=0:

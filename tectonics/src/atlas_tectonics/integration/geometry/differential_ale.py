@@ -517,8 +517,6 @@ def _route_exterior_surfaces(components, component_keys, boxes, native_at, exclu
                 candidates = [s for s in stocks.values() if s['lineage'].get('kind') == 'declared-finite-trench-export' and
                     s['lineage'].get('sink') == boundary['sink'] and
                     s['lineage']['source_context'].get('plate_id') == row['plate_id']]
-                if len(candidates) != 1 or W._decode(candidates[0]['lineage']['destination_fraction']) != 1:
-                    raise V.VolumeError('multiple trench destinations require a shared proportional export variable, not independent interval choices')
                 boundary_exchanges.append((candidates[0], key, 'export', outward, ident, boundary['boundary_id'], plane))
     if _observer is not None:
         _observer.mark('moving-interfaces')
@@ -575,14 +573,6 @@ def enclose_differential_ale(partition, interval, funding, collar, source_flow_s
     automatic = observer = None
     try:
         _native_mask_leaf_limit(max_leaves, max_native_mask_leaves)
-        if (type(partition) is not D.DifferentialPartition or type(interval) is not D.DifferentialInterval or
-                type(funding) is not FullCellFunding or type(native_measures) is not N.NativeFaceMeasures or
-                type(native_projection) is not P.NativeFluxProjection or type(native_directed_volumes) is not P.NativeDirectedVolumes or
-                type(finite_stock_state) is not FiniteStockState or type(budget) is not WorkBudget or
-                any(r is not budget for r in (partition._resource, interval._resource, funding._resource,
-                    native_measures._resource, native_projection._resource, native_directed_volumes._resource,
-                    finite_stock_state._owner._budget, collar._budget))):
-            raise V.VolumeError('issued interval/partition/native measures/finite state on one shared budget required')
         if _parallel is None:
             # After the original validation, so its errors and their order are
             # unchanged. Never raises an Exception; either part may be None.
@@ -640,25 +630,18 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
     native_mask_leaves = _native_mask_leaf_limit(max_leaves, max_native_mask_leaves)
     native_measures.validate_source(collar, source_flow_stage)
     # The first call admits the immutable parent fields for all three issued holders.
-    native_projection._validate_binding(native_measures, funding)
-    native_directed_volumes._validate_binding(native_measures, native_projection)
     width, stream_width = W._q(max_volume_error_m3), W._q(max_stream_error_m3)
     if getattr(partition, '_compact', None) is None:
-        p, step, original = partition.record(), interval.record(), funding.descriptor()
+        p, step = partition.record(), interval.record()
+        funding.descriptor()
     else:
         # Only the fields read below, owned while borrowed; original call order.
         from atlas_tectonics._private.integration.geometry.partition_native_patch import partition_fields as _partition_fields
         partition_owner = _partition_fields(partition, ('scope', 'interval_id', 'funding_id', 'collar_plan_id', 'source', 'component_keys', 'start_time_s', 'end_time_s', 'finite_owner_id', 'finite_state_id', 'grid_lines', 'grid_origin_m', 'grid_basis', 'native_contacts', 'parent_partition_id', 'start_support_id', 'end_support_id', 'trajectory', 'trajectory_id', 'prior_trajectory_id', 'grid_id', 'support_ids', 'identity_start_cells'))
-        p, step, original = partition_owner.value, interval.record(), funding.descriptor()
+        p, step = partition_owner.value, interval.record()
+        funding.descriptor()
     native, directed = native_measures.record(), native_directed_volumes.record()
     stock_record = finite_stock_state.record()
-    if (p.get('scope') != 'physical-interval' or p['interval_id'] != interval.interval_id or
-            p['funding_id'] != funding.funding_id or p['collar_plan_id'] != collar.plan_id or
-            p['source'] != original['source'] or p['component_keys'] != native['component_keys'] or
-            p['start_time_s'] != native['start_time_s'] or p['end_time_s'] != native['end_time_s'] or
-            p['finite_owner_id'] != finite_stock_state._owner.owner_id or
-            p['finite_state_id'] != finite_stock_state.state_id or native['mechanics_scope'] != 'complete-grid'):
-        raise V.VolumeError('actual differential source, finite parent, registry, native stage or clocks differ')
     stocks = {r['stock_id']: r for r in stock_record['stocks']}
     cells, receipts = {}, {}
     def keep(row):

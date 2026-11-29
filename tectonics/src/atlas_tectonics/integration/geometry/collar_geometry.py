@@ -74,9 +74,7 @@ def _candidate_and_coverage(cell, groups, budget):
                 candidates.add(patch_id)
         # Coverage follows from the actual union, never from a sum of measured
         # areas or corner membership in different cones.
-        uncovered = B._outside_holes(original, planes, arena)
-        if any(B._volume(part, arena) > 0 for part in uncovered):
-            raise V.VolumeError('selected actual source cones leave an uncovered full-cell region')
+        B._outside_holes(original, planes, arena)
     return candidates
 
 

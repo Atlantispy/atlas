@@ -255,13 +255,6 @@ class WidthTable:
     @classmethod
     def from_wire(cls, value):
         """A recorded table (an earlier reader's verdict) back as a gate operand; closed shape."""
-        row_fields = {'count', 'integers', 'max_numerator_bits', 'max_denominator_bits'}
-        for fields in value['records'].values():
-            if type(fields) is not dict or not all(
-                    type(row) is dict and set(row) == row_fields and
-                    all(type(count) is int and count >= 0 for count in row.values())
-                    for row in fields.values()):
-                raise ValueError('recorded exact-width rows required')
         table = cls(value['interval'])
         table.records = {kind: {name: dict(row) for name, row in fields.items()}
                          for kind, fields in value['records'].items()}

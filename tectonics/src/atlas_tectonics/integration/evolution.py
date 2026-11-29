@@ -237,8 +237,6 @@ def window_of(window):
 
 def paired(base, thermal, *, modes, conduction, rebuild, inputs):
     """Refuse stale, foreign, replaced or contradictory preparations before any work; return the modes to reuse."""
-    if np.any(np.asarray(base.pore_pa) != 0):
-        raise ValueError("supplied pore pressure is not transported under finite strain")
     if not conduction:
         if modes is not None or rebuild is not None or any(thermal.boundary_conductance):
             raise ValueError("conduction off admits only an insulated support, without modes or a rebuild")

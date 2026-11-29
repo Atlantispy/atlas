@@ -65,10 +65,6 @@ def _build(matrix, target, keys, base_keys, signed_tau, conversion, *, gradient,
         for key, vector in zip(base_keys, base_observations, strict=True):
             if key in certificate and list(certificate[key]) != list(vector):
                 raise ValueError('Owner observation conflicts with original selected matrix')
-        for t, a, b, g in zip(target, *base_observations, gradient, strict=True):
-            if arena.rational('add', t, arena.rational('multiply', signed_tau,
-                    arena.rational('subtract', a, b))) != g:
-                raise ArithmeticError('Exact target plus base jump does not restore the stated gradient')
 
         def returned(status, row=None):
             return P.OwnedSolve(dict(status=status, row=row, evidence=audit, resource_evidence=resources), work)

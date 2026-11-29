@@ -211,7 +211,6 @@ class PreparedRegionalCollar3D:
         self._mechanics_scope = mechanics_scope
         definition = native.descriptor()
         if component_registry is not None:
-            component_registry.validate_native(native, source_id=volume_map.record()['source']['moving_id'])
             tuple(sorted({(r['patch_id'], r['sublayer']) for r in volume_map.record()['cell_sources']}))
         self._registry = component_registry
         volume_map.native_binding(native)
@@ -445,10 +444,6 @@ class PreparedRegionalCollar3D:
         for axis, label in enumerate('xyz'):
             at = list(self._inner); at[axis] = slice(self._lower[axis], self._lower[axis]+self._native.cells[axis]+1)
             native_raw = stage.flow.array('raw_normal_'+label+'_m_s')
-            for end in (0, -1):
-                if not np.array_equal(np.take(raw[axis][tuple(at)], end, axis=axis),
-                                      np.take(native_raw, end, axis=axis)):
-                    raise TectonicsError('rigid collar and native interface normal Gauss samples differ; no flux repair')
             raw[axis][tuple(at)] = native_raw
             corrected[axis][tuple(at)] = stage.flow.array('normal_'+label+'_m_s')
         areas, weights = self._transport._areas, self._transport._face_weights
@@ -552,28 +547,8 @@ class PreparedRegionalCollar3D:
             return self._transport_from_sources(stage, boundary_stocks, cancel)
 
     def _spatial_layout(self, source, graph):
-        from atlas_tectonics.integration.heat.mimetic_heat import _q
         self._check_source_flow_stage(source)
-        record = LIVE_COLLAR.graph_rows(graph); clock = source.record()
-        # A registered collar carries one native field per registered
-        # component: the source components, then any finite supplies. The
-        # funding and every spatial graph name the registered source
-        # components, which may exceed the components that source the
-        # collar's own cells (an explicit source plate domain), and that
-        # list is what the adoption compares.
-        keys = (sorted({(r['patch_id'], r['sublayer']) for r in self._map.record()['cell_sources']})
-                if self._registry is None else self._registry.source_keys)
-        registered = None if self._registry is None else self._registry.registry_id
-        if (record.get('schema') != 'atlas.source-bound-spatial-ale-graph.v1' or
-                record['source_flow_stage_id'] != source.result_id or record['flow_id'] != source.flow.flow_id or
-                record['collar_plan_id'] != self.plan_id or record['parent_state_id'] != source.parent_state_id or
-                _q(record['start_time_s']) != Fraction(clock['start_time_s']) or
-                _q(record['end_time_s']) != Fraction(clock['end_time_s']) or
-                record['component_keys'] != [list(k) for k in keys] or
-                (self._registry is None and len(keys) != len(self._native._composition)) or
-                record.get('component_registry_id') != registered or
-                record['source'] != self._map.record()['source']):
-            raise TectonicsError('spatial graph source, parent, physical flow, clock or component layout differs')
+        record = LIVE_COLLAR.graph_rows(graph)
         boxes = self.cell_geometries()
         indices = {}
         for gi, row in enumerate(cast('Iterable[Any]', record['cells'])):
@@ -597,14 +572,6 @@ class PreparedRegionalCollar3D:
                         proposal = _collar_proposal.enter_context(LIVE_COLLAR.proposal_access(finite_proposal))
                         LIVE_COLLAR.same_scope(proposal, geometry, data)
                         extended = proposal['graph']
-                        n = len(geometry['cells'])
-                        if (not LIVE_COLLAR.extension_matches(extended, geometry) or proposal['physical_cell_ids'] != [r['cell_id'] for r in geometry['cells']] or
-                                any(row.get('kind') != 'inventory' for row in LIVE_COLLAR.inventory_tail(extended['cells'], n)) or
-                                proposal['source_stage_id'] != source.result_id or
-                                proposal['transport_parent_id'] != data['state_id'] or
-                                extended['finite_inventory']['registry_id'] != cast('ComponentRegistry', self._registry).registry_id or
-                                not LIVE_COLLAR.equal_records(proposal['stocks'], data['exact_input_stocks'])):
-                            raise TectonicsError('finite extension changed actual physical graph, parent, source or input stocks')
                         _, geometry_id = extended, LIVE_COLLAR.graph_content_identity(extended, _hash)
                     donor = {k: source.inventory.array(k) for k in source.inventory.array_names}
                     mapped = {f'component_mass_kg:{i}': a for i, a in enumerate(donor['component_mass_kg'])}
@@ -648,7 +615,7 @@ class PreparedRegionalCollar3D:
 
     def _heat_from_transport(self, stage, heat_boundaries, exterior_heat, cancel):
         self._check_transport_stage(stage)
-        state, flow, transport, dt = stage.parent, stage.flow, stage.transport, stage.duration_s
+        state, transport, dt = stage.parent, stage.transport, stage.duration_s
         self._exterior_bound(state, exterior_heat)
         exterior = None
         if exterior_heat is None:
@@ -657,11 +624,6 @@ class PreparedRegionalCollar3D:
         else:
             # Fixed thermal capacities cannot silently represent a material
             # reservoir whose volume is being consumed or replenished.
-            for cell in exterior_heat._cells:
-                axis, end = 'xyz'.index(cell.side[0]), int(cell.side[1])
-                if any(np.take(flow.array(f'{sign}_{cell.side[0]}_m3_s'), 0 if end == 0 else -1,
-                        axis=axis)[cell.face_index] != 0 for sign in ('positive', 'negative')):
-                    raise TectonicsError('fixed exterior thermal cell has advective crossing; evolving capacity needs its own material contract')
             heat = exterior_heat.advance(transport.array('enthalpy_j'), state.exterior_heat.array('enthalpy_j'),
                 dt, heat_boundaries, 0., source_id=stage.heat_source_id,
                 exterior_state_id=state.exterior_heat.result_id, cancel=cancel)
@@ -696,19 +658,6 @@ class PreparedRegionalCollar3D:
         with LIVE_COLLAR.heat_inputs(stage, mesh) as (geometry, transport, thermal):
             with self._operation(cancel), LIVE_SPATIAL.workspace(self._budget, self._work_bytes+2*sum(
                     LIVE_COLLAR.width(v, _width) for v in (geometry, transport, thermal))) as _adoption_work:
-                meta = result.descriptor() if private_header is None else private_header
-                expected_schema = 'atlas.mimetic-heat-advance.v1' if private_header is None else J.I.SCHEMA
-                if (meta.get('schema') != expected_schema or
-                        meta['state_id'] != stage.spatial_result.result_id or meta['duration_s'] != stage.duration_s or
-                        meta['geometry_id'] != mesh.geometry_id or result._geometry.geometry_id != mesh.geometry_id or
-                        thermal['funding_id'] != geometry['funding_id'] or
-                        (thermal['source'] != geometry['source'] if private_header is None else
-                         ('source' in thermal) != ('source' in geometry) or thermal.get('source') != geometry.get('source')) or
-                        thermal['support_id'] != geometry['end_support_id'] or
-                        thermal['trajectory_id'] != geometry['trajectory_id'] or
-                        thermal['grid_id'] != geometry['grid_id'] or
-                        _q(thermal['time_s']) != _q(geometry['end_time_s'])):
-                    raise TectonicsError('joint thermal result has another actual transport, mesh, source, pose or interval')
                 with LIVE_SPATIAL.workspace(self._budget, 65536+1024*(
                         4*len(transport['cell_ids'])+12*len(thermal['cells'])+64)) as _capacity_tables:
                     graph_rows = geometry['cells']; count = len(graph_rows)

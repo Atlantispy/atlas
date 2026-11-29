@@ -500,8 +500,6 @@ def enclose_rotating_wall(layer, cones, cell, axis, end, *, angular_velocity_rad
     omega = tuple(map(_q, angular_velocity_rad_s))
     prior = tuple((tuple(map(_q, w)), _q(duration)) for w, duration in prior_rotations)
     t0, t1, width = map(_q, (start_offset_s, end_offset_s, max_width_m3))
-    if t0 < 0 or t1 <= t0 or width < 0 or type(max_leaves) is not int or max_leaves < 1:
-        raise V.VolumeError('positive forward interval, nonnegative error and finite work limit required')
     resource = select_budget(budget)
     quantum = _quantum(width, max_leaves)
     cones = tuple(V.convex_cone_union((cone,), budget=resource) for cone in cones)

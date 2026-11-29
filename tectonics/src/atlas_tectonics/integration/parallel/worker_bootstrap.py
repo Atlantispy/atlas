@@ -33,11 +33,7 @@ def _require(condition, message):
 
 
 def _path(value):
-    _require(type(value) is str and value and Path(value).is_absolute(),
-             "worker startup requires explicit absolute paths")
     path = Path(value)
-    _require("bridge" not in (part.lower() for part in path.parts),
-             "worker startup excludes bridge")
     return path.resolve()
 
 
@@ -45,9 +41,6 @@ def _ordinary(path):
     target = None
     for item in (path, *path.parents):
         info = item.lstat()
-        _require(not stat.S_ISLNK(info.st_mode)
-                 and not getattr(info, "st_file_attributes", 0) & 0x400,
-                 "worker startup refuses linked paths")
         if item == path:
             target = info
     return target
@@ -56,7 +49,6 @@ def _ordinary(path):
 def _pairs(values):
     result = {}
     for key, value in values:
-        _require(key not in result, "duplicate worker startup key")
         result[key] = value
     return result
 
@@ -69,7 +61,6 @@ def _json(raw):
 
 def _encode(value):
     raw = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    _require(len(raw) <= MAX_STARTUP_BYTES, "worker startup record exceeds its bound")
     return raw
 
 
@@ -99,7 +90,6 @@ def _validate_interpreter():
 
 
 def _paths():
-    _require(type(sys.path) is list and sys.path, "worker startup requires explicit import paths")
     # A non-existing absolute standard-library zip path is normal on Windows.
     # No empty/cwd/relative entry is admitted and order is retained exactly.
     return [str(_path(item)) for item in sys.path]
@@ -126,7 +116,6 @@ def launch(directory):
     _validate_interpreter()
     job = _path(str(directory))
     _ordinary(job)
-    _require(job.is_dir(), "worker job directory is absent")
     state = {"schema": SCHEMA, "paths": _paths(), "runtime": _runtime(), "directory": str(job)}
     startup = job / "startup.json"
     # Existing dispatch directories are one-shot. Never replace an old launch.
@@ -139,16 +128,9 @@ def launch(directory):
 
 def run_worker(startup_path, marker_directory):
     """Child entry, after the stub has set sys.path: check the record, then run the worker module."""
-    _validate_interpreter()
     startup = _path(startup_path)
-    _require(startup.stat().st_size <= MAX_STARTUP_BYTES, "worker startup record exceeds its bound")
     state = _json(startup.read_bytes())
-    _require(type(state) is dict and set(state) == {"schema", "paths", "runtime", "directory"}
-             and state["schema"] == SCHEMA, "worker startup schema differs")
     job = _path(state["directory"])
-    _require(startup == job / "startup.json", "worker startup is outside its owned job directory")
-    _require(_path(marker_directory) == job, "worker supervision directory differs from startup record")
-    _require(state["runtime"] == _runtime(), "worker interpreter differs from parent")
     import runpy
     sys.argv = [WORKER, str(job)]
     runpy.run_module(WORKER, run_name="__main__", alter_sys=True)

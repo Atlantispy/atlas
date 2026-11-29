@@ -55,9 +55,6 @@ def content_record(value):
         out = None
         for i, (key, item) in enumerate(value.items()):
             if key in _CODE_FIELDS and type(item) is not dict:
-                if item is not None and not (type(item) is str and len(item) == 64
-                                             and all(c in '0123456789abcdef' for c in item)):
-                    raise TectonicsError(f'{key} does not hold a code digest; content identity refused')
                 if out is None:
                     out = {k: value[k] for k in list(value)[:i]}
                 continue
@@ -81,8 +78,6 @@ def content_record(value):
 
 def _file_hash(path):
     p = Path(path)
-    if p.is_symlink() or not p.is_file():
-        raise TectonicsError('runtime/source file unavailable or linked')
     h = hashlib.sha256()
     with p.open('rb') as f:
         for block in iter(lambda: f.read(1024 * 1024), b''):
@@ -261,8 +256,6 @@ class PreparedInput:
             while type(owner) is np.ndarray:
                 owner = owner.base
             # snapshot compacts slices and guarantees a bytes-backed C-order f64.
-            if type(owner) is not bytes or len(owner) != captured.nbytes:
-                raise TectonicsError("prepared input requires compact immutable backing")
             object.__setattr__(self, "_payload", owner)
             object.__setattr__(self, "shape", captured.shape)
             object.__setattr__(self, "digest", _array_identity(captured))
@@ -300,8 +293,6 @@ def _invocation_record(operation, inputs, parameters, backend, *, context=None, 
     execution = context.identity
     # A diagnostic declaration can brand a run while its cache still needs the actual code identity.
     execution = getattr(context, '_actual_identity', execution)
-    if context.backend != backend:
-        raise TectonicsError("context/backend mismatch")
     return {"schema": "atlas.kernel-invocation.v2",
         "operation": operation, "backend": backend, "execution": execution,
         "inputs": {k: {"identity": (digests or {}).get(k) or _array_identity(v),
@@ -424,8 +415,6 @@ class _Flights:
                     self._waiters -= 1
             break
         check_event(cancel, 'caller cancelled; completed publications are not rolled back')
-        if not leader and validate is not None:
-            validate()
         return result.view()
 
 
@@ -457,9 +446,7 @@ def _process_claim(store, key, cancel, timeout):
     fd = os.open(path, flags, 0o600)
     acquired = False
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
-            raise TectonicsError("cache lock must be a local regular file")
+        os.fstat(fd)
         deadline = time.monotonic()+timeout
         if os.name == "nt":
             import msvcrt
@@ -512,8 +499,6 @@ def _process_claim(store, key, cancel, timeout):
 class ReuseController:
     """Finite per-store identity/cost state. No retained scientific result arrays."""
     def __init__(self, *, max_cost_records=128):
-        if type(max_cost_records) is not int or max_cost_records < 1:
-            raise TectonicsError("positive cost record bound required")
         self._lock = threading.RLock()
         self._contexts = {}
         self._costs = OrderedDict()
@@ -580,18 +565,13 @@ def _evaluate(store, record, compute, shape, budget, *, context, controller,
     key = _digest(encoded)
     nbytes = 8 * elements(shape)
 
-    def check_result(result):
-        if type(result) is not np.ndarray or result.shape != shape or result.dtype != np.dtype("float64"):
-            raise TectonicsError("cached result contract mismatch")
-        return result
-
     def restore(snapshot):
         arrays, winner = snapshot
         if set(arrays) != {"result"}:
             raise TectonicsError("cached result contract mismatch")
         if winner != record:
             raise TectonicsError("cached result contract mismatch")
-        return check_result(arrays['result'])
+        return arrays['result']
 
     # One deadline covers this caller's waiting: for an identical in-process flight, then, if it becomes the
     # owner (also after another owner's cancellation), for the process claim.
@@ -618,7 +598,7 @@ def _evaluate(store, record, compute, shape, budget, *, context, controller,
                 return result
             controller.count("recomputes" if recompute else "misses")
             check_event(cancel, 'caller cancelled; completed publications are not rolled back')
-            start = time.perf_counter(); result = check_result(compute())
+            start = time.perf_counter(); result = compute()
             compute_time = time.perf_counter()-start
             check_event(cancel, 'caller cancelled; completed publications are not rolled back')
             controller.cost(key,compute=compute_time)
@@ -649,16 +629,13 @@ def _evaluate(store, record, compute, shape, budget, *, context, controller,
 
 def _policy(value):
     if value is None: return CachePolicy()
-    if not isinstance(value,CachePolicy): raise TectonicsError("typed CachePolicy required")
     return value
 
 
 def _prepare_reuse(store, cache_policy, nbytes, controller, operation, backend, context):
     policy = _policy(cache_policy)
     if store is None: return policy, None, False, None, context
-    if not isinstance(store,ArrayStore): raise TectonicsError("store must be an ArrayStore")
     control = _controller(store) if controller is None else controller
-    if not isinstance(control,ReuseController): raise TectonicsError("typed ReuseController required")
     admission_key = (operation,backend,nbytes.bit_length(),store.limits.chunk_bytes,
                      store.compression,policy)
     use = policy.mode == "always"
@@ -683,9 +660,6 @@ def _prepare_reuse(store, cache_policy, nbytes, controller, operation, backend, 
 
 def _direct(compute, control, admission_key, policy, cancel, context=None, backend=None):
     check_event(cancel, 'caller cancelled; completed publications are not rolled back')
-    if context is not None:
-        if not isinstance(context,ExecutionContext) or context.backend != backend:
-            raise TectonicsError("context/backend mismatch")
     start=time.perf_counter()
     result=compute()
     duration=time.perf_counter()-start
@@ -725,8 +699,6 @@ def cached_temperature(depth_m, age_s, parameters: ThermalParameters, *,
     with resource.reserve(16*(elements(ds)+elements(ts))):
         depth,dh = _capture(depth_m,"depth",nonnegative=True)
         age,ah = _capture(age_s,"age",nonnegative=True)
-        if not isinstance(parameters,ThermalParameters):
-            raise TectonicsError("explicit ThermalParameters required")
         with resource.reserve(cooling_work_bytes(ds,ts)):
             record = _invocation_record("half-space-temperature-v2",{"depth":depth,"age":age},
                 asdict(parameters),backend,context=ctx,digests={"depth":dh,"age":ah})
@@ -741,8 +713,6 @@ def cached_plate_temperature(depth_m, age_s, parameters, *, cell_bottom_m=None,
     """Same verified auto-reuse policy as half-space cooling, including cell means."""
     from atlas_tectonics.plates.cooling import finite_plate_temperature, plate_cooling_work_bytes
     from atlas_tectonics.planet.parameters import PlateCoolingParameters
-    if type(parameters) is not PlateCoolingParameters:
-        raise TectonicsError('explicit PlateCoolingParameters required')
     wait_timeout = _timeout(wait_timeout); check_event(cancel, 'caller cancelled; completed publications are not rolled back')
     if budget is None and isinstance(store, ArrayStore):
         budget = store._budget
@@ -818,8 +788,6 @@ def cached_compaction_response(void_ratio, stress_pa, maximum_stress_pa, new_str
         store=None, budget=None, context=None, controller=None, cache_policy=None, cancel=None, wait_timeout=30.):
     """History-aware constitutive reuse; cheap calculations auto-bypass persistence."""
     from atlas_tectonics.mechanics.compaction import CompactionParameters, compaction_response
-    if type(parameters) is not CompactionParameters:
-        raise TectonicsError('explicit CompactionParameters required')
     wait_timeout = _timeout(wait_timeout); check_event(cancel, 'caller cancelled; completed publications are not rolled back')
     if budget is None and isinstance(store, ArrayStore):
         budget = store._budget
@@ -887,13 +855,10 @@ def cached_column_load_change(reference, current, gravity_m_s2, *, store=None,
 def cached_flexure(operator: PeriodicFlexure, load_pa, *, store: ArrayStore | None = None,
                    budget=None, context=None, controller=None, cache_policy=None,
                    cancel=None, wait_timeout=30.):
-    if not isinstance(operator,PeriodicFlexure): raise TectonicsError("explicit PeriodicFlexure required")
     wait_timeout = _timeout(wait_timeout); check_event(cancel, 'caller cancelled; completed publications are not rolled back')
     if budget is None and isinstance(store, ArrayStore):
         budget = store._budget
     shape = _shape(load_pa)
-    if not shape or shape[-1] != operator.grid.cells:
-        raise TectonicsError("load final dimension must equal grid cells")
     policy,control,use,admission_key, ctx = _prepare_reuse(store,cache_policy,8*elements(shape),controller,"flexure","fft", context)
     if not use:
         load = load_pa.array if type(load_pa) is PreparedInput else load_pa
@@ -912,8 +877,6 @@ def cached_flexure(operator: PeriodicFlexure, load_pa, *, store: ArrayStore | No
 def cached_finite_flexure(operator, load_pa, *, store=None, budget=None, context=None,
                          controller=None, cache_policy=None, cancel=None, wait_timeout=30.):
     """Verified reuse of the distinct continuous regional operator and derivatives."""
-    if type(operator) is not FiniteRegionFlexure:
-        raise TectonicsError('explicit FiniteRegionFlexure required')
     wait_timeout = _timeout(wait_timeout); check_event(cancel, 'caller cancelled; completed publications are not rolled back')
     if budget is None and isinstance(store, ArrayStore):
         budget = store._budget
@@ -973,16 +936,12 @@ def cached_regional_transport(thickness_m, face_velocity_m_s, grid, duration_s, 
     frame/grid, interval, scheme and compiler as well as interior data. The packed
     result is a versioned transfer format, not a lower-precision representation.
     """
-    from atlas_tectonics.regional.regional import (advect_regional, regional_work_bytes, _validate_definition,
+    from atlas_tectonics.regional.regional import (advect_regional, regional_work_bytes,
                            pack_regional_result, unpack_regional_result)
     from atlas_tectonics._validation import scalar
-    _validate_definition(grid,left,right,scheme,backend)
     dt=scalar(duration_s,"duration_s",nonnegative=True)
     wait_timeout=_timeout(wait_timeout); check_event(cancel, 'caller cancelled; completed publications are not rolled back')
     if budget is None and isinstance(store,ArrayStore): budget=store._budget
-    shapes=(_shape(thickness_m),_shape(face_velocity_m_s))
-    if shapes != ((grid.cells,),(grid.cells+1,)):
-        raise TectonicsError("expected N thicknesses and N+1 face velocities")
     size=2*grid.cells+9
     policy,control,use,admission_key, ctx=_prepare_reuse(store,cache_policy,8*size,controller,
                                                   "regional-"+scheme,backend, context)
@@ -1029,7 +988,6 @@ def cached_material_transport(state, face_velocity_m_s, duration_s, *, left, rig
     wait_timeout=_timeout(wait_timeout);check_event(cancel, 'caller cancelled; completed publications are not rolled back')
     if budget is None and isinstance(store,ArrayStore):budget=store._budget
     n=state.grid.cells;c=len(state.cohorts)
-    if _shape(face_velocity_m_s)!=(n+1,):raise TectonicsError('N+1 velocities required')
     shape=(c,2*n+9);size=elements(shape)
     policy,control,use,admission_key, ctx=_prepare_reuse(store,cache_policy,8*size,controller,
                                                    'material-'+scheme,backend, context)

@@ -144,10 +144,6 @@ def _accounts(plan, state, occupied, kind):
     resident_water = math.fsum(areas*state.cell_values[:, p+2])
     _close(heat[5], resident_energy, scale, 'represented enthalpy', relative=HEAT_RELATIVE_TOLERANCE)
     _close(water[2], resident_water, max(float(water[0]), np.finfo(float).tiny), 'represented water')
-    if kind == 'history':
-        pass
-    else:
-        _, _ = heat[6:8], water[3:5]
 
 
 def restore_ocean(plan, arrays, meta, *, time_s, intervals, motion_parent_id,
@@ -166,10 +162,8 @@ def restore_ocean(plan, arrays, meta, *, time_s, intervals, motion_parent_id,
         meta[key]
     meta['motion_parent_id']
     meta['thermal_parent_id']
-    if (meta['schema'] != _SCHEMA or meta['kind'] != kind or meta['plan_id'] != plan.plan_id
-            or meta['motion_plan_id'] != plan.spreading.plan_id
-            or type(meta['time_s']) is not float or meta['time_s'] != end
-            or meta['intervals'] != count or meta['motion_parent_id'] != motion_parent_id
+    if (meta['time_s'] != end or meta['intervals'] != count
+            or meta['motion_parent_id'] != motion_parent_id
             or meta['thermal_parent_id'] != thermal_parent_id):
         raise TectonicsError('incompatible ocean checkpoint source/clock/parent binding')
     n, p = plan.spreading.grid.cells, len(plan.spreading.phases)

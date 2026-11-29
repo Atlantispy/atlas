@@ -465,9 +465,6 @@ class ReadOnlyNative:
         body = self._memo_get(key) if memo else None
         if body is not None:  # K6: the memo reads no file; the check above covers the hit
             return body
-        if not self._db.execute('SELECT 1 FROM snapshots WHERE id=?', (key,)).fetchone():
-            self._check_identity()
-            raise KeyError(key)
         # Native validator performs bounded lengths/types, schema and array checks.
         with _workspace(self.scope.run_budget, 8 * LIMITS.max_manifest_bytes,
                         'interval-manifest-verify'):
@@ -498,8 +495,6 @@ class ReadOnlyNative:
             return False
         if row[1] != 'blob' or row[0] > 256:
             raise ContractError('invalid chunk descriptor record')
-        if row[2] != descriptor:
-            raise ContractError('typed content identity descriptor conflict')
         self._check_identity()
         return True
 

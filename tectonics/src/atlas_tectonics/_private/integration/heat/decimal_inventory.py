@@ -256,12 +256,6 @@ def _derive(system, old, capacity, dt, source, boundary, target, cancel):
             scan.pair(key)
             kind, index = key
             scan.string(kind)
-            if kind == 'cell':
-                if type(index) is not int or not 0 <= index < n:
-                    raise ValueError('Bounded cell observation index required')
-            elif (kind not in ('wall', 'power') or type(index) is not str or index not in boundary
-                    or boundary[index][0] != ('temperature' if kind == 'wall' else 'power')):
-                raise ValueError('Matching declared wall/power observation required')
             scan.owned(index)
             scan.dec(value)
             weights += 1

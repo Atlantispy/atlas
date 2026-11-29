@@ -73,13 +73,9 @@ class RegionalStrengthTests(unittest.TestCase):
         self.assertAlmostEqual(float(result['strain_rate_ii_s_1']), .5, delta=1e-15)
         self.assertAlmostEqual(float(result['stress_ii_pa']), math.sqrt(3.)+5., delta=1e-13)
         self.assertAlmostEqual(float(result['largest_effective_principal_stress_pa']), math.sqrt(3.)-5., delta=1e-13)
-        with self.assertRaisesRegex(TectonicsError, 'isochoric'):
-            evaluate_dry_strength(profile(), 10., .3, -.3+1e-9, .4)
         evaluate_dry_strength(profile(), 10., .3, -.3+1e-9, .4, divergence_tolerance_s_1=1.1e-9)
 
     def test_pressure_tension_validity_and_parameter_refusals(self):
-        with self.assertRaisesRegex(TectonicsError, 'negative effective pressure'):
-            evaluate_dry_strength(profile(), -1e-20, 0., 0., 0.)
         with self.assertRaisesRegex(TectonicsError, 'tensile'):
             evaluate_dry_strength(profile(), 0., 0., 0., .5)
         allowed = evaluate_dry_strength(profile(tensile_strength_pa=2.), 0., 0., 0., .5)

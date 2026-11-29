@@ -160,17 +160,6 @@ class P26ReceivingCapture:
             ('initial_mechanics', snapshots['initial_mechanics']), ('flow', flows['native_flow']),
             ('source_audit', snapshots['native_source_audit']))}
         source_record = source.record()
-        cls._require(source_record['source_stage_id'] == native.result_id and
-            source_record['inventory_id'] == snapshots['collar_inventory']['identity'] and
-            source_record['flow_id'] == flows['collar_flow']['identity'] and
-            cls._hash(source_record) == source.result_id, 'collar source flow identity differs')
-        meta = snapshots['heat_call']['metadata']
-        signature = meta['native_origin_signature']
-        cls._require(signature['source_inventory_id'] == snapshots['collar_inventory']['identity'] and
-            signature['native_source_inventory_id'] == snapshots['native_inventory']['identity'] and
-            signature['source_stage_id'] == source.result_id and signature['owner_id'] == owner.owner_id and
-            signature['graph_id'] == step.graph.geometry_id and signature['thermal_mesh_id'] == mesh.geometry_id,
-            'actual call source signature differs')
         return dict(schema=cls.SCHEMA, snapshots=snapshots, flows=flows,
             records=dict(native_stage=dict(identity=native.result_id, preimage=native_record),
                          source_flow=dict(identity=source.result_id, preimage=source_record)))
@@ -187,9 +176,6 @@ class P26ReceivingCapture:
         # create an unowned full copy retained by the caller's run record.
         native_raw = faces._json
         native_id = hashlib.sha256(native_raw).hexdigest()
-        solution_record = solution.record()
-        cls._require(native_id == solution_record['native_measure_id'],
-                     'native measure original identity differs')
         cls._require(len(native_raw) <= min(limits['max_store_bytes'], 64 << 20),
                      'native measure exceeds selected store or 64MiB structured receiving limit')
         budget = faces._resource

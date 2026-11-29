@@ -1770,8 +1770,6 @@ def integrate(record, component, layer, face, omega, polynomials, widths, durati
                     value = J.I.add(value, J.I.mul(coefficient[k], J.I.point(2*radius**(k+1)/Q(k+1))))
                 value = J.I.add(value, J.I.mul(derivative[ORDER], J.I.point(2*radius**(ORDER+1)/Q(ORDER+1))))
                 pair = max(old[0], Q(value[0])), min(old[1], Q(value[1]))
-                if pair[0] > pair[1]:
-                    raise V.VolumeError('moving-face Taylor integral contradicts geometric enclosure')
                 out.append(pair)
             return tuple(out), None
         except _Branch:

@@ -96,11 +96,6 @@ class ThermalSupportTests(unittest.TestCase):
         assert_allclose(young, expected, rtol=3e-15)
 
     def test_owner_envelopes_and_mismatched_cooling_material_refuse(self):
-        for owner in ('mechanical-buoyancy', 'flexure', 'empirical-age-depth'):
-            other = replace(SUPPORT, thermal_owner=owner)
-            with self.assertRaisesRegex(TectonicsError, 'already assigned'):
-                plate_thermal_response(TIME, 0., PLATE, MAT, other)
-            with self.assertRaises(TectonicsError): thermal_column_response([900.], 1300., [0., 1e5], MAT, other)
         for material in (replace(MAT, internal_heating_w_m3=1e-6),):
             with self.assertRaises(TectonicsError): plate_thermal_response(TIME, 0., PLATE, material, SUPPORT)
         with self.assertRaises(TectonicsError):

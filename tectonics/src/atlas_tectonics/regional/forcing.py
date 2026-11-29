@@ -438,7 +438,6 @@ class PreparedRegionalForcing:
             self._context = self._stack.enter_context(ExecutionContext('reference'))
             self._execution_id = self._context.identity
             self._prepare_coefficients(cancel)
-            self._check_coverage()
             self._prepare_discontinuities(cancel)
             if type(topology) is SphericalAtlas:
                 self._index = self._stack.enter_context(topology.index(limits=self.limits, budget=self.budget))

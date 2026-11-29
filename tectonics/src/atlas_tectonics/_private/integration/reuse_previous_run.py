@@ -22,7 +22,6 @@ def _case_files(workspace, native_root):
 
 
 def plan(profile, sources, path, pin, override=False, *, previous=None):
-    require(type(override) is bool, 'explicit identity-override flag required')
     previous = F.FreshProfile.read(path, pin) if previous is None else previous
     require(previous.sha256 == pin, 'preselected previous profile differs from its pin')
     row, old = profile.record(), previous.record()

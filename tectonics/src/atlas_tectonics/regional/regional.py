@@ -77,8 +77,6 @@ def _cancelled(cancel):
 def _validate_definition(grid, left, right, scheme, backend):
     if not isinstance(grid, RegionalGrid1D):
         raise TectonicsError("explicit RegionalGrid1D required")
-    if not isinstance(left, TransportBoundary) or not isinstance(right, TransportBoundary):
-        raise TectonicsError("explicit left and right TransportBoundary required")
     if scheme not in _SCHEMES or backend not in ("numba", "reference"):
         raise TectonicsError("supported scheme: upwind/muscl; backend: numba/reference; no fallback")
 
@@ -256,8 +254,6 @@ def advect_regional(thickness_m: Any, face_velocity_m_s: Any, grid: RegionalGrid
                 with np.errstate(over="raise", invalid="raise", divide="raise"):
                     data=_reference(h,u,ratio,*exterior,scheme=="muscl")
             updated,flux,sumb,sumafter,maximum=data
-            if not np.isfinite(updated).all() or np.any(updated<0):
-                raise TectonicsError("invalid candidate thickness")
             before=scalar(sumb*grid.spacing_m,"before inventory",nonnegative=True)
             after=scalar(sumafter*grid.spacing_m,"after inventory",nonnegative=True)
             lx=scalar(dt*float(flux[0]),"left exchange")

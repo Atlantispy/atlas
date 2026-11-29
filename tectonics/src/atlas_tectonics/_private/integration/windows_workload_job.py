@@ -131,13 +131,9 @@ class WindowsJob:
             limits = EXTENDED_LIMITS()
             limits.BasicLimitInformation.LimitFlags = KILL_ON_CLOSE
             checked(self.api.SetInformationJobObject(self.handle, 9, ctypes.byref(limits), ctypes.sizeof(limits)))
-            self.verify_limits()
         except BaseException:
             self.close()
             raise
-
-    def verify_limits(self):
-        pass
 
     def launch(self, command, env, cwd):
         import _winapi

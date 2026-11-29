@@ -38,13 +38,6 @@ def exact_face(matrix, target, keys, base_keys, signed_tau, conversion, *,
     K._require_gmp()
     INVENTORY.check(cancelled)
     m, n = len(matrix), len(target)
-    if (type(keys) not in (list, tuple) or len(keys) != m or type(base_keys) not in (list, tuple)
-            or len(base_keys) != 2 or base_keys[0] == base_keys[1]
-            or type(base_observations) not in (list, tuple) or len(base_observations) != 2
-            or any(type(row) not in (list, tuple) or len(row) != n for row in base_observations)
-            or type(gradient) not in (list, tuple) or len(gradient) != n
-            or type(conversion) not in (list, tuple) or len(conversion) != m):
-        raise ValueError('Matching keys, two base vectors, gradient and conversions required')
     largest = 1
     for rows in (matrix, base_observations, (target, gradient, conversion, (signed_tau,))):
         for row in rows:

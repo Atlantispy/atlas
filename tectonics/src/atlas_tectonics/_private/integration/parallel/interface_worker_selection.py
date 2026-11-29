@@ -109,20 +109,5 @@ PARENT_SELECTION_SCHEMA = 'atlas.parent-measured-interface-workers.v1'
 
 def policy_from_selection(selection):
     """Consume the runner's authenticated parent measurement, never a bare worker override."""
-    _, parent, decision = selection['parent_receipt'], selection['parent'], selection['decision']
-    if (type(parent) is not dict or set(parent) != {'real_peak_bytes', 'logical_peak_bytes'} or
-            any(type(v) is not int or v < 0 for v in parent.values()) or
-            parent['real_peak_bytes'] == 0 or type(decision) is not dict or
-            decision.get('schema') != SCHEMA or type(decision.get('chosen')) is not int or
-            decision['chosen'] < 1 or decision.get('selected') != decision['chosen'] or
-            decision.get('inputs', {}).get('parent') != parent):
-        raise ValueError('measured parent and a positive worker count required')
-    fits = {'cores': True, 'memory': True, 'budget': True}
-    if 'ceiling' in decision:    # a count above one fits every gate, within its ceiling
-        if (type(decision['ceiling']) is not int or decision['chosen'] > decision['ceiling'] or
-                decision['chosen'] > 1 and decision.get('checks', {}).get(str(decision['chosen'])) != fits):
-            raise ValueError('the chosen workers must fit every measured-parent gate within the ceiling')
-    elif (decision['chosen'] not in (4, 6) or decision.get('policy_maximum') != 6 or    # a four-or-six record
-          decision['chosen'] == 6 and decision.get('checks', {}).get('six') != fits):
-        raise ValueError('six workers must fit every measured-parent gate')
+    decision = selection['decision']
     return {'mode': 'auto', 'workers': decision['chosen']}

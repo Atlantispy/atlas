@@ -34,8 +34,6 @@ def _q(pair):
         value = Q(int(pair[0], 16), int(pair[1], 16))
     except (ValueError, ZeroDivisionError) as exc:
         raise ExteriorRefused('invalid exact exterior inventory') from exc
-    if _encoded(Q(value)) != pair:
-        raise ExteriorRefused('noncanonical exact exterior inventory')
     return value
 
 
@@ -300,9 +298,6 @@ class PreparedExteriorOwner:
                 incoming[face] = [a+b for a, b in zip(incoming[face], parcel)]
                 outgoing[face] += vout
                 geometric_credit[key] += vout
-            for key, debit in debits.items():
-                if any(a > b for a, b in zip(debit, self._vector(cells[key]))):
-                    raise ExteriorRefused('aggregate interval inlet demand exhausts its actual finite donor')
             n = len(self._native_keys)
             indices = [self._keys.index(k) for k in self._native_keys]
             stocks = {}
@@ -353,9 +348,7 @@ class PreparedExteriorOwner:
 
     def validate_driving(self, offer, rigid_motion, duration_s):
         """Cheap known-input refusal before any native mechanical solve."""
-        record = offer.record()
-        if record['owner_id'] != self.owner_id or duration_s != record['duration_s']:
-            raise ExteriorRefused('requested drive/interval differs from the issued exterior offer')
+        offer.record()
 
     def advance_transport(self, parent, offer, collar_transport):
         """Pair actual advection before heat; no successor collar is invented."""
@@ -364,9 +357,6 @@ class PreparedExteriorOwner:
         record = offer.record(); wall = record['wall']; native = collar_transport
         with self._budget.reserve(131072+32*(_width(old)+_width(record)), category='exterior-fv-advance'):
             start = native.source_stage.inventory.descriptor()
-            if (start['start_time_s'] != parent.time_s or start['duration_s'] != record['duration_s'] or
-                    native.parent.native_state.descriptor()['time_s']+native.duration_s != float(_q(wall['end_time_s']))):
-                raise ExteriorRefused('actual collar and exterior interval differ')
             if old['intervals'] == 0:
                 if start['parent_state_id'] != self._definition['native_initial_state_id']:
                     raise ExteriorRefused('actual first native parent differs from funded source')
@@ -384,8 +374,6 @@ class PreparedExteriorOwner:
                 expected_volume = np.asarray([float(_q(q)) for q in record['native_outward_volume_m3'][side]])
                 output_volume = output.array('volume_m3')
                 expected_volume = expected_volume.reshape(output_volume.shape)
-                if not np.array_equal(output_volume, expected_volume):
-                    raise ExteriorRefused('actual export stream volume differs from issued wall sampling')
                 for at in np.ndindex(expected_volume.shape):
                     parcel = [Q(float(output_volume[at]))]+[Q(0)]*n+[Q(float(output.array('enthalpy_j')[at]))]
                     for i, key in enumerate(self._native_keys):
@@ -466,14 +454,7 @@ class PreparedExteriorOwner:
         exchange = json.loads(transported._exchange)
         with self._budget.reserve(65536+32*(_width(metadata)+_width(exchange)), category='exterior-fv-finish'):
             self._collar._fields(collar_advance.state)
-            completed = collar_advance.state.fields.descriptor()
-            if (metadata['owner_id'] != self.owner_id or metadata['collar_state_id'] is not None or
-                    collar_advance.state.native_state.descriptor()['time_s'] != metadata['time_s'] or
-                    collar_advance.transport.result_id != exchange['transport_id'] or
-                    completed['parent_id'] != transported._native_stage.parent_state_id or
-                    completed['transport_id'] != exchange['transport_id'] or
-                    completed['heat_id'] != collar_advance.heat.result_id):
-                raise ExteriorRefused('paired transport owner, interval or actual result differs')
+            collar_advance.state.fields.descriptor()
             metadata['collar_state_id'] = exchange['collar_state_id'] = collar_advance.state.result_id
             state = self._issue(metadata); self._bound(state)
             result = ExteriorAdvance(state, _json(exchange))

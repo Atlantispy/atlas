@@ -34,8 +34,6 @@ def ratio(residual, scale):
 
 def departure(theta0, size):
     theta = np.asarray(theta0)
-    if theta.dtype.kind not in "fiu" or theta.shape != (size,) or not np.all(np.isfinite(theta)):
-        raise ValueError("initial temperature departure must be finite and real, one value per material point")
     return theta.astype(float)
 
 

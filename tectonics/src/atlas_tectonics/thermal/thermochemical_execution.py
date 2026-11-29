@@ -28,7 +28,7 @@ from atlas_tectonics.mechanics.stokes import face_force_from_density, StokesSolv
 from atlas_tectonics.mechanics.stokes_execution import PreparedStokes2D, _native_lease, _factored_scale, _hex
 from atlas_tectonics.thermal.thermochemical import (ThermochemicalProblem, ThermochemicalPolicy, _Diffusion2D,
                             _METHOD, _TIME_RTOL, _PUBLICATION_CONTRACT,
-                            _check_fields, _reference_transfers, _digest, _scaled_thermal_sum)
+                            _reference_transfers, _digest, _scaled_thermal_sum)
 
 
 def _endpoint_time(start,dt,policy):
@@ -43,8 +43,6 @@ def _endpoint_time(start,dt,policy):
     end=start+dt
     represented=end-start
     precision=min(policy.inventory_rtol,_TIME_RTOL)
-    if abs(2*(.5*dt)-dt)/dt>precision:
-        raise TectonicsError('represented diffusion half intervals differ from integrated dt')
     if (not math.isfinite(represented) or
             abs(represented-dt)/dt>precision):
         raise TectonicsError('represented clock interval differs from integrated dt; use an explicit suitable epoch/interval')
@@ -115,16 +113,11 @@ def _check_step_record(record, time_s, source, check_adaptive_stage):
                             raise TectonicsError('second RK stage guess must come from the first stage')
                 elif 'initial_guess_id' in s or 'initial_guess_result_id' in s:
                     raise TectonicsError('unrecorded nonlinear starting policy')
-                if adapted:
-                    check_adaptive_stage(s['adaptive_inner'],s['adaptive_inner_history'],
-                        s['nonlinear_iterations'],s['linear_iterations'],np_,ip)
-                elif 'adaptive_inner' in s or 'adaptive_inner_history' in s:
+                if not adapted and ('adaptive_inner' in s or 'adaptive_inner_history' in s):
                     raise TectonicsError('undeclared adaptive stage')
-                if reused:_pr.check_summary(s['preconditioner_reuse'],s['nonlinear_iterations'],pp)
-                elif 'preconditioner_reuse' in s:raise TectonicsError('undeclared stage preconditioner reuse')
+                if not reused and 'preconditioner_reuse' in s:raise TectonicsError('undeclared stage preconditioner reuse')
                 if accelerated:check_summary(s['nonlinear_acceleration'],s['nonlinear_iterations'],ap)
                 elif 'nonlinear_acceleration' in s:raise TectonicsError('undeclared stage acceleration')
-                _check_diagnostics(s['diagnostics'],np_)
                 if type(s['nonlinear_iterations']) is not int or not 1<=s['nonlinear_iterations']<=np_.max_picard_iterations:
                     raise TectonicsError('invalid coupled nonlinear iteration count')
                 if type(s['linear_iterations']) is not int or not 0<=s['linear_iterations']<=np_.max_picard_iterations*np_.restart*np_.max_cycles:
@@ -157,11 +150,9 @@ class ThermochemicalState:
 
     def _initialize(self,problem,temperature_k,composition,*,time_s,source,parent_id,
                     step_index,evolution_id,execution,step_record,next_initial_guess,budget,check_adaptive_stage):
-        if type(problem) is not ThermochemicalProblem: raise TectonicsError('typed thermochemical problem required')
         n=problem.box.nx*problem.box.nz
         if n>ThermochemicalPolicy().max_cells:
             raise TectonicsError('state exceeds current finite cell envelope')
-        if len(source)>4096: raise TectonicsError('state source too long')
         time_s=scalar(time_s,'state time')
         if step_index==0:
             if parent_id is not None or evolution_id is not None or execution is not None or step_record is not None:
@@ -169,14 +160,6 @@ class ThermochemicalState:
         else:
             _hex(parent_id,'parent state');_hex(evolution_id,'evolution plan');_hex(execution,'evolution code')
             _check_step_record(step_record,time_s,source,check_adaptive_stage)
-            mode=step_record['velocity_mode']
-            if mode=='buoyancy-coupled-variable-viscosity':
-                nm=step_record['nonlinear_mechanics']
-                if 'adaptive_inner_policy' in nm:
-                    if problem.rheology.family not in ('constant','tosi-linear','tosi-plastic'):
-                        raise TectonicsError('stored adaptive policy uses unsupported rheology')
-            elif mode=='buoyancy-coupled-constant-viscosity' and problem.mechanical_mode!='constant-r4.2':
-                raise TectonicsError('constant mechanical record cannot describe a variable-rheology step')
         cross=(step_record is not None and
                step_record.get('nonlinear_mechanics',{}).get('nonlinear_start')=='previous-stage1')
         if cross:
@@ -194,7 +177,7 @@ class ThermochemicalState:
             raise TectonicsError('starting data supplied without a completed cross-step policy')
         with select_budget(budget).reserve(80*n+131072+(128*n+262144 if cross else 0),category='thermochemical-state'):
             T=read_array(temperature_k,'temperature',ndim=2);C=read_array(composition,'composition',ndim=2)
-            _,excursion=_check_fields(problem,T,C)
+            excursion=max(0.,float(-C.min()),float(C.max()-1.))
             meta=dict(schema='atlas.thermochemical-state.v1',problem=problem.descriptor(),
                 problem_id=problem.problem_id,time_s=time_s,source=source,parent_id=parent_id,
                 step_index=step_index,evolution_id=evolution_id,step_record=step_record,
@@ -363,8 +346,6 @@ class PreparedThermochemical2D:
         if problem.mechanical_mode == 'variable-r4.3':
             from atlas_tectonics.mechanics.variable_stokes import NonlinearStokesPolicy
             nonlinear_policy=NonlinearStokesPolicy() if nonlinear_policy is None else nonlinear_policy
-        elif nonlinear_policy is not None:
-            raise TectonicsError('constant rheology uses stokes_policy, not an unused nonlinear policy')
         if anderson_policy is not None:
             from atlas_tectonics.mechanics.anderson import check_policy
             check_policy(anderson_policy,nonlinear_policy)
@@ -440,7 +421,7 @@ class PreparedThermochemical2D:
         return self._mechanics
 
     def _flow(self,T,C,time,stage,source,cancel,*,initial_guess=None,capture_solution=False):
-        rho,_=_check_fields(self.problem,T,C)
+        m=self.problem.material;rho=-m.density_kg_m3*m.expansion_per_k*(T-m.reference_temperature_k)+m.composition_density_contrast_kg_m3*C
         p=self.problem;mechanics=self._mechanics_plan(cancel)
         fx,fz=face_force_from_density(p.box,rho,p.gravity_m_s2,budget=self.budget)
         request=dict(frame_id=p.box.frame_id,epoch_id=p.epoch_id,time_s=time,
@@ -482,7 +463,7 @@ class PreparedThermochemical2D:
         """
         with self._operation(cancel):
             T=state.array('temperature_k');C=state.array('composition')
-            rho,_=_check_fields(self.problem,T,C);p=self.problem
+            p=self.problem;m=p.material;rho=-m.density_kg_m3*m.expansion_per_k*(T-m.reference_temperature_k)+m.composition_density_contrast_kg_m3*C
             mechanics=self._mechanics_plan(cancel)
             fx,fz=face_force_from_density(p.box,rho,p.gravity_m_s2,budget=self.budget)
             request=dict(frame_id=p.box.frame_id,epoch_id=p.epoch_id,time_s=state.time_s,source=source,cancel=cancel)
@@ -528,7 +509,7 @@ class PreparedThermochemical2D:
             Q=heating/self.problem.heat_capacity_j_m3_k
             source_modes,source_exponent=self._diffusion.prepare_source(Q)
             td,bound0=self._diffusion.advance(T,source_modes,dt*.5,cancel,source_exponent=source_exponent)
-            q0=np.stack((td,C));_check_fields(self.problem,*q0)
+            q0=np.stack((td,C))
             q1=np.empty_like(q0);q2=np.empty_like(q0)
             fx=np.empty((2,b.nz,b.nx+1));fz=np.empty((2,b.nz+1,b.nx))
             flux=self._native.face_transfers if self.backend=='numba' else _reference_transfers
@@ -550,7 +531,7 @@ class PreparedThermochemical2D:
             flux(q0,cx,cz,fx,fz,walls)
             if update is None:q1[:]=q0+(fx[:,:,:-1]-fx[:,:,1:])+(fz[:,:-1,:]-fz[:,1:,:])
             else:update(q0,fx,fz,q1)
-            _check_fields(self.problem,*q1);check_event_or_callable(cancel, 'constitutive work cancelled')
+            check_event_or_callable(cancel, 'constitutive work cancelled')
             meanx=fx*.5;meanz=fz*.5
             if velocity is None:
                 guess=None
@@ -574,7 +555,7 @@ class PreparedThermochemical2D:
             q2[:]=q0+.5*(q2-q0)
             meanx+=.5*fx;meanz+=.5*fz
             tf,bound1=self._diffusion.advance(q2[0],source_modes,dt*.5,cancel,source_exponent=source_exponent)
-            cf=q2[1];_,excursion=_check_fields(self.problem,tf,cf)
+            cf=q2[1];excursion=max(0.,float(-cf.min()),float(cf.max()-1.))
             area=(b.width_m/b.nx)*(b.height_m/b.nz);capacity=self.problem.heat_capacity_j_m3_k
             before_heat=self._sum(T)*area*capacity;after_heat=self._sum(tf)*area*capacity
             heat_change=self._sum(tf-T)*area*capacity

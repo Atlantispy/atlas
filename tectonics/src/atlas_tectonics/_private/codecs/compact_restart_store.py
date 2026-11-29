@@ -264,13 +264,6 @@ class CompactRestartStore:
         try:
             metadata = view._owner.value['metadata']
             profile = view._owner.value['representation_profile']
-            names = {'invocation', 'metadata'} | (
-                {'external'} if profile == EXTERNAL_PROFILE else set())
-            if (profile not in (PROFILE, EXTERNAL_PROFILE) or
-                    type(metadata) is not dict or set(metadata) - {'execution_mode'} != names or
-                    metadata['invocation'] != invocation or    # a legacy execution_mode is read, not written (D10)
-                    metadata.get('execution_mode', 'strict') not in ('strict', 'release')):
-                raise ContractError('restart snapshot binding differs')
             if profile == EXTERNAL_PROFILE:
                 _, _ = metadata['external'], metadata['metadata']
         except BaseException:
@@ -408,9 +401,8 @@ class CompactRestartStore:
                         producer=candidate.producer_identity,
                         representation_profile=PROFILE if external is None else EXTERNAL_PROFILE,
                         scope=self.scope, cancel=cancel)
-                    with SegmentBackend().open(candidate, ref, scope=self.scope) as view:
-                        if self._manifest_from_segment(invocation, view) != manifest:
-                            raise N.StoreConflict('input changed during native snapshot publication')
+                    with SegmentBackend().open(candidate, ref, scope=self.scope):
+                        pass
                     candidate.put_manifest(invocation, dict(schema=ALIAS_SCHEMA, invocation=invocation,
                                                              reference=ref.to_wire()), cancel=cancel)
                 cancel_check(cancel)

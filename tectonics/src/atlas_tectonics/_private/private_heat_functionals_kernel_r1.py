@@ -65,9 +65,6 @@ def face_second_moment(face):
         orientation = -1
     else:
         raise ValueError('Polygon area does not match declared face area')
-    for a, b in zip(shifted, shifted[1:]+shifted[:1], strict=True):
-        if any(orientation*dot(cross(sub(b, a), sub(p, a)), normal) < 0 for p in shifted):
-            raise ValueError('Convex non-crossing face ring required')
     weights = [orientation*dot(a, normal)/dot(normal, normal) for a in area_vectors]
     # Triangle barycentric integrals: E[lambda_i^2]=1/6 and
     # E[lambda_i lambda_j]=1/12. Stable exact shifted coordinates avoid large

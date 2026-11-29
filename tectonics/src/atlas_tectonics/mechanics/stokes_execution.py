@@ -173,8 +173,6 @@ class StokesSolution:
 
     def __init__(self,metadata,arrays):
         try:
-            if metadata['method']!=_METHOD or metadata['boundary']!=_BOUNDARY or metadata['gauge']!=_GAUGE:
-                raise TectonicsError('unsupported Stokes result equation/boundary/gauge')
             box = StokesBox2D(**metadata['box'])
             scales = DiffusiveScales(**metadata['scales'])
             r = metadata['rheology']
@@ -184,10 +182,6 @@ class StokesSolution:
                 raise TectonicsError('Stokes profile identity mismatch')
             _scaling(box,scales,profile)
             policy = StokesSolvePolicy(**metadata['policy'])
-            if metadata['physical_validation'] is not False or metadata['R4_complete'] is not False:
-                raise TectonicsError('unsupported Stokes acceptance claim')
-            if metadata['units']!='SI: m, s, Pa, N/m^3; Cartesian x-right, z-up':
-                raise TectonicsError('unknown Stokes result units')
             for key in ('context_id','plan_id'):
                 _hex(metadata[key],key)
             for key in ('forcing_source','epoch_id'):
@@ -198,8 +192,6 @@ class StokesSolution:
             # Historical snapshots retain their original gate meaning and bytes.
             # Only new records claim the post-conversion SI publication contract.
             if 'publication_contract' in metadata:
-                if metadata['publication_contract'] != 'atlas.stokes-published-si-gates.v1':
-                    raise TectonicsError('unknown Stokes publication contract')
                 scalar(metadata['force_amplitude_n_m3'],'SI force amplitude',nonnegative=True)
             # This is a numerical record, not permission to turn tolerance failure
             # into a pass on restore. Check the recorded gate fields as well.
@@ -347,6 +339,11 @@ class PreparedStokes2D:
         exactly once; no hidden density, gravity or slab traction is added.
         time_s/epoch_id label this supplied state and never imply integration.
         """
+        if frame_id!=self.box.frame_id:
+            raise TectonicsError('Stokes forcing frame mismatch; explicitly transform it')
+        for value,name in ((epoch_id,'epoch'),(source,'forcing provenance')):
+            if not isinstance(value,str) or not value.strip() or len(value)>4096:
+                raise TectonicsError('bounded Stokes '+name+' required')
         time_s=scalar(time_s,'forcing snapshot time')
         op=self._op
         # Includes input capture, norm-scaled rhs, full MINRES vectors, FFT work,

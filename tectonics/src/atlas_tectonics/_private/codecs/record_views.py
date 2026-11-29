@@ -1642,8 +1642,6 @@ class CompactRecord:
                     require(high != 0, 'nonminimal binary integer')
                     if highs is not None:
                         highs[i] = high
-        for i in range(self._n('float.value')):
-            require(math.isfinite(floats[i]), 'nonfinite float')
         for i in range(self._n('token.offset')-1):
             a, b = token_offsets[i], token_offsets[i+1]
             require(2 <= b-a <= T.MAX_TOKEN_BYTES, 'token length exceeds bound')

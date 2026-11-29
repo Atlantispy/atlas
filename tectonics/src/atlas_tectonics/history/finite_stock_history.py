@@ -635,7 +635,7 @@ class PreparedW08Workflow:
                                             _history.BODY, 'w08-history-restored-identity')
         out._output_id(deformation_digest) if reuse_digest else out.output_id
         del _identity_funds
-        self._stats['restored_outputs'] += 1
+        self._validate(out); self._stats['restored_outputs'] += 1
         return out
 
     def _output_guard(self,out,*,restored_reference=False):

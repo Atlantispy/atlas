@@ -175,8 +175,6 @@ def _settle(used, first, census, faces, rung):
             first[entry['face_id']] = None
             if bits is not None:
                 continue
-        elif bits is not None and bits < rung:
-            raise AssertionError('Refined certificate is below its offered rung')
         used[entry['face_id']] = bits
 
 

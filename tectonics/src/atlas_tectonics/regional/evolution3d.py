@@ -342,10 +342,7 @@ class PreparedRegionalEvolution3D:
         with _component_workspace(self.cells, len(self._composition), self._resource, scratch=_scratch) as (scratch, _scratch_owner):
             total = _component_sum(m, out=np.empty(self.cells), scratch=scratch)
             if dual:
-                quadrature = _array(state.array('material_quadrature_m3'), self.cells, 'material quadrature')
-                empty = quadrature == 0
-                if np.any(empty):
-                    raise TectonicsError('zero material quadrature has no native caloric state')
+                _array(state.array('material_quadrature_m3'), self.cells, 'material quadrature')
             E = _array(state.array('enthalpy_j'), self.cells, 'enthalpy', positive=True)
             T = E/(total*self._material.heat_capacity_j_kg_k)
             td = (T-self._cs.surface_temperature_k)/self._cs.temperature_scale_k

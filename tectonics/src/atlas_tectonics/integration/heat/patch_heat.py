@@ -100,18 +100,10 @@ def _stored_field_order(values, rows):
 
 def _restore_fields(rows, expected, budget, admits_order):
     try:
-        from atlas_tectonics.integration.material import MAX_SUBLAYERS
-        if (type(rows) is not list or len(rows) > S.MAX_CELLS or
-                (expected is not None and len(rows) != len(expected))):
-            raise S.SupportError('physical column row count does not match its retained support')
         for row in rows:
             if type(row) is not list or len(row) != 4 or type(row[0]) is not str:
                 raise S.SupportError('physical column record needs its key and three arrays')
-            key, h, u, b = row
-            if (any(type(v) is not list for v in (h, u, b)) or
-                    not 1 <= len(h) == len(u) == len(b) <= MAX_SUBLAYERS or
-                    (expected is not None and expected.get(key) != len(h))):
-                raise S.SupportError('physical column layer count does not match its declared profile')
+            _, h, u, b = row
             if any(type(q) is not str for q in (*u, *b)):
                 raise S.SupportError('physical column rationals need canonical strings')
         from atlas_tectonics.integration.resources import select_budget

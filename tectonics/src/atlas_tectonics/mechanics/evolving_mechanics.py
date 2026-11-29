@@ -35,9 +35,6 @@ class RegionalInputContext:
     origin_z_m: float
 
     def __post_init__(self):
-        for key in ('nx', 'nz'):
-            if type(getattr(self, key)) is not int or not 2 <= getattr(self, key) <= 64:
-                raise TectonicsError('mechanical support needs 2..64 cells per direction')
         for key in ('width_m', 'height_m', 'time_s', 'origin_x_m', 'origin_z_m'):
             object.__setattr__(self, key, scalar(getattr(self, key), key,
                                positive=key in ('width_m', 'height_m')))

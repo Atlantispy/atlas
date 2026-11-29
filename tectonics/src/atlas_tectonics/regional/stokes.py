@@ -311,13 +311,9 @@ class MACPlan:
             [c, sparse.csr_matrix((nrigid, nc)), sparse.csr_matrix((nrigid, nrigid)), sparse.csr_matrix((nrigid, ng))],
             [sparse.csr_matrix((ng, a.shape[0])), gauge.T, sparse.csr_matrix((ng, nrigid)), sparse.csr_matrix((ng, ng))]
         ], format="csr")
-        if not np.all(np.isfinite(matrix.data)):
-            raise ValueError("stress-site coefficients overflow the numerical operator")
         check_event_or_callable(cancel, 'regional Stokes calculation cancelled')
         factor_start = perf_counter()
         pressure_mass = .5*self.volume/center.ravel()
-        if not np.all(np.isfinite(pressure_mass)) or np.any(pressure_mass <= 0.):
-            raise ValueError("stress-site viscosity exceeds finite pressure-mass support")
         result = {"_K": k, "_A": a, "matrix": matrix, "_pressure_mass": pressure_mass}
         if self.method == "direct":
             result["_factor"] = splu(matrix.tocsc())

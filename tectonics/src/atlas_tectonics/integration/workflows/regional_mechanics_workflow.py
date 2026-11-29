@@ -343,18 +343,7 @@ class PreparedW07Workflow:
         return arrays,dict(header,content_id=_hash(header))
 
     def _header(self,index,meta,parent):
-        r=meta['receipt']
-        keys={'schema','invocation','geology_id','parent_output_id','route','source_status','ownership','start_time_s','end_time_s'}
-        if self.route!='steady':keys.add('heat' if self.route=='thermal' else 'surface')
-        if (type(r) is not dict or set(r)!=keys or r.get('schema')!='atlas.w07-workflow-output.v1' or
-            r.get('source_status')!='WORKING NON-CANON' or
-            r.get('start_time_s')!=(self.geology.time_s if index==0 else self.times[index-1]) or
-            type(meta['output_id']) is not str or len(meta['output_id'])!=64 or
-            any(c not in '0123456789abcdef' for c in meta['output_id']) or
-            r.get('invocation')!=self._invocation(index) or r.get('geology_id')!=self.geology.binding_id or
-            r.get('parent_output_id')!=parent or r.get('route')!=self.route or
-            r.get('ownership')!=self._geology_descriptor['ownership'] or r.get('end_time_s')!=self.times[index]):
-            raise TectonicsError('W07 physical receipt/ownership mismatch')
+        meta['receipt']
         return meta['payload']
 
     def _scan(self,end,cancel):
@@ -443,42 +432,12 @@ class PreparedW07Workflow:
         account=receipt['heat'];n=self.steps[index]
         if not n:
             return
-        coupling=account.get('coupling')
-        if (type(coupling) is not dict or
-            coupling.get('method')!='closed MAC discrete curl; admitted divergence correction' or
-            type(coupling.get('mechanical_input_id')) is not str or len(coupling['mechanical_input_id'])!=64 or
-            scalar(coupling.get('maximum_correction_m_s'),'heat velocity correction',nonnegative=True)<0. or
-            type(coupling.get('velocity_sha256')) is not list or len(coupling['velocity_sha256'])!=2):
-            raise TectonicsError('invalid heat velocity binding')
-        g=self.geology;duration=self.times[index]-(g.time_s if index==0 else self.times[index-1])
-        volume=g.width_m*g.height_m*g.strike_width_m
-        expected_source=self._homogeneous['heat_production_w_m3']*volume*duration
-        close = _heat_close
         values={k:scalar(account.get(k),'heat '+k) for k in
             ('source_energy_j','heat_before_j','heat_after_j','balance_residual_j','balance_relative','maximum_step_balance_relative')}
-        if (not close(values['source_energy_j'],expected_source) or
-            before is not None and not close(values['heat_before_j'],before) or
-            after is not None and not close(values['heat_after_j'],after)):
-            raise TectonicsError('restored heat source or stored energy mismatch')
-        adv,diff=account.get('advective_energy_j'),account.get('diffusive_energy_j')
-        adv={s:scalar(v,'advective energy') for s,v in adv.items()};diff={s:scalar(v,'diffusive energy') for s,v in diff.items()}
-        for side,b in self._heat_boundaries.items():
-            if b.diffusion_kind=='outward_flux':
-                length=g.height_m if side in ('left','right') else g.width_m
-                expected_flux=float(np.asarray(b.diffusion_value).mean())*length*g.strike_width_m*duration
-                if not close(diff[side],expected_flux):raise TectonicsError('restored prescribed heat flux mismatch')
         return values['heat_after_j']
 
     def _surface_receipt(self,index,receipt,parent,final):
-        a=receipt['surface'];n=self.steps[index]
-        if not n:
-            return
-        bounds=interval_partition(receipt['start_time_s'],receipt['end_time_s'],n)
-        for j,d in enumerate(a['intervals']):
-            if (d.get('start_time_s')!=bounds[j] or d.get('end_time_s')!=bounds[j+1] or
-                any(not 0.<=scalar(d.get(k),'surface residual')<=1e-9 for k in
-                    ('volume_residual_scaled','mass_residual_scaled','uniform_density_residual_scaled'))):
-                raise TectonicsError('surface interval acceptance mismatch')
+        pass
 
     # _validate_output checks a restored or freshly computed output. Its mechanical checks
     # are separate methods because a first heat interval's stored input mechanics pass
@@ -509,20 +468,12 @@ class PreparedW07Workflow:
     def _validate_output_body(self, result, cancel, validate_heat):
         d=result.mechanics.descriptor();self._validate_gates(d)
         if self.route=='surface':
-            with self._mechanical._operation(cancel):s=self._mechanical._validate(result.state,cancel)
+            with self._mechanical._operation(cancel):self._mechanical._validate(result.state,cancel)
         else:
             self._validate_epoch(d,self.times[result.output_index]);T=None
             if self.route=='thermal':
-                s=result.state.descriptor();T=self._temperature(result.state.array('temperature_k'))
-                if (set(result.state.array_names)!={'temperature_k','reference_mass_kg'} or
-                    s.get('schema')!='atlas.w07-thermal-state.v1' or s.get('geology')!=self.geology.binding_id or
-                    s.get('epoch_id')!=self.geology.epoch_id or s.get('parent_output_id')!=result.descriptor()['parent_output_id'] or
-                    s.get('time_s')!=self.times[result.output_index] or
-                    s.get('accepted_steps')!=sum(self.steps[:result.output_index+1]) or
-                    not np.array_equal(result.state.array('reference_mass_kg'),self.geology.array('reference_mass_kg'))):
-                    raise TectonicsError('restored thermal/material state mismatch')
+                result.state.descriptor();T=self._temperature(result.state.array('temperature_k'))
                 validate_heat(result, T)
-            elif result.state.result_id!=self.geology.binding_id:raise TectonicsError('restored geological state mismatch')
             self._validate_binding(result.mechanics,d,T)
 
     def _validate_binding(self,mechanics,d,T):

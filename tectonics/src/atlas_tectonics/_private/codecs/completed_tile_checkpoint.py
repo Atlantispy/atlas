@@ -78,14 +78,7 @@ def reconcile_attempt(output, *, required_terminal=None, ceiling=64000000, tile_
         raise ValueError('attempt accounting start missing or ambiguous')
     summary = summarize_attempt(events, ceiling=ceiling, tile_limit=tile_limit)
     if terminals:
-        position, terminal = terminals[0]
-        if (required_terminal is not None and terminal['stage'] != required_terminal or
-                summary['unfinished_tile'] is not None or
-                terminal.get('attempt_tile_work') != summary['ended_work'] or
-                terminal.get('attempt_tile_work_limit') != ceiling or
-                terminal.get('common_setup_arithmetic_excluded') is not True or
-                any(row.get('stage') in ('TILE_ATTEMPT_BEGIN','TILE_ATTEMPT_END') for row in events[position+1:])):
-            raise ValueError('attempt terminal/accounting differs')
+        _, terminal = terminals[0]
         return dict(summary, terminal=terminal['stage'])
     if required_terminal is not None:
         raise ValueError('required attempt terminal absent')
@@ -180,16 +173,7 @@ class Tiles:
                               (self.generation, band, i, j, k)).fetchone()
         raw, pin = row
         payload = json.loads(raw)
-        pairs = payload.get('volumes')
-        ids = [p[0] for p in pairs]
         result = payload.get('tile_result')
-        if (payload.get('coverage') != 'PASS' or type(result) is not dict or
-                result.get('tile') != [i, j, k] or result.get('band') != band or
-                result.get('tile_components') != len(ids) or result.get('tile_work') != payload['work'] or
-                any(type(result.get(field)) is not int or result[field] < 0
-                    for field in ('zero_tested', 'targets', 'pieces', 'labels')) or
-                result['zero_tested'] > len(ids) or 'peak_reserved_bytes' in result):
-            raise ValueError('checkpoint tile result differs')
         try:
             Fraction(result['shell_volume'])
         except (ValueError, KeyError, TypeError, ZeroDivisionError) as exc:

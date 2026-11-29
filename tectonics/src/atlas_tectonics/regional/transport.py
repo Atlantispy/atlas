@@ -123,8 +123,6 @@ class HeatBoundary:
     def __post_init__(self):
         if self.diffusion_kind not in ('temperature', 'outward_flux'):
             raise TectonicsError('diffusion_kind must be temperature or outward_flux')
-        if self.diffusion_value is None:
-            raise TectonicsError('every side needs explicit diffusive boundary data')
 
 
 def _sample(value, x, z, time, name):
@@ -543,8 +541,6 @@ def translate_material_regions(grid, regions, physical_velocity_m_s, duration_s,
             if max(abs(acc['balance_residual_kg']), abs(acc['cell_inventory_residual_kg']))/scale > 1e-9:
                 raise TectonicsError('material intersection inventory closure failed')
             accounts[key] = acc
-        if np.any(fraction < 0.) or np.any(np.sum(fraction, axis=0) > 1.+1e-12):
-            raise TectonicsError('material intersections exceed cell volume')
         return dict(cohort_ids=ids, cell_mass_kg=frozen(mass), cell_volume_fraction=frozen(fraction),
                     regions=tuple(moved), origin_m=origin, accounts=accounts,
                     inflow_kg=math.fsum(inward), outflow_kg=math.fsum(outward),

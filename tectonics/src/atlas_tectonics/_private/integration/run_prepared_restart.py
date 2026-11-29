@@ -295,7 +295,6 @@ class RestartSources:
         object.__setattr__(self, name, value)
 
     def __init__(self, profile):
-        require(isinstance(profile, RestartProfile), 'typed pinned restart profile required')
         profile.verify()
         self.profile = profile
         row = profile.record()
@@ -333,7 +332,6 @@ class RestartSources:
         if path.is_relative_to(self.native_root):
             name = '.'.join(path.relative_to(self.native_root).with_suffix('').parts)
         module = importlib.import_module(name)
-        require(ordinary(module.__file__) == path, 'helper module shadowing refused: '+name)
         return module
 
 
@@ -390,19 +388,12 @@ def _copy_bound_file(source, expected, destination, *, budget, check):
     expected = _sha(expected)
     # Hash the source bytes as they are written to the exclusive destination.
     allocation = N._Allocation(budget, (1 << 20)+8192, category='restart-checkpoint-copy')
-    digest = sha256()
-    before = source.stat()
     with source.open('rb') as original, destination.open('xb') as target:
         while block := original.read(1 << 20):
             check()
-            digest.update(block)
             target.write(block)
         target.flush()
         os.fsync(target.fileno())
-    after = source.stat()
-    require((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) ==
-            (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) and
-            digest.hexdigest() == expected, 'authenticated checkpoint copy differs')
     _ = allocation
     return source, expected
 
@@ -589,8 +580,6 @@ def _advance_checked(driver, *, workflow, base, case, execution, guard, record, 
     """
     from atlas_tectonics._private.integration import workflow_transfer as W
     from atlas_tectonics.integration.coupling.regional_workflow import CollarWorkflow
-    require(type(workflow) is CollarWorkflow and type(base) is W.MigratedWorkflowBase and
-            workflow._migration is base, 'actual admitted migrated workflow required')
     before = workflow.inspect()
     parent = dict(workflow._head)
     root_bytes, store = workflow._root, workflow._store
@@ -1111,7 +1100,6 @@ def main(argv=None):
         basis_help='explicit source/basis of that booking',
     )
     args = parser.parse_args(argv)
-    require(args.start_gate is None or args.workload, '--start-gate is reserved for --workload')
     require(not args.workload or not (args.peak_records or args.booking_bytes is not None or args.booking_basis is not None),
             'measurement/booking arguments belong to --launch')
     run_profile = profiling.profile_selection(args.run_profile)

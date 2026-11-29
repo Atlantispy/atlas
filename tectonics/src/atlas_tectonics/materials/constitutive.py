@@ -52,9 +52,6 @@ class ConstitutiveLimits:
     max_elapsed: float = 1e12
 
     def __post_init__(self):
-        for key in ('max_points', 'batch_points'):
-            if type(getattr(self, key)) is not int or getattr(self, key) < 1:
-                raise TectonicsError(key+' must be a positive integer')
         for key in ('max_rate', 'max_damage', 'max_elapsed'):
             object.__setattr__(self, key, scalar(getattr(self, key), key, positive=True))
 

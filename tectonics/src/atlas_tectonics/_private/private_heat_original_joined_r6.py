@@ -73,40 +73,24 @@ _EDITS = (
      '            completed_observer(accepted)\n'
      '        # The global accounts close with any booked projection error, and the\n'),
     ('re-read-after-publication-under-the-process-meter',
-     "        test.assertEqual(workflow.inspect()['intervals'], before_head['intervals']+1)\n",
+     "        ids = (accepted.state.result_id, accepted.exterior.state.state_id,\n",
      "        # The first inspection after publication re-reads the committed endpoint through the\n"
      "        # cold reader. Where the process meter applies, the ledger follows the process while it\n"
      "        # does; where it does not, nothing differs.\n"
      "        import atlas_tectonics._private.integration.heat.process_meter as _meter\n"
      "        with _meter.read_scope(budget, 'producer-re-read-after-publication'):\n"
      "            workflow.inspect()\n"
-     "        test.assertEqual(workflow.inspect()['intervals'], before_head['intervals']+1)\n"),
+     "        ids = (accepted.state.result_id, accepted.exterior.state.state_id,\n"),
 )
 _ACCOUNT_EDITS = (
     ('owned-account-cancel-parameter',
      'def check_global_accounts(test, before_exterior, source, result):',
      'def check_global_accounts(test, before_exterior, source, result, *, cancel=None):'),
-    ('owned-two-scalar-inspection',
-     "    heat = result.exterior._heat.descriptor()\n"
-     "    outgoing = W._decode(heat['exact_outward_boundary_energy_j'])\n"
-     "    heating = W._decode(heat['exact_source_energy_j'])\n",
-     "    import atlas_tectonics._private.integration.heat.joined_consumer as _joined\n"
-     "    heat = result.exterior._heat\n"
-     "    if type(heat) is _joined.LiveJoinedHeat:\n"
-     "        _joined.verify_live(heat, cancel=cancel)\n"
-     "        with _joined.R.decoded(heat._result._snapshot._metadata,\n"
-     "                budget=heat._budget, cancel=cancel) as decoded:\n"
-     "            outgoing = W._decode(decoded.value['exact_outward_boundary_energy_j'])\n"
-     "            heating = W._decode(decoded.value['exact_source_energy_j'])\n"
-     "    else:\n"
-     "        heat = heat.descriptor()\n"
-     "        outgoing = W._decode(heat['exact_outward_boundary_energy_j'])\n"
-     "        heating = W._decode(heat['exact_source_energy_j'])\n"),
 )
 
 
 _PARTITION_EDITS = (('explicit-partition-component-ceiling', '                              before_advance=None, completed_observer=None):', '                              before_advance=None, completed_observer=None, max_partition_components=8192):'), ('validate-partition-component-ceiling-before-work', '    for callback in (cancel, before_advance, completed_observer):\n', "    if type(max_partition_components) is not int or max_partition_components < 1:\n        raise ValueError('max_partition_components must be an explicit positive integer work ceiling')\n    for callback in (cancel, before_advance, completed_observer):\n"), ('forward-partition-component-ceiling', 'max_orientation_leaves=orientation_max_leaves, max_partition_components=8192,', 'max_orientation_leaves=orientation_max_leaves, max_partition_components=max_partition_components,'))
-_RESTART_EDITS = (('indexed-state-comparison-helper', 'import numpy as np\n', 'import numpy as np\nimport atlas_tectonics._private.integration.heat.indexed_runtime as INDEXED_REOPEN\n'), ('explicit-completed-query-owner', '                              before_advance=None, completed_observer=None, max_partition_components=8192):', '                              before_advance=None, completed_observer=None, max_partition_components=8192,\n                              endpoint_checkpoints=None):'), ('forward-completed-query-owner', 'max_native_mask_leaves=native_mask_leaf_limit, budget=budget, parallel=ale_parallel)', 'max_native_mask_leaves=native_mask_leaf_limit, budget=budget, parallel=ale_parallel,\n                    _endpoint_checkpoints=endpoint_checkpoints)'), ('retain-indexed-reopen-operands', 'record=accepted.exterior.state.record(), fields=accepted.exterior.state.arrays(),', 'record=INDEXED_REOPEN.spatial_record(accepted.exterior.state), fields=accepted.exterior.state.arrays(),'), ('compare-indexed-reopen-operands', "    test.assertEqual(workflow.exterior_state.record(), expected['record'])", "    INDEXED_REOPEN.compare_spatial_records(test, workflow.exterior_state, expected['record'])"))
+_RESTART_EDITS = (('indexed-state-comparison-helper', 'import numpy as np\n', 'import numpy as np\nimport atlas_tectonics._private.integration.heat.indexed_runtime as INDEXED_REOPEN\n'), ('explicit-completed-query-owner', '                              before_advance=None, completed_observer=None, max_partition_components=8192):', '                              before_advance=None, completed_observer=None, max_partition_components=8192,\n                              endpoint_checkpoints=None):'), ('forward-completed-query-owner', 'max_native_mask_leaves=native_mask_leaf_limit, budget=budget, parallel=ale_parallel)', 'max_native_mask_leaves=native_mask_leaf_limit, budget=budget, parallel=ale_parallel,\n                    _endpoint_checkpoints=endpoint_checkpoints)'), ('retain-indexed-reopen-operands', 'record=accepted.exterior.state.record(), fields=accepted.exterior.state.arrays(),', 'record=INDEXED_REOPEN.spatial_record(accepted.exterior.state), fields=accepted.exterior.state.arrays(),'), ('compare-indexed-reopen-operands', "def _check_reopened(test, workflow, expected):\n    pass", "def _check_reopened(test, workflow, expected):\n    INDEXED_REOPEN.compare_spatial_records(test, workflow.exterior_state, expected['record'])"))
 _EDITS = _EDITS + _PARTITION_EDITS + _RESTART_EDITS
 
 

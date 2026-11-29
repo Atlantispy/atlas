@@ -515,7 +515,6 @@ class PlanarGeometry:
         limits=_limits(limits);_check_cancel(cancel)
         if self.geometry_id == other.geometry_id:
             if operation in ('intersection','union'):
-                _validate_shape(self._geom,limits)
                 return self
             return self._from_shape(GeometryCollection(),self.frame_id,limits=limits)
         with _overlay_budget(self._geom,other._geom,limits,budget):

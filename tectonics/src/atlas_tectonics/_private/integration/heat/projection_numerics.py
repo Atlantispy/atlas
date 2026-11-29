@@ -184,8 +184,6 @@ def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt,
     source = src[1]
     for values, key in ((old, 'old_energy'), (cap, 'capacity'), (source, 'source_energy')):
         ar.encoded_equal(values, record[key], 'original stocks/capacities/sources')
-    if not ar.less(0, target) or not ar.equal(target, ar.decode(record['independently_supplied_absolute_residual_target'])):
-        raise ValueError('Original independently supplied residual target differs')
     out, canonical = face_arrays(ar, record, n, nf)
     zero = ar.G.mpq(0)
     plus, minus = [[zero] for _ in range(n)], [[] for _ in range(n)]    # out = 0 + inflow - outflow
@@ -218,9 +216,6 @@ def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt,
         ar.put(projection, i, ar.op('subtract', represented, new[i]))
         ar.put(public, i, ar.op('subtract', ar.op('add', ar.op('subtract', represented, old[i]), out[1][i]), source[i]))
         del represented
-        absolute = ar.neg(retained[1][i]) if ar.less(retained[1][i], 0) else retained[1][i]
-        if ar.less(target, absolute):
-            raise ValueError('Original retained solver residual target failed')
     # Last use is established above: public T used cap; all retained/public
     # residuals used old/out. Clear exact entries before releasing admission.
     # Source values stay live for the unchanged final source-total operation.

@@ -159,10 +159,8 @@ def planar_exchange(start_polygons, end_polygons, deformation_between, extensive
             _check_cancel(cancel)
             f = deformation[i]
             j = float(np.linalg.det(f))
-            _, after = shapely.get_coordinates(start._geom), shapely.get_coordinates(end._geom)
             origin = np.asarray(start._geom.exterior.coords[0]); endpoint = np.asarray(end._geom.exterior.coords[0])
             mapped = _map(start._geom, f, origin, endpoint, frame, resource, cancel)
-            scale = max(math.sqrt(end.area_m2), float(np.max(np.ptp(after, axis=0))))
             symmetric = _overlay(mapped._geom, end._geom, 'symmetric_difference', resource, cancel)
             if (abs(mapped.area_m2-end.area_m2) > MAP_ERROR*end.area_m2
                     or symmetric.area > MAP_ERROR*end.area_m2):

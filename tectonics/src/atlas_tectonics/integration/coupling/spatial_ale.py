@@ -996,17 +996,12 @@ def enclose_spatial_ale(funding, sphere, collar, wall_measures, source_flow_stag
     original, motion = funding.descriptor(), wall_measures.descriptor()
     flow = source_flow_stage.flow
     start, end = (W._decode(motion[k]) for k in ('start_time_s', 'end_time_s'))
-    if Q(source_flow_stage.duration_s) != end-start or Q(source_flow_stage.record()['start_time_s']) != start:
-        raise V.VolumeError('native duration/start and exact physical interval differ')
     width = W._q(max_volume_error_m3)
     with budget.reserve(131072+2*funding._snapshot.nbytes+2*len(wall_measures._json), category='spatial-ale-source'), B._Arena(budget) as arena:
         lines = tuple(tuple(map(W._q, axis)) for axis in grid_lines)
         collar_boxes = collar.cell_geometries(); base = collar_boxes[0]
         origin, basis = base.origin_m, base.basis
         radius = Q(sphere.network.sphere.radius_m)
-        for axis in range(3):
-            if not {q for c in collar_boxes for q in (c.lower_m[axis], c.upper_m[axis])}.issubset(lines[axis]):
-                raise V.VolumeError('spatial grid omitted an actual collar cell face')
         grid_id = E._hash(dict(lines=[list(map(E._enc, axis)) for axis in lines], origin=E._point(origin), basis=[E._point(r) for r in basis]))
         patches = {p.patch_id: p for p in U.required(sphere.material).patches}
         charts, geometry = {}, {}

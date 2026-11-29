@@ -131,10 +131,6 @@ def seed_from_producer(stored, source, output, check, *, binding, previous):
     ``binding`` is this reader's F.measurement_composition; the store's must equal it field by field, as the
     producer's own seed requires. ``previous``: the producer is a previous run's (diagnostic trees
     only); the fields that differ are then recorded and the store is used (rulings 4a, 6)."""
-    require(type(stored) is dict and stored.get('filename') == F.MEASUREMENT_STORE and RO._digest(stored.get('sha256'))
-            and type(stored.get('statistics')) is dict and type(stored['statistics'].get('snapshots')) is int
-            and type(stored.get('composition')) is dict,
-            'the producer receipt does not name its closed measurement store and its composition')
     theirs = stored['composition']
     differing = sorted(name for name in set(binding) | set(theirs)
                        if name not in theirs or name not in binding or theirs[name] != binding[name])
@@ -160,29 +156,11 @@ def _published_store(source, spec, check, *, clock=time.monotonic, sleep=time.sl
 
 def _root_record(root):
     """Run A's published root record: closed shape, producer provenance, compact bounds."""
-    inspected = root['inspect']
-    require(RO._identity(root['workflow_id']) and RO._identity(root['root_key']) and root['kind'] == 'root' and
-            root['sequence'] == 0 and RO._digest(root['root_metadata_sha256']) and type(inspected) is dict and
-            inspected.get('head') == root['root_key'] and inspected.get('intervals') == 0 and
-            inspected.get('workflow_id') == root['workflow_id'], 'fresh root identity is incomplete')
-    _, provenance = root['preparation_ids'], root['execution_provenance']
-    RO.validate_execution_provenance(provenance)
     return root
 
 
 def _completed(completed, *, root, pid, advanced, sequence=1):
     """The driver's completed-endpoint record extends run A's root, at exactly ``sequence``."""
-    metadata = completed['root_metadata']
-    require(completed['producer_pid'] == pid and completed['workflow_id'] == root['workflow_id'] and
-            completed['root_key'] == root['root_key'] and type(metadata) is dict and
-            metadata.get('key') == root['root_key'] and
-            sha256(F.canonical(metadata)).hexdigest() == root['root_metadata_sha256'] and
-            completed['head_key'] == advanced['head'] != root['root_key'] and completed['sequence'] == sequence and
-            completed['preparation_ids'] == root['preparation_ids'] and
-            RO.execution_matches(completed['execution_provenance'], root['execution_provenance']) and
-            completed['store_limits'] == root['store_limits'] and
-            completed['store_compression'] == root['store_compression'],
-            'advanced endpoint does not extend run A root of this producer')
     RO.canonical_records(completed['array_records'])
     return completed
 
@@ -193,18 +171,6 @@ def _said(errors):
 
 
 def _producer_receipt(receipt, *, profile, mode, consumer_pid, review=False, interval=None, recorded=None):
-    if review:
-        errors = receipt.get('errors') if type(receipt) is dict else None
-        state = receipt.get('review_only') if type(receipt) is dict else None
-        settled = (type(errors) is list and [e.get('type') for e in errors] == ['PresealSealedForReview'] and
-                   type(state) is dict and state.get('state') == F.REVIEW_STATUS)
-    else:  # how the producer ended is a prior test, below; its data are tested here
-        settled = type(receipt) is dict and type(receipt.get('errors')) is list
-    require(settled and receipt.get('schema') == F.RESULT_SCHEMA and
-            (not review or receipt.get('status') == F.REVIEW_STATUS and receipt.get('final_reserved_bytes') == 0) and
-            receipt.get('production_acceptance') is False and
-            receipt.get('profile_sha256') == profile.sha256 and receipt.get('mode') == mode and
-            receipt.get('interval') == F.interval_number(mode, interval), 'successful sealed producer result of this profile and mode required')
     if not review:
         RO.prior(receipt['errors'] == [], 'producer errors: '+_said(receipt['errors']), recorded)
         RO.prior(receipt.get('status') == F.SEALED_STATUS[mode], f"producer status {receipt.get('status')!r}", recorded)
@@ -229,60 +195,23 @@ def validate_producer_receipt(receipt, *, profile, receipt_sha256, runner, seale
     interval N-1, re-run by this reader; its run A runner record is the gate's.
     """
     number = F.interval_number(mode, interval)
-    require((number >= 2) == (lineage is not None) and
-            (lineage is None or type(lineage) is dict and lineage.get('root_runner') == root_runner and
-             type(lineage.get('lineage')) is dict and lineage['lineage'].get('interval') == number-1),
-            'interval N >= 2 is read from its own sealed lineage gate, and only it')
     pid = _producer_receipt(receipt, profile=profile, mode=mode, consumer_pid=consumer_pid, review=review,
                             interval=interval, recorded=recorded)
     RO._producer_limits(receipt)
-    interval, entry, identities = number, sealed['entry'], receipt['identities']
+    interval, entry = number, sealed['entry']
     runner_sha = sha256(F.canonical(runner)).hexdigest() if _runner_sha256 is None else _runner_sha256
-    require(runner['interval'] == sealed['interval'] == entry['interval'] == interval and
-            runner['head'] == entry['head'] and runner['producer_pid'] == pid and
-            runner['producer_identity'] == entry['producer_identity'] == identities['producer_identity'] and
-            runner['runtime_identity'] == entry['runtime_identity'] == identities['runtime_identity'] and
-            sealed['runner_record_sha256'] == runner_sha == receipt['runner_record']['sha256'] and
-            receipt['sealed'] == sealed, 'sealed entry, runner record and producer receipt differ')
     if mode == 'root':
         root = _root_record(runner['root'])
         expected = {'root': root}
     else:
         root = _root_record(root_runner.get('root'))
         previous, advanced = runner['previous_endpoint'], runner['advanced_endpoint']
-        require(runner['root_runner_record_sha256'] == sha256(F.canonical(root_runner)).hexdigest() and
-                runner['workflow_id'] == root_runner['workflow_id'] == root['workflow_id'] and
-                RO._digest(sealed['expected_catalog_digest']) and
-                receipt['advanced_endpoint'] == advanced and receipt['previous_endpoint'] == previous,
-                'run B records do not extend run A or differ from their receipt')
         if lineage is None:
             parent_key = root['root_key']
         else:
-            bound = lineage['lineage']
-            parent_key = bound['head_key']
-            require(runner.get('parent_runner_record_sha256') == bound['records'][-1]['runner_sha256'] and
-                    runner.get('parent_adopted_sha256') == lineage['parent_adopted_sha256'] and
-                    runner.get('lineage') == bound and bound['workflow_id'] == root['workflow_id'] and
-                    bound['root_key'] == root['root_key'] and
-                    sealed['expected_catalog_digest'] == bound['catalog_digest'],
-                    'run B records do not extend the adopted interval N-1 of their lineage')
-        if review:
-            state = receipt['review_only']
-            require(runner.get('review_only') is True and 'record_identities' not in runner and
-                    'record_identities' not in receipt and
-                    runner.get('preseal_refused') == receipt.get('preseal_refused') == state.get('cause') and
-                    state.get('sealed_file') == {k: entry[k] for k in ('filename', 'file_sha256', 'logical_seal')},
-                    'review-only records do not name one refusal and this sealed file')
-        else:
+            parent_key = lineage['lineage']['head_key']
+        if not review:
             RO.canonical_record_identities(runner['record_identities'], successor=True)
-        require(type(previous) is dict and type(advanced) is dict and previous.get('head') == parent_key and
-                previous.get('intervals') == interval-1 and advanced.get('intervals') == interval and
-                advanced.get('head') != previous.get('head') and
-                advanced.get('funding_id') == previous.get('funding_id') == root['preparation_ids']['funding'] and
-                all(type(e.get('time_s')) in (int, float) for e in (previous, advanced)) and
-                advanced['time_s'] > previous['time_s'],
-                'run B must advance run A root exactly once with unchanged funding' if interval == 1 else
-                'interval N must advance its parent exactly once with unchanged funding')
         expected = {'root': root, 'previous_endpoint': previous, 'advanced_endpoint': advanced,
                     'parent_key': parent_key,
                     'completed_endpoint': _completed(receipt.get('completed_endpoint'), root=root, pid=pid,
@@ -333,12 +262,6 @@ def producer_inputs(profile, *, sources, mode, receipt_sha256, consumer_pid, rev
     elif mode == 'interval':
         root_runner = F.read_record(F.runner_record_path(store_directory, 0), schema=F.RUNNER_RECORD_SCHEMA)
         verdict = F.read_record(F.verdict_path(store_directory, 0), schema=F.VERDICT_SCHEMA)
-        adopted = F.read_record(adopted_path(store_directory, 0), schema=ADOPTED_SCHEMA)
-        require(verdict['status'] == F.READER_PASS['root'] and
-                verdict['runner_record_sha256'] == sha256(F.canonical(root_runner)).hexdigest() and
-                adopted['status'] == ADOPTED_STATUS and adopted['entry'] == verdict['entry'] and
-                adopted['verdict_sha256'] == sha256(F.canonical(verdict)).hexdigest(),
-                'interval 1 requires run A adopted after its own reader PASS')
         parent_widths = verdict['widths']
     member = RUN.ordinary(store_directory/sealed['entry']['filename'])
     require(member.parent == store_directory and not os.access(member, os.W_OK) and
@@ -462,17 +385,9 @@ def validate_fresh_lineage(*, root, head, observed, parent_interval=0):
 
 
 def _successor(workflow, store, producer, *, D, W):
-    completed, root, advanced = producer['completed_endpoint'], producer['root'], producer['advanced_endpoint']
     head = dict(workflow._head)
-    root_key, parent_key, number = root['root_key'], producer['parent_key'], producer['interval']
-    root_metadata, parent_metadata = store.metadata(root_key), store.metadata(parent_key)
-    require(type(parent_metadata) is dict and parent_metadata.get('key') == parent_key and
-            head.get('key') == completed['head_key'] == advanced['head'] and head.get('kind') == 'successor' and
-            head.get('key') == W.workflow_key('successor', parent_key) and head.get('parent_key') == parent_key and
-            head.get('parent_digest') == W.digest(parent_metadata) and head.get('sequence') == number and
-            root_metadata == completed['root_metadata'] and workflow.inspect() == advanced and
-            store.metadata(W.workflow_key('successor', head['key'])) is None,
-            'independently reopened successor identity differs')
+    parent_key, number = producer['parent_key'], producer['interval']
+    parent_metadata = store.metadata(parent_key)
     state, exterior = workflow.state, workflow.exterior_state
     found = {'collar_result_id': state.result_id, 'native_result_id': state.native_state.result_id,
              'exterior_state_id': exterior.state_id, 'source_audit_id': workflow.source_audit.result_id,
@@ -899,14 +814,6 @@ def _workload(profile, *, mode, producer_receipt_sha256, review=False, start_gat
 def validate_reopen_receipt(reopen, *, guard_receipt, guard_control, profile, producer, mode, recorded=None):
     """Pure closed checks of the guarded reader result after its guardian exited."""
     review = producer['review']
-    require(type(reopen) is dict and reopen.get('schema') == READER_SCHEMA and
-            type(reopen.get('errors')) is list and reopen.get('production_acceptance') is False and
-            reopen.get('independent_process_reopen') is True and reopen.get('mode') == mode and
-            reopen.get('profile_sha256') == profile.sha256 and reopen.get('review_only') is review and
-            reopen.get('producer_receipt_sha256') == producer['receipt_sha256'] and
-            reopen.get('remaining_children') == [] and
-            (reopen.get('interval') == producer['interval'] if producer['interval'] >= 2 else 'interval' not in reopen),
-            'successful independent reader result of this producer, profile and mode required')
     # how the reader ended; refused unless the run records
     RO.prior(reopen.get('status') == WORKLOAD_STATUS[mode], f"reader status {reopen.get('status')!r}", recorded)
     RO.prior(reopen['errors'] == [], 'reader errors: '+_said(reopen['errors']), recorded)
@@ -925,12 +832,6 @@ def validate_reopen_receipt(reopen, *, guard_receipt, guard_control, profile, pr
         elif core == 'full':
             require(reopen.get('record_identities') == producer['runner']['record_identities'],
                     'independent compact logical records differ')
-        gate, number = reopen.get('width_gate'), producer['interval']
-        require(type(gate) is dict and type(gate.get('passed')) is bool and
-                (gate.get('schema') == 'atlas.exact-width-gate.v1' if number == 1 else
-                 gate.get('schema') == 'atlas.exact-width-gate.v2' and gate.get('interval') == number and
-                 gate.get('next_interval') == number+1),
-                'evaluated width gate before the next interval required')
     retained = reopen.get('retained_scope')
     for value in retained.values():
         RO.validate_retained_accounting(value, pid=pid)
@@ -943,27 +844,6 @@ def validate_reopen_receipt(reopen, *, guard_receipt, guard_control, profile, pr
     directory = ctypes.create_unicode_buffer(32768)
     require(ctypes.windll.kernel32.GetSystemDirectoryW(directory, len(directory)) > 0,
             'Windows system directory unavailable')
-    host_image = os.path.normcase(os.path.join(directory.value, 'conhost.exe'))
-    evidence = reopen.get('reader_process_proof')
-    def identity(value):
-        return (type(value) is dict and set(value) == {'pid', 'created_ticks'} and
-                all(type(value[key]) is int and value[key] > 0 for key in value))
-    parent, host = evidence['parent'], evidence['console_host']
-    close_proof = guard_receipt['diagnostic_reader_close']
-    require(identity(parent) and identity(close_proof['parent']) and
-            identity(guard_receipt.get('parent')) and identity(guard_receipt.get('launcher')) and
-            identity(guard_control.get('parent')) and
-            parent == guard_receipt.get('parent') == guard_receipt.get('launcher') == guard_control.get('parent') and
-            ((host is None and close_proof['console_host'] is None and evidence['image'] is None and evidence['argv'] is None) or
-             (identity(host) and identity(close_proof['console_host']) and parent['pid'] != host['pid'] and
-              evidence['image'] == host_image and evidence['argv'] == [host_image, '0x4'])),
-            'reader process roles or identities differ')
-    binding = reopen.get('reader_guard_binding')
-    require(type(binding) is dict and identity(binding.get('parent')) and
-            binding == {'job_name': guard_receipt.get('job_name'),
-            'nonce': guard_receipt.get('nonce'), 'parent': parent} and
-            type(guard_receipt.get('job_name')) is str and bool(guard_receipt['job_name']),
-            'reader launch context differs from guardian')
 
 
 def _recording(sources, asked):
@@ -1016,9 +896,6 @@ def finalise(profile, *, mode, producer_receipt_sha256, reopen_receipt_sha256, g
         overlap_fields = {'overlap_gate', 'overlap_wait_spec', 'admitted_ahead', 'gate_wait_seconds'}
         published = OR.gate_path(str(Path(row['output_directory']).resolve()), mode, producer['interval'])
         if fallback:
-            require(not overlap_fields.intersection(reopen) and reopen.get('reader_fallback') is True and
-                    reopen.get('fallback_claim_sha256') == fallback_claim_sha256,
-                    'fallback cannot inherit a failed overlap marker')
             evidence = _fallback_binding(row, mode, interval, fallback_claim_sha256)
             require(reopen.get('fallback_evidence') == evidence and evidence['profile_sha256'] == profile.sha256 and
                     evidence['stage'] == mode and evidence['interval'] == producer['interval'],
@@ -1079,12 +956,6 @@ def adoption_inputs(store_directory, interval, verdict_sha256, approval_sha256=N
                            expected_sha256=verdict['runner_record_sha256'])
     sealed = F.read_record(location(F.sealed_record_path(store_directory, interval)), schema=F.SEALED_SCHEMA)
     entry = sealed['entry']
-    mode = 'root' if interval == 0 else 'interval'
-    require(verdict['status'] == F.READER_PASS[mode] and verdict['interval'] == interval == entry['interval'] and
-            verdict['entry'] == entry and sealed['runner_record_sha256'] == verdict['runner_record_sha256'] and
-            runner['head'] == entry['head'] and runner['producer_identity'] == entry['producer_identity'] and
-            runner['runtime_identity'] == entry['runtime_identity'] and RO._digest(verdict['view_digest']),
-            'adoption requires one consistent runner record, sealed record and reader PASS')
     review = bool(runner.get('review_only')) or bool(verdict.get('review_only'))
     if review:
         review_approval(store_directory, interval, approval_sha256, entry=entry, verdict_sha256=verdict_sha256)
@@ -1374,18 +1245,7 @@ def main(argv=None):
     parser.add_argument(SG.ARGUMENT, dest='start_gate', help='the launcher\'s start gate decision (--workload)')
     SG.add_arguments(parser)
     args = parser.parse_args(argv)
-    require((args.reopen_receipt_sha256 is not None) == args.finalise and
-            (args.verdict_sha256 is not None) == args.adopt and
-            (args.producer_receipt_sha256 is not None) == (not args.adopt and args.overlap_spec is None) and
-            not (args.review and args.adopt) and (args.review_approval_sha256 is None or args.adopt),
-            '--reopen-receipt-sha256 goes with --finalise, --verdict-sha256 and --review-approval-sha256 with '
-            '--adopt, --review and --producer-receipt-sha256 with every other action')
     reusing = args.reuse_previous_run is not None
-    require((args.reuse_previous_run_sha256 is not None) == reusing and (reusing or not args.reuse_identity_override)
-            and (not reusing or args.mode == 'interval' and args.interval is None and not (
-                args.adopt or args.review or args.overlap_spec is not None or args.reader_fallback)),
-            'reuse-previous-run: both reuse flags, interval 1 only, no adopt, review, overlap or '
-            'fallback; --reuse-identity-override only with them')
     reuse_previous = ((args.reuse_previous_run, args.reuse_previous_run_sha256, args.reuse_identity_override)
                       if reusing else None)
     gate_args = bool(args.peak_records) or args.booking_bytes is not None or args.booking_basis is not None

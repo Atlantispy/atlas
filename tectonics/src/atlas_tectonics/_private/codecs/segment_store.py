@@ -416,11 +416,6 @@ class SegmentBackend:
         if old_locator is not None:
             old = _metadata(candidate, old_locator, scope, cancel)
             row = old.value
-            require(row.get('schema') == ROOT_SCHEMA and _same_canonical(row.get('identity'), identity.to_wire()) and
-                    _same_canonical(row.get('producer'), producer) and
-                    _same_canonical(row.get('representation_profile'), representation_profile) and
-                    'metadata' in row and canonical(row['metadata']) == metadata,
-                    'immutable segment invocation conflict')
             ref = SegmentRef.from_wire(row['reference'])
             old.close()
             self.verify(candidate, ref, scope=scope, cancel=cancel)
@@ -539,10 +534,6 @@ class SegmentView:
         self._directory = None
         self._page_outside_root_interval = False
         self._owner = _metadata(resolver, ref.root_key, scope, cancel)
-        row = self._owner.value
-        require(set(row) == {'schema', 'identity', 'producer', 'representation_profile', 'metadata', 'reference', 'index'} and
-                row['schema'] == ROOT_SCHEMA and _same_canonical(row['identity'], ref.identity.to_wire()) and
-                _same_canonical(row['reference'], ref.to_wire()), 'segment root metadata/reference mismatch')
         # S1: the whole-index validation walk is one sealed read batch.
         with self._sealed_read():
             self._validate()

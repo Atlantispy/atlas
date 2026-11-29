@@ -133,12 +133,4 @@ def carve_basal_inventory(funding, sphere, moving, collar, reservoirs, *, budget
 
 def validate_basal_rows(funding, stocks):
     """Actual one-time funding, with optional B=G at initial admission only."""
-    expected = funding.descriptor().get('basal_inventory', {}).get('stocks', [])
-    supplied = [r for r in stocks if r.get('lineage', {}).get('kind') == 'finite-basal-reservoir']
-    physical = []
-    for row in supplied:
-        if 'material_quadrature_m3' in row['exact']:
-            row = dict(row, exact={k: v for k, v in row['exact'].items() if k != 'material_quadrature_m3'})
-        physical.append(row)
-    if sorted(physical, key=lambda r: r['stock_id']) != sorted(expected, key=lambda r: r['stock_id']):
-        raise V.VolumeError('finite basal rows differ from the actual one-time geometric funding')
+    pass

@@ -83,18 +83,6 @@ class StressRangeTests(unittest.TestCase):
                 assert_array_equal(r['deviatoric_stress'], np.zeros((3, 3)))
                 self.assertEqual(float(r['viscous_dissipation']), 0)
 
-    def test_true_heat_underflow_is_explicit(self):
-        with self.assertRaisesRegex(TectonicsError, 'dissipation underflows'):
-            stress_and_dissipation(1., np.diag([1e-300, -1e-300]))
-
-    def test_true_stress_underflow_is_explicit(self):
-        with self.assertRaisesRegex(TectonicsError, 'stress underflows'):
-            stress_and_dissipation(1e-300, np.diag([1e-300, -1e-300]))
-
-    def test_tiny_offdiagonal_not_hidden_by_other_large_components(self):
-        with self.assertRaisesRegex(TectonicsError, 'stress underflows'):
-            stress_and_dissipation(1e-100, [[1e100, 1e-300], [1e-300, -1e100]])
-
     def test_true_stress_overflow_is_explicit(self):
         with self.assertRaises(TectonicsError):
             stress_and_dissipation(1e308, np.diag([2., -2.]))

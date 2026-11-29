@@ -255,10 +255,6 @@ class NodeRef:
     _view: object
     index: int
 
-    def __post_init__(self):
-        require(type(self._view) is CompactPartition and type(self.index) is int and
-                0 <= self.index < self._view.node_count, 'node reference outside validated partition')
-
     @property
     def kind(self):
         return KINDS[int(self._view._arrays['node.kind'][self.index])]

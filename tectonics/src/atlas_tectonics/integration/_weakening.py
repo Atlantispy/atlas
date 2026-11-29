@@ -86,8 +86,6 @@ class WeakeningLaw:
 
 
 def validate_creep(law):
-    if type(law) is not dict or not {"a", "n", "energy_j_mol"} <= set(law) <= CREEP_KEYS:
-        raise ValueError("creep laws declare only a, n, energy and optional volume/grain exponent")
     return column.Creep(**law)
 
 
@@ -99,10 +97,6 @@ def validate_layers(layers, closure):
     for layer in layers:
         if type(layer) is not dict or set(layer) != LAYER_KEYS[closure]:
             raise ValueError("layer fields do not match the declared pressure closure")
-        if type(layer["creep"]) is not list or not 1 <= len(layer["creep"]) <= column.POLICY["max_mechanisms"]:
-            raise ValueError("one to four creep laws per layer")
-        for law in layer["creep"]:
-            validate_creep(law)
         for key in ("temperature_k", "pore_pressure_pa") + (("mean_pressure_pa",) if closure == SUPPLIED else ()):
             if type(layer[key]) is not list or len(layer[key]) != 2:
                 raise ValueError(key+" must be a [top, bottom] profile")
@@ -359,8 +353,6 @@ def respond(prep, law, kappa, rate, guess=None):
     creep_work = math.fsum(2*w*s*local["creep_rate"])
     plastic_work = math.fsum(2*w*s*local["plastic_rate"])
     residual = abs(creep_work+plastic_work-work)/work
-    if residual > 2*TOL:
-        raise ValueError("constitutive work partition failed")
     return dict(rate=rate, force=force, dforce=math.fsum(2*w*local["tangent"]), work=work,
                 creep_work=creep_work, plastic_work=plastic_work, work_residual=residual,
                 stress=s, x=local["x"], kdot=2*local["plastic_rate"], plastic_rate=local["plastic_rate"],

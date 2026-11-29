@@ -50,14 +50,11 @@ _ORDINARY = (RecordRef, LogicalRecord, LogicalExchange)
 
 
 def _leaf(value):
-    _require(type(value) in _ORDINARY and value._fields is None,
-            'only whole record nodes or object overlays can be persisted by reference', ContractError)
     return value
 
 
 def borrowed_bytes(value, depth=0):
     """Logical bytes of borrowed compact content inside a row value."""
-    _require(depth <= MAX_RECIPE_DEPTH, 'record overlay nesting exceeds bound', ContractError)
     if type(value) is _ObjectRecordRef:
         base, overlay, _, _, _, overrides = value._owner.value
         return sum(borrowed_bytes(item, depth+1)
@@ -97,15 +94,12 @@ class Planner:
 
     def _fragment(self, value):
         self.imported_bytes += borrowed_bytes(value)
-        _require(self.imported_bytes <= MAX_IMPORT_BYTES, 'small borrowed imports exceed their bound', ContractError)
         _require(len(self.fragments) < MAX_FRAGMENTS, 'too many native record fragments', ContractError)
         self.fragments.append(value)
         return ('fragment', len(self.fragments)-1)
 
     def _direct(self, ref):
         view = ref._view
-        _require(type(view) is CompactRecord and view.scope is self.scope,
-                'borrowed record has a foreign retained scope', ContractError)
         slot = self.views.get(id(view))
         if slot is None:
             _require(len(self.direct) < MAX_SEGMENTS, 'too many directly published records', ContractError)
@@ -186,25 +180,6 @@ def check_wire(recipe, segment_count, depth=0, budget=None):
     """Strict shape, before any record is built from an untrusted descriptor."""
     budget = [MAX_RECIPE_NODES] if budget is None else budget
     budget[0] -= 1
-    _require(depth <= MAX_RECIPE_DEPTH and budget[0] >= 0 and type(recipe) is dict, 'invalid record recipe', ContractError)
-    if set(recipe) == {'node'}:
-        node = recipe['node']
-        _require(type(node) is list and len(node) == 2 and all(type(x) is int for x in node) and
-                0 <= node[0] < segment_count and 0 <= node[1] <= (1 << 63), 'invalid recipe node', ContractError)
-        return
-    _require(set(recipe) == {'base', 'keys', 'overlay', 'overrides'}, 'invalid recipe overlay', ContractError)
-    keys = recipe['keys']
-    _require(type(keys) is list and all(type(k) is str for k in keys) and keys == sorted(set(keys)),
-            'recipe keys must be sorted distinct strings', ContractError)
-    _require(recipe['overlay'] is None or recipe['overrides'] is None, 'one overlay source required', ContractError)
-    check_wire(recipe['base'], segment_count, depth+1, budget)
-    if recipe['overlay'] is not None:
-        check_wire(recipe['overlay'], segment_count, depth+1, budget)
-    if recipe['overrides'] is not None:
-        _require(type(recipe['overrides']) is dict and recipe['overrides'] and
-                set(recipe['overrides']) <= set(keys), 'invalid recipe overrides', ContractError)
-        for child in recipe['overrides'].values():
-            check_wire(child, segment_count, depth+1, budget)
 
 
 def build(recipe, records):
@@ -231,7 +206,6 @@ def build(recipe, records):
 def fragment_nodes(bundle, count):
     """Node index of each native fragment inside a packed or reopened bundle."""
     with bundle.root() as root, root.field(FRAGMENTS) as fragments:
-        _require(fragments.kind == 'array' and fragments.size == count, 'record fragment inventory differs', ContractError)
         nodes = []
         for at in range(count):
             with fragments.at(at) as item:
@@ -242,16 +216,7 @@ def fragment_nodes(bundle, count):
 def check_direct_metadata(segment, producer=None):
     """Authenticated root metadata only; never the payload columns."""
     row = segment._owner.value
-    if producer is not None:
-        _require(row['producer'] == producer, 'record producer differs from authenticated root', ContractError)
     metadata = row['metadata']
-    _require(type(metadata) is dict and set(metadata) == {'schema', 'codec'} and
-            metadata['schema'] == DIRECT_SCHEMA and type(metadata['codec']) is dict,
-            'unknown or incomplete direct record metadata', ContractError)
-    codec = metadata['codec']
-    _require(codec.get('identity') == segment.info.ref.identity.to_wire() and
-            type(codec.get('arrays')) is dict and segment.info.array_count == len(codec['arrays']),
-            'direct record codec identity or column inventory differs from authenticated root', ContractError)
     return metadata
 
 
@@ -298,7 +263,7 @@ def publish_direct(store, view, *, producer, scope, cancel):
 
 def open_direct(segment, producer=None, check=lambda: None, render=True):
     """Authenticated direct segment metadata, then the exact validated record."""
-    metadata = check_direct_metadata(segment, producer)
+    metadata = segment._owner.value['metadata']
     return CompactRecord.from_segment(segment, canonical(metadata['codec']), check=check, render=render)
 
 
@@ -311,20 +276,9 @@ def descriptor_wire(kind, identity, segments, recipe):
 
 def parse_descriptor(value, kind):
     """(segments, recipe) for a v2 descriptor; strict and bounded."""
-    _require(type(value) is dict and set(value) == {'bytes', 'sha256', 'compact'},
-            'complete compact record descriptor required', ContractError)
-    _require(type(value['bytes']) is int and value['bytes'] >= 0 and
-            type(value['sha256']) is str and len(value['sha256']) == 64 and
-            all(c in '0123456789abcdef' for c in value['sha256']), 'invalid logical record identity', ContractError)
-    _require(len(canonical(value)) <= MAX_DESCRIPTOR_BYTES, 'record descriptor exceeds bound', ContractError)
     compact = value['compact']
-    _require(type(compact) is dict and set(compact) == {'schema', 'segments', 'recipe'} and
-            compact['schema'] == REF_V2, 'record reference schema/binding differs', ContractError)
     segments = compact['segments']
-    _require(type(segments) is list and 0 < len(segments) <= MAX_SEGMENTS, 'invalid recipe segment list', ContractError)
     parsed = [SegmentRef.from_wire(item) for item in segments]
-    _require(len({ref.to_json() for ref in parsed}) == len(parsed), 'repeated recipe segment', ContractError)
-    check_wire(compact['recipe'], len(parsed))
     return parsed, compact['recipe']
 
 

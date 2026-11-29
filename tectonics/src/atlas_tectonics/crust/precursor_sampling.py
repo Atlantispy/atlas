@@ -59,9 +59,6 @@ class PrecursorSamplingLimits:
     quadrature_intervals: int = 128
 
     def __post_init__(self):
-        for name in ('max_points', 'max_cells', 'max_rows', 'max_work_items', 'batch_points', 'quadrature_intervals'):
-            if type(getattr(self, name)) is not int or getattr(self, name) <= 0:
-                raise GeologyError(name+' must be a positive integer')
         for name in ('thermal_absolute_k', 'thermal_relative', 'inventory_relative'):
             object.__setattr__(self, name, scalar(getattr(self, name), name, positive=True))
 
@@ -787,8 +784,6 @@ class PreparedPrecursor:
         with (self._operation(cancel) if _admitted_budget is None else nullcontext()), budget.reserve(required, category='precursor-cells'), ExitStack() as retained_rows:
             support_counts = Counter(c.footprint.geometry_id for c in cells) if repeated_supports else {}
             if not _prevalidated:
-                for g in unique_supports.values():
-                    _check_geometry_frame(case.topology, g, self.geometry_limits, budget)
                 if not allow_overlapping_queries:
                     self._validate_cell_overlaps(cells, budget, cancel)
             expected = np.asarray([c.volume_m3 for c in cells], dtype=np.float64)

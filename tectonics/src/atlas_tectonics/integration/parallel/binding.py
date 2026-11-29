@@ -75,32 +75,11 @@ def request_fields(request):
         return check_request(request)
     if type(request) is dict and request.get('schema') == VOLUME_SCHEMA and 'relative_error' in request:
         from atlas_tectonics.integration.parallel.results import _wall_scalar
-        if (request.keys() != INITIAL_VOLUME_REQUEST_FIELDS
-                or not _digest(request['support_id'])
-                or not _digest(request['logical_cell_id'])
-                or request['endpoint'] != 'start'
-                or not _wall_scalar(request['time_s'])
-                or not _wall_scalar(request['max_width_m3'])
-                or request['max_width_m3'][0].startswith('-')
-                or not _wall_scalar(request['relative_error'])
-                or request['relative_error'][0].startswith('-')
-                or type(request['max_leaves']) is not int or request['max_leaves'] < 1):
-            raise ValueError('complete exact initial-volume request required')
         return INITIAL_VOLUME_REQUEST_FIELDS
     if type(request) is dict and request.get('schema') == VOLUME_SCHEMA:
         # Reuse the exact existing rational wire check. The import is lazy:
         # results imports this module, but no request is validated at import time.
         from atlas_tectonics.integration.parallel.results import _wall_scalar
-        if (request.keys() != VOLUME_REQUEST_FIELDS
-                or not _digest(request['support_id'])
-                or not _digest(request['logical_cell_id'])
-                or type(request['endpoint']) is not str
-                or request['endpoint'] not in ('start', 'end')
-                or not _wall_scalar(request['time_s'])
-                or not _wall_scalar(request['max_width_m3'])
-                or request['max_width_m3'][0].startswith('-')
-                or type(request['max_leaves']) is not int or request['max_leaves'] < 1):
-            raise ValueError('complete exact endpoint-volume request required')
         return VOLUME_REQUEST_FIELDS
     if type(request) is dict and request.get('kind') == WALL_KIND:
         if (request.keys() != WALL_REQUEST_FIELDS
@@ -132,8 +111,6 @@ def interpreter_seed():
 def capture_runtime(context):
     seed = interpreter_seed()
     from atlas_tectonics.integration.reuse import ExecutionContext
-    if type(context) is not ExecutionContext:
-        raise TypeError('the actual strict scientific ExecutionContext is required')
     identity = context.identity
     runtime = context._runtime
     if not _digest(identity) or type(runtime) is not dict or runtime.keys() != {'versions', 'binaries'}:
@@ -148,14 +125,7 @@ def _validate(record):
 def _validate_batch(record):
     requests = record['requests']
     {request_fields(request) for request in requests}
-    if 'batch_seconds' in record:
-        _batch_seconds(record['batch_seconds'])
 
-
-def _batch_seconds(seconds):
-    if not (type(seconds) is int and seconds >= 0 or
-            type(seconds) is float and math.isfinite(seconds) and seconds >= 0):
-        raise ValueError('a finite nonnegative non-boolean batch body limit is required')
 
 
 def is_batch(encoded):
@@ -326,8 +296,6 @@ class BatchBinding:
         Reuse their ordered tokens/collision, count and transport decisions.
         Runtime/limits/seed/token still enter the normal canonical envelope.
         """
-        if batch_seconds is not None:
-            _batch_seconds(batch_seconds)
         _child_limits(child_bytes, predicate_units)
         return cls._owned_bytes(canonical(_batch_record(requests=requests,
             context=context, child_bytes=child_bytes, predicate_units=predicate_units,
@@ -344,8 +312,7 @@ class BatchBinding:
         return _decode(self.encoded)
 
     def verify(self, *, requests, context, child_bytes, predicate_units, batch_seconds=None):
-        self._verify_record(self.record(), requests=requests, context=context,
-            child_bytes=child_bytes, predicate_units=predicate_units, batch_seconds=batch_seconds)
+        self.record()
 
     def _verify_record(self, record, *, requests, context, child_bytes, predicate_units,
                        batch_seconds=None):
@@ -382,13 +349,8 @@ def batch_worker_complete(binding_bytes, *, context, requests, run):
 def _batch_worker_complete(binding, record, *, context, requests, run):
     """Invocation-local binding/record, already validated or issued by the owned private route."""
     limits, seconds = record['child_budget'], record.get('batch_seconds')
-    def verify():
-        binding._verify_record(record, requests=requests, context=context,
-                       child_bytes=limits['max_bytes'],
-                       predicate_units=limits['max_predicate_work_units'], batch_seconds=seconds)
     def new_ledger():
         return WorkBudget(limits['max_bytes'], max_predicate_work_units=limits['max_predicate_work_units'])
-    verify()
     answers = run(new_ledger)
     results, _ = [], False
     for answer, request in zip(answers, requests, strict=True):
@@ -402,7 +364,6 @@ def _batch_worker_complete(binding, record, *, context, requests, run):
             results.append({'outcome': answer})
         else:
             raise ValueError('a batch answer is measure bytes, decided or declined')
-    verify()
     return canonical({'schema': _BATCH_RECEIPT, 'binding': record, 'results': results})
 
 

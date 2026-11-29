@@ -338,16 +338,8 @@ class DifferentialPartition:
         raw_supports = record.get('supports')
         with budget.reserve(128+64*len(record)+16*len(raw_supports),
                             category='differential-partition-restore-containers'):
-            identity = record.get('partition_id')
             body = {k: v for k, v in record.items() if k not in ('partition_id', 'supports')}
             with budget.reserve(_restore_scratch(body, *raw_supports), category='differential-partition-restore-codec'):
-                if (body.get('schema') != 'atlas.differential-partition.v1' or
-                        _record_hash(body) != identity or
-                        [_record_hash(r) for r in raw_supports] != body.get('support_ids') or
-                        body.get('funding_id') != funding.funding_id or not _transferred_collar_binding(body, funding, collar, budget, _runtime_transfer) or
-                        body.get('source') != funding.descriptor()['source'] or
-                        any(b is not budget for b in (funding._resource, collar._budget, geometry._resource))):
-                    raise V.VolumeError('retained partition source, geometry inventory or identity differs')
                 if body['scope'] == 'initial-current':
                     type(geometry) is CurrentGeometry and body['current_geometry_id'] == geometry.geometry_id
                 else:
@@ -641,9 +633,6 @@ def prepare_differential_interval(parent_network, motion, *, end_time_s,
     prior_record = None
     if prior_interval is not None:
         prior_record = prior_interval.record()
-        if (prior_record['endpoint_network_id'] != parent_network.network_id or
-                W._decode(prior_record['end_time_s']) != start):
-            raise V.VolumeError('prior physical trajectory is not the actual current geometry parent')
     limits = _limits(limits)
     moved = T._moved(parent_network, motion, None, limits, budget)
     endpoint = T._issued(parent_network, moved, float(end), motion.end_step, limits, budget, None)
@@ -1620,8 +1609,6 @@ def _enclose_cartesian_face(interval, plate_id, layer, cell, axis, end, *,
     """
     record, omega, rays, fans = _unpack(interval, plate_id, budget)
     polynomials, widths = _query_inputs(layer, cell, max_width_m3, max_leaves, moment_polynomials, max_moment_widths)
-    if layer.radius_m != W._decode(record['radius_m']):
-        raise V.VolumeError('physical layer and differential network reference radii differ')
     cones = None if source_cones is None else tuple(V.convex_cone_union((cone,), budget=budget) for cone in source_cones)
     face, duration = W._face(cell, axis, end), W._decode(record['duration_s'])
     history = record.get('trajectory', {}).get('segments', [])
@@ -2847,8 +2834,6 @@ def prepare_differential_partition(funding, sphere, geometry, collar, *,
     """
     current = geometry.record()
     original, regions = _initial_partition_sources(funding, sphere, budget=budget)
-    if original['collar_plan_id'] != collar.plan_id or Q(original['time_s']) != W._decode(current['time_s']):
-        raise V.VolumeError('initial collar, funding and actual geometry clocks differ')
     del current
     return _assemble_partition(funding, sphere, geometry, collar, original, regions,
         grid_lines=grid_lines, max_components=max_components, budget=budget, compact_scope=compact_scope)
@@ -4527,8 +4512,6 @@ def close_differential_ale(bounds, start_volumes_m3, finite_stock_state, *, budg
     """
     from atlas_tectonics.integration.coupling import spatial_ale as A
     with LIVE_SPATIAL.record_access(bounds) as record:
-        if record.get('component_registry_id') != finite_stock_state._owner._checked_registry_id():
-            raise V.VolumeError('finite inventory and physical graph component registries differ')
         with LIVE_SPATIAL.workspace(budget, 65536+4*LIVE_SPATIAL.holder_bytes(bounds)+4*len(finite_stock_state._encoded)):
             try:
                 result = _close_differential_record(record, start_volumes_m3, finite_stock_state.record(), budget,

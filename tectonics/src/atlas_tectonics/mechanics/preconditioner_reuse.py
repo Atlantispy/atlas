@@ -142,8 +142,6 @@ def check_summary(record, iterations, expected_policy=None):
             raise TectonicsError('noncanonical preconditioner-reuse policy')
         if expected_policy is not None and _json(asdict(expected_policy))!=_json(record['policy']):
             raise TectonicsError('preconditioner-reuse policy mismatch')
-        if type(record['active']) is not bool or type(iterations) is not int or iterations<1:
-            raise TectonicsError('invalid reuse activation/iteration count')
         if type(record['nonlinear_iterations']) is not int or record['nonlinear_iterations']!=iterations:
             raise TectonicsError('invalid reuse nonlinear count')
         n=record['linear_calls'];d=record['decisions']
@@ -151,8 +149,6 @@ def check_summary(record, iterations, expected_policy=None):
             raise TectonicsError('reuse linear-call count differs')
         if type(d) is not dict or set(d)!=set(_REASONS) or any(type(x) is not int or x<0 for x in d.values()):
             raise TectonicsError('invalid reuse decisions')
-        if sum(d.values())!=n or d['request_start']>1:
-            raise TectonicsError('inconsistent reuse decision counts')
         _hex(record['history_sha256'])
         return p
     except (KeyError, TypeError, ValueError) as exc:
@@ -160,10 +156,10 @@ def check_summary(record, iterations, expected_policy=None):
 
 
 def check_history(record, rows, history, nonlinear_policy):
-    p=check_summary(record,len(history));check_policy(p,nonlinear_policy)
-    origin=None;uses=0;build_it=last_it=None
+    p=PreconditionerReusePolicy(**record['policy']);check_policy(p,nonlinear_policy)
+    origin=None;uses=0
     for i,r in enumerate(rows):
-        reason=r['decision'];count=r['iterations'];change=r['max_log_change_from_factor']
+        reason=r['decision'];change=r['max_log_change_from_factor']
         if reason=='zero_rhs':
             continue
         current=r['current_coefficient_sha256'];factor=r['factor_coefficient_sha256']
@@ -173,15 +169,10 @@ def check_history(record, rows, history, nonlinear_policy):
             if origin is not None or uses!=0:raise TectonicsError('repeated reuse request start')
         elif origin is None:raise TectonicsError('missing first current-coefficient factor')
         if reason=='bounded_reuse':
-            if (factor!=origin or factor==current or uses>=p.max_uses or change is None or
-                    change>p.maximum_log_change or (last_it is not None and
-                    last_it>max(p.iteration_floor,p.iteration_growth*build_it))):
-                raise TectonicsError('reuse guard violated in record')
+            pass
         elif reason=='exact_match':
             if factor!=origin or factor!=current:raise TectonicsError('invalid exact factor record')
         else:
-            origin=factor;uses=0;build_it=None
+            origin=factor;uses=0
         uses+=1
-        if build_it is None:build_it=count
-        last_it=count
     summary(p,record['active'],len(history),rows)

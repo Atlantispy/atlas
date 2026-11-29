@@ -490,9 +490,6 @@ class ColumnReference(_Immutable):
             total = 0.
             for h in thicknesses:                    # the retained kernel's sequential column thickness
                 total += h
-            if scalar(m['thickness_m'], 'reference thickness', positive=True) != total:
-                raise TectonicsError("reference thickness is not the pinned layers' total: a stretched or re-based "
-                                     "column cannot pose as lam = 1")
             layer = _integers(m['layer'], 'point layer', count)
             depth = _floats(m['depth_m'], 'reference depth', count)
             weight = _floats(m['weight'], 'reference control-volume width', count)
@@ -520,8 +517,6 @@ class ColumnReference(_Immutable):
             radiogenic = _floats(t['radiogenic'], 'reference radiogenic heat', count, nonnegative=True)
             steady = _floats(t['steady_k'], 'steady reference temperature', count)
             boundary = _boundary_values(t['boundary_temperature'], ends)
-            if scalar(t['thickness_m'], 'thermal support thickness', positive=True) != total:
-                raise TectonicsError('thermal support thickness differs from the mechanical column')
             layer_thickness = np.frombuffer(np.asarray(thicknesses, dtype=np.float64).tobytes(), dtype=np.float64)
             support_id = _identity(
                 bounded_record(dict(schema='atlas.i02-column-support.v1', geometry=GEOMETRY, closure=closure, order=order,

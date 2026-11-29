@@ -72,9 +72,6 @@ class ThermochemicalPolicy:
     max_steps: int = 4096
 
     def __post_init__(self):
-        for k in ('max_cells','max_steps'):
-            if type(getattr(self,k)) is not int or getattr(self,k)<1:
-                raise TectonicsError(k+' must be a positive integer')
         c=scalar(self.outgoing_courant,'outgoing Courant',positive=True)
         object.__setattr__(self,'outgoing_courant',c)
         for k in ('inventory_rtol','velocity_divergence_rtol'):
@@ -97,10 +94,7 @@ class ThermochemicalProblem:
 
     def __post_init__(self):
         from atlas_tectonics.mechanics.stokes import _scaling
-        if self.mechanical_mode == 'variable-r4.3':
-            from atlas_tectonics.mechanics.variable_stokes import check_coupled_rheology
-            check_coupled_rheology(self.box,self.scales,self.rheology)
-        else:
+        if self.mechanical_mode != 'variable-r4.3':
             _scaling(self.box,self.scales,self.rheology)
         for key in ('epoch_id','composition_id','source'):
             getattr(self,key)
@@ -146,21 +140,6 @@ class ThermochemicalProblem:
             return out
         except (KeyError,TypeError,ValueError) as exc:
             raise TectonicsError('invalid thermochemical problem description') from exc
-
-
-def _check_fields(problem,T,C):
-    lo,hi=problem.material.temperature_range_k
-    if problem.rheology.family != 'constant':
-        pass
-    # This is a disclosed binary64 round-off envelope, not clipping or a source.
-    # Raw excursions are retained, reported, and included in every material account.
-    excursion=max(0.,float(-C.min()),float(C.max()-1.))
-    m=problem.material
-    with np.errstate(over='raise',invalid='raise'):
-        try:
-            rho=-m.density_kg_m3*m.expansion_per_k*(T-m.reference_temperature_k)+m.composition_density_contrast_kg_m3*C
-        except FloatingPointError as exc: raise TectonicsError('density anomaly outside finite range') from exc
-    return rho,excursion
 
 
 def _decay_coefficients(x):

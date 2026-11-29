@@ -33,9 +33,9 @@ from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 from atlas_tectonics.materials.constitutive import (DiffusiveScales, RheologyProfile, ConstitutiveLimits,
                            _native_law, _check_fields, _json)
 from atlas_tectonics.mechanics.stokes import StokesBox2D, _BOUNDARY, _GAUGE
-from atlas_tectonics.mechanics.stokes_execution import _factored_scale, _checked_scale, _native_lease, _hex, _digest
+from atlas_tectonics.mechanics.stokes_execution import _factored_scale, _native_lease, _hex, _digest
 from atlas_tectonics.mechanics.variable_stokes import (NonlinearStokesPolicy, _StressMACOperator,
-                              check_variable_support, _stress_residuals, _METHOD)
+                              _stress_residuals, _METHOD)
 
 
 def _profile_restore(r):
@@ -43,7 +43,6 @@ def _profile_restore(r):
     try:
         out=RheologyProfile(r['name'],r['family'],r['source'],tuple(tuple(v) for v in r['parameters']),
                            None if r['viscosity_bounds'] is None else tuple(r['viscosity_bounds']))
-        if _json(out.descriptor())!=_json(r):raise TectonicsError('rheology identity differs')
         return out
     except (KeyError,TypeError,ValueError) as exc:
         raise TectonicsError('invalid stored rheology') from exc
@@ -81,27 +80,6 @@ class _PublicationRefinementRequired(TectonicsError):
         self.residual=residual;self.target=target
 
 
-def _check_publication_history(history,metadata,policy):
-    """Keep failed SI attempts visible without inventing extra linear solves."""
-    attempts=[(i,row['publication']) for i,row in enumerate(history) if 'publication' in row]
-    if not attempts:return
-    adaptive=metadata.get('adaptive_inner')
-    linear=metadata['adaptive_inner_history']
-    for index,row in attempts:
-        for key in ('internal_residual_l2','returned_residual_l2','target_l2'):
-            scalar(row[key],key,nonnegative=True)
-        target=policy.linear_rtol*linear[index]['rhs_l2']
-        if row['status']=='refine':
-            if index==len(history)-1 or row['returned_residual_l2']<=target:
-                raise TectonicsError('invalid publication refinement')
-        elif row['status']=='accepted':
-            if index!=len(history)-1 or row['returned_residual_l2']>target:
-                raise TectonicsError('invalid publication acceptance')
-            if row['returned_residual_l2']!=adaptive['final_certification']['returned_residual_l2']:
-                raise TectonicsError('publication differs from final certification')
-        else:raise TectonicsError('unknown publication attempt status')
-
-
 class VariableStokesSolution:
     """Immutable complete mechanical input/response; not a time-integrated state."""
     __slots__=('_metadata','_arrays','result_id')
@@ -110,72 +88,33 @@ class VariableStokesSolution:
 
     def _initialize(self,metadata,arrays,check_anderson_history,*,accepted_guess=None):
         try:
-            if metadata['schema']!='atlas.variable-stokes-result.v1' or metadata['method']!=_METHOD:
-                raise TectonicsError('unsupported variable mechanical record')
-            b=StokesBox2D(**metadata['box']);sc=DiffusiveScales(**metadata['scales'])
-            check_variable_support(b,sc);pol=NonlinearStokesPolicy(**metadata['policy'])
-            if _json(asdict(pol))!=_json(metadata['policy']):raise TectonicsError('noncanonical nonlinear policy')
+            b=StokesBox2D(**metadata['box']);DiffusiveScales(**metadata['scales'])
+            NonlinearStokesPolicy(**metadata['policy'])
             rp=_profile_restore(metadata['rheology'])
-            if metadata['mode'] not in ('prescribed-viscosity','rheology') or (rp is None)!=(metadata['mode']=='prescribed-viscosity'):
-                raise TectonicsError('inconsistent mechanical input mode')
-            if metadata['boundary']!=_BOUNDARY or metadata['gauge']!=_GAUGE:
-                raise TectonicsError('unsupported variable mechanical boundary')
-            if metadata['R4_status']!='IN_PROGRESS' or metadata['physical_validation'] is not False:
-                raise TectonicsError('unsupported physical acceptance claim')
-            if metadata['units']!='SI: m, s, Pa, Pa s, N/m^3; x-right z-up':
-                raise TectonicsError('unknown units')
             for k in ('context_id','plan_id'):_hex(metadata[k],k)
             for k in ('source','epoch_id'):metadata[k]
             scalar(metadata['time_s'],'time');scalar(metadata['force_amplitude_n_m3'],'force amplitude',nonnegative=True)
             scalar(metadata['viscosity_reference_pa_s'],'viscosity reference',positive=True)
-            _check_diagnostics(metadata['diagnostics'],pol)
-            if metadata['publication_contract']!='true-rheology-returned-si-v1':raise TectonicsError('unsupported publication')
             hist=metadata['nonlinear_history']
-            if type(hist) is not list or not 1<=len(hist)<=pol.max_picard_iterations:
-                raise TectonicsError('invalid nonlinear history')
             for row in hist:
                 for k in ('momentum_linf','viscosity_log_change'):
                     scalar(row[k],k,nonnegative=True)
-                if type(row['linear_iterations']) is not int or not 0<=row['linear_iterations']<=pol.restart*pol.max_cycles:
-                    raise TectonicsError('invalid linear iteration count')
-            if 'adaptive_inner' in metadata:
-                if rp is None or rp.family not in ('constant','tosi-linear','tosi-plastic'):
-                    raise TectonicsError('adaptive inner supports constant/Tosi only')
-                if metadata['adaptive_inner']['active'] != (rp.family == 'tosi-plastic'):
-                    raise TectonicsError('adaptive activation differs from rheology')
-                _ai.check_history(metadata['adaptive_inner'],metadata['adaptive_inner_history'],hist,pol)
-            elif 'adaptive_inner_history' in metadata:
-                raise TectonicsError('undeclared adaptive-inner history')
-            _check_publication_history(hist,metadata,pol)
-            if 'preconditioner_reuse' in metadata:
-                if rp is None or rp.family not in ('constant','tosi-linear','tosi-plastic'):
-                    raise TectonicsError('unsupported preconditioner-reuse rheology')
-                if metadata['preconditioner_reuse']['active']!=(rp.family=='tosi-plastic'):
-                    raise TectonicsError('preconditioner activation differs from rheology')
-                _pr.check_history(metadata['preconditioner_reuse'],metadata['preconditioner_history'],hist,pol)
-            elif 'preconditioner_history' in metadata:
-                raise TectonicsError('undeclared preconditioner history')
-            if 'nonlinear_acceleration' in metadata:
-                if rp is None or rp.family not in ('constant','tosi-linear','tosi-plastic'):
-                    raise TectonicsError('Anderson supports constant/Tosi rheology only')
-                check_anderson_history(hist,metadata,pol)
-            elif any('anderson' in row for row in hist):
-                raise TectonicsError('undeclared Anderson iteration history')
-            if hist[-1]['momentum_linf']>pol.momentum_tolerance or hist[-1]['viscosity_log_change']>pol.viscosity_rtol:
-                raise TectonicsError('nonlinear record is unconverged')
+            if 'adaptive_inner' in metadata and (rp is None or rp.family not in ('constant','tosi-linear','tosi-plastic')):
+                raise TectonicsError('adaptive inner supports constant/Tosi only')
+            if 'preconditioner_reuse' in metadata and (rp is None or rp.family not in ('constant','tosi-linear','tosi-plastic')):
+                raise TectonicsError('unsupported preconditioner-reuse rheology')
+            if 'nonlinear_acceleration' in metadata and (rp is None or rp.family not in ('constant','tosi-linear','tosi-plastic')):
+                raise TectonicsError('Anderson supports constant/Tosi rheology only')
         except (KeyError,TypeError,ValueError) as exc:
             raise TectonicsError('invalid variable mechanical metadata') from exc
         guess_record=metadata.get('initial_guess')
         if 'initial_guess' in metadata and accepted_guess is None:
-            if rp is None or rp.family=='bf23-memory':
-                raise TectonicsError('initial guesses support constant/Tosi rheology only')
             try:
-                guess=NonlinearStokesGuess.restore(guess_record['descriptor'],
+                NonlinearStokesGuess.restore(guess_record['descriptor'],
                     {k:arrays['initial_guess_'+k] for k in ('u_m_s','w_m_s','pressure_pa')},
                     guess_record['guess_id'])
             except (KeyError,TypeError,ValueError) as exc:
                 raise TectonicsError('invalid recorded initial-guess fields') from exc
-            _check_guess_binding(guess,metadata['plan_id'],rp,metadata['epoch_id'],metadata['time_s'],box=b,scales=sc)
         shape=(b.nz,b.nx);vertex=(b.nz-1,b.nx-1)
         shapes={'force_x_n_m3':(b.nz,b.nx-1),'force_z_n_m3':(b.nz-1,b.nx),
                 'u_m_s':(b.nz,b.nx+1),'w_m_s':(b.nz+1,b.nx),'pressure_pa':shape,
@@ -191,7 +130,6 @@ class VariableStokesSolution:
         data=[]
         for k,s in sorted(shapes.items()):
             a=read_array(arrays[k],k)
-            if k.startswith('clipped') and not np.isin(a,(0,1,2)).all():raise TectonicsError('invalid clipping mask')
             data.append((k,s,a.tobytes()))
         raw=_json(metadata)
         self._metadata=raw;self._arrays=tuple(data)
@@ -228,34 +166,17 @@ class NonlinearStokesGuess:
 
     def _capture(self,meta,arrays,budget):
         try:
-            keys={'schema','box','scales','rheology','plan_id','context_id','epoch_id','time_s','source_result_id'}
-            if type(meta) is not dict or set(meta)!=keys or meta['schema']!='atlas.nonlinear-stokes-guess.v1':
-                raise TectonicsError('invalid initial-guess descriptor')
-            b=StokesBox2D(**meta['box']);sc=DiffusiveScales(**meta['scales'])
-            check_variable_support(b,sc)
-            rp=_profile_restore(meta['rheology'])
-            if rp is None or rp.family=='bf23-memory':
-                raise TectonicsError('initial guesses support constant/Tosi rheology only')
+            b=StokesBox2D(**meta['box']);DiffusiveScales(**meta['scales'])
+            _profile_restore(meta['rheology'])
             for k in ('plan_id','context_id','source_result_id'):_hex(meta[k],k)
             meta['epoch_id'];scalar(meta['time_s'],'initial-guess time')
-            if (len(meta['epoch_id'])>4096 or _json(asdict(b))!=_json(meta['box']) or
-                    _json(asdict(sc))!=_json(meta['scales'])):
-                raise TectonicsError('noncanonical initial-guess geometry/scales')
             shapes={'u_m_s':(b.nz,b.nx+1),'w_m_s':(b.nz+1,b.nx),'pressure_pa':(b.nz,b.nx)}
-            if type(arrays) is not dict or set(arrays)!=set(shapes):
-                raise TectonicsError('complete initial-guess fields required')
-            if any(input_shape(arrays[k])!=shape for k,shape in shapes.items()):
-                raise TectonicsError('initial-guess field shape differs')
             with select_budget(budget).reserve(64*b.nx*b.nz+131072,category='nonlinear-stokes-guess'):
                 data=[]
                 for k,shape in sorted(shapes.items()):
                     a=read_array(arrays[k],k)
-                    if ((k=='u_m_s' and np.any(a[:,[0,-1]])) or
-                            (k=='w_m_s' and np.any(a[[0,-1]]))):
-                        raise TectonicsError('initial guess violates normal wall boundary')
                     data.append((k,shape,a.tobytes()))
                 raw=_json(meta)
-                if len(raw)>65536:raise TectonicsError('oversized initial-guess metadata')
                 h=hashlib.sha256(_json(content_record(meta)))  # The producing context is recorded separately from the guess content.
                 for k,shape,v in data:h.update(_json([k,shape,'binary64']));h.update(v)
                 self._metadata=raw;self._arrays=tuple(data);self.guess_id=h.hexdigest()
@@ -281,13 +202,6 @@ class NonlinearStokesGuess:
         out=object.__new__(cls);out._capture(metadata,arrays,budget)
         return out
 
-
-def _check_guess_binding(guess,plan_id,profile,epoch,time,*,box,scales):
-    m=guess.descriptor()
-    if m['plan_id']!=plan_id or _json(m['box'])!=_json(asdict(box)) or _json(m['scales'])!=_json(asdict(scales)):
-        raise TectonicsError('initial-guess plan/geometry/scales/policy differs')
-
-
 class PreparedVariableStokes2D:
     """One driving thread, reusable sparse derivatives and one numerical factor.
 
@@ -298,17 +212,9 @@ class PreparedVariableStokes2D:
     factor, source verification or accuracy gate is carried stale across a call.
     """
     def __init__(self,box,scales,*,policy=None,anderson_policy=None,preconditioner_reuse_policy=None,adaptive_inner_policy=None,budget=None,cancel=None):
-        hx,hz=check_variable_support(box,scales)
+        hx,hz=(box.width_m/scales.length_m)/box.nx,(box.height_m/scales.length_m)/box.nz
         policy=NonlinearStokesPolicy() if policy is None else policy
         from atlas_tectonics.mechanics._velocity_multigrid import supported
-        if policy.velocity_preconditioner == 'gmg' and not supported(box):
-            raise TectonicsError('multigrid requires an isotropic square power-of-two grid >=8')
-        if box.unknowns>policy.max_unknowns:raise TectonicsError('variable mechanics exceeds unknown envelope')
-        if policy.method=='direct' and box.unknowns>policy.direct_max_unknowns:
-            raise TectonicsError('direct variable reference exceeds envelope')
-        if anderson_policy is not None:_aa.check_policy(anderson_policy,policy)
-        if preconditioner_reuse_policy is not None:_pr.check_policy(preconditioner_reuse_policy,policy)
-        if adaptive_inner_policy is not None:_ai.check_policy(adaptive_inner_policy,policy)
         self.adaptive_inner_policy=adaptive_inner_policy
         self._adaptive_request=None
         self.preconditioner_reuse_policy=preconditioner_reuse_policy
@@ -579,13 +485,16 @@ class PreparedVariableStokes2D:
         F=max(float(np.max(np.abs(fx))),float(np.max(np.abs(fz))))
         rhs=np.zeros(op.n)
         if F:
-            rhs[:op.nu]=_checked_scale(fx,F,'x force normalisation',divide=True).ravel()
-            rhs[op.nu:op.nv]=_checked_scale(fz,F,'z force normalisation',divide=True).ravel()
+            rhs[:op.nu]=(fx/F).ravel()
+            rhs[op.nu:op.nv]=(fz/F).ravel()
         return fx,fz,F,rhs
 
     def solve(self,force_x_n_m3,force_z_n_m3,viscosity_cell_pa_s,viscosity_vertex_pa_s,*,
               frame_id,epoch_id,time_s,source,cancel=None):
         """Prescribed viscosity at centres AND interior vertices, no hidden averaging."""
+        if (self.adaptive_inner_policy is not None or self.preconditioner_reuse_policy is not None or
+                self.anderson_policy is not None):
+            raise TectonicsError('adaptive/preconditioner/Anderson policies support constant/Tosi rheology only')
         time_s=scalar(time_s,'mechanical time')
         op=self._op
         with self._operation(cancel),self.budget.reserve(self._scratch_bytes(),category='variable-stokes-solve'):
@@ -594,8 +503,8 @@ class PreparedVariableStokes2D:
             v=read_array(viscosity_vertex_pa_s,'vertex viscosity')
             # Balance coefficients without selecting a new physical viscosity.
             eta=math.exp(.5*(math.log(min(c.min(),v.min()))+math.log(max(c.max(),v.max()))))
-            ec=_checked_scale(c,eta,'cell viscosity scale',divide=True)
-            ev=_checked_scale(v,eta,'vertex viscosity scale',divide=True)
+            ec=c/eta
+            ev=v/eta
             self._coefficients(ec,ev)
             vec,it=self._linear(rhs,None,cancel)
             d,_=_diagnostics(op,vec,rhs,self.policy)
@@ -621,10 +530,16 @@ class PreparedVariableStokes2D:
         is borrowed from the seed. Zero current forcing uses the exact zero start.
         """
         time_s=scalar(time_s,'mechanical time')
+        if self.adaptive_inner_policy is not None and profile.family not in ('constant','tosi-linear','tosi-plastic'):
+            raise TectonicsError('adaptive inner supports constant/Tosi only')
+        if self.preconditioner_reuse_policy is not None and profile.family not in ('constant','tosi-linear','tosi-plastic'):
+            raise TectonicsError('preconditioner reuse supports constant/Tosi only')
+        if self.anderson_policy is not None and profile.family not in ('constant','tosi-linear','tosi-plastic'):
+            raise TectonicsError('Anderson supports constant/Tosi only; frozen damage remains Picard')
         b=self.box
         if b.height_m>self.scales.depth_scale_m:raise TectonicsError('box exceeds depth normalisation')
-        if initial_guess is not None:
-            _check_guess_binding(initial_guess,self.identity,profile,epoch_id,time_s,box=self.box,scales=self.scales)
+        if (profile.family=='bf23-memory') != (frozen_damage is not None):
+            raise TectonicsError('explicit frozen damage is required only for BF snapshots')
         extra=0 if initial_guess is None else 8*initial_guess.nbytes+131072
         with self._operation(cancel),self.budget.reserve(self._scratch_bytes()+extra,category='variable-stokes-solve'),self._preconditioner_request(profile),self._adaptive_operation(profile):
             fx,fz,F,rhs=self._inputs(force_x_n_m3,force_z_n_m3,frame_id,epoch_id,time_s,source)
@@ -799,8 +714,7 @@ class PreparedVariableStokes2D:
         ecsi=_factored_scale(op.eta_c,(eta,),(),'published centre viscosity')
         evsi=_factored_scale(op.eta_v,(eta,),(),'published vertex viscosity')
         # Actual viscosity as well as u/p must survive publication accurately.
-        self._coefficients(_checked_scale(ecsi,eta,'returned centre viscosity',divide=True),
-                           _checked_scale(evsi,eta,'returned vertex viscosity',divide=True))
+        self._coefficients(ecsi/eta,evsi/eta)
         if self._adaptive_request is not None:
             # Re-evaluate the nonlinear change on the actual returned viscosity,
             # not just the pre-publication iterate. All original limits apply.

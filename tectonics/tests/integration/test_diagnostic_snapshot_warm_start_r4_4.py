@@ -17,7 +17,6 @@ import unittest
 
 import numpy as np
 import atlas_tectonics as at
-from atlas_tectonics.thermal import thermochemical_execution as tx
 from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
 from atlas_tectonics.mechanics.stokes import face_force_from_density
 
@@ -52,7 +51,7 @@ def cold_snapshot(q, s, source):
     """Explicit control through the same validated current mechanical solver."""
     p = s.problem
     T, C = s.array('temperature_k'), s.array('composition')
-    rho, _ = tx._check_fields(p, T, C)
+    rho = at.boussinesq_response(p.material, T, C, p.gravity_m_s2, [0., 0.])['density_anomaly_kg_m3']
     fx, fz = face_force_from_density(p.box, rho, p.gravity_m_s2, budget=q.budget)
     return q._mechanics_plan(None).solve_rheology(
         fx, fz, T, p.rheology, frame_id=p.box.frame_id, epoch_id=p.epoch_id,
@@ -124,7 +123,9 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual((m['epoch_id'], m['time_s'], m['source']),
                              (self.p.epoch_id, s.time_s, 'current-state diagnostic'))
             np.testing.assert_array_equal(warm.array('temperature_k'), s.array('temperature_k'))
-            rho, _ = tx._check_fields(self.p, s.array('temperature_k'), s.array('composition'))
+            rho = at.boussinesq_response(
+                self.p.material, s.array('temperature_k'), s.array('composition'),
+                self.p.gravity_m_s2, [0., 0.])['density_anomaly_kg_m3']
             fx, fz = face_force_from_density(self.p.box, rho, self.p.gravity_m_s2)
             np.testing.assert_array_equal(warm.array('force_x_n_m3'), fx)
             np.testing.assert_array_equal(warm.array('force_z_n_m3'), fz)

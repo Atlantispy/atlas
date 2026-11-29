@@ -56,7 +56,7 @@ class DryStrengthProfile:
 def evaluate_dry_strength(profile, physical_pressure_pa, strain_xx_s_1,
         strain_zz_s_1, strain_xz_s_1, *, divergence_tolerance_s_1=0., budget=None, cancel=None):
     """Immutable broadcast SI C01 response; explicit divergence tolerance, no clipping."""
-    tolerance = scalar(divergence_tolerance_s_1, 'divergence tolerance', nonnegative=True)
+    scalar(divergence_tolerance_s_1, 'divergence tolerance', nonnegative=True)
     values = (physical_pressure_pa, strain_xx_s_1, strain_zz_s_1, strain_xz_s_1)
     shapes = tuple(input_shape(value) for value in values)
     try:
@@ -71,10 +71,6 @@ def evaluate_dry_strength(profile, physical_pressure_pa, strain_xx_s_1,
         try:
             with np.errstate(over='raise', invalid='raise', divide='raise', under='ignore'):
                 effective = p-profile.pore_pressure_pa
-                if np.any(effective < 0.):
-                    raise TectonicsError('negative effective pressure is outside dry C01')
-                if np.any(np.abs(xx+zz) > tolerance):
-                    raise TectonicsError('C01 requires isochoric plane-strain inputs within the explicit divergence tolerance')
                 invariant = np.hypot(np.hypot(xx/np.sqrt(2.), zz/np.sqrt(2.)), xz)
                 strength = (profile.cohesion_pa*math.cos(profile.friction_angle_rad)
                             +effective*math.sin(profile.friction_angle_rad))

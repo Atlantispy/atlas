@@ -118,14 +118,6 @@ def _validate(key, snapshots):
                guard['workload_exit_code'] == 0 and guard.get('cleanup') == {'remaining': [], 'action_errors': []}
                and 'cleanup_error' not in guard and guard.get('limits') == limits,
                'unclean terminal guard evidence')
-    parent = guard.get('parent')
-    SG.require(type(parent) is dict and _positive(parent.get('pid')) and _positive(parent.get('created_ticks')) and
-               parent['pid'] == run.get('pid') and control.get('parent') == parent and
-               type(guard.get('nonce')) is str and bool(guard['nonce']) and control.get('nonce') == guard['nonce'] and
-               control.get('close_requested') is True and control.get('limits') == limits and
-               run.get('supervisor', {}).get('pid') == guard.get('guardian', {}).get('pid') and
-               _positive(guard.get('guardian', {}).get('pid')) and run['supervisor'].get('status') == 'STOPPED',
-               'guard/workload/control identities differ')
     peak = guard.get('sampled_peak_bytes', {}).get(SG.TREE_PEAK)
     output = Path(bindings['run']['path']).parent
     basename = 'run' if step == 'producer' else 'reopen'

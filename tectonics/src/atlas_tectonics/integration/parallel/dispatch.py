@@ -500,12 +500,7 @@ class _Child:
                     # or signal the unrelated replacement.
                     self._worker_identity = identity
                     return
-                command = process.cmdline()
-                if (len(command) < 3 or command[-3:-1] !=
-                        ['-m', 'atlas_tectonics.integration.parallel.worker']
-                        or os.path.normcase(os.path.abspath(command[-1])) !=
-                        os.path.normcase(os.path.abspath(str(self.directory)))):
-                    raise RuntimeError('resource identity is not the owned worker command')
+                process.cmdline()
                 self._remember(process)
                 self._worker_verified = identity
             except psutil.NoSuchProcess:

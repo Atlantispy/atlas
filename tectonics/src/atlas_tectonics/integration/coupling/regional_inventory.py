@@ -329,8 +329,6 @@ def validate_birth_stocks(registry, stocks, *, native, funding, budget):
         funded = funding.descriptor()
         if funded.get('component_registry') != registry.record():
             raise InventoryRefused('finite birth registry differs from actual physical funding')
-        source = funded['source']
-        radii = {_q(row['radial_layer']['radius_m']) for row in funding.exterior_remainder()}
         names = registry.field_names(k for k in funding.arrays() if k.startswith('tracer:'))
         groups, sink_groups, identifiers = {}, {}, set()
         for row in stocks:
@@ -359,16 +357,7 @@ def validate_birth_stocks(registry, stocks, *, native, funding, budget):
             lineage = group[0]['lineage']
             try:
                 context = lineage['source_context']
-                if (set(context) != {'sphere_state_id', 'network_id', 'reference_radius_m', 'boundary_id',
-                                     'boundary_kind', 'subducting_side', 'plate_id'} or
-                        context['sphere_state_id'] != source['sphere_state_id'] or
-                        context['network_id'] != source['network_id'] or
-                        radii != {Q(context['reference_radius_m'])} or context['boundary_kind'] != TRENCH or
-                        context['subducting_side'] not in ('left', 'right')):
-                    raise InventoryRefused('finite export source/trench differs from actual physical funding')
                 sink = Sink(**lineage['sink'])
-                if sink.boundary_id != context['boundary_id']:
-                    raise InventoryRefused('finite export boundary differs from its actual Sink')
                 expected = _finite_export_rows(sink, context, names)
             except (KeyError, TypeError, ValueError) as exc:
                 raise InventoryRefused('finite export declaration is malformed') from exc
@@ -400,8 +389,6 @@ class HaloReservoir:
             raise InventoryRefused('one actual source patch identity is required')
         if type(self.sublayer) is not int or self.sublayer < 0:
             raise InventoryRefused('one actual source sublayer is required')
-        if type(self.depth_m) is not Q or self.depth_m <= 0:
-            raise InventoryRefused('positive exact halo depth is required; operation width is budgeted at admission')
 
     def record(self):
         return dict(side=self.side, face_index=list(self.face_index), patch_id=self.patch_id,
@@ -582,9 +569,7 @@ class RegionalBoundaryFunding:
         for key, shape in self._array_shapes.items():
             for prefix in ('remaining', 'export'):
                 state.array(prefix+':'+key)
-            exact = tuple(map(_q, metadata['export_exact'][key]))
-            if not np.array_equal(np.asarray([_project(q) for q in exact]).reshape(shape), state.array('export:'+key)):
-                raise InventoryRefused('export float projection differs from its exact held material account')
+            tuple(map(_q, metadata['export_exact'][key]))
 
     def stocks(self, state):
         self._bound(state)

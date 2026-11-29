@@ -170,8 +170,6 @@ def _json_definition(value):
             _json_definition(child)
     elif type(value) not in (str, int, float, bool, type(None)):
         raise TypeError('constraint definitions require plain JSON values')
-    elif type(value) is float and not math.isfinite(value):
-        raise ValueError('constraint definitions require finite JSON numbers')
 
 
 class RoutingViews:

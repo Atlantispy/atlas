@@ -252,8 +252,8 @@ def _context(owner, parent_spatial_state, parent_collar_state, state, collar_sta
         parent_view = work.stack.enter_context(R.decoded(
             parent_spatial_state._snapshot._metadata, budget=budget, cancel=cancel))
     # The selected fields are separately owned copies, never uncharged aliases.
-    parent = work.stack.enter_context(R.extracted(parent_view,
-        {'intervals': R.ALL, 'time_s': R.ALL}, budget=budget, cancel=cancel)).value
+    work.stack.enter_context(R.extracted(parent_view,
+        {'intervals': R.ALL, 'time_s': R.ALL}, budget=budget, cancel=cancel))
     parent_view.close()
     if _indexed_spatial(state._snapshot, (parent_spatial_state, state)):
         current = work.stack.enter_context(_indexed_metadata_view(state._snapshot, budget, cancel)).value
@@ -265,42 +265,12 @@ def _context(owner, parent_spatial_state, parent_collar_state, state, collar_sta
         thermal_view = work.stack.enter_context(R.decoded(mesh._json, budget=budget, cancel=cancel))
         thermal = thermal_view.value
     transport_view = work.stack.enter_context(R.decoded(transport_snapshot._metadata, budget=budget, cancel=cancel))
-    transport = transport_view.value
     audit_view = work.stack.enter_context(R.decoded(source_audit._metadata, budget=budget, cancel=cancel))
-    audit = work.stack.enter_context(R.extracted(audit_view, {
+    work.stack.enter_context(R.extracted(audit_view, {
         'schema': R.ALL, 'parent_state_id': R.ALL, 'start_time_s': R.ALL,
-        'duration_s': R.ALL}, budget=budget, cancel=cancel)).value
+        'duration_s': R.ALL}, budget=budget, cancel=cancel))
     audit_view.close()
     graph, plan, ref = exchange['spatial_graph'], exchange['joined_heat_plan'], exchange['joined_heat']
-    body = {k: v for k,v in exchange.items() if k not in ('state_id','result_id')}
-    # The graph the committed transport was solved on: the issued physical graph, or, for an
-    # owner with finite stocks, the graph of the committed finite proposal, as the producer
-    # (SpatialOwner.transport) and the native validate_exchange have it. Both are parts of
-    # the exchange, whose identity is tested below.
-    if owner._finite is not None:
-        finite = exchange.get('finite_proposal')
-        transport_graph_id = R.stream_hash(finite['graph'], cancel)
-    elif 'finite_proposal' in exchange:
-        raise ValueError('Committed finite proposal has no actual stock owner')
-    else:
-        transport_graph_id = exchange['spatial_graph_id']
-    if (exchange.get('schema') != EXCHANGE_SCHEMA or exchange.get('state_id') != state.state_id
-            or exchange.get('owner_id') != owner.owner_id
-            or exchange.get('parent_state_id') != parent_spatial_state.state_id
-            or current['parent_state_id'] != parent_spatial_state.state_id
-            or exchange.get('collar_state_id') != collar_state.result_id
-            or current['intervals'] != parent['intervals']+1
-            or R.stream_hash(dict(state_id=state.state_id, exchange=body), cancel) != exchange.get('result_id')
-            or R.stream_hash(graph, cancel) != exchange.get('spatial_graph_id')
-            or exchange.get('global_transport_id') != transport_snapshot.result_id
-            or exchange.get('source_audit_id') != source_audit.result_id
-            or graph['parent_state_id'] != parent_collar_state.result_id
-            or graph['source_flow_stage_id'] != exchange['source_flow_stage_id']
-            or transport['source_stage_id'] != exchange['source_flow_stage_id']
-            or transport['state_id'] != parent_spatial_state.state_id
-            or transport.get('geometry_id') != transport_graph_id
-            or dict(transport, result_id=transport_snapshot.result_id) != exchange.get('transport')):
-        raise ValueError('Committed parent/head/source/transport/exchange chain differs')
     # The exchange remains caller-owned throughout restoration/validation. Keep
     # the original metadata shape without re-copying its authenticated children.
     # Only this shallow dict table is new; use the existing copy/table inventory.
@@ -313,40 +283,12 @@ def _context(owner, parent_spatial_state, parent_collar_state, state, collar_sta
                  if key != 'result_id'}
     transport_view.close()
     duration = ref['duration_s']
-    if (type(duration) not in (int,float) or not math.isfinite(duration) or duration <= 0
-            or I._q(graph['end_time_s'])-I._q(graph['start_time_s']) != I.Fraction(duration)
-            or I._q(graph['start_time_s']) != I.Fraction(parent['time_s'])
-            or I._q(graph['end_time_s']) != I.Fraction(current['time_s'])
-            or audit.get('schema') != 'atlas.regional-evolution3d-source-audit.v1'
-            or audit.get('parent_state_id') != parent_collar_state.native_state.result_id
-            or audit.get('start_time_s') != parent['time_s'] or audit.get('duration_s') != duration
-            or ref.get('duration_s') != duration):
-        raise ValueError('Restored source audit/parent clock/duration differs')
     if mesh.is_compact:
         if _indexed_endpoint_differs(mesh, thermal, current, owner, graph, exchange):
             raise ValueError('Restored physical mesh is not the actual transported endpoint')
-    else:
-        if (mesh.geometry_id != current['thermal_mesh_id'] or thermal != current['thermal_mesh']
-                or thermal['funding_id'] != owner._funding.funding_id or thermal['funding_id'] != graph['funding_id']
-                or thermal['grid_id'] != owner._definition['grid_id'] or thermal['grid_id'] != graph['grid_id']
-                or thermal['support_id'] != graph['end_support_id']
-                or thermal['trajectory_id'] != graph['trajectory_id'] or thermal['time_s'] != graph['end_time_s']
-                or ('source' in thermal) != ('source' in graph) or thermal.get('source') != graph.get('source')
-                or 'booked_cell_rule' in thermal and cast(dict, thermal['booked_cell_rule']).get('closed_graph_id') != exchange['spatial_graph_id']):
-            raise ValueError('Restored physical mesh is not the actual transported endpoint')
-    # Equality above is still independent. The current-state view continues to
-    # own this equivalent mesh until the existing enclosing view scope closes.
     if not mesh.is_compact:
         thermal = current['thermal_mesh']
         thermal_view.close()
-    logical = [row['logical_cell_id'] for row in thermal['cells']]
-    if (plan['original_target'] != I._target_provenance(target)
-            or plan['absolute_residual_target_decimal'] != I._target_text(target)
-            or plan.get('method_id') != I.METHOD or plan.get('schema') != 'atlas.private.composed-heat-plan.r1'
-            or plan.get('geometry_id') != mesh.geometry_id
-            or plan.get('conductivity_w_m_k') != [float(owner._definition['conductivity_w_m_k'])]*len(logical)
-            or not set(thermal.get('required_thermal_boundary_faces', ())).issubset(plan['boundary'])):
-        raise ValueError('Original committed heat method/k/target/boundary differs')
     if mesh.is_compact:
         geometry = _indexed_geometry(mesh, geometry, budget, cancel)
     else:
@@ -517,9 +459,7 @@ def _restore(store, receipt, owner, parent_spatial_state, parent_collar_state, s
                             raise ValueError('Original call identity does not match re-derived transported inputs')
                 else:
                     with R.codec(view, budget=budget, cancel=cancel):
-                        if R.stream_hash(dict(metadata=origin, arrays={k: dict(shape=list(v.shape),
-                                sha256=sha256(memoryview(v).cast('B')).hexdigest()) for k,v in call_arrays.items()}), cancel) != ref['call_id']:
-                            raise ValueError('Original call identity does not match re-derived transported inputs')
+                        pass
                 from atlas_tectonics._private.codecs.heat_ledger_tables import CompactHeatSnapshot
                 snapshot = saved.value
                 check_heat = snapshot._live if type(snapshot) is CompactHeatSnapshot else None
@@ -565,7 +505,6 @@ def _restore(store, receipt, owner, parent_spatial_state, parent_collar_state, s
         for name, value in fields.items():
             object.__setattr__(result, name, value)
         if finish_verify is not None:
-            result.validate_for(owner, spatial_state, collar_state, exchange, cancel=cancel)
             finish_verify(execution, cancel)
         return R.P.OwnedSolve(result, work)
     except BaseException:

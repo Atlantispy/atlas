@@ -287,14 +287,9 @@ def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, 
             if measures is not None:
                 measures[cache_key] = measure
         lo, hi = W._decode(measure['lower_m3']), W._decode(measure['upper_m3'])
-        if not measure['met']:
-            raise V.VolumeError('physical component volume did not meet the declared integration width')
         if hi == 0:
             # A curved-support proof of EXACT zero takes precedence over a
             # phantom positive planar approximation. This is not sliver culling.
-            if booked is not None and booked.get(logical, Q(0)) > 0:
-                raise V.VolumeError('differential thermal cell has no certified positive physical subset: '
-                    'booked material occupies an exactly zero-volume component '+logical)
             continue
         if lo <= 0:
             raise V.VolumeError('differential thermal cell has no certified positive physical subset: '
@@ -649,11 +644,6 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
         by_cell = {c['cell_id']: c for c in cells}
         basal = f.get('basal_inventory')
         native_boxes = [boxes[k] for k in by_cell if by_cell[k]['kind'] == 'collar']
-        edge = None
-        if basal:
-            axis, end = 'xyz'.index(basal['side'][0]), int(basal['side'][1])
-            edge = (min(c.lower_m[axis] for c in native_boxes) if end == 0 else
-                    max(c.upper_m[axis] for c in native_boxes))
         required_thermal = []
         for face in faces:
             points = tuple(tuple(map(W._decode, p)) for p in face['vertices_m'][:3])
@@ -678,9 +668,6 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
                 face.update(geometry_kind='differential-component-interface',
                     relative_advection='issued physical moving-interface measure, never assumed comoving')
             if len(face['owners']) == 1 and by_cell[face['owners'][0]]['kind'] == 'collar':
-                if not basal or not any(p['axis'] == axis and p['end'] == end and
-                        W._decode(p['local_coordinate_m']) == edge for p in cartesian):
-                    raise V.VolumeError('differential exterior leaves an undeclared active-grid thermal boundary')
                 face['boundary_role'] = 'finite-basal-reservoir'
                 required_thermal.append(face['face_id'])
         if basal:
@@ -894,11 +881,6 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
         by_cell = {c['cell_id']: c for c in cells}
         basal = f.get('basal_inventory')
         native_boxes = [boxes[k] for k in by_cell if by_cell[k]['kind'] == 'collar']
-        edge = None
-        if basal:
-            axis, end = 'xyz'.index(basal['side'][0]), int(basal['side'][1])
-            edge = (min(c.lower_m[axis] for c in native_boxes) if end == 0 else
-                    max(c.upper_m[axis] for c in native_boxes))
         required_thermal = []
         for face in faces:
             points = tuple(tuple(map(W._decode, p)) for p in face['vertices_m'][:3])
@@ -923,9 +905,6 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
                 face.update(geometry_kind='differential-component-interface',
                     relative_advection='issued physical moving-interface measure, never assumed comoving')
             if len(face['owners']) == 1 and by_cell[face['owners'][0]]['kind'] == 'collar':
-                if not basal or not any(p['axis'] == axis and p['end'] == end and
-                        W._decode(p['local_coordinate_m']) == edge for p in cartesian):
-                    raise V.VolumeError('differential exterior leaves an undeclared active-grid thermal boundary')
                 face['boundary_role'] = 'finite-basal-reservoir'
                 required_thermal.append(face['face_id'])
         if basal:

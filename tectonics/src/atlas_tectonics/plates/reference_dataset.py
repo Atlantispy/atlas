@@ -180,8 +180,6 @@ def parse_dig(raw: bytes | str, kind: str, *, preserve_source_geometry=False) ->
         if not text:
             continue
         if text == _END:
-            if title is None:
-                raise ReferenceDataError(f'unexpected segment end at line {line_number}')
             name = title[:5] if kind == 'boundary' else title[:2] if kind == 'plate' else title
             records.append(ReferenceCurve(name, kind, title, len(records)+1, points,
                                           preserve_source_geometry=preserve_source_geometry))

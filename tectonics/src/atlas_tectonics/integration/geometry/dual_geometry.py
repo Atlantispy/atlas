@@ -691,8 +691,6 @@ def measure_initial_component(support, cell_id, *, relative_error, absolute_widt
     r, width = Q(relative_error), Q(absolute_width_m3)
     with budget.reserve(65536+16*len(support._json), category='initial-local-accuracy'):
         raw = support.record()
-        if W._decode(raw['duration_s']) != 0 or raw['start_time_s'] != raw['end_time_s']:
-            raise V.VolumeError('only static initial support, not a future/evolved interval')
         queries = []
 
         def query(target):
@@ -860,9 +858,6 @@ def cached_initial_component(support, cell_id, *, relative_error, absolute_width
             type(context) is not ExecutionContext or context.backend != 'reference'):
         raise V.VolumeError('explicit initial query, ArrayStore and reference ExecutionContext required')
     raw = support.record()
-    if (W._decode(raw['duration_s']) != 0 or raw['start_time_s'] != raw['end_time_s'] or
-            not any(c['logical_cell_id'] == cell_id for c in raw['components'])):
-        raise V.VolumeError('cached initial query requires the same static physical component')
     r, width = Q(relative_error), Q(absolute_width_m3)
     metadata = dict(schema='atlas.initial-component-cache.v1',
         execution_identity=context.identity if _group is None else _group.identity,

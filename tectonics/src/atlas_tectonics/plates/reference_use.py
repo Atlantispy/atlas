@@ -82,14 +82,6 @@ def _validate_reviewed_report(report: dict, policy: dict) -> None:
     independent area formulae, motion checks and closure keep their original
     bounds. The expected ON table disagreement is never called a strict pass.
     """
-    if (report.get('schema') != 'atlas.plate-reference-report.r1.v1'
-            or report.get('status') != 'REFERENCE_DISCREPANCIES_REQUIRE_REVIEW'
-            or report.get('full_dataset_tested') is not True
-            or report.get('reference_processing_completed') is not True
-            or report.get('generated_planet_assessed') is not False
-            or report.get('geological_model_accepted') is not False
-            or report.get('purpose') != 'SOURCE_AND_NUMERICAL_VERIFICATION_ONLY'):
-        raise ReferenceDataError('unexpected strict report state; no scoped use approved')
     closure = report['area_closure_error_sr']
     if (closure is None or not math.isfinite(closure)
             or abs(closure) > report['source_rounding_area_envelope_sr']):

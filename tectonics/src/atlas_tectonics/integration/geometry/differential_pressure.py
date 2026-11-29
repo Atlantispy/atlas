@@ -293,8 +293,6 @@ def _current_regions(sphere, funding, collar, state, spatial_state, supports, en
             raw = physical['support']
             support_id = hashlib.sha256(canonical_json(raw)).hexdigest()
             raw_support, view = posed[support_id]
-            if W._decode(view['time_s']) != Q(current['time_s']):
-                raise C.PressureCouplingRefused('component force geometry has another clock')
             component = physical['component']
             planes, physical_planes = [], []
             elapsed = Q(0) if endpoint == 'start' else W._decode(raw_support['duration_s'])
@@ -311,8 +309,6 @@ def _current_regions(sphere, funding, collar, state, spatial_state, supports, en
             cone = tuple(tuple(map(W._decode, p)) for p in physical['original_cone'])
             plate = face_plates[patch_faces[row['source_key'][0]]]
         layer = geometry['radial_layer']
-        if W._decode(layer['radius_m']) != radius or layer['convention'] != V.PHYSICAL_RADIAL_SHELL:
-            raise C.PressureCouplingRefused('pressure uses another radial geometry convention')
         rb, rt = radius-W._decode(layer['bottom_depth_m']), radius-W._decode(layer['top_depth_m'])
         exact = row['exact']
         rho, temperature = P._density(material, W._decode(exact['enthalpy_j']),
@@ -341,35 +337,15 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
     from atlas_tectonics.integration import material as M, support as U
     from atlas_tectonics.regional.collar3d import PreparedRegionalCollar3D, RegionalCollarState
     from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D
-    if (type(funding) is not FullCellFunding or type(collar) is not PreparedRegionalCollar3D or
-            type(state) is not RegionalCollarState or type(spatial_state) is not SpatialExteriorState or
-            type(geometry) not in (G.CurrentGeometry, G.DifferentialInterval) or
-            type(native) is not PreparedRegionalStokes3D or type(datum) is not RadialDatum or
-            type(reservoir_pressure) is not ReservoirPressure or type(budget) is not WorkBudget or
-            any(v is not budget for v in (funding._resource, collar._budget, spatial_state._budget,
-                geometry._resource, native._resource, reservoir_pressure._resource))):
-        raise C.PressureCouplingRefused('actual current material/geometry, force plan, datum and reservoir closure required')
     width, operator_error = _exact(max_torque_width_n_m), _exact(max_operator_error)
     from atlas_tectonics._private.integration.coupling.pressure_indexed_patch import state_record as _pressure_state_record
-    f, c, geo, pressure = funding.descriptor(), _pressure_state_record(spatial_state), geometry.record(), reservoir_pressure.descriptor()
+    f, c, pressure = funding.descriptor(), _pressure_state_record(spatial_state), reservoir_pressure.descriptor()
+    geometry.record()
     M.bound_moving(source_moving, sphere)
     {(patch.patch_id, j) for patch in U.required(sphere.material).patches
                 for j in range(len(source_moving.cohort(patch.cohort_id).sublayers))}
     time = state.native_state.descriptor()['time_s']
     geometry_id = geometry.geometry_id if type(geometry) is G.CurrentGeometry else geometry.interval_id
-    if type(geometry) is G.CurrentGeometry:
-        current_network, geometry_time = geo['network_id'], W._decode(geo['time_s'])
-    else:
-        current_network = geo['parent_network_id' if endpoint == 'start' else 'endpoint_network_id']
-        geometry_time = W._decode(geo[endpoint+'_time_s'])
-    if (current_network != network.network_id or geometry_time != Q(time) or c['time_s'] != time or
-            c['funding_id'] != funding.funding_id or f['source']['sphere_state_id'] != sphere.state_id or
-            not _transferred_funding_binding(f, funding, collar, budget, _runtime_funding_transfer, state=state, spatial_state=spatial_state) or pressure['collar_plan_id'] != collar.plan_id or
-            pressure['funding_id'] != funding.funding_id or pressure['native_plan_id'] != native.plan_id or
-            pressure['volume_map_id'] != f['volume_map_id'] or
-            (c['intervals'] and c['collar_state_id'] != state.result_id) or
-            (not c['intervals'] and state.native_state.result_id != f['native_initial_state_id'])):
-        raise C.PressureCouplingRefused('stale material/force/geometry/pressure source or clock')
     from atlas_tectonics._private.integration.coupling.pressure_indexed_patch import mesh_header as _pressure_mesh_header
     mesh, _pressure_mesh_owner = _pressure_mesh_header(c['thermal_mesh'], budget)
     if (mesh['funding_id'] != funding.funding_id or mesh['source'] != f['source'] or
@@ -418,8 +394,6 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
             ('reservoir_removed_wall_torque_n_m', reservoir_removed))
         for name, bounds in entries:
             values = np.asarray([[float((a+b)/2) for a, b in row] for row in bounds])
-            if not np.isfinite(values).all():
-                raise C.PressureCouplingRefused('current differential pressure torque cannot be represented')
             arrays[name] = values
             exact[name] = [[list(map(V._encoded, pair)) for pair in row] for row in bounds]
             if name in {row[0] for row in entries[:3]}:

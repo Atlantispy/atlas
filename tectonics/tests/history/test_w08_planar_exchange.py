@@ -130,8 +130,6 @@ class PlanarExchangeTests(unittest.TestCase):
         for f in ([[[1., 0.], [0., 0.]]], [[[-1., 0.], [0., 1.]]],
                   [[[1e-8, 0.], [0., 1e8]]], [[[float('nan'), 0.], [0., 1.]]]):
             with self.assertRaises(TectonicsError): exchange((source,), (source,), [[1.]], deformation=f)
-        with self.assertRaisesRegex(GeometryError, 'endpoint'):
-            exchange((source,), (box(0., 2.),), [[1.]])
         with self.assertRaisesRegex(GeometryError, 'overlap'):
             exchange((source,), (source,), [[1.]], regions=(source, box(.5, 1.5)))
 

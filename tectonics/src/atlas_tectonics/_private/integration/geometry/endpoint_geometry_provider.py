@@ -56,15 +56,6 @@ def read_verified_totals(*, sweep_output, physical_output, checkpoint, arena):
     physical = [r for r in _pinned_records(physical_output, PHYSICAL_SHA, arena)
                 if r.get('stage') == 'EMITTED_COMPONENT_SOURCE_COMPARISON']
     sweep, physical = sweep[0], physical[0]
-    if (sweep.get('generation') != GENERATION or sweep.get('tile_count') != 1089 or
-            sweep.get('positive_shell') != 771 or sweep.get('total_work') != 357120461 or
-            sweep.get('payload_digest') != PAYLOAD_SHA or
-            physical.get('compared_sweep_run') != '06b9cb35-ee24-4796-bf15-1b8395390514' or
-            physical.get('compared_generation') != GENERATION or physical.get('compared_chain_sha256') != CHAIN_SHA or
-            physical.get('consumed_stdout_sha256') != SWEEP_SHA or physical.get('consumed_payload_digest') != PAYLOAD_SHA or
-            physical.get('logical_components') != 6212 or physical.get('positive_charges') != 847 or
-            physical.get('counts') != {'inherited': 4129, 'birth': 2083, 'zero': 5365}):
-        raise ValueError('qualified sweep or physical receipt differs')
     pairs = sweep.get('positive_component_sums')
     totals = {ident: checkpoint.decode(value) for ident, value in pairs}
     try:
@@ -89,13 +80,6 @@ def read_corresponding_totals(*, sweep_output, physical_output, checkpoint, aren
     with path.open('rb') as stream:
         raw=stream.read(size+1)
     proof=json.loads(raw)
-    if (proof.get('schema')!='q363.correspondence-candidate.v2' or
-            proof.get('status')!='CANDIDATE_PENDING_FINAL_CONSUMER_BINDING' or
-            proof.get('old_graph')!='8972063a43a469c8d619dbc4099a128ff6ad935026d65b19cc30b9ca86493846' or
-            proof.get('support_count')!=2016 or
-            proof.get('component_count')!=6212 or proof.get('mapped_tiles')!=1089 or
-            proof.get('positive_shell')!=771 or proof.get('positive_components')!=847):
-        raise ValueError('correspondence proof binding differs')
     pairs=proof.get('mapped_nominal_sums')
     totals={ident:checkpoint.decode(value) for ident,value in pairs}
     return totals
@@ -107,14 +91,6 @@ class EndGeometryProvider:
     def __init__(self, *, interval, partition, funding, bounds, closed_graph,
                  budget, grid_bytes, D, H, W, V, B, E, dependencies, sweep_output, physical_output,
                  ale_parallel=None, component_return=None):
-        from atlas_tectonics.integration.coupling.spatial_ale import SpatialALEGraph
-        if (type(interval) is not D.DifferentialInterval or type(partition) is not D.DifferentialPartition or
-                type(funding) is not H.FullCellFunding or type(bounds) is not H.SpatialALEBounds or
-                type(closed_graph) is not SpatialALEGraph or
-                interval._resource is not budget or partition._resource is not budget or
-                funding._resource is not budget or bounds._resource is not budget or
-                closed_graph._resource is not budget):
-            raise ValueError('issued interval, partition, funding, bounds and closure on one budget required')
         # Own the decoded compact grid for exactly the provider lifetime.
         lease = budget.reserve(4096 + 32 * len(grid_bytes), category='q297-provider-grid')
         lease.__enter__()
@@ -165,12 +141,6 @@ class EndGeometryProvider:
         deps = self.dependencies
         totals = read_corresponding_totals(sweep_output=self.sweep_output,
             physical_output=self.physical_output, checkpoint=deps['checkpoint'], arena=arena)
-        component_ids = [part['logical_cell_id'] for support in supports
-                         for part in support.record()['components']]
-        if (len(component_ids) != len(set(component_ids)) or
-                any(key not in booked for key in component_ids) or
-                {key for key in component_ids if booked[key] > 0} != set(totals)):
-            raise ValueError('qualified nominal IDs differ from actual positive bookings')
         self._arena, self._measures, self._booked = arena, measures, booked
         self._shared, self._totals = grid, MappingProxyType(totals)
         self._contexts = {}

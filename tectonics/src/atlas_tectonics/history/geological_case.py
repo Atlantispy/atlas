@@ -59,11 +59,6 @@ class GeologyLimits:
     max_definition_bytes: int = 4*1024**2
     max_geometry_bytes: int = 64*1024**2
 
-    def __post_init__(self):
-        for name in ('max_records','max_profile_points','max_definition_bytes','max_geometry_bytes'):
-            if type(getattr(self,name)) is not int or getattr(self,name) <= 0:
-                raise GeologyError(name+' must be a positive integer')
-
 
 def _case_limits(value):
     if value is None: return GeologyLimits()

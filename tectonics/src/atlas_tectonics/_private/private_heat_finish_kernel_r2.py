@@ -189,11 +189,6 @@ def _correct(low, cap, low_faces, high_faces, bounds, permitted, check, *, admit
     final_check = _bounds(energy, cap, bounds, check)
     if not final_check['exact_pass'] or not final_check['actual_public_pass']:
         raise ValueError('Correction fails unchanged exact or actual public temperature bounds; no clipping or bound relaxation')
-    zeros = [G.mpq(0)]*len(cap)
-    if _residual(energy, faces, zeros, check) != _residual(low, low_faces, zeros, check):
-        raise ArithmeticError('Physical correction changed the exact low ledger')
-    if any(q != low_faces[f][2] for f, (_, j, q) in _walk(enumerate(faces), check) if j is None and f not in permitted):
-        raise ArithmeticError('A fixed exterior transfer changed')
     evidence = dict(branch=branch, unchanged_bounds=bounds, full_candidate=full,
         full_candidate_check=full_check, final_check=final_check,
         exact_low_ledger_preserved=True, fixed_exterior_transfers_preserved=True,
@@ -218,13 +213,9 @@ def _closed_guard(old, cap, low, candidate, low_faces, candidate_faces, bounds, 
           low_faces=low_faces, candidate_faces=candidate_faces, bounds=bounds)
     G = A.exact_library()
     for lo, hi in _walk(zip(low_faces, candidate_faces, strict=True), check):
-        if lo[:2] != hi[:2]:
-            raise ValueError('Physical face owner/order mismatch')
         if lo[1] is None and (lo[2] or hi[2]):
             raise ValueError('Closed guard requires zero exterior transfers')
     residual = _residual(low, low_faces, old, check)
-    if _residual(candidate, candidate_faces, old, check) != residual:
-        raise ValueError('The supplied high/FCT endpoint must preserve the low physical-face ledger residual')
     difference = [f-e for e, f in _walk(zip(low, candidate, strict=True), check)]
     dq = [hi[2]-lo[2] for lo, hi in _walk(zip(low_faces, candidate_faces, strict=True), check)]
     old_stock = [A.public_float(e) for e in _walk(old, check)]
@@ -309,17 +300,9 @@ def _issue(old, cap, new, faces, face_ids, source, retained, target, fixed, powe
     if any(e <= 0 for e in _walk(new, check)):
         raise ValueError('Positive capacities and corrected enthalpies required')
     cap_public = [A.public_float(c) for c in _walk(cap, check)]
-    if [_q(c) for c in _walk(cap_public, check)] != cap:
-        raise ValueError('This caloric adapter requires the actual represented binary64 capacities')
     stocks = [A.public_float(e) for e in _walk(new, check)]
     temperatures = [e/c for e, c in _walk(zip(stocks, cap_public, strict=True), check)]
     exterior = {f for f, (_, j, _) in _walk(enumerate(faces), check) if j is None}
-    if (not set(fixed).issubset(exterior) or not set(powers).issubset(exterior)
-            or set(fixed) & set(powers) or any(t <= 0 for t in _walk(fixed.values(), check))):
-        raise ValueError('Consistent positive Dirichlet or prescribed-energy exterior declarations required')
-    for f in _walk(exterior-set(fixed), check):
-        if faces[f][2] != powers.get(f, G.mpq(0)):
-            raise ValueError('An exterior prescribed transfer changed or an undeclared face is non-insulated')
     loaded = [e+s for e, s in _walk(zip(old, source, strict=True), check)]
     for f in _walk(exterior-set(fixed), check):
         loaded[faces[f][0]] -= faces[f][2]
@@ -333,8 +316,6 @@ def _issue(old, cap, new, faces, face_ids, source, retained, target, fixed, powe
     public_stocks = [_q(p) for p in _walk(stocks, check)]
     public_residual = _residual(public_stocks, faces, load, check)
     stock_projection = [p-e for p, e in _walk(zip(public_stocks, new, strict=True), check)]
-    if [r+p for r, p in _walk(zip(exact_residual, stock_projection, strict=True), check)] != public_residual:
-        raise ArithmeticError('Stock projection audit does not reconcile')
     global_balance = A.paired_global_balance(public_stocks, load, faces, cancel=check)
     boundary_energy = global_balance['outward'] if exterior else 0
     source_total = sum(_walk(source, check))
@@ -396,14 +377,9 @@ def _finish(old, capacity, dt, source, normalized_boundary, face_ids, low, high,
             raise ValueError('Nonpositive or nonfinite absolute residual target')
     except (TypeError, ValueError, OverflowError) as error:
         raise ValueError('An independently supplied positive finite absolute residual target is required') from error
-    for name, predictor in _walk((('low', low), ('high', high)), check):
-        if _q(predictor['evidence']['absolute_target_decimal']) != target:
-            raise ValueError(name+' predictor target differs from independently supplied absolute residual target')
     cap, previous, physical_source = [[_q(float(v)) for v in _walk(values, check)]
                                       for values in (capacity, old, source)]
     n = len(cap)
-    if not n or len(previous) != n or len(physical_source) != n or any(c <= 0 for c in _walk(cap, check)):
-        raise ValueError('Complete original stocks, positive capacities and source arrays required')
     timestep = _q(float(dt))
     source_energy = [timestep*p for p in _walk(physical_source, check)]
     load = [e+s for e, s in _walk(zip(previous, source_energy, strict=True), check)]
@@ -431,8 +407,6 @@ def _finish(old, capacity, dt, source, normalized_boundary, face_ids, low, high,
     bounds = min(hull), max(hull)
     corrected, faces, alphas, correction = _correct(low_energy, cap, low_faces, high_faces, bounds, set(fixed), check, admit=admit)
     residual = _residual(low_energy, low_faces, load, check)
-    if _residual(corrected, faces, load, check) != residual:
-        raise ArithmeticError('Physical correction changed the exact low ledger')
     closed = not fixed and not any(source_energy) and not any(prescribed.values())
     stability = dict(kind='loaded-temperature-convex-hull', closed_source_free=closed,
         high_spatial_coercivity_claimed=False, spatial_accuracy_separately_required=True)

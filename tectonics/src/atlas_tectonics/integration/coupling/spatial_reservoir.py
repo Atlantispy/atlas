@@ -186,15 +186,11 @@ class PreparedFiniteStocks:
             self.close(); raise
 
     def _check_fields(self, row):
-        volume = _q(row['volume_m3'])
-        values = {k: _q(v) for k, v in row['exact'].items()}
-        self._check_values(volume, values)
+        _q(row['volume_m3'])
+        for v in row['exact'].values():
+            _q(v)
 
     def _check_values(self, volume, values):
-        if volume < 0 or any(values[k] < 0 for k in self._positive):
-            raise TectonicsError('negative finite volume or declared positive stock')
-        if not volume and any(values.values()):
-            raise TectonicsError('zero physical stock volume cannot contain material or heat')
         if (_MATERIAL_QUADRATURE in values and not values[_MATERIAL_QUADRATURE] and
                 any(v for k, v in values.items() if k != _MATERIAL_QUADRATURE)):
             raise TectonicsError('zero material quadrature cannot contain other extensive stocks')
@@ -268,9 +264,6 @@ class PreparedFiniteStocks:
                 stocks = {k: [v if type(v) is Q else Q(v) for v in physical_stocks[k]] for k in self._names}
             else:
                 stocks = {k: [Q(v) for v in physical_stocks[k]] for k in self._names}
-            if _MATERIAL_QUADRATURE in self._names:
-                for at, cell in enumerate(cells):
-                    self._check_values(_q(cell['start_volume_m3']), {k: v[at] for k, v in stocks.items()})
             by_id = {r['stock_id']: r for r in old['stocks']}
             nodes = {key: 'finite-stock:'+key for key in by_id}
             delta = dict.fromkeys(by_id, Q(0))

@@ -59,9 +59,6 @@ class NonlinearStokesPolicy:
     velocity_preconditioner: str = 'auto'
 
     def __post_init__(self):
-        for key in ('max_unknowns','direct_max_unknowns','restart','max_cycles','max_picard_iterations'):
-            if type(getattr(self,key)) is not int or getattr(self,key)<1:
-                raise TectonicsError(key+' must be a positive integer')
         if self.restart>512 or self.max_picard_iterations>10000 or self.max_cycles>10000:
             raise TectonicsError('iteration policy exceeds supported finite envelope')
         for key in ('linear_rtol','momentum_tolerance','divergence_tolerance','gauge_tolerance',

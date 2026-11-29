@@ -501,10 +501,6 @@ class CompactMeshStoreV3:
             with self.scope.reserve(ChargeSpec('mesh-root-metadata', _decode_charge(held.value))) as reservation:
                 metadata_owner = reservation.commit(parse(held.value))
         metadata = metadata_owner.value
-        require(type(metadata) is dict and set(metadata) == {'schema', 'codec', 'support_source', 'arrays',
-                'header_support_ids'} and type(metadata['header_support_ids']) is bool and
-                metadata['schema'] in (V3_SCHEMA, V3_HEADER_SCHEMA) and type(metadata['codec']) is dict and
-                ('header' in metadata['codec']) == (metadata['schema'] == V3_SCHEMA), 'unsupported mesh v3 root')
         header_column = metadata['schema'] == V3_HEADER_SCHEMA
         require(ref.identity.sha256 == expected_geometry_id == metadata['codec']['geometry_id'],
                 'independently expected mesh geometry differs')

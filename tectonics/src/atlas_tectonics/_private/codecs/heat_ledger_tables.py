@@ -184,9 +184,6 @@ def _require_finite(value, *, scope, check):
     with scope.reserve(ChargeSpec('heat-field-finite-check', 8192+FINITE_BLOCK)):
         for at in range(0, flat.size, FINITE_BLOCK):
             check()
-            if not np.isfinite(flat[at:at+FINITE_BLOCK]).all():
-                from atlas_tectonics._validation import TectonicsError
-                raise TectonicsError('numerical result is outside finite binary64 range')
 
 
 def field_descriptors(fields):

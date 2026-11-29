@@ -263,6 +263,8 @@ class P2Mesh:
             self._lease.__exit__(None, None, None); raise
 
     def _check(self, cancel=None):
+        if self._closed or threading.get_ident() != self._owner:
+            raise TectonicsError('closed or wrong-thread subduction mesh')
         check_event_or_callable(cancel, 'constitutive work cancelled')
 
     def _array(self, key):

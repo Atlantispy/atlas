@@ -302,8 +302,6 @@ def choose_native_directed_volumes(measures, projection, *, max_width_m3, max_le
             polynomial = {(i, j): W._decode(q) for i, j, q in row['corrected_normal_polynomial_m_s']}
             factor = W._decode(original['physical_area_m2'])*W._decode(original['duration_s'])
             selected = _directed_q2_bounds(polynomial, factor, max_width=width, max_leaves=max_leaves, budget=budget,cancel=cancel)
-            if selected['signed_volume_m3'] != W._decode(row['signed_volume_m3']):
-                raise V.VolumeError('directed quadrature changed the admitted signed face volume')
             retained.enter_context(budget.reserve(4096+16*_width(selected), category='native-directed-face'))
             faces.append(dict(face_id=row['face_id'], side=row['side'], lower=row['lower'], upper=row['upper'],
                 corrected_normal_polynomial_m_s=row['corrected_normal_polynomial_m_s'],

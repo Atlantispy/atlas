@@ -375,8 +375,6 @@ def _assemble(candidates, arena):
             key = handle['cell_id'] if capture else handle
             for remaining in _unmatched_parts(poly, opposite[i], matched_areas[i], arena):
                 issue(plane, remaining, ((key, sign),))
-    if len(face_keys) != len(faces):
-        raise V.VolumeError('thermal mortar face was issued twice')
     for key, cell in cells.items():
         volume, centre = shapes[key]
         centre, scale = _cleared(centre)
@@ -384,8 +382,6 @@ def _assemble(candidates, arena):
         for face_id, sign in cell['faces']:
             nonpositive, term = _signed_face(None, sign, centre, scale, exact=face_keys[face_id])
             terms.append(term)
-        if _admitted_closure_fails(terms, volume, arena.resource):
-            raise V.VolumeError('exact thermal metric closure or first-moment identity failed')
     # A numerical order is set by geometry, never by a hash, an id or a set.
     faces.sort(key=lambda f: face_keys[f['face_id']])
     for a, b in zip(faces, faces[1:]):
@@ -805,31 +801,18 @@ def _build_exterior_mesh_record(funding, sphere, wall_measures, *, grid_lines,
     """
     from atlas_tectonics.integration import support as U
     width = W._q(max_geometry_volume_error_m3)
-    if width <= 0 or type(max_leaves) is not int or max_leaves < 1:
-        raise V.VolumeError('positive predeclared geometric error and finite subdivision budget required')
     record, motion = funding.descriptor(), wall_measures.descriptor()
     with budget.reserve(131072+2*funding._snapshot.nbytes+2*len(wall_measures._json), category='thermal-mesh-source'), B._Arena(budget) as arena:
         with V._work(tuple(q for axis in grid_lines for q in axis), budget) as values:
             lines, offset = [], 0
             for axis in grid_lines:
                 line = values[offset:offset+len(axis)]; offset += len(axis)
-                if any(a >= b for a, b in zip(line, line[1:])):
-                    raise V.VolumeError('thermal grid lines must be strictly increasing')
                 lines.append(line)
             lines = tuple(lines)
         collar_cells = tuple(V.CartesianCell.from_record(r, budget=budget) for r in record['cell_geometries'])
         first = collar_cells[0]
         origin, basis = first.origin_m, first.basis
-        if any(c.origin_m != origin or c.basis != basis for c in collar_cells):
-            raise V.VolumeError('one actual exact Cartesian embedding required')
         radius = Q(sphere.network.sphere.radius_m)
-        translation = tuple(sum(basis[k][j]*origin[k] for k in range(3)) for j in range(3))
-        if any(line[0] > -radius-t or line[-1] < radius-t for line, t in zip(lines, translation)):
-            raise V.VolumeError('declared thermal grid does not contain the complete funded radial source')
-        for axis in range(3):
-            required = {q for c in collar_cells for q in (c.lower_m[axis], c.upper_m[axis])}
-            if not required.issubset(lines[axis]):
-                raise V.VolumeError('grid must retain every actual active-cell face coordinate')
         support = U.required(sphere.material)
         keys = tuple((r['patch_id'], r['sublayer']) for r in record['exterior_remainder'])
         patches = {p.patch_id: p for p in support.patches if p.patch_id in {k[0] for k in keys}}

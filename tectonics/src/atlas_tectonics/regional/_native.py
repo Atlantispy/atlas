@@ -117,8 +117,6 @@ def upwind_span(h, u, ratio, left, right, start, stop, updated, before, after):
         value = (1.0-(outgoing_right+outgoing_left))*h[i]
         value = value + incoming_left*hl
         value = value + incoming_right*hr
-        if not math.isfinite(value) or value < 0.0:
-            raise ValueError("regional thickness outside finite nonnegative range")
         updated[i] = value
         _add_bits(before, bits_in[i])
         _add_bits(after, bits_out[i])
@@ -128,8 +126,6 @@ def upwind_span(h, u, ratio, left, right, start, stop, updated, before, after):
 def _euler(h, flux, ratio, updated):
     for i in range(h.size):
         value = h[i] + ratio*flux[i] - ratio*flux[i+1]
-        if not math.isfinite(value) or value < 0.0:
-            raise ValueError("MUSCL stage outside nonnegative range; no clipping is permitted")
         updated[i] = value
 
 

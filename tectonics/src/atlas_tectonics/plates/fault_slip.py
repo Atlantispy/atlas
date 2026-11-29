@@ -123,8 +123,6 @@ def _translated(polygon, shift, limits):
     actual = old+shift
     shape = shapely.set_coordinates(polygon._geom, actual)
     result = PlanarGeometry._from_shape(shape, polygon.frame_id, limits=limits)
-    if abs(result.area_m2-polygon.area_m2) > _GEOMETRY_TOLERANCE*polygon.area_m2:
-        raise GeometryError('translated parcel area is numerically unresolved')
     return result
 
 

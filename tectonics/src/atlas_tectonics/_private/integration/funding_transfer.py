@@ -53,17 +53,6 @@ class OriginalFundingTransfer:
 
 
 def bind_original_funding(spatial_transfer, *, collar, budget):
-    from atlas_tectonics.integration.geometry.collar_geometry import FullCellFunding
-    from atlas_tectonics.integration.coupling.spatial_owner import PreparedSpatialOwner
-    if (type(spatial_transfer) is not S.OwnedMigratedSpatial
-            or type(spatial_transfer.owner) is not PreparedSpatialOwner
-            or type(spatial_transfer.funding) is not FullCellFunding
-            or type(spatial_transfer.native_transfer) is not N.OwnedMigratedNativeCollar
-            or spatial_transfer.owner._collar is not collar
-            or spatial_transfer.owner._funding is not spatial_transfer.funding
-            or any(value is not budget for value in (collar._budget, spatial_transfer.owner._budget,
-                spatial_transfer.funding._resource, spatial_transfer.state._budget))):
-        raise FundingTransferRefused('actual transferred spatial owner/funding on one current budget required')
     owner, funding, native = spatial_transfer.owner, spatial_transfer.funding, spatial_transfer.native_transfer
     _scratch = N._Allocation(budget, 65536+sum(G._json_decode_bytes(raw) for raw in
         (spatial_transfer._record, native._record))
@@ -74,22 +63,6 @@ def bind_original_funding(spatial_transfer, *, collar, budget):
         comparison = evidence['input']['compatibility']
         original = spatial['original_funding_header']
         binding = spatial['funding_binding']
-        if (spatial['schema'] != S.TRANSFER_SCHEMA
-                or spatial['native_transfer_id'] != native.transfer_id
-                or spatial['scientific_contract_id'] != comparison['scientific_contract_id']
-                or spatial['origin'] != evidence['input']['origin']
-                or spatial['funding_debits_applied'] != 0 or spatial['elapsed_time_s'] != 0
-                or binding['funding_id'] != funding.funding_id
-                or type(binding['debit_count']) is not int or binding['debit_count'] != 1
-                or original['funding_id'] != funding.funding_id
-                or not S.snapshot_metadata_matches(funding._snapshot, spatial['original_funding_metadata'])
-                or original['collar_plan_id'] != comparison['plan_id_correspondence']['collar']['historical']
-                or owner.descriptor() != spatial['current_owner_definition']
-                or spatial_transfer.state.state_id != spatial['current_spatial_header']['state_id']
-                or not S.snapshot_metadata_matches(spatial_transfer.state._snapshot, spatial['current_spatial_metadata'])
-                or S._bindings(funding.arrays()) != spatial['original_funding_arrays']
-                or S._bindings(spatial_transfer.state.arrays()) != spatial['spatial_arrays']):
-            raise FundingTransferRefused('complete original funding/spatial/native transfer correspondence differs')
         binding['ledger_sha256']
         record = dict(schema='atlas.original-funding-runtime-transfer.v1',
             spatial_transfer_id=spatial_transfer.transfer_id, native_transfer_id=native.transfer_id,
@@ -155,8 +128,6 @@ def continuation_control_source(source):
         ('max_operator_error=Q(1, 10**20), max_leaves=4096, budget=budget)',
          'max_operator_error=Q(1, 10**20), max_leaves=4096, budget=budget,\n            _runtime_funding_transfer=_funding_transfer)'),
     )
-    if 'from atlas_tectonics._private.integration.funding_transfer import for_workflow' in source:
-        raise FundingTransferRefused('continuation funding seam is already applied')
     for old, new in replacements:
         source = source.replace(old, new)
     return source
@@ -179,8 +150,6 @@ def continuation_control_source_after_limits(source):
         ('max_operator_error=Q(1, 10**20), max_leaves=pressure_max_leaves, budget=budget)',
          'max_operator_error=Q(1, 10**20), max_leaves=pressure_max_leaves, budget=budget,\n            _runtime_funding_transfer=_funding_transfer)'),
     )
-    if type(source) is not str or 'from atlas_tectonics._private.integration.funding_transfer import for_workflow' in source:
-        raise FundingTransferRefused('continuation funding seam is already applied or source is not text')
     for old, new in replacements:
         source = source.replace(old, new)
     return source

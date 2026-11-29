@@ -185,27 +185,17 @@ def _prepare_rheology_solve(plan, profile, scales, thermal_center_k, thermal_ver
         thermal_source, material_source, force_source, boundary_source,
         damage_center=None, damage_vertex=None, cancel=None, max_iterations=40):
     start = perf_counter()
-    if type(plan) is not PreparedRegionalStokes2D or type(profile) is not RheologyProfile or type(scales) is not DiffusiveScales:
-        raise TectonicsError('typed regional plan, retained rheology profile and diffusive scales required')
     if profile.viscosity_bounds is not None:
         raise TectonicsError('regional rheology refuses numerical viscosity clipping')
-    if type(max_iterations) is not int or not 1 <= max_iterations <= 40:
-        raise TectonicsError('regional rheology requires 1..40 finite Picard iterations')
     d = plan.descriptor()
     if frame_id != d['frame_id']:
         raise TectonicsError('regional rheology frame mismatch')
-    if d['height_m'] > scales.depth_scale_m:
-        raise TectonicsError('regional height exceeds the law depth normalisation')
     for value, name in ((epoch_id, 'epoch'), (thermal_source, 'thermal source'),
                         (material_source, 'material source'), (force_source, 'force source'),
                         (boundary_source, 'boundary source')):
         _name(value, name)
     time_s = scalar(time_s, 'mechanical time')
     shapes = ((d['nz'], d['nx']), (d['nz']+1, d['nx']+1))
-    if input_shape(thermal_center_k) != shapes[0] or input_shape(thermal_vertex_k) != shapes[1]:
-        raise TectonicsError('explicit temperature arrays required on both complete stress supports')
-    if input_shape(force_u_n_m3) != (d['nz'], d['nx']+1) or input_shape(force_w_n_m3) != (d['nz']+1, d['nx']):
-        raise TectonicsError('regional body forces require full staggered face shapes')
     return d, partial(
         _solve_rheology, plan, profile, scales, thermal_center_k, thermal_vertex_k,
         force_u_n_m3, force_w_n_m3, boundary_values, frame_id, epoch_id, time_s,
@@ -217,11 +207,6 @@ def _solve_rheology(plan, profile, scales, thermal_center_k, thermal_vertex_k,
         force_u_n_m3, force_w_n_m3, boundary_values, frame_id, epoch_id, time_s,
         thermal_source, material_source, force_source, boundary_source,
         damage_center, damage_vertex, cancel, max_iterations, d, shapes, start):
-    if profile.family == 'bf23-memory':
-        if input_shape(damage_center) != shapes[0] or input_shape(damage_vertex) != shapes[1]:
-            raise TectonicsError('BF requires explicit frozen damage on both stress supports')
-    elif damage_center is not None or damage_vertex is not None:
-        raise TectonicsError('only BF regional snapshots accept frozen damage')
     check_event_or_callable(cancel, 'constitutive work cancelled')
     count = sum(int(np.prod(s)) for s in shapes)
     with plan._resource.reserve(256*count+262144, category='regional-rheology-state'):

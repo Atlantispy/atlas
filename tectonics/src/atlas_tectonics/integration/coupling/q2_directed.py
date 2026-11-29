@@ -588,8 +588,6 @@ def negative_bounds(polynomial, *, target_width, max_leaves, budget, bernstein_r
                 value = J.I.add(value, J.I.mul(derivatives[ORDER],
                     J.I.point(2*radius**(ORDER+1)/Q(ORDER+1))))
                 result = max(fallback[0], Q(value[0])), min(fallback[1], Q(value[1]))
-                if result[0] > result[1]:
-                    raise V.VolumeError('analytic Q2 integral contradicts exact Bernstein enclosure')
                 return result
             except _Branch:
                 return fallback

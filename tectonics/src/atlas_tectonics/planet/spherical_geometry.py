@@ -86,7 +86,6 @@ class SphericalChart:
             if sphere.descriptor()!=sd:raise GeometryError('sphere descriptor mismatch')
             if _point_shape(desc['centre'],3)!=(3,):raise GeometryError('invalid stored centre')
             c=read_array(desc['centre'],'stored centre')
-            if abs(math.hypot(*c)-1)>16*np.finfo(float).eps:raise GeometryError('stored centre is not a unit direction')
             out=cls(sphere,tuple(c),desc['min_cosine'])
             # __post_init__ built the basis from its renormalised centre. When that
             # centre is bit-identical to the stored one, the basis is already the
@@ -193,8 +192,6 @@ class SphericalGeometry:
                     starts.append(a);ends.append(b);lengths.append(theta)
             if role:areas.append(role*_ring_area(u,np.asarray(chart.centre)))
         area=math.fsum(areas);length=math.fsum(lengths)
-        if area<0 or not math.isfinite(area) or not math.isfinite(length):
-            raise GeometryError('invalid spherical measure')
         # g and limits passed _validate_once at the top of this method.
         frame_id=chart.identity if _frame_id is None else _frame_id
         projected=PlanarGeometry._from_shape(g,frame_id,limits=limits,_validated=(g,limits))

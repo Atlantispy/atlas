@@ -500,9 +500,6 @@ def restore_precursor_state(metadata, arrays, expected_id, *, budget=None, cance
         for k in ('origins', 'cooling_history', 'material_bases', 'fields', 'bodies', 'body_order'):
             if type(d[k]) is not list or len(d[k]) > _MAX_RECORDS:
                 raise GeologyError('invalid saved precursor inventory')
-        extras = {'precursor_definition'} | ({'material_library'} if d['library_id'] is not None else set())
-        if any(not (k in extras or k.startswith('case__')) for k in arrays) or not extras <= set(arrays):
-            raise GeologyError('unexpected or missing precursor payload dependency')
         payload_bytes = sum(v.nbytes for v in arrays.values() if type(v) is np.ndarray)
         with select_budget(budget).reserve(8*len(raw)+3*payload_bytes+65536, category='precursor-restore'):
             case = restore_geological_case(metadata['case'], {k[6:]: v for k, v in arrays.items() if k.startswith('case__')},
@@ -525,8 +522,6 @@ def restore_precursor_state(metadata, arrays, expected_id, *, budget=None, cance
                 cooling_history=tuple(CoolingHistory(**r) for r in d['cooling_history']),
                 material_bases=tuple(MaterialVolumeBasis(**r) for r in d['material_bases']),
                 fields=fields, bodies=tuple(bodies), body_order=tuple(d['body_order']), library=lib, budget=budget, cancel=cancel)
-            if result.state_id != expected_id or result._definition != raw or _precursor_snapshot(result)[0] != metadata:
-                raise GeologyError('restored precursor identity/dependencies differ')
             return result
     except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
         if isinstance(exc, GeologyError):

@@ -68,8 +68,6 @@ DERIVED = _derive()
 def selected():
     """Bind the derived bridge for this scope; always restore the public binding."""
     with _lock:
-        if sys.modules.get(PUBLIC.__name__) is not PUBLIC or getattr(HEAT, NAME, None) is not PUBLIC:
-            raise ValueError('public cold bridge binding differs')
         setattr(HEAT, NAME, DERIVED)
     try:
         yield DERIVED

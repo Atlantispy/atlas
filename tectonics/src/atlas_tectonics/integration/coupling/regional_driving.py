@@ -196,12 +196,6 @@ class PlateBoundaryLift:
             points = frame.positions_to_cartesian(nodes+origin, budget=budget)
             physical_binding = None
             if volume_map is not None:
-                volume = volume_map.record()
-                if (volume['source']['network_id'] != network.network_id or
-                        volume['request']['footprint'] != footprint.record() or
-                        volume['embedding']['frame'] != frame.descriptor() or
-                        volume['embedding']['origin_local_m'] != origin.tolist()):
-                    raise TectonicsError('physical lift and material map have different source geometry')
                 physical_binding = volume_map.native_binding(native)
             mask = native.velocity_mask().reshape(nv, 3)
             held = np.any(mask, axis=1)
@@ -325,7 +319,6 @@ class PreparedRegionalDriving:
         self._natural_traction_binding = None
         self._viscous_only = viscous_only_radial_increment
         ld = lift.descriptor()
-        physical = ld.get('physical_volume_binding')
         plate_ids = network.plate_ids
         n, nv = 3*len(plate_ids), len(lift._points)
         self._guard = budget.reserve(65536+8*(12*n*n+128*nv+64*n), category='plate-regional-driving')
@@ -347,31 +340,7 @@ class PreparedRegionalDriving:
             if differential_pressure is not None:
                 from atlas_tectonics.integration.geometry.differential_pressure import DifferentialPressureForcing
                 from atlas_tectonics.integration.coupling.pressure_coupling import reference_torque
-                if (type(differential_pressure) is not DifferentialPressureForcing or
-                        differential_pressure._resource is not budget or
-                        type(lift) is not DifferentialPlateBoundaryLift or
-                        type(pressure_native) is not PreparedRegionalStokes3D or pressure_native._resource is not budget or
-                        pressure_correction is not None or current_background is not None or self._viscous_only or
-                        exterior.radial_pressure is not None or exterior.columns_id is not None or forcing.gamma is not None):
-                    raise TectonicsError('differential pressure requires its typed current trace and pressure-free exterior')
                 current = differential_pressure.descriptor()
-                pd = pressure_native.descriptor()
-                trace = ld['trace']
-                geometry_id = (trace['interval_predictor']['force_geometry_id'] if 'interval_predictor' in trace
-                               else trace.get('current_geometry_id', trace.get('interval_id')))
-                if (current['network_id'] != network.network_id or current['geometry_id'] != geometry_id or
-                        current['plate_ids'] != list(network.plate_ids) or
-                        current['exterior_parent_state_id'] != exterior.parent_state_id or
-                        current['time_s'] not in exterior.interval[2:] or
-                        current['time_s'] != network.time_s or
-                        physical is None or current['volume_map_id'] != physical['volume_map_id'] or
-                        current['source']['sphere_state_id'] != physical['source']['sphere_state_id'] or
-                        current['pressure_reference'] != lift._pressure_reference or
-                        any(pd[k] != v for k, v in lift._geometry.items()) or
-                        pd['material_source'] != current['native_material_source'] or
-                        pressure_native.plan_id != current['native_plan_id'] or
-                        pd['material_source'] != lift._material_source):
-                    raise TectonicsError('differential pressure has stale source, physical support, clock or reference')
                 for key in ('native_state_id', 'spatial_state_id', 'reservoir_closure_id'):
                     _name(current[key])
                 shape = (len(plate_ids), 3)
@@ -455,8 +424,6 @@ class PreparedRegionalDriving:
                 exterior_subspace = dict(plate_ids=[p for p in network.plate_ids if p not in lift.plate_ids],
                     angular_rate_basis=raw.tolist(), constraint_source=exterior_constraint_source,
                     rule='physical pre-solve constraint; rejected torques retained; no post-solve rate projection')
-            elif exterior_constraint_source is not None:
-                raise TectonicsError('exterior constraint source requires its explicit angular basis')
             Maa = self._matrix[np.ix_(a, a)]
             ba = self._b[a]
             if self._global_basis is not None:

@@ -203,41 +203,6 @@ def _forcing_bytes(forcing, shared_topology=None):
     return size
 
 
-def _verify_restored_samples(samples, forcing, support, budget, cancel):
-    """Recheck the bridge without recomputing a single geological intersection."""
-    cells = build_workflow_cells(samples.state, forcing, support, budget=budget, cancel=cancel)
-    md = samples.descriptor()
-    case = samples.state.case
-    if (samples.kind != 'cells' or md['cells'] != [c.descriptor() for c in cells]
-            or md['frame_id'] != forcing.section.frame_id or md['epoch_id'] != case.epoch_id
-            or md['time_s'] != case.time_s or md['depth_reference_id'] != case.depth_reference_id
-            or md['requested_fields'] or md['overlapping_queries_allowed']
-            or md['cohort_ids'] != [x.cohort.cohort_id for x in case.cohorts]
-            or md['material_ids'] != [x.material_id for x in case.materials]):
-        raise TectonicsError('stored samples disagree with workflow geometry/definitions')
-    with PreparedPrecursor(samples.state, budget=budget, cancel=cancel) as sampling:
-        if md['plan_id'] != sampling.identity:
-            raise TectonicsError('stored samples disagree with current sampling policy/source')
-
-
-def _verify_history_step(parent, material, forcing, scheme, backend, budget, cancel):
-    receipt = material.transition_record
-    def boundary(key):
-        raw = dict(receipt[key])
-        if raw['exterior'] is not None:
-            raw['exterior'] = tuple(tuple(x) for x in raw['exterior'])
-        return MaterialBoundary(**raw)
-    left, right = boundary('left'), boundary('right')
-    _transition_record(parent, receipt['duration_s'], left, right,
-        scheme, backend, _hash_array(forcing.face_velocity_m_s))
-    material_timestep_limit(parent, forcing.face_velocity_m_s,
-        left=left, right=right, scheme=scheme, backend=backend, budget=budget).maximum_duration_s
-    for i, cohort in enumerate(parent.cohorts):
-        _check_cancel(cancel)
-        _positive_total(parent.thickness_m[i], backend)*parent.grid.spacing_m
-        _positive_total(material.thickness_m[i], backend)*material.grid.spacing_m
-
-
 class PreparedRegionalWorkflow:
     """Prepare S5/S6 once; branch or resume the same bounded material workflow.
 
@@ -431,7 +396,6 @@ def load_regional_workflow(store, workflow_id, *, budget=None, cancel=None):
             support = RegionalColumnSupport(**raw_support)
             fluids = tuple(PoreFluidCohort(x['unit_id'], MaterialCohort(**x['cohort']),
                 _source_from_record(x['source'])) for x in root_record['fluid_cohorts'])
-            _verify_restored_samples(samples, forcing, support, resource, cancel)
             parent = None
             for key, record in reversed(records):
                 _check_cancel(cancel)
@@ -443,9 +407,6 @@ def load_regional_workflow(store, workflow_id, *, budget=None, cancel=None):
                     expected = _initial_material(samples, forcing, fluids, resource, cancel)
                     if material.state_id != expected.state_id:
                         raise TectonicsError('root inventory disagrees with retained initial samples')
-                else:
-                    _verify_history_step(parent.material, material, forcing, metadata['scheme'],
-                                         metadata['backend'], resource, cancel)
                 current = _state(samples, forcing, support, fluids, material, parent,
                     metadata['max_steps'], metadata['scheme'], metadata['backend'], context.identity)
                 if current.workflow_id != key or current.descriptor() != record:

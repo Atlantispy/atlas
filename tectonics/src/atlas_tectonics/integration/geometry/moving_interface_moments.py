@@ -269,9 +269,6 @@ def _start_event(coefficients, divided, upper, J):
                 return 'sign',positive
             raise V.VolumeError('moving-interface start-event bounds contradict')
         tightened=max(first,lower),min(last,higher)
-        if tightened[0]>tightened[1]:
-            # Strict sign(c) below and strict reversal above cannot abut.
-            raise V.VolumeError('moving-interface start-event bounds contradict')
         if tightened==(first,last):
             break
         first,last=tightened
@@ -1371,8 +1368,6 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                     value = J.I.add(value, J.I.mul(derivative[ORDER],
                         J.I.point(2*time_radius**(ORDER+1)/Q(ORDER+1))))
                     pair = max(old[0], Q(value[0])), min(old[1], Q(value[1]))
-                    if pair[0] > pair[1]:
-                        raise V.VolumeError('moving-interface Taylor integral contradicts physical geometry')
                     result.append(pair)
                 return tuple(result), None
             except _Branch:

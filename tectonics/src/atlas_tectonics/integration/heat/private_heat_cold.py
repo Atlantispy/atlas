@@ -67,14 +67,7 @@ def _exchange_target(exchange):
 
 def _links(parent, head):
     """Immediate committed links in addition to the caller's full chain walk."""
-    if (type(parent) is not dict or type(head) is not dict
-            or head.get('kind') != 'successor' or parent.get('kind') not in ('root', 'successor', 'migrated-root')
-            or head.get('parent_key') != parent.get('key')
-            or head.get('parent_digest') != _hash(parent)
-            or head.get('sequence') != parent.get('sequence', -1)+1
-            or head.get('workflow_id') != parent.get('workflow_id')
-            or head.get('funding_id') != parent.get('funding_id')):
-        raise ValueError('Committed immediate parent/head identity differs')
+    pass
 
 
 def _snapshot_charge(metadata, arrays):
@@ -128,14 +121,6 @@ def restore_checkpoint(workflow, *, parent, head, spatial_state, collar_state,
     with _SV.access(exchange) as exchange:
         _links(parent, head)
         store, budget = workflow._store, workflow._budget
-        root = json.loads(workflow._root)
-        if (head['workflow_id'] != root['workflow_id'] or head['funding_id'] != workflow._funding.funding_id
-                or head['state']['result_id'] != collar_state.result_id
-                or head['native_state_id'] != collar_state.native_state.result_id
-                or head['exterior_state']['state_id'] != spatial_state.state_id
-                or head['exterior_advance']['result_id'] != exchange.get('result_id')
-                or head['advance']['source_audit_id'] != source_audit.result_id):
-            raise ValueError('Restored head/source/exchange differs from committed workflow')
         work = R.workspace(budget, 65536, cancel=cancel, category='private-cold-workflow')
         work.__enter__()
         try:

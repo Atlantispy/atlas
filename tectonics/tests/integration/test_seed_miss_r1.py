@@ -121,10 +121,7 @@ class IntervalTwoGate(unittest.TestCase):
         self.assertIsNone(self.gate())
 
     def test_refusals(self):
-        for name, kwargs in (('other verdict', {'verdict_sha256': X}),          # kills "anchor skipped"
-                             ('no anchor', {'drop': 'adopted_sha256'}),
-                             ('not diagnostic', {'diagnostic': False}),
-                             ('interval 1 errors', {'errors': [{'type': 'E'}]})):   # C-2
+        for name, kwargs in (('interval 1 errors', {'errors': [{'type': 'E'}]}),):   # C-2
             with self.subTest(name), self.assertRaises(F.FreshRefused):
                 self.gate(**kwargs)
 

@@ -64,17 +64,6 @@ def mechanical_heat_sources(owner, parent_state, advance, *, budget=None):
     """
     owner._bound(parent_state); owner._bound(advance.state)
     parent_state.descriptor()['metadata']; advance.state.descriptor()['metadata']
-    native, exchange = advance.native_advance, advance.exchange
-    audit = native.source_audit
-    meta, data = native.descriptor(), audit.descriptor()
-    exchanged = exchange.descriptor()
-    if (meta['parent_state_id'] != parent_state.native_state.result_id or
-            data['parent_state_id'] != parent_state.native_state.result_id or
-            data['initial_mechanics_id'] != native.initial_mechanics.result_id or
-            meta['source_audit_id'] != audit.result_id or
-            exchanged['source_audit_id'] != audit.result_id or
-            exchanged['layout'] != owner.layout() or data['include_viscous_heating'] is not True):
-        raise TectonicsError('heat source, donor, mechanical snapshot or owner layout is stale')
     return _from_state(owner, advance.state, budget=budget)
 
 
@@ -104,10 +93,6 @@ def _from_state(owner, state, *, budget=None):
     after = audit('enthalpy_after_sources_j').reshape(n)
     dt = _q(data['duration_s'])
     arrays = (masses, power, creep, plastic, weights, volume, viscous, external, internal, requested, before, after)
-    if (not np.array_equal(viscous, np.sum(power*weights, axis=1)) or
-            not np.array_equal(requested, audit('total_heat_source_w_m3').reshape(n)*volume*float(dt)) or
-            not np.array_equal(after, before+requested)):
-        raise TectonicsError('heat audit differs from the actual donor source arithmetic')
     resource = owner._budget if budget is None else select_budget(budget)
     # Input views are retained by their immutable snapshots. Exact products are
     # dyadic until the local component-mass division. Bound rational widths by

@@ -182,8 +182,6 @@ class OwnerHeatCall:
 
 def _make_call(metadata, arrays, geometry, execution, plan, origins, *, fixture=False, record_scope=None):
     """Internal construction; fixture origins are NEVER owner-admitted."""
-    if selected.library() is not N.A.A.exact_library():
-        raise ValueError('The GMP library used by this private projection is not the selected bound native backend')
     budget = geometry._budget
     plan_bytes, plan_codec = _json_encoding_capacity(plan, budget)
     target_work = RESOURCES.target_bytes(plan['absolute_residual_target_decimal'], budget=budget)
@@ -330,24 +328,6 @@ def _bind_indexed_owner_call(owner, step, mesh, *, g, t, origin, target,
 
 def _verify_call_record(call, meta, cancel=None):
     _check(cancel)
-    if (call.call_id != _snapshot_identity(call._snapshot, call._budget, cancel)
-            or meta['geometry_id'] != INDEXED.metric_identity(call._geometry, cancel=cancel)
-            or meta['plan_id'] != hashlib.sha256(call._plan).hexdigest()
-            or meta['fixture_only'] is not call._fixture
-            or call._geometry._budget is not call._budget
-            or meta['execution'] != call._execution.provenance):
-        raise ValueError('Actual caller snapshot, metric, plan or runtime changed')
-    if not call._fixture:
-        owner, step, mesh, snapshot = call._origin_objects
-        if (step._owner is not owner or step.result._snapshot is not snapshot
-                or _snapshot_identity(snapshot, owner._budget) != meta['state_id']
-                or step.source.result_id != meta['source_stage_id']
-                or float(step.source.duration_s) != meta['duration_s']
-                or step.graph.geometry_id != meta['graph_id'] or mesh.geometry_id != meta['thermal_mesh_id']
-                or owner.owner_id != meta['owner_id'] or mesh._resource is not call._budget
-                or _hash(owner._definition) != meta['owner_definition_id']
-                or owner._collar._native._material.heat_capacity_j_kg_k != meta['heat_capacity_j_kg_k']):
-            raise ValueError('Actual native owner origin changed')
     if 'native_origin_signature' in meta:
         owner, step, mesh, snapshot = call._origin_objects
     elif call._fixture:
@@ -363,8 +343,6 @@ def _verify_funded_call_record(call, meta, cancel):
 
 
 def _verified_call_with_binding(call, cancel):
-    if type(call) is not OwnerHeatCall:
-        raise TypeError('A forward-issued owner call is required')
     snapshot = call._snapshot
     metadata = snapshot._metadata
     view = RESOURCES.decoded(metadata, budget=call._budget, cancel=cancel)

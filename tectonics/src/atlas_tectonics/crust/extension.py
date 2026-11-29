@@ -93,8 +93,6 @@ def hangingwall_cell_means(grid, geometry, displacement_m=0., *, budget=None):
                 result = np.zeros(grid.cells)
                 r = length[active]/geometry.decay_length_m
                 l = lo[active]/geometry.decay_length_m
-                if np.any(r == 0) or np.any((lo[active] > 0) & (l == 0)):
-                    raise TectonicsError('fault scale outside representable range')
                 # <1-e^(-x/lambda)> = (1-e^(-lo/lambda)) + e^(-lo/lambda)*ramp(r).
                 average = -np.expm1(-l)+np.exp(-l)*_mean_ramp(r)
                 result[active] = geometry.detachment_depth_m*(length[active]/width[active])*average

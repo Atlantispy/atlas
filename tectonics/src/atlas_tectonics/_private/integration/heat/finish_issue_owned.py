@@ -127,12 +127,7 @@ def _codec_plan(record, ar):
 
 def _issue(ar, old, cap, new, faces, face_ids, source, retained, target, fixed, powers, sealed_output):
     check = ar.check
-    if not math.isfinite(ar.public(target)) or not ar.less(0, target):
-        raise ValueError('An independently supplied positive finite absolute residual target is required')
     cap_public = [ar.public(c) for c in cap]
-    if any(not ar.equal(ar.represented(c), exact)
-           for c, exact in zip(cap_public, cap, strict=True)):
-        raise ValueError('This caloric adapter requires the actual represented binary64 capacities')
     stocks = [ar.public(e) for e in new]
     temperatures = [e/c for e, c in zip(stocks, cap_public, strict=True)]
     exterior = {f for f, (_, j, _) in enumerate(faces) if j is None}

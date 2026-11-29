@@ -200,8 +200,6 @@ def _reference(matrix, target, *, arena, cancelled=None, evidence=None):
                     check('original-integer-column-element', i, column)
                     value = arena.iadd(value, arena.imul(row[pivot], integer_weights[j]))
                     audit['certificate_integer_products'] += 1
-                if value != arena.imul(row[column], coefficient_denominator):
-                    raise ArithmeticError('Column dependency failed original exact integer observations')
             audit['verified_dependent_columns'] += 1
             residual_integer = arena.imul(target_integer[column], coefficient_denominator)
             for j, pivot in enumerate(pivots):

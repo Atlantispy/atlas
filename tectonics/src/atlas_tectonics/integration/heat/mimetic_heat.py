@@ -525,8 +525,6 @@ class MimeticGeometry:
                 for fi, linked in enumerate(incidence):
                     if len(linked) not in (1, 2) or (len(linked) == 2 and linked[0][1]+linked[1][1] != 0):
                         raise TectonicsError('thermal face requires one boundary owner or opposite paired owners')
-                    if _compact_owners_disagree(view, fi, linked):
-                        raise TectonicsError('thermal face owners disagree with actual signed cell incidence')
                 self._indexed = view
                 self._encoded = None
                 self._cells, self._incidence = tuple(decoded), tuple(map(tuple, incidence))

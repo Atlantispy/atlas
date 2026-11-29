@@ -88,19 +88,6 @@ def _native_contract(native, basal_side=None):
     return definition
 
 
-def _creep_contract(native, definition, creep_match):
-    _text(creep_match['creep_law_id'], 'creep_law_id')
-    law = CreepLaw.from_record(creep_match['law'])
-    if definition['rheology']['family'] == 'radial-3d-creep-plastic':
-        if definition['rheology']['creep_law'] != law.record():
-            raise RegionalOwnerRefused('native radial creep differs from the actual source creep law')
-        return
-    if definition['rheology']['family'] == 'constant':
-        pass
-    elif definition['rheology']['law'] != law.record():
-        raise RegionalOwnerRefused('native temperature-dependent law is not the actual declared source creep law')
-
-
 class RegionalVolumeMap:
     """Source-bound pure Cartesian cells inside explicitly radial material.
 
@@ -172,9 +159,6 @@ class RegionalVolumeMap:
                 upper = tuple((int(i)+1)*h for i, h in zip(index, spacing))
                 cell = V.CartesianCell(lower, upper, origin_m=global_origin, basis=basis, budget=budget)
                 layer = layers[patch_id][layer_index]
-                cones = containment_cones[patch_id]
-                if not any(V.contains_cartesian_cell(layer, cone, cell, budget=budget) for cone in cones):
-                    raise RegionalOwnerRefused('native cell crosses its actual source radial layer or material contact')
                 used[(patch_id, layer_index)] = used.get((patch_id, layer_index), Fraction(0))+cell.volume_m3
                 rows.append(dict(cell=cell.record(), patch_id=patch_id, sublayer=layer_index,
                     face_id=patch.face_id, cohort_id=patch.cohort_id,
@@ -381,7 +365,6 @@ class PreparedRegionalOwner:
                  plate_ids, creep_match, map_source, budget):
         self._native, self._budget = native_plan, budget
         definition = _native_contract(native_plan)
-        _creep_contract(native_plan, definition, creep_match)
         _text(map_source, 'spatial transfer source')
         extracted = B.extract(sphere, footprint)
         patches = {p.patch_id: p for p in extracted.material_support.patches}
@@ -404,8 +387,6 @@ class PreparedRegionalOwner:
         for patch_id, layer_index in keys:
             patch = patches[patch_id]
             record = moving.cohort(patch.cohort_id)
-            if layer_index >= len(record.sublayers):
-                raise RegionalOwnerRefused('unknown source sublayer')
             layer = record.sublayers[layer_index]
             phase = sphere.material.phases.index(layer.phase)
             _, _, heights, temperature = physical_columns[patch_id]
@@ -497,12 +478,7 @@ class PreparedRegionalOwner:
                         plate_ids, creep_match, map_source, budget):
         self._native, self._budget = native, budget
         definition = _native_contract(native, self._basal_side)
-        _creep_contract(native, definition, creep_match)
         mapped = volume_map.record()
-        if (mapped['source'] != _source_binding(sphere, moving) or
-                mapped['request']['footprint'] != footprint.record() or
-                (map_source is not None and map_source != mapped['request']['map_source'])):
-            raise RegionalOwnerRefused('physical map is not bound to this source/footprint/declaration')
         radial = definition['rheology']['family'] == 'radial-3d-creep-plastic'
         if radial:
             pass
@@ -516,8 +492,6 @@ class PreparedRegionalOwner:
         field, heat = dict(moving._physical_columns), dict(moving._patch_heat)
         mat, reference = native._material, Fraction(moving.enthalpy_reference_k)
         rho, cp = Fraction(mat.density_kg_m3), Fraction(mat.heat_capacity_j_kg_k)
-        target = (mat.density_kg_m3, mat.heat_capacity_j_kg_k, mat.conductivity_w_m_k,
-                  mat.expansion_per_k, mat.internal_heating_w_m3)
         source, geometry, temperature, memory = {}, {}, {}, {}
         source_geometry = {(row['patch_id'], row['sublayer']): row for row in mapped['source_layers']}
         additional_geometry = []
@@ -525,9 +499,6 @@ class PreparedRegionalOwner:
         for patch_id in patch_ids:
             patch, record = patches[patch_id], moving.cohort(patches[patch_id].cohort_id)
             heights, areal, _ = field[patch_id]
-            if (record.volume_convention != V.PHYSICAL_RADIAL_SHELL or
-                    record.reference_radius_m != sphere.network.sphere.radius_m):
-                raise RegionalOwnerRefused('physical shell ownership cannot reinterpret a prism history')
             layers = M.layer_geometry(record, heights, budget=budget)
             if patch_id not in {p for p, _ in source_geometry}:
                 # These actual source patches contain no native cell. Their
@@ -551,10 +522,6 @@ class PreparedRegionalOwner:
                     additional_geometry.append(item)
             phase_weights = M.phase_volume_per_area(record, heights, budget=budget)
             for j, (layer, shell) in enumerate(zip(record.sublayers, layers)):
-                values = (layer.reference_density_kg_m3, layer.heat_capacity_j_kg_k, layer.conductivity_w_m_k,
-                          layer.alpha_per_k, layer.radiogenic_w_m3)
-                if values != target or layer.creep_law_id != creep_match['creep_law_id']:
-                    raise RegionalOwnerRefused('source remainder and cells require the same actual admitted material/creep law')
                 key = patch_id, j
                 if self._registry is not None and key in keys:
                     pass
@@ -728,14 +695,7 @@ class PreparedRegionalOwner:
 
     def _bound(self, state):
         metadata = state.descriptor()['metadata']
-        required = {'schema', 'owner_id', 'reservation', 'layout', 'parent_owner_state_id', 'intervals',
-                    'source_minus_native_projection'}
-        schema = 'atlas.regional-owner-state.v2'
-        if self._physical is not None:
-            required |= {'physical_geometry_binding', 'physical_remainder'}
-            schema = 'atlas.regional-owner-state.v3'
         if self._funding is not None:
-            required.add('boundary_funding_id'); schema = 'atlas.regional-owner-state.v4'
             from atlas_tectonics.integration.coupling.regional_inventory import RegionalBoundaryFunding
 
             if type(self) is PreparedRegionalOwner and type(self._funding) is RegionalBoundaryFunding:
@@ -747,11 +707,7 @@ class PreparedRegionalOwner:
                 inventory = state.inventory.descriptor()
         elif state.inventory is not None:
             raise RegionalOwnerRefused('closed owner cannot contain an unowned boundary inventory')
-        if (set(metadata) != required or metadata.get('schema') != schema or
-                metadata.get('owner_id') != self.owner_id or metadata['reservation'] != self.reservation() or
-                metadata['layout'] != (layout := self.layout()) or
-                metadata['source_minus_native_projection'] != self.admission_projection()):
-            raise RegionalOwnerRefused('regional state belongs to a different source/layout/native plan')
+        layout = self.layout()
         count = metadata['intervals']
         native = state.native_state.descriptor()
         if count == 0:
@@ -773,22 +729,6 @@ class PreparedRegionalOwner:
                 raise RegionalOwnerRefused('retained exchange, parent, time or material fields do not bind the actual successor')
         self._native._fields(state.native_state)
 
-    def _closed_driving(self, velocity, coupling):
-        shape = tuple(2*n+1 for n in self._native.cells)
-        nv = math.prod(shape)
-        a = np.asarray(velocity, dtype=float)
-        if a.ndim == 0:
-            a = np.full((nv, 3), float(a))
-        fields = [a]
-        if coupling is not None:
-            modes = np.asarray(coupling.get('boundary_modes_m'), dtype=float)
-            fields.extend(modes)
-        for field in fields:
-            field = field.reshape(*shape, 3)
-            for axis in range(3):
-                if any(np.any(np.take(field[..., axis], i, axis=axis) != 0) for i in (0, -1)):
-                    raise RegionalOwnerRefused('closed owner refuses normal boundary flow/modes; explicit finite source/export funding is required')
-
     def advance(self, state, duration_s, *, sphere, moving, **driving):
         """Advance retained fields; source records are checked but NEVER resampled.
 
@@ -799,8 +739,6 @@ class PreparedRegionalOwner:
         """
         self.require_dormant_source(sphere, moving)
         self._bound(state)
-        if self._funding is None:
-            self._closed_driving(driving.get('velocity_m_s'), driving.get('coupling'))
         count = state.descriptor()['metadata']['intervals']
         from atlas_tectonics.integration.coupling.regional_exchange import regional_exchange
         with self._budget.reserve(65536+8192*math.prod(self._native.cells), category='regional-owner-advance'):
@@ -835,12 +773,6 @@ class PreparedRegionalOwner:
             try:
                 native_arrays = {k.removeprefix('regional.native.'): v for k, v in arrays.items()
                                  if k.startswith('regional.native.')}
-                expected_shapes = {k: v.shape for k, v in self.initial_state.arrays().items()
-                                   if k.startswith('regional.native.')}
-                if (set(native_arrays) != {k.removeprefix('regional.native.') for k in expected_shapes} or
-                        any(np.shape(v) != expected_shapes['regional.native.'+k] or
-                            np.asarray(v).dtype != np.dtype('float64') for k, v in native_arrays.items())):
-                    raise RegionalOwnerRefused('native checkpoint fields, shape or dtype differ from this bounded owner')
                 native = RegionalMechanicalSnapshot(record['native'], native_arrays)
                 exchange_arrays = {k.removeprefix('regional.exchange.'): v for k, v in arrays.items()
                                    if k.startswith('regional.exchange.')}

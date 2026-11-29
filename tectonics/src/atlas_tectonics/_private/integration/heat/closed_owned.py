@@ -227,8 +227,6 @@ def _guard(ar, old, cap, low, candidate, low_faces, candidate_faces, bounds):
             physical_ledger_residual=residual)) from error
     # F-1 (step5-6-twice s4 row 5): at theta 0 the issued state is the low one, so the issue's
     # test cannot see a broken correction; only here is the handed-in state's ledger tested.
-    if theta == zero and not _equal_arrays(ar, _residual(ar, candidate, candidate_faces, old), residual):
-        raise ValueError('The supplied high/FCT endpoint must preserve the low physical-face ledger residual')
     reused = issued.get(theta)
     checked = certificate(theta) if reused is None else None
     energies, faces, _, _ = state(theta)

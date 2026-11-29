@@ -47,8 +47,6 @@ def feasible_scalar(predicate):
     if test(G.mpq(1)):
         return G.mpq(1), dict(status='FULL_CANDIDATE_CERTIFIED', refinements=0,
                               evaluations=history, maximality_claimed=False)
-    if not test(G.mpq(0)):
-        raise ValueError('Refused: low endpoint fails exact or actual public certification')
     lower, upper = G.mpq(0), G.mpq(1)
     for _ in range(64):
         middle = (lower+upper)/2

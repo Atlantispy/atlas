@@ -205,8 +205,6 @@ class PreparedShorteningSupport:
                 with np.errstate(over='raise', invalid='raise', divide='raise', under='ignore'):
                     delta_volume = projection.volume_m3-self._reference_projection.volume_m3
                     dh = delta_volume/self.support.area_m2
-                    if np.any((delta_volume != 0) & (dh == 0)):
-                        raise TectonicsError('cohort thickness change underflows')
                     kinematic = np.array([math.fsum(column) for column in dh.T])
                     phase_loads = np.empty_like(dh)
                     for j, phase in enumerate(self.phases):

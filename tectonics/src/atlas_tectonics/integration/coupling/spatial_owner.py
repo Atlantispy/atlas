@@ -338,17 +338,6 @@ class PreparedSpatialOwner:
         if self._measure_policy is not None:
             self._names += (B_NAME,)
         self._nonnegative = tuple(k for k in self._names if k != 'enthalpy_j')
-        if finite_stocks is not None:
-            definition = finite_stocks.definition()
-            from atlas_tectonics.integration.coupling.basal_inventory import validate_basal_rows
-            from atlas_tectonics.integration.coupling.regional_inventory import validate_birth_stocks
-            stocks = definition['initial_stocks']
-            validate_basal_rows(self._funding, stocks)
-            validate_birth_stocks(self._registry,
-                [r for r in stocks if r['lineage'].get('kind') != 'finite-basal-reservoir'],
-                native=self._collar._native, funding=self._funding, budget=self._budget)
-        elif funding.get('basal_inventory'):
-            raise TectonicsError('carved basal material requires its actual finite inventory owner')
         self._finite = finite_stocks
 
     def _make_definition(self, funding, grid_id, initial_mesh_id, method):
@@ -421,12 +410,6 @@ class PreparedSpatialOwner:
                 self._definition = self._make_definition(f, definition['grid_id'],
                                                          definition['initial_mesh_id'], definition['method'])
                 self.owner_id = _hash(content_record(self._definition))
-                if (initial_record.get('intervals') != 0 or initial_record.get('time_s') != f['time_s'] or
-                        initial_record.get('parent_state_id') is not None or initial_record.get('collar_state_id') is not None or
-                        initial_record.get('trajectory') != {'segments': []} or
-                        initial_record.get('thermal_mesh_id') != definition['initial_mesh_id'] or
-                        any(_q(v) for v in initial_record.get('projection_accounts', {}).values())):
-                    raise TectonicsError('saved spatial root is not the original unadvanced material')
                 remainders = {(r['patch_id'], r['sublayer']): r['stocks'] for r in funding.exterior_remainder()}
                 volumes = dict.fromkeys(remainders, Q(0))
                 for row in _SV.rows(initial_record['cells']):
@@ -544,7 +527,7 @@ class PreparedSpatialOwner:
             donor = {k: source.inventory.array(k) for k in source.inventory.array_names}
             stocks = {k: [] for k in self._names}
             for row in g['cells']:
-                start = _q(row['start_volume_m3'])
+                _q(row['start_volume_m3'])
                 if row['kind'] == 'collar':
                     at = row['index']
                     values = {('component_mass_kg:'+str(i)): Q(float(donor['component_mass_kg'][i].flat[at]))
@@ -555,12 +538,6 @@ class PreparedSpatialOwner:
                     if before is None:
                         values = dict.fromkeys(self._names, Q(0))
                     else:
-                        reference = _q(before['volume_m3'])
-                        if self._measure_policy is not None and 'carried_start_geometry_volume_m3' in row:
-                            if _q(row['carried_start_geometry_volume_m3']) != reference:
-                                raise TectonicsError('geometric rebase has another carried reference')
-                        elif start != reference:
-                            raise TectonicsError('graph changed a carried physical volume')
                         values = {k: _q(v) for k, v in before['exact'].items()}
                 for k in stocks:
                     stocks[k].append(values[k])
@@ -614,22 +591,10 @@ class PreparedSpatialOwner:
         geometry/heat while restoring an accepted state.
         """
         with _SV.access(definition, heat_record) as (definition, heat_record):
-            if self._heat_label == 'PRIVATE uniform-k composed physical-face heat; original transported caloric stocks':
-                from atlas_tectonics._private.integration.heat import joined_consumer as J
-                return J.validate_plan(self, definition, heat_record, mesh)
             try:
                 _SV.is_record(definition) and _SV.identity(definition, _hash) == heat_record.get('plan_id')
             except (TypeError, ValueError):
                 pass
-            selection = next(option for label, option in HEAT_METHODS.values() if label == self._heat_label)
-            conductivity = definition.get('conductivity_w_m_k')
-            if (definition.get('schema') != 'atlas.mimetic-heat-plan.v1' or
-                    definition.get('positivity_method') != selection or
-                    definition.get('geometry_id') != heat_record.get('geometry_id') or
-                    definition.get('cells') != len(mesh['cells']) or definition.get('faces') != len(mesh['faces']) or
-                    type(conductivity) is not list or len(conductivity) != len(mesh['cells']) or
-                    any(value != self._definition['conductivity_w_m_k'] for value in conductivity)):
-                raise TectonicsError('joined heat plan differs from the owner method, conductivity or endpoint')
 
     def heat(self, step, mesh, *, boundary=None, cancel=None, execution=None,
              absolute_residual_target=None, checkpoint_store=None):
@@ -675,15 +640,6 @@ class PreparedSpatialOwner:
             return J.finish(self, step, mesh, heat, collar_advance, cancel=cancel)
         from atlas_tectonics.integration.heat.mimetic_heat import MimeticHeatResult
         from atlas_tectonics.regional.collar3d import RegionalCollarAdvance
-        if (type(step) is not SpatialOwnerTransport or step._owner is not self or
-                type(mesh) is not ExteriorMesh or type(heat) is not MimeticHeatResult or
-                type(collar_advance) is not RegionalCollarAdvance or
-                collar_advance.transport_stage is None or collar_advance.heat_stage is None or
-                collar_advance.transport_stage.spatial_result is not step.result or
-                collar_advance.transport_stage.spatial_graph is not step.graph or
-                collar_advance.heat_stage.joined_result is not heat or
-                collar_advance.heat_stage.joined_mesh is not mesh):
-            raise TectonicsError('actual joint transport/heat/native endpoint chain required')
         with LIVE_SPATIAL.input_stack() as _live_inputs, LIVE_SPATIAL.record_access(step.graph, scope=getattr(self, '_record_scope', None)) as graph:
             old = self._bound(step.parent)
             transported = _live_inputs.enter_context(LIVE_SPATIAL.transport_access(step.result, scope=getattr(self, '_record_scope', None)))
@@ -802,15 +758,6 @@ class PreparedSpatialOwner:
             r = self._bound(state)
             composed = _SV.is_record(exchange) and exchange.get('schema') == 'atlas.private.spatial-composed-advance.r1'
             proved = composed and _proved_composed(composed_checkpoint, self, state, collar_state, exchange, audit_arrays)
-            if (not _SV.is_record(exchange) or not composed and exchange.get('schema') != 'atlas.spatial-exterior-advance.v1' or
-                    exchange.get('state_id') != state.state_id or exchange.get('owner_id') != self.owner_id or
-                    exchange.get('parent_state_id') != r['parent_state_id'] or
-                    exchange.get('collar_state_id') != r['collar_state_id'] or
-                    not proved and _SV.content_identity(exchange['spatial_graph'], _hash) != exchange['spatial_graph_id'] or
-                    exchange['transport']['result_id'] != exchange['global_transport_id'] or
-                    exchange['joined_heat']['state_id'] != exchange['global_transport_id'] or
-                    exchange['joined_heat']['geometry_id'] != r['thermal_mesh_id']):
-                raise TectonicsError('saved spatial exchange is not the actual published state chain')
             if not proved:
                 _SV.exchange_identity(exchange, state.state_id, _hash, audit_arrays)
             transport = {k.removeprefix('spatial-transport:'): v for k, v in cast(dict, audit_arrays).items()

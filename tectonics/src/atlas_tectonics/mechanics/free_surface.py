@@ -10,7 +10,7 @@ from typing import Any
 
 import numpy as np
 
-from atlas_tectonics._validation import TectonicsError, scalar, read_array
+from atlas_tectonics._validation import TectonicsError, scalar, input_shape, read_array
 from atlas_tectonics.materials.constitutive import _json
 from atlas_tectonics.integration.resources import WorkBudget, select_budget
 from atlas_tectonics.integration.resources import check_event_or_callable
@@ -28,6 +28,7 @@ from atlas_tectonics.planet.timebase import interval_end, interval_partition
 # H_max dt/eta; the analysis is in docs/W07_SURFACE_STRENGTH.md.
 RELAXATION_RATE_COEFFICIENT = 0.16069800194558428
 RELAXATION_STEP_LIMIT = 0.1
+_MAX_RELAXATION_STEP_LIMIT = 0.25
 # Sloped surfaces add advective modes, lambda*dt ~ i*y with y ~ 2.06*C for the
 # surface Courant number C = max|u_top|*dt/dx_node; SSP-RK2 gives |G|^2 = 1+y^4/4
 # for them at any dt, so C is limited separately (analysis in the same doc).
@@ -70,12 +71,16 @@ class PreparedFreeSurface2D:
         values['external_pressure_pa']=scalar(external_pressure_pa,'external pressure',nonnegative=True)
         values['bottom_m']=scalar(bottom_m,'bottom')
         limit=scalar(relaxation_step_limit,'relaxation step limit',positive=True)
+        if limit>_MAX_RELAXATION_STEP_LIMIT:
+            raise TectonicsError('relaxation step limit above 0.25 would admit inaccurate or non-monotone decay')
         values['relaxation_step_limit']=limit
         courant=scalar(surface_courant_limit,'surface Courant limit',positive=True)
         if courant>_MAX_SURFACE_COURANT_LIMIT:
             raise TectonicsError('surface Courant limit above 0.1 would let advective surface modes grow '
                                  'by more than about 2e-4 per step')
         values['surface_courant_limit']=courant
+        if values['bottom_m']!=0.:
+            raise TectonicsError('this mapped surface route requires bottom_m=0 in the explicit vertical datum')
         for value,name in ((frame_id,'frame'),(vertical_datum,'vertical datum'),
                 (material_source,'material source'),(load_source,'load source')):_name(value,name)
         self._d: dict[str, Any]=dict(values,nx=nx,nz=nz,frame_id=frame_id,vertical_datum=vertical_datum,
@@ -149,22 +154,36 @@ class PreparedFreeSurface2D:
 
     def _validate(self,state,cancel=None,*,descriptor=None):
         d=state.descriptor() if descriptor is None else descriptor
+        if _json(d.get('definition'))!=_json(self._d):
+            raise TectonicsError('surface state geometry/material plan mismatch')
         _name(d.get('epoch_id'),'state epoch');scalar(d.get('time_s'),'state time')
         mesh=state.array('mesh_nodes_m');mass=state.array('cell_mass_kg')
+        if (input_shape(mesh)!=(2*self._d['nz']+1,2*self._d['nx']+1,2) or
+                input_shape(mass)!=(self._d['nz'],self._d['nx'])):
+            raise TectonicsError('surface state mesh support mismatch')
         mesh=read_array(mesh,'state mesh');mass=read_array(mass,'state mass')
+        if np.any(mass<=0.):raise TectonicsError('surface state requires positive finite cell mass')
+        x=np.linspace(0.,self._d['width_m'],2*self._d['nx']+1)
+        if np.max(np.abs(mesh[...,0]-x[None,:]))>1e-12*self._d['width_m']:
+            raise TectonicsError('surface state fixed horizontal geometry differs from its definition')
         geometry=self._core.validate_geometry(mesh,cancel=cancel)
         expected=geometry['element_volume_m2']*self._d['density_kg_m3']*self._d['strike_width_m']
         if not np.isfinite(expected).all() or np.any(expected<=0.):
             raise TectonicsError('surface material inventory outside finite positive SI range')
+        if np.max(np.abs(mass-expected)/expected)>1e-9:
+            raise TectonicsError('surface state mass is incompatible with its homogeneous material definition')
         return d
 
     def initial_state(self,surface_elevation_m,*,epoch_id,time_s=0.,cancel=None):
         _name(epoch_id,'epoch');time=scalar(time_s,'time')
+        if input_shape(surface_elevation_m)!=(2*self._d['nx']+1,):raise TectonicsError('surface support mismatch')
         with self._operation(cancel):
             mesh=graph_mesh(self._d['width_m'],self._d['bottom_m'],surface_elevation_m,self._d['nz'])
             geometry=self._core.validate_geometry(mesh,cancel=cancel)
             area=geometry['element_volume_m2']
             mass=area*self._d['density_kg_m3']*self._d['strike_width_m']
+            if not np.isfinite(mass).all() or np.any(mass<=0.):
+                raise TectonicsError('initial surface mass outside finite positive SI range')
             return self._state(mesh,mass,epoch_id,time,0)
 
     def _mechanics(self,state,cancel,*,descriptor=None):
@@ -200,6 +219,7 @@ class PreparedFreeSurface2D:
         if abs(projection['projection_volume_residual_m2_s'])>1e-10*U*L:
             raise TectonicsError('weak surface projection does not preserve boundary flux')
         continuity=float(np.max(np.abs(physical.sum(axis=-1))/area))*L/U
+        if continuity>1e-10:raise TectonicsError('independent physical cell flux continuity failed')
         # Uniform material: ALE advects inventory with physical MINUS mesh flux.
         change=-self._d['density_kg_m3']*self._d['strike_width_m']*(physical-moving).sum(axis=-1)
         return wm,change,dict(projection,independent_cell_divergence_scaled=continuity,
@@ -239,6 +259,7 @@ class PreparedFreeSurface2D:
             original=state;current=state;diagnostics=[]
             for i in range(steps):
                 start,stop=bounds[i],bounds[i+1];dt=stop-start
+                if dt<=0.:raise TectonicsError('unresolvable surface substep')
                 m=current.array('mesh_nodes_m');mass=current.array('cell_mass_kg')
                 wm0,dm0,a0,old_area_sum=self._rate(current,cancel,descriptor=d if i==0 else None)
                 trial=m+dt*wm0;trialmass=mass+dt*dm0

@@ -330,16 +330,6 @@ def admit_migrated_spatial_owner(*, collar, native_transfer, funding_record, fun
     if native_transfer.state.record() != native_record['current_collar']:
         raise N.TransferRefused('native transferred endpoint differs from its record')
     original, spatial = historical_owner_definition, historical_spatial_record
-    if (original['schema'] != 'atlas.spatial-exterior-owner.v1' or
-            spatial['schema'] != 'atlas.spatial-exterior-state.v1' or
-            N._hash(content_record({k: v for k, v in original.items() if k != 'owner_id'})) != original['owner_id'] or
-            spatial['owner_id'] != original['owner_id'] or original['funding_id'] != funding_record['funding_id'] or
-            spatial['funding_id'] != funding_record['funding_id'] or
-            original['collar_plan_id'] != comparison['plan_id_correspondence']['collar']['historical'] or
-            spatial['collar_state_id'] != native_record['input']['historical_collar']['result_id'] or
-            spatial['time_s'] != native_record['current_native']['time_s'] or
-            type(spatial['intervals']) is not int or spatial['intervals'] < 1):
-        raise N.TransferRefused('complete evolved native/spatial/funding correspondence differs')
     funding_body, funding_fields = _record_identity(funding_record, funding_arrays, 'funding_id')
     spatial_body, spatial_fields = _record_identity(spatial, spatial_arrays, 'state_id')
     _funding_equations(funding_record, funding_arrays, collar, comparison)

@@ -184,14 +184,7 @@ def _assemble(rows, cell_count, boundary, *, witness, cancel, gmp, collect, owne
             for key in keys:
                 B._check(cancel)
                 kind, index = key
-                if kind == 'cell':
-                    if not owned and (type(index) is not int or not 0 <= index < cell_count):
-                        raise ValueError('Cell observation outside the original cell ordering')
-                elif not owned and kind not in ('wall', 'power'):
-                    raise ValueError('Observation kind must be cell, wall or power')
-                elif not owned and index not in boundary:
-                    raise ValueError('Boundary observation has no explicit prescribed value')
-                elif boundary[index][0] != ('temperature' if kind == 'wall' else 'power'):
+                if kind != 'cell' and boundary[index][0] != ('temperature' if kind == 'wall' else 'power'):
                     raise ValueError('Boundary observation kind does not match its declaration')
                 bounds = tuple(B._q(value, gmp) for value in row['bounds'][key])
                 word = (dec(bounds[0], cancelled=cancel) if reuse_row else

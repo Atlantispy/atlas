@@ -130,7 +130,6 @@ class PreparedEvolvingW04Support:
         self._lock = threading.RLock()
         self._budget = WorkBudget(CAP, parent=select_budget(budget))
         try:
-            PreparedW04Support._check_surface(reference,reference_surface)
             if policy.boundary == 'continuous-plate':
                 PreparedW04Support._check_exterior(reference,reference_exterior)
             elif reference_exterior is not None:

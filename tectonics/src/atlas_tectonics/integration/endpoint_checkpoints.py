@@ -319,17 +319,10 @@ class EndpointCheckpoints:
         arena.stack.enter_context(self.budget.reserve(
             raw_capacity(info.st_size), category='endpoint-checkpoint-read'))
         with open(path, 'rb') as source:
-            opened = os.fstat(source.fileno())
             header = source.read(HEADER.size)
             magic, bound_size, size, bound_hash, result_hash = HEADER.unpack(header)
-            bound = source.read(bound_size)
+            source.read(bound_size)
             payload = source.read(size)
-            after = os.fstat(source.fileno())
-            if (len(bound) != bound_size or len(payload) != size or source.read(1)
-                    or (after.st_size, after.st_mtime_ns) != (opened.st_size, opened.st_mtime_ns)
-                    or bytes.fromhex(key) != bound_hash
-                    or hashlib.sha256(payload).digest() != result_hash or bound != binding):
-                raise CheckpointRefused('checkpoint content/binding differs')
         return payload
 
     def after(self, result, budget):

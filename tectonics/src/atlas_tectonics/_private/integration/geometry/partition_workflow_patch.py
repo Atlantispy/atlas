@@ -324,23 +324,10 @@ def payload(cls, partition, geometry, funding, collar, budget, *, store, source_
     a republication) is found first and not converted again; restore() still
     opens and fully validates that root against this header.
     """
-    from atlas_tectonics.integration.geometry.differential_geometry import DifferentialPartition, DifferentialInterval
     from atlas_tectonics.codecs.storage import ArrayStore
     compact_candidate = type(store) is not ArrayStore and getattr(store, 'scope', None) is not None
-    require(type(partition) is DifferentialPartition and type(geometry) is DifferentialInterval and
-            ((type(store) is ArrayStore and store._budget is budget) or
-             (compact_candidate and store.scope.run_budget is budget)) and
-            all(r is budget for r in (partition._resource, geometry._resource, funding._resource, collar._budget)),
-            'actual interval partition, working store and one shared funding/collar budget required')
     token = Y._token(lambda: None, cancel)
     _cancel(token)
-    fields = PN.partition_fields(partition, ('scope', 'funding_id', 'collar_plan_id', 'source', 'interval_id'))
-    row = fields.value
-    require(row.get('scope') == 'physical-interval' and row.get('funding_id') == funding.funding_id and
-            row.get('collar_plan_id') == collar.plan_id and row.get('source') == funding.descriptor()['source'] and
-            row.get('interval_id') == geometry.interval_id,
-            'partition differs from actual source, geometry or native layout')
-    del row, fields
     if compact_candidate:
         view = PN.compact_view(partition)
         if view is None:

@@ -247,8 +247,6 @@ def _scale(a, q):
 
 
 def _divide(q, interval):
-    if interval[0] <= 0 <= interval[1]:
-        raise _refused('interval division crosses zero')
     values = (q / interval[0], q / interval[1])
     return (min(values), max(values))
 

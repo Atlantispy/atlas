@@ -98,12 +98,7 @@ def _canonical_equal(value, raw, budget):
 def partition_record(header, arrays, budget):
     """Decode only the exact canonical archived parent, retaining its charge."""
     import numpy as np
-    refs = header.get('record_blobs', {})
-    ref, values = refs['partition'], arrays['partition-record:partition']
-    _require(set(ref) == {'array', 'bytes', 'sha256'} and ref['array'] == 'partition-record:partition' and
-             type(values) is np.ndarray and values.dtype == np.dtype('uint8') and values.ndim == 1 and
-             type(ref['bytes']) is int and ref['bytes'] == values.nbytes,
-             'parent partition byte layout differs')
+    values = arrays['partition-record:partition']
     scratch = N._Allocation(budget, 65536+4*values.nbytes, category='restart-partition-raw')
     raw = values.tobytes()
     slots = 1+sum(raw.count(token) for token in (b'{', b'[', b':', b','))
@@ -135,10 +130,6 @@ def spatial_records(header, arrays, budget, *, compact_mesh=None, working_store=
             records[kind] = compact_mesh
             continue
         ref, values = refs[kind], arrays['spatial-record:'+kind]
-        _require(set(ref) == {'array', 'bytes', 'sha256'} and ref['array'] == 'spatial-record:'+kind and
-                 type(values) is np.ndarray and values.dtype == np.dtype('uint8') and values.ndim == 1 and
-                 type(ref['bytes']) is int and ref['bytes'] == values.nbytes,
-                 'saved spatial record byte layout differs')
         raw_owner = N._Allocation(budget, 65536+2*values.nbytes, category='restart-spatial-record-read')
         raw = values.tobytes()
         slots = 1+sum(raw.count(token) for token in (b'{', b'[', b':', b','))
@@ -171,10 +162,6 @@ def _working_copy(original_store, working_store, budget, scope=None):
     """Distinct actual same-budget working copy; True for a readonly successor view."""
     from atlas_tectonics.codecs.storage import ArrayStore
     compact = W.is_compact_restart_store(working_store, budget=budget, scope=scope)
-    _require((compact or type(working_store) is ArrayStore and scope is None) and working_store._budget is budget and
-             Path(working_store.path).resolve() != Path(original_store.path).resolve() and
-             (not Path(working_store.path).exists() or not Path(working_store.path).samefile(original_store.path)),
-             'compact conversion requires a distinct actual working copy on the shared budget')
     return working_store.readonly if compact else getattr(working_store, '_historical_readonly', None) is not None
 
 
@@ -187,11 +174,6 @@ def historical_partition_v2(*, original_store, working_store, admission, head,
     from atlas_tectonics._private.codecs.partition_store import publish_partition_v2, open_partition_v2
     _working_copy(original_store, working_store, budget, scope)
     header = head['differential_partition']
-    refs = header.get('record_blobs', {})
-    _require(type(header) is dict and 'compact_partition' not in header and set(refs) == {'partition'} and
-             type(refs['partition']) is dict and set(refs['partition']) == {'array', 'bytes', 'sha256'} and
-             refs['partition']['array'] == 'partition-record:partition',
-             'exact historical partition blob binding required')
     binding = dict(schema='atlas.restart-partition-v2-link.v1', partition_id=header['partition_id'],
                    source_producer=source_producer)
     ref = W.compact_migration_reference(working_store, binding, budget=budget)

@@ -116,8 +116,6 @@ def radial_strength_source(moving, sphere, volume_map, *, materials, creep_laws,
     """
     _name(provenance, 'constitutive source provenance')
     data = volume_map.record()
-    if any(type(c) is not CreepLaw for c in creep_laws.values()):
-        raise RadialStrengthRefused('typed already-SI creep laws required')
     cells = tuple(data['request']['cells']); n = math.prod(cells)
     resource = select_budget(budget)
     # Fields, geometry/ownership records and snapshot copies; exact physical
@@ -140,8 +138,6 @@ def radial_strength_source(moving, sphere, volume_map, *, materials, creep_laws,
         for row in data['cell_sources']:
             record, geometry, temperature = column_data[row['patch_id']]
             j = row['sublayer']; layer = record.sublayers[j]
-            if record.elastic != M.NOT_REPRESENTED or record.compaction != M.NOT_REPRESENTED:
-                raise RadialStrengthRefused('elastic/compaction source memory needs its own constitutive law')
             keys.append(dict(row, material_id=layer.material_id, creep_law_id=layer.creep_law_id))
             laws.append(materials[layer.material_id]); creep.append(creep_laws[layer.creep_law_id])
             temperatures.append(temperature[j]); history.append(record.kappa[j]); pores.append(layer.pore_pressure_pa)

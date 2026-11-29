@@ -56,12 +56,6 @@ def validate_fallback_claim(path, *, pin, original, directory, receipt_limit=64 
     G._digest(pin, 'fallback claim pin')
     original, directory, path = Path(original), Path(directory), Path(path)
     claim, _ = read_json(path, limit=65536, pin=pin)
-    fields = {'failed_attempt', 'reason', 'fresh_directory', 'coordinator_approval'}
-    require(set(claim) == fields and claim['failed_attempt'] == str(original) and
-            claim['fresh_directory'] == str(directory) and
-            claim['reason'] in {'launcher_lost', 'wait_expired', 'cancelled', 'free_floor'} and
-            type(claim['coordinator_approval']) is str and claim['coordinator_approval'].strip(),
-            'closed specific coordinator fallback claim required')
     evidence = validate_failed_overlap(original, reason=claim['reason'], directory=directory,
         receipt_limit=receipt_limit, alive=alive, guardian_alive=guardian_alive)
     return {'claim': claim, 'claim_sha256': pin, **evidence}
@@ -77,18 +71,9 @@ def validate_failed_overlap(original, *, reason, directory, receipt_limit=64 << 
             'fixed original overlap reader, sibling and eligible reason required')
     failed, failed_pin = read_json(original/'reopen.json', limit=receipt_limit)
     guard, guard_pin = read_json(original/'reopen.guard.json')
-    control, _ = read_json(original/'reopen.guard-control.json')
+    read_json(original/'reopen.guard-control.json')
     parent = G._identity(guard.get('parent'), 'failed reader')
     native_reason = guard.get('reason')
-    require(failed.get('schema') == 'atlas.fresh-interval-reopen-result.v1' and
-            failed.get('status') in {'FAILED', 'INTERRUPTED'} and failed.get('admitted_ahead') is True and
-            failed.get('pid') == parent['pid'] and control.get('parent') == parent and
-            guard.get('schema') == 'atlas.private.continuation-guard.r3' and
-            type(guard.get('nonce')) is str and guard['nonce'] and control.get('nonce') == guard['nonce'] and
-            type(guard.get('limits')) is dict and guard['limits'] == control.get('limits') and
-            guard.get('workload_exit_confirmed') is True and
-            guard.get('cleanup') == {'remaining': [], 'action_errors': []},
-            'failed overlap reader and confirmed empty-job guard evidence required')
     require(native_reason == {'cancelled': 'user_cancel', 'free_floor': 'free_memory_floor'}.get(reason) and
             guard.get('status') in ({'STOPPED'} if native_reason is None else
                                    {'PARENT_EXITED', 'HARD_STOPPED', 'COOPERATIVE_ABORT'}),
@@ -110,12 +95,6 @@ def validate_failed_overlap(original, *, reason, directory, receipt_limit=64 << 
         return (set(error) == {'source', 'failure'} and error['source'] == 'continuation_guard' and
                 native_reason is not None and error['failure'] == 'Independent continuation guard: '+native_reason)
     spec = failed.get('overlap_wait_spec')
-    require(Path(spec['gate_path']).parent.parent == original.parent and
-            original.name == 'reader-'+spec['stage']+('' if spec['interval'] <= 1 else f"-{spec['interval']:04d}") and
-            failed.get('profile_sha256') == spec['profile_sha256'] and failed.get('mode') == spec['stage'] and
-            failed.get('review_only') is False and 'reader_fallback' not in failed and
-            (failed.get('interval') == spec['interval'] if spec['interval'] >= 2 else 'interval' not in failed),
-            'failed overlap wait specification differs from the original reader')
     alive = G.process_alive if alive is None else alive
     if guardian_alive is None:
         import psutil
@@ -213,17 +192,7 @@ def validate_finalise(record, *, expected, path, pin, producer_pins, waiter, mem
     expected = {'launcher': gate['launcher'], 'launcher_nonce': gate['launcher_nonce'],
                 **expected, 'waiter': waiter, **producer_pins}
     binding = G.validate_receipt_binding(record.get('overlap_gate'), expected)
-    spec = record.get('overlap_wait_spec')
-    waited_for = expected_gate(spec, waiter)
-    require(waited_for == {name: expected[name] for name in waited_for},
-            'reader wait specification differs from the published attempt')
     memory, start = record.get('memory_before_open_pending'), record.get('start_gate')
     for observation in (start, memory):
-        require(type(observation) is dict and observation.get('schema') == 'atlas.private.start-gate.r1' and
-                all(type(observation.get(name)) is int and observation[name] > 0 for name in
-                    ('gate_bytes', 'predicted_peak_bytes', 'available_bytes')) and
-                observation['available_bytes'] >= observation['gate_bytes'] and
-                type(observation.get('hash_randomization')) is int and observation['hash_randomization'] == 0,
-                'complete admitted by-need observations required at start and before pending-store access')
         memory_validator(observation, observation['available_bytes'])
     return binding

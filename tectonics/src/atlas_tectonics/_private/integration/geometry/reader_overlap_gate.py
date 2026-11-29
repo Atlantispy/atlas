@@ -169,8 +169,7 @@ def atomic_publish(path: os.PathLike[str] | str, gate: Any) -> None:
     partial = os.path.join(os.path.dirname(destination), "gate.partial")
     try:
         with _retry_sharing(lambda: open(partial, "xb"), "partial gate creation") as stream:
-            if stream.write(data) != len(data):
-                raise GateRefused("incomplete partial gate write")
+            stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
     except OSError as exc:

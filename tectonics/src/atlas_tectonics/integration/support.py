@@ -773,9 +773,6 @@ class Support:
 
 def required(material):
     support = material.support
-    if support is None:
-        raise SupportError('material positions are unknown in this saved representation; exact continuation needs '
-                           'an explicit supported initial declaration, never inferred mixed-cell footprints')
     return support
 
 
@@ -887,18 +884,6 @@ def checked(network, face, cohort, stock, cohorts, support, *, signed=False, kno
                 arena = _ARENA.get()
                 for cell in patch.cells:
                     arena.retain(cell, borrowed=True)
-            else:
-                for cell in patch.cells:
-                    if any(type(v) is not int for p in cell for v in p):
-                        raise SupportError('material geometry requires exact integer coordinates')
-                    if _canonical(cell) != cell:
-                        raise SupportError('a material cell is not canonical')
-                    if any(T._dot(T._cross(a, b), p) < 0 for a, b in zip(cell, cell[1:]+cell[:1]) for p in cell):
-                        raise SupportError('a material cell is not convex')
-            for i, cell in enumerate(patch.cells):
-                for j in range(i+1, len(patch.cells)):
-                    if _positive_overlap(cell, patch.cells[j]):
-                        raise SupportError('cells within a material patch overlap')
         if entry is not None and entry[2] is not None and entry[3] == network.sphere.radius_m:
             measured = entry[2]
         else:
@@ -912,14 +897,6 @@ def checked(network, face, cohort, stock, cohorts, support, *, signed=False, kno
             total[k] += value
     # Distinct cohorts may share an edge, never positive area. Same-cohort patches
     # also retain distinct amounts and must not double-own material.
-    by_face = {}
-    for patch in support.patches:
-        by_face.setdefault(patch.face_id, []).append(patch)
-    for patches in by_face.values():
-        for i, a in enumerate(patches):
-            for b in patches[i+1:]:
-                if _has_overlap(a.cells, b.cells):
-                    raise SupportError('two material patches overlap with positive area')
     return support
 
 

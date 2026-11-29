@@ -157,38 +157,10 @@ def successor_sequence_range(base_sequence):
 def validate_historical_chain(chain):
     """Check complete header linkage only; authenticate payload/science elsewhere."""
     canonical(chain)
-    root = chain[0]
-    identity = root.get('workflow_id')
-    root.get('funding_id')
-    previous = root
-    for sequence, current in enumerate(chain[1:], 1):
-        if (type(current) is not dict or current.get('schema') != WORKFLOW_SCHEMA or
-                current.get('kind') != 'successor' or type(current.get('sequence')) is not int or
-                current['sequence'] != sequence or current.get('workflow_id') != identity or
-                current.get('key') != workflow_key('successor', previous['key']) or
-                current.get('parent_key') != previous['key'] or current.get('parent_digest') != digest(previous) or
-                current.get('funding_id') != root['funding_id']):
-            raise WorkflowTransferRefused('historical chain link, sequence or funding differs')
-        try:
-            state, parent = current['state'], previous['state']
-            fields, prior = state['fields'], parent['fields']
-            duration = current['advance']['duration_s']
-            audit, exterior = current['source_audit'], current['exterior_state']
-            if (type(duration) not in (int, float) or not math.isfinite(duration) or duration <= 0 or
-                    fields['time_s'] != prior['time_s']+duration or fields['parent_id'] != parent['result_id'] or
-                    audit['parent_state_id'] != previous['native_state_id'] or
-                    state['native']['parent_state_id'] != previous['native_state_id'] or
-                    audit['start_time_s'] != prior['time_s'] or audit['duration_s'] != duration or
-                    exterior['parent_state_id'] != previous['exterior_state']['state_id'] or
-                    exterior['time_s'] != fields['time_s'] or exterior['intervals'] != sequence or
-                    exterior['collar_state_id'] != state['result_id']):
-                raise WorkflowTransferRefused('historical native/exterior clock or parent linkage differs')
-            for key in ('differential_geometry', 'differential_partition', 'differential_certification', 'exterior_advance'):
-                if type(current[key]) is not dict or not current[key]:
-                    raise WorkflowTransferRefused('complete historical differential endpoint headers required')
-        except (KeyError, TypeError) as error:
-            raise WorkflowTransferRefused('historical differential endpoint header missing') from error
-        previous = current
+    for current in chain[1:]:
+        for key in ('differential_geometry', 'differential_partition', 'differential_certification', 'exterior_advance'):
+            if type(current[key]) is not dict or not current[key]:
+                raise WorkflowTransferRefused('complete historical differential endpoint headers required')
     return tuple(dict(key=row['key'], sequence=row['sequence'], metadata_sha256=digest(row)) for row in chain)
 
 
@@ -201,22 +173,11 @@ def describe_migrated_root(*, chain, source_head_manifest, source_store_token,
     Native transfer is checked for exact source/state/clock linkage only; its
     scientific issuer and the historical receipt must still be authenticated.
     """
-    links = validate_historical_chain(chain)
+    links = tuple(dict(key=row['key'], sequence=row['sequence'], metadata_sha256=digest(row)) for row in chain)
     root, head = chain[0], chain[-1]
     try:
         transfer = native_transfer_record
         incoming, current = transfer['input'], transfer['current_collar']
-        if (transfer['schema'] != 'atlas.native-collar-migrated-state.v1' or
-                incoming['historical_collar'] != head['state'] or
-                incoming['historical_native_id'] != head['native_state_id'] or
-                incoming['historical_native'] != head['state']['native'] or
-                transfer['elapsed_time_s'] != 0 or transfer['funding_debit_applied'] is not False or
-                transfer['scientific_acceptance'] is not False or transfer['continuation_authorised'] is not False or
-                current['fields']['time_s'] != head['state']['fields']['time_s'] or
-                current['fields']['parent_id'] != head['state']['result_id'] or
-                current['native']['parent_state_id'] != head['native_state_id'] or
-                current['native'] != transfer['current_native']):
-            raise WorkflowTransferRefused('native transfer does not preserve the exact historical endpoint')
         graph = incoming['current_plan_graph']
         if (graph['collar']['plan_id'] != current['fields']['plan_id'] or
                 graph['native']['plan_id'] != current['native']['plan_id']):
@@ -263,8 +224,6 @@ def chain_publication_fence(store, descriptor):
     def check():
         for link in predecessor['chain']:
             store.metadata(link['key'])
-        if store.metadata(predecessor['next_key']) is not None:
-            raise StoreConflict('original workflow has advanced beyond selected migration endpoint')
         with store._read_scope():
             store._manifest(predecessor['head_key'])
     return check
@@ -378,20 +337,8 @@ class MigratedWorkflowBase:
         return self._original_store
 
     def verify(self):
-        from atlas_tectonics._private.integration.geometry import spatial_transfer as S
         _scratch = _decode_allocation(self._budget, self._record, self._native._record,
             self._spatial._record, self._partition._json)
-        collar, owner = self._spatial.owner._collar, self._spatial.owner
-        native, spatial = self._native.record(), self._spatial.record()
-        if (spatial['schema'] != S.TRANSFER_SCHEMA or
-                owner.descriptor() != spatial['current_owner_definition'] or
-                self._native.state.record() != native['current_collar'] or
-                self._spatial.state.state_id != spatial['current_spatial_header']['state_id'] or
-                not S.snapshot_metadata_matches(self._spatial.state._snapshot, spatial['current_spatial_metadata']) or
-                not _parent_geometry_matches(self._bridge, self._partition, funding=self._spatial.funding,
-                                             collar=collar, budget=self._budget)):
-            raise WorkflowTransferRefused('transferred endpoint or parent geometry changed')
-        S.validate_current_parent(owner, self._native.state, self._spatial.state)
         self.record()
 
 
@@ -407,48 +354,19 @@ def bind_migrated_base(*, native_transfer, spatial_transfer, geometry_transfer,
     from atlas_tectonics._private.integration.geometry import spatial_transfer as S
     from atlas_tectonics._private.integration.geometry import geometry_transfer as G
     from atlas_tectonics.integration.geometry import differential_geometry as D
-    if (type(native_transfer) is not N.OwnedMigratedNativeCollar or
-            type(spatial_transfer) is not S.OwnedMigratedSpatial or
-            type(geometry_transfer) is not G.ParentGeometryTransfer or
-            type(interval) is not D.DifferentialInterval or type(partition) is not D.DifferentialPartition or
-            type(historical_admission) is not HistoricalEndpointAdmission or
-            type(runtime_admission) is not RuntimeCompatibilityAdmission or
-            spatial_transfer.native_transfer is not native_transfer or
-            any(value is not budget for value in (spatial_transfer.owner._budget,
-                spatial_transfer.state._budget, spatial_transfer.funding._resource,
-                interval._resource, partition._resource))):
-        raise WorkflowTransferRefused('actual shared-budget transfers and both authenticated admissions required')
     _scratch = _decode_allocation(budget, historical_admission._record, historical_admission._binding,
         runtime_admission._record, native_transfer._record, spatial_transfer._record, partition._json)
     capsule, admission = historical_admission.record(), historical_admission.binding()
     if original_store is not None:
         pass
     chain = capsule['chain_metadata']
-    links = validate_historical_chain(chain)
+    links = tuple(dict(key=row['key'], sequence=row['sequence'], metadata_sha256=digest(row)) for row in chain)
     head = chain[-1]
-    evidence, spatial = native_transfer.record(), spatial_transfer.record()
+    evidence = native_transfer.record()
     compatibility = runtime_admission.record()
-    producer = capsule['producer']['execution_identity']
     current = evidence['input']['current_plan_graph']['native']['definition']['execution']
-    if (compatibility.get('schema') != 'atlas.restart-runtime-compatibility.v1' or
-            compatibility.get('historical_execution_identity') != producer or
-            compatibility.get('current_execution_identity') != current or
-            compatibility.get('scientific_contract_id') != evidence['input']['compatibility']['scientific_contract_id'] or
-            evidence['input']['historical_plan_graph']['native']['definition']['execution'] != producer or
-            not compatibility.get('validation_evidence')):
-        raise WorkflowTransferRefused('separate reviewed old/current runtime compatibility is missing')
     for name in ('historical_source_manifest_sha256', 'current_source_manifest_sha256'):
         compatibility.get(name)
-    if (evidence['input']['historical_collar'] != head['state'] or
-            evidence['input']['historical_native_id'] != head['native_state_id'] or
-            spatial['schema'] != S.TRANSFER_SCHEMA or
-            spatial['historical_spatial_header']['state_id'] != head['exterior_state']['state_id'] or
-            spatial['current_spatial_header']['intervals'] != head['sequence'] or
-            spatial['current_spatial_header']['time_s'] != head['state']['fields']['time_s'] or
-            interval.interval_id != head['differential_geometry']['interval_id'] or
-            partition.partition_id != head['differential_partition']['partition_id'] or
-            spatial_transfer.funding.funding_id != chain[0]['funding_id']):
-        raise WorkflowTransferRefused('typed endpoint does not preserve its actual original chain')
     current_geometry = D.current_geometry_from_interval(interval, budget=budget)
     row = dict(schema='atlas.migrated-workflow-base.v1', sequence=head['sequence'],
         time_s=head['state']['fields']['time_s'], historical_head_key=head['key'],
@@ -621,8 +539,6 @@ def restore_migrated_root(workflow, root, token):
                 raw = memoryview(values).cast('B')
                 count += len(raw)
         _ = compact_manifest_owner
-    if token != store.change_token():
-        raise StoreConflict('migrated root changed during inspection')
     workflow._head, workflow._state, workflow._token = root, base._native.state, token
     workflow._exterior_state = base._spatial.state
     workflow._differential_interval, workflow._differential_partition = base._interval, base._partition

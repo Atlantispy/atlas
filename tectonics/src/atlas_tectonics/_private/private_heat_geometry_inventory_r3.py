@@ -40,8 +40,6 @@ from atlas_tectonics._private import private_heat_issuer_resources_r4 as JSON
 from atlas_tectonics._private.integration.heat import process_meter as METER
 
 HERE = Path(__file__).resolve().parent
-if Path(METER.__file__).resolve() != HERE/'integration/heat/process_meter.py':
-    raise ValueError('Process meter was loaded from another source')
 
 LOW, L, P, UNIT = BASE.LOW, BASE.L, BASE.P, BASE.UNIT
 PreparationPlan, OwnedPreparation = BASE.PreparationPlan, BASE.OwnedPreparation

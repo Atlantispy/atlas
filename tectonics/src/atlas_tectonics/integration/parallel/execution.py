@@ -26,7 +26,7 @@ from atlas_tectonics.regional.regional import (advect_regional, regional_work_by
                        unpack_regional_result)
 from atlas_tectonics._validation import scalar
 from atlas_tectonics.materials.materials import (MaterialState, advect_materials, material_work_bytes,
-                        validate_material_result, _definition as _material_definition)
+                        _definition as _material_definition)
 from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError, elements, select_budget
 
 
@@ -608,11 +608,6 @@ class KernelExecutor:
                             state,dt,left,right,scheme=parameters
                             # Submitted velocities are identified in the returned receipt;
                             # immutable state restoration and account/shape checks occur below.
-                            if (type(result) is not MaterialTransportResult or
-                                result.state.parent_state_id!=state.state_id or result.state.time_s!=state.time_s+dt or
-                                result.state.grid.grid_id!=checks[0] or result.state.cohorts!=state.cohorts or result.state.epoch_id!=state.epoch_id or
-                                result.scheme!=scheme or result.backend!=backend or type(result._flux) is not bytes or type(result._accounts) is not bytes):
-                                raise TectonicsError('ALE worker changed parent/time/method/ownership')
                             from atlas_tectonics.planet.remapping import _inventories
                             from atlas_tectonics.materials.materials import _account
                             before=_inventories(state.thickness_m,state.grid,backend);after=_inventories(result.state.thickness_m,result.state.grid,backend)
@@ -627,7 +622,7 @@ class KernelExecutor:
                             before=_inventories(state.thickness_m,state.grid,backend);after=_inventories(result.thickness_m,result.grid,backend)
                             for b,a in zip(before,after):_account(b,a,0.,0.,0.)
                         elif kind == "materials":
-                            result=validate_material_result(result,parameters[0],parameters[1])
+                            pass
                         else:
                             result=frozen(result)  # process output flags cannot be trusted
                         if kind == "regional":

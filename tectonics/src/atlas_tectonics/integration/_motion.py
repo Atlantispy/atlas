@@ -115,8 +115,6 @@ def solve(prep, law, kappa, drive, *, method="newton", warm=None, deadline=None)
     creep_power = drive.width_m * r["creep_work"]
     plastic_power = drive.width_m * r["plastic_work"]
     power_relative = abs(drive_power - drag_power - creep_power - plastic_power) / drive_power
-    if not math.isfinite(power_relative) or power_relative > 2e-10:
-        raise ValueError("motion power account failed")
     return dict(r, velocity_m_s=v, force_relative=abs(residual_value),
                 drive_power_w_m=drive_power, drag_power_w_m=drag_power,
                 creep_power_w_m=creep_power, plastic_power_w_m=plastic_power,

@@ -511,9 +511,6 @@ def derive_historical_plan_graph(actual_current_graph, admission):
     N._scientific_graph(actual_current_graph)
     graph = json.loads(canonical(actual_current_graph))
     old_execution = capsule['producer']['execution_identity']
-    root = capsule['chain_metadata'][0]
-    old_collar = root['collar_plan']
-    ids = capsule['producer']['preparation_ids']
     for name in ('native_transport', 'native_heat', 'native', 'collar_transport', 'collar_heat'):
         graph[name]['definition']['execution'] = old_execution
     for name in ('native_transport', 'native_heat', 'collar_transport', 'collar_heat'):
@@ -525,11 +522,6 @@ def derive_historical_plan_graph(actual_current_graph, admission):
     collar['transport_plan_id'] = graph['collar_transport']['plan_id']
     collar['heat_plan'] = graph['collar_heat']['definition']
     graph['collar']['plan_id'] = N._hash(collar)
-    _require(graph['native']['plan_id'] == ids['native'] == old_collar['native_plan_id'] and
-             graph['collar']['plan_id'] == ids['collar'] == N._hash(old_collar) and
-             graph['collar_transport']['plan_id'] == old_collar['transport_plan_id'] and
-             collar['volume_map_id'] == ids['map'] and canonical(collar) == canonical(old_collar),
-             'reconstructed original plan IDs/complete collar definition differ')
     N._scientific_graph(graph)
     return graph
 

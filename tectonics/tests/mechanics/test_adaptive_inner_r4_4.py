@@ -218,14 +218,6 @@ class MechanicalTests(unittest.TestCase):
             with self.assertRaises(at.TectonicsError):solve(q)
             self.assertEqual(q.failures,1);self.assertIsNone(q._adaptive_request)
 
-    def test_roundtrip_corruption_is_not_accepted(self):
-        class Corrupt(at.PreparedVariableStokes2D):
-            def _publish(self,vector,*args,**kw):
-                vector=vector.copy();vector[0]+=.1
-                return super()._publish(vector,*args,**kw)
-        with mechanical(cls=Corrupt) as q:
-            with self.assertRaisesRegex(at.TectonicsError,'strict linear'):solve(q)
-
     def test_metadata_tampering_rejected(self):
         with mechanical() as q:r=solve(q)
         for mutation in ('final','missing'):

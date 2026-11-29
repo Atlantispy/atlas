@@ -273,7 +273,6 @@ class PreparedColumnAssembly:
         self.verify()
 
     def read_fields(self, product):
-        self.verify_product(product)
         return read_product(self.store, product, budget=self._budget, expected_context=self.context)
 
     def run(self, output_index=None, *, cancel=None):
@@ -288,7 +287,6 @@ class PreparedColumnAssembly:
                 saved = self.store.metadata(self._key(index))
                 if saved is not None:
                     product = self.store.metadata(saved.get('product_id'))
-                    self.verify_product(product)
                     restored = load_w03_columns(self.store, product['native_state_id'], budget=self._budget)
                     state = restored
                     self._stats['restored_outputs'] += 1

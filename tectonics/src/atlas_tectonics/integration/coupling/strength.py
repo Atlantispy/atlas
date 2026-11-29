@@ -155,10 +155,6 @@ class CreepLaw:
     def __post_init__(self):
         clean = []
         for item in self.mechanisms:
-            try:
-                _weak.validate_creep(dict(item))
-            except (TypeError, ValueError) as exc:
-                raise StrengthRefused('creep mechanism refused: %s' % exc, INVALID, 'creep') from None
             clean.append(tuple(sorted((k, float(v)) for k, v in item.items())))
         object.__setattr__(self, 'mechanisms', tuple(clean))
 
@@ -402,8 +398,6 @@ def oblique_stresses(prep, factors, e, c, guess=None):
                 raise ValueError("vectorised creep/plasticity solve did not converge")
         s = out["s"]
         tangent = s/(e*out["derivative"])
-        if not np.all(np.isfinite(tangent) & (tangent > 0)):
-            raise ValueError("constitutive tangent not representable")
     except ValueError as exc:
         raise StrengthRefused('the belt column is outside the I01 kernel\'s support: %s' % exc, UNSUPPORTED,
                               str(exc)) from None

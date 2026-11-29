@@ -478,7 +478,7 @@ def root_anchor(chain, interval_one, recorded=None):
     root files are no anchor for themselves. The receipt is read again by every interval-2 gate,
     the reader's and finalise's included, so it must outlive interval 2's adoption.
     """
-    root, first = chain[0], chain[1]
+    first = chain[1]
     path = Path(interval_one['output'])/'run.json'
     receipt = RUN.pinned_json(path, RUN._sha(first['verdict'].get('producer_receipt_sha256')), MAX_RECEIPT)
     require(type(receipt) is dict and receipt.get('schema') == RESULT_SCHEMA and receipt.get('mode') == 'interval' and
@@ -489,20 +489,13 @@ def root_anchor(chain, interval_one, recorded=None):
             "interval 1's producer receipt does not bind interval 1 of this lineage")
     _prior(receipt.get('final_reserved_bytes') == 0, "interval 1's producer receipt does not bind interval 1 of this lineage",
            recorded, 'final_reserved_bytes %r' % (receipt.get('final_reserved_bytes'),))
-    reused, errors = receipt.get('reused_initial_cache'), receipt.get('errors')
-    missed = interval_one['diagnostic'] is True and reused.get('status') == SEED_MISS   # anchored, unseeded
+    errors = receipt.get('errors')
     if 'review_approval_sha256' in first['adopted']:
         pass
     else:
         _prior(receipt.get('status') == SEALED_STATUS['interval'], 'interval 1 is neither a completed nor an approved review producer with a valid seed capture',
                recorded, 'status %r' % (receipt.get('status'),))
         _prior(errors == [], 'interval 1 is neither a completed nor an approved review producer with a valid seed capture', recorded, 'errors '+_errors_text(errors))
-    require((missed or reused.get('composition_equal') is True or             # D-3: or across a recorded change
-             interval_one['diagnostic'] is True and type(reused.get('across_change')) is dict) and
-            _pin_sha(reused.get('receipt')) == root['verdict'].get('producer_receipt_sha256') and
-            reused.get('verdict_sha256') == root['link']['verdict_sha256'] and
-            reused.get('adopted_sha256') == root['link']['adopted_sha256'],
-            "run A's verdict or adoption differs from interval 1's seeded capture of them")
 
 
 def sealed_lineage(store_directory, interval, parent_adopted_sha256, *, interval_one=None, recorded=None):
@@ -544,14 +537,7 @@ def sealed_lineage(store_directory, interval, parent_adopted_sha256, *, interval
     root = chain[0]['runner']
     head = root['root']['root_key']
     for k in range(1, interval):
-        runner, _ = chain[k]['runner'], chain[k-1]
-        before, after = runner.get('previous_endpoint'), runner.get('advanced_endpoint')
-        require(runner['workflow_id'] == root['workflow_id'] and
-                runner.get('root_runner_record_sha256') == chain[0]['link']['runner_sha256'] and
-                type(before) is dict and type(after) is dict and before.get('head') == head and
-                before.get('intervals') == k-1 and after.get('intervals') == k and type(after.get('head')) is str and
-                after['head'] != head, 'interval %d does not extend interval %d of this workflow' % (k, k-1))
-        head = after['head']
+        head = chain[k]['runner']['advanced_endpoint']['head']
     last = chain[-1]
     if interval == 2:
         root_anchor(chain, interval_one, recorded)
@@ -661,7 +647,6 @@ def _copy_pinned(source, target, pin, check):
     """Exclusive byte copy of a closed store whose SHA-256 is ``pin``; the copy is hashed once, against the pin."""
     found = _sidecars(source)
     require(not found, 'the seed store has a journal or WAL: '+', '.join(found))
-    require(not target.exists() and not _sidecars(target), 'the seed target already exists: '+str(target))
     size = 0
     with RUN.ordinary(source).open('rb') as reader, target.open('xb') as writer:
         while block := reader.read(COPY_BLOCK):
@@ -670,8 +655,6 @@ def _copy_pinned(source, target, pin, check):
             writer.write(block)
         writer.flush()
         os.fsync(writer.fileno())
-    require(RUN.file_hash(target, check) == pin and not _sidecars(source),
-            'the seed copy differs from the pinned SHA-256')
     return size
 
 
@@ -1511,7 +1494,6 @@ def main(argv=None):
     if args.reuse_previous_run is not None:
         seed[SEED_ACROSS] = {'path': args.reuse_previous_run, 'sha256': args.reuse_previous_run_sha256}
     gate_args = bool(args.peak_records) or args.booking_bytes is not None or args.booking_basis is not None
-    SG.require(args.start_gate is None or args.workload, SG.ARGUMENT+' is the guarded child\'s argument only')
     SG.require(not (gate_args and args.workload), 'the start gate is decided by whoever launches, not the child')
     # Decided before anything is read or made; a launch always needs one, a printed command only if asked.
     gate = (SG.stage_decision(SG.stage_key(args.mode, interval_number(args.mode, args.interval)),

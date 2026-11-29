@@ -720,10 +720,6 @@ class CompactMesh:
     def __init__(self, metadata, arrays, *, support_reader, expected_geometry_id, budget, check=lambda: None,
                  scope=None, dependencies=()):
         _budget(budget)
-        require(type(metadata) is dict and set(metadata) == {'schema', 'geometry_id', 'header', 'grid_fields',
-            'support_tables', 'required_faces_present', 'cell_count', 'face_count', 'arrays'} and
-            metadata['schema'] == SCHEMA and metadata['geometry_id'] == expected_geometry_id,
-            'compact mesh schema or independently expected geometry ID differs')
         require(_width(metadata) <= 4*MAX_HEADER_BYTES and type(arrays) is dict and
                 set(arrays) == set(metadata['arrays']), 'complete bounded compact array inventory required')
         require(sum(a.nbytes for a in arrays.values()) <= MAX_BYTES, 'compact arrays exceed byte bound')

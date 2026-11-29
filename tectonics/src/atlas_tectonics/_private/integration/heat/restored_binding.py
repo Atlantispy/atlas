@@ -113,8 +113,6 @@ def _context(owner, parent_spatial_state, parent_collar_state, state, collar_sta
     # the exchange, whose identity is tested below.
     if owner._finite is not None:
         finite = exchange.get('finite_proposal')
-        if not _SV.is_record(finite) or not _SV.is_record(finite.get('graph')):
-            raise ValueError('Committed finite proposal of the transport is missing')
         transport_graph_id = (_SV.content_identity(finite['graph'], lambda value: R.stream_hash(value, cancel))
                               if proving() else None)
     elif 'finite_proposal' in exchange:
@@ -182,11 +180,6 @@ def _context(owner, parent_spatial_state, parent_collar_state, state, collar_sta
         elif (type(geometry) is not MimeticGeometry or geometry._budget is not budget
               or sha256(geometry._encoded).hexdigest() != mesh.geometry_id):
             raise ValueError('Retained restored metric differs from actual endpoint')
-    for fid, (kind,value) in (plan['boundary'].items() if proving() else ()):
-        if (fid not in geometry._face_ids or len(geometry._incidence[geometry._face_ids.index(fid)]) != 1
-                or kind not in ('power','temperature') or type(value) not in (int,float)
-                or not math.isfinite(value) or kind == 'temperature' and value <= 0):
-            raise ValueError('Original finite exterior-only boundary declarations required')
     return current, thermal, transport, plan, ref, geometry, duration
 
 

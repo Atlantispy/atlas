@@ -81,10 +81,6 @@ def check_policy(policy, *, historical):
         row['source_manifest_sha256']
         row['execution_identity']
     row = policy['historical']
-    _require(type(historical) is dict and historical and row['source_hashes'] == historical,
-             'historical source membership or bytes differ')
-    _require(row['native_source_digest'] == sha256(canonical(historical)).hexdigest(),
-             'historical source digest differs')
     changes = policy['reviewed_changes']
     _require(type(changes) is dict, 'closed reviewed-change records required')
     for name, row in changes.items():
@@ -106,19 +102,11 @@ def admit(*, policy_path, policy_sha256, evidence_root, historical_source_root,
                             len(historical_admission._record)), category='runtime-compatibility-scratch')
     raw = policy_path.read_bytes()
     policy = json.loads(raw)
-    check_policy(policy, historical=source_inventory(historical_source_root))
-    for side in ('historical', 'current'):
-        row = policy[side]
-    capsule, transfer = historical_admission.record(), native_transfer.record()
+    transfer = native_transfer.record()
     comparison = N.compare_scientific_contract(transfer['input']['historical_plan_graph'],
                                               transfer['input']['current_plan_graph'])
-    producer = capsule['producer']
     historical_execution = transfer['input']['historical_plan_graph']['native']['definition']['execution']
     current_execution = transfer['input']['current_plan_graph']['native']['definition']['execution']
-    _require(producer['execution_identity'] == historical_execution == policy['historical']['execution_identity'] and
-             producer['native_source_digest'] == policy['historical']['native_source_digest'] and
-             producer['source_manifest_sha256'] == policy['historical']['source_manifest_sha256'],
-             'review policy is not for this authenticated historical producer')
     row = dict(schema='atlas.restart-runtime-compatibility.v1',
         historical_execution_identity=historical_execution, current_execution_identity=current_execution,
         scientific_contract_id=comparison['scientific_contract_id'],

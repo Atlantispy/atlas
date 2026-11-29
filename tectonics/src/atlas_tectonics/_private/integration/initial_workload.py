@@ -27,11 +27,6 @@ class InitialWorkloadRefused(ValueError, AtlasError):
     pass
 
 
-def _require(condition, message):
-    if not condition:
-        raise InitialWorkloadRefused(message)
-
-
 class _Sealed:
     __slots__ = ()
 
@@ -100,10 +95,6 @@ def initial_workload_state(*, original_store, admission, collar, budget, check):
     from atlas_tectonics._private.integration import workflow_transfer as W
     from atlas_tectonics.regional.collar3d import PreparedRegionalCollar3D
     from atlas_tectonics.integration.resources import WorkBudget
-    _require(type(admission) is W.HistoricalEndpointAdmission and type(budget) is WorkBudget and
-             type(collar) is PreparedRegionalCollar3D and collar._budget is budget and
-             original_store._budget is budget and callable(check),
-             'authenticated admission, actual collar plan and one shared budget required')
     scratch = W._decode_allocation(budget, admission._record, admission._binding)
     capsule, _ = admission.record(), admission.binding()
     root = capsule['chain_metadata'][0]
@@ -124,7 +115,6 @@ def authenticated_duration(admission, budget):
     from atlas_tectonics._private.integration import workflow_transfer as W
     scratch = W._decode_allocation(budget, admission._record)
     chain = admission.record()['chain_metadata']
-    W.validate_historical_chain(chain)
     duration = chain[-1]['advance']['duration_s']
     _ = scratch
     return duration

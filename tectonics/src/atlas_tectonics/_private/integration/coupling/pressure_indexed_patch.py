@@ -383,8 +383,6 @@ def current_regions(sphere, funding, collar, state, spatial_state, supports, end
             plate = face_plates[patch_faces[row['source_key'][0]]]
             layer, voxel = layer_owner.value, voxel_owner.value
             del voxel_owner, layer_owner, cone_owner
-        if W._decode(layer['radius_m']) != radius or layer['convention'] != V.PHYSICAL_RADIAL_SHELL:
-            raise C.PressureCouplingRefused('pressure uses another radial geometry convention')
         rb, rt = radius-W._decode(layer['bottom_depth_m']), radius-W._decode(layer['top_depth_m'])
         if not support_radius <= rb < rt <= radius:
             raise C.PressureCouplingRefused('current material band outside declared pressure support')

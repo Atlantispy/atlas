@@ -108,9 +108,6 @@ def _contact_queries(native_face, exterior_face):
     for tangent, (low, high) in zip((eu, ev), bounds):
         constant = dot(tangent, delta)
         first, second = dot(tangent, tu), dot(tangent, tv)
-        for u, v in W._rectangle(rectangle):
-            if not low <= constant+first*u+second*v <= high:
-                raise TectonicsError('component contact extends outside the actual native face')
         coordinates.append({power: value/(high-low) for power, value in
             (((0, 0), constant-low), ((1, 0), first), ((0, 1), second)) if value})
     return _queries(*coordinates)

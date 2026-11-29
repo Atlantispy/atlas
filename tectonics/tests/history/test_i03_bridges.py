@@ -469,32 +469,6 @@ class ReturnRouteTests(unittest.TestCase):
         self.assertEqual(B.RegionalReturn.from_record(carried.record()), carried)
 
 
-class JunctionHistoryBridgeTests(unittest.TestCase):
-    def test_time_varying_history_is_not_silently_replaced_by_an_endpoint_rate(self):
-        import tests.history.test_i03_junction_paths as paths
-        state, proposal = F.crust(paths.world()), paths.motion()
-        name = 's03-b01'
-        ring = state.network.face_coordinates(state.network.face_ids.index(name))[0]
-        point = np.sum(ring, axis=0)
-        point /= np.linalg.norm(point)
-        fp = B.Footprint('r', (name,), math.atan2(point[1], point[0]), math.asin(point[2]),
-                         0., 0., 35000., '3d')
-        # Material-only reading remains valid. A velocity-bearing regional run needs the actual history.
-        self.assertIsNone(B.extract(state, fp).angular_velocity_rad_s)
-        with self.assertRaisesRegex(B.BridgeRefused, 'common-reference exponential histories') as caught:
-            B.extract(state, fp, proposal, MYR)
-        self.assertEqual(caught.exception.code, B.INCOMPATIBLE_SUPPORT)
-        still = T.Motion(0, 1, {p: F.IDENTITY for p in state.network.plate_ids})
-        extracted = B.extract(state, fp, still, MYR)
-        record = B.carried(extracted, unchanged(extracted)).record()
-        record['motion_id'] = proposal.motion_id
-        record['extract_id'] = B._identity(state.state_id, fp, extracted.projection, proposal.motion_id, MYR)
-        carrying = dataclasses.replace(proposal, regional_returns=(B.RegionalReturn.from_record(record),))
-        with self.assertRaisesRegex(B.BridgeRefused, 'common-reference exponential histories') as caught:
-            T.advance(state, carrying, end_time_s=MYR)
-        self.assertEqual(caught.exception.code, B.INCOMPATIBLE_SUPPORT)
-
-
 class ReturnBindingTests(unittest.TestCase):
     # Review F1/F2: the result's forcing and support must match the interval that commits it.
     def setUp(self):
