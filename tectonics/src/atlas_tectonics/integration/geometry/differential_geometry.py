@@ -502,6 +502,7 @@ class _ComponentRayCache:
 
     def __init__(self, arena):
         self.owner, self.values, self.retained_bytes = arena, {}, 2048
+        self.poses, self.pose_bytes = {}, 0
         # Fixed 64-bit metadata inside the existing 2048-byte allowance.
         # No operands/proof graph; levels >= 64 always recompute.
         self.declined_cone_levels = 0
@@ -516,6 +517,7 @@ class _ComponentRayCache:
     def close(self):
         # Drop cached objects before returning their retained-capacity leases.
         self.values.clear()
+        self.poses.clear()
         self.declined_cone_levels = 0
         # Two bits only, within existing 2048-byte query metadata.
         self.impossible_pair_families = 0
@@ -530,7 +532,7 @@ class _ComponentRayCache:
 
     def retain(self, key, answer, prior):
         if len(self.values) >= self.MAX_ENTRIES:
-            return
+            return False
         ray, omega, a, b, level = key[:5]
         point, error, boxes = answer
         values = (*ray, *omega, a, b, level,
@@ -539,10 +541,42 @@ class _ComponentRayCache:
         size = (1024+128*len(values)+128*(12+3*len(prior))+
                 4*sum((V._bits(v)+7)//8 for v in values))
         if size > self.MAX_BYTES-self.retained_bytes:
-            return
+            return False
         self.stack.enter_context(self.owner.resource.reserve(size, category='component-ray-cache'))
         self.values[key] = answer
         self.retained_bytes += size
+        return True
+
+    def pose(self, name, constraint, time, level, arena):
+        key = name, time, level
+        hit = self.poses.get(key)
+        if hit is not None:
+            answer, charges = hit
+            _replay(arena, charges)
+            return answer
+        if len(self.poses) >= self.MAX_ENTRIES:
+            return _constraint_pose(constraint, time, time, level, arena)
+        recorded = W._Charges(arena)
+        recorded._component_ray_cache = self
+        answer = _constraint_pose(constraint, time, time, level, recorded)
+        normal, error, offset = answer
+        values = (time, level, *normal, error, offset)
+        size = (1024+128*(len(values)+len(recorded.counts)+4)+4*len(name)+
+                4*sum((V._bits(v)+7)//8 for v in values))
+        if size <= self.MAX_BYTES-self.pose_bytes:
+            with ExitStack() as admission:
+                if admission.enter_context(arena.resource.try_reserve(size, category='component-ray-cache')):
+                    self.stack.enter_context(admission.pop_all())
+                    self.poses[key] = answer, tuple(recorded.counts)
+                    self.pose_bytes += size
+        return answer
+
+
+def _component_point_pose(name, constraint, time, level, arena):
+    cache = getattr(arena, '_component_ray_cache', None)
+    if cache is None:
+        return _constraint_pose(constraint, time, time, level, arena)
+    return cache.pose(name, constraint, time, level, arena)
 
 
 def _ray_box(ray, omega, a, b, level, arena, prior=()):
@@ -551,10 +585,13 @@ def _ray_box(ray, omega, a, b, level, arena, prior=()):
         key = cache.key(ray, omega, a, b, level, arena, prior)
         if key in cache.values:
             return cache.values[key]
+    counts = arena.counts if isinstance(arena, W._Charges) else None
+    start = len(counts) if counts is not None else 0
     point, error = W._pose_vector(ray, omega, a, b, level, arena, prior)
     answer = point, error, tuple((v-error, v+error) for v in point)
-    if cache is not None:
-        cache.retain(key, answer, prior)
+    if cache is not None and cache.retain(key, answer, prior) and counts is not None:
+        # A retained ray is free on every repeat within this query.
+        del counts[start:]
     return answer
 
 
@@ -5116,7 +5153,7 @@ def _component_volume_leaf(layer, cell, literals, constraints, time, level, aren
         if plane_certificate(cell, literals, constraints, time, arena, detail=detail) is not None:
             return ((Q(0), Q(0)), None) if witness_point else (Q(0), Q(0))
     posed = _posed if _posed is not None else {
-        name: _constraint_pose(constraints[name], time, time, level, arena) for name, _ in literals}
+        name: _component_point_pose(name, constraints[name], time, level, arena) for name, _ in literals}
     radial_partial = not (minimum >= lower2 and maximum <= upper2)
     if radial_partial:
         centre = tuple(cell.origin_m[i]+sum(cell.basis[i][j]*(cell.lower_m[j]+cell.upper_m[j])/2 for j in range(3)) for i in range(3))
@@ -5281,7 +5318,7 @@ def _component_volume_certificate(layer, cell, literals, constraints, time, leve
     for index, (name, sign) in enumerate(literals):
         if mask & (1 << index):
             continue
-        normal, error, offset = _constraint_pose(constraints[name], time, time, level, arena)
+        normal, error, offset = _component_point_pose(name, constraints[name], time, level, arena)
         posed[name] = (normal, error, offset)
         if error:
             continue  # D1: item 15 off (no padded containment for inexact poses, as r7)
@@ -5694,7 +5731,7 @@ def _wp20_axial_meridian_zero(literals, constraints, time, arena):
     for level in (0, 24):
         boxes = []
         for name, sign in meridian:
-            normal, error, offset = _constraint_pose(constraints[name], time, time, level, arena)
+            normal, error, offset = _component_point_pose(name, constraints[name], time, level, arena)
             if offset:
                 continue
             boxes.append((name, sign, tuple(tuple(sorted((sign*q-error, sign*q+error))) for q in normal)))

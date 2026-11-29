@@ -1869,6 +1869,13 @@ the pressure product of the same iterate, residuals and response facts. On the
 multigrid path, or where the memory reservation for retained magnitudes is refused,
 they are recomputed as before.
 
+The radial donor pressure calculation carries eligible interval endpoints as integers on a
+common binary grid. Exact fractional constants can stay on this route even when they lie off
+the grid. The calculation rounds outward at the same points and restarts with the original
+endpoints in the exact-fraction calculation when a nonconstant input or intermediate needs
+off-grid representation. Seeded endpoint tests compare exact values, types, ordering flags and returned
+operands. The four synthetic integration fixtures also compare the bounds, leaves and work budgets.
+
 ### Choose rolling geometry workers from an authenticated parent
 
 The [Plan16 selection](../../optimisation/workbench/plan16/README.md) sets a successor's
@@ -2037,7 +2044,10 @@ selected large-scale proof coverage, joined/restart or scientific acceptance.
 Per-call key cost and any runtime saving remain unmeasured.
 
 Several geometric steps remember work they would otherwise repeat, without
-changing any bound or work charge. When a plane certificate raises the series
+changing any bound or work charge. A component volume query retains point poses
+for its own lifetime and replays the work a repeat would spend, in order,
+excluding work for rays already retained by that query.
+When a plane certificate raises the series
 order for the same vertex, endpoint and plane, the projection bound resumes the
 cosine and sinc partial sums where the lower order stopped and keeps the dot and
 cross products; the skipped terms are still charged at the same rate. One

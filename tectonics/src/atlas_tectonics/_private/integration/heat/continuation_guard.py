@@ -586,7 +586,14 @@ def _guarded_destination(profile, output, command):
     producer = _ordinary(profile['output_directory'])
     store = canonical_store(profile['store_directory'])
     private = workspace/profile['native_root']/'atlas_tectonics'/'_private'/'integration'
-    workload = next((Path(word) for word in command[1:] if not word.startswith('-')), None)
+    workload = None
+    words = iter(command[1:])
+    for word in words:
+        if word == '-X':
+            next(words, None)
+        elif not word.startswith('-'):
+            workload = Path(word)
+            break
     if workload is None or workload.parent != private:
         raise ValueError('guard workload is outside the selected runner directory')
 

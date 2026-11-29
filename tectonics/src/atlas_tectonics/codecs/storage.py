@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from atlas_shared.errors import AtlasError
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 import errno
 import hashlib
@@ -23,11 +23,11 @@ import struct
 import threading
 import tempfile
 import time
-from typing import Mapping, cast
+from typing import Mapping, NamedTuple, cast
 
 import numpy as np
 
-from atlas_tectonics.integration.resources import WorkBudget, select_budget, reserve_budgets
+from atlas_tectonics.integration.resources import WorkBudget, select_budget, reserve_budgets, _admit_budgets, _release
 from atlas_tectonics.history import _stock_funding as _history
 
 
@@ -41,6 +41,22 @@ class StoreConflict(StoreError):
 
 class _SnapshotConflict(StoreConflict):
     """This invocation already has a different immutable snapshot."""
+
+
+class _PreparedPut(NamedTuple):
+    invocation: str
+    body: bytes
+    staged_types: dict
+    dependencies: dict
+    start: int
+    end: int
+
+
+_MEASUREMENT_WRITER_TARGET_S = 0.032
+
+
+def _measurement_work_units(spool_bytes, manifest_bytes):
+    return 1 + (spool_bytes + manifest_bytes + 4095) // 4096
 
 
 _SCHEMA = 'atlas.array-store.v1'
@@ -281,6 +297,7 @@ class ArrayStore:
         self._stats = dict(payload_reads=0, decoded_hits=0, verified_hits=0,
                            encodes=0, staged_bytes=0, prepare_seconds=0.,
                            writer_seconds=0., insert_batches=0, peak_prepared_bytes=0)
+        self._measurement_sample = None
         self._preparing = threading.Lock()
         self._budget = select_budget(budget)
         # Capacity reservations survive individual calls. They include allowances
@@ -778,6 +795,27 @@ class ArrayStore:
         history migration, async background writes or silent dependency fallback.
         Mutable input arrays must stay unchanged until this call returns.
         """
+        return self._put_single(invocation, arrays, metadata, publication_check=publication_check,
+                                cancel=cancel, budget=budget)
+
+    def _put_single(self, invocation, arrays, metadata, *, publication_check=None, cancel=None,
+                    budget=None, measurement=False):
+        check_cancel = self._put_cancellation(cancel)
+        with self._put_inputs(arrays, metadata, budget) as inputs:
+            with self._preparing:
+                self._put_one(invocation, inputs, budget, check_cancel, publication_check, measurement)
+        return invocation
+
+    @staticmethod
+    def _put_cancellation(cancel):
+        def check():
+            if cancel is not None and cancel.is_set():
+                from concurrent.futures import CancelledError
+                raise CancelledError('storage preparation cancelled')
+        return check
+
+    @contextmanager
+    def _put_inputs(self, arrays, metadata, budget):
         history_roots = (self._history_roots(budget)
                          if getattr(self, '_w08_history_holds', None) is not None else ())
         if history_roots:
@@ -788,10 +826,11 @@ class ArrayStore:
             encoded = _history.Hold(_history.ENCODE+_history.BODY, *history_roots,
                                      category='w08-store-metadata-bytes')
         meta_bytes = _json({} if metadata is None else metadata)
-        if len(meta_bytes) > self.limits.max_manifest_bytes:
+        metadata_size = len(meta_bytes)
+        if metadata_size > self.limits.max_manifest_bytes:
             raise StoreError('metadata exceeds limit')
         if history_roots:
-            encoded.resize(64+len(meta_bytes))
+            encoded.resize(64+metadata_size)
             frozen_metadata = _history.Hold(_history.GRAPH+_history.PARSE, *history_roots,
                                              category='w08-store-metadata-freeze')
         metadata = _parse(meta_bytes)
@@ -801,10 +840,6 @@ class ArrayStore:
         for name in values:
             if type(name) is not str or not name or len(name) > 256:
                 raise StoreError('short nonempty array names required')
-        def check_cancel():
-            if cancel is not None and cancel.is_set():
-                from concurrent.futures import CancelledError
-                raise CancelledError('storage preparation cancelled')
         # This is an estimated allocation envelope, not RSS or filesystem capacity.
         reference_count = 0
         # get() loads the whole snapshot and refuses totals above max_array_bytes, so publication refuses them too:
@@ -827,220 +862,326 @@ class ArrayStore:
             raise StoreError('snapshot exceeds the full read limit (max_array_bytes); get() could not load it')
         if reference_count > min(self.limits.max_chunks, self.limits.max_manifest_bytes // 68):
             raise StoreError('too many chunks for the manifest budget')
-        projected_manifest = len(meta_bytes) + reference_count * 128 + len(values) * 4096 + 1024
-        work = self._write_work_bytes(reference_count,
-                                      min(projected_manifest, self.limits.max_manifest_bytes))
+        projected_manifest = metadata_size + reference_count * 128 + len(values) * 4096 + 1024
+        manifest_limit = min(projected_manifest, self.limits.max_manifest_bytes)
+        work = self._write_work_bytes(reference_count, manifest_limit)
+        yield values, metadata, history_roots, work, reference_count, manifest_limit, metadata_size
+
+    def _prepare_put(self, invocation, inputs, spool, check_cancel):
+        values, metadata, history_roots, _, _, _, metadata_size = inputs
+        spool_start = spool.tell()
+        check_cancel()
+        started = time.perf_counter()
+        descriptions = {}
+        staged = set()
+        staged_types = {}
+        staged_bytes = 0
+        dependencies = {}
+        projected = 0
+
+        def capture(value, dtype=None, count=None):
+            nonlocal staged_bytes
+            check_cancel()
+            a = _array_view(value)
+            dt = _dtype(a.dtype.str) if dtype is None else _dtype(dtype)
+            raw = np.asarray(a, dtype=dt, order='C').tobytes()
+            if dt.kind == 'f' and not np.isfinite(np.frombuffer(raw, dtype=dt)).all():
+                raise StoreError('nonfinite values are not supported scientific state')
+            typed = (dt.str, len(raw) // dt.itemsize)
+            desc = _json({'dtype': typed[0], 'count': typed[1]})
+            key = self._blob_id(desc, raw)
+            if key in staged:
+                return key
+            # Existence is a hint, not verified authority. A cheap missing
+            # lookup needs no retained read transaction; publication rechecks
+            # races. Positive hits are authenticated in a pinned snapshot.
+            with self._lock:
+                try:
+                    exists = self._db.execute('SELECT 1 FROM chunks WHERE id=?', (key,)).fetchone()
+                except sqlite3.Error as exc:
+                    raise _database_error(exc, 'storage preparation failed; no snapshot published') from exc
+            if exists:
+                with self._read_scope() as hit_funds:
+                    if self._chunk(key, expected_dtype=typed[0], expected_count=typed[1]) != raw:
+                        raise StoreConflict('logical chunk identity conflict')
+                    dependencies[key] = typed
+                del hit_funds
+                return key
+            codec, payload = self._encode(raw, dt)
+            stored = _hash(desc + b'\0' + codec.encode() + b'\0' + payload)
+            header = _json([key, desc.decode(), codec, stored, len(payload)])
+            addition = 4 + len(header) + len(payload)
+            if spool_start + staged_bytes + addition > self.limits.max_staging_bytes:
+                raise StoreError('encoded preparation exceeds staging budget')
+            spool.write(struct.pack('<I', len(header))); spool.write(header); spool.write(payload)
+            staged_bytes += addition
+            self._stats['peak_prepared_bytes'] = max(self._stats['peak_prepared_bytes'], staged_bytes)
+            staged.add(key)
+            staged_types.setdefault(desc, typed)
+            return key
+
+        for name, value in sorted(values.items()):
+            check_cancel()
+            if isinstance(value, (ArrayReference, _EditedReference)):
+                ref = value.reference if isinstance(value, _EditedReference) else value
+                with self._read_scope():
+                    original = self._reference_description(ref)
+                dt = _dtype(original['dtype'])
+                shape = original['shape']
+                ids = list(original['chunks'])
+                changes = dict(value.replacements) if isinstance(value, _EditedReference) else {}
+                projected += len(ids)
+                if projected > min(self.limits.max_chunks, self.limits.max_manifest_bytes // 68):
+                    raise StoreError('too many chunks for the manifest budget')
+                width = self.limits.chunk_bytes // dt.itemsize
+                # A checked per-version attestation avoids rescanning unchanged
+                # payloads. Cold references verify each chunk at least once.
+                with self._read_scope():
+                    for i, key in enumerate(ids):
+                        if i in changes:
+                            continue
+                        count = min(width, math.prod(shape) - i * width)
+                        self._chunk(key, expected_dtype=dt.str, expected_count=count, verify_only=True)
+                        dependencies[key] = (dt.str, count)
+                for i, a in changes.items():
+                    count = min(width, math.prod(shape) - i * width)
+                    ids[i] = capture(a, dt.str, count)
+            else:
+                a = _array_view(value)
+                dt, shape = _dtype(a.dtype.str), list(a.shape)
+                width = self.limits.chunk_bytes // dt.itemsize
+                projected += (a.size + width - 1) // width
+                if projected > min(self.limits.max_chunks, self.limits.max_manifest_bytes // 68):
+                    raise StoreError('too many chunks for the manifest budget')
+                ids = []
+                # C-order views avoid a temporary chunk copy before capture's
+                # detached bytes. Strided arrays keep bounded flat slicing.
+                flat = np.asarray(a).reshape(-1) if a.flags.c_contiguous else a.flat
+                for array_offset in range(0, a.size, width):
+                    ids.append(capture(flat[array_offset:array_offset+width]))
+            descriptions[name] = {'dtype': dt.str, 'shape': list(shape), 'chunks': ids}
+            if metadata_size + projected * 68 + len(descriptions) * 256 > self.limits.max_manifest_bytes:
+                raise StoreError('projected manifest exceeds limit')
+        manifest = {'schema': _SCHEMA, 'invocation': invocation,
+                    'arrays': descriptions, 'metadata': metadata}
+        if history_roots:
+            manifest_bytes = _history.Hold(_history.ENCODE+_history.BODY, *history_roots,
+                                            category='w08-store-manifest-encode')
+        body = _json(manifest)
+        if len(body) > self.limits.max_manifest_bytes:
+            raise StoreError('manifest exceeds limit')
+        if history_roots:
+            manifest_bytes.resize(64+len(body))
+        self._stats['staged_bytes'] = staged_bytes
+        self._stats['prepare_seconds'] += time.perf_counter() - started
+        check_cancel()
+        return _PreparedPut(invocation, body, staged_types, dependencies, spool_start, spool.tell()), manifest, (
+            manifest_bytes if history_roots else None)
+
+    def _put_one(self, invocation, inputs, budget, check_cancel, publication_check, measurement):
+        values, _, history_roots, work, _, _, _ = inputs
         stage = (_history.retained_context(work, *history_roots, category='store-stage') if history_roots
                  else self._workspace(work, budget, category='store-stage'))
-        with self._preparing, stage as _stage_funds, tempfile.SpooledTemporaryFile(
+        with stage as _stage_funds, tempfile.SpooledTemporaryFile(
                 max_size=self.limits.staging_memory_bytes, mode='w+b', dir=self.path.parent) as spool:
-            check_cancel()
-            started = time.perf_counter()
-            descriptions = {}
-            staged = set()
-            staged_types = {}
-            staged_bytes = 0
-            dependencies = {}
-            projected = 0
+            prepared, manifest, _manifest_funds = self._prepare_put(invocation, inputs, spool, check_cancel)
+            units = _measurement_work_units(prepared.end - prepared.start, len(prepared.body)) if measurement else 0
+            self._commit_prepared(((prepared, manifest, values.values()),), spool, history_roots,
+                                  check_cancel, publication_check, units)
 
-            def capture(value, dtype=None, count=None):
-                nonlocal staged_bytes
-                check_cancel()
-                a = _array_view(value)
-                dt = _dtype(a.dtype.str) if dtype is None else _dtype(dtype)
-                raw = np.asarray(a, dtype=dt, order='C').tobytes()
-                if dt.kind == 'f' and not np.isfinite(np.frombuffer(raw, dtype=dt)).all():
-                    raise StoreError('nonfinite values are not supported scientific state')
-                typed = (dt.str, len(raw) // dt.itemsize)
-                desc = _json({'dtype': typed[0], 'count': typed[1]})
-                key = self._blob_id(desc, raw)
-                if key in staged:
-                    return key
-                # Existence is a hint, not verified authority. A cheap missing
-                # lookup needs no retained read transaction; publication rechecks
-                # races. Positive hits are authenticated in a pinned snapshot.
-                with self._lock:
-                    try:
-                        exists = self._db.execute('SELECT 1 FROM chunks WHERE id=?', (key,)).fetchone()
-                    except sqlite3.Error as exc:
-                        raise _database_error(exc, 'storage preparation failed; no snapshot published') from exc
-                if exists:
-                    with self._read_scope() as hit_funds:
-                        if self._chunk(key, expected_dtype=typed[0], expected_count=typed[1]) != raw:
-                            raise StoreConflict('logical chunk identity conflict')
-                        dependencies[key] = typed
-                    del hit_funds
-                    return key
-                codec, payload = self._encode(raw, dt)
-                stored = _hash(desc + b'\0' + codec.encode() + b'\0' + payload)
-                header = _json([key, desc.decode(), codec, stored, len(payload)])
-                addition = 4 + len(header) + len(payload)
-                if staged_bytes + addition > self.limits.max_staging_bytes:
-                    raise StoreError('encoded preparation exceeds staging budget')
-                spool.write(struct.pack('<I', len(header))); spool.write(header); spool.write(payload)
-                staged_bytes += addition
-                self._stats['peak_prepared_bytes'] = max(self._stats['peak_prepared_bytes'], staged_bytes)
-                staged.add(key)
-                staged_types.setdefault(desc, typed)
-                return key
-
-            for name, value in sorted(values.items()):
-                check_cancel()
-                if isinstance(value, (ArrayReference, _EditedReference)):
-                    ref = value.reference if isinstance(value, _EditedReference) else value
-                    with self._read_scope():
-                        original = self._reference_description(ref)
-                    dt = _dtype(original['dtype'])
-                    shape = original['shape']
-                    ids = list(original['chunks'])
-                    changes = dict(value.replacements) if isinstance(value, _EditedReference) else {}
-                    projected += len(ids)
-                    if projected > min(self.limits.max_chunks, self.limits.max_manifest_bytes // 68):
-                        raise StoreError('too many chunks for the manifest budget')
-                    width = self.limits.chunk_bytes // dt.itemsize
-                    # A checked per-version attestation avoids rescanning unchanged
-                    # payloads. Cold references verify each chunk at least once.
-                    with self._read_scope():
-                        for i, key in enumerate(ids):
-                            if i in changes:
-                                continue
-                            count = min(width, math.prod(shape) - i * width)
-                            self._chunk(key, expected_dtype=dt.str, expected_count=count, verify_only=True)
-                            dependencies[key] = (dt.str, count)
-                    for i, a in changes.items():
-                        count = min(width, math.prod(shape) - i * width)
-                        ids[i] = capture(a, dt.str, count)
-                else:
-                    a = _array_view(value)
-                    dt, shape = _dtype(a.dtype.str), list(a.shape)
-                    width = self.limits.chunk_bytes // dt.itemsize
-                    projected += (a.size + width - 1) // width
-                    if projected > min(self.limits.max_chunks, self.limits.max_manifest_bytes // 68):
-                        raise StoreError('too many chunks for the manifest budget')
-                    ids = []
-                    # C-order views avoid a temporary chunk copy before capture's
-                    # detached bytes. Strided arrays keep bounded flat slicing.
-                    flat = np.asarray(a).reshape(-1) if a.flags.c_contiguous else a.flat
-                    for start in range(0, a.size, width):
-                        ids.append(capture(flat[start:start+width]))
-                descriptions[name] = {'dtype': dt.str, 'shape': list(shape), 'chunks': ids}
-                if len(meta_bytes) + projected * 68 + len(descriptions) * 256 > self.limits.max_manifest_bytes:
-                    raise StoreError('projected manifest exceeds limit')
-            manifest = {'schema': _SCHEMA, 'invocation': invocation,
-                        'arrays': descriptions, 'metadata': metadata}
-            if history_roots:
-                manifest_bytes = _history.Hold(_history.ENCODE+_history.BODY, *history_roots,
-                                                category='w08-store-manifest-encode')
-            body = _json(manifest)
-            if len(body) > self.limits.max_manifest_bytes:
-                raise StoreError('manifest exceeds limit')
-            if history_roots:
-                manifest_bytes.resize(64+len(body))
-            self._stats['staged_bytes'] = staged_bytes
-            self._stats['prepare_seconds'] += time.perf_counter() - started
+    def _publish_put(self, prepared, manifest, values, spool, history_roots, check_cancel, pin, known):
+        invocation, body, staged_types, dependencies, start, end = prepared
+        for key, (dtype, count) in dependencies.items():
+            self._chunk(key, expected_dtype=dtype, expected_count=count, verify_only=True)
+        for value in values:
+            if isinstance(value, (ArrayReference, _EditedReference)):
+                self._reference_description(value.reference if isinstance(value, _EditedReference) else value)
+        if history_roots:
+            previous_funds = _history.ManifestFunds(*history_roots)
+            with _history.bind(self, '_w08_history_read', previous_funds):
+                previous = self._manifest(invocation)
+        else:
+            previous = self._manifest(invocation)
+        if previous is not None and manifest is None:
+            manifest = _parse(body)
+        if previous is not None and (
+                {k: v for k, v in previous.items() if k != 'execution_mode'} !=
+                {k: v for k, v in manifest.items() if k != 'execution_mode'}):
+            raise _SnapshotConflict('same invocation produced different data or metadata')
+        # The write lock is held and nothing is inserted yet: if the pin still equals the one recorded
+        # at this connection's last publication, the tables hold exactly the total recorded with it.
+        base = known[1] if known is not None and known[0] == pin else None
+        added, rows = 0, 0                # bytes and rows this transaction inserts, as the scan counts
+        batch, batch_bytes = [], 0
+        def flush():
+            nonlocal batch, batch_bytes, added, rows
+            if batch:
+                self._db.executemany('INSERT INTO chunks VALUES(?,?,?,?,?)', batch)
+                for key, desc, _, _, payload in batch:
+                    self._remember(key, *staged_types[desc])
+                    added += len(payload) + len(desc) + 128
+                rows += len(batch)
+                self._stats['insert_batches'] += 1
+                batch, batch_bytes = [], 0
+        offset = spool.seek(start)
+        while offset < end:
             check_cancel()
-            spool.seek(0)
-            with self._lock:
-                self._live()
-                writer_start = time.perf_counter()
-                try:
-                    self._db.execute('BEGIN IMMEDIATE')
-                    with self._read_scope():
-                        for key, (dtype, count) in dependencies.items():
-                            self._chunk(key, expected_dtype=dtype, expected_count=count, verify_only=True)
-                    for name, value in values.items():
-                        if isinstance(value, (ArrayReference, _EditedReference)):
-                            self._reference_description(value.reference if isinstance(value, _EditedReference) else value)
-                    if history_roots:
-                        previous_funds = _history.ManifestFunds(*history_roots)
-                        with _history.bind(self, '_w08_history_read', previous_funds):
-                            previous = self._manifest(invocation)
-                    else:
-                        previous = self._manifest(invocation)
-                    if previous is not None and (
-                            {k: v for k, v in previous.items() if k != 'execution_mode'} !=
-                            {k: v for k, v in manifest.items() if k != 'execution_mode'}):
-                        raise _SnapshotConflict('same invocation produced different data or metadata')
-                    # The write lock is held and nothing is inserted yet: if the pin still equals the one recorded
-                    # at this connection's last publication, the tables hold exactly the total recorded with it.
-                    pin = self._retained_pin()
-                    known = self._retained
-                    base = known[1] if known is not None and known[0] == pin else None
-                    added, rows = 0, 0                # bytes and rows this transaction inserts, as the scan counts
-                    batch, batch_bytes = [], 0
-                    def flush():
-                        nonlocal batch, batch_bytes, added, rows
-                        if batch:
-                            self._db.executemany('INSERT INTO chunks VALUES(?,?,?,?,?)', batch)
-                            for key, desc, _, _, payload in batch:
-                                self._remember(key, *staged_types[desc])
-                                added += len(payload) + len(desc) + 128
-                            rows += len(batch)
-                            self._stats['insert_batches'] += 1
-                            batch, batch_bytes = [], 0
-                    while True:
-                        check_cancel()
-                        prefix = spool.read(4)
-                        if not prefix:
-                            break
-                        length = struct.unpack('<I', prefix)[0]
-                        key, desc, codec, stored, count = _parse(spool.read(length))
-                        desc = desc.encode()
-                        payload = spool.read(count)
-                        exists = self._db.execute('SELECT 1 FROM chunks WHERE id=?', (key,)).fetchone()
-                        if exists:
-                            # A concurrent writer may have published a different
-                            # lossless encoding of the same logical chunk.
-                            dtype, count_typed = staged_types[desc]
-                            expected = self._decode(codec, payload, _dtype(dtype), count_typed)
-                            if self._chunk(key, expected_dtype=dtype, expected_count=count_typed) != expected:
-                                raise StoreConflict('concurrent chunk identity conflict')
-                        else:
-                            if batch and batch_bytes + count > self.limits.insert_batch_bytes:
-                                flush()
-                            batch.append((key, desc, codec, stored, payload)); batch_bytes += count
+            prefix = spool.read(4)
+            length = struct.unpack('<I', prefix)[0]
+            key, desc, codec, stored, count = _parse(spool.read(length))
+            desc = desc.encode()
+            payload = spool.read(count)
+            offset += 4 + length + count
+            exists = self._db.execute('SELECT 1 FROM chunks WHERE id=?', (key,)).fetchone()
+            if exists:
+                # A concurrent writer may have published a different
+                # lossless encoding of the same logical chunk.
+                dtype, count_typed = staged_types[desc]
+                expected = self._decode(codec, payload, _dtype(dtype), count_typed)
+                if self._chunk(key, expected_dtype=dtype, expected_count=count_typed) != expected:
+                    raise StoreConflict('concurrent chunk identity conflict')
+            else:
+                if batch and batch_bytes + count > self.limits.insert_batch_bytes:
                     flush()
-                    insert_snapshot = previous is None
-                    if history_roots:
-                        del previous, previous_funds
-                    if insert_snapshot:
-                        self._db.execute('INSERT INTO snapshots VALUES(?,?,?)', (invocation, body, _hash(body)))
-                        added += len(body) + 128
-                        rows += 1
-                    # Blobs are bound as bytes, so length() is len(); every counted row is one of ours.
-                    exact = base is not None and self._db.total_changes == pin[1] + rows
-                    if exact:
-                        used = base + added
-                    else:
-                        used = self._db.execute('SELECT COALESCE(sum(length(payload)+length(descriptor)+128),0) FROM chunks').fetchone()[0]
-                        used += self._db.execute('SELECT COALESCE(sum(length(body)+128),0) FROM snapshots').fetchone()[0]
-                        # A scanned total is kept only beside the store's own schema (no trigger or view).
-                        exact = set(self._db.execute('SELECT type, name, tbl_name, sql FROM sqlite_master')) == _SCHEMA_OBJECTS
-                    if used > self.limits.max_store_bytes:
-                        raise StoreError('retained records exceed store budget')
-                    inserted = self._db.total_changes
-                    check_cancel()
-                    if publication_check is not None:
-                        publication_check()
-                    self._db.execute('COMMIT')
-                    # Our transaction added immutable rows only; retain validated
-                    # attestations. data_version is NOT refreshed here: a writer
-                    # committing immediately after ours must invalidate next read.
-                    self._cache_changes = self._db.total_changes
-                    # Our own commit leaves data_version unchanged; a later commit by anyone else changes it.
-                    self._retained = (((pin[0], inserted, pin[2]), used)
-                                      if exact and self._db.total_changes == inserted else None)
-                except BaseException as exc:
-                    self._retained = None
-                    if self._db.in_transaction:
-                        self._db.execute('ROLLBACK')
-                    self._clear_caches()
-                    if isinstance(exc, sqlite3.Error):
-                        raise _database_error(exc, 'storage transaction failed; no snapshot published') from exc
-                    raise
-                finally:
-                    self._stats['writer_seconds'] += time.perf_counter() - writer_start
-        return invocation
+                batch.append((key, desc, codec, stored, payload)); batch_bytes += count
+        flush()
+        insert_snapshot = previous is None
+        if history_roots:
+            del previous, previous_funds
+        if insert_snapshot:
+            self._db.execute('INSERT INTO snapshots VALUES(?,?,?)', (invocation, body, _hash(body)))
+            added += len(body) + 128
+            rows += 1
+        # Blobs are bound as bytes, so length() is len(); every counted row is one of ours.
+        inserted = self._db.total_changes
+        exact = base is not None and inserted == pin[1] + rows
+        if exact:
+            used = base + added
+        else:
+            used = self._db.execute('SELECT COALESCE(sum(length(payload)+length(descriptor)+128),0) FROM chunks').fetchone()[0]
+            used += self._db.execute('SELECT COALESCE(sum(length(body)+128),0) FROM snapshots').fetchone()[0]
+            # A scanned total is kept only beside the store's own schema (no trigger or view).
+            exact = set(self._db.execute('SELECT type, name, tbl_name, sql FROM sqlite_master')) == _SCHEMA_OBJECTS
+        if used > self.limits.max_store_bytes:
+            raise StoreError('retained records exceed store budget')
+        pin = (pin[0], inserted, pin[2])
+        return pin, (pin, used) if exact else None
+
+    def _commit_prepared(self, entries, spool, history_roots, check_cancel, publication_check, measurement_units):
+        with self._lock:
+            self._live()
+            writer_start = time.perf_counter()
+            committed = False
+            try:
+                self._db.execute('BEGIN IMMEDIATE')
+                with self._read_scope():
+                    # Establish the settings and cache view once for this transaction.
+                    pass
+                pin = self._retained_pin()
+                known = self._retained
+                for prepared, manifest, values in entries:
+                    pin, known = self._publish_put(prepared, manifest, values, spool, history_roots,
+                                                   check_cancel, pin, known)
+                check_cancel()
+                if publication_check is not None:
+                    publication_check()
+                self._db.execute('COMMIT')
+                committed = True
+                # A later external commit still invalidates the pinned totals.
+                self._cache_changes = self._db.total_changes
+                self._retained = known if self._cache_changes == pin[1] else None
+            except BaseException as exc:
+                self._retained = None
+                if self._db.in_transaction:
+                    self._db.execute('ROLLBACK')
+                self._clear_caches()
+                if isinstance(exc, sqlite3.Error):
+                    raise _database_error(exc, 'storage transaction failed; no snapshot published') from exc
+                raise
+            finally:
+                elapsed = time.perf_counter() - writer_start
+                self._stats['writer_seconds'] += elapsed
+                if committed and measurement_units and elapsed > 0:
+                    self._measurement_sample = (elapsed, measurement_units)
+
+    @contextmanager
+    def _try_stage_measurements(self, count, budget):
+        charged = _admit_budgets(count, *self._history_roots(budget), category='store-measurement-stage',
+                                 _optional=True)
+        try:
+            yield charged is not None
+        finally:
+            if charged is not None:
+                _release(charged, count)
+
+    def _put_measurements(self, held, *, budget, cancel=None):
+        """Publish funded prefixes of MeasurementGroup's existing bounded misses."""
+        if not held:
+            return
+        check_cancel = self._put_cancellation(cancel)
+        spool_ram = 2 * self.limits.staging_memory_bytes
+        keys = tuple(held)
+        with self._preparing, ExitStack() as stage:
+            entries = []
+            spool = None
+            serial_work = 0
+            units = 0
+            for pending in keys:
+                payload, metadata = held[pending]
+                with self._put_inputs({'measurement': np.frombuffer(payload, dtype=np.uint8)}, metadata,
+                                      budget) as inputs:
+                    _, _, history_roots, work, chunks, manifest_limit, metadata_size = inputs
+                    # _encode never expands the payload. Budget enough framing for each chunk.
+                    staged_bound = len(payload) + 512 * chunks
+                    transient = work - spool_ram
+                    retained = 512 + manifest_limit + 512 * chunks
+                    # The measurement manifest has one uint8 array and one list of chunk IDs.
+                    planned_units = _measurement_work_units(staged_bound,
+                                                            metadata_size + 256 + len(pending) + 68 * chunks)
+                    while True:
+                        spool_end = entries[-1][0].end if entries else 0
+                        extra = retained + max(0, transient - serial_work)
+                        if spool is None:
+                            extra += spool_ram
+                        sample = self._measurement_sample
+                        if sample is None:
+                            time_fits = len(entries) < 2
+                        else:
+                            elapsed, previous_units = sample
+                            time_fits = elapsed * (units + planned_units) <= _MEASUREMENT_WRITER_TARGET_S * previous_units
+                        # History keeps its per-put owned leases and publication lifetime.
+                        if ((entries or pending != keys[-1]) and not history_roots
+                                and (not entries or time_fits)
+                                and spool_end + staged_bound <= self.limits.max_staging_bytes
+                                and stage.enter_context(self._try_stage_measurements(extra, budget))):
+                            if spool is None:
+                                spool = stage.enter_context(tempfile.SpooledTemporaryFile(
+                                    max_size=self.limits.staging_memory_bytes, mode='w+b', dir=self.path.parent))
+                            serial_work = max(serial_work, transient)
+                            prepared = self._prepare_put(pending, inputs, spool, check_cancel)[0]
+                            units += _measurement_work_units(prepared.end - prepared.start, len(prepared.body))
+                            entries.append((prepared, None, ()))
+                            del prepared
+                            break
+                        if not entries:
+                            stage.close()
+                            self._put_one(pending, inputs, budget, check_cancel, None, True)
+                            yield pending
+                            break
+                        self._commit_prepared(entries, spool, (), check_cancel, None, units)
+                        completed = tuple(prepared.invocation for prepared, _, _ in entries)
+                        entries.clear()
+                        stage.close()
+                        spool = None
+                        serial_work = 0
+                        units = 0
+                        yield from completed
+            if entries:
+                self._commit_prepared(entries, spool, (), check_cancel, None, units)
+                completed = tuple(prepared.invocation for prepared, _, _ in entries)
+                entries.clear()
+                stage.close()
+                yield from completed
 
     def contains(self, invocation):
         """Manifest existence only; get() verifies all referenced payloads."""

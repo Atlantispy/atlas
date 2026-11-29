@@ -1540,7 +1540,7 @@ class Chain:
         self.attempt = Path(profile['output_directory'])
         self.store = Path(profile['store_directory'])
         self.queries = workspace/profile['completed_query_directory']
-        self.journal_dir = Path(config['journal_directory'])
+        self.journal_dir = Path(config['journal_directory']).absolute()
         self.env = {}                                   # built after the pre-checks, inside the journaled try
         self.journal = {'schema': JOURNAL_SCHEMA, 'config_sha256': config_sha, 'profile_sha256': self.profile_sha,
                         'chain_sha256': sha_file(__file__), 'records_mapped_against': MAPPED, 'started_utc': utc(),
@@ -2302,7 +2302,8 @@ class Chain:
 
     def command(self, route, mode):
         spec = self.config['routes'][route]
-        return [self.config['python'], '-B', self.config['entries'][spec['entry']]['path'], *spec['words'],
+        return [self.config['python'], '-X', f'pycache_prefix={self.journal_dir / "pycache"}',
+                self.config['entries'][spec['entry']]['path'], *spec['words'],
                 '--profile', self.profile_path, '--profile-sha256', self.profile_sha, '--mode', MODE[mode]] + (
                 [] if NUMBER[mode] <= 1 else ['--interval', str(NUMBER[mode])])     # r21: steps 9-12
 

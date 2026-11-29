@@ -12,8 +12,7 @@ from atlas_tectonics._private.integration import start_gate as SG
 
 SCHEMA = 'atlas.private.route2-peak.r1'
 MAX_RECORD = 64 << 20
-ENVIRONMENT = {'PYTHONHASHSEED': '0', 'OPENBLAS_NUM_THREADS': '1',
-               'OMP_NUM_THREADS': '1', 'PYTHONDONTWRITEBYTECODE': '1'}
+ENVIRONMENT = {'PYTHONHASHSEED': '0', 'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1'}
 READER_PASS = {'successor': 'PASS_SUCCESSOR_REOPENED_PENDING_FINALISE',
                'root-only': 'PASS_ROOT_REOPENED_PENDING_FINALISE'}
 FINAL_PASS = {'successor': 'PASS_SECOND_INTERVAL_INDEPENDENT_REOPEN',
@@ -135,26 +134,28 @@ def _validate(key, snapshots):
     if step == 'producer':
         staged = key['stop_before_advance']
         launch, _ = rows['launch'], rows['tracking']
+        environment = launch.get('env')
+        recorded_key = launch.get('start_gate', {}).get('key')
+        launch_key = key
+        if environment != key['environment'] and environment == dict(key['environment'], PYTHONDONTWRITEBYTECODE='1'):
+            launch_key = dict(key, environment=environment)
         SG.require(launch.get('schema') == 'atlas.private.monitored-interval-launch.r1' and
                    launch.get('status') == 'PREFLIGHT_PASSED' and launch.get('cwd') == str(output) and
-                   launch.get('profile') == bindings['profile'] and launch.get('env') == key['environment'] and
+                   launch.get('profile') == bindings['profile'] and environment == launch_key['environment'] and
                    launch.get('stop_before_advance') is staged and launch.get('dev_timing') is key['dev_timing'] and
-                   launch.get('start_gate', {}).get('key') == key and launch.get('workload') == key['entry'] and
+                   recorded_key == launch_key and launch.get('workload') == key['entry'] and
                    launch.get('python') == key['python']['path'],
                    'launch identity differs from measured command')
         argv = launch.get('argv')
-        prefix = [key['python']['path'], '-B', launch['guard']['path'], '--launch', '--output',
-                  str(output/'run.json'), '--', key['python']['path'], '-B', key['entry']['path'], '--workload']
-        tail = ['--profile', bindings['profile']['path'], '--profile-sha256', bindings['profile']['sha256']]
-        tail += ['--stop-before-advance'] if staged else []
+        workload = None
+        if type(argv) is list:
+            workload = next((index for index, word in enumerate(argv) if word == '--workload'), None)
+        profile_words = 4 + staged
         # The key's dev_timing field records whether the run profile held 'stages'.
-        words = argv[len(prefix)+len(tail):-2] if type(argv) is list else None
+        words = argv[workload + 1 + profile_words:-2] if workload is not None else None
         SG.require(words == [] and not key['dev_timing'] or
                    type(words) is list and len(words) == 2 and words[0] == '--run-profile' and
                    ('stages' in words[1].split(',')) is key['dev_timing'], 'measured run profile differs')
-        tail += words
-        tail += [SG.ARGUMENT, SG.encode({k: v for k, v in launch['start_gate'].items()
-                                      if k not in ('available_bytes', 'hash_randomization')})]
     else:
         SG.require(run.get('schema') == 'atlas.prepared-restart-reopen-result.v1' and
                    run.get('status') == READER_PASS[key['mode']] and run.get('mode') == key['mode'] and

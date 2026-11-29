@@ -82,7 +82,8 @@ def make_factory(*, run_root, grid_path, selected_observer=None):
     if provider.GRID_SHA != GRID_SHA:
         raise ValueError('q297 factory and provider grid identities differ')
     used = False
-    def factory(*, interval, partition, funding, bounds, closed_graph, budget, ale_parallel=None):
+    def factory(*, interval, partition, funding, bounds, closed_graph, budget, ale_parallel=None,
+                component_return=None):
         nonlocal used
         with _LOCK:
             used = True
@@ -105,7 +106,8 @@ def make_factory(*, run_root, grid_path, selected_observer=None):
                 funding=funding, bounds=bounds, closed_graph=closed_graph, budget=budget,
                 grid_bytes=grid, D=D, H=H, W=W, V=V, B=B, E=E, dependencies=dependencies,
                 sweep_output=run_root/RUNS[0][0]/'process'/'stdout.log',
-                physical_output=run_root/RUNS[1][0]/'process'/'stdout.log', ale_parallel=ale_parallel)
+                physical_output=run_root/RUNS[1][0]/'process'/'stdout.log',
+                ale_parallel=ale_parallel, component_return=component_return)
             del grid
         with _LOCK:
             _REGISTRY[result] = {'type': type(result), 'core': dict(vars(result)),

@@ -106,7 +106,7 @@ class EndGeometryProvider:
 
     def __init__(self, *, interval, partition, funding, bounds, closed_graph,
                  budget, grid_bytes, D, H, W, V, B, E, dependencies, sweep_output, physical_output,
-                 ale_parallel=None):
+                 ale_parallel=None, component_return=None):
         from atlas_tectonics.integration.coupling.spatial_ale import SpatialALEGraph
         if (type(interval) is not D.DifferentialInterval or type(partition) is not D.DifferentialPartition or
                 type(funding) is not H.FullCellFunding or type(bounds) is not H.SpatialALEBounds or
@@ -134,6 +134,7 @@ class EndGeometryProvider:
             self.sweep_output, self.physical_output = sweep_output, physical_output
             # M-1 E-4: one holder bound at issue (the factory's registry compares attributes by identity).
             self._end_pass = {'policy': ale_parallel}
+            self._component_return = component_return
             self._lease, self._state = lease, 'NEW'
             self._finalizer = weakref.finalize(self, lease.__exit__, None, None, None)
         except BaseException:
@@ -231,7 +232,8 @@ class EndGeometryProvider:
                 subdivisions=subdivisions, shared_lines=shared_lines, measures=measures, booked=booked,
                 unbooked=unbooked, interval_rays=self._rays, context=context,
                 nominal_totals=self._totals, piece_builder=self.dependencies['piece_builder'],
-                D=self.D, H=self.H, W=self.W, V=self.V, B=self.B, E=self.E, endpoint_pass=endpoint_pass)
+                D=self.D, H=self.H, W=self.W, V=self.V, B=self.B, E=self.E, endpoint_pass=endpoint_pass,
+                component_return=self._component_return)
         state['built'] += 1
         if state['built'] == len(state['supports']):
             _close_end_pass(state)    # the last support's pieces are built: the workers end now

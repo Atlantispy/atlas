@@ -1,10 +1,10 @@
-"""Own observer with a hook-free scope around the joined ALE compute call.
+"""Own observer with hook-free scopes around joined geometry computation.
 
 Execution instrumentation only; no native function, selector, budget, policy,
 scientific argument or source-identity gate is replaced. The caller must keep
 the existing external Windows-job guardian. During geometry its independent
-cancel/RSS/free-memory enforcement remains active, but per-component Python
-return counts and cooperative checks are intentionally not collected.
+cancel/RSS/free-memory enforcement remains active. The first END mesh
+keeps its cooperative checks at successful component query returns.
 """
 from contextlib import contextmanager
 import sys
@@ -69,6 +69,12 @@ class _Observer:
         # This is exactly the phase that PY_START would have recorded. Publish
         # it while the guardian and our ordinary observer are still active.
         self.guard.phase(self.started[self.geometry_code])
+        with self.uninstrumented_scope():
+            yield
+
+    @contextmanager
+    def uninstrumented_scope(self):
+        """Release only this observer, without changing the active guard phase."""
         self.remove()
         self.suspended = True
         try:
@@ -97,6 +103,6 @@ def observe(guard, stages, ticks, *, joined, geometry):
     observer.install()
     try:
         with joined.ale_compute_context(observer.geometry_scope):
-            yield
+            yield observer.uninstrumented_scope
     finally:
         observer.remove()

@@ -316,11 +316,18 @@ def _pose_steps(vector, steps, level, arena, error):
     return vector, error
 
 
+_compiled_clip = None   # set only by _private/integration/geometry/compiled_clip.install(), in an interval producer
+
+
 def _clip2(poly, line, arena=None):
     """Counterclockwise convex polygon clipped by a*u+b*v+c >= 0."""
     if arena is not None:
         with V._work((*line, *(q for p in poly for q in p)), arena.resource, convert_values=False):
             return _clip2(poly, line)
+    if _compiled_clip is not None:
+        result = _compiled_clip(poly, line)
+        if result is not None:
+            return result
     if not poly:
         return ()
     a, b, c = line

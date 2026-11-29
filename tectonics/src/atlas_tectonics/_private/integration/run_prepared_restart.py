@@ -51,6 +51,7 @@ from atlas_shared.errors import AtlasError
 from atlas_shared.execution import profiling
 from atlas_tectonics._private.integration import start_gate as SG
 from atlas_tectonics._private.integration import route2_gate as RG
+from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
 from atlas_shared.machine import resources_monitor as MONITOR
 
 PROFILE_SCHEMA = 'atlas.prepared-restart-launch.v3'
@@ -59,8 +60,7 @@ PASS_STATUS = 'PASS_ONE_INTERVAL_PENDING_INDEPENDENT_REOPEN'
 STOPPED_STATUS = 'STOPPED_BEFORE_ADVANCE_ROOT_PUBLISHED'
 MAX_CONFIG = 8 << 20
 # Seed and thread settings are fixed at interpreter start; workers inherit them.
-LAUNCH_ENV = dict(OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1', PYTHONHASHSEED='0',
-                  PYTHONDONTWRITEBYTECODE='1')
+LAUNCH_ENV = RG.ENVIRONMENT
 REQUIRED_MODULES = ('native_transfer', 'spatial_transfer', 'geometry_transfer',
     'workflow_transfer', 'historical_admission', 'runtime_compatibility',
     'materialise_endpoint', 'plan_preparation', 'private_heat_continuation_guard_r3',
@@ -147,7 +147,9 @@ def pinned_json(path, pin, limit=MAX_CONFIG):
 
 
 def launch_environment():
-    return dict(os.environ, **LAUNCH_ENV)
+    environment = dict(os.environ, **LAUNCH_ENV)
+    environment.pop('PYTHONDONTWRITEBYTECODE', None)
+    return environment
 
 
 def historical_import_path(workspace, entry, *, historical_inputs):
@@ -1022,8 +1024,10 @@ def command(profile, python, *, stop_before_advance=False, start_gate=None, run_
     output = Path(row['output_directory'])
     ordinary(output.parent, directory=True)
     guard = sources.path(row['modules']['private_heat_continuation_guard_r3'])
-    return [str(ordinary(python)), '-B', str(guard), '--launch', '--output', str(output/'run.json'), '--',
-        str(ordinary(python)), '-B', str(Path(__file__).resolve()), '--workload',
+    python = str(ordinary(python))
+    options = bytecode_options(protect_sources=True)
+    return [python, *options, str(guard), '--launch', '--output', str(output/'run.json'), '--',
+        python, *options, str(Path(__file__).resolve()), '--workload',
         '--profile', str(profile.path), '--profile-sha256', profile.sha256,
         *(['--stop-before-advance'] if stop_before_advance else []),
         *profiling.profile_words(run_profile),

@@ -24,7 +24,7 @@ from atlas_tectonics.integration.geometry import volume_overlap as O
 from atlas_tectonics.integration.heat import patch_heat as PH
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.mechanics.stokes_execution import _factored_scale
-from atlas_tectonics.mechanics.pressure_midpoint_values import _over as _over, _dyadic_outward, _add, _mul, _minus, _scale as _arithmetic_original_scale
+from atlas_tectonics.mechanics.pressure_midpoint_values import _over as _over, _dyadic_outward, _on_grid, _add, _mul, _minus, _scale as _arithmetic_original_scale
 
 
 class PressureCouplingRefused(TectonicsError):
@@ -579,6 +579,161 @@ def _donor_radial_pressure(receiver_low, receiver_high, donor_low, donor_high):
     return _jet_add(below, middle), all((first_fixed, order_fixed, low_fixed, high_fixed, mid_order_fixed))
 
 
+# O41: _donor_radial_pressure on whole numbers. A non-constant jet whose six endpoints are on the grid
+# 1/2**bits is carried as (k0, ..., k5, origin), endpoint k/2**bits, origin the jet it was read from (returned
+# as that very object if no operation changes it); a constant stays the jet itself. Each step is today's
+# exact value rounded outward to the same grid, so the numbers are today's.
+class _OffGrid(Exception):
+    pass
+
+
+def _grid_in(jet, denominator):
+    if _jet_is_constant(jet):
+        if type(jet[0][0]) is Q and type(jet[0][1]) is Q:
+            return jet
+        raise _OffGrid
+    ks = []
+    for pair in jet:
+        if not _on_grid(pair, denominator):
+            raise _OffGrid
+        lo, hi = pair
+        ks += lo._numerator*(denominator//lo._denominator), hi._numerator*(denominator//hi._denominator)
+    ks.append(jet)
+    return tuple(ks)
+
+
+def _grid_made(k0, k1, k2, k3, k4, k5, bits):
+    if k0 == k1 and not (k2 or k3 or k4 or k5):
+        return _jet_constant(_over(k0, 1 << bits))
+    return k0, k1, k2, k3, k4, k5, None
+
+
+def _grid_out(a, bits):
+    if len(a) == 3:
+        return a
+    if a[6] is not None:
+        return a[6]
+    denominator = 1 << bits
+    return tuple((_over(a[i], denominator), _over(a[i+1], denominator)) for i in (0, 2, 4))
+
+
+def _grid_add(a, b, bits):
+    if len(a) == 3:
+        if a == _JET_ZERO:
+            return b
+        if len(b) == 3:
+            if b == _JET_ZERO:
+                return a
+            return _jet_constant(a[0][0]+b[0][0])
+        a, b = b, a
+    elif len(b) == 3:
+        if b == _JET_ZERO:
+            return a
+    else:
+        return _grid_made(a[0]+b[0], a[1]+b[1], a[2]+b[2], a[3]+b[3], a[4]+b[4], a[5]+b[5], bits)
+    q = b[0][0]
+    n, d = q.numerator << bits, q.denominator
+    return _grid_made(a[0]+n//d, a[1]-(-n//d), a[2], a[3], a[4], a[5], bits)
+
+
+def _grid_scale(a, q, bits):
+    if q == 0:
+        return _JET_ZERO
+    if q == 1:
+        return a
+    if len(a) == 3:
+        return _jet_constant(a[0][0]*q)
+    n, d = q.numerator, q.denominator
+    ks = []
+    for i in (0, 2, 4):
+        lo, hi = a[i]*n, a[i+1]*n
+        if lo > hi:
+            lo, hi = hi, lo
+        ks += lo//d, -(-hi//d)
+    return _grid_made(*ks, bits)
+
+
+def _grid_product(x0, x1, y0, y1):
+    p = x0*y0, x0*y1, x1*y0, x1*y1
+    return min(p), max(p)
+
+
+def _grid_mul(a, b, bits):
+    if len(a) == 3:
+        return _grid_scale(b, a[0][0], bits)
+    if len(b) == 3:
+        return _grid_scale(a, b[0][0], bits)
+    v0, v1 = _grid_product(a[0], a[1], b[0], b[1])
+    p0, p1 = _grid_product(a[2], a[3], b[0], b[1])
+    q0, q1 = _grid_product(a[0], a[1], b[2], b[3])
+    r0, r1 = _grid_product(a[4], a[5], b[0], b[1])
+    s0, s1 = _grid_product(a[2], a[3], b[2], b[3])
+    t0, t1 = _grid_product(a[0], a[1], b[4], b[5])
+    return _grid_made(v0 >> bits, -(-v1 >> bits), (p0+q0) >> bits, -(-(p1+q1) >> bits),
+                      (r0+2*s0+t0) >> bits, -(-(r1+2*s1+t1) >> bits), bits)
+
+
+def _grid_square_product(lo, hi):
+    products = lo*lo, lo*hi, hi*hi
+    return min(products), max(products)
+
+
+def _grid_cube(a, bits):
+    if len(a) == 3:
+        return _jet_constant(a[0][0]**3)
+    v0, v1 = _grid_square_product(a[0], a[1])
+    p0, p1 = _grid_product(a[2], a[3], a[0], a[1])
+    r0, r1 = _grid_product(a[4], a[5], a[0], a[1])
+    s0, s1 = _grid_square_product(a[2], a[3])
+    square = _grid_made(v0 >> bits, -(-v1 >> bits), (2*p0) >> bits, -(-2*p1 >> bits),
+                        (2*(r0+s0)) >> bits, -(-2*(r1+s1) >> bits), bits)
+    return _grid_mul(square, a, bits)
+
+
+def _grid_primitive(lower, upper, primitive, grid, bits):
+    if _same_radial(lower, upper) or upper[0][1] <= lower[0][0]:
+        return _JET_ZERO, True
+    result = _grid_add(primitive(grid(upper)), _grid_scale(primitive(grid(lower)), -1, bits), bits)
+    fixed = upper[0][0] >= lower[0][1]
+    if not fixed:
+        if len(result) == 3:
+            result = grid((_mul(result[0], (_ZERO, _ONE)), _ZERO_PAIR, _ZERO_PAIR))
+        else:
+            result = _grid_made(min(result[0], result[1], 0), max(result[0], result[1], 0), 0, 0, 0, 0, bits)
+    return result, fixed
+
+
+def _donor_radial_pressure_grid(receiver_low, receiver_high, donor_low, donor_high):
+    """_donor_radial_pressure, taken on whole numbers when each input is constant or on the grid."""
+    bits = _JET_PRECISION.get()
+    denominator = 1 << bits
+    try:
+        read = {}
+        for jet in (receiver_low, receiver_high, donor_low, donor_high):
+            key = id(jet)
+            if key not in read:
+                read[key] = _grid_in(jet, denominator)
+
+        def grid(jet):
+            converted = read.get(id(jet))
+            return _grid_in(jet, denominator) if converted is None else converted
+        high = grid(donor_high)
+        below_high, first_fixed = _jet_extreme(receiver_high, donor_low, maximum=False)
+        below, order_fixed = _grid_primitive(receiver_low, below_high,
+            lambda r: _grid_scale(_grid_cube(r, bits), _THIRD, bits), grid, bits)
+        below = _grid_mul(below, _grid_add(high, _grid_scale(grid(donor_low), -1, bits), bits), bits)
+        middle_low, low_fixed = _jet_extreme(receiver_low, donor_low, maximum=True)
+        middle_high, high_fixed = _jet_extreme(receiver_high, donor_high, maximum=False)
+        middle, mid_order_fixed = _grid_primitive(middle_low, middle_high,
+            lambda r: _grid_add(_grid_scale(_grid_mul(high, (cube := _grid_cube(r, bits)), bits), _THIRD, bits),
+                                _grid_scale(_jet_constant(r[0][0]**4) if len(r) == 3 else _grid_mul(cube, r, bits),
+                                            _MINUS_QUARTER, bits), bits), grid, bits)
+        value = _grid_out(_grid_add(below, middle, bits), bits)
+    except _OffGrid:
+        return _donor_radial_pressure(receiver_low, receiver_high, donor_low, donor_high)
+    return value, all((first_fixed, order_fixed, low_fixed, high_fixed, mid_order_fixed))
+
+
 _WEDGE_BYTES = 65536
 _WEDGE_HEADER_BYTES = 8192
 _WEDGE_ENTRIES = 8
@@ -843,7 +998,7 @@ def _integrate_radial_pressure(poly, a, b, profiles, donors, rc, outer, gravity,
                 x, y, selected, exists = _radial_interval_jets(s, left, right, entry, exit_, bottom, top)
                 if not exists:
                     continue
-                value, ordered = _donor_radial_pressure(low, high, x, y)
+                value, ordered = _donor_radial_pressure_grid(low, high, x, y)
                 if not selected:
                     value = (_mul(value[0], (_ZERO, _ONE)), _ZERO_PAIR, _ZERO_PAIR)
                 total = _jet_add(total, _jet_scale(value, coefficient))
@@ -884,7 +1039,7 @@ def _integrate_radial_pressure(poly, a, b, profiles, donors, rc, outer, gravity,
                     x, y, selected, exists = _radial_interval_jets(s, left, right, entry, exit_, bottom, top)
                     if not exists:
                         return None
-                    value, ordered = _donor_radial_pressure(low, high, x, y)
+                    value, ordered = _donor_radial_pressure_grid(low, high, x, y)
                     if not selected:
                         value = (_mul(value[0], (_ZERO, _ONE)), _ZERO_PAIR, _ZERO_PAIR)
                     return (value, selected, ordered)

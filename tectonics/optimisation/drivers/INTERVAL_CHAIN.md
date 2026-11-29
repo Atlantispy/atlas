@@ -16,6 +16,13 @@ to historical profiles and source maps, including the
 [Plan 02 source map](../workbench/plan02/SOURCE-MAP.json). Replay them with the
 source selection their original profiles pin.
 
+The diagnostic chain driver gives step processes a CPython bytecode cache in
+`pycache` under its fresh journal directory. The guarded workload and its workers
+share that cache during the chain. A resumed chain uses its new journal and can
+compile the modules it needs there. The cache is disposable process data. The
+driver's interpreter probes and standalone guarded launches without a cache
+prefix suppress bytecode writes.
+
 Source integration,
 focused qualification, an adopted interval, final assembly, whole-workflow cold
 recovery and scientific acceptance remain different outcomes. In particular,

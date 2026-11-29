@@ -47,7 +47,6 @@ class _Cancellation:
 
 def _native():
     # Keep imports out of manager startup and the source-bound package itself.
-    sys.dont_write_bytecode = True
     sys.path[:0] = [str(ROOT/'src'), str(ROOT/'examples'), str(ROOT/'tools')]
     from atlas_tectonics.mechanics.assembly import PreparedColumnAssembly
     from atlas_tectonics.integration.resources import WorkBudget

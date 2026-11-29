@@ -31,7 +31,6 @@ CAPABILITIES = dict(inspect=True, generate=False, cancel=False, resume=False)
 # finishes within milliseconds, so a reader retries briefly. POSIX renames never cause this error.
 REPLACE_RETRIES, REPLACE_WAIT_S = 100, .01
 WINDOWS = os.name == 'nt'
-sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT/'src'))
 
 

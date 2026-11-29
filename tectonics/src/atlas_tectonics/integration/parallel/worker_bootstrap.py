@@ -13,7 +13,7 @@ MODULE = "atlas_tectonics.integration.parallel.worker_bootstrap"
 WORKER = "atlas_tectonics.integration.parallel.worker"
 SCHEMA = "atlas.private.pressure-worker-startup.r2"
 MAX_STARTUP_BYTES = 1 << 20
-PYTHON_ENV = {"PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
+PYTHON_ENV = {"PYTHONHASHSEED": "0"}
 THREAD_ENV = {"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
 # The child has no PYTHONPATH (the allow-list forbids it), so a stub sets sys.path from the record before
 # anything of ours is imported. Arguments, including paths with spaces, stay individual Popen list elements.
@@ -86,12 +86,13 @@ def _runtime():
 
 
 def _validate_interpreter():
-    _require(sys.flags.dont_write_bytecode and sys.dont_write_bytecode
-             and sys.flags.no_user_site and sys.flags.safe_path
+    _require(sys.flags.no_user_site and sys.flags.safe_path
              and not sys.flags.hash_randomization
              and not sys.flags.ignore_environment and not sys.flags.isolated,
-             "worker startup requires -B -s -P and seed zero")
+             "worker startup requires -s -P and seed zero")
     present = {key: value for key, value in os.environ.items() if key.upper().startswith("PYTHON")}
+    if present.get("PYTHONDONTWRITEBYTECODE") == "1":
+        present.pop("PYTHONDONTWRITEBYTECODE")  # Legacy launches carried -B and this variable.
     _require(present == PYTHON_ENV, "worker startup Python environment differs from selected allowlist")
     _require(all(os.environ.get(key) == value for key, value in THREAD_ENV.items()),
              "worker startup requires single-threaded BLAS/OpenMP")
@@ -102,6 +103,15 @@ def _paths():
     # A non-existing absolute standard-library zip path is normal on Windows.
     # No empty/cwd/relative entry is admitted and order is retained exactly.
     return [str(_path(item)) for item in sys.path]
+
+
+def bytecode_options(*, protect_sources=False):
+    """Carry the interpreter cache selection to a child."""
+    prefix = sys.pycache_prefix
+    options = ["-B"] if sys.flags.dont_write_bytecode or (protect_sources and prefix is None) else []
+    if prefix is not None:
+        options.extend(("-X", f"pycache_prefix={prefix}"))
+    return options
 
 
 def clean_child_env():
@@ -123,7 +133,8 @@ def launch(directory):
     with startup.open("xb") as stream:
         stream.write(_encode(state))
     # _Child._worker_record recognises exactly this last-three-argument marker, including the owned directory.
-    return [sys.executable, "-B", "-s", "-P", "-c", ENTRY, str(startup), "-m", WORKER, str(job)], clean_child_env()
+    return [sys.executable, *bytecode_options(), "-s", "-P", "-c", ENTRY,
+            str(startup), "-m", WORKER, str(job)], clean_child_env()
 
 
 def run_worker(startup_path, marker_directory):

@@ -15,6 +15,53 @@ def _vec(*v):
     return DG._store_vec(tuple(Q(x) for x in v))
 
 
+class ComponentPoseMemory(unittest.TestCase):
+    """G-A route 2: compare point-pose reuse with the existing ray cache attached."""
+
+    def test_hits_equal_direct_poses_and_work(self):
+        def ray(direction, omega):
+            return dict(direction=_vec(*direction), angular_velocity_rad_s=_vec(*omega))
+
+        shared = ray((1, 0, 0), (0, 0, Q(1, 7)))
+        constraints = {
+            'e1': dict(kind='moving-ray-edge', rays=[shared, ray((0, 1, 0), (0, 0, Q(1, 7)))]),
+            'e2': dict(kind='moving-ray-edge', rays=[shared, ray((0, 0, 1), (Q(1, 5), 0, 0))]),
+            'normal': dict(kind='rotated-normal', normal=_vec(0, 1, 0),
+                           angular_velocity_rad_s=_vec(0, 0, Q(1, 7))),
+        }
+        constraints['snapshot'] = dict(kind='snapshot-rotated', constraint=constraints['normal'],
+                                       snapshot_offset_s=DG._qtext(Q(1)), angular_velocity_rad_s=_vec(Q(1, 5), 0, 0))
+        cases = (
+            (256, ('e1', 'e1')),
+            (256, ('e1', 'e2', 'e1')),
+            (256, ('e2', 'e1', 'e2', 'e1')),
+            (1, ('e1', 'e2', 'e1')),
+            (256, ('snapshot', 'normal', 'snapshot', 'normal')),
+        )
+        time, level = Q(3), 4
+        for limit, order in cases:
+            with self.subTest(limit=limit, order=order), mock.patch.object(
+                    DG._ComponentRayCache, 'MAX_ENTRIES', limit):
+                with B._Arena(WorkBudget(1 << 30)) as direct, B._Arena(WorkBudget(1 << 30)) as cached:
+                    direct._component_ray_cache = DG._ComponentRayCache(direct)
+                    cached._component_ray_cache = DG._ComponentRayCache(cached)
+                    before = direct.work_units
+                    for name in order:
+                        before = direct.work_units
+                        cached_before = cached.work_units
+                        expected = DG._constraint_pose(constraints[name], time, time, level, direct)
+                        self.assertEqual(DG._component_point_pose(name, constraints[name], time, level, cached),
+                                         expected)
+                        self.assertEqual(cached.work_units-cached_before, direct.work_units-before)
+                        self.assertEqual(cached._component_ray_cache.values.keys(),
+                                         direct._component_ray_cache.values.keys())
+                    self.assertIn((order[-1], time, level), cached._component_ray_cache.poses)
+                    if limit == 1:
+                        self.assertGreater(direct.work_units-before, 128)
+                    elif order == ('e1', 'e1'):
+                        self.assertEqual(direct.work_units-before, 128)
+
+
 class ConeZeroCarry(unittest.TestCase):
     """G-B: ascending orders with a carry against fresh calls, on both arithmetic routes."""
     OPERANDS = [((Q(1), Q(-2, 3), Q(1, 2)), (Q(1, 3), Q(-1, 4), Q(1, 5)), (Q(2), Q(1), Q(-1, 7))),

@@ -683,7 +683,12 @@ class _Pool:
         # subprocess passes on), which _select compares: one not passed on refuses every worker. Before _select
         # puts the caller's folder and clone first, a worker imports only the standard library and psutil, so
         # it needs neither its script folder on its path (-P) nor any PYTHON* variable (-E, -I).
-        command = [sys.executable, *subprocess._args_from_interpreter_flags(), str(Path(__file__).resolve()), 'worker']
+        options = subprocess._args_from_interpreter_flags()
+        if 'pycache_prefix' in sys._xoptions:
+            cache = f'pycache_prefix={sys.pycache_prefix}'
+            if cache not in options:
+                options.extend(('-X', cache))
+        command = [sys.executable, *options, str(Path(__file__).resolve()), 'worker']
         for slot in range(count):
             worker = _Worker(slot)
             self.workers.append(worker)        # known to stop() before anything of it exists
@@ -1963,6 +1968,6 @@ def _worker():
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] != ['worker'] or not sys.dont_write_bytecode:
-        raise SystemExit('This file is a module; it runs as a script only as a worker of its own caller, with -B')
+    if sys.argv[1:] != ['worker']:
+        raise SystemExit('This file is a module; it runs as a script only as a worker of its own caller')
     raise SystemExit(_worker())

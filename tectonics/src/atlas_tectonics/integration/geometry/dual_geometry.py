@@ -779,16 +779,21 @@ class MeasurementGroup:
             self.flush()
 
     def flush(self):
-        """Publish every held miss in its original order."""
-        import numpy as np
-        with self.budget.reserve(4 << 20, category='initial-measurement-cache-codec'):
-            while self.held:
-                key = next(iter(self.held))
-                payload, metadata = self.held[key]
-                self.store.put(key, {'measurement': np.frombuffer(payload, dtype=np.uint8)}, metadata,
-                               budget=self.budget)
-                del self.held[key]
-                self.bytes -= len(payload)
+        """Publish funded prefixes of the held misses in their original order."""
+        if self.held:
+            with self.budget.reserve(4 << 20, category='initial-measurement-cache-codec'):
+                if len(self.held) == 1:
+                    import numpy as np
+                    key = next(iter(self.held))
+                    payload, metadata = self.held[key]
+                    self.store._put_single(key, {'measurement': np.frombuffer(payload, dtype=np.uint8)}, metadata,
+                                           budget=self.budget, measurement=True)
+                    self.held.clear()
+                    self.bytes = 0
+                else:
+                    for key in self.store._put_measurements(self.held, budget=self.budget):
+                        payload, _ = self.held.pop(key)
+                        self.bytes -= len(payload)
         self.calls = 0
 
 

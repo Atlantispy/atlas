@@ -455,7 +455,13 @@ class MimeticGeometry:
                     indexes, signs, offsets, vectors, distances = [], [], [], [], []
                     for face, sign in row['faces']:
                         fi = faces[face]
-                        vector = tuple(sign*v for v in normals[fi])
+                        is_integer = type(sign) is int
+                        if is_integer and sign == 1:
+                            vector = normals[fi]
+                        elif is_integer and sign == -1:
+                            vector = tuple(-v for v in normals[fi])
+                        else:
+                            vector = tuple(sign*v for v in normals[fi])
                         offset = tuple(x-y for x, y in zip(centres[fi], centre))
                         distance = _dot(vector, offset)
                         indexes.append(fi); signs.append(sign); offsets.append(offset)
@@ -474,8 +480,6 @@ class MimeticGeometry:
                         raise TectonicsError('thermal metric moments violate the exact divergence identity')
                     decoded.append((volume, centre, tuple(indexes), tuple(signs), tuple(offsets),
                                     tuple(vectors), tuple(distances)))
-                for fi, linked in enumerate(incidence):
-                    pass
                 self._encoded, self._cells, self._incidence = encoded, tuple(decoded), tuple(map(tuple, incidence))
                 self._face_ids, self._budget = tuple(faces), budget
                 self.geometry_id = hashlib.sha256(encoded).hexdigest()

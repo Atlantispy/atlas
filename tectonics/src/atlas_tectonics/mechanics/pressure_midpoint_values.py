@@ -372,6 +372,14 @@ def _rounded(pair):
     return Value(_dyadic_outward(pair, 1 << _JET_PRECISION.get()))
 
 
+def _on_grid(pair, denominator):
+    """Both endpoints are Fractions on the grid 1/denominator (a power of two): each is its own outward rounding.
+
+    P-1 entry test only; _rounded_sum and pressure_coupling._jet_outward_sum keep inline copies (one call less per sum)."""
+    lo, hi = pair
+    return type(lo) is Q and type(hi) is Q and not denominator % lo._denominator and not denominator % hi._denominator
+
+
 def _rounded_sum(pair):
     """_rounded for a sum: a pair of Q endpoints already on the grid is its own rounding."""
     denominator = 1 << _JET_PRECISION.get()

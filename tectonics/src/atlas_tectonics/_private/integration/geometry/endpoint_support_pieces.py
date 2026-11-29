@@ -72,7 +72,7 @@ def _require_compact_witness(box, layer, component, posed, measure, grid, cuts, 
 def build_support_pieces(support, *, endpoint, integration_width, max_leaves, budget, arena,
                          subdivisions, shared_lines, measures, booked, unbooked,
                          interval_rays, context, nominal_totals, piece_builder, D, H, W, V, B, E,
-                         endpoint_pass=None):
+                         endpoint_pass=None, component_return=None):
     """Construct H-shaped ordered pieces; caller must separately bind all inputs."""
     row = support.record()
     voxel = V.CartesianCell.from_record(row['voxel'], budget=budget)
@@ -103,6 +103,9 @@ def build_support_pieces(support, *, endpoint, integration_width, max_leaves, bu
                 _funded=None if endpoint_pass is None else endpoint_pass.claim)
             if endpoint_pass is not None:
                 endpoint_pass.observed()
+            # Keep the observer's cancellation boundary outside the numerical sample.
+            if component_return is not None:
+                component_return()
         with _workspace(budget, 0, 'q297-certificate-owner') as certificate_arena:
             if issued_measure is not None:
                 certificate_arena.enter_context(budget.reserve(4096 + _decoded_json_capacity(issued_measure._json),

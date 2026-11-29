@@ -56,6 +56,7 @@ if __name__ == '__main__':
 from atlas_shared.execution import profiling
 from atlas_tectonics._private.integration import run_prepared_restart as RUN
 from atlas_tectonics._private.integration import start_gate as SG
+from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
 from atlas_tectonics._private.integration.interval_admission import admitted, protect_profile
 from atlas_shared.machine import resources_monitor as MONITOR
 
@@ -1261,6 +1262,7 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
     from atlas_tectonics.integration.geometry import wall_measures    # function-local, as width_gate below
     memo_path = store_directory.with_name(wall_measures.pose_memo_name(store_directory.name))
     held = frozenset() if lineage is None else wall_measures.load_pose_memo(memo_path)
+    record['compiled_clip'] = _compiled_clip_route()
     guard.phase('advance-exactly-one-fresh-interval')
     # Unit A: the publications inside the advance enter their proofs for finish's width pass.
     from atlas_tectonics._private.integration import width_gate as WG       # function-local: not a pressure-startup module
@@ -1279,6 +1281,18 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
         # Only this process's entries: the loaded, older histories can no longer be a prefix.
         wall_measures.save_pose_memo(memo_path, held)    # not in a finally: a failed advance saves nothing
         return sealed
+
+
+def _compiled_clip_route():
+    """Interval producers only: wall_measures._clip2 then calls the
+    compiled kernel for the calls it was proved on. Function-local import: the module is not a pressure-startup module.
+    A kernel that cannot load leaves wall_measures._compiled_clip None, and every clip runs today's statements."""
+    try:
+        from atlas_tectonics._private.integration.geometry import compiled_clip as CLIP
+        route = CLIP.install()
+    except Exception as error:  # the optional compiled route could not load
+        route = 'unavailable: %s: %s' % (type(error).__name__, error)
+    return {'route': route}
 
 
 def final_status(errors, mode, record=None):
@@ -1313,7 +1327,7 @@ def _require_heat_pool_route(enabled, *, number, seed, stop_before_advance):
 def pressure_launch_environment(environ=None):
     values = os.environ if environ is None else environ
     result = {key: value for key, value in values.items() if not key.upper().startswith('PYTHON')}
-    result.update(PYTHONHASHSEED='0', PYTHONDONTWRITEBYTECODE='1',
+    result.update(PYTHONHASHSEED='0',
                   OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1')
     return result
 
@@ -1334,8 +1348,10 @@ def command(profile, python, *, mode, stop_before_advance=False, seed=None, star
     output = mode_output(row, mode, interval)
     RUN.ordinary(output.parent, directory=True)
     guard = sources.path(row['modules']['private_heat_continuation_guard_r3'])
-    return [str(RUN.ordinary(python)), '-B', str(guard), '--launch', '--output', str(output/'run.json'), '--',
-            str(RUN.ordinary(python)), '-B', '-s', '-P', str(Path(__file__).resolve()),
+    python = str(RUN.ordinary(python))
+    options = bytecode_options(protect_sources=True)
+    return [python, *options, str(guard), '--launch', '--output', str(output/'run.json'), '--',
+            python, *options, '-s', '-P', str(Path(__file__).resolve()),
             '--workload',
             '--profile', str(profile.path), '--profile-sha256', profile.sha256, '--mode', mode,
             *profiling.profile_words(run_profile),

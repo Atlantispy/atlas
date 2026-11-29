@@ -325,7 +325,7 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                    measurements=measurements, initial_workers=width, launch_load=load,
                    observe_heat_width=observe_heat_width) as a, \
             m.geometry_observer.observe(guard, stages, ticks, joined=m.joined,
-                                        geometry=m.G.enclose_differential_ale), \
+                                        geometry=m.G.enclose_differential_ale) as end_mesh_scope, \
             m.threadpool_limits(1), query_checkpoints(a.heat_execution) as checkpoints:
         _bind_record_scope(store, a.owner, budget)
         record['selector_gate_before_advance'] = m.prepared_interval_driver.selector_gate(m.PF)
@@ -367,8 +367,10 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                             store_limits=asdict(store.limits)),
                         completed_observer=_completed(m, a, workflow, record, phase, artifacts=artifacts),
                         endpoint_checkpoints=checkpoints,
-                        **({} if end_geometry_provider_factory is None else {'end_geometry_provider_factory':
-                            functools.partial(end_geometry_provider_factory, ale_parallel=ale_policy)}),
+                        **({} if end_geometry_provider_factory is None else dict(
+                            end_geometry_provider_factory=functools.partial(end_geometry_provider_factory,
+                                ale_parallel=ale_policy, component_return=guard.check),
+                            end_mesh_scope=end_mesh_scope)),
                         ale_parallel=ale_policy,
                         **m.D.ADVANCE_OPTIONS, **extra)
                     record['joined_global_and_created_tracer_controls'] = report

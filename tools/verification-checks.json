@@ -1575,6 +1575,66 @@
       "cost_note": "One physical cell, one transport solve and one adoption; no call during ordinary simulation."
     },
     {
+      "id": "atlas.geometry.component-pose-work-parity",
+      "purpose": "Compare exact point poses and each work charge total against direct posing with a query-owned ray cache, including a repeat that must still pay for an unretained ray.",
+      "module": "tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py",
+      "process": "Component geometry candidate qualification",
+      "entry_point": "tools/run_tests_parallel.py --only tests.integration.geometry.test_geometry_speed_equality.ComponentPoseMemory",
+      "owner": "Atlas tectonics geometry",
+      "consumers": ["Candidate implementation reviewers"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Synthetic parity comparison outside the simulation runtime.",
+      "execution": {
+        "stages": ["development"],
+        "trigger": "Changes to component point-pose reuse or its ray and work accounting.",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Run the focused ComponentPoseMemory comparison and confirm that replaying retained ray work reproduces the historical mismatch."
+      },
+      "on_failure": "The selected comparison fails qualification on a changed pose, charge or set of retained rays.",
+      "affected_by": ["Point-pose callers", "Ray retention", "Pose charge recording and replay", "Synthetic operands"],
+      "evidence": ["tectonics/tests/integration/geometry/test_geometry_speed_equality.py#ComponentPoseMemory"],
+      "cost_note": "Five small call sequences with exact rational operands and no full component run."
+    },
+    {
+      "id": "atlas.tectonics.worker-dispatch-start-identity",
+      "purpose": "Compare the execution identity of a kept pressure worker with its parent using the legacy -B launch path and check the startup record.",
+      "module": "tectonics/tests/integration/test_plain_import_start.py",
+      "process": "Tectonics worker start qualification",
+      "entry_point": "PlainImportStartTests.test_dispatch_worker_starts_and_shares_the_parent_identity",
+      "owner": "Tectonics integration owner",
+      "consumers": [
+        "Atlas builders",
+        "Candidate implementation reviewers"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Selected process launch and identity qualification outside ordinary simulation.",
+      "classification_refs": [
+        "tectonics/optimisation/drivers/INTERVAL_CHAIN.md"
+      ],
+      "execution": {
+        "stages": [
+          "development"
+        ],
+        "trigger": "Changed worker bootstrap, legacy interpreter options, execution identity or the startup record.",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "One kept dispatch worker with empty input, using the legacy -B path."
+      },
+      "on_failure": "Report a launch or identity failure and hold the candidate.",
+      "affected_by": [
+        "Worker dispatch and startup contract",
+        "Interpreter, source trees and environment",
+        "Legacy subprocess options"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_plain_import_start.py"
+      ],
+      "cost_note": "Starts one parent subprocess and one dispatch worker per test invocation."
+    },
+    {
       "id": "atlas.dev.profile-report-binding",
       "purpose": "Require a child profile report and process exit to agree with the parent's verified request.",
       "module": "development/atlas_dev/cli.py",

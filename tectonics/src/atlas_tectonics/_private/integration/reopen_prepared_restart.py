@@ -45,6 +45,7 @@ if __name__ == '__main__' and Path(__file__).resolve().parent.parts[-3:] == ('at
 
 from atlas_shared.errors import AtlasError
 from atlas_tectonics._private.integration import run_prepared_restart as RUN
+from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
 
 SG, RG = RUN.SG, RUN.RG
 from atlas_shared.machine import resources_monitor as MONITOR
@@ -691,8 +692,9 @@ def command(profile, python, *, producer_receipt_sha256, output_directory, mode=
     own = Path(__file__).resolve()
     guard = sources.path(profile.record()['modules']['private_heat_continuation_guard_r3'])
     python = str(RUN.ordinary(python))
-    return [python, '-B', str(guard), '--launch', '--output', str(output/'reopen.json'), '--',
-        python, '-B', str(own), '--workload', '--profile', str(profile.path), '--profile-sha256', profile.sha256,
+    options = bytecode_options(protect_sources=True)
+    return [python, *options, str(guard), '--launch', '--output', str(output/'reopen.json'), '--',
+        python, *options, str(own), '--workload', '--profile', str(profile.path), '--profile-sha256', profile.sha256,
         '--producer-receipt-sha256', producer_receipt_sha256, '--output-directory', str(output),
         '--mode', mode, '--store-route', store_route,
         *([SG.ARGUMENT, SG.encode(start_gate)] if start_gate is not None else [])]

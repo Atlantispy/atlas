@@ -297,6 +297,25 @@ prepares the coefficients once per flow direction. The radial bounds
 reuse each corner and its squared norm within each evaluation. The same
 rules apply to unsupported inputs and retained vertices.
 
+In an interval producer, the convex clip under both leaves can run as a
+compiled kernel. After the clip admits its workspace, a call whose polygon
+holds integer or `Fraction` coordinates and whose line holds three
+`Fraction` coefficients goes to a Numba function. That function calls
+GMP's own rational routines, the ones gmpy2 loaded, so every sign test and
+every new vertex is the same exact rational the reference statements
+produce. Kept vertices are returned as the same objects, and new vertices
+as `Fraction`s. Every other call runs the reference statements unchanged.
+Because the kernel reads gmpy2's objects by memory layout, it is loaded
+once per producer and checked once: nine fixed clips, including a
+self-crossing polygon and an 80-bit coefficient, must match the reference
+in value, type and hash. If the versions, the library, the layout or that
+check differ, the kernel is not used. The run continues on the reference
+statements and its record says the compiled route is unavailable. The
+record includes the route label `compiled:numba-gmp` or a reason for
+unavailability. Each thread keeps its own scratch rationals; these lie
+outside the memory ledger. The test file compares 4,001 seeded clips with
+the reference and exercises the wall clip through its calling modules.
+
 Contiguous arrays support bulk operations and bounded batches. Safe immutable
 buffers may be borrowed; mutable inputs are detached, and published slices are
 compacted so a small result does not retain a large parent. SciPy supplies bulk

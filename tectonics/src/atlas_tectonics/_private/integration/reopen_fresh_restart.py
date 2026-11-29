@@ -63,6 +63,7 @@ from atlas_shared.execution import profiling
 from atlas_tectonics._private.integration import run_fresh_interval as F
 from atlas_tectonics._private.integration import run_prepared_restart as RUN
 from atlas_tectonics._private.integration import start_gate as SG
+from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
 from atlas_tectonics._private.integration.interval_admission import admitted, protect_profile
 from atlas_shared.machine import resources_monitor as MONITOR
 from atlas_tectonics._private.integration.geometry import overlap_reader as OR
@@ -743,8 +744,9 @@ def command(profile, python, *, mode, producer_receipt_sha256, review=False, sta
     own = Path(__file__).resolve()
     guard = sources.path(row['modules']['private_heat_continuation_guard_r3'])
     python = str(RUN.ordinary(python))
-    return [python, '-B', str(guard), '--launch', '--output', str(output/'reopen.json'), '--diagnostic-reader-integrity', '--',
-            python, '-B', '-s', '-P', str(own), '--workload', '--profile', str(profile.path), '--profile-sha256', profile.sha256,
+    options = bytecode_options(protect_sources=True)
+    return [python, *options, str(guard), '--launch', '--output', str(output/'reopen.json'), '--diagnostic-reader-integrity', '--',
+            python, *options, '-s', '-P', str(own), '--workload', '--profile', str(profile.path), '--profile-sha256', profile.sha256,
             '--mode', mode,
             *(['--producer-receipt-sha256', producer_receipt_sha256] if overlap_spec is None else
               ['--overlap-spec', OR.encode_spec(overlap_spec)]), *(['--review'] if review else []),

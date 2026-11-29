@@ -203,6 +203,18 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev93](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev93) - 2026-11-29
+
+### Optimisations
+
+- Reused point poses within a component-volume query and replayed the work charge of each repeat.
+- Shared a disposable bytecode cache across diagnostic chain steps and their workers within each fresh journal.
+- Used compiled convex polygon clipping for eligible interval-producer calls, preserving the exact fallback.
+- Used whole-number arithmetic on the binary grid for eligible radial pressure endpoints, with the exact-fraction fallback.
+- Corrected END mesh scheduler handoff and excluded the cancellation poll from its numerical timing sample.
+- Specialised exact integer unit signs and removed an empty traversal in the plain heat-geometry constructor.
+- Grouped initial measurement-cache misses into transactions sized by estimated work, writer duration and available workspace. Each fresh store issues its own receipt hash.
+
 ## [0.1.0.dev92](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev92) - 2026-11-28
 
 ### Tectonics
