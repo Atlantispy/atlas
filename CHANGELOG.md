@@ -203,6 +203,34 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev95](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev95) - 2026-11-29
+
+### Optimisations
+
+- Reuse sealed ancestor `SegmentStoreV2` page caches across candidate-bound `IntervalStoreSet` opens
+  and batch multi-page segment reads into caller-owned buffers before `CollarWorkflow` open.
+- Omit discarded canonical root re-rendering in `CompactRecord.from_segment`, dead
+  `_saved_certification_expected` ancestry calls, and unused proof-mode partition tuple retention in
+  `CollarWorkflow`.
+- Run output-only `width_gate.collect_proofs` after parent head reopen, and skip opening unread
+  exchange, graph, transport, and heat state records on ordinary non-proving compact spatial reopen.
+- Add matched-head `restore_reopened` exterior spatial adoption on scoped compact reopen (reserving
+  budget before encoding bytes and caching metadata-only `_stream_stats` per snapshot) instead of
+  decoding `iter_legacy_json` streams.
+- Validate `PartitionV2._validate_domain` and `_schema_gate` directly via `_Access` views, lazy
+  optional scratch rendering, and bounded `tick()` cancellation checks with `RecordRef` fallback
+  parity (reducing seeded Interval 1 Step 9 successor reopen to `4.644 s` wall / `3.457 s`
+  `mesh-and-support-open` with `0` retained post-close bytes; full two-interval Stage 2 verification
+  and scientific acceptance remain separate).
+
+### Bugfixes
+
+- Copy `arrays` into a plain `dict` in `_V3Supports.__init__` so `DerivedSupportColumn` closures do
+  not form a reference cycle with `_V3Supports` and retain `CompactMesh` budget allocations on
+  close.
+- Preserve `SpatialRecordOwner.restore` public admission validation on `restore_state` and
+  non-matched reopen paths while routing matched compact workflow reopen through `restore_reopened`.
+
 ## [0.1.0.dev94](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev94) - 2026-11-29
 
 ### Optimisations

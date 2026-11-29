@@ -383,20 +383,6 @@ class CollarWorkflow:
                     parent_partition_id=i['parent_partition_id'], current_geometry_id=i['current_geometry_id'],
                     record_blob=ref)
 
-    def _saved_certification_expected(self, parent, successor):
-        """Compact chain checks also cover accepted intervals before the head."""
-        current_id = (parent['differential_partition']['current_geometry_id'] if parent['kind'] == 'root' else
-                      parent['differential_certification']['endpoint_current_geometry_id'])
-        return dict(owner_id=self._exterior_owner.owner_id, funding_id=self._funding.funding_id,
-            collar_plan_id=self._collar.plan_id, parent_state_id=parent['state']['result_id'],
-            spatial_state_id=parent['exterior_state']['state_id'],
-            parent_partition_id=parent['differential_partition']['partition_id'], current_geometry_id=current_id,
-            interval_id=successor['differential_geometry']['interval_id'],
-            partition_id=successor['differential_partition']['partition_id'],
-            source_flow_stage_id=successor['exterior_advance']['source_flow_stage_id'],
-            source_audit_id=successor['advance']['source_audit_id'],
-            graph_id=successor['exterior_advance']['spatial_graph_id'])
-
     @staticmethod
     def _check_certification_records(records, force, graph, interval, expected, source_audit):
         pass
@@ -447,7 +433,7 @@ class CollarWorkflow:
             yield cls._certification_header(records, ref), arrays
 
     @classmethod
-    def _restore_certification(cls, header, arrays, budget, *, graph, interval, expected, source_audit, store=None, source_producer=None):
+    def _restore_certification(cls, header, arrays, budget, *, graph=None, interval=None, expected=None, source_audit=None, store=None, source_producer=None):
         if 'compact' in header.get('record_blob', {}):
             return _COMPACT_RECORDS.restore_certification(cls, header, arrays, budget, store=store,
                 graph=graph, interval=interval, expected=expected, source_audit=source_audit, source_producer=source_producer)
@@ -771,7 +757,7 @@ class CollarWorkflow:
         if root.get('kind') == 'migrated-root':
             from atlas_tectonics._private.integration.workflow_transfer import verify_migrated_workflow
             verify_migrated_workflow(self)
-        previous, accepted_parent = root, None
+        previous = root
         for sequence in range(base_sequence+1, MAX_INTERVALS+2):
             key = self._key('successor', previous['key'])
             current = self._store.metadata(key)
@@ -781,9 +767,7 @@ class CollarWorkflow:
                 raise RegionalOwnerRefused('funded collar interval envelope exceeded')
             if self._exterior_owner is not None:
                 _, _ = current['exterior_state'], previous['exterior_state']
-            if self._is_differential():
-                self._saved_certification_expected(previous, current)
-            accepted_parent, previous = previous, current
+            previous = current
         if previous['kind'] == 'migrated-root':
             from atlas_tectonics._private.integration.workflow_transfer import restore_migrated_root
             restore_migrated_root(self, previous, token)
@@ -812,31 +796,35 @@ class CollarWorkflow:
         opened_partition = None
         if self._exterior_owner is not None:
             if self._is_spatial():
-                with self._spatial_restore_records(previous['exterior_state'], previous.get('exterior_advance'),
-                                                  record_arrays, self._budget, store=self._store) as (saved, exchange):
-                    exterior_state = self._exterior_owner.restore(saved, exterior_arrays)
-                    from atlas_tectonics._private.codecs.compact_contracts import proving
-                    if exchange is not None:
+                from atlas_tectonics._private.codecs.compact_contracts import proving
+                from atlas_tectonics._private.integration import width_gate as WG
+
+                state_header = previous['exterior_state']
+                advance_header = previous.get('exterior_advance')
+                prove = proving()
+                exchange_header = advance_header
+                if (advance_header is not None and 'compact_mesh' in state_header
+                        and getattr(self._store, 'scope', None) is not None
+                        and not prove and WG.active(self._store) is None):
+                    exchange_header = None
+                with self._spatial_restore_records(state_header, exchange_header,
+                                                  record_arrays, self._budget, store=self._store) as (saved, _exchange):
+                    if ('compact_mesh' in state_header
+                            and getattr(self._store, 'scope', None) is not None
+                            and not prove):
+                        exterior_state = _COMPACT_RECORDS.restore_state(self._exterior_owner, saved, exterior_arrays)
+                    else:
+                        exterior_state = self._exterior_owner.restore(saved, exterior_arrays)
+                    if advance_header is not None:
                         if self._is_differential():
                             differential_interval = self._restore_differential(previous['differential_geometry'],
                                                                                geometry_arrays, self._budget, store=self._store,
                                 source_producer=_COMPACT_SPATIAL.producer(self._collar))
-                            interval = differential_interval.record()
-                            with _SV.access(exchange) as _validation_exchange:
-                                graph = _validation_exchange['spatial_graph']
-                                ((graph.get('partition_id'), graph.get('parent_partition_id'),
-                                    _hash(graph.get('support_ids')), _COMPACT_SPATIAL.mesh_partition(saved['thermal_mesh'], self._budget))
-                                    if proving() else None)    # proof mode: read only by the comparison below
-                                # C-1: open B reuses the partition this open already holds (its descriptor decides)
-                                opened_partition = _COMPACT_PARTITION.held_partition(saved['thermal_mesh'])
-                                from atlas_tectonics.integration.geometry.differential_geometry import current_geometry_from_interval
-                                expected = self._saved_certification_expected(accepted_parent, previous)
-                                expected['endpoint_current_geometry_id'] = current_geometry_from_interval(
-                                    differential_interval, budget=self._budget).geometry_id
-                                self._restore_certification(previous['differential_certification'], certification_arrays,
-                                    self._budget, graph=graph, interval=interval, expected=expected,
-                                    source_audit=source_audit.descriptor(), store=self._store,
-                                    source_producer=_COMPACT_SPATIAL.producer(self._collar))
+                            # C-1: open B reuses the partition this open already holds (its descriptor decides)
+                            opened_partition = _COMPACT_PARTITION.held_partition(saved['thermal_mesh'])
+                            self._restore_certification(previous['differential_certification'], certification_arrays,
+                                self._budget, store=self._store,
+                                source_producer=_COMPACT_SPATIAL.producer(self._collar))
             else:
                 exterior_state = self._exterior_owner.restore(previous['exterior_state'], exterior_arrays)
         if self._is_differential():
@@ -845,8 +833,6 @@ class CollarWorkflow:
                 opened=opened_partition)
             if previous['kind'] == 'root':
                 self._exterior_owner.descriptor()['initial_geometry']
-            else:
-                from atlas_tectonics._private.codecs.compact_contracts import proving
         if previous['kind'] == 'root':
             self._funding.arrays()
         self._head, self._state, self._token = previous, state, token

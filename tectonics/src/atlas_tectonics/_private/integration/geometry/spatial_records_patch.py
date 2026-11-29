@@ -196,9 +196,8 @@ def verify_records(store, refs, *, budget, scope=None, cancel=None, source_produ
 class _Opened:
     """Each authenticated segment record is opened and validated once."""
 
-    def __init__(self, store, scope, cancel, source_producer, render_direct=True):
+    def __init__(self, store, scope, cancel, source_producer):
         self.store, self.scope, self.cancel = store, scope, cancel
-        self.render_direct = render_direct   # I1b: False defers a direct root render to its first whole use
         self.source_producer = source_producer
         self.records, self.metadata = {}, {}
 
@@ -218,7 +217,7 @@ class _Opened:
                 self.metadata[key] = metadata
             else:
                 producer = None if self.source_producer is None else _producer(self.source_producer)
-                record = RECIPES.open_direct(segment, producer, check=check, render=self.render_direct)
+                record = RECIPES.open_direct(segment, producer, check=check)
             # The record holds the segment as a paid dependency; the local
             # SegmentView carrier retires with this frame, as before.
             self.records[key] = record
@@ -239,7 +238,7 @@ def _children(store, refs, *, budget, scope, cancel, source_producer, prove):
     """
     scope = _scope(store, budget, scope)
     groups, recipes = _split_refs(refs)
-    opened = _Opened(store, scope, cancel, source_producer, render_direct=not prove)
+    opened = _Opened(store, scope, cancel, source_producer)
     roots, children = [], {}
     proofs = WG.active(store) if prove else None
     for ref, selected in groups.values():
@@ -462,6 +461,14 @@ def restore_records(cls, state_header, exchange_header, arrays, budget, *, store
         # this context; owned metadata remains charged if deliberately retained.
 
 
+def restore_state(owner, saved, arrays):
+    from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import restore_reopened
+    restored = restore_reopened(owner, saved, arrays)
+    if restored is not None:
+        return restored
+    return owner.restore(saved, arrays)
+
+
 @contextmanager
 def certification_payload(cls, solution, budget, *, store, source_producer, cancel=None):
     from atlas_tectonics.integration.coupling.regional_inventory import _width
@@ -480,8 +487,8 @@ def certification_payload(cls, solution, budget, *, store, source_producer, canc
     yield header, arrays
 
 
-def restore_certification(cls, header, arrays, budget, *, store, graph, interval, expected,
-                          source_audit, cancel=None, source_producer=None):
+def restore_certification(cls, header, arrays, budget, *, store, graph=None, interval=None, expected=None,
+                          source_audit=None, cancel=None, source_producer=None):
     from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
     fields = {k.removeprefix('certification-force:'): v for k, v in arrays.items()}
     ref = header['record_blob']

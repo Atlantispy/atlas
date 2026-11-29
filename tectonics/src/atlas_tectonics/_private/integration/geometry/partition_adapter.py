@@ -12,12 +12,13 @@ from types import MappingProxyType
 from atlas_tectonics._private.codecs.compact_contracts import ContractError, LogicalIdentity
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec, Owned, OwnedStream, OWNER_BYTES
 from atlas_tectonics._private.codecs import record_tables as T
-from atlas_tectonics._private.codecs.record_views import RecordRef, _owned
+from atlas_tectonics._private.codecs.record_views import RecordRef, _OptionalScratch, _Overflow, _owned
 
 DESCRIPTOR = 'atlas.differential-partition-descriptor.v1'
 PROFILE = 'atlas.compact-partition.v2'
 MAX_HEADER_BYTES = 16 << 20
 MAX_NATIVE_SUPPORT_BYTES = 128 << 20
+_SCALAR_KINDS = frozenset((T.NULL, T.BOOL, T.INTEGER, T.FLOAT, T.TEXT, T.IDENT, T.HEX))
 
 
 def _require(ok, message):
@@ -90,128 +91,313 @@ def _vector(ref):
         ref.close()
 
 
-def _schema_gate(body, supports):
+def _schema_gate(body, supports, *, _support_nodes=None, _check=None):
     # Imports are lazy: partition_tables re-exports this module after v1 loads.
     from atlas_tectonics._private.codecs import partition_tables as P
-    checked = set()
-    checked_shapes = {}
-    arena = T._Arena(body.scope.run_budget)
-    def fields(ref, allowed, required=()):
-        key = (ref._view._v('node.shape', ref.index), frozenset(allowed), frozenset(required))
-        if key not in checked_shapes:
-            arena.hold(4096+128*len(allowed))
-            checked_shapes[key] = _fields(ref, allowed, required)
-        return checked_shapes[key]
-    fields(body, P.PARTITION_FIELDS, P.PARTITION_REQUIRED)
+    body._live()
+    record = body._view
+    budget = body.scope.run_budget
+    SCALAR_LIMIT = (1 << 20) - OWNER_BYTES
+    RATIONAL_LIMIT = (64 << 20) - OWNER_BYTES
+    with record._read_batch():
+        access = record._access()
+        column = access.column
+        kinds, payloads, shapes = column('node.kind'), column('node.payload'), column('node.shape')
+        node_offsets, edges = column('node.offset'), column('edge.child')
+        shape_offsets, shape_keys, token_offsets = column('shape.offset'), column('shape.key'), column('token.offset')
+        charges = column('node.charge')
+        numerators, denominators = column('q.numerator'), column('q.denominator')
+        int_modes, int_offsets, int_exponents = column('int.mode'), column('int.offset'), column('int.exponent')
+        arena = T._Arena(budget)
+        tokens_decoded, shape_maps, checked_shapes, checked = {}, {}, {}, set()
 
-    # Pass recursion explicitly: a self-capturing closure would keep the charged
-    # arena alive until cyclic GC. Error tracebacks still retain their owners.
-    def constraint(ref, recurse):
-        try:
-            if ref.index in checked:
+        def tick():
+            record._check()
+            if _check is not None and _check is not record._check:
+                _check()
+
+        def token_str(tok):
+            text = tokens_decoded.get(tok)
+            if text is None:
+                a, b = token_offsets[tok], token_offsets[tok + 1]
+                arena.hold(64 + 4 * (b - a))
+                text = tokens_decoded[tok] = json.loads(access.get('token.bytes', a, b))
+            return text
+
+        def shape_map(shape_id):
+            smap = shape_maps.get(shape_id)
+            if smap is None:
+                sa, sb = shape_offsets[shape_id], shape_offsets[shape_id + 1]
+                arena.hold(256 + 64 * (sb - sa))
+                smap = shape_maps[shape_id] = {token_str(shape_keys[k]): k - sa for k in range(sa, sb)}
+            return smap
+
+        def fields(node, allowed, required=(), restrict=None):
+            if kinds[node] == T.OBJECT:
+                key = (shapes[node], restrict, frozenset(allowed), frozenset(required))
+                cached = checked_shapes.get(key)
+                if cached is not None:
+                    return cached
+                arena.hold(4096 + 128 * len(allowed))
+                smap = shape_map(shapes[node])
+                present = tuple(name for name in sorted(allowed)
+                                if (restrict is None or name in restrict) and name in smap)
+                checked_shapes[key] = present
+                return present
+            ref = RecordRef(record, node, fields=restrict, parent_owner=body._owner)
+            try:
+                return _fields(ref, allowed, required)
+            finally:
+                ref.close()
+
+        def field_node(node, name, restrict=None):
+            if kinds[node] == T.OBJECT and (restrict is None or name in restrict):
+                pos = shape_map(shapes[node]).get(name)
+                if pos is None:
+                    raise KeyError(name)
+                return edges[node_offsets[node] + pos]
+            ref = RecordRef(record, node, fields=restrict, parent_owner=body._owner)
+            try:
+                child = ref.field(name)
+                try:
+                    return child.index
+                finally:
+                    child.close()
+            finally:
+                ref.close()
+
+        def scalar_str(node):
+            kind = kinds[node]
+            if (kind in (T.TEXT, T.IDENT) and charges[node] <= SCALAR_LIMIT
+                    and budget.max_bytes - budget.reserved_bytes >= (2 << 20)):
+                p = payloads[node]
+                if kind == T.TEXT:
+                    return token_str(p)
+                return access.get('id.bytes', 32 * p, 32 * (p + 1)).hex()
+            return _scalar(RecordRef(record, node, parent_owner=body._owner))
+
+        def hex_bytes(c):
+            ip = payloads[c]
+            return (int_exponents[ip] // 8 + 1) if int_modes[ip] else (int_offsets[ip + 1] - int_offsets[ip])
+
+        def check_rational(node):
+            if kinds[node] == T.RATIONAL:
+                p = payloads[node]
+                c0, c1 = numerators[p], denominators[p]
+                if (kinds[c0] == T.HEX and kinds[c1] == T.HEX
+                        and charges[c0] <= RATIONAL_LIMIT and charges[c1] <= RATIONAL_LIMIT):
+                    s0, s1 = hex_bytes(c0), hex_bytes(c1)
+                    if budget.max_bytes - budget.reserved_bytes >= 4096 + 4 * (s0 + 8) + (2 << 20):
+                        _require(s0 <= T.MAX_INTEGER_BYTES and s1 <= T.MAX_INTEGER_BYTES,
+                                 'individual binary magnitude exceeds 1 MiB')
+                        return
+            _rational(RecordRef(record, node, parent_owner=body._owner))
+
+        def check_vector(node):
+            if kinds[node] == T.ARRAY:
+                a, b = node_offsets[node], node_offsets[node + 1]
+                if b - a >= 3:
+                    check_rational(edges[a])
+                    check_rational(edges[a + 1])
+                    check_rational(edges[a + 2])
+                    return
+            _vector(RecordRef(record, node, parent_owner=body._owner))
+
+        def check_ray_step(step):
+            fields(step, {'angular_velocity_rad_s', 'duration_s'},
+                   {'angular_velocity_rad_s', 'duration_s'})
+            check_vector(field_node(step, 'angular_velocity_rad_s'))
+            check_rational(field_node(step, 'duration_s'))
+
+        def check_ray(ray):
+            names = fields(ray, {'direction', 'angular_velocity_rad_s', 'prior_rotations'},
+                           {'direction', 'angular_velocity_rad_s'})
+            check_vector(field_node(ray, 'direction'))
+            check_vector(field_node(ray, 'angular_velocity_rad_s'))
+            if 'prior_rotations' in names:
+                history = field_node(ray, 'prior_rotations')
+                if kinds[history] == T.ARRAY:
+                    for step_at, k in enumerate(range(node_offsets[history], node_offsets[history + 1])):
+                        if step_at & 31 == 0:
+                            tick()
+                        check_ray_step(edges[k])
+                else:
+                    history_ref = RecordRef(record, history, parent_owner=body._owner)
+                    try:
+                        for j in range(history_ref.size):
+                            if j & 31 == 0:
+                                tick()
+                            step = history_ref.at(j)
+                            try:
+                                check_ray_step(step.index)
+                            finally:
+                                step.close()
+                    finally:
+                        history_ref.close()
+
+        # Pass recursion explicitly: a self-capturing closure would keep the charged
+        # arena alive until cyclic GC. Error tracebacks still retain their owners.
+        def check_constraint(node, recurse):
+            if node in checked:
                 return
-            kind = _scalar(ref.field('kind'))
-            fields(ref, P.CONSTRAINT_FIELDS[kind], P.CONSTRAINT_FIELDS[kind])
+            tick()
+            kind = scalar_str(field_node(node, 'kind'))
+            fields(node, P.CONSTRAINT_FIELDS[kind], P.CONSTRAINT_FIELDS[kind])
             if kind == 'snapshot-rotated':
-                _rational(ref.field('snapshot_offset_s'))
-                recurse(ref.field('constraint'), recurse)
+                check_rational(field_node(node, 'snapshot_offset_s'))
+                recurse(field_node(node, 'constraint'), recurse)
             if kind in ('snapshot-rotated', 'rotated-normal'):
-                _vector(ref.field('angular_velocity_rad_s'))
+                check_vector(field_node(node, 'angular_velocity_rad_s'))
             if kind in ('fixed-plane', 'rotated-normal'):
-                _vector(ref.field('normal'))
+                check_vector(field_node(node, 'normal'))
             if kind == 'fixed-plane':
-                _rational(ref.field('offset'))
+                check_rational(field_node(node, 'offset'))
             if kind == 'moving-ray-edge':
-                rays = ref.field('rays')
-                try:
-                    for i in range(2):
-                        ray = rays.at(i)
-                        try:
-                            names = fields(ray, {'direction', 'angular_velocity_rad_s', 'prior_rotations'},
-                                            {'direction', 'angular_velocity_rad_s'})
-                            _vector(ray.field('direction')); _vector(ray.field('angular_velocity_rad_s'))
-                            if 'prior_rotations' in names:
-                                history = ray.field('prior_rotations')
-                                try:
-                                    for j in range(history.size):
-                                        step = history.at(j)
-                                        try:
-                                            fields(step, {'angular_velocity_rad_s', 'duration_s'},
-                                                    {'angular_velocity_rad_s', 'duration_s'})
-                                            _vector(step.field('angular_velocity_rad_s'))
-                                            _rational(step.field('duration_s'))
-                                        finally:
-                                            step.close()
-                                finally:
-                                    history.close()
-                        finally:
-                            ray.close()
-                finally:
-                    rays.close()
+                rays = field_node(node, 'rays')
+                if kinds[rays] == T.ARRAY and node_offsets[rays + 1] - node_offsets[rays] >= 2:
+                    ra = node_offsets[rays]
+                    check_ray(edges[ra])
+                    check_ray(edges[ra + 1])
+                else:
+                    rays_ref = RecordRef(record, rays, parent_owner=body._owner)
+                    try:
+                        for i in range(2):
+                            ray = rays_ref.at(i)
+                            try:
+                                check_ray(ray.index)
+                            finally:
+                                ray.close()
+                    finally:
+                        rays_ref.close()
             arena.hold(128)
-            checked.add(ref.index)
-        finally:
-            ref.close()
+            checked.add(node)
 
-    def constraints(ref):
-        for child in _children(ref):
-            constraint(child, constraint)
+        def check_constraints(node):
+            for edge_at, k in enumerate(range(node_offsets[node], node_offsets[node + 1])):
+                if edge_at & 31 == 0:
+                    tick()
+                check_constraint(edges[k], check_constraint)
 
-    def literals(ref, names):
-        try:
-            for i in range(ref.size):
-                pair = ref.at(i)
+        def check_literals(lit_node, names_node):
+            if kinds[lit_node] == T.ARRAY and kinds[names_node] == T.OBJECT:
+                nsmap = shape_map(shapes[names_node])
+                for pair_at, k in enumerate(range(node_offsets[lit_node], node_offsets[lit_node + 1])):
+                    if pair_at & 31 == 0:
+                        tick()
+                    pair = edges[k]
+                    if kinds[pair] == T.ARRAY:
+                        pa, pb = node_offsets[pair], node_offsets[pair + 1]
+                        if pb - pa >= 2:
+                            c0, c1 = edges[pa], edges[pa + 1]
+                            if (kinds[c0] == T.TEXT and charges[c0] <= SCALAR_LIMIT
+                                    and kinds[c1] in _SCALAR_KINDS and charges[c1] <= SCALAR_LIMIT
+                                    and budget.max_bytes - budget.reserved_bytes >= (2 << 20)):
+                                name = token_str(payloads[c0])
+                                if name not in nsmap:
+                                    raise KeyError(name)
+                                continue
+                    pair_ref = RecordRef(record, pair, parent_owner=body._owner)
+                    try:
+                        _scalar(pair_ref.at(1))
+                        key_name = _scalar(pair_ref.at(0))
+                    finally:
+                        pair_ref.close()
+                    names_ref = RecordRef(record, names_node, parent_owner=body._owner)
+                    try:
+                        names_ref.field(key_name).close()
+                    finally:
+                        names_ref.close()
+                return
+            lit_ref = RecordRef(record, lit_node, parent_owner=body._owner)
+            names_ref = RecordRef(record, names_node, parent_owner=body._owner)
+            try:
+                for i in range(lit_ref.size):
+                    if i & 31 == 0:
+                        tick()
+                    pair = lit_ref.at(i)
+                    try:
+                        _scalar(pair.at(1))
+                        names_ref.field(_scalar(pair.at(0))).close()
+                    finally:
+                        pair.close()
+            finally:
+                names_ref.close()
+                lit_ref.close()
+
+        def check_component(comp, names_node):
+            fields(comp, P.COMPONENT_FIELDS,
+                   {'logical_cell_id', 'partition_path', 'owner_ray_ids', 'constraints'})
+            cell = scalar_str(field_node(comp, 'logical_cell_id'))
+            P.M._sha(cell)
+            check_literals(field_node(comp, 'constraints'), names_node)
+
+        def check_support(sup):
+            fields(sup, P.SUPPORT_FIELDS, P.SUPPORT_REQUIRED)
+            check_vector(field_node(sup, 'material_angular_velocity_rad_s'))
+            names_node = field_node(sup, 'constraints')
+            components = field_node(sup, 'components')
+            check_constraints(names_node)
+            if kinds[components] == T.ARRAY:
+                for comp_at, k in enumerate(range(node_offsets[components], node_offsets[components + 1])):
+                    if comp_at & 15 == 0:
+                        tick()
+                    check_component(edges[k], names_node)
+            else:
+                comps_ref = RecordRef(record, components, parent_owner=body._owner)
                 try:
-                    _scalar(pair.at(1))
-                    names.field(_scalar(pair.at(0))).close()
-                finally:
-                    pair.close()
-        finally:
-            ref.close()
-
-    for support in supports:
-        try:
-            fields(support, P.SUPPORT_FIELDS, P.SUPPORT_REQUIRED)
-            _vector(support.field('material_angular_velocity_rad_s'))
-            names, components = support.field('constraints'), support.field('components')
-            try:
-                constraints(names)
-                for j in range(components.size):
-                    component = components.at(j)
-                    try:
-                        fields(component, P.COMPONENT_FIELDS,
-                                {'logical_cell_id', 'partition_path', 'owner_ray_ids', 'constraints'})
-                        cell = _scalar(component.field('logical_cell_id'))
-                        P.M._sha(cell)
-                        literals(component.field('constraints'), names)
-                    finally:
-                        component.close()
-            finally:
-                components.close(); names.close()
-        finally:
-            support.close()
-    regions = body.field('source_regions')
-    try:
-        for i in range(regions.size):
-            region = regions.at(i)
-            try:
-                names = fields(region, P.REGION_FIELDS,
-                    {'source_key', 'plate_id', 'radial_band', 'chart', 'radial_layer', 'source_chart_id'})
-                if 'source_constraint_chart' in names:
-                    chart = region.field('source_constraint_chart')
-                    try:
-                        fields(chart, {'constraints', 'literals'}, {'constraints', 'literals'})
-                        table = chart.field('constraints')
+                    for j in range(comps_ref.size):
+                        if j & 15 == 0:
+                            tick()
+                        comp_ref = comps_ref.at(j)
                         try:
-                            constraints(table); literals(chart.field('literals'), table)
+                            check_component(comp_ref.index, names_node)
                         finally:
-                            table.close()
+                            comp_ref.close()
+                finally:
+                    comps_ref.close()
+
+        def check_region(region_node):
+            names = fields(region_node, P.REGION_FIELDS,
+                           {'source_key', 'plate_id', 'radial_band', 'chart', 'radial_layer', 'source_chart_id'})
+            if 'source_constraint_chart' in names:
+                chart = field_node(region_node, 'source_constraint_chart')
+                fields(chart, {'constraints', 'literals'}, {'constraints', 'literals'})
+                table = field_node(chart, 'constraints')
+                check_constraints(table)
+                check_literals(field_node(chart, 'literals'), table)
+
+        body_restrict = getattr(body, '_fields', None)
+        fields(body.index, P.PARTITION_FIELDS, P.PARTITION_REQUIRED, restrict=body_restrict)
+        if _support_nodes is not None:
+            for sup in _support_nodes:
+                tick()
+                check_support(sup)
+        else:
+            for support in supports:
+                try:
+                    tick()
+                    check_support(support.index)
+                finally:
+                    support.close()
+        regions = field_node(body.index, 'source_regions', restrict=body_restrict)
+        if kinds[regions] == T.ARRAY:
+            for reg_at, k in enumerate(range(node_offsets[regions], node_offsets[regions + 1])):
+                if reg_at & 15 == 0:
+                    tick()
+                check_region(edges[k])
+        else:
+            regions_ref = body.field('source_regions')
+            try:
+                for i in range(regions_ref.size):
+                    if i & 15 == 0:
+                        tick()
+                    region = regions_ref.at(i)
+                    try:
+                        check_region(region.index)
                     finally:
-                        chart.close()
+                        region.close()
             finally:
-                region.close()
-    finally:
-        regions.close()
+                regions_ref.close()
 
 
 class PartitionBodyRef(RecordRef):
@@ -309,24 +495,105 @@ class PartitionV2:
                 self._body_length = body_identity.canonical_bytes
                 ids, supports = root.field('support_ids'), root.field('supports')
                 try:
+                    access = record._access()
+                    column = access.column
+                    kinds, payloads = column('node.kind'), column('node.payload')
+                    lengths, charges = column('node.length'), column('node.charge')
+                    node_offsets, edges = column('node.offset'), column('edge.child')
+                    budget = record.scope.run_budget
+                    SCALAR_LIMIT = (1 << 20) - OWNER_BYTES
+                    supports_is_array = kinds[supports.index] == T.ARRAY
+                    sup_a, sup_b = ((node_offsets[supports.index], node_offsets[supports.index + 1])
+                                    if supports_is_array else (0, 0))
+                    ids_count = ids.size
                     with record.scope.reserve(ChargeSpec('partition-support-index',
-                            65536+1024*ids.size)) as reservation:
+                            65536 + 1024 * ids_count)) as reservation:
                         ordered, lookup, identities, nodes = [], {}, [], []
-                        for i in range(ids.size):
-                            check()
-                            identity = _scalar(ids.at(i)); P.M._sha(identity)
-                            support = supports.at(i)
-                            try:
-                                actual = support.identity()
-                                identities.append(LogicalIdentity(P.SUPPORT, actual.sha256, actual.canonical_bytes))
-                                nodes.append(support.index)
-                            finally:
-                                support.close()
-                            lookup[identity] = i; ordered.append(identity)
+                        emit = None
+                        buf = None
+                        render_scratch = None
+                        render_declined = False
+                        try:
+                            if kinds[ids.index] == T.ARRAY and supports_is_array and (sup_b - sup_a) >= ids_count:
+                                id_a = node_offsets[ids.index]
+                                for i in range(ids_count):
+                                    check()
+                                    id_node = edges[id_a + i]
+                                    if (kinds[id_node] == T.IDENT and charges[id_node] <= SCALAR_LIMIT
+                                            and budget.max_bytes - budget.reserved_bytes >= (2 << 20)):
+                                        p = payloads[id_node]
+                                        identity = access.get('id.bytes', 32 * p, 32 * (p + 1)).hex()
+                                    else:
+                                        identity = _scalar(ids.at(i))
+                                    P.M._sha(identity)
+                                    sup_node = int(edges[sup_a + i])
+                                    actual = None
+                                    if 0 < lengths[sup_node] <= 4 * T.CHUNK and not render_declined:
+                                        if render_scratch is None:
+                                            candidate_scratch = _OptionalScratch(
+                                                budget, 5 * T.CHUNK + 65536, 'partition-support-render')
+                                            if candidate_scratch.admitted:
+                                                render_scratch = candidate_scratch
+                                                del candidate_scratch
+                                                if emit is None:
+                                                    emit = record._renderer(access)
+                                                buf = bytearray()
+                                            else:
+                                                del candidate_scratch
+                                                render_declined = True
+                                        if render_scratch is not None:
+                                            buf.clear()
+                                            try:
+                                                record._check()
+                                                emit(sup_node, 0, buf, 4 * T.CHUNK)
+                                                if len(buf) <= 4 * T.CHUNK:
+                                                    actual = LogicalIdentity(
+                                                        P.SUPPORT, sha256(buf).hexdigest(), len(buf))
+                                            except _Overflow:
+                                                pass
+                                    if actual is None:
+                                        if buf is not None:
+                                            buf.clear()
+                                            buf = None
+                                        if render_scratch is not None:
+                                            del render_scratch
+                                            render_scratch = None
+                                        support = supports.at(i)
+                                        try:
+                                            got = support.identity()
+                                            actual = LogicalIdentity(P.SUPPORT, got.sha256, got.canonical_bytes)
+                                        finally:
+                                            support.close()
+                                    identities.append(actual)
+                                    nodes.append(sup_node)
+                                    lookup[identity] = i
+                                    ordered.append(identity)
+                            else:
+                                for i in range(ids_count):
+                                    check()
+                                    identity = _scalar(ids.at(i))
+                                    P.M._sha(identity)
+                                    support = supports.at(i)
+                                    try:
+                                        got = support.identity()
+                                        identities.append(LogicalIdentity(P.SUPPORT, got.sha256, got.canonical_bytes))
+                                        nodes.append(support.index)
+                                    finally:
+                                        support.close()
+                                    lookup[identity] = i
+                                    ordered.append(identity)
+                        finally:
+                            if buf is not None:
+                                buf.clear()
+                            del buf, render_scratch, emit
                         self._index = reservation.commit((tuple(ordered), MappingProxyType(lookup),
                                                           tuple(identities), tuple(nodes)))
-                    schema_scratch = T.Scratch(record.scope.run_budget, 2 << 20)
-                    _schema_gate(body, (supports.at(i) for i in range(supports.size)))
+                    schema_scratch = T.Scratch(budget, 2 << 20)
+                    if supports_is_array and (sup_b - sup_a) == len(nodes) == supports.size:
+                        _schema_gate(body, (), _support_nodes=nodes, _check=check)
+                    else:
+                        _schema_gate(body, (supports.at(i) for i in range(supports.size)),
+                                     _support_nodes=None, _check=check)
                     del schema_scratch
                 finally:
                     supports.close(); ids.close()
@@ -407,12 +674,7 @@ class PartitionV2:
     def identity(self):
         segment = getattr(self._record._columns, 'segment', None)
         if segment is not None:
-            if hasattr(segment.resolver, 'interval'):
-                segment._live()
-                segment.resolver._owner.value
-                stores = segment.resolver.stores
-                if not stores._batched():
-                    stores.assert_cached_read_safe(cancel=segment.cancel)
+            segment.check_unchanged()
         return self._record.identity()
 
     def iter_json(self, *, max_chunk_bytes=T.CHUNK):

@@ -765,12 +765,7 @@ class CompactMesh:
         """Reuse only this process's verified immutable logical identity."""
         self._check()
         if self._segment is not None:
-            self._segment._live()
-            if hasattr(self._segment.resolver, 'interval'):
-                self._segment.resolver._owner.value
-                stores = self._segment.resolver.stores
-                if not stores._batched():
-                    stores.assert_cached_read_safe(cancel=self._segment.cancel)
+            self._segment.check_unchanged()
         if self._owner is not None:
             self._owner.value
         return self._logical_identity

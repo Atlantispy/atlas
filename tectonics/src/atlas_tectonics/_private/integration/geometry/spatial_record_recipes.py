@@ -258,10 +258,10 @@ def publish_direct(store, view, *, producer, scope, cancel):
         representation_profile=CODEC_SCHEMA, scope=scope, cancel=cancel)
 
 
-def open_direct(segment, producer=None, check=lambda: None, render=True):
+def open_direct(segment, producer=None, check=lambda: None):
     """Authenticated direct segment metadata, then the exact validated record."""
     metadata = segment._owner.value['metadata']
-    return CompactRecord.from_segment(segment, canonical(metadata['codec']), check=check, render=render)
+    return CompactRecord.from_segment(segment, canonical(metadata['codec']), check=check)
 
 
 def descriptor_wire(kind, identity, segments, recipe):

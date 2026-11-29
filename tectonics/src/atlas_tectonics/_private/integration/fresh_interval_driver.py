@@ -286,7 +286,7 @@ def reopen_root(m, *, store, expected_root, budget, artifacts, phase, measuremen
 
 def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase, guard, record, save,
                            query_checkpoints, finish, measurements=None, end_geometry_provider_factory=None,
-                           require_heat_pool=False):
+                           require_heat_pool=False, output_proofs=nullcontext):
     """Run B: the same admission, then open the sealed root and advance interval 1 once.
 
     ``expected_root`` is run A's published root record. Run B re-derives the
@@ -298,7 +298,8 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
     post-advance protocol, called with the workflow still open; ``parent`` (the
     head metadata) and ``root_bytes`` are captured before the advance, so the
     runner's successor checks compare against state the advance could not touch.
-    ``measurements``: see admission.
+    ``measurements``: see admission. ``output_proofs(store)`` optionally collects
+    proofs from the advance through finish, after the parent open.
     """
     from atlas_tectonics._private.codecs.compact_restart_patch import require_capture_route
     from atlas_shared.execution import profiling as TIMING
@@ -348,16 +349,16 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
         def prepared(driver, pressure, datum, **extra):
             TIMING.checkpoint('pressure-and-force-selection-complete')
             phase('prepare-actual-force-selected-interval')
-            with m.Workflow.open(store, expected_root['workflow_id'], a.case['collar'], a.case['owner'],
-                                 a.case['funding'], budget=budget, exterior_owner=a.owner) as workflow:
-                # K9: one store-set read batch for the advance and its reopen controls: the sealed parents are
-                # checked once before and once after, and the second check comes before anything is sealed.
-                with store.store_set.read_batch():
-                    before = workflow.inspect()
-                    found = published_root(workflow, store, a)
-                    _root_differences(found, expected_root)
-                    record['root_reproduced'] = {name: found[name] for name in ROOT_IDENTITY}
-                    parent, root_bytes = dict(workflow._head), workflow._root
+            with ExitStack() as batch, ExitStack() as opened:
+                batch.enter_context(store.store_set.read_batch())
+                workflow = opened.enter_context(m.Workflow.open(store, expected_root['workflow_id'],
+                    a.case['collar'], a.case['owner'], a.case['funding'], budget=budget, exterior_owner=a.owner))
+                before = workflow.inspect()
+                found = published_root(workflow, store, a)
+                _root_differences(found, expected_root)
+                record['root_reproduced'] = {name: found[name] for name in ROOT_IDENTITY}
+                parent, root_bytes = dict(workflow._head), workflow._root
+                with output_proofs(store):
                     report, restored = m.joined._advance_current_interval(test, a.case, workflow,
                         current=a.current, parent=a.partition, owner=a.owner, driver=driver, pressure=pressure,
                         datum=datum, network=a.case['source'][0].network, force_control=m.ACTUATED_CONTROL,
@@ -377,9 +378,10 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                     m.joined._check_reopened(test, workflow, restored)
                     del restored
                     after = workflow.inspect()
-                save()
-                TIMING.checkpoint('post-publication-reopen-controls-complete')
-                return finish(workflow, before=before, after=after, parent=parent, root_bytes=root_bytes)
+                    batch.close()
+                    save()
+                    TIMING.checkpoint('post-publication-reopen-controls-complete')
+                    return finish(workflow, before=before, after=after, parent=parent, root_bytes=root_bytes)
 
         with integration_pressure_walls.parallel(parallel_policy, a.reference_execution):
             return m.check_initial_pressure_force(test, a.case, a.current, a.partition, a.owner.initial_state,
@@ -387,7 +389,8 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
 
 
 def advance_successor_interval(m, *, store, expected_root, lineage, budget, artifacts, phase, guard, record, save,
-                               query_checkpoints, finish, measurements=None, worker_selection=None):
+                               query_checkpoints, finish, measurements=None, worker_selection=None,
+                               output_proofs=nullcontext):
     """Run B of interval N >= 2: the same admission, then open the adopted interval N-1 head and advance once.
 
     ``lineage`` is the runner's sealed-lineage record (interval N-1, workflow ID, root and head
@@ -398,7 +401,7 @@ def advance_successor_interval(m, *, store, expected_root, lineage, budget, arti
     be the lineage's parent. prepared_interval_driver then advances once through r9's continuation
     seam with the joined module interval 1 ran; it opens the geometry observer and the thread
     limit itself and binds the lineage to the opened head again before any physical work.
-    ``query_checkpoints``, ``finish`` and ``measurements``: as for advance_first_interval.
+    ``query_checkpoints``, ``finish``, ``measurements`` and ``output_proofs``: as for advance_first_interval.
     """
     from atlas_tectonics._private.codecs.compact_restart_patch import require_capture_route
     require_capture_route(store)
@@ -418,18 +421,18 @@ def advance_successor_interval(m, *, store, expected_root, lineage, budget, arti
         _bind_record_scope(store, a.owner, budget)
         record['pool_widths']['widths']['heat'] = m.J.I.F.FUNCTIONS.PARALLEL.configure()    # as configured
         phase('reopen-adopted-successor-head')
-        with m.Workflow.open(store, expected_root['workflow_id'], a.case['collar'], a.case['owner'],
-                             a.case['funding'], budget=budget, exterior_owner=a.owner) as workflow, \
-                ExitStack() as batch:
-            # K9: as in advance_first_interval; closed before save() and finish, inside the checkpoint scope.
+        with ExitStack() as batch, ExitStack() as opened:
+            # K9: include the reopen in the same sealed read batch as the advance.
             batch.enter_context(store.store_set.read_batch())
+            workflow = opened.enter_context(m.Workflow.open(store, expected_root['workflow_id'],
+                a.case['collar'], a.case['owner'], a.case['funding'], budget=budget, exterior_owner=a.owner))
             before = workflow.inspect()
             found = published_root(workflow, store, a)
             _root_differences(found,expected_root)
             record['root_reproduced'] = {name: found[name] for name in ROOT_IDENTITY}
             head = workflow._head
             parent, root_bytes = dict(head), workflow._root
-            with query_checkpoints(a.heat_execution) as checkpoints:
+            with output_proofs(store), query_checkpoints(a.heat_execution) as checkpoints:
                 m.prepared_interval_driver.advance_prepared_interval(case=a.case, workflow=workflow, base=None,
                     execution=a.heat_execution, guard=guard, record=record, save=save, artifacts=artifacts,
                     query_checkpoints=checkpoints, lineage=lineage, joined_module=m.joined,

@@ -1248,18 +1248,19 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
     guard.phase('advance-exactly-one-fresh-interval')
     # Unit A: the publications inside the advance enter their proofs for finish's width pass.
     from atlas_tectonics._private.integration import width_gate as WG       # function-local: not a pressure-startup module
-    with _focused_capture(output), WG.collect_proofs(store):
+    with _focused_capture(output):
         if lineage is None:
             sealed = FRESH.advance_first_interval(m, store=store, expected_root=root_runner['root'], budget=budget,
                 artifacts=output, phase=guard.phase, guard=guard, record=record, save=save,
                 query_checkpoints=query_checkpoints, finish=finish, measurements=measurements,
-                end_geometry_provider_factory=end_provider_factory,
+                end_geometry_provider_factory=end_provider_factory, output_proofs=WG.collect_proofs,
                 **({'require_heat_pool': True} if require_heat_pool else {}))
         else:
             sealed = FRESH.advance_successor_interval(m, store=store, expected_root=root_runner['root'],
                 lineage=lineage['lineage'], budget=budget, artifacts=output, phase=guard.phase, guard=guard,
                 record=record, save=save, query_checkpoints=query_checkpoints, finish=finish,
-                measurements=measurements, worker_selection=lineage['worker_selection'])
+                measurements=measurements, worker_selection=lineage['worker_selection'],
+                output_proofs=WG.collect_proofs)
         # Only this process's entries: the loaded, older histories can no longer be a prefix.
         wall_measures.save_pose_memo(memo_path, held)    # not in a finally: a failed advance saves nothing
         return sealed

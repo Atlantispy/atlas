@@ -1361,6 +1361,27 @@ class UnlistedCandidate:
             self._failed = True
             raise
 
+    @_serial
+    def check_usable(self, *, cancel=None):
+        """Require this specific candidate to remain an open writer."""
+        if self._closed or self._failed or self._state != 'WRITING':
+            raise ContractError('candidate is not a usable writer')
+        self._owner.value
+        self._writing(cancel)
+
+    @_serial
+    def sealed_ancestor_stores(self, owners, *, cancel=None):
+        """Admit this segment's sealed inputs and record their actual lineage."""
+        self.check_usable(cancel=cancel)
+        if any(not 0 <= owner <= self.interval for owner in owners):
+            raise ContractError('segment owner is outside the candidate ancestry')
+        if self.interval in owners:
+            return None
+        for owner in sorted(owners):
+            self._reference(owner)
+            self.stores._handle(owner, cancel=cancel, validate=not self.stores._batched())
+        return self.stores
+
     def _reference(self, owner):
         if owner != self.interval:
             entry = self.stores._entry(owner)

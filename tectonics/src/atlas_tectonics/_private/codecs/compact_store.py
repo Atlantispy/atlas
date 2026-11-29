@@ -302,7 +302,7 @@ class _ArraySource:
 
 class _V3Supports:
     def __init__(self, segment, arrays, source, static, owner):
-        self.segment, self.arrays, self.source = segment, arrays, source
+        self.segment, self.arrays, self.source = segment, dict(arrays), source
         self.static, self.owner = static, owner
 
     def ident(self, index):

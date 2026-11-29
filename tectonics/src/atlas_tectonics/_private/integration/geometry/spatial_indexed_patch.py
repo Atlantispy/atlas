@@ -131,7 +131,7 @@ class IndexedSpatialSnapshot:
     _fields: tuple
     result_id: str
     _mesh: object
-    _logical_metadata: tuple
+    _logical_metadata: tuple | None
     time_s: float
     _budget: object
     _cells: object = None
@@ -141,6 +141,7 @@ class IndexedSpatialSnapshot:
     # trusted across processes, excluded from equality, and never copied by
     # dataclasses.replace (init=False): a seal belongs to the object checked.
     _verified: object = dataclass_field(default=None, init=False, compare=False, repr=False)
+    _cached_logical_metadata: tuple | None = dataclass_field(default=None, init=False, compare=False, repr=False)
 
     @property
     def nbytes(self):
@@ -210,7 +211,8 @@ def retained_snapshot(body, arrays, identity, metadata, allocation, budget, *, c
                     or S._stream_stats(body)[0] != metadata):
         raise IndexedSpatialRefused('indexed logical snapshot binding differs')
     result = IndexedSpatialSnapshot(encoded, fields, identity, view,
-        (metadata['sha256'], metadata['nbytes']), body['time_s'], budget, cells,
+        None if metadata is None else (metadata['sha256'], metadata['nbytes']),
+        body['time_s'], budget, cells,
         None if view._owner is None else view._owner.retain())
     _ = scratch
     return result
@@ -240,6 +242,8 @@ def _checked_identity(snapshot):
         size += len(part)
     identity.update(b'}')
     stats = dict(sha256=metadata.hexdigest(), nbytes=size)
+    if snapshot._logical_metadata is None and snapshot._cached_logical_metadata is None:
+        object.__setattr__(snapshot, '_cached_logical_metadata', (stats['sha256'], stats['nbytes']))
     _ = scratch
     return identity.hexdigest(), stats
 
@@ -362,6 +366,31 @@ def _reference(reference, geometry_id):
     return reference
 
 
+def _logical_metadata(snapshot):
+    from atlas_tectonics._private.integration import native_transfer as N
+    from atlas_tectonics._private.integration.geometry import spatial_transfer as S
+    from atlas_tectonics._private.codecs.mesh_tables import _decode_charge
+    if is_compact(snapshot._mesh):
+        snapshot._mesh.identity()
+    if snapshot._cells is not None:
+        snapshot._cells._live()
+    cached = snapshot._logical_metadata
+    if cached is None:
+        cached = snapshot._cached_logical_metadata
+    if cached is not None:
+        return dict(sha256=cached[0], nbytes=cached[1])
+    scratch = N._Allocation(snapshot._budget, _decode_charge(snapshot._metadata)+65536,
+                            category='indexed-spatial-metadata')
+    body = json.loads(snapshot._metadata)
+    if snapshot._cells is not None:
+        body['cells'] = snapshot._cells
+    body['thermal_mesh'] = snapshot._mesh
+    stats = S._stream_stats(body)[0]
+    object.__setattr__(snapshot, '_cached_logical_metadata', (stats['sha256'], stats['nbytes']))
+    _ = scratch
+    return stats
+
+
 def compact_record(state, *, mesh_reference):
     """Explicit persistable envelope, not a legacy full-mesh state record.
 
@@ -375,12 +404,49 @@ def compact_record(state, *, mesh_reference):
     allocation = N._Allocation(state._budget, _decode_charge(snapshot._metadata)+
                                4*N._width(dict(reference))+65536,
                                category='indexed-spatial-record')
+    logical = _logical_metadata(snapshot)
     value = dict(schema=SCHEMA, state_id=state.state_id, state=json.loads(snapshot._metadata),
-                 mesh_reference=json.loads(N._json(reference)), logical_metadata=dict(
-                     sha256=snapshot._logical_metadata[0], nbytes=snapshot._logical_metadata[1]))
+                 mesh_reference=json.loads(N._json(reference)), logical_metadata=logical)
     if snapshot._cells is not None:
         value['state']['cells'] = snapshot._cells.borrow()
     return OwnedRow(value, allocation)
+
+
+def restore_reopened(owner, record, arrays, *, body=None):
+    """Adopt an authenticated v3 segmented state on non-proving reopen without re-streaming its mesh."""
+    from atlas_tectonics._private.codecs.compact_contracts import proving
+    from atlas_tectonics._private.integration.geometry.spatial_records_patch import _OwnedDict
+    if proving() or type(record) is not _OwnedDict or not record._owners or not isinstance(arrays, dict):
+        return None
+    for item in record._owners:
+        item.value
+    state_id = record.get('state_id')
+    if (type(state_id) is not str or len(state_id) != 64
+            or any(c not in '0123456789abcdef' for c in state_id)):
+        return None
+    if body is None:
+        body = {k: v for k, v in record.items() if k != 'state_id'}
+    view = body.get('thermal_mesh')
+    cells = body.get('cells')
+    if not (is_compact(view) and getattr(view, '_segment', None) is not None and is_compact_cells(cells)):
+        return None
+    expected_names = {*owner._names, 'volume_m3'}
+    count = cell_count(cells, owner._budget)
+    if set(arrays) != expected_names or any(
+            type(a) is not np.ndarray or a.dtype != np.dtype(np.float64) or a.shape != (count,)
+            for a in arrays.values()):
+        return None
+    from atlas_tectonics._private.integration import native_transfer as N
+    from atlas_tectonics.integration.coupling.spatial_owner import SpatialExteriorState
+    selected = {name: arrays[name] for name in expected_names}
+    owner.restore(record, selected, _validate_only=True)
+    allocation = N._Allocation(owner._budget, 8192+retained_metadata_nbytes(body)+
+        sum(a.nbytes for a in selected.values())+1024*len(selected), category='indexed-spatial-state')
+    result = object.__new__(SpatialExteriorState)
+    object.__setattr__(result, '_snapshot', retained_snapshot(body, selected, state_id, None, allocation,
+                                                              owner._budget, compare=False))
+    object.__setattr__(result, '_budget', owner._budget)
+    return result
 
 
 def restore_compact(owner, envelope, arrays, *, compact_mesh, expected_mesh_reference):

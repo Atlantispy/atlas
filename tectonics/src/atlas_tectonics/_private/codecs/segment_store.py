@@ -195,7 +195,7 @@ def _resolver_usable(resolver, root_interval, cancel):
     so their named lookups walk.
     """
     if hasattr(resolver, 'interval'):
-        resolver._writing(cancel)
+        resolver.check_usable(cancel=cancel)
     else:
         requester = _requester(resolver)
         with resolver._lock:
@@ -205,7 +205,7 @@ def _resolver_usable(resolver, root_interval, cancel):
 
 def _lifecycle_checkable(resolver):
     if hasattr(resolver, 'interval'):
-        return callable(getattr(resolver, '_writing', None))
+        return callable(getattr(resolver, 'check_usable', None))
     return (callable(getattr(resolver, '_live', None)) and callable(getattr(resolver, '_allowed', None)) and
             hasattr(getattr(resolver, '_lock', None), '__enter__'))
 
@@ -531,10 +531,22 @@ class SegmentView:
         # B17: set once by _validate after the whole index is authenticated.
         self._directory = None
         self._page_outside_root_interval = False
+        writable = hasattr(resolver, 'interval')
+        candidate = getattr(resolver, 'candidate', resolver) if writable else None
+        admit = getattr(candidate, 'sealed_ancestor_stores', None)
+        self._sealed_stores = None if writable else resolver
+        self._admitting_candidate = None
+        owners = {ref.root_key.interval, ref.array_bindings.root_key.interval} if admit is not None else None
         self._owner = _metadata(resolver, ref.root_key, scope, cancel)
         # S1: the whole-index validation walk is one sealed read batch.
         with self._sealed_read():
-            self._validate()
+            self._validate(owners)
+        if owners is not None and not self._page_outside_root_interval:
+            self._sealed_stores = admit(owners, cancel=cancel)
+            if self._sealed_stores is not None:
+                # The facade still supplies width proofs and reads. Its next writer
+                # cannot inherit the cache authority granted by this candidate.
+                self._admitting_candidate = candidate
 
     @property
     def info(self):
@@ -546,57 +558,60 @@ class SegmentView:
     def _live(self):
         cancel_check(self.cancel)
 
-    def cache_identity(self):
-        """Bind cache ranges to the catalog's sealed file identities.
-
-        Candidate readers have no immutable file identity and cannot use this
-        cache path. The record key also binds this view's exact SegmentRef.
-        """
+    def _active_sealed_stores(self):
         self._live()
-        if hasattr(self.resolver, 'interval'):
+        if self._admitting_candidate is not None:
+            self._admitting_candidate.check_usable(cancel=self.cancel)
+        elif self._sealed_stores is self.resolver and getattr(self.resolver, 'candidate', None) is not None:
+            raise ContractError('sealed segment resolver became a candidate')
+        return self._sealed_stores
+
+    def cache_identity(self):
+        """Bind cache ranges to the catalog's sealed file identities."""
+        stores = self._active_sealed_stores()
+        if stores is None:
             return None
         return sha256(b'atlas.segment-cache-catalog.v1\0' + canonical(dict(
-            workflow_id=self.resolver.workflow_id,
-            catalog_digest=self.resolver.catalog_digest))).digest()
+            workflow_id=stores.workflow_id, catalog_digest=stores.catalog_digest))).digest()
 
     def check_unchanged(self):
         # Same checks as before (closed, cancel, sealed resolver, fresh file
         # identities outside a verified read), with _live inlined: this runs
         # once per decoded scalar on the sealed path.
         with self._read_lock:
-            if self.cancel is not None and self.cancel.is_set():
-                raise CancelledError('segmented operation cancelled')
-            # Inside the store set's read batch on this thread the batch owns the file checks: it checks
-            # every verified sealed file before and after, and nothing leaves it before the after-check.
-            batched = getattr(self.resolver, '_batched', None)
-            if not self._read_depth and not (batched is not None and batched()):
-                self.resolver.assert_cached_read_safe(cancel=self.cancel)
-
-    def _light_unchanged(self):
-        if self.cancel is not None and self.cancel.is_set():
-            raise CancelledError('segmented operation cancelled')
+            stores = self._active_sealed_stores()
+            in_file_batch = stores is not None and self._read_depth
+            if stores is None:
+                stores = self.resolver
+                if hasattr(stores, 'interval'):
+                    stores.check_usable(cancel=self.cancel)
+                    stores = stores.stores
+            # The outer verified read already owns the file checks on this thread.
+            batched = getattr(stores, '_batched', None)
+            if not in_file_batch and not (batched is not None and batched()):
+                stores.assert_cached_read_safe(cancel=self.cancel)
 
     @contextmanager
-    def _file_batch(self):
+    def _file_batch(self, stores):
         # S1: before/after file-identity checks of the whole sealed store set,
         # with per-call manifest/chunk identity checks skipped inside. The
         # closing check also runs when the body fails (S1 refuter): a changed
         # file refuses with ContractError chained from the body's error, so
         # a KeyError never escapes as 'absent' from a changed file.
-        batch = getattr(self.resolver, 'read_batch', None)
+        batch = getattr(stores, 'read_batch', None)
         if batch is not None:
             with batch(cancel=self.cancel):
                 yield
             return
-        self.resolver.assert_cached_read_safe(cancel=self.cancel)
+        stores.assert_cached_read_safe(cancel=self.cancel)
         try:
             yield
         except Exception as error:
-            _refuse_if_changed(self.resolver, error)
+            _refuse_if_changed(stores, error)
             raise
 
     def _sealed_read(self):
-        return nullcontext() if hasattr(self.resolver, 'interval') else self.verified_read()
+        return nullcontext() if self._sealed_stores is None else self.verified_read()
 
     @contextmanager
     def verified_read(self):
@@ -611,14 +626,11 @@ class SegmentView:
         closing identity check also runs when the body fails (S1 refuter).
         """
         with self._read_lock:
-            self._live()
-            sealed = not hasattr(self.resolver, 'interval')
+            stores = self._active_sealed_stores()
             outer = not self._read_depth
             pin = self._owner.retain() if outer else None
             try:
-                if sealed:
-                    self._light_unchanged()
-                with (self._file_batch() if sealed and outer else nullcontext()):
+                with (self._file_batch(stores) if stores is not None and outer else nullcontext()):
                     self._read_depth += 1
                     try:
                         yield
@@ -627,10 +639,7 @@ class SegmentView:
                 # A failed body keeps its original error unless the batch's
                 # closing identity check (run on failure too) refuses.
                 # Successful results are withheld until that check passed.
-                if sealed:
-                    self._light_unchanged()
-                else:
-                    self._live()
+                self._active_sealed_stores()
             finally:
                 if pin is not None:
                     pin.close()
@@ -735,12 +744,12 @@ class SegmentView:
         return self.scope.reserve(ChargeSpec('segment-binding-directory-build', worst),
                                   required=False, cancel=self.cancel)
 
-    def _validate(self):
+    def _validate(self, owners):
         building = self._directory_reservation()
         try:
             starved = False
             try:
-                collected = self._validate_walk({} if building is not None else None)
+                collected = self._validate_walk({} if building is not None else None, owners)
             except MemoryLimitError:
                 if building is None:
                     raise
@@ -754,7 +763,7 @@ class SegmentView:
                 building.close()
                 building = None
                 gc.collect()
-                collected = self._validate_walk(None)
+                collected = self._validate_walk(None, owners)
             if collected is not None and not self._page_outside_root_interval:
                 # Only now is every leaf authenticated (walk complete, Merkle
                 # root equal): freeze, book the measured size, then release
@@ -769,7 +778,7 @@ class SegmentView:
             if building is not None:
                 building.close()
 
-    def _validate_walk(self, collected):
+    def _validate_walk(self, collected, owners):
         """The opening walk's checks; fills and returns collected (None: no directory)."""
         arrays = logical = ordinal = 0
         previous = None
@@ -777,6 +786,8 @@ class SegmentView:
         expected_count = 0
         for entry in self._entries(validate=True):
             body = entry['content']
+            if owners is not None and entry['owner'] is not None:
+                owners.add(entry['owner'])
             ordinal += 1
             if previous is None or body['name'] != previous['name']:
                 arrays += 1
