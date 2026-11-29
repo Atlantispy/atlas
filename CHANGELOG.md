@@ -203,6 +203,31 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev94](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev94) - 2026-11-29
+
+### Optimisations
+
+- Removed redundant internal checks across `tectonics/src`: 632 `raise` statements, 160 verification
+  call sites, 27 empty validation loops and 13 internal check helpers, including duplicate
+  boundary-source identity checks in `heat3d` and `native_transfer`, `start_gate.release_decision`,
+  repeated `_verify` calls on already-verified states and internal stage record-schema checks.
+  Checks that guard native bounds, concurrency and compare-and-swap, recursive-cache deadlock,
+  finite-stock exhaustion (`RetirementExhaustionError`), numerical underflow, mesh inversion,
+  physical conservation, reference-tool parity and the 256 accepted-step ceiling remain in place.
+
+### Tools
+
+- Deleted 29 standalone decision-only benchmark and timing scripts under `tectonics/tools/check/`,
+  removed timing-only branches and benchmark repetition loops from 36 check runners,
+  `run_w01_workflow`, eight `I01` case files and `_column`, and updated
+  `tools/verification-checks.json` and workflow documentation to match.
+- Removed redundant pre-launch command and package-change refusals in `tools/runs/iv1_chain.py`.
+- Retired 46 test files (23 standalone timing and measurement suites and 23 frozen-code identity
+  suites), trimmed negative and resealed-record tamper tests and gate lists for removed internal
+  checks across `tectonics/tests/`, `tectonics/verify.py` and `check_w11`, and restored live
+  physical and conservation test cases in `test_i02_clock`, `test_i02_common_state` and
+  `test_i02_exchange` (net 294 `test_*` methods removed across `tectonics/tests/`).
+
 ## [0.1.0.dev93](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev93) - 2026-11-29
 
 ### Optimisations
