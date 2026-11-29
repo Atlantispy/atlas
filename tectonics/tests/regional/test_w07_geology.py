@@ -174,7 +174,7 @@ class ExternalPressureTests(unittest.TestCase):
         self.assertEqual(dict(loaded.descriptor(), external_pressure_pa=0.), zero.descriptor())
         for name in zero.array_names:
             assert_array_equal(loaded.array(name), zero.array(name))
-        for unsupported in (float('nan'),):
+        for unsupported in (-1., float('nan')):
             with self.subTest(value=unsupported), self.assertRaises(TectonicsError):
                 bind_regional_geology(state, **dict(kwargs, external_pressure_pa=unsupported))
 

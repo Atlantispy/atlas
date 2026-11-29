@@ -182,7 +182,7 @@ class RefusalTests(Base):
     def test_window_and_direct_execution_guards(self):
         kappa = np.full(self.prep.size, 2.)
         force = w.respond(self.prep, LAW, kappa, RATE)["force"]
-        for allowance in (.051, np.nan, True):
+        for allowance in (-.01, .051, np.nan, True):
             with self.subTest(allowance=allowance), self.assertRaises(ValueError):
                 w.rate_envelope(self.prep, LAW, kappa, force, allowance,
                                 rate_guess=RATE, policy=POLICY)
@@ -218,6 +218,8 @@ class RefusalTests(Base):
                             (("representation", "max_axial_strain"), .2),
                             (("representation", "temperature"), "Eulerian geotherm"),
                             (("representation", "elastic_modulus_pa"), 1e11),
+                            (("weakening", "cohesion_factor"), 0.),
+                            (("weakening", "friction_factor"), 1.5),
                             (("policy", "max_steps"), 257)):
             bad = copy.deepcopy(SPEC)
             bad[path[0]][path[1]] = value

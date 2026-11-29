@@ -859,6 +859,16 @@ class PredeclaredControls(_FamilyChecks, unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(P.PortRefused) as caught:
                 F.family_columns(family, support, header(**changes), used)
             self.assertEqual((caught.exception.code, caught.exception.detail), (code, detail))
+        # Mismatched datums (review ports-03): another mantle fill or reference temperature, even when the header
+        # names that datum, would put a density jump at the base of the lithosphere: refused, never rebuilt.
+        for change in (dict(mantle_density_kg_m3=3200.), dict(mantle_density_kg_m3=3190.),
+                       dict(reference_temperature_k=273.15)):
+            mismatched = D.Datum(**dict(CASE['gpe_hemispheres']['datum'], **change))
+            for named in (mismatched, datum):
+                with self.subTest(change=change, named=named is datum), \
+                        self.assertRaises(P.PortRefused) as caught:
+                    F.family_columns(family, support, header(datum_id=D.datum_id(named)), mismatched)
+                self.assertEqual((caught.exception.code, caught.exception.detail), (P.STALE_IDENTITY, 'datum_id'))
 
 
 

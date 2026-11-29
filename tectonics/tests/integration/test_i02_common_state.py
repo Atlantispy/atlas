@@ -294,29 +294,47 @@ class RefusalTests(Limited):
         })
 
     def test_wrong_units_refuse(self):
-        rebuild = FIX["rebuild"]
+        thermal, rebuild = FIX["thermal"], FIX["rebuild"]
         km, ids = cohorts(FIX["key"][0], LAYERED_ORIGIN, scale=1e-3)
         kilojoules = copy.deepcopy(rebuild)
         for prop in kilojoules["props"]:
             prop["heat_capacity_j_kg_k"] /= 1e3
         self.refuses({
             "declared_unit_system": lambda: identity(unit_system="CGS: cm, g, s"),
+            "capacity_in_kilojoules": lambda: reference(therm=thermal_side(
+                thermal, rebuild, capacity=np.asarray(thermal.capacity)/1e3)),
+            "heat_capacity_input_in_kilojoules": lambda: reference(therm=thermal_side(thermal, kilojoules)),
         })
 
     def test_wrong_support_and_reference_refuse(self):
-        base, thermal, key = FIX["base"], FIX["thermal"], FIX["key"]
+        base, thermal, key, rebuild = FIX["base"], FIX["thermal"], FIX["key"], FIX["rebuild"]
         stale = copy.deepcopy(key[0])
         stale[0]["temperature_k"] = [t+1e-9 for t in stale[0]["temperature_k"]]
         wet = copy.deepcopy(key[0])
         wet[0]["pore_pressure_pa"] = [0., 1e6]
         stretched = fs.column_at(base, fs.coefficients(base), 1.1, np.array(thermal.steady_k))
         other, _ = w.base_prepare(CTX["weak"], order=8, offset_k=1.)
+        thick = [layer["thickness_m"] for layer in key[0]]
+        dens = [layer["density_kg_m3"] for layer in key[0]]
+        foreign = heat.prepare_thermal(*heat.geometry(thick[::-1], 8), thick[::-1], CTX["heat"]["thermal_layers"],
+                                       dens, CTX["heat"]["boundaries"], mechanical_fingerprint=base.fingerprint)
         _, coarse, _, _ = fs.layered(CTX, 4)
         plain, ids = cohorts(key[0], LAYERED_ORIGIN)
         self.refuses({
             "stretched_preparation_as_reference": lambda: reference(mech=mechanical(stretched, key)),
             "stretched_arrays_under_reference_identity": lambda: reference(mech=mechanical(
                 base, key, depth_m=stretched.depth_m, weight=stretched.weight, thickness_m=stretched.thickness_m)),
+            "same_size_foreign_support": lambda: reference(therm=thermal_side(foreign, rebuild)),
+        })
+
+    def test_wrong_provider_and_duplicate_ownership_refuse(self):
+        thermal, rebuild = FIX["thermal"], FIX["rebuild"]
+        self.refuses({
+            "thermal_provider": lambda: reference(therm=thermal_side(thermal, rebuild,
+                                                                    provider="corrected-G25 common Gibbs")),
+            "reservoir_claims_the_column_basis": lambda: build(
+                reservoirs=reservoir(enthalpy_source=I.COLUMN_THERMAL_BASIS), basis=I.COLUMN_THERMAL_BASIS),
+            "reservoir_copies_crust": lambda: build(reservoirs=reservoir(node_kinds=("crust",)), basis=BASIS),
         })
 
     def test_unsupported_closure_policy_and_schedule_refuse(self):
@@ -333,9 +351,11 @@ class RefusalTests(Limited):
             "nonfinite_policy": lambda: settings(policy=dict(pol, energy_relative=float("nan"))),
             "steps_beyond_ceiling": lambda: settings(schedule=dict(duration_s=1e14, steps=257)),
             "fractional_steps": lambda: settings(schedule=dict(duration_s=1e14, steps=2.)),
+            "zero_duration": lambda: settings(schedule=dict(duration_s=0., steps=16)),
             "duration_beyond_horizon": lambda: settings(schedule=dict(duration_s=1.1e14, steps=16)),
             "empty_weakening_interval": lambda: settings(law=dict(law, start=3.)),
             "strengthening_law": lambda: settings(law=dict(law, cohesion_factor=1.5)),
+            "drive_without_drag": lambda: settings(drive=dict(dataclasses.asdict(DRIVE), drag_pa_s=0.)),
             "amplified_heat": lambda: settings(heat_fractions=(1.5, 1.)),
         })
 
@@ -354,6 +374,7 @@ class RefusalTests(Limited):
         mech = mechanical(base, FIX["key"])
         self.refuses({
             "lithostatic_density": lambda: reference(mech=dict(mech, density=None)),
+            "reservoirs_without_basis": lambda: I.initial_state(**dict(common, reservoirs=reservoir())),
             "missing_unit_declaration": lambda: identity(unit_system=None),
         })
 

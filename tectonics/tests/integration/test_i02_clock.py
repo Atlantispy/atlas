@@ -294,6 +294,9 @@ class ClockTests(Limited):
         self.assertEqual(ledger.head().accepted_steps, 8)
 
     def test_unresolvable_schedules_and_malformed_controls_refuse(self):
+        dense = F.root(STEPS, duration=1.6, start=2.**50-.125, prepared=FIX['prepared'])
+        with self.assertRaisesRegex(L.LedgerError, 'not all distinct'):
+            self.ledger(dense)                                         # refused before any history exists
         ledger, _ = self.ledger()
         clock = K.Clock(ledger)
         for request in (dict(deadline='soon'),

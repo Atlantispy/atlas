@@ -56,8 +56,6 @@ class Base(unittest.TestCase):
 class CaseTests(unittest.TestCase):
     def test_case_refuses_unadmitted_inputs(self):
         for name, path, value in f.CASE_MUTATIONS:
-            if name in ("widened_stretch", "widened_temperature"):
-                continue
             with self.subTest(name), self.assertRaises(ValueError):
                 f.validate_case(f.mutated(SPEC, path, value))
 
@@ -379,8 +377,15 @@ class RefusalTests(Base):
         self.assert_same_prefix(capped, prefix(k), "REFUSED_TEMPERATURE_WINDOW")
 
     def test_direct_api_guards(self):
-        cases = dict(no_steps=dict(steps=0), too_many_steps=dict(steps=257), float_steps=dict(steps=2.),
-                     theta_shape=dict(theta0=np.zeros(3)))
+        cases = dict(
+            no_steps=dict(steps=0), too_many_steps=dict(steps=257), float_steps=dict(steps=2.),
+            wide_stretch=dict(window=dict(WINDOW, stretch=[.5, 1.4])),
+            wide_temperature=dict(window=dict(WINDOW, temperature_k=[273., 1700.])),
+            window_without_reference=dict(window=dict(WINDOW, stretch=[1.1, 1.4])),
+            guard=dict(temperature_step_k=6.), amplified_heat=dict(fractions=(1.5, 1.)),
+            theta_shape=dict(theta0=np.zeros(3)),
+            initial_outside_window=dict(theta0=np.full(self.base.size, 1000.)),
+            conduction_off_with_fixed_temperatures=dict(conduction=False))
         for name, kw in cases.items():
             with self.subTest(name), self.assertRaises(ValueError):
                 self.call(**dict(dict(steps=2), **kw))

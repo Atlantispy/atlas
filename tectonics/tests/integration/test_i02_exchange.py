@@ -363,6 +363,10 @@ class AccountingTests(Limited):
         self.addCleanup(store.close)
         ledger, root = L.Ledger.create(store, big, exteriors=EXTERIORS)
         s1 = I.Continuation(big).advance(big, 1).state
+        for proposal in (transfer('tiny-in', 'inflow', 'store-b', 5000., 0., 0.),
+                         transfer('tiny-out', 'store-a', 'outflow', 4e-16, 0., 0.)):
+            with self.subTest(proposal.label), self.assertRaisesRegex(L.LedgerError, 'resolution'):
+                ledger.commit(root, (s1,), (proposal,))
         batch = tuple(transfer('in-%d' % i, 'inflow', 'store-b', 5000., 0., 0.) for i in range(64))
         commit = ledger.commit(root, (s1,), batch)                          # 320 t as one exact change: booked
         exchange = ledger.exchange(commit)
