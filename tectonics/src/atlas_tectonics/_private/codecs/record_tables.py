@@ -1736,6 +1736,7 @@ class RecordBuilder:
         try:
             builder.digest, builder.length = sha256(), 0
             node = builder.add(value)
+            builder._flush()
             owner = Scratch(builder.work_budget, 1024+4*len(record_schema))
             result = _BuiltNode(builder._build_token, node,
                 LogicalIdentity(record_schema, builder.digest.hexdigest(), builder.length), owner)

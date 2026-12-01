@@ -329,10 +329,16 @@ def as_native_with_record(support):
     if type(support) is not CompactSupport:
         return support, None
     D, ref = P._native(), support._ref
-    P._size(ref._view, ref, P.MAX_NATIVE_SUPPORT_BYTES)
     from atlas_tectonics._private.codecs.record_views import RecordRef
+    is_record = isinstance(ref, RecordRef)
+    if is_record:
+        ref._live()
+        ref._view._live()
+    else:
+        ref._view._check()
+    P._size(ref._view, ref, P.MAX_NATIVE_SUPPORT_BYTES)
     owned = (ref.export(max_logical_bytes=P.MAX_NATIVE_SUPPORT_BYTES, max_owned_bytes=256 << 20)
-             if isinstance(ref, RecordRef) else ref._view.legacy_record(ref))
+             if is_record else ref._view.legacy_record(ref))
     result = D._issue(D.DifferentialSupport, owned.value, support._resource)
     if result.support_id != support.support_id:
         raise ValueError('materialised native support identity differs')
@@ -345,10 +351,31 @@ def as_native(support):
     return as_native_with_record(support)[0]
 
 
+class _ConstraintRef:
+    """Lazy reference to one constraint inside a retained support RecordRef."""
+    __slots__ = ('_support_ref', '_name')
+
+    def __init__(self, support_ref, name):
+        self._support_ref = support_ref
+        self._name = name
+
+    def export(self, *, max_logical_bytes, max_owned_bytes):
+        constraints = self._support_ref.field('constraints')
+        try:
+            target = constraints.field(self._name)
+            try:
+                return target.export(max_logical_bytes=max_logical_bytes,
+                                     max_owned_bytes=max_owned_bytes)
+            finally:
+                target.close()
+        finally:
+            constraints.close()
+
+
 def owned_constraint(value):
     """A retained DAG definition decoded and owned while borrowed; others unchanged."""
     from atlas_tectonics._private.codecs.record_views import RecordRef
-    if isinstance(value, RecordRef):
+    if isinstance(value, (RecordRef, _ConstraintRef)):
         return value.export(max_logical_bytes=P.MAX_NATIVE_SUPPORT_BYTES, max_owned_bytes=256 << 20)
     if type(value) is NodeRef:
         return value._view.legacy_record(value)
@@ -383,12 +410,19 @@ def project_compact(rows, support):
         for part in parts:
             for name, _sign in part['constraints']:
                 used.add(name)
+        from atlas_tectonics._private.codecs.record_views import RecordRef
         definitions = {}
-        root = handle._ref.field('constraints')
-        for name, value in source.items():
-            if name in used:
-                R._json_definition(value)
-                definitions[name] = root.field(name)
+        if isinstance(handle._ref, RecordRef):
+            for name, value in source.items():
+                if name in used:
+                    R._json_definition(value)
+                    definitions[name] = _ConstraintRef(handle._ref, name)
+        else:
+            root = handle._ref.field('constraints')
+            for name, value in source.items():
+                if name in used:
+                    R._json_definition(value)
+                    definitions[name] = root.field(name)
         projected = [{k: v for k, v in part.items() if k in R._PART} for part in parts]
         view = {k: (definitions if k == 'constraints' else projected if k == 'components' else v)
                 for k, v in record.items() if k in R._ROW}

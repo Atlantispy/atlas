@@ -284,7 +284,7 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
                         json.dump(diagnostic, stream, sort_keys=True, indent=2, allow_nan=False)
                         stream.write('\n')
             raise
-        finite = owner._finite.restore(spatial_state.record()['finite_stock_state'])
+        finite = owner._finite.restore(owner._bound(spatial_state)['finite_stock_state'])
         radius = Q(sphere.network.sphere.radius_m)
         folder = os.environ.get('ATLAS_FOCUSED_ARTIFACT_DIR')
         # Save the small converged-force/source audit BEFORE the expensive ALE

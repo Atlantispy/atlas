@@ -1006,7 +1006,10 @@ class CollarWorkflow:
             wall_measures.descriptor()
         else:
             differential_interval.record()
-            cast('DifferentialPartition', differential_partition).record()
+            if getattr(differential_partition, '_compact', None) is not None:
+                _COMPACT_PARTITION.PN.partition_fields(differential_partition, ('scope',)).value
+            else:
+                cast('DifferentialPartition', differential_partition).record()
         graph = (self._exterior_owner.close_graph(self._exterior_state, source_flow_stage, bounds)
                  if differential_interval is None else self._validate_differential_solution(
                      differential_solution, source_flow_stage, differential_interval, differential_partition, bounds))

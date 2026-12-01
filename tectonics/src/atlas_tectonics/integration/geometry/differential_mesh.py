@@ -197,10 +197,10 @@ def _compact_witness(box, encoded, component, posed, layer):
         offset, error = sign*W._decode(item['offset']), W._decode(item['error_euclidean'])
         slack = O._dot(normal, point)-offset-error*sum(map(abs, point))
         rate = lipschitz*(sum(map(abs, normal))+3*error)
+        if slack <= 0:
+            raise V.VolumeError('certified witness has no strict physical constraint neighbourhood')
         if rate:
             delta = min(delta, slack/(2*rate))
-        elif slack <= 0:
-            raise V.VolumeError('certified witness has no strict physical constraint neighbourhood')
         constraints.append((normal, offset, error))
     span = max(b-a for a, b in zip(box.lower_m, box.upper_m))
     scale = 1

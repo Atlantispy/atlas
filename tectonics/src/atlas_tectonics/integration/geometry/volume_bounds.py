@@ -37,6 +37,11 @@ _BOX_RINGS = ((4, 6, 7, 5), (0, 1, 3, 2),
               (1, 5, 7, 3), (0, 2, 6, 4))
 
 
+def _keep_bytes(values, objects=0, *, bits=None):
+    measure = V._bits if bits is None else bits
+    return 1024+128*len(values)+128*objects+4*sum((measure(v)+7)//8 for v in values)
+
+
 class _Arena:
     """One operation's retained scratch and cumulative finite-work admission."""
     def __init__(self, resource):
@@ -73,7 +78,7 @@ class _Arena:
         self.work_units += count
 
     def keep(self, values, objects=0):
-        self._retain(1024+128*len(values)+128*objects+4*sum((V._bits(v)+7)//8 for v in values))
+        self._retain(_keep_bytes(values, objects))
 
     def _retain(self, size, category='curved-volume-scratch'):
         # One scratch-retention policy for both exact routes. The native twin
@@ -305,7 +310,7 @@ def _owned_box(cell, arena):
     with _arithmetic(cell._geometry(), arena.resource):
         poly = _box(cell)
         values = tuple(v for point in _points(poly) for v in point)
-        size = 1024+128*len(values)+128*sum(map(len, poly))+4*sum((V._bits(v)+7)//8 for v in values)
+        size = _keep_bytes(values, sum(map(len, poly)))
         with ExitStack() as pending:
             pending.enter_context(arena.resource.reserve(size, category='curved-volume-scratch'))
             _own(poly, arena)

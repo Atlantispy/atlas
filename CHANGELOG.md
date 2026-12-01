@@ -203,6 +203,15 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev98](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev98) - 2026-12-01
+
+### Bugfixes
+
+- Resolve compact spatial state bindings via `owner._bound(spatial_state)` on successor continuation and read compact partition `scope` via `partition_fields` in `CollarWorkflow.advance_spatial`.
+- Flush pending canonical bytes in `RecordBuilder.append` before issuing `_BuiltNode` `LogicalIdentity` digests, hold one carrier reference in `PartitionV2.support`, and defer constraint `RecordRef` exports via `_ConstraintRef`.
+- Bound rolling leaf totals scratch in `moving_interface_moments.integrate` via shared `volume_bounds._keep_bytes` sizing, restore `_ComplementaryCut` certificate propagation and single-contact `cp_state` across `IM.integrate` and `_refine`, skip zero-area collinear on-cut segments in `_clip`, and keep `_invariant_edge_plane` containment active when `face` is `None`.
+- Construct shared pure-dyadic `2^-96` `SO(3, Q)` constraint poses across rotation-segment chains in `_make_mesh_constraint_pose` (booking cached chain entries in the enclosing `B._Arena` and sharing `_pose_edge_cross` with `_constraint_pose`) and check non-positive witness slack before rate scaling in `differential_mesh._compact_witness` (verified on focused boundary, budget, and retained two-cell thermal-overlap checks; full Interval 2 run verification and scientific acceptance remain separate).
+
 ## [0.1.0.dev97](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev97) - 2026-11-29
 
 ### Tectonics

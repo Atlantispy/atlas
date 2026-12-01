@@ -222,7 +222,7 @@ class PreparedDifferentialIteration:
             self._funding, self._collar, self._state = funding, collar, state
             self._spatial_owner, self._spatial_state = spatial_owner, spatial_state
             self._initial_driver, self._pressure = initial_driver, pressure
-            self._finite = spatial_owner._finite.restore(spatial_state.record()['finite_stock_state'])
+            self._finite = spatial_owner._finite.restore(spatial_owner._bound(spatial_state)['finite_stock_state'])
             self._supplies, self._sinks = tuple(supplies), tuple(sinks)
             self._prior, self._duration, self._end_step = prior_interval, float(duration), end_step
             self._budget, self._attempts, self._last_interval_id, self._last_partition_id = budget, 0, None, None

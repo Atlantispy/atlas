@@ -756,33 +756,49 @@ def _clip(poly, line, identity, J, incidence=None, guard=None, classification=No
     previous = poly[-1]
     old, _ = value(previous, len(poly)-1)
     old_inside = inside(old, len(poly)-1)
+    tag_last = False
     for index, point in enumerate(poly):
         current, proved = value(point, index)
         current_inside = inside(current, index)
+        skip_on_cut = False
         if current_inside != old_inside:
             # An exactly on-cut endpoint IS the crossing, including when the
             # other endpoint departs only on the open time interval. Retain
             # all its incidence identities; interpolating would form 0/0.
             on_cut = previous if old == J.z else point if current == J.z else None
-            active = on_cut[2] if on_cut is not None else (previous[2] & point[2]) - {_PHYSICAL_ORIGIN}
-            crossing = on_cut[:2] if on_cut is not None else None
-            if (crossing is None and origin_crossing is not None and
-                    strict(old, (index-1) % len(poly), old_inside) and strict(current, index, current_inside)):
-                crossing = origin_crossing(identity, active, strict_crossing=True)
-                if crossing is not None:
-                    active = active | {_PHYSICAL_ORIGIN}
-            if crossing is None and intersection is not None:
-                crossing = intersection(line, active)
-            if crossing is None:
-                fraction = J.div(old, J.sub(old, current))
-                crossing = tuple(J.add(previous[j], J.mul(fraction, J.sub(point[j], previous[j]))) for j in range(2))
-            out.append((*crossing, active | {identity}))
+            if on_cut is point and current_inside:
+                skip_on_cut = True
+            elif on_cut is previous and old_inside:
+                skip_on_cut = True
+                if index > 0:
+                    out[-1] = (*out[-1][:2], out[-1][2] | {identity})
+                else:
+                    tag_last = True
+            if not skip_on_cut:
+                active = on_cut[2] if on_cut is not None else (previous[2] & point[2]) - {_PHYSICAL_ORIGIN}
+                crossing = on_cut[:2] if on_cut is not None else None
+                if (crossing is None and origin_crossing is not None and
+                        strict(old, (index-1) % len(poly), old_inside) and strict(current, index, current_inside)):
+                    crossing = origin_crossing(identity, active, strict_crossing=True)
+                    if crossing is not None:
+                        active = active | {_PHYSICAL_ORIGIN}
+                if crossing is None and intersection is not None:
+                    crossing = intersection(line, active)
+                if crossing is None:
+                    fraction = J.div(old, J.sub(old, current))
+                    crossing = tuple(J.add(previous[j], J.mul(fraction, J.sub(point[j], previous[j]))) for j in range(2))
+                out.append((*crossing, active | {identity}))
         if current_inside:
             # An explicit identity bypassed the first proof, so keep its first call here.
             if proved is None:
                 proved = incidence is not None and incidence(identity, point[2])
-            out.append((*point[:2], point[2] | {identity}) if proved else point)
+            if proved or skip_on_cut or (index == len(poly)-1 and tag_last):
+                out.append((*point[:2], point[2] | {identity}))
+            else:
+                out.append(point)
         previous, old, old_inside = point, current, current_inside
+    if len(out) < 3 or (all(identity in p[2] for p in out) and any(q[0][0] > 0 or q[0][1] < 0 for q in line[:2])):
+        return ()
     return tuple(out)
 
 
@@ -1018,7 +1034,7 @@ def _shared_ray_paths(record, face=None, arena=None, *, rigid_path=None):
     rectangle_axes = set()
     fixed = {name: (G._load_vec(c['normal']), G.W._decode(c['offset']))
              for name, c in record['constraints'].items() if c['kind'] == 'fixed-plane'}
-    if arena is not None and face is not None:
+    if arena is not None:
         # A declared moving edge may retain one exact unoriented plane even
         # though its authored rays move within it. Other known ray paths can
         # then be proved contained without claiming their histories identical.

@@ -641,17 +641,13 @@ class PartitionV2:
 
     def support(self, index):
         self.support_id(index)
-        root = self._record.root()
-        supports = root.field('supports')
-        try:
-            result = supports.at(index)
-            # Domain provenance for native routing consumers. The genuine
-            # reference still owns its generic record and complete ancestry.
-            result._partition = self
-            return result
-        finally:
-            # The returned child owns its ancestry; explicit close would refuse.
-            del supports, root
+        self._record._live()
+        from atlas_tectonics._private.codecs.record_views import RecordRef
+        result = RecordRef(self._record, self._index.value[3][index])
+        # Domain provenance for native routing consumers. Direct construction
+        # keeps one retained record share per support handle instead of three.
+        result._partition = self
+        return result
 
     def support_by_id(self, identity):
         return self.support(self._index.value[1][identity])

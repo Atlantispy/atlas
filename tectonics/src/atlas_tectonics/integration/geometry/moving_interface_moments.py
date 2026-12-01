@@ -16,11 +16,13 @@ The second cone line at an authored chart corner, and any line that always
 holds a boundary ray of the face, take whole-leaf signs from exact identities.
 SPDX-License-Identifier: AGPL-3.0-only
 """
+from contextlib import ExitStack
 from fractions import Fraction as Q
 import heapq
 from itertools import combinations
 
 from . import volume as V, volume_overlap as O
+from . import volume_bounds as B
 from . import moving_face_moments as T
 from . import circular_moments as C
 from . import rigid_intersection as RI
@@ -1384,36 +1386,47 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                 serial += 1
                 heapq.heappush(queue, (-error, serial, a, b, level, values, known, located))
         push(Q(0), duration, 0, initial, None, located)
-        while queue and any(hi-lo > width for (lo, hi), width in zip(totals, widths)) and leaves < max_leaves:
-            _, _, a, b, level, old, known, located = heapq.heappop(queue)
-            parts = None
-            if located is not None:
-                # Split AT the certified event, not blindly at the midpoint:
-                # each side inherits its proved sign and the short bracket
-                # stays with the original kernel. Every part is a real leaf.
-                t1, t2, key, before, after = located
-                parts = [(lo, hi, sign, resolved) for lo, hi, sign, resolved in
-                         ((a, t1, before, True), (t1, t2, None, False), (t2, b, after, True)) if lo < hi]
-                if (not a <= t1 <= t2 <= b or 2*(t2-t1) > b-a or len(parts) < 2 or
-                        leaves+len(parts)-1 > max_leaves):
-                    parts = None
-            if parts is None:
-                middle = (a+b)/2
-                key = None
-                parts = [(a, middle, None, True), (middle, b, None, True)]
-            children = []
-            for ca, cb, sign, resolved in parts:
-                inherited = known if sign is None else {**(known or {}), key: sign}
-                values, found = leaf(ca, cb, level+1, inherited, resolved)
-                arena.keep((ca,cb,*(q for pair in values for q in pair)),8)
-                children.append(values)
-                push(ca, cb, level+1, values, inherited, found)
-            with V._work(tuple(q for pair in old for q in pair)+tuple(
-                    q for values in children for pair in values for q in pair), arena.resource, pairs=16, convert_values=False):
-                for i in range(2):
-                    for j in range(2):
-                        totals[i][j] += sum(values[i][j] for values in children)-old[i][j]
+        totals_lease = ExitStack()
+        try:
+            while queue and any(hi-lo > width for (lo, hi), width in zip(totals, widths)) and leaves < max_leaves:
+                _, _, a, b, level, old, known, located = heapq.heappop(queue)
+                parts = None
+                if located is not None:
+                    # Split AT the certified event, not blindly at the midpoint:
+                    # each side inherits its proved sign and the short bracket
+                    # stays with the original kernel. Every part is a real leaf.
+                    t1, t2, key, before, after = located
+                    parts = [(lo, hi, sign, resolved) for lo, hi, sign, resolved in
+                             ((a, t1, before, True), (t1, t2, None, False), (t2, b, after, True)) if lo < hi]
+                    if (not a <= t1 <= t2 <= b or 2*(t2-t1) > b-a or len(parts) < 2 or
+                            leaves+len(parts)-1 > max_leaves):
+                        parts = None
+                if parts is None:
+                    middle = (a+b)/2
+                    key = None
+                    parts = [(a, middle, None, True), (middle, b, None, True)]
+                children = []
+                for ca, cb, sign, resolved in parts:
+                    inherited = known if sign is None else {**(known or {}), key: sign}
+                    values, found = leaf(ca, cb, level+1, inherited, resolved)
+                    arena.keep((ca,cb,*(q for pair in values for q in pair)),8)
+                    children.append(values)
+                    push(ca, cb, level+1, values, inherited, found)
+                with V._work(tuple(q for pair in old for q in pair)+tuple(
+                        q for values in children for pair in values for q in pair), arena.resource, pairs=16, convert_values=False):
+                    for i in range(2):
+                        for j in range(2):
+                            totals[i][j] += sum(values[i][j] for values in children)-old[i][j]
+                kept_totals = tuple(q for pair in totals for q in pair)
+                totals_size = B._keep_bytes(kept_totals, 8)
+                with ExitStack() as pending:
+                    pending.enter_context(arena.resource.reserve(totals_size, category='curved-volume-scratch'))
+                    previous_totals, totals_lease = totals_lease, pending.pop_all()
+                previous_totals.close()
+                leaves += len(parts)-1
+        finally:
+            totals_lease.close()
+        if leaves > 1:
             arena.keep(tuple(q for pair in totals for q in pair), 8)
-            leaves += len(parts)-1
         return tuple(tuple(pair) for pair in totals), leaves, all(
             hi-lo <= width for (lo, hi), width in zip(totals, widths))

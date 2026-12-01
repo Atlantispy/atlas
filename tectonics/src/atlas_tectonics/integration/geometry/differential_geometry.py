@@ -1948,6 +1948,30 @@ def enclose_boundary_exchange(interval, boundary_id, side, layer, *, physical_ce
     return _issue(DifferentialMeasure, result, budget)
 
 
+def _pose_edge_cross(values, directions, rotations, arena):
+    (p, ep), (q, eq) = values
+    normal = O._cross(p, q)
+    error = ep*sum(map(abs, q))+eq*sum(map(abs, p))+ep*eq
+    axis = next((w for w in rotations if any(w)), None)
+    if axis is not None:
+        with V._work((*normal, error, *(x for v in (*directions, *rotations) for x in v)),
+                     arena.resource, convert_values=False):
+            arena.work(64+32*len(rotations))
+            if (all(not any(O._cross(axis, w)) for w in rotations) and
+                    all(not O._dot(axis, direction) for direction in directions)):
+                # Every exact ray stays in axis-perp, so its cross product
+                # is axial. The existing enclosure certifies its sign for
+                # the WHOLE [a,b], including all actual prior rotations.
+                # Strict separation excludes zero/reversal; no epsilon.
+                centre = O._dot(axis, normal)
+                padding = error*sum(map(abs, axis))
+                if centre > padding:
+                    return axis, Q(0), Q(0)
+                if centre < -padding:
+                    return tuple(-x for x in axis), Q(0), Q(0)
+    return normal, error, Q(0)
+
+
 def _constraint_pose(constraint, a, b, level, arena, *, _validate_only=False):
     """Enclose an oriented halfspace, permitting an exact positive rescaling.
 
@@ -2000,27 +2024,7 @@ def _constraint_pose(constraint, a, b, level, arena, *, _validate_only=False):
                 values.append(_ray_box(direction, omega, a, b, level, arena, prior)[:2])
         if _validate_only:
             return len(directions) == 2
-        (p, ep), (q, eq) = values
-        normal = O._cross(p, q)
-        error = ep*sum(map(abs, q))+eq*sum(map(abs, p))+ep*eq
-        axis = next((w for w in rotations if any(w)), None)
-        if axis is not None:
-            with V._work((*normal, error, *(x for v in (*directions, *rotations) for x in v)),
-                         arena.resource, convert_values=False):
-                arena.work(64+32*len(rotations))
-                if (all(not any(O._cross(axis, w)) for w in rotations) and
-                        all(not O._dot(axis, direction) for direction in directions)):
-                    # Every exact ray stays in axis-perp, so its cross product
-                    # is axial. The existing enclosure certifies its sign for
-                    # the WHOLE [a,b], including all actual prior rotations.
-                    # Strict separation excludes zero/reversal; no epsilon.
-                    centre = O._dot(axis, normal)
-                    padding = error*sum(map(abs, axis))
-                    if centre > padding:
-                        return axis, Q(0), Q(0)
-                    if centre < -padding:
-                        return tuple(-x for x in axis), Q(0), Q(0)
-        return normal, error, Q(0)
+        return _pose_edge_cross(values, directions, rotations, arena)
     if constraint['kind'] == 'rotated-normal':
         normal = _load_vec(constraint['normal'])
         omega = _load_vec(constraint['angular_velocity_rad_s'])
@@ -2574,8 +2578,7 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                         # the actual surviving output set, not just newly
                         # allocated intersections, before releasing old input.
                         values = tuple(v for _, _, p in after for point in K._points(p) for v in point)
-                        size = 1024+128*len(values)+128*sum(sum(map(len, p)) for _, _, p in after)
-                        size += 4*sum((K._bits(v)+7)//8 for v in values)
+                        size = B._keep_bytes(values, sum(sum(map(len, p)) for _, _, p in after), bits=K._bits)
                         extra = K._retained_extra(p for _, _, p in after)
                         # One unit: a refused native surcharge releases the
                         # re-charge it accompanies before the error leaves.
@@ -3426,6 +3429,103 @@ def _mesh_pose_filter(record, booked):
     return True
 
 
+def _dyadic_quaternion_matrix(quaternion):
+    w, x, y, z = quaternion
+    norm = w*w+x*x+y*y+z*z
+    matrix = (
+        (w*w+x*x-y*y-z*z, 2*(x*y-w*z), 2*(x*z+w*y)),
+        (2*(x*y+w*z), w*w-x*x+y*y-z*z, 2*(y*z-w*x)),
+        (2*(x*z-w*y), 2*(y*z+w*x), w*w-x*x-y*y+z*z),
+    )
+    return matrix, norm
+
+
+def _unwrap_rotated_normal(constraint, *, _nested=False):
+    kind = constraint['kind']
+    if kind == 'rotated-normal':
+        normal = _load_vec(constraint['normal'])
+        omega = _load_vec(constraint['angular_velocity_rad_s'])
+        if len(normal) == 3 and len(omega) == 3:
+            return normal, ((omega, None),)
+        return None
+    if _nested and kind == 'fixed-plane' and W._decode(constraint['offset']) == 0:
+        normal = _load_vec(constraint['normal'])
+        if len(normal) == 3:
+            return normal, ()
+        return None
+    if kind == 'snapshot-rotated':
+        inner = _unwrap_rotated_normal(constraint['constraint'], _nested=True)
+        if inner is not None:
+            normal, steps = inner
+            offset = W._decode(constraint['snapshot_offset_s'])
+            omega = _load_vec(constraint['angular_velocity_rad_s'])
+            if len(omega) == 3:
+                return normal, tuple((w, offset if d is None else d) for w, d in steps)+((omega, None),)
+    return None
+
+
+def _make_mesh_constraint_pose(arena):
+    """Shared pure-dyadic SO(3, Q) rotation matrices for one support's thermal mesh."""
+    from atlas_tectonics.integration.coupling import exterior_mesh as E
+    goal = Q(1, 1 << 96)
+    local_cache = {}
+
+    def get_pose(steps):
+        key = tuple((w, d) for w, d in steps if d != 0 and any(w))
+        if key not in local_cache:
+            if not key:
+                matrix = ((Q(1), Q(0), Q(0)), (Q(0), Q(1), Q(0)), (Q(0), Q(0), Q(1)))
+                arena.keep((*(x for row in matrix for x in row), Q(0)), objects=8)
+                local_cache[key] = (matrix, Q(0))
+            else:
+                segments = [dict(angular_velocity_rad_s=_store_vec(w),
+                                 start_time_s=_qtext(Q(0)), end_time_s=_qtext(d)) for w, d in key]
+                quat, err = E._representative_pose(segments, goal, arena)
+                with V._work((*quat, err), arena.resource, convert_values=False):
+                    arena.work(32)
+                    matrix, norm = _dyadic_quaternion_matrix(quat)
+                    scaled_err = norm*err
+                    scalars = (*(q for w, d in key for q in (*w, d)),
+                               *(x for row in matrix for x in row), scaled_err)
+                    arena.keep(scalars, objects=8+2*len(key))
+                    local_cache[key] = (matrix, scaled_err)
+        return local_cache[key]
+
+    def pose_one(constraint, time_val):
+        if not (type(time_val) is Q and time_val > 0):
+            return _constraint_pose(constraint, time_val, time_val, 24, arena)
+        if not _constraint_pose(constraint, time_val, time_val, 24, arena, _validate_only=True):
+            return _constraint_pose(constraint, time_val, time_val, 24, arena)
+        paths = _constraint_edge_ray_paths(constraint)
+        if (paths is not None and len(paths) == 2 and
+                all(len(d) == 3 and len(w) == 3 and all(len(pw) == 3 for pw, _ in pr)
+                    for d, w, pr in paths)):
+            values, directions, rotations = [], [], []
+            for direction, omega, prior in paths:
+                directions.append(direction)
+                rotations.extend(pw for pw, _ in prior)
+                rotations.append(omega)
+                matrix, scaled_err = get_pose((*prior, (omega, time_val)))
+                with V._work((*direction, scaled_err, *(x for row in matrix for x in row)),
+                             arena.resource, convert_values=False):
+                    arena.work(32)
+                    rotated = tuple(sum(matrix[i][j]*direction[j] for j in range(3)) for i in range(3))
+                    values.append((rotated, scaled_err*sum(map(abs, direction))))
+            return _pose_edge_cross(values, directions, rotations, arena)
+        unwrapped = _unwrap_rotated_normal(constraint)
+        if unwrapped is not None:
+            normal0, steps = unwrapped
+            matrix, scaled_err = get_pose(tuple((w, time_val if d is None else d) for w, d in steps))
+            with V._work((*normal0, scaled_err, *(x for row in matrix for x in row)),
+                         arena.resource, convert_values=False):
+                arena.work(32)
+                rotated = tuple(sum(matrix[i][j]*normal0[j] for j in range(3)) for i in range(3))
+                return rotated, scaled_err*sum(map(abs, normal0)), Q(0)
+        return _constraint_pose(constraint, time_val, time_val, 24, arena)
+
+    return pose_one
+
+
 def _mesh_posed_support(support, record, *, endpoint, booked, budget):
     """Private partial pose for the mesh's booked components, never public coverage.
 
@@ -3437,19 +3537,20 @@ def _mesh_posed_support(support, record, *, endpoint, booked, budget):
     or optional reservation is introduced. The public posed_support is intact.
     """
     record, time = _support_pose_input(support, endpoint, budget, record)
-    if not _mesh_pose_filter(record, booked):
-        return posed_support(support, endpoint=endpoint, budget=budget)
+    filtered = _mesh_pose_filter(record, booked)
     with B._Arena(budget) as arena:
+        pose_one = _make_mesh_constraint_pose(arena)
         posed = {}
         for name, value in record['constraints'].items():
-            needed = any(booked.get(component['logical_cell_id'], Q(0)) and
-                         any(literal[0] == name for literal in component['constraints'])
-                         for component in record['components'])
-            if not needed:
-                if not _constraint_pose(value, time, time, 24, arena, _validate_only=True):
-                    _constraint_pose(value, time, time, 24, arena)
-                continue
-            normal, error, offset = _constraint_pose(value, time, time, 24, arena)
+            if filtered:
+                needed = any(booked.get(component['logical_cell_id'], Q(0)) and
+                             any(literal[0] == name for literal in component['constraints'])
+                             for component in record['components'])
+                if not needed:
+                    if not _constraint_pose(value, time, time, 24, arena, _validate_only=True):
+                        _constraint_pose(value, time, time, 24, arena)
+                    continue
+            normal, error, offset = pose_one(value, time)
             posed[name] = dict(normal=_store_vec(normal), error_euclidean=_qtext(error), offset=_qtext(offset))
         result = _posed_support_record(support, record, endpoint, posed)
     return _issue(DifferentialMeasure, result, budget)
@@ -4018,7 +4119,7 @@ def _complementary_cut_certificate(constraint, constraints, literals, duration):
     return None
 
 
-def _cp_gate(fallback, constraint, constraints, literals, duration, arena):
+def _cp_gate(fallback, constraint, constraints, literals, duration, arena, *, state=None):
     """The unchanged kernel; past its 64th evaluation, one exact certificate check.
 
     The check's encoded records and rationals sit under a MANDATORY reservation sized
@@ -4026,17 +4127,20 @@ def _cp_gate(fallback, constraint, constraints, literals, duration, arena):
     depends on free headroom: a shortfall is the same resource refusal the exclusion
     module can already raise in this query. It charges no work units unless it proves.
     """
-    state = [0, False]
+    if state is None:
+        state = [0, False]
 
-    def gated(t0, t1, level):
+    def gated(*args):
         state[0] += 1
         if state[0] > _CP_GATE_CALLS and not state[1]:
             state[1] = True
             from atlas_tectonics.integration.coupling.regional_inventory import _width
             size = 8192+32*_width((constraint, [constraints.get(name) for name, _ in literals]))
             with arena.resource.reserve(size, category='interface-exclusion-paths'):
-                _complementary_cut_certificate(constraint, constraints, literals, duration)
-        return fallback(t0, t1, level)
+                certificate = _complementary_cut_certificate(constraint, constraints, literals, duration)
+            if certificate is not None:
+                raise _ComplementaryCut(certificate)
+        return fallback(*args)
     return gated
 
 
@@ -4162,12 +4266,21 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
                 # unresolved result does not replace the original adaptive
                 # geometric integrator or borrow any of its width allowance.
                 certificate = None
+                cp_state = [0, False]
                 try:
                     attempt = IM.integrate(layer=layer, cell=cell, first=first, second=second,
                         outward_sign=-sign, omega=omega, constraints=constraints, literals=literals,
                         duration=duration, widths=widths, max_leaves=max_leaves,
                         fallback=_cp_gate(lambda t0,t1,level: physical_leaf(bounds,t0,t1,level),
-                                          constraint, constraints, literals, duration, arena), arena=arena)
+                                          constraint, constraints, literals, duration, arena,
+                                          state=cp_state), arena=arena)
+                    if attempt[2]:
+                        values, leaves, met = attempt
+                    else:
+                        values, leaves, met = _refine(
+                            _cp_gate(physical_leaf, constraint, constraints, literals, duration, arena,
+                                     state=cp_state),
+                            bounds, duration, widths, max_leaves, arena)
                 except _ComplementaryCut as proved:
                     certificate = proved.certificate
                 if certificate is not None:
@@ -4179,10 +4292,6 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
                     values, leaves, met = ((Q(0), Q(0)), (Q(0), Q(0))), 1, True
                     rule = 'exact-zero-area-from-complementary-moving-cuts'
                 else:
-                    if attempt[2]:
-                        values, leaves, met = attempt
-                    else:
-                        values, leaves, met = _refine(physical_leaf, bounds, duration, widths, max_leaves, arena)
                     interface_moments = dict(order=IM.ORDER,
                         method='moving-orthonormal-chart-annular-first-moments-certified-time-Taylor',
                         attempt_leaves=attempt[1], attempt_met=attempt[2],
@@ -5400,7 +5509,7 @@ class _ComponentVolumeStorage:
 
     @staticmethod
     def size(values, objects):
-        return 1024+128*len(values)+128*objects+4*sum((V._bits(v)+7)//8 for v in values)
+        return B._keep_bytes(values, objects)
 
     def workspace(self, kind, values, objects):
         capacity = 4*self.size(values, objects)
@@ -5850,7 +5959,7 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
             # Only growth of these live scalar slots is retained; old
             # totals are replaced. This remains physical byte accounting.
             values = (low, high, witness)
-            size = 1024+128*len(values)+4*sum((V._bits(v)+7)//8 for v in values)
+            size = B._keep_bytes(values)
             if size > aggregate_peak:
                 delta = size-aggregate_peak
                 if arena.lease is None:
