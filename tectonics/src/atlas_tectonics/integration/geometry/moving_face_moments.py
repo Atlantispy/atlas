@@ -27,19 +27,50 @@ POSE_LEVEL = 128
 from decimal import Context, Decimal as _GPY_DECIMAL
 
 _GPY_ZERO = (_GPY_DECIMAL(0), _GPY_DECIMAL(0))
+_GPY_ZERO_CMP = _GPY_ZERO[0]
 # (low corner, high corner) of _Intervals.mul per sign-class pair; mixed x mixed is separate.
 _GPY_CORNERS = {(1, 1): ((0, 0), (1, 1)), (1, 2): ((1, 0), (0, 1)), (1, 3): ((1, 0), (1, 1)),
                 (2, 1): ((0, 1), (1, 0)), (2, 2): ((1, 1), (0, 0)), (2, 3): ((0, 1), (0, 0)),
                 (3, 1): ((0, 1), (1, 1)), (3, 2): ((1, 0), (0, 0))}
 
 
+def _build_gpy_rows():
+    """Precompute 6x6 corner dispatch rows for codes 0=zero-end, 1=pos, 2=neg, 3=mix, 4=pt-pos, 5=pt-neg."""
+    base_cls = (0, 1, 2, 3, 1, 2)
+    rows = []
+    for cx in range(6):
+        row = []
+        for cy in range(6):
+            if cx >= 4 and cy >= 4:
+                row.append((0, 0, 0, 0))
+            else:
+                bcx, bcy = base_cls[cx], base_cls[cy]
+                if bcx == 0 or bcy == 0:
+                    row.append(None)
+                elif bcx == 3 and bcy == 3:
+                    row.append(False)
+                else:
+                    (li, lj), (hi, hj) = _GPY_CORNERS[bcx, bcy]
+                    row.append((li, lj, hi, hj))
+        rows.append(tuple(row))
+    return tuple(rows)
+
+
+_GPY_ROWS = _build_gpy_rows()
+
+
 def _gpy_plain(J):
     """A plain _Jets over a plain Decimal _Intervals whose zero is a plain tuple of two finite Decimals equal to 0."""
     I = J.I
     zero = J.zero
-    return (type(J) is _Jets and type(I) is _Intervals
-            and not any(name in I.__dict__ for name in ('mul', 'add', 'sub', 'div', 'neg'))
-            and _gpy_class(zero) is not None and zero == _GPY_ZERO)
+    if type(J) is not _Jets or type(I) is not _Intervals:
+        return False
+    idict = I.__dict__
+    if 'mul' in idict or 'add' in idict or 'sub' in idict or 'div' in idict or 'neg' in idict:
+        return False
+    return (type(zero) is tuple and len(zero) == 2
+            and type(zero[0]) is _GPY_DECIMAL and type(zero[1]) is _GPY_DECIMAL
+            and not zero[0] and not zero[1])
 
 
 def _gpy_class(x):
@@ -60,35 +91,40 @@ def _gpy_class(x):
     return (x != _GPY_ZERO, x0 == x1, cls)
 
 
+def _gpy_zero_corners(lm, hm, x, y):
+    """4-corner min/max for _Intervals.mul when at least one operand has a zero endpoint."""
+    x0, x1 = x
+    y0, y1 = y
+    p0 = lm(x0, y0)
+    t = lm(x0, y1)
+    if t < p0:
+        p0 = t
+    t = lm(x1, y0)
+    if t < p0:
+        p0 = t
+    t = lm(x1, y1)
+    if t < p0:
+        p0 = t
+    p1 = hm(x0, y0)
+    t = hm(x0, y1)
+    if t > p1:
+        p1 = t
+    t = hm(x1, y0)
+    if t > p1:
+        p1 = t
+    t = hm(x1, y1)
+    if t > p1:
+        p1 = t
+    return p0, p1
+
+
 def _gpy_product(lm, hm, x, kx, y, ky):
     """_Intervals.mul(x, y) from the classes of x and y."""
     if kx[1] and ky[1]:
         return lm(x[0], y[0]), hm(x[0], y[0])
     cx, cy = kx[2], ky[2]
     if cx == 0 or cy == 0:
-        x0, x1 = x
-        y0, y1 = y
-        p0 = lm(x0, y0)
-        t = lm(x0, y1)
-        if t < p0:
-            p0 = t
-        t = lm(x1, y0)
-        if t < p0:
-            p0 = t
-        t = lm(x1, y1)
-        if t < p0:
-            p0 = t
-        p1 = hm(x0, y0)
-        t = hm(x0, y1)
-        if t > p1:
-            p1 = t
-        t = hm(x1, y0)
-        if t > p1:
-            p1 = t
-        t = hm(x1, y1)
-        if t > p1:
-            p1 = t
-        return p0, p1
+        return _gpy_zero_corners(lm, hm, x, y)
     if cx == 3 and cy == 3:
         return min(lm(x[0], y[1]), lm(x[1], y[0])), max(hm(x[0], y[0]), hm(x[1], y[1]))
     (li, lj), (hi, hj) = _GPY_CORNERS[cx, cy]
@@ -97,39 +133,177 @@ def _gpy_product(lm, hm, x, kx, y, ky):
 
 def _gpy_mul(J, a, b):
     """J.mul(a, b) for a plain J after its zero/convolution routes, or None for the original."""
-    if type(a) is not tuple or type(b) is not tuple or len(a) != ORDER+1 or len(b) != ORDER+1:
+    n = ORDER+1
+    if type(a) is not tuple or type(b) is not tuple or len(a) != n or len(b) != n:
         return None
-    ka = [_gpy_class(x) for x in a]
-    kb = [_gpy_class(y) for y in b]
-    if None in ka or None in kb:
-        return None
-    lm, hm, la, ha = J.I.lo.multiply, J.I.hi.multiply, J.I.lo.add, J.I.hi.add
     zero = J.zero
+    dec = _GPY_DECIMAL
+    isf = dec.is_finite
+    z_cmp = _GPY_ZERO_CMP
+    r0, r1, r2, r3, r4, r5 = _GPY_ROWS
+    ka = [None]*n
+    kb = [-1]*n
+    la_idx = []
+    lb_idx = []
+    app_a = la_idx.append
+    app_b = lb_idx.append
+    for i, x in enumerate(a):
+        if x is zero:
+            continue
+        if type(x) is not tuple or len(x) != 2:
+            return None
+        x0, x1 = x
+        if type(x0) is not dec or type(x1) is not dec or not (isf(x0) and isf(x1)):
+            return None
+        if not x0:
+            if not x1:
+                continue
+            ka[i] = r0
+        elif not x1:
+            ka[i] = r0
+        elif x0 > z_cmp:
+            ka[i] = r4 if x0 == x1 else r1
+        elif x1 < z_cmp:
+            ka[i] = r5 if x0 == x1 else r2
+        else:
+            ka[i] = r3
+        app_a(i)
+    for j, y in enumerate(b):
+        if y is zero:
+            continue
+        if type(y) is not tuple or len(y) != 2:
+            return None
+        y0, y1 = y
+        if type(y0) is not dec or type(y1) is not dec or not (isf(y0) and isf(y1)):
+            return None
+        if not y0:
+            if not y1:
+                continue
+            kb[j] = 0
+        elif not y1:
+            kb[j] = 0
+        elif y0 > z_cmp:
+            kb[j] = 4 if y0 == y1 else 1
+        elif y1 < z_cmp:
+            kb[j] = 5 if y0 == y1 else 2
+        else:
+            kb[j] = 3
+        app_b(j)
+
+    na = len(la_idx)
+    nb = len(lb_idx)
+    if not na or not nb:
+        return (zero,)*n
+    I = J.I
+    lm, hm, la, ha = I.lo.multiply, I.hi.multiply, I.lo.add, I.hi.add
     z0, z1 = zero
-    live_a = [i for i, kx in enumerate(ka) if kx[0]]
-    live_b = [j for j, ky in enumerate(kb) if ky[0]]
-    if len(live_a) == 1 or len(live_b) == 1:
+
+    if na == 1 or nb == 1:
         # One live coefficient: each result coefficient has at most one live pair;
         # it is added to zero by the same two context adds as the full walk.
-        result = []
-        for k in range(ORDER+1):
-            i = live_a[0] if len(live_a) == 1 else k-live_b[0]
-            if 0 <= i <= k and ka[i][0] and kb[k-i][0]:
-                p0, p1 = _gpy_product(lm, hm, a[i], ka[i], b[k-i], kb[k-i])
-                result.append((la(z0, p0), ha(z1, p1)))
-            else:
-                result.append(zero)
+        result = [zero]*n
+        if na == 1:
+            ia = la_idx[0]
+            x = a[ia]
+            row = ka[ia]
+            for j in lb_idx:
+                k = ia+j
+                if k > ORDER:
+                    break
+                y = b[j]
+                spec = row[kb[j]]
+                if spec:
+                    li, lj, hi, hj = spec
+                    p0 = lm(x[li], y[lj])
+                    p1 = hm(x[hi], y[hj])
+                elif spec is False:
+                    p0 = min(lm(x[0], y[1]), lm(x[1], y[0]))
+                    p1 = max(hm(x[0], y[0]), hm(x[1], y[1]))
+                else:
+                    p0, p1 = _gpy_zero_corners(lm, hm, x, y)
+                result[k] = (la(z0, p0), ha(z1, p1))
+        else:
+            jb = lb_idx[0]
+            y = b[jb]
+            cy = kb[jb]
+            for i in la_idx:
+                k = i+jb
+                if k > ORDER:
+                    break
+                x = a[i]
+                spec = ka[i][cy]
+                if spec:
+                    li, lj, hi, hj = spec
+                    p0 = lm(x[li], y[lj])
+                    p1 = hm(x[hi], y[hj])
+                elif spec is False:
+                    p0 = min(lm(x[0], y[1]), lm(x[1], y[0]))
+                    p1 = max(hm(x[0], y[0]), hm(x[1], y[1]))
+                else:
+                    p0, p1 = _gpy_zero_corners(lm, hm, x, y)
+                result[k] = (la(z0, p0), ha(z1, p1))
         return tuple(result)
+
     result = []
-    for k in range(ORDER+1):
-        v0, v1, live = z0, z1, False
-        for i in range(k+1):
-            kx, ky = ka[i], kb[k-i]
-            if kx[0] and ky[0]:
-                p0, p1 = _gpy_product(lm, hm, a[i], kx, b[k-i], ky)
+    if na == n and nb == n:
+        for k in range(n):
+            v0, v1 = z0, z1
+            for i in range(k+1):
+                j = k-i
+                x = a[i]
+                y = b[j]
+                spec = ka[i][kb[j]]
+                if spec:
+                    li, lj, hi, hj = spec
+                    p0 = lm(x[li], y[lj])
+                    p1 = hm(x[hi], y[hj])
+                elif spec is False:
+                    p0 = min(lm(x[0], y[1]), lm(x[1], y[0]))
+                    p1 = max(hm(x[0], y[0]), hm(x[1], y[1]))
+                else:
+                    p0, p1 = _gpy_zero_corners(lm, hm, x, y)
                 v0 = la(v0, p0)
                 v1 = ha(v1, p1)
-                live = True
+            result.append((v0, v1))
+        return tuple(result)
+
+    use_a = na <= nb
+    # Walk reverse live_b when nb < na so i = k - j still increases across 0..k.
+    iter_idx = la_idx if use_a else lb_idx[::-1]
+    for k in range(n):
+        v0, v1, live = z0, z1, False
+        for idx in iter_idx:
+            if use_a:
+                i = idx
+                if i > k:
+                    break
+                j = k-i
+                cy = kb[j]
+                if cy < 0:
+                    continue
+            else:
+                j = idx
+                if j > k:
+                    continue
+                i = k-j
+                if ka[i] is None:
+                    continue
+                cy = kb[j]
+            x = a[i]
+            y = b[j]
+            spec = ka[i][cy]
+            if spec:
+                li, lj, hi, hj = spec
+                p0 = lm(x[li], y[lj])
+                p1 = hm(x[hi], y[hj])
+            elif spec is False:
+                p0 = min(lm(x[0], y[1]), lm(x[1], y[0]))
+                p1 = max(hm(x[0], y[0]), hm(x[1], y[1]))
+            else:
+                p0, p1 = _gpy_zero_corners(lm, hm, x, y)
+            v0 = la(v0, p0)
+            v1 = ha(v1, p1)
+            live = True
         result.append((v0, v1) if live else zero)
     return tuple(result)
 
@@ -195,7 +369,12 @@ class _Jets:
     def mul(self, a, b):
         if a == self.z or b == self.z:
             return self.z
-        if (type(self) is _Jets and self._convolution_budget is not None
+        # Do not repeat the leading equality checks: custom inputs may observe
+        # them. Declining an optimisation is not a physical-resource refusal.
+        if type(self) is not _Jets:
+            return tuple(self._sum(self.I.mul(a[i], b[k-i]) for i in range(k+1)
+                         if a[i] != self.zero and b[k-i] != self.zero) for k in range(ORDER+1))
+        if (self._convolution_budget is not None
                 and type(self.I) is _RationalIntervals
                 and sys.implementation.name == 'cpython'
                 and type(a) is tuple and type(b) is tuple
@@ -217,11 +396,6 @@ class _Jets:
                     scratch, category='exact-jet-convolution') as admitted:
                 if admitted:
                     return self._point_convolution(a, b)
-        # Do not repeat the leading equality checks: custom inputs may observe
-        # them. Declining an optimisation is not a physical-resource refusal.
-        if type(self) is not _Jets:
-            return tuple(self._sum(self.I.mul(a[i], b[k-i]) for i in range(k+1)
-                         if a[i] != self.zero and b[k-i] != self.zero) for k in range(ORDER+1))
         if _gpy_plain(self):
             classed = _gpy_mul(self, a, b)
             if classed is not None:

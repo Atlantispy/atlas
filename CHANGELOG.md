@@ -203,6 +203,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev104](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev104) - 2026-12-01
+
+### Optimisations
+
+- Flatten `moving_face_moments._gpy_plain` and `_gpy_mul` Decimal jet multiplication using `_GPY_ROWS` corner dispatch, shared `_gpy_zero_corners` tie handling, live directed-context reads, and `p0`/`p1`-before-add evaluation order preserving `Inexact` trap/flag parity (verified on `1,131` parity cases against `0.1.0.dev103`, `21`-round paired subprocess medians Dense `80.86 -> 65.12 us`, Sparse `19.70 -> 10.92 us`, Single × Dense `18.68 -> 10.86 us`, `10/10` `test_geometry_speed_equality.py`, and `31/31` coding-safety tests; controlled full-interval verification and scientific acceptance remain separate).
+
 ## [0.1.0.dev103](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev103) - 2026-12-01
 
 ### Optimisations
