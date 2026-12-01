@@ -203,6 +203,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev108](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev108) - 2026-12-01
+
+### Optimisations
+
+- Share an outer-arena trajectory `pose_memo` across supports in `differential_geometry._make_mesh_constraint_pose` / `_mesh_posed_support_data` and `differential_mesh.build_differential_mesh`, reuse bounded `8 MiB` `_support_kept` records across `_witness_grid` and `_support_cells` (single decode per support observed on the 176-support fixture), scope `AutomaticEndpoints` CVB workers strictly to the active CVB pass before `_assemble` (`publish_mesh_patch.mesh_options`, `private_heat_original_joined_r8.py`, `joined_endpoint_provider_patch.py`), delete the unread `terms` loop in `exterior_mesh._assemble`, and reuse `(input_size, width_scan)` from `mesh_tables.pack_mesh(..., _defer_freeze=True)` in `CompactMesh.__init__(..., _precomputed_stream=...)` via `live_mesh_patch.finish` while preserving `iter_legacy_json()` for reader and standalone callers (verified with `verify_u11.py` and coding-safety checks; controlled full-interval verification and scientific acceptance remain separate).
+
 ## [0.1.0.dev107](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev107) - 2026-12-01
 
 ### Optimisations

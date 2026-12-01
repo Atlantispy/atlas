@@ -109,9 +109,9 @@ def _pack(held, *, budget, scope, source=None):
             return bytes(raw)
         finally:
             ref.close()
-    metadata, arrays, owner = cast('tuple[dict, dict, M._Allocation]',
-                                   M.pack_mesh(record, support_writer=write, budget=budget, _defer_freeze=True))
-    return metadata, arrays, owner, read, tuple(dependencies)
+    metadata, arrays, owner, stream = cast('tuple[dict, dict, M._Allocation, tuple[int, dict | None]]',
+                                           M.pack_mesh(record, support_writer=write, budget=budget, _defer_freeze=True))
+    return metadata, arrays, owner, read, tuple(dependencies), stream
 
 
 def _published(context, scope, view, ref):
@@ -144,12 +144,13 @@ def _published(context, scope, view, ref):
 def finish(held, *, budget, context):
     """Release input rows before validating the single frozen column copy."""
     scope = _scope(context, budget)
-    metadata, arrays, owner, reader, dependencies = _pack(held, budget=budget, scope=scope,
-                                                       source=context.get('support_source'))
+    metadata, arrays, owner, reader, dependencies, stream = _pack(held, budget=budget, scope=scope,
+                                                               source=context.get('support_source'))
     del held
     view = M.CompactMesh(metadata, arrays, support_reader=reader,
-        expected_geometry_id=metadata['geometry_id'], budget=budget, scope=scope, dependencies=dependencies)
-    del arrays, owner, metadata, reader, dependencies
+        expected_geometry_id=metadata['geometry_id'], budget=budget, scope=scope, dependencies=dependencies,
+        _precomputed_stream=stream)
+    del arrays, owner, metadata, reader, dependencies, stream
     if 'resolver' in context:
         from atlas_tectonics._private.codecs.compact_store import CompactMeshStoreV3
         adapter = CompactMeshStoreV3(context['resolver'], scope=scope, support_source=context['support_source'])

@@ -14,7 +14,7 @@ def transform(source):
             '                max_geometry_volume_error_m3=32*radius**3, max_leaves=thermal_max_leaves,\n'
             '                max_witness_refinements=thermal_witness_refinements,\n'
             '                closed_graph=solution.graph, budget=budget,\n'
-            '                **_PUBLISH_MESH.mesh_options(workflow, partition))\n')
+            '                **_PUBLISH_MESH.mesh_options(workflow, partition, parallel=ale_parallel))\n')
     call_new = ('            with end_mesh_scope():\n'
                 "                mesh = H.build_differential_mesh(funding, bounds, partition.supports, endpoint='end',\n"
                 '                    max_geometry_volume_error_m3=32*radius**3, max_leaves=thermal_max_leaves,\n'
@@ -23,7 +23,7 @@ def transform(source):
                 "                    **({} if end_geometry_provider_factory is None else {'end_geometry_provider':\n"
                 '                        end_geometry_provider_factory(interval=interval, partition=partition,\n'
                 '                            funding=funding, bounds=bounds, closed_graph=solution.graph, budget=budget)}),\n'
-                '                    **_PUBLISH_MESH.mesh_options(workflow, partition))\n')
+                '                    **_PUBLISH_MESH.mesh_options(workflow, partition, parallel=ale_parallel))\n')
     text = source
     for label, old, new in (('signature', signature, signature_new), ('call', call, call_new)):
         if text.count(old) != 1:

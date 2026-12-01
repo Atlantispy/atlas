@@ -3582,11 +3582,11 @@ def _unwrap_rotated_normal(constraint, *, _nested=False):
     return None
 
 
-def _make_mesh_constraint_pose(arena):
-    """Shared pure-dyadic SO(3, Q) rotation matrices for one support's thermal mesh."""
+def _make_mesh_constraint_pose(arena, pose_memo=None):
+    """Shared pure-dyadic SO(3, Q) rotation matrices for one or more supports' thermal mesh."""
     from atlas_tectonics.integration.coupling import exterior_mesh as E
     goal = Q(1, 1 << 96)
-    local_cache = {}
+    local_cache = {} if pose_memo is None else pose_memo
 
     def get_pose(steps):
         key = tuple((w, d) for w, d in steps if d != 0 and any(w))
@@ -3644,6 +3644,32 @@ def _make_mesh_constraint_pose(arena):
     return pose_one
 
 
+def _mesh_posed_support_data(support, record, *, endpoint, booked, budget, pose_memo=None, arena=None):
+    """Private partial pose data for the mesh's booked components without issuing JSON.
+
+    Every constraint is still visited in its original order. Unused constraints
+    retain the shared decoder/shape validation and numerical fallback used by
+    the all-unbooked mesh route.
+    """
+    record, time = _support_pose_input(support, endpoint, budget, record)
+    filtered = _mesh_pose_filter(record, booked)
+    with (B._Arena(budget) if arena is None else nullcontext(arena)) as pose_arena:
+        pose_one = _make_mesh_constraint_pose(pose_arena, pose_memo=pose_memo)
+        posed = {}
+        for name, value in record['constraints'].items():
+            if filtered:
+                needed = any(booked.get(component['logical_cell_id'], Q(0)) and
+                             any(literal[0] == name for literal in component['constraints'])
+                             for component in record['components'])
+                if not needed:
+                    if not _constraint_pose(value, time, time, 24, pose_arena, _validate_only=True):
+                        _constraint_pose(value, time, time, 24, pose_arena)
+                    continue
+            normal, error, offset = pose_one(value, time)
+            posed[name] = dict(normal=_store_vec(normal), error_euclidean=_qtext(error), offset=_qtext(offset))
+        return _posed_support_record(support, record, endpoint, posed)
+
+
 def _mesh_posed_support(support, record, *, endpoint, booked, budget):
     """Private partial pose for the mesh's booked components, never public coverage.
 
@@ -3654,23 +3680,7 @@ def _mesh_posed_support(support, record, *, endpoint, booked, budget):
     physical constraint record and metadata; no additional retained collection
     or optional reservation is introduced. The public posed_support is intact.
     """
-    record, time = _support_pose_input(support, endpoint, budget, record)
-    filtered = _mesh_pose_filter(record, booked)
-    with B._Arena(budget) as arena:
-        pose_one = _make_mesh_constraint_pose(arena)
-        posed = {}
-        for name, value in record['constraints'].items():
-            if filtered:
-                needed = any(booked.get(component['logical_cell_id'], Q(0)) and
-                             any(literal[0] == name for literal in component['constraints'])
-                             for component in record['components'])
-                if not needed:
-                    if not _constraint_pose(value, time, time, 24, arena, _validate_only=True):
-                        _constraint_pose(value, time, time, 24, arena)
-                    continue
-            normal, error, offset = pose_one(value, time)
-            posed[name] = dict(normal=_store_vec(normal), error_euclidean=_qtext(error), offset=_qtext(offset))
-        result = _posed_support_record(support, record, endpoint, posed)
+    result = _mesh_posed_support_data(support, record, endpoint=endpoint, booked=booked, budget=budget)
     return _issue(DifferentialMeasure, result, budget)
 
 
@@ -3680,6 +3690,23 @@ def _mesh_posed_support(support, record, *, endpoint, booked, budget):
 _support_records_cap_bytes = 8 << 20
 _support_records = W.BoundedLRUMemo(lambda: _support_records_cap_bytes, ('support',))
 _support_lock = threading.Lock()
+
+
+def _support_cached_or_decode(support):
+    key = support._json
+    with _support_lock:
+        kept = _support_records.get('support', key)
+    if kept is not None:
+        return kept[0], True
+    return support.record(), False
+
+
+def _support_cache_put(support, record):
+    cells = {}
+    for row in record['components']:
+        cells.setdefault(row['logical_cell_id'], row)   # the first row of an id, as the search found it
+    with _support_lock:
+        _support_records.put('support', support._json, (record, cells))
 
 
 def _support_kept(support):

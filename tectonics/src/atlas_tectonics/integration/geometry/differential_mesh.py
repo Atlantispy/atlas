@@ -7,6 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from fractions import Fraction as Q
 from bisect import bisect_right
+from contextlib import contextmanager, nullcontext
 from itertools import product
 from io import BytesIO
 import json
@@ -18,7 +19,10 @@ from . import volume_bounds as B
 from . import volume_overlap as O
 from . import wall_measures as W
 from atlas_tectonics.integration.coupling import exterior_mesh as E
+from . import component_volume_auto as AE
+from .component_volume_batch import ComponentVolumeQueries
 from . import differential_geometry as D
+from atlas_tectonics.integration.parallel import selection as S
 # Read as H.FullCellFunding / H.SpatialALEBounds by endpoint_geometry_provider (H is this module).
 from atlas_tectonics.integration.geometry.collar_geometry import FullCellFunding  # noqa: F401
 from atlas_tectonics.integration.coupling.spatial_ale import SpatialALEBounds  # noqa: F401
@@ -251,100 +255,105 @@ def _unposed(booked, row):
 
 def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, arena,
                    subdivisions=1, shared_lines=None, measures=None, missing=None,
-                   retain_polys=True, booked=None, unbooked=None):
+                   retain_polys=True, booked=None, unbooked=None, pose_memo=None, endpoints=None):
     """One convex thermal cell per actual physical component, or exact zero.
 
     This private geometry seam does not establish complete source coverage. The
     public builder below requires the complete issued ALE component inventory.
     """
-    # Without a closure the statements keep their order. With one the support
-    # is read first, because its components decide whether it is posed.
-    posed = None if booked is not None else D.posed_support(support, endpoint=endpoint, budget=budget).record()
-    row = support.record()
-    if booked is not None:
-        if _unposed(booked, row):
-            D._validate_unposed_support(support, row, endpoint=endpoint, budget=budget)
-        else:
-            posed = D._mesh_posed_support(support, row, endpoint=endpoint, booked=booked, budget=budget).record()
+    row = D._support_kept(support)[0] if hasattr(support, '_json') else support.record()
+    if endpoints is not None:
+        AE.bind_support(endpoints, support, row)
+    if booked is None:
+        posed = D._posed_support_data(row, support.support_id, endpoint=endpoint, budget=budget)
+    elif _unposed(booked, row):
+        posed = None
+        D._validate_unposed_support(support, row, endpoint=endpoint, budget=budget)
+    else:
+        posed = D._mesh_posed_support_data(support, row, endpoint=endpoint, booked=booked,
+                                           budget=budget, pose_memo=pose_memo, arena=arena)
     voxel = V.CartesianCell.from_record(row['voxel'], budget=budget)
     layer = V.RadialLayer(*(W._decode(row['radial_layer'][k]) for k in
                             ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
     planes = {} if posed is None else {k: (tuple(map(W._decode, r['normal'])), W._decode(r['offset']))
                                        for k, r in posed['constraints'].items()}
     result = []
-    for component in row['components']:
-        logical = component['logical_cell_id']
-        if _unbooked(booked, logical):
-            if unbooked is not None:
-                unbooked.append(logical)
-            continue
-        cache_key = (support.support_id, logical, endpoint)
-        measure = None if measures is None else measures.get(cache_key)
-        if measure is None:
-            measure = D.component_volume_bounds(support, logical, endpoint=endpoint,
-                max_width_m3=integration_width, max_leaves=max_leaves,
-                positive_witness=True, budget=budget).record()
-            if measures is not None:
-                measures[cache_key] = measure
-        lo, hi = W._decode(measure['lower_m3']), W._decode(measure['upper_m3'])
-        if hi == 0:
-            # A curved-support proof of EXACT zero takes precedence over a
-            # phantom positive planar approximation. This is not sliver culling.
-            continue
-        if lo <= 0:
-            raise V.VolumeError('differential thermal cell has no certified positive physical subset: '
-                +str(dict(support_id=support.support_id, logical_cell_id=logical,
-                          lower_m3=str(lo), upper_m3=str(hi), leaves=measure['leaves'])))
-        poly = B._box(voxel)
-        for name, sign in component['constraints']:
-            normal, offset = planes[name]
-            poly = B._clip(poly, (*(-sign*q for q in normal), -sign*offset), arena)
-            if not poly:
-                break
-        angular = poly
-        pieces, volume = [], Q(0)
-        for tile, angular_piece in clipped_tiles(voxel, angular, subdivisions=subdivisions,
-                shared_lines=shared_lines, arena=arena):
-            minimum, maximum = tile._radial_bounds()
-            if minimum >= layer.top_radius_m**2 or maximum <= layer.bottom_radius_m**2:
+    with ComponentVolumeQueries(support, budget=budget) as volumes:
+        for component in row['components']:
+            logical = component['logical_cell_id']
+            if _unbooked(booked, logical):
+                if unbooked is not None:
+                    unbooked.append(logical)
                 continue
-            with B._Arena(budget) as scratch:
-                poly = angular_piece
-                radial = E._radial_facets(tile, layer.bottom_radius_m, layer.top_radius_m)
-                for plane in radial:
-                    poly = B._clip(poly, plane, scratch)
-                amount = B._volume(poly, scratch)
-                work = scratch.work_units
-            arena.work(work)
-            volume += amount
-            if amount and retain_polys:
-                arena.keep(tuple(q for p in B._points(poly) for q in p), sum(map(len, poly)))
-                pieces.append((poly, radial, amount))
-        if volume == 0:
-            if hi != 0:
-                if missing is not None and lo > 0 and measure.get('positive_witness_point_m') is not None:
-                    missing.append((voxel, _compact_witness(voxel,
-                        measure['positive_witness_point_m'], component, posed, layer)))
-                    continue
-                raise V.VolumeError('positive or unresolved differential material has no thermal surrogate; refine geometry: '
+            cache_key = (support.support_id, logical, endpoint)
+            measure = None if measures is None else measures.get(cache_key)
+            if measure is None:
+                measure = AE.measure_endpoint(volumes, endpoints, logical, endpoint=endpoint,
+                    max_width_m3=integration_width, max_leaves=max_leaves,
+                    positive_witness=True,
+                    _funded=(None if endpoints is None else endpoints.claim)).record()
+                if measures is not None:
+                    measures[cache_key] = measure
+            lo, hi = W._decode(measure['lower_m3']), W._decode(measure['upper_m3'])
+            if hi == 0:
+                # A curved-support proof of EXACT zero takes precedence over a
+                # phantom positive planar approximation. This is not sliver culling.
+                continue
+            if lo <= 0:
+                raise V.VolumeError('differential thermal cell has no certified positive physical subset: '
                     +str(dict(support_id=support.support_id, logical_cell_id=logical,
-                        source_key=row['source_key'], voxel_index=row.get('voxel_index'),
-                        lower_m3=str(lo), upper_m3=str(hi),
-                        positive_witness_m3=measure['positive_witness_m3'])))
-            continue
-        error = max(abs(volume-lo), abs(volume-hi))
-        metadata = dict(kind='exterior', logical_cell_id=logical, source_key=row['source_key'],
-            plate_id=row['plate_id'], material_support_kind=row['kind'],
-            physical_support=dict(differential_support_id=support.support_id, logical_cell_id=logical),
-            physical_volume_bounds_m3=list(map(E._enc, (lo, hi))),
-            geometry_volume_max_deviation_m3=E._enc(error))
-        for index, (poly, radial, _) in enumerate(pieces):
-            result.append((logical, poly, metadata, voxel, radial, error if index == 0 else Q(0)))
+                              lower_m3=str(lo), upper_m3=str(hi), leaves=measure['leaves'])))
+            poly = B._box(voxel)
+            for name, sign in component['constraints']:
+                normal, offset = planes[name]
+                poly = B._clip(poly, (*(-sign*q for q in normal), -sign*offset), arena)
+                if not poly:
+                    break
+            angular = poly
+            pieces, volume = [], Q(0)
+            for tile, angular_piece in clipped_tiles(voxel, angular, subdivisions=subdivisions,
+                    shared_lines=shared_lines, arena=arena):
+                minimum, maximum = tile._radial_bounds()
+                if minimum >= layer.top_radius_m**2 or maximum <= layer.bottom_radius_m**2:
+                    continue
+                with B._Arena(budget) as scratch:
+                    poly = angular_piece
+                    radial = E._radial_facets(tile, layer.bottom_radius_m, layer.top_radius_m)
+                    for plane in radial:
+                        poly = B._clip(poly, plane, scratch)
+                    amount = B._volume(poly, scratch)
+                    work = scratch.work_units
+                arena.work(work)
+                volume += amount
+                if amount and retain_polys:
+                    arena.keep(tuple(q for p in B._points(poly) for q in p), sum(map(len, poly)))
+                    pieces.append((poly, radial, amount))
+            if volume == 0:
+                if hi != 0:
+                    if missing is not None and lo > 0 and measure.get('positive_witness_point_m') is not None:
+                        missing.append((voxel, _compact_witness(voxel,
+                            measure['positive_witness_point_m'], component, posed, layer)))
+                        continue
+                    raise V.VolumeError('positive or unresolved differential material has no thermal surrogate; refine geometry: '
+                        +str(dict(support_id=support.support_id, logical_cell_id=logical,
+                            source_key=row['source_key'], voxel_index=row.get('voxel_index'),
+                            lower_m3=str(lo), upper_m3=str(hi),
+                            positive_witness_m3=measure['positive_witness_m3'])))
+                continue
+            error = max(abs(volume-lo), abs(volume-hi))
+            metadata = dict(kind='exterior', logical_cell_id=logical, source_key=row['source_key'],
+                plate_id=row['plate_id'], material_support_kind=row['kind'],
+                physical_support=dict(differential_support_id=support.support_id, logical_cell_id=logical),
+                physical_volume_bounds_m3=list(map(E._enc, (lo, hi))),
+                geometry_volume_max_deviation_m3=E._enc(error))
+            for index, (poly, radial, _) in enumerate(pieces):
+                result.append((logical, poly, metadata, voxel, radial, error if index == 0 else Q(0)))
     return result
 
 
 def _witness_grid(supports, lines, *, endpoint, integration_width, max_leaves,
-                  max_refinements, budget, arena, measures=None, booked=None):
+                  max_refinements, budget, arena, measures=None, booked=None,
+                  pose_memo=None, endpoints=None):
     """Refine one continuous radial interpolant at certified interior points.
 
     Squared radius in an orthogonal chart is a sum of three one-dimensional
@@ -364,39 +373,44 @@ def _witness_grid(supports, lines, *, endpoint, integration_width, max_leaves,
     items = []
     refined = False
     for support in supports:
-        row = support.record()
+        row = D._support_kept(support)[0] if hasattr(support, '_json') else support.record()
+        if endpoints is not None:
+            AE.bind_support(endpoints, support, row)
         posed = None if _unposed(booked, row) else (
-            D.posed_support(support, endpoint=endpoint, budget=budget).record() if booked is None else
-            D._mesh_posed_support(support, row, endpoint=endpoint, booked=booked, budget=budget).record())
+            D._posed_support_data(row, support.support_id, endpoint=endpoint, budget=budget) if booked is None else
+            D._mesh_posed_support_data(support, row, endpoint=endpoint, booked=booked,
+                                       budget=budget, pose_memo=pose_memo, arena=arena))
         box = V.CartesianCell.from_record(row['voxel'], budget=budget)
         layer = V.RadialLayer(*(W._decode(row['radial_layer'][k]) for k in
             ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
-        for component in row['components']:
-            logical = component['logical_cell_id']
-            if _unbooked(booked, logical):
-                continue
-            key = (support.support_id, logical, endpoint)
-            measure = measures.get(key)
-            if measure is None:
-                measure = D.component_volume_bounds(support, logical, endpoint=endpoint,
-                    max_width_m3=integration_width, max_leaves=max_leaves,
-                    positive_witness=True, budget=budget).record()
-                arena.stack.enter_context(budget.reserve(4096+2*_width(measure),
+        with ComponentVolumeQueries(support, budget=budget) as volumes:
+            for component in row['components']:
+                logical = component['logical_cell_id']
+                if _unbooked(booked, logical):
+                    continue
+                key = (support.support_id, logical, endpoint)
+                measure = measures.get(key)
+                if measure is None:
+                    measure = AE.measure_endpoint(volumes, endpoints, logical, endpoint=endpoint,
+                        max_width_m3=integration_width, max_leaves=max_leaves,
+                        positive_witness=True,
+                        _funded=(None if endpoints is None else endpoints.claim)).record()
+                    arena.stack.enter_context(budget.reserve(4096+2*_width(measure),
+                        category='thermal-certified-volume-cache'))
+                    measures[key] = measure
+                low, high = map(W._decode, (measure['lower_m3'], measure['upper_m3']))
+                if high == 0:
+                    continue
+                values = tuple(map(W._decode, measure['positive_witness_point_m']))
+                with V._work((*values, *box._geometry(), *layer._geometry()), budget, convert_values=False):
+                    local = _compact_witness(box, measure['positive_witness_point_m'], component, posed, layer)
+                    physical = tuple(box.origin_m[i]+sum(box.basis[i][j]*local[j] for j in range(3))
+                                     for i in range(3))
+                    square = O._dot(physical, physical)
+                arena.stack.enter_context(budget.reserve(1024+4*sum((V._bits(v)+7)//8 for v in (*physical, *local, square)),
                     category='thermal-certified-volume-cache'))
-                measures[key] = measure
-            low, high = map(W._decode, (measure['lower_m3'], measure['upper_m3']))
-            if high == 0:
-                continue
-            values = tuple(map(W._decode, measure['positive_witness_point_m']))
-            with V._work((*values, *box._geometry(), *layer._geometry()), budget, convert_values=False):
-                local = _compact_witness(box, measure['positive_witness_point_m'], component, posed, layer)
-                physical = tuple(box.origin_m[i]+sum(box.basis[i][j]*local[j] for j in range(3))
-                                 for i in range(3))
-                square = O._dot(physical, physical)
-            arena.stack.enter_context(budget.reserve(1024+4*sum((V._bits(v)+7)//8 for v in (*physical, *local, square)),
-                category='thermal-certified-volume-cache'))
-            items.append(((*physical, layer.top_radius_m, layer.bottom_radius_m, *local), values, box, layer,
-                          local, square))
+                items.append(((*physical, layer.top_radius_m, layer.bottom_radius_m, *local), values, box, layer,
+                              local, square))
     # Geometric order: the greedy insertion below depends on the order of the points, so they are taken in a geometric
     # order (the full key: physical point, the layer's radii, the chart point), never the given order, which
     # follows a hash of names upstream.
@@ -485,10 +499,80 @@ def _encode_mesh_record(record):
         return output.getvalue()
 
 
+def _validate_mesh_supports(supports, foreign):
+    # Preserve the original parse-before-validation failure order without
+    # retaining a decoded copy of every complete support at the same time.
+    # While every support parses and passes, one decode serves the interval
+    # check and the component inventory (and warms D._support_records for the
+    # subsequent passes). The first support that does not, for any reason
+    # those two readings can raise, sends the whole inventory through the
+    # three ordered passes, which alone decide the failure.
+    component_ids, staged = [], False
+    for support in supports:
+        has_json = hasattr(support, '_json')
+        r, cached = D._support_cached_or_decode(support) if has_json else (support.record(), False)
+        try:
+            staged = bool(foreign(r))
+            if not staged:
+                component_ids.extend([c['logical_cell_id'] for c in r['components']])
+                if has_json and not cached:
+                    D._support_cache_put(support, r)
+        except Exception:
+            staged = True
+        del r
+        if staged:
+            break
+    if staged:
+        for support in supports:
+            support.record()
+        if any(foreign(r) for r in (s.record() for s in supports)):
+            raise V.VolumeError('thermal support belongs to a different physical interval')
+        component_ids = [c['logical_cell_id'] for s in supports for c in s.record()['components']]
+    return component_ids
+
+
+@contextmanager
+def _endpoint_pass(supports, *, endpoint, booked, local_width, max_leaves, budget, parallel, measures=None):
+    """Scope optional endpoint workers strictly to one active CVB pass."""
+    if parallel is None:
+        yield None
+        return
+    prefilled = frozenset(k[1] for k in measures) if measures else None
+    if booked is None and not prefilled:
+        keep = None
+    elif booked is None:
+        def keep(key):
+            return key not in prefilled
+    elif not prefilled:
+        def keep(key):
+            return not _unbooked(booked, key)
+    else:
+        def keep(key):
+            return not _unbooked(booked, key) and key not in prefilled
+    automatic = S.open_automatic(budget=budget, max_width_m3=local_width,
+                                 max_leaves=max_leaves, policy=parallel)
+    endpoints = None
+    try:
+        endpoints = AE.open_automatic_endpoints(automatic, local_width,
+                                                keep=keep, endpoints=(endpoint,))
+        if endpoints is not None:
+            endpoints.prepare(supports)
+        yield endpoints
+    finally:
+        try:
+            if endpoints is not None:
+                endpoints.close()
+        finally:
+            try:
+                automatic.close()
+            finally:
+                automatic.finish()
+
+
 def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
                             max_geometry_volume_error_m3, max_leaves, budget,
                             thermal_subdivisions=1, max_witness_refinements=0, closed_graph=None, compact_context=None,
-                            witness_observer=None, end_geometry_provider=None):
+                            witness_observer=None, end_geometry_provider=None, parallel=None):
     """Build the complete endpoint mesh bound to the actual ALE inventory.
 
     Basal compartment exclusions are actual funded Cartesian supports. Only the
@@ -533,36 +617,14 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
     def foreign(r):
         return ((r.get('current_geometry_id') != b['current_geometry_id'] or r['start_time_s'] != b['time_s'])
                 if static else (r['interval_id'] != b['interval_id'] or r[endpoint+'_time_s'] != b[endpoint+'_time_s']))
-    # Preserve the original parse-before-validation failure order without
-    # retaining a decoded copy of every complete support at the same time.
-    # While every support parses and passes, one decode serves the interval
-    # check and the component inventory. The first support that does not,
-    # for any reason those two readings can raise, sends the whole inventory
-    # through the three ordered passes, which alone decide the failure.
-    component_ids, staged = [], False
-    for support in supports:
-        r = support.record()
-        try:
-            staged = bool(foreign(r))
-            if not staged:
-                component_ids.extend([c['logical_cell_id'] for c in r['components']])
-        except Exception:
-            staged = True
-        del r
-        if staged:
-            break
-    if staged:
-        for support in supports:
-            support.record()
-        if any(foreign(r) for r in (s.record() for s in supports)):
-            raise V.VolumeError('thermal support belongs to a different physical interval')
-        component_ids = [c['logical_cell_id'] for s in supports for c in s.record()['components']]
+    component_ids = _validate_mesh_supports(supports, foreign)
     bounded = {r['cell_id']: r for r in b['cells'] if r['kind'] == 'exterior'}
     support_id = b['support_id'] if static else b[endpoint+'_support_id']
     with budget.reserve(131072+2*funding._snapshot.nbytes+2*len(bounds._json)+
                         sum(2*len(s._json) for s in supports), category='differential-thermal-mesh'), B._Arena(budget) as arena:
         candidates, boxes, radials, groups = [], {}, {}, {}
         errors = []
+        pose_memo = {}
         if booked is not None:
             arena.keep(tuple(booked.values()), len(booked))
         carried = (component_ids if booked is None else
@@ -588,10 +650,13 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
                 arena.stack.enter_context(budget.reserve(4096+2*_width(list(measures.values())),
                     category='thermal-certified-volume-cache'))
             if end_geometry_provider is None:
-                shared, measures, refinements = _witness_grid(supports, lines, endpoint=endpoint,
-                    integration_width=local_width, max_leaves=max_leaves,
-                    max_refinements=max_witness_refinements, budget=budget, arena=arena, measures=measures,
-                    booked=booked)
+                with _endpoint_pass(supports, endpoint=endpoint, booked=booked, local_width=local_width,
+                                    max_leaves=max_leaves, budget=budget, parallel=parallel,
+                                    measures=measures) as endpoints:
+                    shared, measures, refinements = _witness_grid(supports, lines, endpoint=endpoint,
+                        integration_width=local_width, max_leaves=max_leaves,
+                        max_refinements=max_witness_refinements, budget=budget, arena=arena, measures=measures,
+                        booked=booked, pose_memo=pose_memo, endpoints=endpoints)
             else:
                 shared, measures, refinements = _Q297_AUTHORITY.prepare(end_geometry_provider,
                     funding=funding, bounds=bounds, supports=supports, closed_graph=closed_graph,
@@ -618,21 +683,25 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
             candidates.append((key, B._box(cell), metadata)); boxes[key] = cell
         unbooked = []
         support_cells = _support_cells if end_geometry_provider is None else (lambda support, **options: _Q297_AUTHORITY.support_cells(end_geometry_provider, support, **options))
-        for support in supports:
-            for piece, (logical, poly, metadata, box, radial, error) in enumerate(support_cells(support,
-                    endpoint=endpoint, integration_width=local_width, max_leaves=max_leaves,
-                    budget=budget, arena=arena, subdivisions=thermal_subdivisions,
-                    shared_lines=shared, measures=measures, booked=booked, unbooked=unbooked)):
-                bound = bounded.get(logical)
-                if bound is None:
-                    raise V.VolumeError('positive physical thermal component is missing from ALE bounds')
-                key = E._hash(dict(logical_cell_id=logical, support_id=support_id))
-                part = key if not aggregate else E._hash(dict(cell_id=key, piece=piece))
-                candidates.append((part, poly, metadata)); boxes[key] = box
-                radials.setdefault(key, []).extend(radial)
-                groups[part] = key
-                if error:
-                    _carry(errors, error)
+        with (_endpoint_pass(supports, endpoint=endpoint, booked=booked, local_width=local_width,
+                             max_leaves=max_leaves, budget=budget, parallel=parallel)
+              if end_geometry_provider is None and measures is None else nullcontext(None)) as endpoints:
+            extra = dict(pose_memo=pose_memo, endpoints=endpoints) if end_geometry_provider is None else {}
+            for support in supports:
+                for piece, (logical, poly, metadata, box, radial, error) in enumerate(support_cells(support,
+                        endpoint=endpoint, integration_width=local_width, max_leaves=max_leaves,
+                        budget=budget, arena=arena, subdivisions=thermal_subdivisions,
+                        shared_lines=shared, measures=measures, booked=booked, unbooked=unbooked, **extra)):
+                    bound = bounded.get(logical)
+                    if bound is None:
+                        raise V.VolumeError('positive physical thermal component is missing from ALE bounds')
+                    key = E._hash(dict(logical_cell_id=logical, support_id=support_id))
+                    part = key if not aggregate else E._hash(dict(cell_id=key, piece=piece))
+                    candidates.append((part, poly, metadata)); boxes[key] = box
+                    radials.setdefault(key, []).extend(radial)
+                    groups[part] = key
+                    if error:
+                        _carry(errors, error)
         # The same exact total as one running sum; see _carry.
         total_error = sum((q for q in errors if q is not None), Q(0))
         if total_error > width:
@@ -719,7 +788,7 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
 def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
                             max_geometry_volume_error_m3, max_leaves, budget,
                             thermal_subdivisions=1, max_witness_refinements=0, closed_graph=None, compact_context=None,
-                            witness_observer=None, end_geometry_provider=None):
+                            witness_observer=None, end_geometry_provider=None, parallel=None):
     """Build the complete endpoint mesh bound to the actual ALE inventory.
 
     Basal compartment exclusions are actual funded Cartesian supports. Only the
@@ -765,36 +834,14 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
     def foreign(r):
         return ((r.get('current_geometry_id') != b['current_geometry_id'] or r['start_time_s'] != b['time_s'])
                 if static else (r['interval_id'] != b['interval_id'] or r[endpoint+'_time_s'] != b[endpoint+'_time_s']))
-    # Preserve the original parse-before-validation failure order without
-    # retaining a decoded copy of every complete support at the same time.
-    # While every support parses and passes, one decode serves the interval
-    # check and the component inventory. The first support that does not,
-    # for any reason those two readings can raise, sends the whole inventory
-    # through the three ordered passes, which alone decide the failure.
-    component_ids, staged = [], False
-    for support in supports:
-        r = support.record()
-        try:
-            staged = bool(foreign(r))
-            if not staged:
-                component_ids.extend([c['logical_cell_id'] for c in r['components']])
-        except Exception:
-            staged = True
-        del r
-        if staged:
-            break
-    if staged:
-        for support in supports:
-            support.record()
-        if any(foreign(r) for r in (s.record() for s in supports)):
-            raise V.VolumeError('thermal support belongs to a different physical interval')
-        component_ids = [c['logical_cell_id'] for s in supports for c in s.record()['components']]
+    component_ids = _validate_mesh_supports(supports, foreign)
     bounded = {r['cell_id']: r for r in b['cells'] if r['kind'] == 'exterior'}
     support_id = b['support_id'] if static else b[endpoint+'_support_id']
     with budget.reserve(131072+2*funding._snapshot.nbytes+2*len(bounds._json)+
                         sum(2*len(s._json) for s in supports), category='differential-thermal-mesh'), B._Arena(budget) as arena:
         candidates, boxes, radials, groups = [], {}, {}, {}
         errors = []
+        pose_memo = {}
         if booked is not None:
             arena.keep(tuple(booked.values()), len(booked))
         carried = (component_ids if booked is None else
@@ -820,10 +867,13 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
                 arena.stack.enter_context(budget.reserve(4096+2*_width(list(measures.values())),
                     category='thermal-certified-volume-cache'))
             if end_geometry_provider is None:
-                shared, measures, refinements = _witness_grid(supports, lines, endpoint=endpoint,
-                    integration_width=local_width, max_leaves=max_leaves,
-                    max_refinements=max_witness_refinements, budget=budget, arena=arena, measures=measures,
-                    booked=booked)
+                with _endpoint_pass(supports, endpoint=endpoint, booked=booked, local_width=local_width,
+                                    max_leaves=max_leaves, budget=budget, parallel=parallel,
+                                    measures=measures) as endpoints:
+                    shared, measures, refinements = _witness_grid(supports, lines, endpoint=endpoint,
+                        integration_width=local_width, max_leaves=max_leaves,
+                        max_refinements=max_witness_refinements, budget=budget, arena=arena, measures=measures,
+                        booked=booked, pose_memo=pose_memo, endpoints=endpoints)
             else:
                 shared, measures, refinements = _Q297_AUTHORITY.prepare(end_geometry_provider,
                     funding=funding, bounds=bounds, supports=supports, closed_graph=closed_graph,
@@ -850,21 +900,25 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
             candidates.append((key, B._box(cell), metadata)); boxes[key] = cell
         unbooked = []
         support_cells = _support_cells if end_geometry_provider is None else (lambda support, **options: _Q297_AUTHORITY.support_cells(end_geometry_provider, support, **options))
-        for support in supports:
-            for piece, (logical, poly, metadata, box, radial, error) in enumerate(support_cells(support,
-                    endpoint=endpoint, integration_width=local_width, max_leaves=max_leaves,
-                    budget=budget, arena=arena, subdivisions=thermal_subdivisions,
-                    shared_lines=shared, measures=measures, booked=booked, unbooked=unbooked)):
-                bound = bounded.get(logical)
-                if bound is None:
-                    raise V.VolumeError('positive physical thermal component is missing from ALE bounds')
-                key = E._hash(dict(logical_cell_id=logical, support_id=support_id))
-                part = key if not aggregate else E._hash(dict(cell_id=key, piece=piece))
-                candidates.append((part, poly, metadata)); boxes[key] = box
-                radials.setdefault(key, []).extend(radial)
-                groups[part] = key
-                if error:
-                    _carry(errors, error)
+        with (_endpoint_pass(supports, endpoint=endpoint, booked=booked, local_width=local_width,
+                             max_leaves=max_leaves, budget=budget, parallel=parallel)
+              if end_geometry_provider is None and measures is None else nullcontext(None)) as endpoints:
+            extra = dict(pose_memo=pose_memo, endpoints=endpoints) if end_geometry_provider is None else {}
+            for support in supports:
+                for piece, (logical, poly, metadata, box, radial, error) in enumerate(support_cells(support,
+                        endpoint=endpoint, integration_width=local_width, max_leaves=max_leaves,
+                        budget=budget, arena=arena, subdivisions=thermal_subdivisions,
+                        shared_lines=shared, measures=measures, booked=booked, unbooked=unbooked, **extra)):
+                    bound = bounded.get(logical)
+                    if bound is None:
+                        raise V.VolumeError('positive physical thermal component is missing from ALE bounds')
+                    key = E._hash(dict(logical_cell_id=logical, support_id=support_id))
+                    part = key if not aggregate else E._hash(dict(cell_id=key, piece=piece))
+                    candidates.append((part, poly, metadata)); boxes[key] = box
+                    radials.setdefault(key, []).extend(radial)
+                    groups[part] = key
+                    if error:
+                        _carry(errors, error)
         from atlas_tectonics._private.integration.geometry import live_mesh_patch as _LIVE_MESH
         if _LIVE_MESH.EARLY_RELEASE:
             # Cache, bounds rows, collar rows and component IDs end with the support loop.
@@ -950,7 +1004,7 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
 def build_differential_mesh(funding, bounds, supports, *, endpoint,
                             max_geometry_volume_error_m3, max_leaves, budget,
                             thermal_subdivisions=1, max_witness_refinements=0, closed_graph=None, compact_context=None,
-                            witness_observer=None, end_geometry_provider=None):
+                            witness_observer=None, end_geometry_provider=None, parallel=None):
     authority = None
     if end_geometry_provider is not None:
         from atlas_tectonics._private.integration.geometry import endpoint_factory as authority
@@ -960,7 +1014,8 @@ def build_differential_mesh(funding, bounds, supports, *, endpoint,
         kwargs: dict[str, Any] = dict(endpoint=endpoint, max_geometry_volume_error_m3=max_geometry_volume_error_m3,
             max_leaves=max_leaves, budget=budget, thermal_subdivisions=thermal_subdivisions,
             max_witness_refinements=max_witness_refinements, closed_graph=closed_graph,
-            witness_observer=witness_observer, end_geometry_provider=end_geometry_provider)
+            witness_observer=witness_observer, end_geometry_provider=end_geometry_provider,
+            parallel=parallel)
         if compact_context is None:
             return _build_differential_mesh_native(funding, bounds, supports, **kwargs)
         from atlas_tectonics._private.integration.geometry.live_mesh_patch import build

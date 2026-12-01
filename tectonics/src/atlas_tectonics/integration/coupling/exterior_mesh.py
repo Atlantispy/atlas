@@ -375,13 +375,6 @@ def _assemble(candidates, arena):
             key = handle['cell_id'] if capture else handle
             for remaining in _unmatched_parts(poly, opposite[i], matched_areas[i], arena):
                 issue(plane, remaining, ((key, sign),))
-    for key, cell in cells.items():
-        volume, centre = shapes[key]
-        centre, scale = _cleared(centre)
-        terms = []
-        for face_id, sign in cell['faces']:
-            nonpositive, term = _signed_face(None, sign, centre, scale, exact=face_keys[face_id])
-            terms.append(term)
     # A numerical order is set by geometry, never by a hash, an id or a set.
     faces.sort(key=lambda f: face_keys[f['face_id']])
     for a, b in zip(faces, faces[1:]):

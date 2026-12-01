@@ -94,11 +94,14 @@ def compact_partition(partition, interval, funding, collar, budget, store):
     return DifferentialPartition.from_compact(view, funding, collar, interval, budget=budget)
 
 
-def mesh_options(workflow, partition):
-    """build_differential_mesh keywords at JC 408: the compact context, or none for a native store
-    (a runtime without live_mesh_patch's compact_context parameter then sees today's call)."""
+def mesh_options(workflow, partition, parallel=None):
+    """build_differential_mesh keywords at JC 408: the compact context (or none for a native store),
+    plus any explicit parallel policy."""
     context = mesh_context(workflow, partition)
-    return {} if context is None else {'compact_context': context}
+    options = {} if context is None else {'compact_context': context}
+    if parallel is not None:
+        options['parallel'] = parallel
+    return options
 
 
 def required_boundary_faces(mesh):

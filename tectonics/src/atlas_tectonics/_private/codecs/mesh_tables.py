@@ -660,10 +660,18 @@ def pack_mesh(record, *, support_writer, budget, check=lambda: None, _defer_free
         tables.append(TABLES.index(table)); support_ids.append(pool.ident(ident))
         blob_ids.append(pool.ident(content)); sizes.append(len(raw))
         return raw
-    original_hash = sha256()
+    original_hash, input_size, scan = sha256(), 0, None
+    if _defer_freeze:
+        from atlas_tectonics._private.integration import width_gate as WG
+        if WG.collecting():
+            scan = WG.OptionalScan()
     for raw in _input_stream(record, check=check, support=support):
         check()
         original_hash.update(raw)
+        if _defer_freeze:
+            input_size += len(raw)
+            if scan is not None:
+                scan.feed(raw)
     del raw, support
     arrays.update({'s.table': _array(tables, dtype='u1'), 's.id': _array(support_ids),
                    's.blob': _array(blob_ids), 's.size': _array(sizes)})
@@ -678,7 +686,7 @@ def pack_mesh(record, *, support_writer, budget, check=lambda: None, _defer_free
     if _defer_freeze:
         # Private producer transfer: the returned owner must accompany these
         # mutable builders until CompactMesh has validated and frozen them.
-        return metadata, arrays, scratch
+        return metadata, arrays, scratch, (input_size, None if scan is None else scan.result())
     frozen = _freeze(arrays, metadata, budget)
     _ = scratch
     return metadata, frozen
@@ -716,7 +724,7 @@ class CompactMesh:
     __contains__ = None
 
     def __init__(self, metadata, arrays, *, support_reader, expected_geometry_id, budget, check=lambda: None,
-                 scope=None, dependencies=()):
+                 scope=None, dependencies=(), _precomputed_stream=None):
         _budget(budget)
         require(sum(a.nbytes for a in arrays.values()) <= MAX_BYTES, 'compact arrays exceed byte bound')
         scratch = _Allocation(budget, 12*_width(metadata)+sum(a.nbytes for a in arrays.values())+65536)
@@ -738,16 +746,19 @@ class CompactMesh:
         if scope is not None:
             self._owner = scope.reserve(ChargeSpec('mesh-memory-view', 4096)).commit(
                 None, dependencies=(immutable_owner, *dependencies))
-        found, size = sha256(), 0
-        from atlas_tectonics._private.integration import width_gate as WG
-        # Unit A: inside a collect_proofs block the same stream also scans the widths (I3's rule, :1419).
-        scan = WG.OptionalScan() if WG.collecting() else None
-        for part in self.iter_legacy_json():
-            check(); found.update(part)
-            size += len(part)
-            if scan is not None:
-                scan.feed(part)
-        self._width_scan = None if scan is None else scan.result()
+        if _precomputed_stream is None:
+            found, size = sha256(), 0
+            from atlas_tectonics._private.integration import width_gate as WG
+            # Unit A: inside a collect_proofs block the same stream also scans the widths (I3's rule, :1419).
+            scan = WG.OptionalScan() if WG.collecting() else None
+            for part in self.iter_legacy_json():
+                check(); found.update(part)
+                size += len(part)
+                if scan is not None:
+                    scan.feed(part)
+            self._width_scan = None if scan is None else scan.result()
+        else:
+            size, self._width_scan = _precomputed_stream
         from atlas_tectonics._private.codecs.compact_contracts import LogicalIdentity
         self._logical_identity = LogicalIdentity(LEGACY, expected_geometry_id, size)
         self._sealed = True
