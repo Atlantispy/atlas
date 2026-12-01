@@ -368,7 +368,7 @@ def _rotated(vector, omega, bounds, J, arena):
 _undecoded_path = object()
 
 
-def _normal(constraint, bounds, J, arena, *, path=_undecoded_path):
+def _normal(constraint, bounds, J, arena, *, path=_undecoded_path, preposed_rays=None):
     from . import differential_geometry as G
     from . import wall_measures as W
     kind = constraint['kind']
@@ -408,12 +408,19 @@ def _normal(constraint, bounds, J, arena, *, path=_undecoded_path):
     if kind == 'moving-ray-edge':
         rays = []
         rot_calls = []
-        for ray in constraint['rays']:
-            vector = tuple((q, q) for q in G._load_vec(ray['direction']))
-            for w, dt in G._history(ray.get('prior_rotations', ())):
-                rot_calls.append((vector, w, dt, dt, POSE_LEVEL))
-                vector = G._rotation_boxes(vector, w, dt, dt, POSE_LEVEL, arena)
-            omega_ray = G._load_vec(ray['angular_velocity_rad_s'])
+        for index, ray in enumerate(constraint['rays']):
+            if preposed_rays is not None:
+                (vector, omega_ray, prior_charges, prior_rot_calls), replay = preposed_rays(index)
+                if replay and prior_charges:
+                    G._replay(arena, prior_charges)
+                if prior_rot_calls:
+                    rot_calls.extend(prior_rot_calls)
+            else:
+                vector = tuple((q, q) for q in G._load_vec(ray['direction']))
+                for w, dt in G._history(ray.get('prior_rotations', ())):
+                    rot_calls.append((vector, w, dt, dt, POSE_LEVEL))
+                    vector = G._rotation_boxes(vector, w, dt, dt, POSE_LEVEL, arena)
+                omega_ray = G._load_vec(ray['angular_velocity_rad_s'])
             rot_calls.append((vector, omega_ray, bounds[0], bounds[1], POSE_LEVEL))
             rays.append(_rotated(vector, omega_ray, bounds, J, arena))
         result = _cross(*rays, J), Q(0)
@@ -473,7 +480,7 @@ def _edge_order(constraints, literals):
     return order
 
 
-def _active_intersection(line, active, line_for, J, removable=None, *, order):
+def _active_intersection(line, active, line_for, J, removable=None, *, order, ordered_all=None):
     """Intersect two actual edge lines, only with a closed-interval inverse.
 
     A shrinking edge can have coincident endpoint vertices at t=0 although
@@ -489,7 +496,8 @@ def _active_intersection(line, active, line_for, J, removable=None, *, order):
         regular = removable()
         if regular is not None:
             return regular
-    for name in sorted(active, key=order):
+    names = (n for n in ordered_all if n in active) if ordered_all is not None else sorted(active, key=order)
+    for name in names:
         edge = line_for(name)
         determinant = J.sub(J.mul(line[0], edge[1]), J.mul(line[1], edge[0]))
         if determinant[0][0] <= 0 <= determinant[0][1]:
@@ -587,7 +595,7 @@ def _fixed_corner_predicate(record, face, arena, *, rigid_path):
     return value
 
 
-def _shared_rotation_predicate(record, face, arena, *, order, rigid_path):
+def _shared_rotation_predicate(record, face, arena, *, order, rigid_path, ordered_edges=None):
     """Correlated value on one moving plane and one rectangle edge.
 
     For a through-origin face w.x=0, an active homogeneous plane m.x=0
@@ -614,7 +622,8 @@ def _shared_rotation_predicate(record, face, arena, *, order, rigid_path):
         new = path(name)
         if new is None:
             return None
-        ordered_active = sorted(active, key=order)
+        ordered_active = (tuple(e for e in ordered_edges if e in active)
+                          if ordered_edges is not None else sorted(active, key=order))
         for edge in ordered_active:
             if not (isinstance(edge, tuple) and len(edge) == 3 and
                     edge[0] == 'rectangle'):
@@ -884,7 +893,7 @@ def _invariant_edge_plane(constraint, arena):
         return normal
 
 
-def _incidence_proof(record, face, arena, *, order, rigid_path):
+def _incidence_proof(record, face, arena, *, order, rigid_path, ordered_edges=None):
     """Exact moving-plane incidence, including invariant rectangle edges.
 
     Three planes sharing one actual rigid pose retain their constant linear
@@ -916,12 +925,13 @@ def _incidence_proof(record, face, arena, *, order, rigid_path):
     def contains(name, active, line_for=None, J=None):
         if name not in paths:
             return False
+        edges = tuple(e for e in ordered_edges if e in active) if ordered_edges is not None else sorted(active, key=order)
         # One retained edge is sufficient when its complete physical plane
         # coincides with this cut. This is only an on-plane predicate: signs
         # and the actual time-dependent normals remain unchanged. In
         # particular, an offset fixed face does not require a second moving
         # edge merely to recognise its exactly authored rectangle boundary.
-        for edge in sorted(active, key=order):
+        for edge in edges:
             if edge not in paths:
                 continue
             key = ('coincident-edge', name, edge)
@@ -949,7 +959,7 @@ def _incidence_proof(record, face, arena, *, order, rigid_path):
                         for item in inferred)):
                     continue
                 return True
-        for first, second in combinations(sorted(active, key=order), 2):
+        for first, second in combinations(edges, 2):
             if first not in paths or second not in paths:
                 continue
             key = name, first, second
@@ -1154,7 +1164,7 @@ def _shared_ray_paths(record, face=None, arena=None, *, rigid_path=None):
     return result
 
 
-def _ray_incidence_proof(shared_rays, line_for, J, bounds=None, *, order):
+def _ray_incidence_proof(shared_rays, line_for, J, bounds=None, *, order, ordered_edges=None):
     cache = {}
     def nonzero(line):
         return any(q[0][0] > 0 or q[0][1] < 0 or
@@ -1167,7 +1177,8 @@ def _ray_incidence_proof(shared_rays, line_for, J, bounds=None, *, order):
         # coefficient can prove endpoint-only departure; the bounded analytic
         # vertex then retains this incidence at the endpoint by continuity.
         # Point-time queries have no such open-interval authority.
-        for edge in sorted(active, key=order):
+        edges = tuple(e for e in ordered_edges if e in active) if ordered_edges is not None else sorted(active, key=order)
+        for edge in edges:
             key = name, edge, _FIXED_FACE_SECTION
             if key not in cache:
                 common = (shared_rays.get(name, frozenset()) & shared_rays.get(edge, frozenset()) &
@@ -1175,7 +1186,7 @@ def _ray_incidence_proof(shared_rays, line_for, J, bounds=None, *, order):
                 cache[key] = bool(common) and all(nonzero(line_for(item)) for item in (name, edge))
             if cache[key]:
                 return True
-        for first, second in combinations(sorted(active, key=order), 2):
+        for first, second in combinations(edges, 2):
             key = name, first, second
             if key not in cache:
                 common = (shared_rays.get(name, frozenset()) & shared_rays.get(first, frozenset()) &
@@ -1192,7 +1203,7 @@ def _ray_incidence_proof(shared_rays, line_for, J, bounds=None, *, order):
     return contains
 
 
-def _start_plane_incidence(record, face, arena, *, order):
+def _start_plane_incidence(record, face, arena, *, order, ordered_edges=None):
     """Endpoint-only coincidence from the same two authored ray paths.
 
     Snapshot rotations are appended in their actual order; noncommuting
@@ -1266,11 +1277,14 @@ def _start_plane_incidence(record, face, arena, *, order):
             return cache[key]
         pair, proved = signature(name), False
         if pair is not None:
-            for edge in sorted(active, key=order):
+            edges = tuple(e for e in ordered_edges if e in active) if ordered_edges is not None else sorted(active, key=order)
+            for edge in edges:
                 if signature(edge) != pair:
                     continue
                 a = line(edge)
-                for other in sorted(active-{edge}, key=order):
+                for other in edges:
+                    if other == edge:
+                        continue
                     b = line(other)
                     if a is None or b is None:
                         continue
@@ -1289,12 +1303,12 @@ def _start_plane_incidence(record, face, arena, *, order):
     return contains
 
 
-def _exact_start_predicates(record, face, arena, *, order, rigid_path):
+def _exact_start_predicates(record, face, arena, *, order, rigid_path, ordered_edges=None):
     """Exact endpoint values on analytic vertices, never sampled zero tests."""
     from . import differential_geometry as G
     lines, cache, jet_lines, jet_cache = {}, {}, {}, {}
     E = _Jets(_RationalIntervals())
-    start_incidence = _start_plane_incidence(record, face, arena, order=order)
+    start_incidence = _start_plane_incidence(record, face, arena, order=order, ordered_edges=ordered_edges)
     for axis in range(2):
         for end in range(2):
             lines[('rectangle', axis, end)] = (Q(axis == 0), Q(axis == 1), -face[4][axis][end])
@@ -1329,7 +1343,8 @@ def _exact_start_predicates(record, face, arena, *, order, rigid_path):
                 return jet_cache[key]
             result, new = None, jet_line(name)
             if new is not None:
-                for first, second in combinations(sorted(active, key=order), 2):
+                edges = tuple(e for e in ordered_edges if e in active) if ordered_edges is not None else sorted(active, key=order)
+                for first, second in combinations(edges, 2):
                     a, b = jet_line(first), jet_line(second)
                     if a is None or b is None:
                         continue
@@ -1354,7 +1369,8 @@ def _exact_start_predicates(record, face, arena, *, order, rigid_path):
             cache[key] = Q(0)
             return Q(0)
         if new is not None:
-            for first, second in combinations(sorted(active, key=order), 2):
+            edges = tuple(e for e in ordered_edges if e in active) if ordered_edges is not None else sorted(active, key=order)
+            for first, second in combinations(edges, 2):
                 a, b = line(first), line(second)
                 if a is None or b is None:
                     continue
@@ -1528,7 +1544,7 @@ def _finite_cone_inside_inner_ball(generators, face, inner2, arena):
     return False
 
 
-def _variable_cone_inside_inner_ball(record, component, face, layer, duration, arena, *, order):
+def _variable_cone_inside_inner_ball(record, component, face, layer, duration, arena, *, order, sorted_literals=None):
     """Whole-time inverse-column certificate for actual variable halfspaces.
 
     N(t)x>=0 gives x=N(t)^-1*q, q>=0, whether or not its rows share a
@@ -1545,7 +1561,8 @@ def _variable_cone_inside_inner_ball(record, component, face, layer, duration, a
         return False
     arena.work(256+128*len(component['constraints']))
     basis, representatives = [], []
-    for name, sign in sorted(component['constraints'], key=lambda literal: order(literal[0])):   # k7
+    literals = sorted(component['constraints'], key=lambda literal: order(literal[0])) if sorted_literals is None else sorted_literals
+    for name, sign in literals:   # k7
         normal, distance = G._constraint_boxes(record['constraints'][name], Q(0), duration, POSE_LEVEL, arena)
         if distance != 0:
             continue
@@ -1590,7 +1607,7 @@ def _variable_cone_inside_inner_ball(record, component, face, layer, duration, a
         return _finite_cone_inside_inner_ball(generators, face, inner2, arena)
 
 
-def _cone_inside_inner_ball(record, component, face, layer, duration, arena, *, order):
+def _cone_inside_inner_ball(record, component, face, layer, duration, arena, *, order, sorted_literals=None):
     """Prove an entire angular-cone section misses the actual radial shell.
 
     Three independent homogeneous halfspaces with one exact rigid pose give
@@ -1607,7 +1624,8 @@ def _cone_inside_inner_ball(record, component, face, layer, duration, arena, *, 
         return False
     arena.work(256+128*len(component['constraints']))
     groups = {}
-    for name, sign in sorted(component['constraints'], key=lambda literal: order(literal[0])):   # k7
+    literals = sorted(component['constraints'], key=lambda literal: order(literal[0])) if sorted_literals is None else sorted_literals
+    for name, sign in literals:   # k7
         path = G._rigid_plane_path(record['constraints'][name])
         if path is None:
             continue
@@ -1650,7 +1668,8 @@ def _cone_inside_inner_ball(record, component, face, layer, duration, arena, *, 
                     break
         if proved:
             return True
-    return _variable_cone_inside_inner_ball(record, component, face, layer, duration, arena, order=order)
+    return _variable_cone_inside_inner_ball(record, component, face, layer, duration, arena, order=order,
+                                            sorted_literals=sorted_literals)
 
 
 def integrate(record, component, layer, face, omega, polynomials, widths, duration,
@@ -1682,7 +1701,9 @@ def integrate(record, component, layer, face, omega, polynomials, widths, durati
             normal=list(map(V._encoded, velocity_normal)), offset=V._encoded(Q(0)))
     order = _edge_order(proof_record['constraints'], [*component['constraints'],       # A-16, k7: before the cone proof
         *((name, signs[name]) for name in ('velocity-sign:-1', 'velocity-sign:1') if name in signs)])
-    if _cone_inside_inner_ball(record, component, face, layer, duration, arena, order=order):
+    sorted_literals = tuple(sorted(component['constraints'], key=lambda literal: cast(tuple, order(literal[0]))))
+    if _cone_inside_inner_ball(record, component, face, layer, duration, arena, order=order,
+                               sorted_literals=sorted_literals):
         return ((Q(0), Q(0)),)*len(widths), 1, True
     radial_cut = not _face_in_layer(face, layer)
     if radial_cut and (polynomials or moments_only):
@@ -1698,26 +1719,44 @@ def integrate(record, component, layer, face, omega, polynomials, widths, durati
     shared_rotation = None
     fixed_corner = None
     origin_proof = _homogeneous_origin_proof(proof_record, face, arena)
+    rectangle_lines = {
+        ('rectangle', axis, end): tuple(J.constant(q) for q in
+            (int(axis == 0), int(axis == 1), -face[4][axis][end]))
+        for axis in range(2) for end in range(2)
+    }
+    velocity_lines = () if moments_only else tuple(
+        (sign, 'velocity-sign:'+str(sign), tuple(J.constant(sign*q) for q in velocity))
+        for sign in (-1, 1)
+    )
+    initial_polygon = tuple((J.constant(u), J.constant(v), frozenset(
+        ('rectangle', axis, end) for axis, coordinate in enumerate((u, v))
+        for end in range(2) if coordinate == face[4][axis][end])) for u, v in W._rectangle(face[4]))
+    if origin_proof is not None:
+        initial_polygon = tuple((*point[:2], point[2] | {_PHYSICAL_ORIGIN})
+            if (u, v) == origin_proof[0] else point
+            for point, (u, v) in zip(initial_polygon, W._rectangle(face[4])))
+    ordered_edges = tuple(sorted(
+        (*dict.fromkeys(name for name, _ in sorted_literals),
+         *(name for _, name, _ in velocity_lines),
+         *rectangle_lines,
+         _PHYSICAL_ORIGIN),
+        key=lambda name: cast(tuple, order(name)),
+    ))
     def evaluate(bounds, reference, radius=None, event_hint=None):
-        lines, open_signs = {}, {}
+        lines, open_signs = dict(rectangle_lines), {}
         def line_for(name):
             if name not in lines:
-                if isinstance(name, tuple) and len(name) == 3 and name[0] == 'rectangle':
-                    _, axis, end = name
-                    lines[name] = tuple(J.constant(q) for q in
-                        (int(axis == 0), int(axis == 1), -face[4][axis][end]))
-                else:
-                    constraint = proof_record['constraints'][name]
-                    normal, offset = _normal(constraint, bounds, J, arena, path=rigid_path(constraint))
-                    lines[name] = _line(normal, offset, face, 1, J)
+                constraint = proof_record['constraints'][name]
+                normal, offset = _normal(constraint, bounds, J, arena, path=rigid_path(constraint))
+                lines[name] = _line(normal, offset, face, 1, J)
             return lines[name]
         def intersection(line, active, identity):
             from atlas_tectonics.integration.geometry.rigid_intersection import intersect
             return _active_intersection(line, active, line_for, J,
                 (lambda: intersect(proof_record['constraints'][identity], active, face, bounds, J, arena,
                                    rigid_path=rigid_path))
-                if identity in proof_record['constraints'] else None, order=order)
-        ray_contains = _ray_incidence_proof(shared_rays, line_for, J, bounds, order=order)
+                if identity in proof_record['constraints'] else None, order=order, ordered_all=ordered_edges)
+        ray_contains = _ray_incidence_proof(shared_rays, line_for, J, bounds, order=order, ordered_edges=ordered_edges)
         origin_crossing = _origin_crossing(origin_proof, line_for, J, arena, bounds)
         def contains(name, active):
             if origin_proof is not None and _PHYSICAL_ORIGIN in active and name in origin_proof[1]:
@@ -1779,27 +1818,20 @@ def integrate(record, component, layer, face, omega, polynomials, widths, durati
                     and key not in open_signs):
                 event_hint[0] = _time_event_split(bounds, reference[key], value[1], arena)
             return (pair, *value[1:])
-        polygon = tuple((J.constant(u), J.constant(v), frozenset(
-            ('rectangle', axis, end) for axis, coordinate in enumerate((u, v))
-            for end in range(2) if coordinate == face[4][axis][end])) for u, v in W._rectangle(face[4]))
-        if origin_proof is not None:
-            polygon = tuple((*point[:2], point[2] | {_PHYSICAL_ORIGIN})
-                if (u, v) == origin_proof[0] else point
-                for point, (u, v) in zip(polygon, W._rectangle(face[4])))
-        for name, sign in sorted(component['constraints'], key=lambda literal: cast(tuple, order(literal[0]))):   # A-19
+        polygon = initial_polygon
+        for name, sign in sorted_literals:   # A-19
             line = tuple(J.scale(q, sign) for q in line_for(name))
             polygon = _clip(polygon, line, name, J, contains, guard,
                             lambda identity, index, count: open_signs.get((identity, index, count)),
-                            lambda cut, active: intersection(cut, active, name),
+                            lambda cut, active, name=name: intersection(cut, active, name),
                             origin_crossing=origin_crossing)
             if not polygon:
                 return (J.z,)*((0 if moments_only else 2)+len(polynomials))
         result = []
-        for sign in (() if moments_only else (-1, 1)):
-            line = tuple(J.constant(sign*q) for q in velocity)
-            clipped = _clip(polygon, line, 'velocity-sign:'+str(sign), J, contains, guard,
+        for sign, velocity_name, line in velocity_lines:
+            clipped = _clip(polygon, line, velocity_name, J, contains, guard,
                 lambda identity, index, count: open_signs.get((identity, index, count)),
-                lambda cut, active: intersection(cut, active, 'velocity-sign:'+str(sign)),
+                lambda cut, active, velocity_name=velocity_name: intersection(cut, active, velocity_name),
                 origin_crossing=origin_crossing)
             if radial_cut:
                 from . import circular_moments as C
@@ -1861,10 +1893,13 @@ def integrate(record, component, layer, face, omega, polynomials, widths, durati
             return rigid_paths[key]
 
         arena.work(128+64*(planes+4)**2)
-        incidence = _incidence_proof(proof_record, face, arena, order=order, rigid_path=rigid_path)
+        incidence = _incidence_proof(proof_record, face, arena, order=order, rigid_path=rigid_path,
+                                     ordered_edges=ordered_edges)
         shared_rays = _shared_ray_paths(proof_record, face, arena, rigid_path=rigid_path)
-        start_predicate = _exact_start_predicates(proof_record, face, arena, order=order, rigid_path=rigid_path)
-        shared_rotation = _shared_rotation_predicate(proof_record, face, arena, order=order, rigid_path=rigid_path)
+        start_predicate = _exact_start_predicates(proof_record, face, arena, order=order, rigid_path=rigid_path,
+                                                  ordered_edges=ordered_edges)
+        shared_rotation = _shared_rotation_predicate(proof_record, face, arena, order=order, rigid_path=rigid_path,
+                                                     ordered_edges=ordered_edges)
         fixed_corner = _fixed_corner_predicate(proof_record, face, arena, rigid_path=rigid_path)
         first, first_split = leaf(Q(0), duration, 0)
         totals = [list(pair) for pair in first]

@@ -7,7 +7,7 @@ the exact two-dimensional Bernstein enclosure, never a guessed root/sign.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from atlas_shared.errors import AtlasError
-from decimal import Context, Decimal as D, ROUND_FLOOR, ROUND_CEILING
+from decimal import Context, Decimal as D, ROUND_CEILING, ROUND_FLOOR
 from contextlib import ExitStack
 from fractions import Fraction as Q
 import heapq
@@ -85,6 +85,14 @@ class _Intervals:
     def div(self, a, b):
         if b[0] <= 0 <= b[1]:
             raise _Branch()
+        if (len(a) == 2 == len(b)
+                and type(a[0]) is D and type(a[1]) is D
+                and type(b[0]) is D and type(b[1]) is D
+                and a[0].is_finite() and a[1].is_finite()
+                and b[0].is_finite() and b[1].is_finite()
+                and a[0].as_tuple() == a[1].as_tuple()
+                and b[0].as_tuple() == b[1].as_tuple()):
+            return self.lo.divide(a[0], b[0]), self.hi.divide(a[0], b[0])
         return (min(self.lo.divide(x, y) for x in a for y in b),
                 max(self.hi.divide(x, y) for x in a for y in b))
 

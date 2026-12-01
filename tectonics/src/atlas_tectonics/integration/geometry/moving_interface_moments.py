@@ -57,14 +57,43 @@ def _incidence_constant(a, b, J):
     return J.sub(J.mul(a[0],b[1]),J.mul(a[1],b[0]))[0]
 
 
-def _ray(ray, bounds, J, arena, *, rot_calls=None):
+class _RotationCharges:
+    """Forwards prior-rotation work/keep charges and shares the query rotation memo."""
+
+    def __init__(self, arena):
+        self.arena, self.resource, self.counts = arena, arena.resource, []
+        memo = getattr(arena, '_wp23_rotation_memo', None)
+        if memo is None:
+            try:
+                memo = arena._wp23_rotation_memo = {}
+            except AttributeError:
+                memo = None
+        if memo is not None:
+            self._wp23_rotation_memo = memo
+
+    def work(self, count):
+        self.counts.append(count)
+        return self.arena.work(count)
+
+    def keep(self, values, objects=0):
+        return self.arena.keep(values, objects)
+
+
+def _ray(ray, bounds, J, arena, *, rot_calls=None, preposed=None):
     from . import differential_geometry as D
-    vector = tuple((q, q) for q in D._load_vec(ray['direction']))
-    for omega, duration in D._history(ray.get('prior_rotations', ())):
-        if rot_calls is not None:
-            rot_calls.append((vector, omega, duration, duration, T.POSE_LEVEL))
-        vector = D._rotation_boxes(vector, omega, duration, duration, T.POSE_LEVEL, arena)
-    omega_ray = D._load_vec(ray['angular_velocity_rad_s'])
+    if preposed is not None:
+        (vector, omega_ray, prior_charges, prior_rot_calls), replay = preposed
+        if replay and prior_charges:
+            D._replay(arena, prior_charges)
+        if rot_calls is not None and prior_rot_calls:
+            rot_calls.extend(prior_rot_calls)
+    else:
+        vector = tuple((q, q) for q in D._load_vec(ray['direction']))
+        for omega, duration in D._history(ray.get('prior_rotations', ())):
+            if rot_calls is not None:
+                rot_calls.append((vector, omega, duration, duration, T.POSE_LEVEL))
+            vector = D._rotation_boxes(vector, omega, duration, duration, T.POSE_LEVEL, arena)
+        omega_ray = D._load_vec(ray['angular_velocity_rad_s'])
     if rot_calls is not None:
         rot_calls.append((vector, omega_ray, bounds[0], bounds[1], T.POSE_LEVEL))
     return T._rotated(vector, omega_ray, bounds, J, arena)
@@ -634,7 +663,7 @@ def _initial_flow_plane(first,second,omega,arena):
         return result,Q(0)
 
 
-def _chart(first, second, omega, outward_sign, bounds, J, arena):
+def _chart(first, second, omega, outward_sign, bounds, J, arena, *, preposed=None):
     """x=u*e1+v*e2; return the true cone and relative normal-flux coefficients.
 
     dA=Jc*dalpha*dbeta, alpha=(u-b1*v/b2)/A, beta=v/b2.
@@ -660,7 +689,9 @@ def _chart(first, second, omega, outward_sign, bounds, J, arena):
             e1, e2, cone, vel, scales = payload
             return e1, e2, cone, tuple(J.scale(x, outward_sign) for x in vel), scales
     rot_calls = [] if key is not None else None
-    a, b = (_ray(ray, bounds, J, arena, rot_calls=rot_calls) for ray in (first, second))
+    a, b = (_ray(ray, bounds, J, arena, rot_calls=rot_calls,
+                 preposed=None if preposed is None else preposed(index))
+            for index, ray in enumerate((first, second)))
     original = D._load_vec(first['direction'])
     A = C._sqrt(J.constant(O._dot(original, original)), J)
     normal = T._cross(a, b, J)
@@ -720,17 +751,31 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                 cuts.append((name, sign, constraints[name]))
         # Loops over active edges visit them in the order of their constraints' numbers, never of their names
         # (a geometric order). A cut is a name, a sign and a record, and no two cuts share both, so no two keys tie.
+        cut_signs = {}
         edge_keys = {}
         for name, sign, item in cuts:
+            cut_signs.setdefault(name, sign)
             edge_keys.setdefault(name, (0, _constraint_key(item), sign))
+        cut_names = frozenset(cut_signs)
 
         def edge_order(name):
             if isinstance(name, tuple):
                 return (1, _EDGE_CLASS[name[0]], *name[1:])
             return edge_keys[name]
+        ordered_cuts = tuple(sorted((name for name, _, _ in cuts), key=edge_order))
+        unique_ordered_cuts = tuple(dict.fromkeys(ordered_cuts))
         physical_plane_keys={name:_physical_plane_key(item,arena) for name,_,item in cuts}
         fixed = tuple((tuple(-q for q in p[:3]), -p[3]) for p in O._box_planes(cell)
             if not (p[3] >= 0 and p[3]*p[3] >= radius*radius*O._dot(p[:3], p[:3])))
+        ordered_voxels = tuple(('voxel', i) for i in range(len(fixed)))
+        clip_edges = (('cone', 0), ('cone', 1), *ordered_voxels, *ordered_cuts)
+        ordered_all = tuple(sorted(
+            (*unique_ordered_cuts, ('cone', 0), ('cone', 1), ('flow', -1), ('flow', 1),
+             *(('rectangle', axis, end) for axis in range(2) for end in range(2)),
+             *ordered_voxels),
+            key=edge_order,
+        ))
+        ordered_sections = tuple(n for n in ordered_all if isinstance(n, tuple) and n[0] in ('voxel', 'rectangle'))
         path_record = {'constraints': {name: item for name, _, item in cuts}}
         for i, (normal, offset) in enumerate(fixed):
             path_record['constraints'][('voxel', i)] = dict(kind='fixed-plane',
@@ -778,18 +823,49 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
         ray_rates = tuple(D._load_vec(ray['angular_velocity_rad_s']) for ray in (first, second))
         exact_jets, endpoint_coefficients = {}, {}
         E=T._Jets(T._RationalIntervals(), budget=arena.resource)
+        interface_record = dict(kind='moving-ray-edge', rays=(first, second))
+        cone_zero_line = (J.z, J.constant(1), J.z)
+        rectangle_lines = {
+            ('rectangle', axis, end): tuple(J.constant(q) for q in
+                ((1, 0, -rectangle[axis][end]) if axis == 0 else (0, 1, -rectangle[axis][end])))
+            for axis in range(2) for end in range(2)
+        }
+        fixed_jets = tuple((i, tuple(J.constant(q) for q in normal), offset) for i, (normal, offset) in enumerate(fixed))
+        initial_polygon = tuple((J.constant(u), J.constant(v), frozenset(
+            ('rectangle', axis, end) for axis, q in enumerate((u, v)) for end in range(2)
+            if q == rectangle[axis][end])) for u, v in W._rectangle(rectangle))
+        preposed_cache = [None, None]
+        def ray_prefix(index):
+            entry = preposed_cache[index]
+            if entry is not None:
+                return entry, True
+            ray = (first, second)[index]
+            vector = tuple((q, q) for q in D._load_vec(ray['direction']))
+            omega_ray = D._load_vec(ray['angular_velocity_rad_s'])
+            prior = D._history(ray.get('prior_rotations', ()))
+            if prior:
+                charges = _RotationCharges(arena)
+                rot_calls = []
+                for w, dur in prior:
+                    rot_calls.append((vector, w, dur, dur, T.POSE_LEVEL))
+                    vector = D._rotation_boxes(vector, w, dur, dur, T.POSE_LEVEL, charges)
+                entry = (vector, omega_ray, tuple(charges.counts), tuple(rot_calls))
+            else:
+                entry = (vector, omega_ray, (), ())
+            preposed_cache[index] = entry
+            return entry, False
         def world_jet(name):
             if name in exact_jets:
                 return exact_jets[name]
             result=None
             if name==('interface',):
-                result=T._normal(dict(kind='moving-ray-edge',rays=(first,second)),(Q(0),Q(0)),E,arena)
+                result=T._normal(interface_record,(Q(0),Q(0)),E,arena,preposed_rays=ray_prefix)
             elif isinstance(name,tuple) and name[0]=='ray':
-                result=_ray((first,second)[name[1]],(Q(0),Q(0)),E,arena),Q(0)
+                result=_ray((first,second)[name[1]],(Q(0),Q(0)),E,arena,preposed=ray_prefix(name[1])),Q(0)
             elif isinstance(name,tuple) and name[0]=='cone':
                 face=world_jet(('interface',))
                 if face is not None:
-                    vector=_ray((first,second)[name[1]],(Q(0),Q(0)),E,arena)
+                    vector=_ray((first,second)[name[1]],(Q(0),Q(0)),E,arena,preposed=ray_prefix(name[1]))
                     result=T._cross(face[0],vector,E),Q(0)
             elif name in path_record['constraints']:
                 result=T._normal(path_record['constraints'][name],(Q(0),Q(0)),E,arena)
@@ -804,7 +880,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
         def exact_coefficients(name,active):
             # The world predicate must have exactly the chart line's scale.
             # Cone/flow cuts use a different normalisation, so decline here.
-            if name not in {n for n,_,_ in cuts} and not (isinstance(name,tuple) and name[0]=='voxel'):
+            if name not in cut_names and not (isinstance(name,tuple) and name[0]=='voxel'):
                 return None
             key=name,active
             if key in endpoint_coefficients:
@@ -812,7 +888,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             new,face=world_jet(name),world_jet(('interface',))
             result=None
             if new is not None and face is not None:
-                for one,two in combinations(sorted(active,key=edge_order),2):
+                for one,two in combinations((n for n in ordered_all if n in active),2):
                     a,b=world_jet(one),world_jet(two)
                     if a is None or b is None:
                         rectangle_edge=next((edge for edge in (one,two) if
@@ -824,7 +900,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                         if first_ray is None:
                             continue
                         axis,end=rectangle_edge[1:]
-                        sign=next((s for n,s,_ in cuts if n==name),1)
+                        sign=cut_signs.get(name,1)
                         result=_rectangle_endpoint(new,face,first_ray,other,axis,
                             rectangle[axis][end],sign,E,arena)
                         if result is not None:
@@ -840,7 +916,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                             continue
                         point=tuple(E.div(E.add(E.scale(x,a[1]),E.scale(y,b[1])),determinant)
                             for x,y in zip(bn,na))
-                        sign=next((s for n,s,_ in cuts if n==name),1)
+                        sign=cut_signs.get(name,1)
                         evaluated=E.scale(E.sub(_dot(new[0],point,E),E.constant(new[1])),sign)
                         if all(lo==hi for lo,hi in evaluated):
                             coefficients=tuple(lo for lo,_ in evaluated)
@@ -854,7 +930,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             # f=g/det at the vertex of two actual planes on the moving face:
             # g and det are ENTIRE in time (rotations only), so their exact
             # Maclaurin prefix stays useful beyond a near-initial pole of f.
-            if name not in {n for n,_,_ in cuts} and not (isinstance(name,tuple) and name[0]=='voxel'):
+            if name not in cut_names and not (isinstance(name,tuple) and name[0]=='voxel'):
                 return None
             key=name,active
             if key in numerator_cache:
@@ -862,8 +938,8 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             new,face=world_jet(name),world_jet(('interface',))
             result=None
             if new is not None and face is not None:
-                sign=next((s for n,s,_ in cuts if n==name),1)
-                for one,two in combinations(sorted(active,key=edge_order),2):
+                sign=cut_signs.get(name,1)
+                for one,two in combinations((n for n in ordered_all if n in active),2):
                     a,b=world_jet(one),world_jet(two)
                     if a is None or b is None:
                         continue
@@ -921,8 +997,9 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             new,face=start_plane(name),start_plane(('interface',))
             result=False
             if new is not None and face is not None:
+                edges=tuple(n for n in ordered_all if n in active)
                 result=_same_initial_plane(new,face,arena)
-                for edge in sorted(active,key=edge_order):
+                for edge in edges:
                     if result:
                         break
                     other=start_plane(edge)
@@ -941,7 +1018,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                             if all(lo==hi for lo,hi in interval) and O._dot(new[0],vector)==0:
                                 result=True
                                 break
-                for one,two in combinations(sorted(active,key=edge_order),2):
+                for one,two in combinations(edges,2):
                     if result:
                         break
                     a,b=start_plane(one),start_plane(two)
@@ -969,14 +1046,10 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             # the face plane at t=0 represented by its reduced line; later
             # leaves keep the ordinary line and its unchanged arithmetic.
             face_jets,rate_cache={},{}
-            e1, e2, cone, velocity, scales = _chart(first, second, omega, outward_sign, bounds, J, arena)
+            e1, e2, cone, velocity, scales = _chart(first, second, omega, outward_sign, bounds, J, arena, preposed=ray_prefix)
             if velocity==(J.z,J.z):
                 return J.z,J.z
-            lines = {('cone', 0): (J.z, J.constant(1), J.z), ('cone', 1): cone}
-            for axis in range(2):
-                for end in range(2):
-                    lines[('rectangle', axis, end)] = tuple(J.constant(q) for q in
-                        ((1, 0, -rectangle[axis][end]) if axis == 0 else (0, 1, -rectangle[axis][end])))
+            lines = {('cone', 0): cone_zero_line, ('cone', 1): cone, **rectangle_lines}
             def pull(normal, offset):
                 return _dot(normal, e1, J), _dot(normal, e2, J), J.constant(-offset)
             def reduced(name):
@@ -988,12 +1061,11 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                     return None
                 if not face_jets:
                     # The face's own ray jets on these bounds, once per pass.
-                    a,b=(_ray(ray,bounds,J,arena) for ray in (first,second))
+                    a,b=(_ray(ray,bounds,J,arena,preposed=ray_prefix(i)) for i, ray in enumerate((first,second)))
                     face_jets.update(a=a,b=b,normal=T._cross(a,b,J))
                 vector=_reduced_normal_admitted(found,normal,face_jets,ray_rates,bounds,rate_cache,J,arena)
                 return (*(J.scale(_dot(vector,axis,J),sign) for axis in (e1,e2)),J.z)
-            for i, (normal, offset) in enumerate(fixed):
-                jets=tuple(J.constant(q) for q in normal)
+            for i, jets, offset in fixed_jets:
                 lines[('voxel', i)] = reduced_line(('voxel', i), jets, 1) or pull(jets, offset)
             world_normals={}
             for name, sign, constraint in cuts:
@@ -1017,12 +1089,10 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                 # strict sign on the whole leaf needs no second evaluation.
                 if value[0][0]>0 or value[0][1]<0:
                     return value
-                for edge in sorted(active,key=edge_order):
-                    if edge not in world_normals:
-                        continue
-                    for section in sorted(active,key=edge_order):
-                        if not isinstance(section,tuple) or section[0] not in ('voxel','rectangle'):
-                            continue
+                cut_edges=tuple(e for e in unique_ordered_cuts if e in active and e in world_normals)
+                section_edges=tuple(s for s in ordered_sections if s in active)
+                for edge in cut_edges:
+                    for section in section_edges:
                         key=name,edge,section
                         if key not in factor_cache:
                             factor_cache[key]=_common_plane_factor(constraints[name],constraints[edge],
@@ -1034,7 +1104,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                         if key not in predicate_factors:
                             try:
                                 if face_normal is None:
-                                    world_rays=tuple(_ray(ray,bounds,J,arena) for ray in (first,second))
+                                    world_rays=tuple(_ray(ray,bounds,J,arena,preposed=ray_prefix(i)) for i, ray in enumerate((first,second)))
                                     face_normal=T._cross(*world_rays,J)
                                 direction=T._cross(world_normals[edge],face_normal,J)
                                 scale=None
@@ -1045,7 +1115,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                                     q=world_rays[0] if axis==0 else T._cross(face_normal,world_rays[0],J)
                                     scale=J.scale(scales[0] if axis==0 else J.mul(*scales),rectangle[axis][end])
                                 denominator=_dot(q,direction,J)
-                                sign=next(s for n,s,_ in cuts if n==name)
+                                sign=cut_signs[name]
                                 predicate_factors[key]=_factored_predicate(factor,denominator,bounds,sign,J,arena,
                                     section_scale=scale)
                                 arena.keep(tuple(Q(q) for pair in predicate_factors[key] for q in pair),ORDER+2)
@@ -1057,8 +1127,8 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             def removable_world_crossing(name,active):
                 if not isinstance(name,tuple) or name[0]!='voxel':
                     return None
-                for edge in sorted(active,key=edge_order):
-                    if not isinstance(edge,tuple) or edge[0]!='voxel' or edge==name:
+                for edge in ordered_voxels:
+                    if edge not in active or edge==name:
                         continue
                     key=tuple(sorted((name[1],edge[1])))
                     if key not in fixed_lines:
@@ -1067,12 +1137,11 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                     if line is None:
                         continue
                     if key not in world_intersections:
-                        interface=dict(kind='moving-ray-edge',rays=(first,second))
-                        world=RI.intersect_world_line(interface,*line,bounds,J,arena)
+                        world=RI.intersect_world_line(interface_record,*line,bounds,J,arena)
                         if world is None:
                             # Tiny nonzero initial constants: exact division
                             # by t on a leaf away from 0, never a snapped zero.
-                            world=RI.intersect_world_line_reduced(interface,*line,bounds,J,arena)
+                            world=RI.intersect_world_line_reduced(interface_record,*line,bounds,J,arena)
                         projected=None if world is None else tuple(_dot(world,axis,J) for axis in (e1,e2))
                         if projected is not None:
                             arena.keep(tuple(Q(q) for coordinate in projected for pair in coordinate for q in pair),
@@ -1096,7 +1165,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                 # Independent homogeneous lines intersect at the physical
                 # origin. Retain this exact incidence through every cut.
                 if lines[name][2] == J.z:
-                    homogeneous = [edge for edge in sorted(active, key=edge_order) if lines[edge][2] == J.z]
+                    homogeneous = [edge for edge in ordered_all if edge in active and lines[edge][2] == J.z]
                     for one, two in combinations(homogeneous, 2):
                         a,b = lines[one],lines[two]
                         determinant = _incidence_constant(a, b, J)
@@ -1110,10 +1179,10 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                 if name not in wide:
                     span=(Q(0),bounds[1])
                     if name==('interface',):
-                        found=T._normal(dict(kind='moving-ray-edge',rays=(first,second)),span,J,arena)
+                        found=T._normal(interface_record,span,J,arena,preposed_rays=ray_prefix)
                     elif isinstance(name,tuple) and name[0]=='cone':
                         found=T._cross(wide_jet(('interface',))[0],
-                            _ray((first,second)[name[1]],span,J,arena),J),Q(0)
+                            _ray((first,second)[name[1]],span,J,arena,preposed=ray_prefix(name[1])),J),Q(0)
                     else:
                         found=T._normal(path_record['constraints'][name],span,J,arena)
                     wide[name]=found
@@ -1135,7 +1204,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                     bn,na=T._cross(b[0],face[0],J),T._cross(face[0],a[0],J)
                     determinant=_dot(a[0],bn,J)
                     point=tuple(J.add(J.scale(x,a[1]),J.scale(y,b[1])) for x,y in zip(bn,na))
-                    sign=next((s for n,s,_ in cuts if n==identity),1)
+                    sign=cut_signs.get(identity,1)
                     numerator=J.scale(J.sub(_dot(new[0],point,J),J.scale(determinant,new[1])),sign)
                     span=(J.I.point(bounds[0])[0],J.I.point(bounds[1])[1])
                     bound=determinant[ORDER]
@@ -1182,7 +1251,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                     product=axial_planes.get((identity,i))
                     if not product or ('cone',i) not in active or ('cone',1-i) in active:
                         continue
-                    orientation=next((s for n,s,_ in cuts if n==identity),1)
+                    orientation=cut_signs.get(identity,1)
                     if product*orientation>0:
                         return True
                     if clipping[0][index][i][0][0]>0:
@@ -1353,12 +1422,9 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                 return T._clip(polygon, lines[name], name, J, incidence=contains, guard=guard,
                     classification=lambda identity, index, count: signs.get((identity, index, count)),
                     intersection=lambda line, active: T._active_intersection(line, active, lines.__getitem__, J,
-                        removable=lambda:removable_world_crossing(name,active), order=edge_order))
-            polygon = tuple((J.constant(u), J.constant(v), frozenset(
-                ('rectangle', axis, end) for axis, q in enumerate((u, v)) for end in range(2)
-                if q == rectangle[axis][end])) for u, v in W._rectangle(rectangle))
-            for name in (('cone', 0), ('cone', 1), *(('voxel', i) for i in range(len(fixed))),
-                         *sorted((name for name, _, _ in cuts), key=edge_order)):   # A-19: key order
+                        removable=lambda:removable_world_crossing(name,active), order=edge_order, ordered_all=ordered_all))
+            polygon = initial_polygon
+            for name in clip_edges:
                 polygon = clip(polygon, name)
                 if not polygon:
                     return J.z, J.z
@@ -1371,12 +1437,12 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                     for i in range(2))), sign))
             return tuple(result)
 
-        def leaf(a, b, level, known=None, attempt=True):
+        def leaf(a, b, level, known=None, attempt=True, *, initial=None):
             """Return (bounds, event). An event is a certified root bracket
             (t1,t2,key,sign on [a,t1],sign on [t2,b]) of the first predicate
             whose sign changes inside this leaf; None where nothing is proved.
             The bracket itself always keeps the original geometric kernel."""
-            original = fallback(a, b, level)
+            original = fallback(a, b, level) if initial is None else initial
             if not attempt or all(lo == hi for lo, hi in original):
                 return original, None
             arena.work(64*(ORDER+1)**2*(planes+4))

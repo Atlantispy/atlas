@@ -203,6 +203,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev103](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev103) - 2026-12-01
+
+### Optimisations
+
+- Carry complete root `_ray_box` triples and `root_ray_charges` into `_moving_interface_chain_leaf`, memoise the root `physical_leaf` result underneath `_cp_gate` (preserving call-65 and unmet-root reuse with exact `arena.work_units` replay), hoist lazy per-contact `prior_rotations` prefixes, cut metadata, constant lines, and unique-identity preordered edge filtering in `moving_interface_moments.integrate` and `moving_face_moments.integrate`, and narrow `q2_directed._Intervals.div` to a single-pair fast path on identical-representation point intervals (verified on `868` `K1` matrix checks, `10` geometry/tight-predicate-budget/`_cp_gate` call-65/duplicate-cut cases, `33/33` unit tests, and `31/31` coding-safety tests; controlled full-interval verification and scientific acceptance remain separate).
+
 ## [0.1.0.dev102](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev102) - 2026-12-01
 
 ### Optimisations

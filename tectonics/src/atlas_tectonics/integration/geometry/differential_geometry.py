@@ -3983,17 +3983,25 @@ def enclose_component_wall(support, logical_cell_id, axis, end, *, max_width_m3,
 
 
 def _moving_interface_leaf(layer, voxel, first, second, outward_sign, omega, constraints,
-                            literals, bounds, t0, t1, level, arena):
+                            literals, bounds, t0, t1, level, arena, *,
+                            root_posed_rays=None, root_ray_charges=()):
     # One clip chain per leaf, chosen at its entry (opt-prep-gmp-chain s3-s4).
     with W._chain(arena) as chain:
         return _moving_interface_chain_leaf(layer, voxel, first, second, outward_sign, omega, constraints,
-                                            literals, bounds, t0, t1, level, arena, chain)
+                                            literals, bounds, t0, t1, level, arena, chain,
+                                            root_posed_rays=root_posed_rays,
+                                            root_ray_charges=root_ray_charges)
 
 
 def _moving_interface_chain_leaf(layer, voxel, first, second, outward_sign, omega, constraints,
-                                 literals, bounds, t0, t1, level, arena, chain):
-    posed_rays = tuple(_ray_box(_load_vec(ray['direction']), _load_vec(ray['angular_velocity_rad_s']),
-                               t0, t1, level, arena, _history(ray.get('prior_rotations', ()))) for ray in (first, second))
+                                 literals, bounds, t0, t1, level, arena, chain, *,
+                                 root_posed_rays=None, root_ray_charges=()):
+    if root_posed_rays is not None:
+        _replay(arena, root_ray_charges)
+        posed_rays = root_posed_rays
+    else:
+        posed_rays = tuple(_ray_box(_load_vec(ray['direction']), _load_vec(ray['angular_velocity_rad_s']),
+                                   t0, t1, level, arena, _history(ray.get('prior_rotations', ()))) for ray in (first, second))
     (a, ea, ia), (b, eb, ib) = posed_rays
     area_interval = _cross_bounds(ia, ib)
     relative = tuple(tuple(p-q for p, q in zip(omega, _load_vec(ray['angular_velocity_rad_s']))) for ray in (first, second))
@@ -4261,9 +4269,13 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
                     # Optional scheduling probe: exact shortcuts above did
                     # not decide this contact. No approximation is returned.
                     return None
-                (a, ea, _), (b, eb, _) = tuple(_ray_box(_load_vec(ray['direction']),
-                    _load_vec(ray['angular_velocity_rad_s']), Q(0), duration, 0, arena,
+                root_ray_charges = W._Charges(arena)
+                a_full, b_full = tuple(_ray_box(_load_vec(ray['direction']),
+                    _load_vec(ray['angular_velocity_rad_s']), Q(0), duration, 0, root_ray_charges,
                     _history(ray.get('prior_rotations', ()))) for ray in (first, second))
+                (a, ea, _), (b, eb, _) = a_full, b_full
+                root_posed_rays = (a_full, b_full)
+                root_ray_counts = tuple(root_ray_charges.counts)
                 normal = O._cross(a, b)
                 error = ea*sum(map(abs, b))+eb*sum(map(abs, a))+ea*eb
                 lower = max((abs(q)-error for q in normal), default=Q(0))
@@ -4274,8 +4286,24 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
                 bounds = ((Q(0), 3*layer.top_radius_m*sum(map(abs, _load_vec(second['direction'])))/lower),
                           (Q(0), 3*layer.top_radius_m*sum(map(abs, _load_vec(first['direction'])))/lower))
                 from . import moving_interface_moments as IM
-                physical_leaf = lambda box, t0, t1, level: _moving_interface_leaf(
-                    layer, cell, first, second, -sign, omega, constraints, literals, box, t0, t1, level, arena)
+                root_key = (bounds, Q(0), duration, 0)
+                root_leaf_memo = None
+                def physical_leaf(box, t0, t1, level):
+                    nonlocal root_leaf_memo
+                    is_root = (box, t0, t1, level) == root_key
+                    if is_root and root_leaf_memo is not None:
+                        result, charges = root_leaf_memo
+                        _replay(arena, charges)
+                        return result
+                    target_arena = W._Charges(arena) if is_root else arena
+                    result = _moving_interface_leaf(
+                        layer, cell, first, second, -sign, omega, constraints, literals,
+                        box, t0, t1, level, target_arena,
+                        root_posed_rays=root_posed_rays if is_root else None,
+                        root_ray_charges=root_ray_counts if is_root else ())
+                    if is_root:
+                        root_leaf_memo = (result, tuple(target_arena.counts))
+                    return result
                 # The Taylor route encloses the SAME physical face. An
                 # unresolved result does not replace the original adaptive
                 # geometric integrator or borrow any of its width allowance.
