@@ -309,3 +309,31 @@ def report(kind, path, *args, reader=None, **options):
 
 def stacks_enabled(selection):
     return 'stacks' in selection
+
+
+DIAGNOSTIC_CAPTURES_ENV = 'ATLAS_DIAGNOSTIC_CAPTURES'
+
+
+def diagnostic_captures_enabled():
+    """Whether explicit optional diagnostic payload captures are enabled."""
+    return os.environ.get(DIAGNOSTIC_CAPTURES_ENV, '') == '1'
+
+
+@contextmanager
+def diagnostic_captures(enabled):
+    """Scope ATLAS_DIAGNOSTIC_CAPTURES in os.environ and restore prior state on exit."""
+    if enabled is None:
+        yield diagnostic_captures_enabled()
+        return
+    previous = os.environ.get(DIAGNOSTIC_CAPTURES_ENV)
+    if enabled:
+        os.environ[DIAGNOSTIC_CAPTURES_ENV] = '1'
+    else:
+        os.environ.pop(DIAGNOSTIC_CAPTURES_ENV, None)
+    try:
+        yield bool(enabled)
+    finally:
+        if previous is None:
+            os.environ.pop(DIAGNOSTIC_CAPTURES_ENV, None)
+        else:
+            os.environ[DIAGNOSTIC_CAPTURES_ENV] = previous

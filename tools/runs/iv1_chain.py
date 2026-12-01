@@ -2244,6 +2244,8 @@ class Chain:
             extra = extra+['--parent-adopted-sha256', parent]
         if self.config.get('open_proofs', False):                 # r21: proof-mode arm, producers only (D-9)
             extra = extra+['--open-proofs']
+        if self.config.get('diagnostic_captures', False):
+            extra = extra+['--diagnostic-captures']
         return self.command('producer', mode)+['--launch']+args+extra
 
     def save(self, *, durable=False):
@@ -2998,6 +3000,8 @@ def load_config(path, pin):
     require(type(config.get('keep_query_leftovers', False)) is bool, 'keep_query_leftovers must be true or false')  # MSS
     require(type(config.get('takes_resumed_measurements', False)) is bool,                                       # F-9
             'takes_resumed_measurements must be true or false')
+    require(type(config.get('diagnostic_captures', False)) is bool,
+            'diagnostic_captures must be true or false')
     if 'stop_after' in config:                                       # r20
         require(config['stop_after'] == '1-root-producer', "stop_after must be '1-root-producer'")
         require(config['resume_from'] is None and not config['capture'] and 'overlap' not in config,

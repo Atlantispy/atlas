@@ -163,9 +163,11 @@ def check_saved(mesh_blob, graph_blob, graph_id, resources, budget, cancel=None,
 
 
 def inspect_preadvance(mesh, graph, bounds, resources, budget, cancel, artifacts, record, save):
-    record['preadvance_operands'] = save_operands(artifacts, mesh=mesh._json,
-        closed_graph=graph._json, bounds=bounds._json)
-    save()
+    from atlas_shared.execution.profiling import diagnostic_captures_enabled
+    if diagnostic_captures_enabled():
+        record['preadvance_operands'] = save_operands(artifacts, mesh=mesh._json,
+            closed_graph=graph._json, bounds=bounds._json)
+        save()
     def observe_counts(counts):
         record['observed_preadvance_counts'] = counts
         save()

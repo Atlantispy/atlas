@@ -63,8 +63,9 @@ def _retain_trace_inputs(number, partition, volume_map, arguments, budget, *, na
     budget like the other captures. Diagnostic evidence from already issued
     records; never an issued record itself.
     """
+    from atlas_shared.execution.profiling import diagnostic_captures_enabled
     folder = os.environ.get('ATLAS_FOCUSED_ARTIFACT_DIR')
-    if not folder:
+    if not folder or not diagnostic_captures_enabled():
         return
     from atlas_tectonics._private.integration.runtime_joined_control import _retain_failure
     size = len(partition._json)+sum(len(support._json) for support in partition.supports)+len(volume_map._record)+4096

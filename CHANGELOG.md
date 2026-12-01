@@ -203,6 +203,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev109](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev109) - 2026-12-01
+
+### Optimisations
+
+- Add shared optional diagnostic-capture gate `atlas_shared.execution.profiling.{DIAGNOSTIC_CAPTURES_ENV,diagnostic_captures_enabled,diagnostic_captures}` (default-OFF on Release and timing-only runs; enabled only by explicit `--diagnostic-captures`, `diagnostic_captures=True` profile/chain opt-in, or `ATLAS_DIAGNOSTIC_CAPTURES=1`) wired into `run_fresh_interval.py`, `run_prepared_restart.py`, `tools/runs/iv1_chain.py`, and all four optional capture producers (`runtime_continuation_control.py`, `partition_routing_patch.py`, `fresh_interval_driver.py`, `prepared_interval_driver.py`, `compact_restart_patch.py`, `private_heat_original_coverage_r2.py`) while keeping `ATLAS_FOCUSED_ARTIFACT_DIR`, failure captures, `differential-proposal-*.json`, and `preheat_gate` coverage intact; move `target_moment` below the `prepared['neumann']` early return in `private_heat_functionals_kernel_r5._face` with lazy observation moments; and reuse `hold()` observation moments (`_try_retain` full-`hold()` reservations with local `_face_result` staging and `held_moments=None` retry fallback) and `_shared_base` / read-only Windows `mmap` inputs (`try_reserve` before allocation with lazy `_stream_shared` pipe fallback) in `functionals_parallel.py` (verified with `verify_u12.py`, `127/127` focused tectonics tests, and coding-safety checks; controlled full-interval verification and scientific acceptance remain separate).
+
 ## [0.1.0.dev108](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev108) - 2026-12-01
 
 ### Optimisations

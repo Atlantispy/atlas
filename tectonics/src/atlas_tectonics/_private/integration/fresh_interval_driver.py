@@ -550,10 +550,14 @@ def _closure(fn, name):
 
 
 def _before_advance(m, a, guard, artifacts, record, save, phase, *, store_limits):
+    from atlas_shared.execution import profiling as TIMING
     budget = a.case['budget']
     # Heat door record (design heat-finish-save-point-r1 part 1): FINISH's inputs written just before it runs.
     door = m.J.I.F.DOOR
-    door.folder, door.context, door.last = str(artifacts), {'execution_provenance': a.heat_execution.provenance}, None
+    if TIMING.diagnostic_captures_enabled():
+        door.folder, door.context, door.last = str(artifacts), {'execution_provenance': a.heat_execution.provenance}, None
+    else:
+        door.folder = door.context = door.last = None
 
     def before_advance(source, end_bounds, end_mesh, solution):
         if getattr(end_mesh, 'is_compact', False):
@@ -566,22 +570,11 @@ def _before_advance(m, a, guard, artifacts, record, save, phase, *, store_limits
         duration = source.source_stage.source_audit.descriptor()['duration_s']
         record['preheat_gate'] = {'cells': coverage['cells'], 'faces': coverage['faces'], 'duration_s': duration,
             'coverage': coverage, 'absolute_residual_target': m.D.TARGET}
-        from atlas_shared.execution import profiling as TIMING
         TIMING.checkpoint('geometry-and-pre-advance-coverage-complete')
         phase('current-physical-coverage-confirmed-before-advance')
-        from atlas_tectonics._private.integration.geometry.live_spatial_patch import record_access as _p26_record_access, reference as _p26_record_reference, holder_identity as _p26_holder_identity
-        from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import iter_logical_json as _p26_bounds_chunks
-        from contextlib import nullcontext as _p26_nullcontext
-        # D-1 (design step5-6-twice 7fa21d3f s2): the capture hashed end_bounds' own bytes; when that is the solution's
-        # bounds_id they are the sidecar's bytes, already held: no render, no record open. The sidecar's hash decides.
-        _p26_bounds_id = _p26_holder_identity(solution.bounds)
-        _p26_held = record.get('preadvance_operands', {}).get('bounds', {}).get('raw_sha256') == _p26_bounds_id
-        with (_p26_nullcontext() if _p26_held else _p26_record_access(solution.bounds)) as _p26_bounds_record:
-            record['receiving_certification'] = m.prepared_interval_driver.P26ReceivingCapture.certification(solution,
-                output_directory=artifacts, limits=store_limits,
-                bounds_identity=_p26_bounds_id,
-                bounds_chunks=(memoryview(end_bounds._json),) if _p26_held else
-                _p26_bounds_chunks(_p26_record_reference(_p26_bounds_record)))
+        if TIMING.diagnostic_captures_enabled():
+            m.prepared_interval_driver.P26ReceivingCapture.capture_certification(
+                solution, end_bounds, record, output_directory=artifacts, limits=store_limits)
         save()
     return before_advance
 
@@ -616,6 +609,7 @@ def _completed(m, a, workflow, record, phase, *, artifacts):
         from atlas_shared.execution import profiling as TIMING
         TIMING.checkpoint('heat-projection-and-endpoint-publication-complete')
         phase('actual-heat-endpoint-committed')
-        record['receiving_preimages'] = m.prepared_interval_driver.P26ReceivingCapture.capture(result,
-            output_directory=artifacts, limits=asdict(workflow._store.limits))
+        if TIMING.diagnostic_captures_enabled():
+            record['receiving_preimages'] = m.prepared_interval_driver.P26ReceivingCapture.capture(result,
+                output_directory=artifacts, limits=asdict(workflow._store.limits))
     return completed

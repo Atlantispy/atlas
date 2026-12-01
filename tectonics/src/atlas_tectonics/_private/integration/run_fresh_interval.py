@@ -251,9 +251,11 @@ class FreshProfile(RUN.RestartProfile):
         fields = {'schema', 'workspace', 'completed_query_store', 'qualification_status', 'native_root', 'import_roots', 'modules',
                   'advance_driver', 'output_directory', 'store_directory', 'completed_query_directory',
                   'completed_query_limits', 'historical_inputs'}
-        require(type(row) is dict and set(row) == fields and row['schema'] == PROFILE_SCHEMA,
+        require(type(row) is dict and set(row) in (fields, fields | {'diagnostic_captures'}) and row['schema'] == PROFILE_SCHEMA,
                 'closed reviewed fresh-interval profile required; an older profile is moved with '
                 'tools/runs/migrate_run_profile.py')
+        if 'diagnostic_captures' in row:
+            require(type(row['diagnostic_captures']) is bool, 'diagnostic_captures must be true or false')
         required = set(FRESH_MODULES)
         # A previous-run reader may still inspect a pinned pre-move profile.
         require(type(row['modules']) is dict and set(row['modules']) in (required, required | {'dev_stage_timing'}),
@@ -457,6 +459,14 @@ def _recording(sources, asked):
     require(diagnostic_tree(sources),
             '--record-failed-prior is for diagnostic trees only')
     return []
+
+
+def _diagnostic_captures_requested(sources, asked, row):
+    """True when optional diagnostic captures were explicitly requested on a diagnostic tree, else None."""
+    if asked:
+        require(diagnostic_tree(sources), '--diagnostic-captures is for diagnostic trees only')
+        return True
+    return True if (diagnostic_tree(sources) and bool(row.get('diagnostic_captures', False))) else None
 
 
 def _errors_text(errors):
@@ -1005,7 +1015,7 @@ def _store_configuration(store):
 
 def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_before_advance=False, seed=None,
                        start_gate=None, query_stages=None, interval=None, parent_adopted_sha256=None,
-                       recorded=None, require_heat_pool=False):
+                       recorded=None, require_heat_pool=False, diagnostic_captures=False):
     """Run A or run B under the selected pinned sources and the live external guard.
 
     ``stop_before_advance`` (run B only, the smoke): stop after the adopted root is
@@ -1024,6 +1034,7 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
     if SEED_ENVIRONMENT in os.environ:   # a diagnostic tree reports it and carries on: it is never read
         print(SEED_ENVIRONMENT+' is set and ignored: measurement seeds are explicit arguments only', flush=True)
     row = profile.record()
+    captures = _diagnostic_captures_requested(sources, diagnostic_captures, row)
     bound = {name: sources.module(name) for name in (DRIVER, *FRESH_MODULES)}
     FRESH, CRS, PRESEAL = bound[DRIVER], bound['compact_restart_store'], bound['bounded_preseal']
     from atlas_tectonics.integration.endpoint_checkpoints import EndpointCheckpoints
@@ -1061,7 +1072,7 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
         _publish(output/MEASUREMENT_RECORD, record['initial_measurement_store'])  # whole file, then renamed in
     measurements = observe_measurements(observed, closed=publish_store)
     RUN.ordinary(store_directory.parent, directory=True)
-    with RUN.retained_run(budget, record) as scope:
+    with profiling.diagnostic_captures(captures), RUN.retained_run(budget, record) as scope:
         if mode == 'root':
             if store_directory.exists():
                 # A protected pre-root restart may leave the persistent publisher lock.
@@ -1337,7 +1348,8 @@ def pressure_launch_environment(environ=None):
 @protect_profile
 def command(profile, python, *, mode, stop_before_advance=False, seed=None, start_gate=None,
             interval=None, parent_adopted_sha256=None, record_failed_prior=False,
-            open_proofs=False, run_profile=frozenset(), require_heat_pool=False, _sources=None):
+            open_proofs=False, run_profile=frozenset(), require_heat_pool=False,
+            diagnostic_captures=False, _sources=None):
     """Inspectable guarded command only; never launches or reads a store. ``start_gate`` goes last."""
     number = interval_number(mode, interval)
     pin = parent_pin(number, parent_adopted_sha256)
@@ -1346,6 +1358,8 @@ def command(profile, python, *, mode, stop_before_advance=False, seed=None, star
     _require_heat_pool_route(require_heat_pool, number=number, seed=seed, stop_before_advance=stop_before_advance)
     if require_heat_pool:
         require(diagnostic_tree(sources), '--require-heat-pool needs a diagnostic first interval')
+    if diagnostic_captures:
+        require(diagnostic_tree(sources), '--diagnostic-captures is for diagnostic trees only')
     row = profile.record()
     output = mode_output(row, mode, interval)
     RUN.ordinary(output.parent, directory=True)
@@ -1366,6 +1380,7 @@ def command(profile, python, *, mode, stop_before_advance=False, seed=None, star
             *(['--interval', str(number), '--parent-adopted-sha256', pin] if number >= 2 else []),
             *(['--record-failed-prior'] if record_failed_prior else []),
             *(['--open-proofs'] if open_proofs else []),
+            *(['--diagnostic-captures'] if diagnostic_captures else []),
             *([SG.ARGUMENT, SG.encode(start_gate)] if start_gate is not None else [])]
 
 
@@ -1398,7 +1413,8 @@ def _heat_faces(folder, sources):
 @protect_profile
 def _workload(profile, *, mode, stop_before_advance=False, seed=None, start_gate=None,
               interval=None, parent_adopted_sha256=None, record_failed_prior=False,
-              open_proofs=False, run_profile=frozenset(), require_heat_pool=False):
+              open_proofs=False, run_profile=frozenset(), require_heat_pool=False,
+              diagnostic_captures=False):
     if open_proofs:    # proof mode, on before anything is opened, never off
         from atlas_tectonics._private.codecs import compact_contracts
         compact_contracts.open_proofs = True
@@ -1407,6 +1423,8 @@ def _workload(profile, *, mode, stop_before_advance=False, seed=None, start_gate
     parent_adopted_sha256 = parent_pin(number, parent_adopted_sha256)
     sources = FreshSources(profile)
     _require_heat_pool_route(require_heat_pool, number=number, seed=seed, stop_before_advance=stop_before_advance)
+    if diagnostic_captures:
+        require(diagnostic_tree(sources), '--diagnostic-captures is for diagnostic trees only')
     recorded = _recording(sources, record_failed_prior)
     if seed is not None and SEED_ACROSS in seed:                # D-3: diagnostic trees only; the earlier profile by its pin
         FreshProfile.read(Path(seed[SEED_ACROSS]['path']), seed[SEED_ACROSS]['sha256'])
@@ -1440,7 +1458,8 @@ def _workload(profile, *, mode, stop_before_advance=False, seed=None, start_gate
                                         stop_before_advance=stop_before_advance, seed=seed,
                                         start_gate=start_gate, query_stages=query_stages,
                                         interval=interval, parent_adopted_sha256=parent_adopted_sha256,
-                                        recorded=recorded, require_heat_pool=require_heat_pool)
+                                        recorded=recorded, require_heat_pool=require_heat_pool,
+                                        diagnostic_captures=diagnostic_captures)
         record['status'] = 'VERIFYING_FINALISATION'
     except BaseException as error:  # noqa: BLE001 - every failure, guard aborts included, is recorded in run.json
         record['status'] = 'FAILED'
@@ -1494,6 +1513,8 @@ def main(argv=None):
                         help='proof mode: the open of an adopted head proves what it loads (decision 542)')
     parser.add_argument('--record-failed-prior', action='store_true',
                         help='diagnostic trees only: record how an earlier producer ended (decision 289)')
+    parser.add_argument('--diagnostic-captures', action='store_true',
+                        help='diagnostic trees only: write optional diagnostic captures')
     action = parser.add_mutually_exclusive_group()
     action.add_argument('--launch', action='store_true')
     action.add_argument('--workload', action='store_true')
@@ -1526,12 +1547,14 @@ def main(argv=None):
                              seed=seed, start_gate=args.start_gate, interval=args.interval,
                              parent_adopted_sha256=args.parent_adopted_sha256,
                              record_failed_prior=args.record_failed_prior, open_proofs=args.open_proofs,
-                             run_profile=run_profile, require_heat_pool=args.require_heat_pool)
+                             run_profile=run_profile, require_heat_pool=args.require_heat_pool,
+                             diagnostic_captures=args.diagnostic_captures)
         argv = command(profile, sys.executable, mode=args.mode,
                        stop_before_advance=args.stop_before_advance, seed=seed, start_gate=gate, interval=args.interval,
                        parent_adopted_sha256=args.parent_adopted_sha256,
                        record_failed_prior=args.record_failed_prior, open_proofs=args.open_proofs,
-                       run_profile=run_profile, require_heat_pool=args.require_heat_pool)
+                       run_profile=run_profile, require_heat_pool=args.require_heat_pool,
+                       diagnostic_captures=args.diagnostic_captures)
         output = mode_output(profile.record(), args.mode, args.interval)
         argv = profiling.profile_command(run_profile, argv, raw_path=output/'profile-tree.raw',
                                          executable=args.profile_tool)

@@ -777,8 +777,9 @@ def retain_compact_trace(number, partition, volume_map, arguments, budget, *, na
     import json
     import os
     from pathlib import Path
+    from atlas_shared.execution.profiling import diagnostic_captures_enabled
     folder = os.environ.get('ATLAS_FOCUSED_ARTIFACT_DIR')
-    if not folder:
+    if not folder or not diagnostic_captures_enabled():
         return
     try:
         view = P.compact_view(partition)

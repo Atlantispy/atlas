@@ -176,11 +176,13 @@ def coverage_projection(mesh, *, budget, check):
 def inspect_compact_preadvance(coverage, mesh, graph, bounds, resources, budget,
                                cancel, artifacts, record, save):
     """Same physical predicates, with bounded projection and streamed capture."""
+    from atlas_shared.execution.profiling import diagnostic_captures_enabled
     from atlas_tectonics.integration.heat.mimetic_heat import _q
     check = lambda: resources.check(cancel)
-    record['preadvance_operands'] = capture_operands(artifacts, budget=budget, check=check,
-                                                     bounds=bounds._json)
-    save()
+    if diagnostic_captures_enabled():
+        record['preadvance_operands'] = capture_operands(artifacts, budget=budget, check=check,
+                                                         bounds=bounds._json)
+        save()
     with coverage_projection(mesh, budget=budget, check=check) as projected:
         record['observed_preadvance_counts'] = dict(cells=len(projected['cells']), faces=len(projected['faces']))
         save()

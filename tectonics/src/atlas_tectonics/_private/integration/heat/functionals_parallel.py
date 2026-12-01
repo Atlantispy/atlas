@@ -145,10 +145,11 @@ What this does NOT guarantee:
 No arithmetic, order of rows, support, precision or reservation formula of the
 kernel is changed or repeated here, and no physical value is read.
 """
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 from hashlib import sha256
 import json
+import mmap
 import os
 from pathlib import Path
 import pickle
@@ -186,11 +187,14 @@ STRICT_VARIABLE = 'ATLAS_HEAT_WORKERS_STRICT'   # '1': a worker problem raises (
 FACES_VARIABLE = 'ATLAS_HEAT_FACES_DIR'         # U-2: the folder of saved faces; the step sets it (see _saved())
 FACES_SCHEMA = 'atlas.private.heat-saved-faces.r1'
 RECORD = struct.Struct('>QI')   # a saved record: its length after these 8 bytes, its head's length; head, body, sha256
+_MMAP_PREFIX = 'atlas-heat-'
+_MMAP_ENABLED = True
 
 # The ONE mutable object of this module. It is lower-case, not callable and
 # never rebound; a driver or tool sets the count through configure().
 _state = dict(workers=6, hold=None, calls=[], fallbacks=[], problems=0, events=[],
-              totals=dict(calls=0, faces=0, collected=0, in_caller=0, fallbacks=0, restarts=0))
+              totals=dict(calls=0, faces=0, collected=0, in_caller=0, fallbacks=0, restarts=0),
+              mmap_seq=0)
 
 
 def configure(*, workers=None):
@@ -200,27 +204,66 @@ def configure(*, workers=None):
     return _state['workers']
 
 
+def _try_retain(stack, budget, count, category):
+    """Attempt optional lifetime reservation on ``budget`` into ``stack``; decline silently on shortfall."""
+    reservation = budget.try_reserve(count, category=category)
+    if not reservation.__enter__():
+        reservation.__exit__(None, None, None)
+        return False
+    stack.push(reservation)
+    return True
+
+
+def _held_store(budget=None):
+    return dict(entries={}, stack=ExitStack(), budget=budget)
+
+
+def _clear_held(held_moments):
+    if held_moments is not None:
+        held_moments['entries'].clear()
+        held_moments['stack'].close()
+
+
 @contextmanager
 def hold():
     """H4: a pool that served a call normally is kept for the next call inside this hold, then stopped at its end.
 
     One forward call's reconstructions share their geometry, conductivity and budget. A kept pool is reused only
-    for the same kernel, worker count, meter and hello, with every worker ready and alive; every call still sends
-    all its inputs after hello and each worker rebuilds them, so only process start, imports and admission are saved.
+    for the same kernel, worker count, meter and hello, with every worker ready and alive; immutable shared inputs
+    and consumed exact moments are cached under optional lifetime reservations for this hold and released at exit.
     """
     if _state['hold'] is not None:
         raise RuntimeError('A heat pool hold is already open')
-    held = _state['hold'] = dict(pool=None, key=None)
+    stack = ExitStack()
+    base_stack = ExitStack()
+    held = _state['hold'] = dict(pool=None, key=None, base=None, affinity=None, moments={},
+                                stack=stack, base_stack=base_stack)
     try:
         yield
     except BaseException:
         _state['hold'] = None
-        if held['pool'] is not None:
-            held['pool'].stop(0., quiet=True)
+        held['moments'].clear()
+        held['base'] = held['affinity'] = None
+        try:
+            if held['pool'] is not None:
+                held['pool'].stop(0., quiet=True)
+        finally:
+            try:
+                base_stack.close()
+            finally:
+                stack.close()
         raise
     _state['hold'] = None
-    if held['pool'] is not None:
-        held['pool'].stop(GRACE_SECONDS, quiet=False)
+    held['moments'].clear()
+    held['base'] = held['affinity'] = None
+    try:
+        if held['pool'] is not None:
+            held['pool'].stop(GRACE_SECONDS, quiet=False)
+    finally:
+        try:
+            base_stack.close()
+        finally:
+            stack.close()
 
 
 def _kept(meter, kernel, count, call):
@@ -228,12 +271,14 @@ def _kept(meter, kernel, count, call):
     held = _state['hold']
     pool = None if held is None else held['pool']
     if pool is not None:
-        held['pool'] = None
+        kept_base = held['base']
+        kept_affinity = held['affinity']
+        held['pool'] = held['base'] = held['affinity'] = None
         try:
             if (held['key'] == (kernel, count, meter) and not pool.stopped
                     and all(worker.ready and worker.process.poll() is None for worker in pool.workers)
-                    and _hello(kernel) == pool.hello):
-                pool.renew(call['processes'])
+                    and _hello(kernel, hold=True) == pool.hello):
+                pool.renew(call['processes'], base=kept_base, affinity=kept_affinity)
                 return pool
         except BaseException:
             pool.stop(0., quiet=True)           # out of the hold and not returned: no worker may outlive this
@@ -439,11 +484,155 @@ def _shared_root():
     return str(Path(atlas_shared.__file__).resolve().parent.parent)
 
 
-def _hello(kernel):
+def _hello(kernel, *, hold=None):
     """The first message to a worker: what it must load and check before anything else."""
+    if hold is None:
+        hold = _state['hold'] is not None
     return _pack(('hello', dict(schema=SCHEMA, kernel=kernel.__name__, clone=_clone(), shared=_shared_root(),
                                 candidate=str(Path(kernel.__file__).resolve().parent),
-                                runtime=_runtime(), caller=os.getpid())))
+                                runtime=_runtime(), caller=os.getpid(), hold=bool(hold))))
+
+
+def _shared_context():
+    import decimal
+    return decimal.Context(prec=decimal.getcontext().prec, rounding=decimal.ROUND_HALF_EVEN)
+
+
+def _shared_base(prepared):
+    """Immutable shared geometry/boundary snapshot (independent of ladder/settings) for held-session reuse."""
+    points, geometry, records = prepared['points'], prepared['geometry'], prepared['face_data']
+    neumann = []
+    for fid in sorted(prepared['neumann']):
+        entry = geometry[fid]
+        if entry['centre'] is points.get(('power', fid)) or entry['centre'] == points.get(('power', fid)):
+            entry = {name: value for name, value in entry.items() if name != 'centre'}
+        neumann.append((fid, entry, _moment_part(records[fid])))
+    conductivity = prepared['conductivity']
+    return points, (type(conductivity), conductivity), neumann
+
+
+def _shared_base_bytes(base, kernel):
+    """Conservative object-byte bound for a held shared base snapshot."""
+    from atlas_tectonics._private.integration.heat import counted_blocks as COUNT
+    total, pending, seen_ids = 4096, [base], set()
+    G = kernel.G
+    pad = None if COUNT.supported(G) else COUNT.padding()
+    while pending:
+        item = pending.pop()
+        if item is None or type(item) is bool or type(item) is type:
+            continue
+        ident = id(item)
+        if ident in seen_ids:
+            continue
+        seen_ids.add(ident)
+        total += COUNT.own_bytes(item, G) if pad is None else COUNT.refused_bytes(item, G, pad)
+        if type(item) is dict:
+            for key, value in item.items():
+                pending.append(key)
+                pending.append(value)
+        elif type(item) in (list, tuple):
+            pending.extend(item)
+    return total
+
+
+def _same_shared_base(kept_base, prepared):
+    """Check whether ``prepared`` matches an already retained ``kept_base`` without copying."""
+    if kept_base is None:
+        return False
+    points, cond_pair, neumann = kept_base
+    conductivity = prepared['conductivity']
+    if cond_pair != (type(conductivity), conductivity) or points != prepared['points']:
+        return False
+    expected = sorted(prepared['neumann'])
+    if len(neumann) != len(expected):
+        return False
+    geometry, records = prepared['geometry'], prepared['face_data']
+    for (kept_fid, kept_entry, kept_part), fid in zip(neumann, expected, strict=True):
+        if kept_fid != fid or kept_part != _moment_part(records[fid]):
+            return False
+        entry = geometry[fid]
+        if entry['centre'] == points.get(('power', fid)):
+            if ('centre' in kept_entry
+                    or len(kept_entry) != len(entry) - 1
+                    or any(kept_entry.get(k) != v for k, v in entry.items() if k != 'centre')):
+                return False
+        elif kept_entry != entry:
+            return False
+    return True
+
+
+def _stream_shared(hello_data, prepared, ladder):
+    yield hello_data
+    yield from _shared(prepared, ladder)
+
+
+def _open_shared_mmap(prepared, ladder, budget):
+    """Reserve and map immutable shared frames once in Windows pagefile memory.
+
+    Returns (mm, lease, descriptor_msg) or (None, None, None), declining cleanly when
+    optional budget reservation fails so callers stream ``_shared`` lazily instead.
+    """
+    if sys.platform != 'win32' or not _MMAP_ENABLED:
+        return None, None, None
+    size = sum(len(frame) for frame in _shared(prepared, ladder))
+    if size <= 0:
+        return None, None, None
+    lease = budget.try_reserve(size, category='parallel-held-shared-mmap')
+    if not lease.__enter__():
+        lease.__exit__(None, None, None)
+        return None, None, None
+    _state['mmap_seq'] = (_state['mmap_seq'] + 1) & 0xffffffff
+    name = '%s%08x-%08x' % (_MMAP_PREFIX, os.getpid(), _state['mmap_seq'])
+    mm = None
+    try:
+        mm = mmap.mmap(-1, size, tagname=name, access=mmap.ACCESS_WRITE)
+        offset = 0
+        for frame in _shared(prepared, ladder):
+            end = offset + len(frame)
+            mm[offset:end] = frame
+            offset = end
+        if offset != size:
+            raise OSError('shared frame size changed during mapping')
+        return mm, lease, _pack(('shared_mmap', dict(name=name, size=size)))
+    except OSError:
+        if mm is not None:
+            try:
+                mm.close()
+            except OSError:
+                pass
+        lease.__exit__(None, None, None)
+        return None, None, None
+
+
+def _reused_moment_owner(value, retained_bytes, *, budget, cancel=None):
+    """Preserve per-call WorkBudget charge and lifetime for an exact moment reused from a held session."""
+    from atlas_tectonics._private import private_heat_decimal_sparse_core_r1 as P
+    from atlas_tectonics._private.integration.heat import gmp_resources as R
+    work = R.OwnedWorkspace(budget, retained_bytes, category='heat-retained-polygon-moment', cancelled=cancel)
+    work.__enter__()
+    return P.OwnedSolve(dict(moment=value), work)
+
+
+def _acquire_moment(kernel_moment, fid, face, *, budget, cancel=None):
+    """Reuse exact polygon moment within an open hold() when funded, else compute via kernel_moment."""
+    held = _state['hold']
+    if held is None:
+        return kernel_moment.second_moment(face, budget=budget, cancel=cancel)
+    cache, stack = held['moments'], held['stack']
+    sig = _moment_part(face)
+    cached = cache.get(fid)
+    if cached is not None and cached[0] == sig:
+        _, value, retained_bytes, owner_budget = cached
+        charge = 0 if owner_budget is budget else retained_bytes
+        return _reused_moment_owner(value, charge, budget=budget, cancel=cancel)
+    owned = kernel_moment.second_moment(face, budget=budget, cancel=cancel)
+    retained_bytes = owned._workspace.lease.count
+    value = owned.value['moment']
+    if _try_retain(stack, budget, retained_bytes, 'parallel-held-polygon-moment'):
+        cache[fid] = (sig, value, retained_bytes, budget)
+        owned.close()
+        return _reused_moment_owner(value, 0, budget=budget, cancel=cancel)
+    return owned
 
 
 def _inputs(kernel, prepared, ladder):
@@ -459,8 +648,7 @@ def _inputs(kernel, prepared, ladder):
 
 def _shared(prepared, ladder):
     """The messages of the shared inputs after ``hello``: the same for every worker of a call."""
-    import decimal
-    context = decimal.Context(prec=decimal.getcontext().prec, rounding=decimal.ROUND_HALF_EVEN)
+    context = _shared_context()
     points, geometry, records = prepared['points'], prepared['geometry'], prepared['face_data']
     yield _pack(('points',), _dump(dict(points=points, conductivity=prepared['conductivity'], ladder=ladder,
                                         context=context, settings=_settings(context))))
@@ -657,10 +845,13 @@ class _Pool:
         self.rows = []                         # one record a worker, for the call's report; filled as they are created
         self.stopped = False
         self.kept, self.hello = False, None
+        self.kept_base, self.affinity = None, {}
 
-    def renew(self, rows):
+    def renew(self, rows, *, base=None, affinity=None):
         """H4: a kept pool before its next call. Each worker reports on a new row; its admission keys carry over."""
         self.rows, self.kept = rows, True
+        self.kept_base = base
+        self.affinity = {} if affinity is None else affinity
         for worker in self.workers:
             fresh = dict(worker.row, ready_seconds=None, faces=0, busy_seconds=0., compute_seconds=0., moments=0,
                          private_peak_bytes=0, working_set_peak_bytes=0)
@@ -782,6 +973,8 @@ class _Pool:
         if self.stopped:
             return []
         self.stopped = True
+        self.kept_base = None
+        self.affinity.clear()
         failures = []
         for worker in self.workers:
             worker.outbox.put(None)
@@ -1086,103 +1279,158 @@ def _collect(pool, kernel, prepared, face_ids, order, count, rows, census, done,
     problem = None if pool.kept else pool.start(count)
     if problem is not None:
         return None, problem
-    for number, data in enumerate(_inputs(kernel, prepared, certification_precisions)):
-        if number == 0:
-            if pool.kept:
-                data = _pack(('call',))                 # H4: a kept worker has its hello; the rest is sent again
-            else:
-                pool.hello = data
-        kernel.I.check(cancelled)
-        METER.tick(budget)
-        call['shared_input_bytes'] += len(data)
-        for worker in pool.workers:
-            worker.outbox.put(data)
-    data = None
-    waiting = order[::-1]                               # not handed out yet; the next face is the last item
-    remaining = len(order)
-    look = perf_counter()+STALL_LOOK_SECONDS
-    while remaining:
-        # The only place the caller's guards and the cancel file are evaluated
-        # during the pass, and where the meter reads this process and its workers.
-        kernel.I.check(cancelled)
-        METER.tick(budget)
-        for worker in pool.workers:
-            if worker.ready and worker.index is None and waiting:
-                worker.index, worker.began = waiting.pop(), perf_counter()
-                task, given = _task(prepared, worker.index, face_ids[worker.index])
-                worker.input_digest = None if saved is None or given is None else sha256(given).hexdigest()
-                worker.outbox.put(task)
-        try:
-            slot, data = pool.results.get(timeout=POLL)
-        except queue.Empty:
-            now = perf_counter()
-            if now-began > START_SECONDS and not all(worker.ready for worker in pool.workers):
-                return None, 'a worker was not ready in time'
-            if now >= look:
-                # Nothing has arrived: is a worker that holds a face still using its processor?
-                look = now+STALL_LOOK_SECONDS
-                worker = pool.stalled()
-                if worker is not None:
-                    return worker.index, 'a worker stopped answering'
-            continue
-        worker = pool.workers[slot]
-        index = worker.index
-        if data is None:
-            return index, 'a worker ended'
-        try:
-            head, body = _unpack(data)
-            kind, detail = head[0], head[1] if len(head) > 1 else None
-        except Exception:
-            return index, 'a worker sent an unreadable message'
-        if kind == 'ready' and not worker.ready:
-            problem = pool.admit(worker, detail)
-            if problem is not None:
-                return None, problem
-            if call['ready_seconds'] is None:
-                call['ready_seconds'] = round(perf_counter()-began, 3)
-        elif kind == 'row' and index is not None and type(detail) is dict and detail.get('index') == index:
-            if 'candidate_heat_route' in detail:
-                _native_accept_worker(worker, detail['candidate_heat_route'])
-            value = _take(kernel, detail, body, len(data), face_ids[index], seen, budget=budget,
-                          cancelled=cancelled, work=work, retain=retain)
-            if type(value) is str:
-                return index, value
-            _enter(value, index, rows, census, done)
-            if saved is not None:
-                saved.face(prepared, face_ids[index], detail, len(data), body, digest=worker.input_digest)
-            facts, row = detail, worker.row
-            if 'candidate_heat_route' in facts:
-                row['candidate_heat_route'] = facts['candidate_heat_route']
-            spent = facts.get('seconds') if type(facts.get('seconds')) is float else 0.
-            if spent > call['slowest_face_seconds']:
-                call.update(slowest_face_seconds=round(spent, 3), slowest_face=face_ids[index])
-            row.update(faces=row['faces']+1, busy_seconds=round(row['busy_seconds']+perf_counter()-worker.began, 3),
-                       compute_seconds=round(row['compute_seconds']+spent, 3),
-                       moments=row['moments']+len(facts['moments']),
-                       private_peak_bytes=max(row['private_peak_bytes'], facts.get('private_peak', 0)),
-                       working_set_peak_bytes=max(row['working_set_peak_bytes'], facts.get('working_set_peak', 0)))
-            call.update(collected=call['collected']+1, result_bytes=call['result_bytes']+len(data),
-                        largest_worker_ledger_peak_bytes=max(call['largest_worker_ledger_peak_bytes'],
-                                                             facts['ledger_peak']))
-            worker.index, remaining = None, remaining-1
-            completed(index)
-        elif kind == 'error':
-            detail = detail if type(detail) is dict else {}
-            if 'candidate_heat_route' in detail:
-                worker.row['candidate_heat_route'] = detail['candidate_heat_route']
-                try:
-                    _native_accept_worker(worker, detail['candidate_heat_route'])
-                except Exception as error:
-                    worker.row['native_binding_error'] = _native_error(error)
-            call['worker_traceback'] = str(detail.get('traceback'))[-6000:]
-            return index, 'a worker reported %s: %s' % (detail.get('kind'), str(detail.get('text'))[:400])
-        elif kind == 'refused':
-            call['worker_traceback'] = str(head[2] if len(head) > 2 else None)[-6000:]
-            return None, 'a worker refused: '+str(detail)[:400]
+    mm = mm_lease = None
+
+    def _close_mmap():
+        nonlocal mm, mm_lease
+        if mm is not None:
+            try:
+                mm.close()
+            except OSError:
+                pass
+            mm = None
+        if mm_lease is not None:
+            try:
+                mm_lease.__exit__(None, None, None)
+            finally:
+                mm_lease = None
+
+    try:
+        hold_active = _state['hold'] is not None
+        hello_data = _pack(('call',)) if pool.kept else _hello(kernel, hold=hold_active)
+        if not pool.kept:
+            pool.hello = hello_data
+        if pool.kept and _same_shared_base(pool.kept_base, prepared):
+            context = _shared_context()
+            shared_stream = (hello_data, _pack(('call_reuse', dict(ladder=certification_precisions,
+                                                                    context=context, settings=_settings(context)))))
         else:
-            return index, 'a worker sent a message out of turn'
-        value = head = body = detail = data = None
-    return None
+            mm, mm_lease, mmap_msg = _open_shared_mmap(prepared, certification_precisions, budget)
+            if mm is not None:
+                shared_stream = (hello_data, mmap_msg)
+            else:
+                shared_stream = _stream_shared(hello_data, prepared, certification_precisions)
+        for data in shared_stream:
+            kernel.I.check(cancelled)
+            METER.tick(budget)
+            call['shared_input_bytes'] += len(data)
+            for worker in pool.workers:
+                worker.outbox.put(data)
+        shared_stream = data = None
+        affinity = pool.affinity
+        dispatched, by_slot = set(), {}
+        if affinity:
+            for idx in order:
+                owner_slot = affinity.get(face_ids[idx])
+                if owner_slot is not None:
+                    by_slot.setdefault(owner_slot, []).append(idx)
+            for bucket in by_slot.values():
+                bucket.reverse()
+        waiting = order[::-1]                           # not handed out yet; the next face is the last item
+
+        def _take_index(slot):
+            bucket = by_slot.get(slot)
+            while bucket:
+                idx = bucket.pop()
+                if idx not in dispatched:
+                    dispatched.add(idx)
+                    return idx
+            while True:
+                idx = waiting.pop()
+                if idx not in dispatched:
+                    dispatched.add(idx)
+                    return idx
+
+        remaining = len(order)
+        look = perf_counter()+STALL_LOOK_SECONDS
+        while remaining:
+            # The only place the caller's guards and the cancel file are evaluated
+            # during the pass, and where the meter reads this process and its workers.
+            kernel.I.check(cancelled)
+            METER.tick(budget)
+            for worker in pool.workers:
+                if worker.ready and worker.index is None and len(dispatched) < len(order):
+                    worker.index, worker.began = _take_index(worker.slot), perf_counter()
+                    task, given = _task(prepared, worker.index, face_ids[worker.index])
+                    worker.input_digest = None if saved is None or given is None else sha256(given).hexdigest()
+                    worker.outbox.put(task)
+            try:
+                slot, data = pool.results.get(timeout=POLL)
+            except queue.Empty:
+                now = perf_counter()
+                if now-began > START_SECONDS and not all(worker.ready for worker in pool.workers):
+                    return None, 'a worker was not ready in time'
+                if now >= look:
+                    # Nothing has arrived: is a worker that holds a face still using its processor?
+                    look = now+STALL_LOOK_SECONDS
+                    worker = pool.stalled()
+                    if worker is not None:
+                        return worker.index, 'a worker stopped answering'
+                continue
+            worker = pool.workers[slot]
+            index = worker.index
+            if data is None:
+                return index, 'a worker ended'
+            try:
+                head, body = _unpack(data)
+                kind, detail = head[0], head[1] if len(head) > 1 else None
+            except Exception:
+                return index, 'a worker sent an unreadable message'
+            if kind == 'ready' and not worker.ready:
+                problem = pool.admit(worker, detail)
+                if problem is not None:
+                    return None, problem
+                if call['ready_seconds'] is None:
+                    call['ready_seconds'] = round(perf_counter()-began, 3)
+                if mm is not None and all(item.ready for item in pool.workers):
+                    _close_mmap()
+            elif kind == 'row' and index is not None and type(detail) is dict and detail.get('index') == index:
+                if 'candidate_heat_route' in detail:
+                    _native_accept_worker(worker, detail['candidate_heat_route'])
+                value = _take(kernel, detail, body, len(data), face_ids[index], seen, budget=budget,
+                              cancelled=cancelled, work=work, retain=retain)
+                if type(value) is str:
+                    return index, value
+                _enter(value, index, rows, census, done)
+                if hold_active:
+                    affinity[face_ids[index]] = slot
+                if saved is not None:
+                    saved.face(prepared, face_ids[index], detail, len(data), body, digest=worker.input_digest)
+                facts, row = detail, worker.row
+                if 'candidate_heat_route' in facts:
+                    row['candidate_heat_route'] = facts['candidate_heat_route']
+                spent = facts.get('seconds') if type(facts.get('seconds')) is float else 0.
+                if spent > call['slowest_face_seconds']:
+                    call.update(slowest_face_seconds=round(spent, 3), slowest_face=face_ids[index])
+                row.update(faces=row['faces']+1, busy_seconds=round(row['busy_seconds']+perf_counter()-worker.began, 3),
+                           compute_seconds=round(row['compute_seconds']+spent, 3),
+                           moments=row['moments']+len(facts['moments']),
+                           private_peak_bytes=max(row['private_peak_bytes'], facts.get('private_peak', 0)),
+                           working_set_peak_bytes=max(row['working_set_peak_bytes'], facts.get('working_set_peak', 0)))
+                call.update(collected=call['collected']+1, result_bytes=call['result_bytes']+len(data),
+                            largest_worker_ledger_peak_bytes=max(call['largest_worker_ledger_peak_bytes'],
+                                                                 facts['ledger_peak']))
+                worker.index, remaining = None, remaining-1
+                completed(index)
+            elif kind == 'error':
+                detail = detail if type(detail) is dict else {}
+                if 'candidate_heat_route' in detail:
+                    worker.row['candidate_heat_route'] = detail['candidate_heat_route']
+                    try:
+                        _native_accept_worker(worker, detail['candidate_heat_route'])
+                    except Exception as error:
+                        worker.row['native_binding_error'] = _native_error(error)
+                call['worker_traceback'] = str(detail.get('traceback'))[-6000:]
+                return index, 'a worker reported %s: %s' % (detail.get('kind'), str(detail.get('text'))[:400])
+            elif kind == 'refused':
+                call['worker_traceback'] = str(head[2] if len(head) > 2 else None)[-6000:]
+                return None, 'a worker refused: '+str(detail)[:400]
+            else:
+                return index, 'a worker sent a message out of turn'
+            value = head = body = detail = data = None
+        return None
+    finally:
+        _close_mmap()
 
 
 def _serial(kernel, prepared, face_ids, order, rows, census, done, moments, *, budget, cancelled,
@@ -1194,8 +1442,8 @@ def _serial(kernel, prepared, face_ids, order, rows, census, done, moments, *, b
     """
     def moment(fid):
         if fid not in moments:
-            owned = work.stack.enter_context(kernel.MOMENT.second_moment(prepared['face_data'][fid],
-                                                                         budget=budget, cancel=cancelled))
+            owned = work.stack.enter_context(
+                _acquire_moment(kernel.MOMENT, fid, prepared['face_data'][fid], budget=budget, cancel=cancelled))
             moments[fid] = owned.value['moment']
         return moments[fid]
     for index in order:
@@ -1311,7 +1559,19 @@ def reconstruct_faces(kernel, prepared, face_ids, *, budget, cancelled, certific
                     call['seconds'] = round(perf_counter()-began, 3)
                 held = _state['hold']
                 if failed is None and not call['restarted'] and held is not None and held['pool'] is None:
+                    if pool.kept_base is not None and _same_shared_base(pool.kept_base, prepared):
+                        held['base'] = pool.kept_base
+                    else:
+                        held['base_stack'].close()
+                        base = _shared_base(prepared)
+                        base_bytes = _shared_base_bytes(base, kernel)
+                        if _try_retain(held['base_stack'], budget, base_bytes, 'parallel-held-shared-inputs'):
+                            held['base'] = base
+                        else:
+                            del base
+                            held['base'] = None
                     held['pool'], held['key'] = pool, (kernel, count, meter)    # H4: for the next call of the hold
+                    held['affinity'] = pool.affinity
                     for worker in pool.workers:
                         worker.outbox.put(_pack(('idle',)))
                 else:
@@ -1412,7 +1672,7 @@ def _watch(psutil, caller):
     os._exit(3)
 
 
-def _face_result(kernel, budget, prepared, records, moments, fid, entry, record, ladder):
+def _face_result(kernel, budget, prepared, records, moments, fid, entry, record, ladder, held_moments=None):
     """One face by the kernel's own calls. Returns (facts for the caller, pickled value).
 
     ``records`` holds the polygons of the boundary power faces not yet met and
@@ -1423,21 +1683,41 @@ def _face_result(kernel, budget, prepared, records, moments, fid, entry, record,
     as its reservation does in the serial loop; the caller is told what each
     holds and accounts for them from then on.
     """
-    fresh, owners, local = {}, [], {}
+    fresh, owners, local, staged_moments = {}, [], {}, {}
+    entries = None if held_moments is None else held_moments['entries']
+    hold_stack = None if held_moments is None else held_moments['stack']
+    hold_budget = None if held_moments is None else (held_moments['budget'] or budget)
 
     def moment(key):
         if key in moments:
             return moments[key]
+        if key in staged_moments:
+            return staged_moments[key]
         if key in local:
             return local[key]
         shared = key in records
-        owned = kernel.MOMENT.second_moment(records[key] if shared else record, budget=budget, cancel=None)
-        owners.append(owned)
-        fresh[key] = owned._workspace.lease.count
-        value = owned.value['moment']
+        face_record = records[key] if shared else record
+        cached = None if entries is None else entries.get(key)
+        if cached is not None and cached[0] == face_record:
+            _, value, retained_bytes, owner_budget = cached
+            charge = 0 if (owner_budget is budget or owner_budget is budget._parent) else retained_bytes
+            owned = _reused_moment_owner(value, charge, budget=budget, cancel=None)
+            owners.append(owned)
+            fresh[key] = retained_bytes
+        else:
+            owned = kernel.MOMENT.second_moment(face_record, budget=budget, cancel=None)
+            retained_bytes = owned._workspace.lease.count
+            fresh[key] = retained_bytes
+            value = owned.value['moment']
+            if entries is not None and _try_retain(hold_stack, hold_budget, retained_bytes,
+                                                 'heat-retained-polygon-moment'):
+                entries[key] = (face_record, value, retained_bytes, hold_budget)
+                owned.close()
+                owners.append(_reused_moment_owner(value, 0, budget=budget, cancel=None))
+            else:
+                owners.append(owned)
         if shared:
-            moments[key] = value
-            del records[key]
+            staged_moments[key] = value
         else:
             local[key] = value
         return value
@@ -1456,10 +1736,45 @@ def _face_result(kernel, budget, prepared, records, moments, fid, entry, record,
                          ledger_peak=budget.peak_reserved_bytes)
         finally:
             retained.close()
+        for key, value in staged_moments.items():
+            moments[key] = value
+            records.pop(key, None)
         return facts, body
     finally:
         for owner in owners:
             owner.close()
+
+
+def _run_worker_face(kernel, worker_ledger, prepared, records, moments, fid, entry, record,
+                     ladder, held_moments, memory_limit_error, ledger_limit=WORKER_LEDGER):
+    """Run ``_face_result`` and on ``MemoryLimitError`` evict held moments and retry with retention off."""
+    from atlas_tectonics.integration.resources import WorkBudget
+    import traceback as _tb
+    face_budget = (WorkBudget(ledger_limit) if worker_ledger is None
+                   else WorkBudget(ledger_limit, parent=worker_ledger))
+    try:
+        facts, value = _face_result(kernel, face_budget, prepared, records, moments,
+                                    fid, entry, record, ladder, held_moments=held_moments)
+        return facts, value, held_moments
+    except memory_limit_error as error:
+        if held_moments is None or not held_moments['entries']:
+            raise
+        # Never let optional held moments block mandatory face work on a tight worker ledger;
+        # release the failed attempt's preserved leases and disable cross-pass retention on retry.
+        if error.__traceback__ is not None:
+            _tb.clear_frames(error.__traceback__)
+            error.__traceback__ = None
+        for owner in getattr(error, '_integration_workspace_owners', ()):
+            finalizer = getattr(owner, '_finalizer', None)
+            if finalizer is not None:
+                finalizer()
+        if hasattr(error, '_integration_workspace_owners'):
+            del error._integration_workspace_owners
+        _clear_held(held_moments)
+    face_budget = WorkBudget(ledger_limit)
+    facts, value = _face_result(kernel, face_budget, prepared, records, moments,
+                                fid, entry, record, ladder, held_moments=None)
+    return facts, value, None
 
 
 _NATIVE_BINDING_SOURCE = '"""Read-only, source-pinned MPFR bindings. Importing this source queries nothing.\n\nThis component supplies evidence, not scientific acceptance. Windows system API\nlibraries are resolved lazily; MPFR/H3 is never loaded or initialised here.\n"""\nimport ctypes as c\nfrom ctypes import wintypes as w\nimport hashlib\nimport os\nfrom pathlib import Path\nimport struct\nimport sys\nimport time\n\n\nEXPORT_NAMES = (\'mpfr_mul\', \'mpfr_add\', \'mpfr_set\', \'mpfr_less_p\', \'mpfr_greater_p\', \'mpfr_lessequal_p\', \'mpfr_regular_p\', \'mpfr_sgn\', \'mpfr_get_exp\', \'mpfr_flags_save\', \'mpfr_flags_clear\', \'mpfr_flags_restore\', \'mpfr_get_emin\', \'mpfr_get_emax\', \'mpfr_zero_p\', \'mpfr_number_p\', \'mpfr_signbit\', \'mpfr_set_zero\')\n# gmpy2\'s MPFR DLL in this interpreter\'s own environment (exec_prefix\\Lib\\site-packages, platlib under the\n# venv and nt schemes), computed with no IO, so no machine path is written here. The sha256 pin below\n# authenticates the bytes; the assembly contract\'s pinned native_library path fixes the environment.\n_PINNED_PATH = os.path.join(sys.exec_prefix, \'Lib\', \'site-packages\', \'gmpy2.libs\', \'libmpfr-6.dll\')\n_PINNED_SHA256 = \'b81a548eb7a23d4e3acbe296f1eff077a0b284617a2c1cc53a1ccdb0637b52b8\'\n_MAX_FILE = 64 << 20\n_MAX_EXPORTS = 65536\n_MAX_JOB_PIDS = 65536\n_MAX_MODULES = 4096\n_READ_RIGHTS = 0x00100000 | 0x0400 | 0x0010  # SYNCHRONIZE, QUERY_INFORMATION, VM_READ.\n_EXPECTED_CACHE = {}\n\n\nclass BindingRefused(ValueError):\n    """Bounded error identity; callers retain their own operation/finality record."""\n    def __init__(self, code, message):\n        self.code = str(code)[:64]\n        self.message = str(message)[:320]\n        super().__init__(self.code + \': \' + self.message)\n\n\ndef _require(condition, code, message):\n    if not condition:\n        raise BindingRefused(code, message)\n\n\ndef _positive(value):\n    return type(value) is int and 0 < value < (1 << 64)\n\n\ndef _keys(value, names, code):\n    _require(type(value) is dict and set(value) == set(names), code, \'Closed object keys required\')\n\n\ndef _path(value):\n    _require(isinstance(value, (str, Path)), \'SOURCE_PATH\', \'Path must name the pinned MPFR DLL\')\n    text = str(Path(value))\n    _require(os.path.isabs(text) and text == str(Path(_PINNED_PATH)),\n             \'SOURCE_PATH\', \'Exact pinned absolute MPFR path required\')\n    return text\n\n\ndef _copy_expected(value):\n    return dict(schema=value[\'schema\'], path=value[\'path\'], sha256=value[\'sha256\'],\n                size=value[\'size\'], exports=dict(value[\'exports\']))\n\n\ndef _validate_expected(expected):\n    _keys(expected, (\'schema\', \'path\', \'sha256\', \'size\', \'exports\'), \'EXPECTED_SCHEMA\')\n    _require(expected[\'schema\'] == \'plan15.mpfr-exports.r1\', \'EXPECTED_SCHEMA\', \'Wrong metadata schema\')\n    _require(type(expected[\'path\']) is str, \'SOURCE_PATH\', \'Expected path must be a string\')\n    _path(expected[\'path\'])\n    _require(expected[\'sha256\'] == _PINNED_SHA256, \'SOURCE_SHA\', \'Wrong pinned MPFR hash\')\n    _require(_positive(expected[\'size\']) and expected[\'size\'] <= 0xffffffff,\n             \'EXPECTED_SIZE\', \'Invalid PE SizeOfImage\')\n    _keys(expected[\'exports\'], EXPORT_NAMES, \'EXPECTED_EXPORTS\')\n    rvas = list(expected[\'exports\'].values())\n    _require(all(_positive(v) and v < expected[\'size\'] for v in rvas),\n             \'EXPECTED_RVA\', \'Export RVA must lie inside the image\')\n    _require(len(set(rvas)) == len(EXPORT_NAMES), \'EXPORT_ALIAS\', \'Export aliases are forbidden\')\n\n\ndef _parse_pe(data, path, sha256):\n    """Private bounded byte parser; only read_expected_exports establishes its pin."""\n    _require(type(data) is bytes and 512 <= len(data) <= _MAX_FILE, \'PE_SIZE\', \'PE file bounds\')\n\n    def span(offset, count):\n        _require(type(offset) is int and type(count) is int and offset >= 0 and count >= 0\n                 and offset + count <= len(data), \'PE_BOUNDS\', \'Out-of-file PE span\')\n        return offset\n\n    def number(fmt, offset):\n        span(offset, struct.calcsize(fmt))\n        return struct.unpack_from(fmt, data, offset)[0]\n\n    _require(data[:2] == b\'MZ\', \'PE_DOS\', \'DOS signature required\')\n    pe = number(\'<I\', 0x3c)\n    span(pe, 24)\n    _require(data[pe:pe + 4] == b\'PE\\0\\0\', \'PE_SIGNATURE\', \'PE signature required\')\n    _require(number(\'<H\', pe + 4) == 0x8664, \'PE_MACHINE\', \'AMD64 required\')\n    count, optional_size = number(\'<H\', pe + 6), number(\'<H\', pe + 20)\n    _require(1 <= count <= 96 and 120 <= optional_size <= 4096,\n             \'PE_HEADERS\', \'Bounded section/optional headers required\')\n    optional = pe + 24\n    span(optional, optional_size)\n    _require(number(\'<H\', optional) == 0x20b, \'PE_OPTIONAL\', \'PE32+ required\')\n    image_size, header_size = number(\'<I\', optional + 56), number(\'<I\', optional + 60)\n    _require(0 < header_size <= len(data) and header_size < image_size <= 0xffffffff,\n             \'PE_IMAGE\', \'Invalid image/header size\')\n    _require(number(\'<I\', optional + 108) >= 1, \'PE_EXPORT_DIRECTORY\', \'Export directory missing\')\n    export_rva, export_size = number(\'<I\', optional + 112), number(\'<I\', optional + 116)\n    _require(export_rva > 0 and 40 <= export_size and export_rva + export_size <= image_size,\n             \'PE_EXPORT_DIRECTORY\', \'Invalid export directory bounds\')\n    sections = []\n    table = optional + optional_size\n    span(table, count * 40)\n    _require(table + count * 40 <= header_size, \'PE_HEADERS\', \'Section headers exceed SizeOfHeaders\')\n    for index in range(count):\n        base = table + index * 40\n        virtual_size, va, raw_size, raw = struct.unpack_from(\'<IIII\', data, base + 8)\n        flags = number(\'<I\', base + 36)\n        mapped = max(virtual_size, raw_size)\n        _require(mapped > 0 and va >= header_size and va + mapped <= image_size,\n                 \'PE_SECTION\', \'Section image bounds\')\n        if raw_size:\n            span(raw, raw_size)\n            _require(raw >= header_size, \'PE_SECTION\', \'Section overlaps headers\')\n        for old in sections:\n            _require(va + mapped <= old[0] or old[0] + old[1] <= va,\n                     \'PE_SECTION_OVERLAP\', \'Overlapping virtual sections\')\n            if raw_size and old[3]:\n                _require(raw + raw_size <= old[2] or old[2] + old[3] <= raw,\n                         \'PE_SECTION_OVERLAP\', \'Overlapping raw sections\')\n        sections.append((va, mapped, raw, raw_size, flags))\n\n    def offset(rva, size):\n        _require(_positive(rva) and type(size) is int and size >= 0 and rva + size <= image_size,\n                 \'PE_RVA\', \'Invalid RVA span\')\n        matches = [(a, raw, rs) for a, mapped, raw, rs, flags in sections\n                   if a <= rva and rva + size <= a + mapped]\n        _require(len(matches) == 1, \'PE_RVA\', \'RVA must belong to exactly one section\')\n        va, raw, raw_size = matches[0]\n        _require(rva - va + size <= raw_size, \'PE_RVA\', \'RVA has no complete backing bytes\')\n        return span(raw + rva - va, size)\n\n    def string(rva):\n        start = offset(rva, 1)\n        end = start\n        while end - start <= 512:\n            offset(rva + end - start, 1)\n            if data[end] == 0:\n                try:\n                    text = data[start:end].decode(\'ascii\')\n                except UnicodeDecodeError:\n                    raise BindingRefused(\'PE_STRING\', \'Non-ASCII export name\') from None\n                _require(bool(text), \'PE_STRING\', \'Empty export name\')\n                return text\n            end += 1\n        raise BindingRefused(\'PE_STRING\', \'Unterminated or oversized export name\')\n\n    directory = offset(export_rva, 40)\n    string(number(\'<I\', directory + 12))\n    functions, names = number(\'<I\', directory + 20), number(\'<I\', directory + 24)\n    _require(1 <= functions <= _MAX_EXPORTS and 1 <= names <= _MAX_EXPORTS,\n             \'PE_EXPORT_COUNT\', \'Export count outside bound\')\n    function_table = offset(number(\'<I\', directory + 28), functions * 4)\n    name_table = offset(number(\'<I\', directory + 32), names * 4)\n    ordinal_table = offset(number(\'<I\', directory + 36), names * 2)\n    all_rvas = [number(\'<I\', function_table + 4 * i) for i in range(functions)]\n    found, seen_names, named_rvas = {}, set(), []\n    for index in range(names):\n        name = string(number(\'<I\', name_table + 4 * index))\n        _require(name not in seen_names, \'PE_DUPLICATE_NAME\', \'Duplicate export name\')\n        seen_names.add(name)\n        ordinal = number(\'<H\', ordinal_table + 2 * index)\n        _require(ordinal < functions, \'PE_ORDINAL\', \'Export ordinal out of range\')\n        rva = all_rvas[ordinal]\n        named_rvas.append(rva)\n        if name in EXPORT_NAMES:\n            _require(rva > 0 and not export_rva <= rva < export_rva + export_size,\n                     \'PE_FORWARDED\', \'Null/forwarded export forbidden\')\n            code = [s for s in sections if s[0] <= rva < s[0] + s[1]]\n            _require(len(code) == 1 and code[0][4] & 0x20000000 and code[0][4] & 0x20,\n                     \'PE_NON_CODE\', \'Export must target an executable code section\')\n            offset(rva, 1)\n            found[name] = rva\n    _require(set(found) == set(EXPORT_NAMES), \'PE_EXPORT_MISSING\', \'Required named export missing\')\n    for rva in found.values():\n        _require(all_rvas.count(rva) == 1 and named_rvas.count(rva) == 1,\n                 \'EXPORT_ALIAS\', \'Aliased function RVA forbidden\')\n    expected = dict(schema=\'plan15.mpfr-exports.r1\', path=path, sha256=sha256,\n                    size=image_size, exports={name: found[name] for name in EXPORT_NAMES})\n    _validate_expected(expected)\n    return expected\n\n\ndef read_expected_exports(path, expected_sha256):\n    """Read pinned metadata once per configured source; return a defensive copy."""\n    path = _path(path)\n    _require(expected_sha256 == _PINNED_SHA256, \'SOURCE_SHA\', \'Exact MPFR pin required\')\n    key = (path, expected_sha256)\n    if key not in _EXPECTED_CACHE:\n        try:\n            with open(path, \'rb\') as stream:\n                before = os.fstat(stream.fileno())\n                _require(512 <= before.st_size <= _MAX_FILE, \'PE_SIZE\', \'Pinned file size outside bound\')\n                data = stream.read(_MAX_FILE + 1)\n                after = os.fstat(stream.fileno())\n            _require((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)\n                     == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)\n                     and len(data) == before.st_size, \'SOURCE_CHANGED\', \'Pinned file changed during read\')\n        except OSError as exc:\n            raise BindingRefused(\'SOURCE_READ\', \'Pinned file read failed: \' + str(exc.winerror if hasattr(exc, \'winerror\') else exc.errno)) from exc\n        _require(hashlib.sha256(data).hexdigest() == expected_sha256, \'SOURCE_SHA\', \'Pinned file bytes differ\')\n        parsed = _parse_pe(data, path, expected_sha256)\n        _EXPECTED_CACHE[key] = (parsed[\'size\'], tuple(parsed[\'exports\'].items()))\n    size, exports = _EXPECTED_CACHE[key]\n    return dict(schema=\'plan15.mpfr-exports.r1\', path=path, sha256=expected_sha256,\n                size=size, exports=dict(exports))\n\n\ndef validate_receipt(receipt, expected):\n    """Pure closed-schema validation; expected must come from the pinned parser."""\n    _validate_expected(expected)\n    _keys(receipt, (\'schema\', \'pid\', \'creation_filetime\', \'module\', \'exports\'), \'RECEIPT_SCHEMA\')\n    _require(receipt[\'schema\'] == \'plan15.native-binding.r1\', \'RECEIPT_SCHEMA\', \'Wrong binding schema\')\n    _require(_positive(receipt[\'pid\']) and receipt[\'pid\'] <= 0xffffffff\n             and _positive(receipt[\'creation_filetime\']), \'PROCESS_IDENTITY\', \'Exact process identity required\')\n    module = receipt[\'module\']\n    _keys(module, (\'path\', \'sha256\', \'base\', \'size\'), \'MODULE_SCHEMA\')\n    _require(module[\'path\'] == expected[\'path\'] and module[\'sha256\'] == expected[\'sha256\']\n             and type(module[\'size\']) is int and module[\'size\'] == expected[\'size\'],\n             \'MODULE_SOURCE\', \'Module path/hash/image size mismatch\')\n    _require(_positive(module[\'base\']) and module[\'base\'] + module[\'size\'] <= (1 << 64),\n             \'MODULE_BASE\', \'Invalid module address interval\')\n    _keys(receipt[\'exports\'], EXPORT_NAMES, \'RECEIPT_EXPORTS\')\n    for name in EXPORT_NAMES:\n        value = receipt[\'exports\'][name]\n        _keys(value, (\'address\', \'rva\'), \'RECEIPT_EXPORT\')\n        _require(_positive(value[\'rva\']) and value[\'rva\'] == expected[\'exports\'][name]\n                 and _positive(value[\'address\']) and value[\'address\'] == module[\'base\'] + value[\'rva\'],\n                 \'EXPORT_BINDING\', \'Export address/RVA mismatch: \' + name)\n\n\nclass _WindowsAPI:\n    """Lazy query-only Win32 adapter. Handles never include mutation rights."""\n    def __init__(self):\n        _require(os.name == \'nt\' and c.sizeof(c.c_void_p) == 8,\n                 \'PLATFORM\', \'64-bit Windows required; no fallback\')\n        self.k = c.WinDLL(\'kernel32\', use_last_error=True)\n        self.n = c.WinDLL(\'ntdll\', use_last_error=True)\n        specs = {\n            \'OpenProcess\': (w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]),\n            \'GetProcessId\': (w.DWORD, [w.HANDLE]),\n            \'GetProcessTimes\': (w.BOOL, [w.HANDLE] + [c.POINTER(w.FILETIME)] * 4),\n            \'WaitForSingleObject\': (w.DWORD, [w.HANDLE, w.DWORD]),\n            \'QueryInformationJobObject\': (w.BOOL, [w.HANDLE, c.c_int, c.c_void_p, w.DWORD, c.POINTER(w.DWORD)]),\n            \'K32EnumProcessModulesEx\': (w.BOOL, [w.HANDLE, c.POINTER(w.HMODULE), w.DWORD, c.POINTER(w.DWORD), w.DWORD]),\n            \'K32GetModuleFileNameExW\': (w.DWORD, [w.HANDLE, w.HMODULE, w.LPWSTR, w.DWORD]),\n            \'K32GetModuleInformation\': (w.BOOL, [w.HANDLE, w.HMODULE, c.c_void_p, w.DWORD]),\n            \'CloseHandle\': (w.BOOL, [w.HANDLE]),\n        }\n        for name, (restype, argtypes) in specs.items():\n            function = getattr(self.k, name)\n            function.restype, function.argtypes = restype, argtypes\n        self.n.NtQueryInformationProcess.restype = c.c_long\n        self.n.NtQueryInformationProcess.argtypes = [w.HANDLE, c.c_int, c.c_void_p, w.ULONG, c.POINTER(w.ULONG)]\n\n    def _ok(self, result, code):\n        _require(bool(result), code, \'Windows query failed: \' + str(c.get_last_error()))\n\n    def open(self, pid):\n        handle = self.k.OpenProcess(_READ_RIGHTS, False, pid)\n        self._ok(handle, \'PROCESS_OPEN\')\n        return handle\n\n    def identity(self, handle):\n        pid = int(self.k.GetProcessId(handle))\n        self._ok(pid, \'HANDLE_PID\')\n        times = [w.FILETIME() for _ in range(4)]\n        self._ok(self.k.GetProcessTimes(handle, *(c.byref(v) for v in times)), \'PROCESS_TIMES\')\n        creation = (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime\n        _require(_positive(creation), \'PROCESS_TIMES\', \'Missing process creation time\')\n        # Zero-time state query only: never wait or poll.\n        _require(self.k.WaitForSingleObject(handle, 0) == 258, \'PROCESS_DEAD\', \'Process must still be alive\')\n        return pid, creation\n\n    def parent_pid(self, handle):\n        class Basic(c.Structure):\n            _fields_ = [(\'exit_status\', c.c_long), (\'peb\', c.c_void_p),\n                        (\'affinity\', c.c_size_t), (\'priority\', c.c_long),\n                        (\'pid\', c.c_size_t), (\'parent\', c.c_size_t)]\n        info, returned = Basic(), w.ULONG()\n        status = self.n.NtQueryInformationProcess(handle, 0, c.byref(info), c.sizeof(info), c.byref(returned))\n        _require(status == 0 and returned.value == c.sizeof(info),\n                 \'PROCESS_ANCESTRY\', \'Incomplete/failed live process ancestry query\')\n        return int(info.parent)\n\n    def job_pids(self):\n        # NULL queries the calling controller\'s current retained job. A fixed\n        # bounded buffer refuses truncation rather than resizing/polling.\n        size = 8 + _MAX_JOB_PIDS * c.sizeof(c.c_size_t)\n        buffer, returned = c.create_string_buffer(size), w.DWORD()\n        self._ok(self.k.QueryInformationJobObject(None, 3, buffer, size, c.byref(returned)), \'JOB_QUERY\')\n        assigned, listed = struct.unpack_from(\'<II\', buffer.raw)\n        _require(0 < assigned == listed <= _MAX_JOB_PIDS\n                 and 8 + listed * c.sizeof(c.c_size_t) <= returned.value <= size,\n                 \'JOB_INCOMPLETE\', \'Current-job PID snapshot is incomplete/unknown\')\n        pids = [int(c.c_size_t.from_buffer(buffer, 8 + i * c.sizeof(c.c_size_t)).value)\n                for i in range(listed)]\n        _require(len(set(pids)) == listed and all(_positive(p) and p <= 0xffffffff for p in pids),\n                 \'JOB_INCOMPLETE\', \'Invalid/duplicate current-job PID snapshot\')\n        return sorted(pids)\n\n    def module(self, handle, path):\n        modules, needed = (w.HMODULE * _MAX_MODULES)(), w.DWORD()\n        self._ok(self.k.K32EnumProcessModulesEx(handle, modules, c.sizeof(modules), c.byref(needed), 3),\n                 \'MODULE_ENUM\')\n        _require(0 < needed.value <= c.sizeof(modules) and needed.value % c.sizeof(w.HMODULE) == 0,\n                 \'MODULE_INCOMPLETE\', \'Module enumeration incomplete/unknown\')\n        class Info(c.Structure):\n            _fields_ = [(\'base\', c.c_void_p), (\'size\', w.DWORD), (\'entry\', c.c_void_p)]\n        found = []\n        for index in range(needed.value // c.sizeof(w.HMODULE)):\n            text = c.create_unicode_buffer(32768)\n            length = self.k.K32GetModuleFileNameExW(handle, modules[index], text, len(text))\n            _require(0 < length < len(text) - 1, \'MODULE_PATH\', \'Unknown/truncated live module path\')\n            if text.value == path:\n                info = Info()\n                self._ok(self.k.K32GetModuleInformation(handle, modules[index], c.byref(info), c.sizeof(info)),\n                         \'MODULE_INFO\')\n                found.append(dict(path=text.value, base=int(info.base or 0), size=int(info.size)))\n        _require(len(found) == 1, \'MODULE_NOT_UNIQUE\', \'Exactly one pinned live module required\')\n        return found[0]\n\n    def close(self, handle):\n        self._ok(self.k.CloseHandle(handle), \'HANDLE_CLOSE\')\n\n\ndef _api_factory():\n    try:\n        return _WindowsAPI()\n    except (OSError, AttributeError) as exc:\n        raise BindingRefused(\'WINDOWS_API\', \'Required read-only Windows API unavailable\') from exc\n\n\ndef _job_proof(api, required):\n    pids = api.job_pids()\n    _require(type(pids) is list and pids and len(pids) <= _MAX_JOB_PIDS\n             and len(set(pids)) == len(pids) and all(_positive(p) for p in pids)\n             and set(required).issubset(pids), \'JOB_MEMBERSHIP\', \'Actual/launch/controller current-job membership unproved\')\n    return dict(schema=\'plan15.current-job-proof.r1\', complete=True,\n                caller_pid=os.getpid(), required_pids=sorted(set(required)),\n                member_count=len(pids), member_pids=sorted(pids),\n                authority=\'QueryInformationJobObject(NULL), calling controller current retained job\')\n\n\ndef _checked_expected(expected):\n    _validate_expected(expected)\n    trusted = read_expected_exports(expected[\'path\'], expected[\'sha256\'])\n    _require(expected == trusted, \'EXPECTED_TAMPER\', \'Supplied metadata differs from pinned parsed bytes\')\n    return trusted\n\n\ndef _receipt(api, handle, pid, creation, expected, costs=None):\n    _require(api.identity(handle) == (pid, creation), \'PROCESS_CHANGED\', \'Retained process identity changed\')\n    if costs is not None:\n        costs[\'module_query_calls\'] += 1\n    module = api.module(handle, expected[\'path\'])\n    _keys(module, (\'path\', \'base\', \'size\'), \'LIVE_MODULE_SCHEMA\')\n    _require(type(module[\'path\']) is str and _positive(module[\'base\'])\n             and _positive(module[\'size\']), \'LIVE_MODULE_VALUE\', \'Invalid live module metadata\')\n    receipt = dict(schema=\'plan15.native-binding.r1\', pid=pid, creation_filetime=creation,\n                   module=dict(module, sha256=expected[\'sha256\']),\n                   exports={name: dict(address=module[\'base\'] + rva, rva=rva)\n                            for name, rva in expected[\'exports\'].items()})\n    validate_receipt(receipt, expected)\n    _require(api.identity(handle) == (pid, creation), \'PROCESS_CHANGED\', \'Process exited/changed during module query\')\n    return receipt\n\n\nclass BoundProcess:\n    """Authenticated actual interpreter, holding only a read-only process handle."""\n    def __init__(self, api, handle, pid, creation, owner_record):\n        self.pid, self.creation_filetime = pid, creation\n        self.owner_record = owner_record\n        self._api, self._handle = api, handle\n        self._cached = None\n\n    def query(self, expected):\n        started = time.perf_counter()\n        costs = self.owner_record[\'costs\']\n        costs[\'query_calls\'] += 1\n        try:\n            _require(self._handle is not None, \'PROCESS_CLOSED\', \'Bound process is closed\')\n            _require(self.owner_record[\'query_failure\'] is None,\n                     \'BINDING_FAILED\', \'Earlier binding query failed; no retry/recapture\')\n            expected = _checked_expected(expected)\n            proof = _job_proof(self._api, (os.getpid(), self.pid))\n            receipt = _receipt(self._api, self._handle, self.pid, self.creation_filetime, expected, costs)\n            if self._cached is not None:\n                _require(receipt == self._cached, \'MODULE_LIFETIME_CHANGED\', \'Previously bound source/module changed; no recapture\')\n                costs[\'cached_receipt_reuses\'] += 1\n            self._cached = receipt\n            self.owner_record[\'last_query_job_proof\'] = proof\n            self.owner_record[\'query_failure\'] = None\n            return dict(receipt, module=dict(receipt[\'module\']),\n                        exports={n: dict(v) for n, v in receipt[\'exports\'].items()})\n        except BindingRefused as exc:\n            if self.owner_record[\'query_failure\'] is None:\n                self.owner_record[\'query_failure\'] = dict(code=exc.code, message=exc.message)\n            raise\n        finally:\n            costs[\'query_seconds\'] += time.perf_counter() - started\n\n    def close(self):\n        if self._handle is None:\n            return\n        started = time.perf_counter()\n        try:\n            self._api.close(self._handle)\n            self._handle = None\n            self.owner_record[\'closed\'] = True\n            self.owner_record[\'close_failure\'] = None\n        except BindingRefused as exc:\n            self.owner_record[\'close_failure\'] = dict(code=exc.code, message=exc.message)\n            raise\n        finally:\n            self.owner_record[\'costs\'][\'close_seconds\'] += time.perf_counter() - started\n\n\ndef open_admitted(pid, launch_pid, launch_handle):\n    """Authenticate at existing ready admission; close every partial own handle."""\n    started = time.perf_counter()\n    _require(_positive(pid) and pid <= 0xffffffff and _positive(launch_pid) and launch_pid <= 0xffffffff,\n             \'PROCESS_PID\', \'Exact positive DWORD PIDs required\')\n    _require(isinstance(launch_handle, int) and type(launch_handle) is not bool\n             and 0 < launch_handle < (1 << 64),\n             \'LAUNCH_HANDLE\', \'Retained launch handle required\')\n    api, actual, launch = _api_factory(), None, None\n    try:\n        borrowed_identity = api.identity(launch_handle)\n        _require(borrowed_identity[0] == launch_pid, \'LAUNCH_IDENTITY\', \'Launch handle PID mismatch\')\n        launch = api.open(launch_pid)\n        launch_identity = api.identity(launch)\n        _require(launch_identity == borrowed_identity, \'LAUNCH_IDENTITY\', \'Launch handle creation mismatch\')\n        actual = api.open(pid)\n        actual_identity = api.identity(actual)\n        _require(actual_identity[0] == pid, \'PROCESS_IDENTITY\', \'Actual interpreter handle PID mismatch\')\n        parent = api.parent_pid(actual)\n        relationship = \'same-process\' if pid == launch_pid else \'live-immediate-child\'\n        _require((pid == launch_pid and actual_identity == launch_identity)\n                 or (pid != launch_pid and parent == launch_pid and actual_identity[1] > launch_identity[1]),\n                 \'PROCESS_ANCESTRY\', \'Actual interpreter is not the live launcher/immediate child\')\n        proof = _job_proof(api, (os.getpid(), launch_pid, pid))\n        _require(api.identity(launch_handle) == launch_identity and api.identity(actual) == actual_identity,\n                 \'PROCESS_CHANGED\', \'Process changed during admission\')\n        api.close(launch)\n        launch = None\n        record = dict(schema=\'plan15.native-admission.r1\', pid=pid,\n                      creation_filetime=actual_identity[1], launch_pid=launch_pid,\n                      launch_creation_filetime=launch_identity[1], actual_parent_pid=parent,\n                      relationship=relationship, read_only_actual_handle=True,\n                      job_proof=proof, closed=False, close_failure=None, query_failure=None,\n                      costs=dict(open_seconds=time.perf_counter() - started, query_seconds=0.0,\n                                 query_calls=0, module_query_calls=0, cached_receipt_reuses=0,\n                                 close_seconds=0.0))\n        result = BoundProcess(api, actual, pid, actual_identity[1], record)\n        actual = None\n        return result\n    finally:\n        errors = []\n        for handle in (launch, actual):\n            if handle is not None:\n                try:\n                    api.close(handle)\n                except BindingRefused as exc:\n                    errors.append(exc.code)\n        if errors:\n            raise BindingRefused(\'ADMISSION_CLEANUP\', \',\'.join(errors))\n\n\ndef capture_self(expected, bound_exports):\n    """Observe already-loaded ctypes pointers; never resolve/load MPFR or H3."""\n    expected = _checked_expected(expected)\n    _keys(bound_exports, EXPORT_NAMES, \'BOUND_EXPORTS\')\n    api, handle = _api_factory(), None\n    try:\n        pid = os.getpid()\n        handle = api.open(pid)\n        actual_pid, creation = api.identity(handle)\n        _require(actual_pid == pid, \'PROCESS_IDENTITY\', \'Self handle does not name current process\')\n        receipt = _receipt(api, handle, pid, creation, expected)\n        for name in EXPORT_NAMES:\n            function = bound_exports[name]\n            _require(isinstance(function, c._CFuncPtr), \'BOUND_POINTER\', \'Actual ctypes function required: \' + name)\n            address = c.cast(function, c.c_void_p).value\n            _require(type(address) is int and address == receipt[\'exports\'][name][\'address\'],\n                     \'BOUND_POINTER\', \'Loaded function differs from pinned export: \' + name)\n        return receipt\n    finally:\n        if handle is not None:\n            api.close(handle)\n'
@@ -1843,8 +2158,8 @@ def assembly_comparison_identity(evidence, build, process_id):
     return policy['comparison_identity'](evidence, context)
 
 
-def _intake(kernel, head, body, stdin):
-    """The shared inputs of one call, in the order _inputs sends them after its hello: points, faces, begin."""
+def _intake_frames(kernel, head, body, read_frame):
+    """The shared inputs of one call, in the order _inputs sends them: points, faces, begin."""
     if head[0] != 'points':
         raise RuntimeError('Shared inputs out of order')
     shared = pickle.loads(body)
@@ -1852,7 +2167,7 @@ def _intake(kernel, head, body, stdin):
     _set(shared['context'], shared['settings'])
     geometry, records = {}, {}
     while True:
-        head, body = _unpack(_receive(stdin))
+        head, body = read_frame()
         if head[0] != 'faces':
             break
         for fid, (entry, record) in pickle.loads(body).items():
@@ -1864,6 +2179,51 @@ def _intake(kernel, head, body, stdin):
     prepared = dict(points=points, geometry=geometry, neumann=set(geometry), conductivity=shared['conductivity'])
     prepared['pool'] = kernel.B.observation_pool(list(points.items()))
     return ladder, prepared, geometry, records
+
+
+def _intake_mmap(kernel, spec):
+    """Read immutable shared inputs from a read-only Windows anonymous mmap mapping."""
+    if (type(spec) is not dict or type(spec.get('name')) is not str or
+            type(spec.get('size')) is not int or spec['size'] < 8):
+        raise RuntimeError('Invalid shared mmap descriptor')
+    size = spec['size']
+    mm = mmap.mmap(-1, size, tagname=spec['name'], access=mmap.ACCESS_READ)
+    views = []
+    try:
+        view = memoryview(mm)
+        try:
+            at = 0
+
+            def read_frame():
+                nonlocal at
+                if at + 8 > size:
+                    raise EOFError('Shared mmap ended')
+                count = struct.unpack_from('>Q', view, at)[0]
+                at += 8
+                if count < 4 or count > size - at:
+                    raise EOFError('Shared mmap ended inside a frame')
+                frame_view = view[at:at+count]
+                views.append(frame_view)
+                at += count
+                frame_head, frame_body = _unpack(frame_view)
+                views.append(frame_body)
+                return frame_head, frame_body
+
+            head, body = read_frame()
+            return _intake_frames(kernel, head, body, read_frame)
+        finally:
+            for exported in reversed(views):
+                exported.release()
+            view.release()
+    finally:
+        mm.close()
+
+
+def _intake(kernel, head, body, stdin):
+    """The shared inputs of one call, from read-only mmap when advertised or from the pipe stream."""
+    if head[0] == 'shared_mmap':
+        return _intake_mmap(kernel, head[1])
+    return _intake_frames(kernel, head, body, lambda: _unpack(_receive(stdin)))
 
 
 def _worker():
@@ -1879,14 +2239,22 @@ def _worker():
         hello = _unpack(_receive(stdin))[0][1]
     except EOFError:
         return 0
+    worker_ledger = None
+    held_moments = None
+    held_base = None
     try:
         import psutil
         own, caller = psutil.Process(), psutil.Process(hello['caller'])
         threading.Thread(target=_watch, args=(psutil, caller), daemon=True).start()
         kernel, admitted = _select(hello)
-        from atlas_tectonics.integration.resources import WorkBudget
+        from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+        if hello.get('hold'):
+            worker_ledger = WorkBudget(WORKER_LEDGER)
+            held_moments = _held_store(worker_ledger)
         head, body = _unpack(_receive(stdin))
         ladder, prepared, geometry, records = _intake(kernel, head, body, stdin)
+        if held_moments is not None:
+            held_base = (prepared['points'], prepared['pool'], geometry, dict(records), prepared['conductivity'])
         head = body = None
         ready_names = _loaded_names()
         _confirm(hello, ready_names - admitted)
@@ -1895,76 +2263,99 @@ def _worker():
         send(('ready', dict(pid=os.getpid(), settings=_settings(), private=info.private,
                             working_set=info.rss)))
     except EOFError:
+        _clear_held(held_moments)
         return 0
     except BaseException as error:
+        _clear_held(held_moments)
         send(('refused', '%s: %s' % (type(error).__name__, error), traceback.format_exc()[-6000:]))
         return 1
     moments = {}
     candidate_heat_route = None
-    while True:
-        try:
-            head, body = _unpack(_receive(stdin))
-        except EOFError:
-            return 0
-        if head[0] == 'idle':
-            # H4: kept between calls; hold the imports, not the inputs.
-            prepared = geometry = records = moments = ladder = head = body = None
-            continue
-        if head[0] == 'call':
-            # H4: the next call of a kept pool: the same messages as a fresh worker's after hello, then ready.
-            prepared = geometry = records = moments = None
+    try:
+        while True:
             try:
                 head, body = _unpack(_receive(stdin))
-                ladder, prepared, geometry, records = _intake(kernel, head, body, stdin)
-                head = body = None
-                moments, candidate_heat_route = {}, None
-                ready_names = _loaded_names()
-                _confirm(hello, ready_names - admitted)
-                admitted = ready_names
-                info = own.memory_info()
-                send(('ready', dict(pid=os.getpid(), settings=_settings(), private=info.private,
-                                    working_set=info.rss)))
             except EOFError:
                 return 0
+            if head[0] == 'idle':
+                # H4: kept between calls; hold the imports and cached held-session state, not per-call working dicts.
+                prepared = geometry = records = moments = ladder = head = body = None
+                continue
+            if head[0] == 'call':
+                # H4: the next call of a kept pool: either call_reuse for identical immutable base or fresh _intake.
+                prepared = geometry = records = moments = None
+                try:
+                    head, body = _unpack(_receive(stdin))
+                    if head[0] == 'call_reuse':
+                        if held_base is None:
+                            raise RuntimeError('Missing held shared inputs for call_reuse')
+                        spec = head[1]
+                        _set(spec['context'], spec['settings'])
+                        ladder = spec['ladder']
+                        points, obs_pool, base_geometry, base_records, conductivity = held_base
+                        geometry, records = base_geometry, dict(base_records)
+                        prepared = dict(points=points, geometry=geometry, neumann=set(geometry),
+                                        conductivity=conductivity, pool=obs_pool)
+                    else:
+                        _clear_held(held_moments)
+                        if worker_ledger is not None:
+                            held_moments = _held_store(worker_ledger)
+                        ladder, prepared, geometry, records = _intake(kernel, head, body, stdin)
+                        if held_moments is not None:
+                            held_base = (prepared['points'], prepared['pool'], geometry, dict(records),
+                                         prepared['conductivity'])
+                    head = body = None
+                    moments, candidate_heat_route = {}, None
+                    ready_names = _loaded_names()
+                    _confirm(hello, ready_names - admitted)
+                    admitted = ready_names
+                    info = own.memory_info()
+                    send(('ready', dict(pid=os.getpid(), settings=_settings(), private=info.private,
+                                        working_set=info.rss)))
+                except EOFError:
+                    return 0
+                except BaseException as error:
+                    send(('refused', '%s: %s' % (type(error).__name__, error), traceback.format_exc()[-6000:]))
+                    return 1
+                continue
+            _, index, fid = head
+            try:
+                began = perf_counter()
+                entry, record = pickle.loads(body) if len(body) else (geometry[fid], records.get(fid))
+                facts, value, held_moments = _run_worker_face(
+                    kernel, worker_ledger, prepared, records, moments,
+                    fid, entry, record, ladder, held_moments, MemoryLimitError)
+                facts['seconds'] = perf_counter()-began
+                if candidate_heat_route is None or candidate_heat_route['route'] == 'NOT_OBSERVED':
+                    observed = _candidate_heat_route()
+                    if observed != candidate_heat_route:
+                        facts['candidate_heat_route'] = observed
+                        candidate_heat_route = observed
+                elif candidate_heat_route['route'] == 'compiled':
+                    # Reuse only while the loaded seal and fixed signature objects agree.
+                    observed = _candidate_heat_route()
+                    if observed is not candidate_heat_route:
+                        facts['candidate_heat_route'] = observed
+                        candidate_heat_route = observed
+                current_names = _loaded_names()
+                added = current_names - admitted
+                if added:
+                    # A face loaded another module: a runtime module must come from the caller's clone.
+                    _confirm(hello, added)
+                admitted = current_names
+                info = own.memory_info()
+                facts.update(index=index, private_peak=info.peak_pagefile, working_set_peak=info.peak_wset)
             except BaseException as error:
-                send(('refused', '%s: %s' % (type(error).__name__, error), traceback.format_exc()[-6000:]))
-                return 1
-            continue
-        _, index, fid = head
-        try:
-            began = perf_counter()
-            entry, record = pickle.loads(body) if len(body) else (geometry[fid], records.get(fid))
-            facts, value = _face_result(kernel, WorkBudget(WORKER_LEDGER), prepared, records, moments,
-                                        fid, entry, record, ladder)
-            facts['seconds'] = perf_counter()-began
-            if candidate_heat_route is None or candidate_heat_route['route'] == 'NOT_OBSERVED':
+                # Reported, never decided here: the caller computes this face itself.
+                # Preserve passive partial evidence even when the scientific face failed.
                 observed = _candidate_heat_route()
-                if observed != candidate_heat_route:
-                    facts['candidate_heat_route'] = observed
-                    candidate_heat_route = observed
-            elif candidate_heat_route['route'] == 'compiled':
-                # Reuse only while the loaded seal and fixed signature objects agree.
-                observed = _candidate_heat_route()
-                if observed is not candidate_heat_route:
-                    facts['candidate_heat_route'] = observed
-                    candidate_heat_route = observed
-            current_names = _loaded_names()
-            added = current_names - admitted
-            if added:
-                # A face loaded another module: a runtime module must come from the caller's clone.
-                _confirm(hello, added)
-            admitted = current_names
-            info = own.memory_info()
-            facts.update(index=index, private_peak=info.peak_pagefile, working_set_peak=info.peak_wset)
-        except BaseException as error:
-            # Reported, never decided here: the caller computes this face itself.
-            # Preserve passive partial evidence even when the scientific face failed.
-            observed = _candidate_heat_route()
-            send(('error', dict(index=index, face_id=fid, kind=type(error).__name__, text=str(error)[:2000],
-                                traceback=traceback.format_exc()[-6000:], candidate_heat_route=observed)))
-            continue
-        send(('row', facts), value)
-        head = body = entry = record = facts = value = None
+                send(('error', dict(index=index, face_id=fid, kind=type(error).__name__, text=str(error)[:2000],
+                                    traceback=traceback.format_exc()[-6000:], candidate_heat_route=observed)))
+                continue
+            send(('row', facts), value)
+            head = body = entry = record = facts = value = None
+    finally:
+        _clear_held(held_moments)
 
 
 if __name__ == '__main__':

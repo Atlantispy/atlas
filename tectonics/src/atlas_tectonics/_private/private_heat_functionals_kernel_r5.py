@@ -174,12 +174,12 @@ def _face(fid, data, prepared, moment, *, budget, cancelled, certification_preci
                                               bounds=bounds),
                 diagnostics=dict(face_id=fid, two_point_exact=True, samples=0,
                                  moment_identity_kind='small-cell-two-point')), work)
-        target_moment = moment(fid)
         if fid in prepared['neumann']:
             key, value = ('power', fid), G.mpq(owners[0][1])
             return P.OwnedSolve(dict(row=dict(face_id=fid, owners=owners, ordered_keys=[key], bounds={key: (value, value)}),
                 diagnostics=dict(face_id=fid, prescribed_power_exact=True, samples=1,
                                  moment_identity_kind='prescribed-exact-transfer')), work)
+        target_moment = moment(fid)
         pool = prepared.get('pool')    # a worker's observations, prepared once for all its faces
         screen_owner = work.stack.enter_context(B.support(list(points.items()) if pool is None else pool, centre,
                                                         budget=budget, minimum=40, cancelled=cancelled))
@@ -283,7 +283,8 @@ retained rows/proofs. Observers may borrow completed rows only while owner lives
         moments = {}
         def moment(fid):
             if fid not in moments:
-                owned = work.stack.enter_context(MOMENT.second_moment(prepared['face_data'][fid], budget=budget, cancel=cancelled))
+                owned = work.stack.enter_context(
+                    PARALLEL._acquire_moment(MOMENT, fid, prepared['face_data'][fid], budget=budget, cancel=cancelled))
                 moments[fid] = owned.value['moment']
             return moments[fid]
         rows, census = [], []

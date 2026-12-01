@@ -58,6 +58,7 @@ PROFILE_SCHEMA = 'atlas.prepared-restart-launch.v3'
 RESULT_SCHEMA = 'atlas.prepared-restart-result.v1'
 PASS_STATUS = 'PASS_ONE_INTERVAL_PENDING_INDEPENDENT_REOPEN'
 STOPPED_STATUS = 'STOPPED_BEFORE_ADVANCE_ROOT_PUBLISHED'
+DIAGNOSTIC = 'DIAGNOSTIC_UNCERTIFIED_NO_QUALIFICATION'
 MAX_CONFIG = 8 << 20
 # Seed and thread settings are fixed at interpreter start; workers inherit them.
 LAUNCH_ENV = RG.ENVIRONMENT
@@ -250,9 +251,14 @@ class RestartProfile:
             'modules', 'preparation', 'compatibility_policy', 'evidence_root',
             'historical_root', 'historical_source_root', 'advance_driver', 'output_directory',
             'store_limits', 'compression', 'completed_query_directory', 'completed_query_limits', 'historical_inputs'}
-        require(type(row) is dict and set(row) in (fields, fields | {'storage_format'}) and row['schema'] == PROFILE_SCHEMA,
+        require(type(row) is dict and set(row) in (
+                    fields, fields | {'storage_format'},
+                    fields | {'diagnostic_captures'},
+                    fields | {'storage_format', 'diagnostic_captures'}) and row['schema'] == PROFILE_SCHEMA,
                 'closed reviewed restart profile required; an older profile is moved with '
                 'tools/runs/migrate_run_profile.py')
+        if 'diagnostic_captures' in row:
+            require(type(row['diagnostic_captures']) is bool, 'diagnostic_captures must be true or false')
         require(row.get('storage_format', 'native-v1') in ('native-v1', 'interval-catalog-v1'),
                 'reviewed storage format required')
         required = set(REQUIRED_MODULES) | (set(COMPACT_MODULES) if compact_profile(row) else set())
@@ -794,7 +800,7 @@ def completed_queries(owner_type, directory, *, declared, arguments, execution, 
 
 
 def run_prepared_restart(profile, *, sources, guard, record, save, stop_before_advance=False, start_gate=None,
-                         query_stages=None):
+                         query_stages=None, diagnostic_captures=False):
     """Actual prepare/admit/transfer/copy/publish/reopen/advance orchestration.
 
     Call under the live external guard. No mock or JSON
@@ -810,6 +816,7 @@ def run_prepared_restart(profile, *, sources, guard, record, save, stop_before_a
     admitted = SG.child_admit(start_gate, available)
     selected_limits = SG.guard_limits(admitted)
     row = profile.record()
+    captures = True if (diagnostic_captures or (row.get('qualification_status') == DIAGNOSTIC and bool(row.get('diagnostic_captures', False)))) else None
     H = sources.module('historical_admission')
     compact = compact_profile(row)
     compact_module = sources.module('compact_restart_store') if compact else None
@@ -865,7 +872,7 @@ def run_prepared_restart(profile, *, sources, guard, record, save, stop_before_a
     guard.phase('prepare-current-plans-without-funding')
     original_path = original_pin = None
     try:
-        with retained_run(budget, record) if compact else nullcontext(None) as scope, \
+        with profiling.diagnostic_captures(captures), (retained_run(budget, record) if compact else nullcontext(None)) as scope, \
                 ExecutionContext('scipy') as execution, preparation(budget=budget, pressure_space='q1-p0',
                 material_quadrature=True) as case:
             profiling.checkpoint('current-plans-prepared')
@@ -1006,7 +1013,8 @@ def gate_key(profile, python, *, stop_before_advance=False, dev_timing=False):
                           stop_before_advance=stop_before_advance, dev_timing=dev_timing)
 
 
-def command(profile, python, *, stop_before_advance=False, start_gate=None, run_profile=frozenset(), _sources=None):
+def command(profile, python, *, stop_before_advance=False, start_gate=None, run_profile=frozenset(),
+            diagnostic_captures=False, _sources=None):
     """Inspectable guarded command only; never launches or reads the database."""
     sources = RestartSources(profile) if _sources is None else _sources
     row = profile.record()
@@ -1019,11 +1027,13 @@ def command(profile, python, *, stop_before_advance=False, start_gate=None, run_
         python, *options, str(Path(__file__).resolve()), '--workload',
         '--profile', str(profile.path), '--profile-sha256', profile.sha256,
         *(['--stop-before-advance'] if stop_before_advance else []),
+        *(['--diagnostic-captures'] if diagnostic_captures else []),
         *profiling.profile_words(run_profile),
         *([SG.ARGUMENT, SG.encode(start_gate)] if start_gate is not None else [])]
 
 
-def _workload(profile, *, stop_before_advance=False, start_gate=None, run_profile=frozenset()):
+def _workload(profile, *, stop_before_advance=False, start_gate=None, run_profile=frozenset(),
+              diagnostic_captures=False):
     child = SG.child_admit(start_gate, MONITOR.free_memory())
     sources = RestartSources(profile)
     output = Path(profile.record()['output_directory'])/'run.json'
@@ -1050,7 +1060,7 @@ def _workload(profile, *, stop_before_advance=False, start_gate=None, run_profil
                             metadata=dict(profile_sha256=profile.sha256)):
             budget = run_prepared_restart(profile, sources=sources, guard=guard, record=record, save=save,
                                           stop_before_advance=stop_before_advance, start_gate=start_gate,
-                                          query_stages=query_stages)
+                                          query_stages=query_stages, diagnostic_captures=diagnostic_captures)
         record['status'] = 'VERIFYING_FINALISATION'
     except BaseException as error:
         record['status'] = 'FAILED'
@@ -1087,6 +1097,7 @@ def main(argv=None):
     parser.add_argument('--profile', type=Path, required=True)
     parser.add_argument('--profile-sha256', required=True)
     parser.add_argument('--stop-before-advance', action='store_true')
+    parser.add_argument('--diagnostic-captures', action='store_true')
     parser.add_argument('--run-profile', default='off')
     parser.add_argument('--profile-tool', type=Path, help='with --run-profile tree: the sampling profiler executable')
     mode = parser.add_mutually_exclusive_group()
@@ -1108,7 +1119,8 @@ def main(argv=None):
         profiling.profile_tool(run_profile, args.profile_tool)
     if args.workload:
         return _workload(profile, stop_before_advance=args.stop_before_advance,
-                         start_gate=args.start_gate, run_profile=run_profile)
+                         start_gate=args.start_gate, run_profile=run_profile,
+                         diagnostic_captures=args.diagnostic_captures)
     gate = None
     if args.launch:
         # The gate key keeps its field name dev_timing, so keys already booked stay valid.
@@ -1116,7 +1128,8 @@ def main(argv=None):
                                  dev_timing='stages' in run_profile), records=args.peak_records,
                          booking_bytes=args.booking_bytes, booking_basis=args.booking_basis)
     argv = command(profile, sys.executable, stop_before_advance=args.stop_before_advance,
-                   start_gate=gate, run_profile=run_profile)
+                   start_gate=gate, run_profile=run_profile,
+                   diagnostic_captures=args.diagnostic_captures)
     output = Path(profile.record()['output_directory'])
     argv = profiling.profile_command(run_profile, argv, raw_path=output/'profile-tree.raw', executable=args.profile_tool)
     print(json.dumps(dict(status='SOURCE_BOUND_COMMAND_ONLY_NOT_ADMISSION', command=argv,
