@@ -24,7 +24,7 @@ POSE_LEVEL = 128
 
 
 # G-PY: jet products by per-coefficient interval classes (T/ck/transforms/gpy_q2_jets.py).
-from decimal import Decimal as _GPY_DECIMAL
+from decimal import Context, Decimal as _GPY_DECIMAL
 
 _GPY_ZERO = (_GPY_DECIMAL(0), _GPY_DECIMAL(0))
 # (low corner, high corner) of _Intervals.mul per sign-class pair; mixed x mixed is separate.
@@ -308,12 +308,33 @@ def _cross(a, b, J):
                        J.mul(a[(j+2) % 3], b[(j+1) % 3])) for j in range(3))
 
 
+def _context_key(ctx):
+    return (ctx.prec, ctx.rounding, ctx.Emin, ctx.Emax, ctx.clamp,
+            tuple(sorted((k.__name__, v) for k, v in ctx.traps.items())))
+
+
+def _interval_key(J):
+    """Hashable key for plain _Jets without convolution budget or overridden arithmetic."""
+    if type(J) is not _Jets or J._convolution_budget is not None:
+        return None
+    if not set(J.__dict__).issubset({'I', 'zero', 'z', '_convolution_budget'}):
+        return None
+    I = J.I
+    if type(I) is _RationalIntervals and not I.__dict__:
+        return ('rational',)
+    if (type(I) is _Intervals and set(I.__dict__).issubset({'lo', 'hi'})
+            and type(getattr(I, 'lo', None)) is Context and type(getattr(I, 'hi', None)) is Context):
+        return ('decimal', _context_key(I.lo), _context_key(I.hi))
+    return None
+
+
 def _rotated(vector, omega, bounds, J, arena):
     from . import differential_geometry as G
     posed = G._rotation_boxes(vector, omega, *bounds, POSE_LEVEL, arena)
     columns = [[(J.I.point(lo)[0], J.I.point(hi)[1])] for lo, hi in posed]
-    if not ((type(J.I) is _Intervals or type(J.I) is _RationalIntervals)
-            and type(omega) is tuple and len(omega) == 3 and all(type(w) is Q for w in omega)):
+    local_hoist = ((type(J.I) is _Intervals or type(J.I) is _RationalIntervals)
+                   and type(omega) is tuple and len(omega) == 3 and all(type(w) is Q for w in omega))
+    if not local_hoist:
         for k in range(1, ORDER+1):
             previous = [c[-1] for c in columns]
             for j in range(3):
@@ -323,10 +344,12 @@ def _rotated(vector, omega, bounds, J, arena):
         return tuple(tuple(column) for column in columns)
     # D2 (16 Oct 2026): point() of these two algebras is a pure function of a Fraction,
     # so each omega component and each 1/k is converted once; the same mul/sub calls follow.
-    key = (posed, omega, type(J.I))
-    entry = G._ROTATION_TABLE.get('b', key)
-    if entry is not None:
-        return entry
+    ikey = _interval_key(J)
+    key = (posed, omega, ORDER, ikey) if ikey is not None else None
+    if key is not None:
+        entry = G._ROTATION_TABLE.get('b', key)
+        if entry is not None:
+            return entry
     point, mul, sub = J.I.point, J.I.mul, J.I.sub
     rates = (point(omega[0]), point(omega[1]), point(omega[2]))
     for k in range(1, ORDER+1):
@@ -337,7 +360,8 @@ def _rotated(vector, omega, bounds, J, arena):
                              mul(rates[(j+2) % 3], previous[(j+1) % 3]))
             columns[j].append(mul(derivative, inverse))
     entry = tuple(tuple(column) for column in columns)
-    G._ROTATION_TABLE.put('b', key, entry)
+    if key is not None:
+        G._ROTATION_TABLE.put('b', key, entry)
     return entry
 
 
@@ -348,14 +372,33 @@ def _normal(constraint, bounds, J, arena, *, path=_undecoded_path):
     from . import differential_geometry as G
     from . import wall_measures as W
     kind = constraint['kind']
-    if path is _undecoded_path:
-        path = G._rigid_plane_path(constraint)
-    if path is not None:
-        normal, theta, omega = path
+    resolved_path = G._rigid_plane_path(constraint) if path is _undecoded_path else path
+    ikey = _interval_key(J)
+    cache_kind = (kind != 'fixed-plane' and ikey is not None
+                  and (resolved_path is not None or kind == 'moving-ray-edge')
+                  and type(bounds) is tuple and len(bounds) == 2
+                  and type(bounds[0]) is Q and type(bounds[1]) is Q
+                  and kind in ('rotated-normal', 'snapshot-rotated', 'moving-ray-edge'))
+    key = (_constraint_key(constraint), resolved_path, bounds, ORDER, ikey) if cache_kind else None
+    if key is not None:
+        hit = G._ROTATION_TABLE.get('normal', key)
+        if hit is not None:
+            result, rot_calls = hit
+            for vector, omega, a, b, level in rot_calls:
+                G._rotation_boxes(vector, omega, a, b, level, arena)
+            return result
+    if resolved_path is not None:
+        normal, theta, omega = resolved_path
         vector = tuple((q, q) for q in normal)
+        rot_calls = []
         if any(theta):
+            rot_calls.append((vector, theta, Q(1), Q(1), POSE_LEVEL))
             vector = G._rotation_boxes(vector, theta, Q(1), Q(1), POSE_LEVEL, arena)
-        return _rotated(vector, omega, bounds, J, arena), Q(0)
+        rot_calls.append((vector, omega, bounds[0], bounds[1], POSE_LEVEL))
+        result = _rotated(vector, omega, bounds, J, arena), Q(0)
+        if key is not None:
+            G._ROTATION_TABLE.put('normal', key, (result, tuple(rot_calls)))
+        return result
     if kind == 'fixed-plane':
         return tuple(J.constant(q) for q in G._load_vec(constraint['normal'])), W._decode(constraint['offset'])
     if kind == 'snapshot-rotated':
@@ -364,12 +407,19 @@ def _normal(constraint, bounds, J, arena, *, path=_undecoded_path):
         return _rotated(vector, G._load_vec(constraint['angular_velocity_rad_s']), bounds, J, arena), offset
     if kind == 'moving-ray-edge':
         rays = []
+        rot_calls = []
         for ray in constraint['rays']:
             vector = tuple((q, q) for q in G._load_vec(ray['direction']))
             for w, dt in G._history(ray.get('prior_rotations', ())):
+                rot_calls.append((vector, w, dt, dt, POSE_LEVEL))
                 vector = G._rotation_boxes(vector, w, dt, dt, POSE_LEVEL, arena)
-            rays.append(_rotated(vector, G._load_vec(ray['angular_velocity_rad_s']), bounds, J, arena))
-        return _cross(*rays, J), Q(0)
+            omega_ray = G._load_vec(ray['angular_velocity_rad_s'])
+            rot_calls.append((vector, omega_ray, bounds[0], bounds[1], POSE_LEVEL))
+            rays.append(_rotated(vector, omega_ray, bounds, J, arena))
+        result = _cross(*rays, J), Q(0)
+        if key is not None:
+            G._ROTATION_TABLE.put('normal', key, (result, tuple(rot_calls)))
+        return result
     raise V.VolumeError('unsupported physical moving-plane record')
 
 

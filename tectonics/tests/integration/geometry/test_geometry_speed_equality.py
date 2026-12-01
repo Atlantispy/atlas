@@ -8,6 +8,7 @@ from atlas_tectonics.integration.geometry import cone_zero as CZ
 from atlas_tectonics.integration.geometry import differential_geometry as DG
 from atlas_tectonics.integration.geometry import moving_face_moments as MFM
 from atlas_tectonics.integration.geometry import volume_bounds as B
+from atlas_tectonics.integration.geometry import wall_measures as W
 from atlas_tectonics.integration.resources import WorkBudget
 
 
@@ -253,6 +254,62 @@ class IntervalTables(unittest.TestCase):
         tiny, sizes = self._jobs(1, ['interval', 'rational'])
         self.assertEqual(sizes, (0, 0))
         self.assertEqual(tiny, off)
+
+    def test_lru_partial_eviction_keeps_recent_entries(self):
+        cap_box = [None]
+        memo = W.BoundedLRUMemo(lambda: cap_box[0], ('ns1', 'ns2'))
+        entry_bytes = W._ENTRY_OVERHEAD_BYTES + W._memo_bytes('k1') + W._memo_bytes('v1')
+        cap_box[0] = 2 * entry_bytes
+        memo.put('ns1', 'k1', 'v1')
+        memo.put('ns2', 'k2', 'v2')
+        self.assertEqual((memo.entries, memo.bytes), (2, 2 * entry_bytes))
+        self.assertEqual(memo.get('ns1', 'k1'), 'v1')  # refresh k1; k2 is now LRU
+        memo.put('ns1', 'k3', 'v3')
+        self.assertEqual(memo.entries, 2)
+        self.assertLessEqual(memo.bytes, cap_box[0])
+        self.assertIsNone(memo.get('ns2', 'k2'))
+        self.assertEqual(memo.get('ns1', 'k1'), 'v1')
+        self.assertEqual(memo.get('ns1', 'k3'), 'v3')
+        memo.put('ns1', 'huge', 'x' * 5000)
+        self.assertEqual(memo.entries, 2)
+        self.assertEqual(memo.get('ns1', 'k1'), 'v1')
+        self.assertEqual(memo.get('ns1', 'k3'), 'v3')
+
+        # Also exercise partial LRU eviction through DG._ROTATION_TABLE with real rotated calls.
+        omegas = (self.OMEGA, (Q(1, 5), Q(0), Q(1, 3)), (Q(1, 9), Q(0), Q(1, 3)))
+        jets = MFM._Jets(MFM._RationalIntervals())
+        expected_entries = 4 if DG._wp23_mpq is not None else 2
+        with mock.patch.object(DG, 'ROTATION_TABLE_CAP_BYTES', 1 << 30):
+            DG._ROTATION_TABLE.clear()
+            for omega in omegas[:2]:
+                with B._Arena(WorkBudget(1 << 30)) as arena:
+                    MFM._rotated(self.VECTOR, omega, self.BOUNDS, jets, arena)
+            two_cap = DG._ROTATION_TABLE.bytes
+            self.assertEqual(DG._ROTATION_TABLE.entries, expected_entries)
+
+        with mock.patch.object(DG, 'ROTATION_TABLE_CAP_BYTES', two_cap):
+            DG._ROTATION_TABLE.clear()
+            for omega in omegas[:2]:
+                with B._Arena(WorkBudget(1 << 30)) as arena:
+                    MFM._rotated(self.VECTOR, omega, self.BOUNDS, jets, arena)
+            with B._Arena(WorkBudget(1 << 30)) as arena:
+                MFM._rotated(self.VECTOR, omegas[0], self.BOUNDS, jets, arena)  # promote omega[0]
+            with B._Arena(WorkBudget(1 << 30)) as arena:
+                got_third = MFM._rotated(self.VECTOR, omegas[2], self.BOUNDS, jets, arena)
+            table = DG._ROTATION_TABLE
+            self.assertLessEqual(table.bytes, two_cap)
+            self.assertEqual(table.entries, sum(len(t) for t in table.tables.values()))
+            self.assertGreaterEqual(table.entries, 2)  # partial eviction, never full wipe
+            if DG._wp23_mpq is not None:
+                self.assertGreater(table.entries, 2)
+                # omega[2] (newest) and omega[0] (refreshed) remain cached while omega[1] was evicted.
+                self.assertIn((self.VECTOR, omegas[0], *self.BOUNDS, MFM.POSE_LEVEL), table.tables['a'])
+                self.assertIn((self.VECTOR, omegas[2], *self.BOUNDS, MFM.POSE_LEVEL), table.tables['a'])
+                self.assertNotIn((self.VECTOR, omegas[1], *self.BOUNDS, MFM.POSE_LEVEL), table.tables['a'])
+        with mock.patch.object(DG, 'ROTATION_TABLE_CAP_BYTES', None):
+            with B._Arena(WorkBudget(1 << 30)) as arena:
+                want_third = MFM._rotated(self.VECTOR, omegas[2], self.BOUNDS, jets, arena)
+            self.assertEqual(got_third, want_third)
 
 
 if __name__ == '__main__':

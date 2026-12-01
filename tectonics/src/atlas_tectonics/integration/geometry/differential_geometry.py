@@ -21,7 +21,6 @@ import hashlib
 import heapq
 import json
 import math
-import sys
 import threading
 import weakref
 from typing import Any, cast
@@ -481,10 +480,29 @@ def _ray_parts(value):
     return value[0], value[1], value[2] if len(value) > 2 else ()
 
 
+def _ray_key(ray):
+    """Canonical exact-rational key for a moving ray record."""
+    return (_load_vec(ray['direction']),
+            _load_vec(ray['angular_velocity_rad_s']),
+            _history(ray.get('prior_rotations', ())))
+
+
 def _replay(arena, charges):
     # A memory hit charges the work the call would have done (decisions 863, 868).
     for count in charges:
         arena.work(count)
+
+
+def _replay_wp23(arena, charges, reserves):
+    """Replay WP23 step work counts and exact i03-physical-volume transient reservations."""
+    if not reserves:
+        _replay(arena, charges)
+        return
+    budget = V.select_budget(arena.resource)
+    for count, size in zip(charges, reserves, strict=True):
+        arena.work(count)
+        with budget.reserve(size, category='i03-physical-volume'):
+            pass
 
 
 class _ComponentRayCache:
@@ -1114,56 +1132,26 @@ try:
 except ImportError:          # the original Fraction route remains complete
     _wp23_gmp = _wp23_mpq = None
 _WP23_MEMO_LIMIT = 4096
-# None = tables off (no entry is ever made). shortcut: moves to atlas_shared limits when the step-ceiling landing creates it
-ROTATION_TABLE_CAP_BYTES = None
-
-
-def _table_bytes(value):
-    size = sys.getsizeof(value)
-    if type(value) is tuple:
-        return size + sum(_table_bytes(v) for v in value)
-    if type(value) is Q:
-        return size + sys.getsizeof(value.numerator) + sys.getsizeof(value.denominator)
-    return size
-
-
-class _RotationTable:
-    """Process-wide rotation results: 'a' exact rotations with charges, 'b' jet columns."""
-    def __init__(self):
-        self.clear()
-
-    def clear(self):
-        self.tables = {'a': {}, 'b': {}}
-        self.entries = self.bytes = 0
-
-    def get(self, name, key):
-        return self.tables[name].get(key)
-
-    def put(self, name, key, value):
-        cap = ROTATION_TABLE_CAP_BYTES
-        if cap is None:
-            return
-        size = _table_bytes(key) + _table_bytes(value)
-        if size > cap:
-            return
-        if self.bytes + size > cap:
-            self.clear()
-        self.tables[name][key] = value
-        self.entries += 1
-        self.bytes += size
-
-
-_ROTATION_TABLE = _RotationTable()
+# 16 MiB shared LRU pool (None or <= 0 disables). shortcut: moves to atlas_shared limits when the step-ceiling landing creates it
+ROTATION_TABLE_CAP_BYTES = 16 << 20
+_ROTATION_TABLE = W.BoundedLRUMemo(
+    lambda: ROTATION_TABLE_CAP_BYTES,
+    ('a', 'b', 'normal', 'chart', 'ie_fixed', 'ie_radcap'),
+)
 
 
 def _wp23_bits(value):
     return max(1, int(value.numerator).bit_length()+int(value.denominator).bit_length())
 
 
+def _wp23_work_bytes(values):
+    bits = sum(_wp23_bits(v) for v in values)
+    return 65536+128*bits+256*len(values)
+
+
 def _wp23_work(values, budget):
     """The exact V._work reservation size and category, for mpq operands."""
-    bits = sum(_wp23_bits(v) for v in values)
-    return V.select_budget(budget).reserve(65536+128*bits+256*len(values), category='i03-physical-volume')
+    return V.select_budget(budget).reserve(_wp23_work_bytes(values), category='i03-physical-volume')
 
 
 def _wp23_fraction(value):
@@ -1238,7 +1226,7 @@ def _bernstein_range(coefficients, a, b):
     return _wp23_fraction(low), _wp23_fraction(high)
 
 
-def _wp23_rotation_compute(vector, omega, a, b, level, arena, charges):
+def _wp23_rotation_compute(vector, omega, a, b, level, arena, charges, reserves=None):
     """_rotation_boxes_fraction on mpq values; records each arena.work charge."""
     mpq = _wp23_mpq
     if not any(omega) or a == b == 0:
@@ -1256,6 +1244,7 @@ def _wp23_rotation_compute(vector, omega, a, b, level, arena, charges):
     time = max(abs(qa), abs(qb))
     target = norm/mpq(2**(32+2*level))
     terms, term, major, order = [box], box, norm, 0
+    budget = V.select_budget(arena.resource)
     while True:
         following = major*matrix_norm/(order+1)
         ratio = time*matrix_norm/(order+2)
@@ -1265,7 +1254,10 @@ def _wp23_rotation_compute(vector, omega, a, b, level, arena, charges):
         charges.append(128+32*order)
         arena.work(128+32*order)
         values = (*w, qa, qb, major, *(q for pair in term for q in pair))
-        with _wp23_work(values, arena.resource):
+        reserve_size = _wp23_work_bytes(values)
+        if reserves is not None:
+            reserves.append(reserve_size)
+        with budget.reserve(reserve_size, category='i03-physical-volume'):
             term = tuple((lo/(order+1), hi/(order+1)) for lo, hi in _wp23_cross_fixed(w, term))
             terms.append(term)
             major = following
@@ -1273,7 +1265,11 @@ def _wp23_rotation_compute(vector, omega, a, b, level, arena, charges):
     charges.append(128*len(terms)**2)
     arena.work(128*len(terms)**2)
     zero = mpq(0)
-    with _wp23_work((*w, qa, qb, tail, *(q for t in terms for pair in t for q in pair)), arena.resource):
+    final_values = (*w, qa, qb, tail, *(q for t in terms for pair in t for q in pair))
+    reserve_size = _wp23_work_bytes(final_values)
+    if reserves is not None:
+        reserves.append(reserve_size)
+    with budget.reserve(reserve_size, category='i03-physical-volume'):
         out = []
         basis = _wp23_basis(len(terms), qa, qb)
         for j in range(3):
@@ -1307,13 +1303,13 @@ def _rotation_boxes(vector, omega, a, b, level, arena):
             return result
     entry = _ROTATION_TABLE.get('a', key)
     if entry is None:
-        charges = []
-        result = _wp23_rotation_compute(vector, omega, a, b, level, arena, charges)
-        entry = (result, tuple(charges))
+        charges, reserves = [], []
+        result = _wp23_rotation_compute(vector, omega, a, b, level, arena, charges, reserves)
+        entry = (result, tuple(charges), tuple(reserves))
         _ROTATION_TABLE.put('a', key, entry)
     else:
-        _replay(arena, entry[1])
-    result, charges = entry
+        _replay_wp23(arena, entry[1], entry[2])
+    result, charges = entry[:2]
     if memo is None:
         try:
             memo = arena._wp23_rotation_memo = {}

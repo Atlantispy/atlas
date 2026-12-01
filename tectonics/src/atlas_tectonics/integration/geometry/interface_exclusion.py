@@ -73,7 +73,46 @@ def _generator_form(normal_path, ray_path, sign, duration):
     return d, (d-O._dot(n, k)*O._dot(ray, k)/kk, O._dot(n, O._cross(k, ray)), kk, angle_squared), None
 
 
-def _nonpositive(normal_path, ray_path, sign, duration, arena):
+def _clone_cert(value):
+    """Deep-clone nested certificate dicts and lists without sharing mutable buffers."""
+    if type(value) is dict:
+        return {k: _clone_cert(v) for k, v in value.items()}
+    if type(value) is list:
+        return [_clone_cert(v) for v in value]
+    return value
+
+
+def _replay_fixed_walls(wall_traces, arena, *, keep_values=None):
+    last = len(wall_traces) - 1
+    for index, (reserve_size, ray_traces) in enumerate(wall_traces):
+        with arena.resource.reserve(reserve_size, category='interface-exclusion-paths'):
+            for operands, work_count, coeff_values in ray_traces:
+                with V._work(operands, arena.resource, convert_values=False):
+                    arena.work(work_count)
+                    if coeff_values is not None:
+                        with V._work(coeff_values, arena.resource, convert_values=False):
+                            pass
+            if keep_values is not None and index == last:
+                arena.keep(keep_values, 24)
+
+
+def _replay_radcap(wall_traces, arena, *, keep_values=None):
+    last = len(wall_traces) - 1
+    for index, (ray_steps, final_values) in enumerate(wall_traces):
+        for values, work_count, moving_values in ray_steps:
+            with V._work(values, arena.resource, pairs=8, convert_values=False):
+                arena.work(work_count)
+                if moving_values is not None:
+                    with V._work(moving_values, arena.resource, pairs=16, convert_values=False):
+                        arena.work(96)
+        if final_values is not None:
+            with V._work(final_values, arena.resource, pairs=16, convert_values=False):
+                arena.work(128)
+                if keep_values is not None and index == last:
+                    arena.keep(keep_values, 64)
+
+
+def _nonpositive(normal_path, ray_path, sign, duration, arena, *, trace=None):
     """Return (strict, exact coefficients, rule), or no sign certificate.
 
     With k=omega_ray-omega_normal, x=|k|t and equal prior phases, Rodrigues
@@ -89,31 +128,38 @@ def _nonpositive(normal_path, ray_path, sign, duration, arena):
     ray, theta_r, omega_r, prior = ray_path
     operands = (*normal, *theta_n, *omega_n, *ray, *theta_r, *omega_r,
                 *(q for w in prior for q in w), duration)
-    with V._work(operands, arena.resource, convert_values=False):
-        arena.work(128+16*len(prior))
-        form = _generator_form(normal_path, ray_path, sign, duration)
-        if form is None:
-            return None
-        d, moving, rule = form
-        if moving is None:
-            return (d < 0, (d,), rule) if d <= 0 else None
-        if d > 0:
-            return None
-        A, N, kk, angle_squared = moving
-        coefficients = (d, A, N, kk, duration, angle_squared)
-        with V._work(coefficients, arena.resource, convert_values=False):
-            if A >= 0 and N <= 0:
-                return (d < 0 or A > 0 or N < 0, coefficients,
-                        'exact-Rodrigues-same-sign-departure')
-            if N <= 0:
-                derivative_upper = max(-A, Q(0))*kk*duration+N*(1-angle_squared/2)
-                if derivative_upper < 0:
-                    return (True, (*coefficients, derivative_upper),
-                            'strict-negative-Rodrigues-derivative')
-            upper = d+max(-A, Q(0))*angle_squared/2+max(N, Q(0))*duration
-            if upper < 0:
-                return True, (*coefficients, upper), 'strict-negative-Rodrigues-envelope'
-    return None
+    work_count = 128+16*len(prior)
+    coeff_values = None
+    try:
+        with V._work(operands, arena.resource, convert_values=False):
+            arena.work(work_count)
+            form = _generator_form(normal_path, ray_path, sign, duration)
+            if form is None:
+                return None
+            d, moving, rule = form
+            if moving is None:
+                return (d < 0, (d,), rule) if d <= 0 else None
+            if d > 0:
+                return None
+            A, N, kk, angle_squared = moving
+            coefficients = (d, A, N, kk, duration, angle_squared)
+            coeff_values = coefficients
+            with V._work(coefficients, arena.resource, convert_values=False):
+                if A >= 0 and N <= 0:
+                    return (d < 0 or A > 0 or N < 0, coefficients,
+                            'exact-Rodrigues-same-sign-departure')
+                if N <= 0:
+                    derivative_upper = max(-A, Q(0))*kk*duration+N*(1-angle_squared/2)
+                    if derivative_upper < 0:
+                        return (True, (*coefficients, derivative_upper),
+                                'strict-negative-Rodrigues-derivative')
+                upper = d+max(-A, Q(0))*angle_squared/2+max(N, Q(0))*duration
+                if upper < 0:
+                    return True, (*coefficients, upper), 'strict-negative-Rodrigues-envelope'
+        return None
+    finally:
+        if trace is not None:
+            trace.append((operands, work_count, coeff_values))
 
 
 def _product(a, b):
@@ -234,7 +280,8 @@ def radial_cap_zero_area(constraint, layer, cell, duration, arena):
     rays = constraint['rays']
     if len(rays) != 2:
         return None
-    geometry = (*layer._geometry(), *cell._geometry())
+    layer_geom, cell_geom = layer._geometry(), cell._geometry()
+    geometry = (*layer_geom, *cell_geom)
     with arena.resource.reserve(8192+64*(_width(rays)+_width(geometry)),
                                 category='interface-radial-cap-paths'):
         paths = tuple(_ray_path(ray, G) for ray in rays)
@@ -246,37 +293,62 @@ def radial_cap_zero_area(constraint, layer, cell, duration, arena):
                 return None
             inner_squared = inner*inner
             planes = O._box_planes(cell)
+        radcap_key = None
+        if type(duration) is Q and all(type(q) is Q for q in geometry):
+            radcap_key = ((G._ray_key(rays[0]), G._ray_key(rays[1])), layer_geom, cell_geom, duration)
+            hit = G._ROTATION_TABLE.get('ie_radcap', radcap_key)
+            if hit is not None:
+                if hit[0] == 'cert':
+                    _, wall_traces, keep_values, cert = hit
+                    _replay_radcap(wall_traces, arena, keep_values=keep_values)
+                    return _clone_cert(cert)
+                _, wall_traces = hit
+                _replay_radcap(wall_traces, arena)
+                return None
+        wall_traces = []
         for index, wall in enumerate(planes):
             normal, limit = tuple(Q(q) for q in wall[:3]), Q(wall[3])
             if limit < 0:
                 continue
             forms = []
+            ray_steps = []
             for path in paths:
                 ray, phase, velocity, prior = path
                 values = (*normal, limit, *ray, *phase, *velocity,
                           *(q for vector in prior for q in vector), duration)
+                work_count = 128+16*len(prior)
+                moving_values = None
+                broke = False
                 with V._work(values, arena.resource, pairs=8, convert_values=False):
-                    arena.work(128+16*len(prior))
+                    arena.work(work_count)
                     form = _generator_form((normal, zero, zero), path, 1, duration)
                     if form is None:
-                        break
-                    start, moving, _ = form
-                    if moving is None:
-                        bounds = start, start
+                        broke = True
                     else:
-                        with V._work((start, *moving, duration), arena.resource, pairs=16, convert_values=False):
-                            arena.work(96)
-                            bounds, _ = _departure_bounds(start, moving, duration)
-                    if bounds[0] <= 0:
-                        break
-                    forms.append((form, bounds))
+                        start, moving, _ = form
+                        if moving is None:
+                            bounds = start, start
+                        else:
+                            moving_values = (start, *moving, duration)
+                            with V._work(moving_values, arena.resource, pairs=16, convert_values=False):
+                                arena.work(96)
+                                bounds, _ = _departure_bounds(start, moving, duration)
+                        if bounds[0] <= 0:
+                            broke = True
+                        else:
+                            forms.append((form, bounds))
+                ray_steps.append((values, work_count, moving_values))
+                if broke:
+                    break
             if len(forms) != 2:
+                wall_traces.append((tuple(ray_steps), None))
                 continue
             lower_bounds = tuple(bounds[0] for _, bounds in forms)
             coefficients = tuple(q for (start, moving, _), bounds in forms
                                  for q in (start, *(moving or ()), *bounds))
             values = (*normal, limit, inner_squared, *coefficients,
                       *(q for path in paths for q in path[0]))
+            wall_traces.append((tuple(ray_steps), values))
             with V._work(values, arena.resource, pairs=16, convert_values=False):
                 arena.work(128)
                 norms_squared = tuple(O._dot(path[0], path[0]) for path in paths)
@@ -284,8 +356,9 @@ def radial_cap_zero_area(constraint, layer, cell, duration, arena):
                     for norm, lower in zip(norms_squared, lower_bounds, strict=True))
                 if upper >= inner_squared:
                     continue
-                arena.keep((*values, *norms_squared, upper), 64)
-                return dict(method='exact-voxel-cap-inside-inner-radius',
+                keep_values = (*values, *norms_squared, upper)
+                arena.keep(keep_values, 64)
+                result = dict(method='exact-voxel-cap-inside-inner-radius',
                     voxel_plane_index=index,
                     outward_normal=list(map(V._encoded, normal)), wall_limit=V._encoded(limit),
                     generator_constants=[V._encoded(start) if moving is None else None
@@ -299,6 +372,12 @@ def radial_cap_zero_area(constraint, layer, cell, duration, arena):
                     radius_upper_squared=V._encoded(upper), inner_radius_squared=V._encoded(inner_squared),
                     duration_s=V._encoded(duration), open_interval='0 <= t <= duration',
                     area_rule='the actual voxel-capped positive ray cone lies strictly inside the shell hollow core')
+                if radcap_key is not None:
+                    G._ROTATION_TABLE.put('ie_radcap', radcap_key,
+                                          ('cert', tuple(wall_traces), keep_values, _clone_cert(result)))
+                return result
+        if radcap_key is not None:
+            G._ROTATION_TABLE.put('ie_radcap', radcap_key, ('miss', tuple(wall_traces)))
     return None
 
 
@@ -326,35 +405,83 @@ def zero_area(constraint, constraints, literals, duration, arena, *, fixed=()):
         paths = tuple(_ray_path(ray, G) for ray in rays)
         halfspaces = []
         zero = (Q(0),)*3
-        candidates = [(name, sign, None) for name, sign in literals]
-        candidates += [(label, 1, (tuple(normal), zero, zero)) for label, normal in fixed]
-        for name, sign, plane in candidates:
-            wall = plane is not None
-            cut = None if wall else constraints[name]
-            with arena.resource.reserve(8192+32*_width(plane if wall else cut),
-                                        category='interface-exclusion-paths'):
-                if not wall:
-                    plane = G._rigid_plane_path(cut)
+        for name, sign in literals:
+            cut = constraints[name]
+            with arena.resource.reserve(8192+32*_width(cut), category='interface-exclusion-paths'):
+                plane = G._rigid_plane_path(cut)
                 if plane is None or not any(plane[0]):
                     continue
                 proofs = tuple(_nonpositive(plane, ray, sign, duration, arena) for ray in paths)
                 if any(p is None for p in proofs) or not any(p[0] for p in proofs):
-                    halfspaces.append((name, sign, plane, wall))
+                    halfspaces.append((name, sign, plane, False))
                     continue
                 values = (*(q for row in plane for q in row),
                           *(q for p in proofs for q in p[1]))
                 arena.keep(values, 24)
-                result = dict(method='exact-coaxial-halfspace-generator-exclusion',
+                return dict(method='exact-coaxial-halfspace-generator-exclusion',
                     constraint_name=name, halfspace_sign=sign,
                     open_interval='0 < t <= duration; t=0 has zero time measure',
                     duration_s=V._encoded(duration),
                     generator_proofs=[dict(strict=p[0], rule=p[2],
                         coefficients=list(map(V._encoded, p[1]))) for p in proofs],
                     area_rule='nonnegative ray cone meets this actual halfspace in at most a line')
-                if wall:
-                    result.update(halfspace_kind='fixed-voxel-wall-through-sphere-centre',
-                                  fixed_inward_normal=list(map(V._encoded, plane[0])))
-                return result
+        fixed = tuple(fixed)
+        if fixed:
+            ie_key = None
+            if (type(duration) is Q and all(
+                    type(normal) in (tuple, list) and len(normal) == 3 and all(type(q) is Q for q in normal)
+                    for _, normal in fixed)):
+                ie_key = ((G._ray_key(rays[0]), G._ray_key(rays[1])),
+                          tuple((label, tuple(normal)) for label, normal in fixed),
+                          duration)
+                hit = G._ROTATION_TABLE.get('ie_fixed', ie_key)
+                if hit is not None:
+                    if hit[0] == 'cert':
+                        _, wall_traces, keep_values, cert = hit
+                        _replay_fixed_walls(wall_traces, arena, keep_values=keep_values)
+                        return _clone_cert(cert)
+                    _, wall_traces, fixed_halfspaces = hit
+                    _replay_fixed_walls(wall_traces, arena)
+                    halfspaces.extend(fixed_halfspaces)
+                    fixed = ()
+            fixed = tuple(fixed)
+        if fixed:
+                wall_traces = []
+                fixed_halfspaces = []
+                for label, normal in fixed:
+                    plane = (tuple(normal), zero, zero)
+                    reserve_size = 8192+32*_width(plane)
+                    ray_traces = []
+                    with arena.resource.reserve(reserve_size, category='interface-exclusion-paths'):
+                        if not any(plane[0]):
+                            wall_traces.append((reserve_size, ()))
+                            continue
+                        proofs = tuple(_nonpositive(plane, ray, 1, duration, arena, trace=ray_traces)
+                                       for ray in paths)
+                        wall_traces.append((reserve_size, tuple(ray_traces)))
+                        if any(p is None for p in proofs) or not any(p[0] for p in proofs):
+                            fixed_halfspaces.append((label, 1, plane, True))
+                            continue
+                        values = (*(q for row in plane for q in row),
+                                  *(q for p in proofs for q in p[1]))
+                        arena.keep(values, 24)
+                        result = dict(method='exact-coaxial-halfspace-generator-exclusion',
+                            constraint_name=label, halfspace_sign=1,
+                            open_interval='0 < t <= duration; t=0 has zero time measure',
+                            duration_s=V._encoded(duration),
+                            generator_proofs=[dict(strict=p[0], rule=p[2],
+                                coefficients=list(map(V._encoded, p[1]))) for p in proofs],
+                            area_rule='nonnegative ray cone meets this actual halfspace in at most a line',
+                            halfspace_kind='fixed-voxel-wall-through-sphere-centre',
+                            fixed_inward_normal=list(map(V._encoded, plane[0])))
+                        if ie_key is not None:
+                            G._ROTATION_TABLE.put('ie_fixed', ie_key,
+                                                  ('cert', tuple(wall_traces), values, _clone_cert(result)))
+                        return result
+                if ie_key is not None:
+                    G._ROTATION_TABLE.put('ie_fixed', ie_key,
+                                          ('miss', tuple(wall_traces), tuple(fixed_halfspaces)))
+                halfspaces.extend(fixed_halfspaces)
         opposite = _opposite_exclusion(halfspaces, paths, duration, arena)
         if opposite is not None:
             return opposite

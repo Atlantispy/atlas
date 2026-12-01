@@ -57,12 +57,17 @@ def _incidence_constant(a, b, J):
     return J.sub(J.mul(a[0],b[1]),J.mul(a[1],b[0]))[0]
 
 
-def _ray(ray, bounds, J, arena):
+def _ray(ray, bounds, J, arena, *, rot_calls=None):
     from . import differential_geometry as D
     vector = tuple((q, q) for q in D._load_vec(ray['direction']))
     for omega, duration in D._history(ray.get('prior_rotations', ())):
+        if rot_calls is not None:
+            rot_calls.append((vector, omega, duration, duration, T.POSE_LEVEL))
         vector = D._rotation_boxes(vector, omega, duration, duration, T.POSE_LEVEL, arena)
-    return T._rotated(vector, D._load_vec(ray['angular_velocity_rad_s']), bounds, J, arena)
+    omega_ray = D._load_vec(ray['angular_velocity_rad_s'])
+    if rot_calls is not None:
+        rot_calls.append((vector, omega_ray, bounds[0], bounds[1], T.POSE_LEVEL))
+    return T._rotated(vector, omega_ray, bounds, J, arena)
 
 
 def _constant_ray_dot(first, second, arena):
@@ -637,7 +642,25 @@ def _chart(first, second, omega, outward_sign, bounds, J, arena):
     All square roots and reciprocals require a closed positive enclosure.
     """
     from . import differential_geometry as D
-    a, b = (_ray(ray, bounds, J, arena) for ray in (first, second))
+    ikey = T._interval_key(J)
+    key = None
+    if (ikey is not None
+            and type(omega) is tuple and len(omega) == 3 and all(type(w) is Q for w in omega)
+            and type(bounds) is tuple and len(bounds) == 2 and type(bounds[0]) is Q and type(bounds[1]) is Q):
+        r1, r2 = D._ray_key(first), D._ray_key(second)
+        key = (r1, r2, omega, bounds, ORDER, ikey)
+        hit = D._ROTATION_TABLE.get('chart', key)
+        if hit is not None:
+            rot_calls, payload = hit
+            for vector, rate, t0, t1, level in rot_calls:
+                D._rotation_boxes(vector, rate, t0, t1, level, arena)
+            dot_values = (*r1[0], *r2[0], *r1[1], *r2[1])
+            with V._work(dot_values, arena.resource, convert_values=False):
+                arena.work(128)
+            e1, e2, cone, vel, scales = payload
+            return e1, e2, cone, tuple(J.scale(x, outward_sign) for x in vel), scales
+    rot_calls = [] if key is not None else None
+    a, b = (_ray(ray, bounds, J, arena, rot_calls=rot_calls) for ray in (first, second))
     original = D._load_vec(first['direction'])
     A = C._sqrt(J.constant(O._dot(original, original)), J)
     normal = T._cross(a, b, J)
@@ -659,7 +682,10 @@ def _chart(first, second, omega, outward_sign, bounds, J, arena):
     ca, cb = coefficients
     cu = J.div(ca, J.mul(A, Jc))
     cv = J.div(J.sub(J.mul(A, cb), J.mul(ca, b1)), J.mul(Jc, Jc))
-    return e1, e2, (b2, J.neg(b1), J.z), tuple(J.scale(x, outward_sign) for x in (cu, cv)), (A,Jc)
+    payload = (e1, e2, (b2, J.neg(b1), J.z), (cu, cv), (A, Jc))
+    if key is not None:
+        D._ROTATION_TABLE.put('chart', key, (tuple(rot_calls), payload))
+    return e1, e2, payload[2], tuple(J.scale(x, outward_sign) for x in (cu, cv)), payload[4]
 
 
 _constraint_key, _EDGE_CLASS = T._constraint_key, T._EDGE_CLASS   # A-16: one copy, in T

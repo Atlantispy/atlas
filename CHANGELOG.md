@@ -203,6 +203,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev101](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev101) - 2026-12-01
+
+### Optimisations
+
+- Replace `_RotationTable`'s full-wipe eviction with a thread-safe `16 MiB` accounted `BoundedLRUMemo` pool in `wall_measures.py` (`ROTATION_TABLE_CAP_BYTES = 16 << 20`), enable `'a'` and `'b'` rotation reuse by default, and add cross-call reuse with exact `arena.work_units`, `WorkBudget` transient-scope, `arena.keep`, and refusal parity for `T._normal`, `IM._chart` (sharing across `outward_sign`), and proof-order-preserving `IE.zero_area` (`fixed-voxel-wall` after `literals`) and `IE.radial_cap_zero_area` (after `zero_area`), while keeping non-rigid `snapshot-rotated` uncached in `T._normal` (verified on `18/18` unit tests and bounded synthetic parity/tight-budget checks; controlled full-interval verification and scientific acceptance remain separate).
+
 ## [0.1.0.dev100](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev100) - 2026-12-01
 
 ### Optimisations
