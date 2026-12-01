@@ -12,6 +12,7 @@ original statements: no new decode, reservation or retained object.
 """
 import copy
 from dataclasses import dataclass
+import hashlib
 import sys
 import weakref
 from typing import cast
@@ -63,13 +64,8 @@ def _bound_ref(support):
     return ref
 
 
-def retain_support(support):
-    """Small owned handle for a compact native support; anything native else unchanged."""
-    if type(support) is CompactSupport:
-        return support
-    ref = _bound_ref(support)
-    if ref is None:
-        return support
+def retain_compact_ref(ref, support_id, resource, *, encoded_size, decoded_capacity=None, header_values=None):
+    """Build a slim CompactSupport handle from an authenticated compact ref."""
     partition = getattr(ref, '_partition', None)
     if P._is_v2(partition):
         # Only the ancestry actually retained by this handle uses the partition
@@ -81,21 +77,64 @@ def retain_support(support):
             if isinstance(share, Owned) and id(share) not in held:
                 held[id(share)] = share
                 stack.append(share._parent)
-        partition._carrier_pool.adopt(partition._index.value[1][support.support_id], held.values())
-    owner = M._Allocation(support._resource, 4096)
-    exported = P._view_fields(ref._view, ref, HEADER)
-    # The routing rows keep this handle for the whole interval. Keep plain copies of the three small
-    # header values, charged at their measured size against the run budget, and release the field
-    # exports (charged to the scope's fixed retained budget) and the fixed estimate once that is held.
-    values = copy.deepcopy(exported.value)
-    header = M.OwnedRow(values, (M._Allocation(support._resource, _plain_bytes(values)), ref._view))
-    del exported
+        partition._carrier_pool.adopt(partition._index.value[1][support_id], held.values())
+    owner = M._Allocation(resource, 4096)
+    if header_values is None:
+        exported = P._view_fields(ref._view, ref, HEADER)
+        # The routing rows keep this handle for the whole interval. Keep plain copies of the three small
+        # header values, charged at their measured size against the run budget, and release the field
+        # exports (charged to the scope's fixed retained budget) and the fixed estimate once that is held.
+        values = copy.deepcopy(exported.value)
+        del exported
+    else:
+        values = copy.deepcopy({k: header_values[k] for k in HEADER if k in header_values})
+    header = M.OwnedRow(values, (M._Allocation(resource, _plain_bytes(values)), ref._view))
     result = object.__new__(CompactSupport)
-    for key, value in dict(_ref=ref, _resource=support._resource, support_id=support.support_id,
-            encoded_size=len(support._json), decoded_capacity=support.decoded_capacity,
+    for key, value in dict(_ref=ref, _resource=resource, support_id=support_id,
+            encoded_size=encoded_size, decoded_capacity=decoded_capacity,
             _header=header, _owner=owner).items():
         object.__setattr__(result, key, value)
     return result
+
+
+def retain_support(support):
+    """Small owned handle for a compact native support; anything native else unchanged."""
+    if type(support) is CompactSupport:
+        return support
+    ref = _bound_ref(support)
+    if ref is None:
+        return support
+    return retain_compact_ref(ref, support.support_id, support._resource,
+                              encoded_size=len(support._json),
+                              decoded_capacity=support.decoded_capacity)
+
+
+def retain_compact_by_id(view, support_id):
+    """Retain one slim CompactSupport handle by support_id without iterating all supports."""
+    if P._is_v2(view):
+        view.identity()
+        index = view._index.value[1][support_id]
+        ref = view.support(index)
+        encoded_size = view._index.value[2][index].canonical_bytes
+    else:
+        a, b = 0, view.support_count
+        while a < b:
+            m = (a+b)//2
+            if view.support_id(int(view._arrays['support.lookup'][m])) < support_id:
+                a = m+1
+            else:
+                b = m
+        if a >= view.support_count or view.support_id(int(view._arrays['support.lookup'][a])) != support_id:
+            raise KeyError(support_id)
+        ref = view.support(int(view._arrays['support.lookup'][a]))
+        encoded_size = P._size(view, ref, P.MAX_NATIVE_SUPPORT_BYTES)
+    try:
+        return retain_compact_ref(ref, support_id, view.budget, encoded_size=encoded_size)
+    except BaseException:
+        from atlas_tectonics._private.codecs.record_views import RecordRef
+        if isinstance(ref, RecordRef):
+            ref.__exit__(*sys.exc_info())
+        raise
 
 
 def _plain_bytes(value):
@@ -343,33 +382,88 @@ def as_native_with_record(support):
     if result.support_id != support.support_id:
         raise ValueError('materialised native support identity differs')
     object.__setattr__(result, '_compact_ref', ref)
-    object.__setattr__(result, '_decoded_capacity', support.decoded_capacity)
+    if support.decoded_capacity is not None:
+        object.__setattr__(result, '_decoded_capacity', support.decoded_capacity)
     return result, owned
 
 
+def _stream_native_support(ref, identity, size, capacity, resource, *, proven=None, index=None):
+    """Issue a native DifferentialSupport directly from its bounded canonical stream."""
+    D = P._native()
+    retained = resource.reserve(8192+size, category='differential-geometry-retained')
+    retained.__enter__()
+    try:
+        # Both stream implementations own their walk stack and chunk. The retained
+        # lease funds the final bytes. Only the fixed writable buffer overlaps them.
+        _scratch = M._Allocation(resource, 4096+size)
+        raw, position = memoryview(bytearray(size)), 0
+        parts = _iter_ref(ref)
+        try:
+            for piece in parts:
+                end = position+len(piece)
+                if end > size:
+                    raise ValueError('materialised native support length differs')
+                raw[position:end] = piece
+                position = end
+        finally:
+            parts.close()
+        if position != size:
+            raise ValueError('materialised native support length differs')
+        encoded = bytes(raw)
+        del raw, _scratch
+        if proven is not None:
+            proven[index] = 1
+        result = object.__new__(D.DifferentialSupport)
+        attrs = dict(_json=encoded, _resource=resource, _support_id=identity, _compact_ref=ref)
+        if capacity is not None:
+            attrs['_decoded_capacity'] = capacity
+        for key, value in attrs.items():
+            object.__setattr__(result, key, value)
+        weakref.finalize(result, retained.__exit__, None, None, None)
+        return result
+    except BaseException:
+        retained.__exit__(None, None, None)
+        raise
+
+
 def as_native(support):
+    if type(support) is not CompactSupport:
+        return support
+    ref = support._ref
+    from atlas_tectonics._private.codecs.record_views import RecordRef
+    partition = getattr(ref, '_partition', None)
+    if isinstance(ref, RecordRef) and P._is_v2(partition):
+        ref._live()
+        ref._view._live()
+        if partition.budget is support._resource and ref._view is partition._record:
+            index = partition._index.value[1].get(support.support_id)
+            proven = getattr(partition, '_proven', None)
+            if index is not None and proven is not None and proven[index]:
+                node, held = partition.support_entry(support.support_id)
+                if (node == ref.index and held.sha256 == support.support_id and
+                        held.canonical_bytes == support.encoded_size <= P.MAX_NATIVE_SUPPORT_BYTES):
+                    return _stream_native_support(ref, support.support_id, support.encoded_size,
+                                                  support.decoded_capacity, support._resource)
     return as_native_with_record(support)[0]
 
 
 class _ConstraintRef:
-    """Lazy reference to one constraint inside a retained support RecordRef."""
-    __slots__ = ('_support_ref', '_name')
+    """Lazy reference to one constraint inside a retained constraints RecordRef."""
+    __slots__ = ('_constraints_ref', '_name')
 
-    def __init__(self, support_ref, name):
-        self._support_ref = support_ref
+    def __init__(self, constraints_ref, name):
+        self._constraints_ref = constraints_ref
         self._name = name
 
     def export(self, *, max_logical_bytes, max_owned_bytes):
-        constraints = self._support_ref.field('constraints')
-        try:
-            target = constraints.field(self._name)
-            try:
-                return target.export(max_logical_bytes=max_logical_bytes,
-                                     max_owned_bytes=max_owned_bytes)
-            finally:
-                target.close()
-        finally:
-            constraints.close()
+        if self._constraints_ref is None:
+            raise RuntimeError('constraint reference is closed')
+        with self._constraints_ref.field(self._name) as target:
+            return target.export(max_logical_bytes=max_logical_bytes,
+                                 max_owned_bytes=max_owned_bytes)
+
+    def close(self):
+        self._constraints_ref = None
 
 
 def owned_constraint(value):
@@ -400,6 +494,7 @@ def project_compact(rows, support):
     original RoutingViews, but no complete constraint definition is retained.
     """
     R = _routing()
+    D = P._native()
     views = rows._views
     handle = retain_support(support)
     record = support.record()
@@ -407,30 +502,55 @@ def project_compact(rows, support):
     with views._budget.reserve(65536+256*(len(source)+len(parts)+len(record)+1),
                                category='compact-routing-project'):
         used = set()
+        item_memo = {}
+        shape_keys = {}
         for part in parts:
             for name, _sign in part['constraints']:
                 used.add(name)
+            shape_keys[part['logical_cell_id']] = D._shape_key(source, part['constraints'], memo=item_memo)
         from atlas_tectonics._private.codecs.record_views import RecordRef
         definitions = {}
-        if isinstance(handle._ref, RecordRef):
-            for name, value in source.items():
-                if name in used:
-                    R._json_definition(value)
-                    definitions[name] = _ConstraintRef(handle._ref, name)
-        else:
-            root = handle._ref.field('constraints')
-            for name, value in source.items():
-                if name in used:
-                    R._json_definition(value)
-                    definitions[name] = root.field(name)
-        projected = [{k: v for k, v in part.items() if k in R._PART} for part in parts]
-        view = {k: (definitions if k == 'constraints' else projected if k == 'components' else v)
-                for k, v in record.items() if k in R._ROW}
-        shell = {k: v for k, v in view.items() if k != 'constraints'}
-        capacity = 4096+R._width(shell)+256*(len(view)+len(projected)+len(definitions))
-        capacity += sum(R._width(name) for name in definitions)
-        # Atomic admission: nothing below is mutated if this refuses.
-        views._lease.add(capacity, category='routing-view-retained')
+        constraints_ref = None
+        is_record_ref = isinstance(handle._ref, RecordRef)
+        if is_record_ref:
+            constraints_ref = handle._ref.field('constraints')
+        try:
+            if is_record_ref:
+                for name, value in source.items():
+                    if name in used:
+                        R._json_definition(value)
+                        definitions[name] = _ConstraintRef(constraints_ref, name)
+            else:
+                root = handle._ref.field('constraints')
+                for name, value in source.items():
+                    if name in used:
+                        R._json_definition(value)
+                        definitions[name] = root.field(name)
+            projected = [{k: v for k, v in part.items() if k in R._PART} for part in parts]
+            view = {k: (definitions if k == 'constraints' else projected if k == 'components' else v)
+                    for k, v in record.items() if k in R._ROW}
+            view['_shape_keys'] = shape_keys
+            shell = {k: v for k, v in view.items() if k != 'constraints'}
+            capacity = 4096+R._width(shell)+256*(len(view)+len(projected)+len(definitions))
+            capacity += sum(R._width(name) for name in definitions)
+            # Atomic admission: nothing below is mutated if this refuses.
+            views._lease.add(capacity, category='routing-view-retained')
+        except BaseException:
+            for item in definitions.values():
+                if hasattr(item, 'close'):
+                    item.close()
+            if constraints_ref is not None:
+                constraints_ref.__exit__(*sys.exc_info())
+            raise
+        if constraints_ref is not None:
+            def _close_constraints_ref(*args):
+                for item in definitions.values():
+                    item.close()
+                if args and args[0] is not None:
+                    return constraints_ref.__exit__(*args)
+                constraints_ref.close()
+                return False
+            views._stack.push(_close_constraints_ref)
         views._stats['view_bytes'] += capacity
         views._stats['projected_supports'] += 1
         rows._handles[handle.support_id] = handle
@@ -520,36 +640,19 @@ def _iter_ref(ref):
 
 def issue_compact_operand(view, index, node, size, capacity):
     """Issue the originally admitted support from its bounded canonical stream."""
-    D = P._native()
     identity = view.support_id(index)
     ref = view.support(index)
     proven = None
     if P._is_v2(view):
         view.identity()
         proven = getattr(view, '_proven', None)    # None: test_inventory_compact's _View double
-    retained = view.budget.reserve(8192+size, category='differential-geometry-retained')
-    retained.__enter__()
-    # Both stream implementations own their walk stack and chunk. The retained
-    # lease funds the final bytes. Only the fixed writable buffer overlaps them.
-    _scratch = M._Allocation(view.budget, 4096+size)
-    raw, position = memoryview(bytearray(size)), 0
-    parts = _iter_ref(ref)
     try:
-        for piece in parts:
-            end = position+len(piece)
-            raw[position:end] = piece
-            position = end
-    finally:
-        parts.close()
-    encoded = bytes(raw)
-    if proven is not None:
-        proven[index] = 1
-    result = object.__new__(D.DifferentialSupport)
-    for key, value in dict(_json=encoded, _resource=view.budget, _support_id=identity,
-                           _compact_ref=ref, _decoded_capacity=capacity).items():
-        object.__setattr__(result, key, value)
-    weakref.finalize(result, retained.__exit__, None, None, None)
-    return result
+        return _stream_native_support(ref, identity, size, capacity, view.budget, proven=proven, index=index)
+    except BaseException:
+        from atlas_tectonics._private.codecs.record_views import RecordRef
+        if isinstance(ref, RecordRef):
+            ref.__exit__(*sys.exc_info())
+        raise
 
 
 def _trace_parts(view, index=None):

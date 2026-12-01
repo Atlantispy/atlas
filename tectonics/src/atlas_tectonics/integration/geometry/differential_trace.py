@@ -513,12 +513,28 @@ class PreparedDifferentialTrace:
             identified = dict(data, **({'geometry_id': interval.geometry_id} if static else {'interval_id': interval.interval_id}))
             component_endpoint = _partition_endpoint(partition, identified, static=static, endpoint=endpoint,
                                                      network_id=network.network_id)
-            supports = {support.support_id: _retain_support(support) for support in component_partition.supports}
+            contact_counts = {}
             for group in partition['native_contacts']:
                 key = group['native_index'], group['axis'], group['end']
                 contact_groups[key] = group
                 if group['side'] != open_side:
-                    nc += len(group['contacts'])
+                    contacts = group['contacts']
+                    nc += len(contacts)
+                    for contact in contacts:
+                        sid = contact['support_id']
+                        contact_counts[sid] = contact_counts.get(sid, 0) + 1
+            compact_view = component_partition.compact_view() if hasattr(component_partition, 'compact_view') else None
+            if compact_view is not None:
+                from atlas_tectonics._private.integration.geometry.partition_routing_patch import retain_compact_by_id as _retain_compact_by_id
+                supports = {}
+                for sid in contact_counts:
+                    try:
+                        supports[sid] = _retain_compact_by_id(compact_view, sid)
+                    except KeyError:
+                        pass
+            else:
+                supports = {support.support_id: _retain_support(support)
+                            for support in component_partition.supports if support.support_id in contact_counts}
         size = 65536+64*(len(fixed)+nc)**2+4096*(nv+nc)+16*len(volume_map._record)
         self._guard = budget.reserve(size, category='differential-q2-trace-dense-kkt')
         self._guard.__enter__()
@@ -542,6 +558,7 @@ class PreparedDifferentialTrace:
             face_records = []
             cells = [V.CartesianCell.from_record(r['cell'], budget=budget) for r in mapped['cell_sources']]
             reference_single = reference_mass = None
+            materialised = {}
             for side in SIDES:
                 if side == open_side:
                     continue
@@ -649,98 +666,116 @@ class PreparedDifferentialTrace:
                     if partition is not None:
                         group = contact_groups.get((flat, axis, end))
                         for contact in cast(dict, group)['contacts']:
-                            support = cast(Any, supports.get(contact['support_id']))
-                            if type(support) is _CompactSupport:
-                                # One owned decode; a held failure payload keeps its charge.
-                                support, source_owner = _as_native_with_record(support)
-                                source = _OwnedPayload(source_owner.value, source_owner)
-                            else:
-                                source = support.record()
-                            voxel = V.CartesianCell.from_record(source['voxel'], budget=budget)
-                            subface = W._face(voxel, contact['axis'], contact['end'])
-                            component_queries = _contact_queries(face, subface)
+                            sid = contact['support_id']
+                            support = source_owner = source = voxel = cached = None
                             try:
-                                measure = G.enclose_component_wall(support, contact['logical_cell_id'],
-                                    contact['axis'], contact['end'], endpoint=component_endpoint,
-                                    moment_polynomials=component_queries, max_moment_widths=(width,)*len(component_queries),
-                                    max_width_m3=volume_width, max_leaves=max_leaves, budget=budget,
-                                    moments_only=static)
-                            except Exception as error:
-                                # Preserve the exact failed query even when resource
-                                # admission stops before a geometric receipt exists.
-                                # This is diagnostic evidence, never an issued measure.
-                                requests, tb = [], error.__traceback__
-                                while tb is not None:
-                                    frame = tb.tb_frame
-                                    if frame.f_code.co_name == '_admit_budgets':
-                                        requests.append(dict(requested_bytes=frame.f_locals.get('count'),
-                                                             category=frame.f_locals.get('category')))
-                                    tb = tb.tb_next
-                                error.component_moment_failure = dict(support=source, measure=None,
-                                    exception_type=type(error).__name__, requested_reservations=requests,
-                                    budget_after_unwind=budget.statistics(),
-                                    query=dict(logical_cell_id=contact['logical_cell_id'], axis=contact['axis'],
-                                        end=contact['end'], endpoint=component_endpoint,
-                                        moment_polynomials=[[[i, j, V._encoded(q)] for i, j, q in terms]
-                                                            for terms in component_queries],
-                                        max_moment_widths=[V._encoded(width)]*len(component_queries),
-                                        max_width_m3=V._encoded(volume_width), max_leaves=max_leaves,
-                                        moments_only=static))
-                                raise
-                            self._retained.enter_context(budget.reserve(8192+12*len(measure._json),
-                                category='differential-component-trace-record'))
-                            record = measure.record()
-                            if not record['met']:
-                                error = TectonicsError('physical component moments exceed the caller-declared widths')
-                                error.component_moment_failure = dict(support=source, measure=record,
-                                    query=dict(logical_cell_id=contact['logical_cell_id'], axis=contact['axis'],
-                                        end=contact['end'], endpoint=component_endpoint,
-                                        moment_polynomials=[[[i, j, V._encoded(q)] for i, j, q in terms]
-                                                            for terms in component_queries],
-                                        max_moment_widths=[V._encoded(width)]*len(component_queries),
-                                        max_width_m3=V._encoded(volume_width), max_leaves=max_leaves,
-                                        moments_only=static))
-                                actual = [W._decode(pair[1])-W._decode(pair[0]) for pair in record['moment_bounds']]
-                                summaries = []
-                                for value in actual:
-                                    try:
-                                        approximate = float(value)
-                                    except OverflowError:
-                                        approximate = None
-                                    summaries.append(dict(
-                                        approximate=approximate if approximate is not None and math.isfinite(approximate) else None,
-                                        status='finite' if approximate is not None and math.isfinite(approximate) else 'outside-binary64-range',
-                                        numerator_bits=value.numerator.bit_length(), denominator_bits=value.denominator.bit_length()))
-                                error.add_note('COMPONENT_MOMENT_FAILURE '+json.dumps(dict(
-                                    support_id=contact['support_id'], logical_cell_id=contact['logical_cell_id'],
-                                    axis=contact['axis'], end=contact['end'], requested_width=V._encoded(width),
-                                    achieved_width_summaries=summaries, max_leaves=max_leaves,
-                                    leaves=record.get('leaves', record.get('work'))),
-                                    sort_keys=True, separators=(',', ':')))
-                                raise error
-                            moments = {key: tuple(map(W._decode, values))
-                                       for key, values in zip(POWERS, record['moment_bounds'])}
-                            if source['plate_id'] not in plate_ids:
-                                continue
-                            owner = plate_ids.index(source['plate_id'])
-                            row_bounds = {index[3*node+axis]: _enclosed(_scale(SHAPE[a], 2*end-1), moments)
-                                          for a, node in enumerate(nodes)}
-                            midpoint = {i: (lo+hi)/2 for i, (lo, hi) in row_bounds.items() if lo+hi}
-                            targets = [(Q(0), Q(0))]*6
-                            for k in range(3):
-                                targets[3*owner+k] = _enclosed(_scale(modes[k][axis], 2*end-1), moments)
-                            normal = np.zeros(nd)
-                            for i, q in midpoint.items():
-                                normal[i] = float(q)
-                            constraints.append(normal)
-                            flux_lo.append(np.asarray([float(lo) for lo, _ in targets]))
-                            flux_hi.append(np.asarray([float(hi) for _, hi in targets]))
-                            exact_constraints.append(midpoint); constraint_bounds.append(row_bounds)
-                            exact_flux.append(tuple(targets)); receipts.append(record)
-                            retain(tuple(q for pair in (*row_bounds.values(), *targets) for q in pair), len(row_bounds)+6)
-                            face_records.append(dict(side=side, native_cell_index=list(map(int, ijk)),
-                                physical_cell_id=cell.cell_id, support_id=support.support_id,
-                                logical_cell_id=contact['logical_cell_id'], source_key=source['source_key']))
+                                cached = materialised.get(sid)
+                                if cached is None:
+                                    raw_support = cast(Any, supports.get(sid))
+                                    if type(raw_support) is _CompactSupport:
+                                        # One owned decode; a held failure payload keeps its charge.
+                                        support, source_owner = _as_native_with_record(raw_support)
+                                        source = _OwnedPayload(source_owner.value, source_owner)
+                                    else:
+                                        support, source_owner = raw_support, None
+                                        source = support.record()
+                                    voxel = V.CartesianCell.from_record(source['voxel'], budget=budget)
+                                    cached = (support, source_owner, source, voxel)
+                                    if contact_counts.get(sid, 0) > 1:
+                                        materialised[sid] = cached
+                                else:
+                                    support, source_owner, source, voxel = cached
+                                subface = W._face(voxel, contact['axis'], contact['end'])
+                                component_queries = _contact_queries(face, subface)
+                                try:
+                                    measure = G.enclose_component_wall(support, contact['logical_cell_id'],
+                                        contact['axis'], contact['end'], endpoint=component_endpoint,
+                                        moment_polynomials=component_queries, max_moment_widths=(width,)*len(component_queries),
+                                        max_width_m3=volume_width, max_leaves=max_leaves, budget=budget,
+                                        moments_only=static)
+                                except Exception as error:
+                                    # Preserve the exact failed query even when resource
+                                    # admission stops before a geometric receipt exists.
+                                    # This is diagnostic evidence, never an issued measure.
+                                    requests, tb = [], error.__traceback__
+                                    while tb is not None:
+                                        frame = tb.tb_frame
+                                        if frame.f_code.co_name == '_admit_budgets':
+                                            requests.append(dict(requested_bytes=frame.f_locals.get('count'),
+                                                                 category=frame.f_locals.get('category')))
+                                        tb = tb.tb_next
+                                    error.component_moment_failure = dict(support=source, measure=None,
+                                        exception_type=type(error).__name__, requested_reservations=requests,
+                                        budget_after_unwind=budget.statistics(),
+                                        query=dict(logical_cell_id=contact['logical_cell_id'], axis=contact['axis'],
+                                            end=contact['end'], endpoint=component_endpoint,
+                                            moment_polynomials=[[[i, j, V._encoded(q)] for i, j, q in terms]
+                                                                for terms in component_queries],
+                                            max_moment_widths=[V._encoded(width)]*len(component_queries),
+                                            max_width_m3=V._encoded(volume_width), max_leaves=max_leaves,
+                                            moments_only=static))
+                                    raise
+                                self._retained.enter_context(budget.reserve(8192+12*len(measure._json),
+                                    category='differential-component-trace-record'))
+                                record = measure.record()
+                                if not record['met']:
+                                    error = TectonicsError('physical component moments exceed the caller-declared widths')
+                                    error.component_moment_failure = dict(support=source, measure=record,
+                                        query=dict(logical_cell_id=contact['logical_cell_id'], axis=contact['axis'],
+                                            end=contact['end'], endpoint=component_endpoint,
+                                            moment_polynomials=[[[i, j, V._encoded(q)] for i, j, q in terms]
+                                                                for terms in component_queries],
+                                            max_moment_widths=[V._encoded(width)]*len(component_queries),
+                                            max_width_m3=V._encoded(volume_width), max_leaves=max_leaves,
+                                            moments_only=static))
+                                    actual = [W._decode(pair[1])-W._decode(pair[0]) for pair in record['moment_bounds']]
+                                    summaries = []
+                                    for value in actual:
+                                        try:
+                                            approximate = float(value)
+                                        except OverflowError:
+                                            approximate = None
+                                        summaries.append(dict(
+                                            approximate=approximate if approximate is not None and math.isfinite(approximate) else None,
+                                            status='finite' if approximate is not None and math.isfinite(approximate) else 'outside-binary64-range',
+                                            numerator_bits=value.numerator.bit_length(), denominator_bits=value.denominator.bit_length()))
+                                    error.add_note('COMPONENT_MOMENT_FAILURE '+json.dumps(dict(
+                                        support_id=contact['support_id'], logical_cell_id=contact['logical_cell_id'],
+                                        axis=contact['axis'], end=contact['end'], requested_width=V._encoded(width),
+                                        achieved_width_summaries=summaries, max_leaves=max_leaves,
+                                        leaves=record.get('leaves', record.get('work'))),
+                                        sort_keys=True, separators=(',', ':')))
+                                    raise error
+                                moments = {key: tuple(map(W._decode, values))
+                                           for key, values in zip(POWERS, record['moment_bounds'])}
+                                if source['plate_id'] not in plate_ids:
+                                    continue
+                                owner = plate_ids.index(source['plate_id'])
+                                row_bounds = {index[3*node+axis]: _enclosed(_scale(SHAPE[a], 2*end-1), moments)
+                                              for a, node in enumerate(nodes)}
+                                midpoint = {i: (lo+hi)/2 for i, (lo, hi) in row_bounds.items() if lo+hi}
+                                targets = [(Q(0), Q(0))]*6
+                                for k in range(3):
+                                    targets[3*owner+k] = _enclosed(_scale(modes[k][axis], 2*end-1), moments)
+                                normal = np.zeros(nd)
+                                for i, q in midpoint.items():
+                                    normal[i] = float(q)
+                                constraints.append(normal)
+                                flux_lo.append(np.asarray([float(lo) for lo, _ in targets]))
+                                flux_hi.append(np.asarray([float(hi) for _, hi in targets]))
+                                exact_constraints.append(midpoint); constraint_bounds.append(row_bounds)
+                                exact_flux.append(tuple(targets)); receipts.append(record)
+                                retain(tuple(q for pair in (*row_bounds.values(), *targets) for q in pair), len(row_bounds)+6)
+                                face_records.append(dict(side=side, native_cell_index=list(map(int, ijk)),
+                                    physical_cell_id=cell.cell_id, support_id=support.support_id,
+                                    logical_cell_id=contact['logical_cell_id'], source_key=source['source_key']))
+                            finally:
+                                remaining = contact_counts.get(sid, 0) - 1
+                                contact_counts[sid] = remaining
+                                if remaining <= 0:
+                                    materialised.pop(sid, None)
+                                    supports.pop(sid, None)
+                                support = source_owner = source = voxel = cached = None
             for (i, j), value in exact_mass.items():
                 mass[i, j] = float(value)
             for (i, j), (lo, hi) in exact_load.items():

@@ -2196,11 +2196,21 @@ def _shape_item(constraint, sign):
     return [constraint, sign]
 
 
-def _shape_key(constraints, literals):
+def _shape_key(constraints, literals, *, memo=None):
     """sha256 of a cell's own bounding half-spaces: each literal's plane in canonical form times its side, equal items
     dropped, encoded items sorted. No name, id, index, chart or volume enters. Bound to the stored form: a ray record
     grows each interval, so the key names a shape within one graph record, never a cell across intervals."""
-    items = {canonical_json(_shape_item(constraints[name], sign)) for name, sign in literals}
+    if memo is None:
+        items = {canonical_json(_shape_item(constraints[name], sign)) for name, sign in literals}
+    else:
+        items = set()
+        for name, sign in literals:
+            key = (name, sign)
+            encoded = memo.get(key)
+            if encoded is None:
+                encoded = canonical_json(_shape_item(constraints[name], sign))
+                memo[key] = encoded
+            items.add(encoded)
     return hashlib.sha256(b'\n'.join(sorted(items))).hexdigest()
 
 
@@ -3358,12 +3368,27 @@ def _support_pose_input(support, endpoint, budget, record=None):
     return record, time
 
 
-def _posed_support_record(support, record, endpoint, posed):
-    return dict(schema='atlas.differential-posed-support.v1', support_id=support.support_id,
+def _posed_support_record_for_id(support_id, record, endpoint, posed):
+    return dict(schema='atlas.differential-posed-support.v1', support_id=support_id,
         interval_id=record['interval_id'], endpoint=endpoint, time_s=record[endpoint+'_time_s'],
         plate_id=record['plate_id'], source_key=record['source_key'], kind=record['kind'],
         radial_layer=record['radial_layer'], voxel=record['voxel'], constraints=posed,
         components=record['components'], physical_constraint_record=record['constraints'])
+
+
+def _posed_support_record(support, record, endpoint, posed):
+    return _posed_support_record_for_id(support.support_id, record, endpoint, posed)
+
+
+def _posed_support_data(record, support_id, *, endpoint, budget):
+    """Pose every constraint of an already-decoded support record without issuing JSON."""
+    time = Q(0) if endpoint == 'start' else W._decode(record['duration_s'])
+    with B._Arena(budget) as arena:
+        posed = {}
+        for name, value in record['constraints'].items():
+            normal, error, offset = _constraint_pose(value, time, time, 24, arena)
+            posed[name] = dict(normal=_store_vec(normal), error_euclidean=_qtext(error), offset=_qtext(offset))
+        return _posed_support_record_for_id(support_id, record, endpoint, posed)
 
 
 def _validate_unposed_support(support, record, *, endpoint, budget):
@@ -3384,13 +3409,8 @@ def posed_support(support, *, endpoint, budget):
     use component_volume_bounds. The returned constraints remain shared rather
     than duplicated into every convex component.
     """
-    record, time = _support_pose_input(support, endpoint, budget)
-    with B._Arena(budget) as arena:
-        posed = {}
-        for name, value in record['constraints'].items():
-            normal, error, offset = _constraint_pose(value, time, time, 24, arena)
-            posed[name] = dict(normal=_store_vec(normal), error_euclidean=_qtext(error), offset=_qtext(offset))
-        result = _posed_support_record(support, record, endpoint, posed)
+    record = support.record()
+    result = _posed_support_data(record, support.support_id, endpoint=endpoint, budget=budget)
     return _issue(DifferentialMeasure, result, budget)
 
 
@@ -3552,29 +3572,27 @@ def _mesh_posed_support(support, record, *, endpoint, booked, budget):
     return _issue(DifferentialMeasure, result, budget)
 
 
-# U-2 / R-1: the decoded records of the last four supports asked for, keyed by the record's own bytes (a hit
-# compares them), each with its first component per logical cell id; at most four times the largest record of the
-# world in hand. Lower-case: the execution identity captures upper-case module values. Callers only read what they
-# get. The lock: interface and batch threads call here.
-_support_records = {}
+# U-5: detached decoded support records in an 8 MiB accounted LRU memo, keyed by the record's own bytes,
+# each with its first component per logical cell id. Lower-case: the execution identity captures upper-case
+# module values. Callers only read what they get. The lock: interface and batch threads call here.
+_support_records_cap_bytes = 8 << 20
+_support_records = W.BoundedLRUMemo(lambda: _support_records_cap_bytes, ('support',))
 _support_lock = threading.Lock()
 
 
 def _support_kept(support):
     key = support._json
     with _support_lock:
-        kept = _support_records.pop(key, None)
+        kept = _support_records.get('support', key)
         if kept is not None:
-            _support_records[key] = kept                # now the newest
             return kept
     record = support.record()
     cells = {}
     for row in record['components']:
         cells.setdefault(row['logical_cell_id'], row)   # the first row of an id, as the search found it
+    kept = (record, cells)
     with _support_lock:
-        _support_records[key] = kept = (record, cells)
-        while len(_support_records) > 4:
-            del _support_records[next(iter(_support_records))]
+        _support_records.put('support', key, kept)
     return kept
 
 

@@ -7,7 +7,7 @@ order follows the first representative (issued JSON is already key-sorted).
 Diagnostic workspace and exception ownership belong to the enclosing operation.
 SPDX-License-Identifier: AGPL-3.0-only
 """
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import json
 import math
 import re
@@ -196,15 +196,21 @@ class RoutingViews:
             self.close()
             raise
 
-    def close(self):
+    def _close(self, *args):
         if not self._closed:
             self._active = False
             self._closed = True
             self._pool.clear()
-            self._stack.close()
+            if args and args[0] is not None:
+                self._stack.__exit__(*args)
+            else:
+                self._stack.close()
+
+    def close(self):
+        self._close()
 
     def __exit__(self, *args):
-        self.close()
+        self._close(*args)
         return False
 
     def project(self, record):
@@ -317,25 +323,75 @@ class SupportRoutingRows:
             category='routing-diagnostic-metadata'))
         largest = second = workspace = 0
         from array import array
-        from atlas_tectonics._private.integration.geometry.partition_native_patch import _Supports
-        self._compact_view = supports.view if type(supports) is _Supports else None
+        from atlas_tectonics._private.integration.geometry import partition_native_patch as P
+        self._compact_view = supports.view if type(supports) is P._Supports else None
         if self._compact_view is not None:
             self._compact_capacities = array('Q')
             self._compact_lengths = array('Q')
             self._compact_nodes = array('Q')
-        for support in supports:
-            # record() also inserts its issued identity outside the encoded body.
-            capacity = support.decoded_capacity
-            size = 4096+capacity
-            if self._compact_view is not None:
-                self._compact_capacities.append(capacity)
-                self._compact_lengths.append(len(support._json))
-                self._compact_nodes.append(support._compact_ref.index)
-            if size > largest:
-                largest, second = size, largest
-            elif size > second:
-                second = size
-            workspace = max(workspace, _decode_workspace(support._json))
+            view = self._compact_view
+            is_v2 = P._is_v2(view)
+            identities = None
+            if is_v2:
+                view.identity()
+                identities = view._index.value[2]
+            from atlas_tectonics._private.codecs.record_views import RecordRef
+            from atlas_tectonics._private.integration.geometry.partition_routing_patch import _iter_ref
+            batch_ctx = view.record._read_batch() if is_v2 and hasattr(view, 'record') else nullcontext()
+            with _GrowingLease(budget) as scan_lease, batch_ctx:
+                scan_reserved = 0
+                buf = bytearray()
+                def ensure_scan(need):
+                    nonlocal scan_reserved
+                    if need > scan_reserved:
+                        scan_lease.add(need - scan_reserved, category='routing-diagnostic-decoder')
+                        scan_reserved = need
+                for index in range(len(supports)):
+                    if is_v2:
+                        expected_len = int(identities[index].canonical_bytes)
+                        if expected_len > P.MAX_NATIVE_SUPPORT_BYTES:
+                            raise P._native().V.VolumeError('selected native partition operand exceeds explicit byte bound')
+                        ensure_scan(65536 + 3 * expected_len)
+                    ref = view.support(index)
+                    node = ref.index
+                    buf.clear()
+                    ctx = ref if isinstance(ref, RecordRef) else nullcontext(ref)
+                    with ctx:
+                        parts = _iter_ref(ref)
+                        try:
+                            for piece in parts:
+                                if not is_v2:
+                                    if len(buf) + len(piece) > P.MAX_NATIVE_SUPPORT_BYTES:
+                                        raise P._native().V.VolumeError('selected native partition operand exceeds explicit byte bound')
+                                    ensure_scan(65536 + 3 * (len(buf) + len(piece)))
+                                buf.extend(piece)
+                        finally:
+                            parts.close()
+                    raw = bytes(buf)
+                    buf.clear()
+                    length = len(raw)
+                    capacity = _decoded_json_capacity(raw)
+                    del raw
+                    self._compact_capacities.append(capacity)
+                    self._compact_lengths.append(length)
+                    self._compact_nodes.append(node)
+                    size = 4096 + capacity
+                    if size > largest:
+                        largest, second = size, largest
+                    elif size > second:
+                        second = size
+                    workspace = max(workspace, 65536 + 4 * length)
+                del buf
+        else:
+            for support in supports:
+                # record() also inserts its issued identity outside the encoded body.
+                capacity = support.decoded_capacity
+                size = 4096+capacity
+                if size > largest:
+                    largest, second = size, largest
+                elif size > second:
+                    second = size
+                workspace = max(workspace, _decode_workspace(support._json))
         arena.stack.enter_context(budget.reserve(largest+second,
             category='routing-diagnostic-graphs'))
         arena.stack.enter_context(budget.reserve(workspace,
@@ -344,6 +400,9 @@ class SupportRoutingRows:
         self._measure_lease = arena.stack.enter_context(_GrowingLease(budget))
         self._measure_capacity = 0
         self._handles, self._diagnostics = {}, {}
+
+    def close(self):
+        self._views.close()
 
     def project(self, support):
         # Full input dies in this helper before numerical integration starts;

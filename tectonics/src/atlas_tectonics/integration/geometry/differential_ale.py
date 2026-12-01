@@ -701,12 +701,15 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
                     if endpoint == 'end':
                         witness = {k: measured[k] for k in ('positive_witness_m3', 'positive_witness_point_m',
                                    'positive_witness_point_rule') if k in measured}
+                shape_keys = row.get('_shape_keys')
                 cells[key] = dict(cell_id=key, kind='exterior', source_key=row['source_key'],
                     support_id=support.support_id, source_chart_id=row['source_chart_id'],
                     voxel_index=row['voxel_index'], radial_band=row['radial_band'], chart=row['chart'],
                     parent_cell_id=part['parent_cell_id'], start_volume_bounds_m3=endpoints['start'],
                     end_volume_bounds_m3=endpoints['end'],
-                    shape_key=D._shape_key(_shape_planes(row, part, shape_owners), part['constraints']), **witness)
+                    shape_key=(shape_keys[key] if shape_keys is not None
+                               else D._shape_key(_shape_planes(row, part, shape_owners), part['constraints'])),
+                    **witness)
                 keep(cells[key])
                 components[key] = support_rows._handles[support.support_id], row, part
                 shape_key = row['source_chart_id'], tuple(part['partition_path'])

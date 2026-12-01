@@ -203,6 +203,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev102](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev102) - 2026-12-01
+
+### Optimisations
+
+- Decode each support once in `pressure_indexed_patch.current_regions` via `G._posed_support_data` without throwaway `DifferentialMeasure` JSON round-trips or duplicate `support_fields` exports; retain only boundary supports (`retain_compact_by_id`) and evict after each support's last contact in `PreparedDifferentialTrace`; stream compact sizes without materialisation in `SupportRoutingRows.__init__`, cache support-level `constraints_ref` in `_ConstraintRef`, and precompute `_shape_keys` via `D._shape_key(..., memo=...)` during `project_compact`; stream `PartitionV2` `as_native` supports via `_stream_native_support`; and replace `_support_records`'s 4-entry cap with an `8 MiB` detached `BoundedLRUMemo` (verified on 116/116 unit tests and bounded compact/native parity and ledger checks; controlled full-interval verification and scientific acceptance remain separate).
+
 ## [0.1.0.dev101](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev101) - 2026-12-01
 
 ### Optimisations
