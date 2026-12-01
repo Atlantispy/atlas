@@ -194,14 +194,15 @@ def _selected(regions, left, right):
             for region in regions if region['plate_id'] in (None, left, right)]
 
 
-def wall_set(rays, profiles, selected, native_box, reservoirs, pose, args):
+def wall_set(rays, profiles, selected, native_box, reservoirs, pose, args, *, _back_boxes=None):
     """One wall: the native box with density, then each reservoir box without (P2: one preparation)."""
-    held = {}
-    force, removed, used = P.moving_wall_integrals(*rays, profiles, selected, native_box, pose, _held=held, **args)
+    held, boxes = {}, {} if _back_boxes is None else _back_boxes
+    force, removed, used = P.moving_wall_integrals(*rays, profiles, selected, native_box, pose,
+                                                   _held=held, _back_boxes=boxes, **args)
     cuts = []
     for box in reservoirs:
         _, cut, count = P.moving_wall_integrals(*rays, profiles, selected, box, pose,
-                                                compute_density=False, _held=held, **args)
+                                                compute_density=False, _held=held, _back_boxes=boxes, **args)
         cuts.append((cut, count))
     return force, removed, used, cuts
 
@@ -496,10 +497,11 @@ def _open_ledger(new_ledger, holds, inputs, ids, decoded):
     return ledger, _decode_shared(inputs, ids, ledger)
 
 
-def _compute(shared, index, budget):
+def _compute(shared, index, budget, *, _back_boxes=None):
     left, right, rays, pose = shared['walls'][index]
     return wall_set(rays, shared['profiles'], _selected(shared['regions'], left, right),
-                    shared['native_box'], shared['reservoirs'], pose, dict(shared['args'], budget=budget))
+                    shared['native_box'], shared['reservoirs'], pose, dict(shared['args'], budget=budget),
+                    _back_boxes=_back_boxes)
 
 
 def _check_result(result, reservoirs):
@@ -547,7 +549,7 @@ def batch_worker(directory, process, binding_bytes, requests):
 
         def _answer(new_ledger, holds):
             answers, room = [], D.MAX_RECEIPT-2*len(binding_bytes)-65536
-            ledger = shared = baseline = None
+            ledger = shared = baseline = back_boxes = None
             for request in requests:
                 if request['test'] == 'crash':
                     os._exit(3)    # proof scripts only: a worker that ends without a completion
@@ -558,10 +560,11 @@ def batch_worker(directory, process, binding_bytes, requests):
                         if ledger is not None:
                             observed['peak'] = max(observed['peak'], ledger.statistics()['peak_reserved_bytes'])
                             # r5 (P1 refuter note): as the interface worker, drop the old decoding first.
-                            ledger = shared = None
+                            ledger = shared = back_boxes = None
                             gc.collect()
                         ledger, shared = _open_ledger(new_ledger, holds, inputs, ids, decoded)
                         baseline = ledger.reserved_bytes
+                        back_boxes = {}
                         if (len(shared['walls']) != first['walls']
                                 or shared['args']['max_leaves'] != first['max_leaves']):
                             raise ValueError('pressure-wall request and inputs differ')
@@ -569,7 +572,7 @@ def batch_worker(directory, process, binding_bytes, requests):
                     # Only this process-local serial worker owns this root ledger.
                     from atlas_tectonics.mechanics import pressure_midpoint_values as MV
                     with MV.worker_custody(ledger):
-                        result = _compute(shared, request['wall'], ledger)
+                        result = _compute(shared, request['wall'], ledger, _back_boxes=back_boxes)
                     observed['body'] += time.perf_counter()-begun
                     raw = canonical(dict(request, result=_enc(result)))
                     if len(raw) > D.MAX_RESULT or 2*len(raw)+256 > room:
@@ -581,9 +584,10 @@ def batch_worker(directory, process, binding_bytes, requests):
                     answers.append('declined')
                     if ledger is not None:
                         observed['peak'] = max(observed['peak'], ledger.statistics()['peak_reserved_bytes'])
-                    ledger = shared = None
+                    ledger = shared = back_boxes = None
             if ledger is not None:
                 observed['peak'] = max(observed['peak'], ledger.statistics()['peak_reserved_bytes'])
+            ledger = shared = back_boxes = None
             return answers
         receipt = batch_worker_complete(binding_bytes, context=context,
             requests=requests, run=run)
@@ -625,7 +629,7 @@ class PressureWallSession(D.BatchParallelSession):
         super().close()
         self._release_shared_inputs()
 
-    def _bind_jobs(self, jobs):
+    def _bind_jobs(self, jobs, *, kind=None, width_text=None):
         requests = []
         for request in jobs:
             requests.append(request)
@@ -844,13 +848,14 @@ class _Run:
 def wall_results(walls, regions, profiles, native_box, reservoirs, args):
     """(force, removed, used, cuts) for each wall, in the walls' order (see the module text)."""
     run = _Run(_PARALLEL.get(), walls, regions, profiles, native_box, reservoirs, args)
+    back_boxes = {}
     try:
         for index, (left, right, rays, pose, _) in enumerate(walls):
             result = run.claim(index)
             if result is None:
                 begun = time.perf_counter()
                 result = wall_set(rays, profiles, _selected(regions, left, right), native_box,
-                                  reservoirs, pose, args)
+                                  reservoirs, pose, args, _back_boxes=back_boxes)
                 run.parent_wall(time.perf_counter()-begun)
             if index == len(walls)-1:
                 run.close()    # before the caller's last merge: nothing outlives the stage
@@ -858,4 +863,5 @@ def wall_results(walls, regions, profiles, native_box, reservoirs, args):
                 run.top_up(index+1)
             yield result
     finally:
+        back_boxes.clear()
         run.close()

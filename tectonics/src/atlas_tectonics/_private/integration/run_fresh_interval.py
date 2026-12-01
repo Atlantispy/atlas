@@ -653,17 +653,22 @@ def measurement_record(artifacts, *, binding, observed, check=lambda: None):
 
 
 def _copy_pinned(source, target, pin, check):
-    """Exclusive byte copy of a closed store whose SHA-256 is ``pin``; the copy is hashed once, against the pin."""
+    """Exclusive byte copy of the receipt-selected closed store; performs no SQLite byte-hash comparison."""
     found = _sidecars(source)
     require(not found, 'the seed store has a journal or WAL: '+', '.join(found))
     size = 0
     with RUN.ordinary(source).open('rb') as reader, target.open('xb') as writer:
-        while block := reader.read(COPY_BLOCK):
-            check()
-            size += len(block)
-            writer.write(block)
-        writer.flush()
-        os.fsync(writer.fileno())
+        try:
+            while block := reader.read(COPY_BLOCK):
+                check()
+                size += len(block)
+                writer.write(block)
+            writer.flush()
+            os.fsync(writer.fileno())
+        except BaseException:
+            writer.close()
+            target.unlink(missing_ok=True)
+            raise
     return size
 
 
@@ -1118,7 +1123,8 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
                     root_runner = require_lineage_head(store, lineage)
                     root_sha = lineage['lineage']['records'][0]['runner_sha256']
                 reused = None
-                if seed is not None:
+                skip_seed = lineage is not None and FRESH._has_saved_spatial_owner(store, root_runner['root'])
+                if seed is not None and not skip_seed:
                     guard.phase('seed-initial-measurements')
                     diagnostic = diagnostic_tree(sources)
                     if diagnostic and (moved := _move_aside(output/MEASUREMENT_STORE)):

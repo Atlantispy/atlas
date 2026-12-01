@@ -203,6 +203,18 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev107](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev107) - 2026-12-01
+
+### Optimisations
+
+- Restore saved spatial exterior owners on compatible successor intervals in `fresh_interval_driver.py` and `run_fresh_interval.py`, seed full-core successor readers from the pinned root measurement store with `_OptionalSeedUnavailable` diagnostic fallback and exclusive-creation copy cleanup in `reopen_fresh_restart.py` and `_copy_pinned`, parameterise `interface_worker_selection.policy_from_selection` for `stage='pressure'`, and enable `pressure_walls.parallel` with scoped `_kept_back_box` reuse and aligned `PressureWallSession._bind_jobs` in `prepared_interval_driver.py` and `pressure_walls.py` (verified with `verify_u10.py` and coding-safety checks; controlled full-interval verification and scientific acceptance remain separate).
+
+## [0.1.0.dev106](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev106) - 2026-12-01
+
+### Optimisations
+
+- Share exact component and triangular token-multiplicity counting in `atlas_shared.formulas.counting.PairQueryCounter`, wire `differential_geometry.py` (`_assemble_partition`, `partition_stream_query_counts`) and `runtime_joined_control.py` (`stream_allowance`), and serialise carried-support partition assembly in `partition_native_patch.py` and `live_partition_patch.py` (verified with `verify_u9.py` and coding-safety checks; controlled full-interval verification and scientific acceptance remain separate).
+
 ## [0.1.0.dev105](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev105) - 2026-12-01
 
 ### Optimisations

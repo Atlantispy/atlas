@@ -126,14 +126,14 @@ def select_composed(*, parent, logical_budget_bytes):
 PARENT_SELECTION_SCHEMA = 'atlas.parent-measured-interface-workers.v1'
 
 
-def policy_from_selection(selection):
+def policy_from_selection(selection, *, stage='ale', keep_workers=True):
     """Consume the runner's authenticated parent measurement, never a bare worker override."""
     decision = selection['decision']
     parent = decision['inputs']['parent']
     return {
         'mode': 'auto',
         'workers': decision['chosen'],
-        'keep_workers': True,
-        'stage': 'ale',
+        'keep_workers': keep_workers,
+        'stage': stage,
         'parent_peaks': (parent['real_peak_bytes'], parent['logical_peak_bytes']),
     }

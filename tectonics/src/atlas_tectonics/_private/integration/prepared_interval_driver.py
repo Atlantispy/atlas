@@ -20,6 +20,7 @@ opened head must equal the lineage, and the fixture workload's duration must
 equal the parent head's own advance. That route also observes item 11's
 commit-window stages. The migrated route above is unchanged.
 """
+from contextlib import ExitStack
 from dataclasses import asdict
 from hashlib import sha256
 import inspect
@@ -268,9 +269,20 @@ def selected_ale_policy(policy, *, ordinary, worker_selection=None):
     return dict(policy)
 
 
+def selected_pressure_policy(*, load=None, worker_selection=None):
+    """Plan07 pressure scheduling, or measured successor bounds when worker_selection is given."""
+    if worker_selection is not None:
+        from atlas_tectonics._private.integration.parallel.interface_worker_selection import policy_from_selection
+        return policy_from_selection(worker_selection, stage='pressure', keep_workers=False)
+    from atlas_tectonics._private.integration.fresh_interval_driver import PARALLEL, first_workers
+    from atlas_tectonics.integration.parallel.selection import InterfaceParallelPolicy
+    return dict(PARALLEL, workers=first_workers(InterfaceParallelPolicy, PARALLEL, load, 'pressure'))
+
+
 def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
                              save, artifacts, query_checkpoints, lineage=None, joined_module=None,
-                             ale_policy=None, worker_selection=None, heat_pool_set=False):
+                             ale_policy=None, worker_selection=None, heat_pool_set=False,
+                             reference_execution=None, launch_load=None):
     from atlas_tectonics._private.integration.heat import heat_interval_spec as D
     from atlas_tectonics._private.integration.heat import geometry_observer as geometry_observer
     from atlas_tectonics._private.integration.heat import original_continuation as continuation
@@ -278,10 +290,12 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
     from atlas_tectonics._private.integration.heat import process_meter as METER
     from atlas_tectonics._private.integration import workflow_transfer as W
     from atlas_shared.execution import profiling as TIMING
+    from atlas_tectonics.integration.coupling import pressure_walls
     from atlas_tectonics.integration.coupling.regional_workflow import CollarWorkflow
     from atlas_tectonics.integration.parallel.selection import InterfaceParallelPolicy
     from atlas_tectonics.integration.geometry import differential_geometry as G
     from atlas_tectonics.integration.parallel import profile as PF
+    from atlas_tectonics.integration.reuse import ExecutionContext
     from atlas_tectonics._fixtures.tests.i04_differential_modes import ACTUATED_CONTROL
     from threadpoolctl import threadpool_limits
 
@@ -318,6 +332,10 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
     # the same source reuses observations instead of relearning serially. W-1 (c): interval 1's ALE store, so a
     # successor starts from its class costs.
     profile_path = profile_folder()/'ale-parallel-profile.json'
+    pressure_profile_path = profile_folder()/'parallel-profile.json'
+    pressure_policy = InterfaceParallelPolicy(
+        **selected_pressure_policy(load=launch_load, worker_selection=worker_selection),
+        profile_path=str(pressure_profile_path))
     before = workflow.inspect()
     root = workflow._root
     prior_id = workflow.differential_interval.interval_id
@@ -326,7 +344,7 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
             current_trace_max_leaves=CURRENT_TRACE_MAX_LEAVES,
             max_partition_components=MAX_PARTITION_COMPONENTS),
         fixture_derivations=derivations,
-        parallel_policy=dict(mode='auto', workers=2, profile_path=str(profile_path)),
+        parallel_policy=asdict(pressure_policy),
         ale_parallel_policy=dict(selected_ale, profile_path=str(profile_path)),
         interface_worker_selection=worker_selection,
         initial_workload_duration_s=duration,
@@ -423,15 +441,19 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
         options = dict(D.ADVANCE_OPTIONS)
         if 'predictor' in extra:
             options['predictor'] = extra['predictor']
-        report, restored = joined._advance_current_interval(test, case, workflow, current=current,
-            parent=partition, owner=owner, driver=driver, pressure=pressure, datum=datum,
-            network=network, prior_interval=prior_interval, force_control=ACTUATED_CONTROL,
-            heat_execution=execution, absolute_heat_residual_target=D.TARGET,
-            max_partition_components=MAX_PARTITION_COMPONENTS,
-            cancel=D._Cancel(guard.check), before_advance=before_advance, completed_observer=completed,
-            endpoint_checkpoints=query_checkpoints,
-            ale_parallel=InterfaceParallelPolicy(**selected_ale,
-                profile_path=str(profile_path)), **options)
+        token = pressure_walls._PARALLEL.set(None)
+        try:
+            report, restored = joined._advance_current_interval(test, case, workflow, current=current,
+                parent=partition, owner=owner, driver=driver, pressure=pressure, datum=datum,
+                network=network, prior_interval=prior_interval, force_control=ACTUATED_CONTROL,
+                heat_execution=execution, absolute_heat_residual_target=D.TARGET,
+                max_partition_components=MAX_PARTITION_COMPONENTS,
+                cancel=D._Cancel(guard.check), before_advance=before_advance, completed_observer=completed,
+                endpoint_checkpoints=query_checkpoints,
+                ale_parallel=InterfaceParallelPolicy(**selected_ale,
+                    profile_path=str(profile_path)), **options)
+        finally:
+            pressure_walls._PARALLEL.reset(token)
         record['joined_global_and_created_tracer_controls'] = report
         _note(record, 'heat_memory_through_post_publication_re_read', lambda: METER.record(budget))
         _note(record, 'observed_returns_at_the_end', lambda: dict(guard.counts))
@@ -457,7 +479,11 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
             geometry=G.enclose_differential_ale), threadpool_limits(1):
         record['selector_gate_before_advance'] = selector_gate(PF)
         save()
-        continuation.continuation_pressure_force(test, case, workflow, second,
-            force_control=ACTUATED_CONTROL, pressure_max_leaves=PRESSURE_MAX_LEAVES,
-            current_trace_max_leaves=CURRENT_TRACE_MAX_LEAVES)
+        with ExitStack() as ref_stack:
+            ref_exec = (ref_stack.enter_context(ExecutionContext('reference'))
+                        if reference_execution is None else reference_execution)
+            with pressure_walls.parallel(pressure_policy, ref_exec):
+                continuation.continuation_pressure_force(test, case, workflow, second,
+                    force_control=ACTUATED_CONTROL, pressure_max_leaves=PRESSURE_MAX_LEAVES,
+                    current_trace_max_leaves=CURRENT_TRACE_MAX_LEAVES)
     TIMING.checkpoint('interval-source-boundary-verification-complete')

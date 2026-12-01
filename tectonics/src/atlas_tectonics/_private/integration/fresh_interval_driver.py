@@ -152,12 +152,13 @@ ROOT_IDENTITY = ('workflow_id', 'root_key', 'kind', 'sequence', 'root_metadata_s
 def preparation_ids(case, owner):
     """The plan and owner identities a fresh reader rebuilds and must compare."""
     collar = case['collar']
-    return {'owner': case['owner'].owner_id, 'spatial_owner': owner.owner_id, 'native': collar._native.plan_id,
-            'collar': collar.plan_id, 'map': collar._map.volume_map_id, 'funding': case['funding'].funding_id}
+    return {'owner': case['owner'].owner_id, 'spatial_owner': None if owner is None else owner.owner_id,
+            'native': collar._native.plan_id, 'collar': collar.plan_id, 'map': collar._map.volume_map_id,
+            'funding': case['funding'].funding_id}
 
 
 def admission(m, *, budget, artifacts, phase, measurements=None, initial_workers=0, before_measurements=None,
-              launch_load=None, observe_heat_width=None):
+              launch_load=None, observe_heat_width=None, start_state=True):
     """r9's deterministic admission with r9's execution contexts and measurement cache open.
 
     A plain function returning the context manager, not a decorated one: the loaded-source
@@ -172,11 +173,14 @@ def admission(m, *, budget, artifacts, phase, measurements=None, initial_workers
     ``before_measurements``: called once, after the fixture and the partition and before
     the store opens; a reader copies its producer's store there. The store's path and contents
     are this function's alone: a seeded store is the runner's copy, made before the store opens.
+    ``start_state``: when False (successor intervals), skip initial partition, initial metrics,
+    and initial spatial owner creation because CollarWorkflow.open restores the owner from the
+    sealed root.
     """
     return contextmanager(_admission)(m, budget=budget, artifacts=artifacts, phase=phase,
                                       measurements=measurements, initial_workers=initial_workers,
                                       before_measurements=before_measurements, launch_load=launch_load,
-                                      observe_heat_width=observe_heat_width)
+                                      observe_heat_width=observe_heat_width, start_state=start_state)
 
 
 # A2: queries per Plan09 admission batch (the pool accepts 1 to 64; its default is 16).
@@ -184,7 +188,7 @@ INITIAL_BATCH_JOBS = 64
 
 
 def _admission(m, *, budget, artifacts, phase, measurements=None, initial_workers=0, before_measurements=None,
-               launch_load=None, observe_heat_width=None):
+               launch_load=None, observe_heat_width=None, start_state=True):
     # Plan09 eight-worker initial admission (R1): producers, and since o2 the ordinary reader. 0 = serial (an overlap
     # reader, Plan11 section 4).
     from atlas_tectonics.integration.parallel.initial_parallel import initial_ceiling
@@ -197,6 +201,10 @@ def _admission(m, *, budget, artifacts, phase, measurements=None, initial_worker
     with m.ExecutionContext('reference') as reference_execution, \
             m.ExecutionContext('scipy') as heat_execution, \
             m.radial_differential_fixture(budget=budget, **FIXTURE) as case:
+        if not start_state:
+            yield SimpleNamespace(case=case, reference_execution=reference_execution,
+                                  heat_execution=heat_execution)
+            return
         current, partition = m.spatial.initial_partition(case, **INITIAL_PARTITION)
         if before_measurements is not None:
             before_measurements()
@@ -388,20 +396,35 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                 force_control=m.ACTUATED_CONTROL, **PRESSURE_FORCE, prepared_control=prepared)
 
 
+def _has_saved_spatial_owner(store, expected_root):
+    """Whether the sealed root carries a recognised PreparedSpatialOwner definition."""
+    root = store.metadata(expected_root['root_key'])
+    saved = None if type(root) is not dict else root.get('exterior_owner')
+    return type(saved) is dict and saved.get('schema') == 'atlas.spatial-exterior-owner.v1'
+
+
 def advance_successor_interval(m, *, store, expected_root, lineage, budget, artifacts, phase, guard, record, save,
                                query_checkpoints, finish, measurements=None, worker_selection=None,
                                output_proofs=nullcontext):
-    """Run B of interval N >= 2: the same admission, then open the adopted interval N-1 head and advance once.
+    """Run B of interval N >= 2: open the adopted interval N-1 head and advance once.
+
+    Roots carrying a recognised ``atlas.spatial-exterior-owner.v1`` definition take the
+    ``restored-from-root`` route: admission skips initial partition/metrics/owner creation
+    (``start_state=False``) and ``CollarWorkflow.open`` restores the start spatial owner from
+    the sealed root without re-deriving it. Supported legacy roots without that definition take
+    the ``rebuilt-from-admission`` route (``start_state=True``, rebuilding and passing
+    ``exterior_owner=a.owner``).
 
     ``lineage`` is the runner's sealed-lineage record (interval N-1, workflow ID, root and head
     keys), which its gate bound to the adopted catalog before this call; ``expected_root`` is run
     A's published root record. Before the admission begins, the lineage must be a sealed record
-    of run A's root for an interval-1-or-later parent. After it, CollarWorkflow.open must accept
-    the re-derived admission, every ROOT_IDENTITY field must equal run A's and the opened head must
-    be the lineage's parent. prepared_interval_driver then advances once through r9's continuation
-    seam with the joined module interval 1 ran; it opens the geometry observer and the thread
-    limit itself and binds the lineage to the opened head again before any physical work.
-    ``query_checkpoints``, ``finish``, ``measurements`` and ``output_proofs``: as for advance_first_interval.
+    of run A's root for an interval-1-or-later parent. After opening, every ROOT_IDENTITY field
+    must equal run A's and the opened head must be the lineage's parent. prepared_interval_driver
+    then advances once through r9's continuation seam with the joined module interval 1 ran; it
+    opens the geometry observer and the thread limit itself and binds the lineage to the opened
+    head again before any physical work.
+    ``query_checkpoints``, ``finish``, ``measurements`` and ``output_proofs``: as for
+    advance_first_interval.
     """
     from atlas_tectonics._private.codecs.compact_restart_patch import require_capture_route
     require_capture_route(store)
@@ -414,18 +437,38 @@ def advance_successor_interval(m, *, store, expected_root, lineage, budget, arti
     load = MON.launch_load()    # this launch's one CPU sample, shared by its pools
     record['initial_admission_workers'] = width = initial_admission_workers(load)    # this launch's own width (Q-1)
     record['pool_widths'] = pool_widths(load, width)    # effective width per stage and its source
+    restore_owner = _has_saved_spatial_owner(store, expected_root)
+    admission_context = (
+        admission(m, budget=budget, artifacts=artifacts, phase=phase, launch_load=load, start_state=False)
+        if restore_owner else
+        admission(m, budget=budget, artifacts=artifacts, phase=phase, measurements=measurements,
+                  initial_workers=width, launch_load=load, start_state=True))
     with samples_saved(), guard.check3.forward(budget, [name for _, name in _stages(m)
                                       if name != 'actual-differential-geometry']), \
-            admission(m, budget=budget, artifacts=artifacts, phase=phase,
-                   measurements=measurements, initial_workers=width, launch_load=load) as a:
-        _bind_record_scope(store, a.owner, budget)
+            admission_context as a:
         record['pool_widths']['widths']['heat'] = m.J.I.F.FUNCTIONS.PARALLEL.configure()    # as configured
+        if worker_selection is not None:
+            from atlas_tectonics._private.integration.parallel.interface_worker_selection import policy_from_selection
+            pressure_workers = policy_from_selection(worker_selection, stage='pressure', keep_workers=False)['workers']
+        else:
+            pressure_workers = first_workers(m.InterfaceParallelPolicy, PARALLEL, load, 'pressure')
+        record['pool_widths']['widths']['pressure'] = pressure_workers
         phase('reopen-adopted-successor-head')
         with ExitStack() as batch, ExitStack() as opened:
             # K9: include the reopen in the same sealed read batch as the advance.
             batch.enter_context(store.store_set.read_batch())
-            workflow = opened.enter_context(m.Workflow.open(store, expected_root['workflow_id'],
-                a.case['collar'], a.case['owner'], a.case['funding'], budget=budget, exterior_owner=a.owner))
+            if restore_owner:
+                workflow = opened.enter_context(m.Workflow.open(store, expected_root['workflow_id'],
+                    a.case['collar'], a.case['owner'], a.case['funding'], budget=budget))
+                a.owner = workflow._exterior_owner
+                _bind_record_scope(store, a.owner, budget)
+                record['start_owner'] = 'restored-from-root'
+            else:
+                if a.owner is not None:
+                    _bind_record_scope(store, a.owner, budget)
+                workflow = opened.enter_context(m.Workflow.open(store, expected_root['workflow_id'],
+                    a.case['collar'], a.case['owner'], a.case['funding'], budget=budget, exterior_owner=a.owner))
+                record['start_owner'] = 'rebuilt-from-admission'
             before = workflow.inspect()
             found = published_root(workflow, store, a)
             _root_differences(found,expected_root)
@@ -437,7 +480,8 @@ def advance_successor_interval(m, *, store, expected_root, lineage, budget, arti
                     execution=a.heat_execution, guard=guard, record=record, save=save, artifacts=artifacts,
                     query_checkpoints=checkpoints, lineage=lineage, joined_module=m.joined,
                     ale_policy=SUCCESSOR_COMPARISON_ALE if worker_selection is None else None,
-                    worker_selection=worker_selection, heat_pool_set=True)
+                    worker_selection=worker_selection, heat_pool_set=True,
+                    reference_execution=a.reference_execution, launch_load=load)
                 after = workflow.inspect()
                 batch.close()
                 save()

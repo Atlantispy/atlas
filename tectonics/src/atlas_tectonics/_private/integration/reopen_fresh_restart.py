@@ -36,6 +36,7 @@ promotes, and no width-gate result blocks the adoption of a correct interval:
 the gate decides whether the NEXT interval may run (reviewer and owner).
 """
 import argparse
+from concurrent.futures import CancelledError
 from contextlib import ExitStack
 from contextlib import contextmanager
 from functools import wraps
@@ -137,6 +138,72 @@ def seed_from_producer(stored, source, output, check, *, binding, previous):
     size = F._copy_pinned(Path(source)/F.MEASUREMENT_STORE, Path(output)/F.MEASUREMENT_STORE, stored['sha256'], check)
     return {'source': 'producer-store', 'pinned_sha256': stored['sha256'], 'bytes': size,
             'seed_snapshots': stored['statistics']['snapshots'], 'composition_differing': differing, 'store': stored}
+
+
+class _OptionalSeedUnavailable(Exception):
+    """Raised only when an optional root measurement seed input is absent."""
+    def __init__(self, cause):
+        super().__init__(str(cause))
+        self.cause = cause
+
+
+def _resolve_pinned_root_seed(row, then, reuse, sources, *, binding):
+    """Locate and validate the optional pinned root measurement store before copying."""
+    store_dir = _read_store(row, reuse)
+    verdict_file = F.verdict_path(store_dir, 0)
+    adopted_file = F.adopted_path(store_dir, 0)
+    if not verdict_file.is_file():
+        raise _OptionalSeedUnavailable(FileNotFoundError(verdict_file))
+    if not adopted_file.is_file():
+        raise _OptionalSeedUnavailable(FileNotFoundError(adopted_file))
+    verdict_0 = F.read_record(verdict_file, schema=F.VERDICT_SCHEMA)
+    adopted_0 = F.read_record(adopted_file, schema=F.ADOPTED_SCHEMA)
+    require(adopted_0.get('verdict_sha256') == F._record_sha(verdict_0) and
+            verdict_0.get('status') == F.READER_PASS['root'] and
+            verdict_0.get('interval') == 0,
+            'pinned root verdict or adoption record is invalid')
+    root_pin = F.RUN._sha(verdict_0.get('producer_receipt_sha256'))
+    root_source = F.mode_output(then, 'root')
+    if not (root_source/'run.json').is_file() and (reuse is not None or F.diagnostic_tree(sources)):
+        verdict_1_file = F.verdict_path(store_dir, 1)
+        if not verdict_1_file.is_file():
+            raise _OptionalSeedUnavailable(FileNotFoundError(root_source/'run.json'))
+        verdict_1 = F.read_record(verdict_1_file, schema=F.VERDICT_SCHEMA)
+        require(verdict_1.get('status') == F.READER_PASS['interval'] and verdict_1.get('interval') == 1,
+                'pinned interval 1 verdict is invalid for D-3 root lookup')
+        iv1_pin = F.RUN._sha(verdict_1.get('producer_receipt_sha256'))
+        iv1_receipt, iv1_digest = OR.read_json(
+            F.RUN.ordinary(F.mode_output(then, 'interval')/'run.json'), limit=RO.MAX_RECEIPT, pin=iv1_pin)
+        require(iv1_digest == iv1_pin, 'pinned interval 1 receipt differs from its verdict pin')
+        reused_cache = iv1_receipt.get('reused_initial_cache')
+        require(type(reused_cache) is dict and type(reused_cache.get('source')) is str and reused_cache['source'],
+                'pinned interval 1 receipt names no reused root measurement store')
+        root_source = Path(reused_cache['source']).parent
+    root_receipt_path = root_source/'run.json'
+    if not root_receipt_path.is_file():
+        raise _OptionalSeedUnavailable(FileNotFoundError(root_receipt_path))
+    root_receipt, root_digest = OR.read_json(
+        F.RUN.ordinary(root_receipt_path), limit=RO.MAX_RECEIPT, pin=root_pin)
+    require(root_digest == root_pin, 'pinned root receipt differs from its verdict pin')
+    stored = root_receipt.get('initial_measurement_store')
+    if stored is None:
+        raise _OptionalSeedUnavailable(ReaderRefused('pinned root receipt names no initial measurement store'))
+    require(type(stored) is dict, 'pinned root receipt names no initial measurement store')
+    theirs = stored.get('composition')
+    require(type(theirs) is dict, 'pinned root measurement store names no composition')
+    require(theirs.get('interpreter_seed') == binding['interpreter_seed'],
+            'pinned root measurement composition differs: interpreter_seed')
+    differing = sorted(name for name in set(binding) | set(theirs)
+                       if name not in theirs or name not in binding or theirs[name] != binding[name])
+    if differing:
+        require(reuse is not None or F.diagnostic_tree(sources),
+                'pinned root measurement composition differs from this reader: ' + ', '.join(differing))
+    pin = F.RUN._sha(stored.get('sha256'))
+    source_path = Path(root_source)/F.MEASUREMENT_STORE
+    if not source_path.is_file():
+        raise _OptionalSeedUnavailable(FileNotFoundError(source_path))
+    source_store = F.RUN.ordinary(source_path)
+    return source_store, pin, differing, stored
 
 
 def _published_store(source, spec, check, *, clock=time.monotonic, sleep=time.sleep):
@@ -483,13 +550,29 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
             seeded = {}
 
             def seed():     # N6 calls it at the point of use: after the fixture and partition, before the store opens
-                if overlap_spec is None:
-                    stored = producer['measurement_store']
-                else:       # the producer is still running
-                    guard.phase('wait-for-producer-measurement-store')
-                    stored = _published_store(source, overlap_spec, check)
-                seeded.update(seed_from_producer(stored, source, output, check, binding=binding,
-                                                 previous=reuse is not None))
+                if number < 2:
+                    stored = (producer['measurement_store'] if overlap_spec is None else
+                              (guard.phase('wait-for-producer-measurement-store'),
+                               _published_store(source, overlap_spec, check))[1])
+                    require(type(stored) is dict, 'producer receipt names no initial measurement store')
+                    seeded.update(seed_from_producer(stored, source, output, check, binding=binding,
+                                                     previous=reuse is not None))
+                elif overlap_spec is None and type(producer.get('measurement_store')) is dict:
+                    seeded.update(seed_from_producer(producer['measurement_store'], source, output, check,
+                                                     binding=binding, previous=reuse is not None))
+                else:
+                    try:
+                        source_store, pin, differing, stored = _resolve_pinned_root_seed(
+                            row, then, reuse, sources, binding=binding)
+                    except _OptionalSeedUnavailable as error:
+                        if not F.diagnostic_tree(sources):
+                            raise error.cause from None
+                        seeded.update(source='unseeded-successor', seed_snapshots=0, miss=str(error))
+                    else:
+                        size = F._copy_pinned(source_store, Path(output)/F.MEASUREMENT_STORE, pin, check)
+                        seeded.update({'source': 'root-store', 'pinned_sha256': pin, 'bytes': size,
+                                       'seed_snapshots': stored['statistics']['snapshots'],
+                                       'composition_differing': differing, 'store': stored})
                 record['initial_measurements'] = seeded
                 save()
             requested = 0                                   # nothing is measured, so no pool
