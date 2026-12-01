@@ -66,26 +66,8 @@ def stream_allowance(partition, interval, native_cells, *, force_control=ORIGINA
     if W._decode(record['radius_m']) != 10:
         raise ValueError('the analytical shell belongs to the original ten-metre fixture')
     rates = {p: tuple(map(W._decode, row)) for p, row in record['plate_angular_velocity_rad_s'].items()}
-    groups, count = {}, 0
-    for support in partition.supports:
-        row = support.record()
-        # Within one decoded support a name is one constraint record and its
-        # identity is a function of that record alone, so each token is
-        # derived once. The record is looked up at every use all the same,
-        # so a use the lookup refuses is refused wherever it stands. Nothing
-        # is kept from one support to the next.
-        tokens = {}
-        for part in row['components']:
-            count += 1
-            for name, _ in part['constraints']:
-                constraint = row['constraints'][name]
-                token = tokens.get(name)
-                if token is None:
-                    identity = G._interface_identity(constraint)
-                    token = tokens[name] = (tuple(row['voxel_index']), row['source_chart_id'],
-                                            identity[0] if identity is not None else name)
-                groups[token] = groups.get(token, 0)+1
-    queries = 2*(6*count+sum(n+n*(n-1)//2 for n in groups.values())+6*native_cells)
+    count, pair_sum = G.partition_stream_query_counts(partition)
+    queries = 2*(6*count+pair_sum+6*native_cells)
     dt = W._decode(record['end_time_s'])-W._decode(record['start_time_s'])
     sweep = force_control.stream_reference_volume(rates, dt)
     return sweep/Q(10**12*queries), queries

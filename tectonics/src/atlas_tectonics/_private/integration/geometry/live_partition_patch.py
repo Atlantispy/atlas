@@ -222,3 +222,16 @@ def parent_rows(partition, scope):
             yield PN.owned_support_record(support)
     else:
         yield from PN.support_records(partition, fields=fields)
+
+
+def carried_parent_supports(partition, scope):
+    """Yield (support_owner, get_meta, get_constraint) for carried region collection."""
+    view = PN.compact_view(partition)
+    if view is not None and PN._is_v2(view):
+        yield from PN.v2_carried_supports(view)
+        return
+    for support_owner in parent_rows(partition, scope):
+        row = support_owner.value
+        yield (support_owner,
+               lambda r=row: (r['source_key'], r['radial_band'], None),
+               lambda name, r=row: (r['constraints'][name], None))

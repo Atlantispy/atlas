@@ -15,6 +15,7 @@ constitutive field, source reservoir or native velocity is changed here.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from atlas_shared.errors import AtlasError
+from atlas_shared.formulas import counting as _counting
 from dataclasses import dataclass, field
 from fractions import Fraction as Q
 import hashlib
@@ -27,7 +28,7 @@ from typing import Any, cast
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
 from atlas_tectonics._private.integration.geometry import live_finite_patch as LIVE_FINITE
 from itertools import product
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, closing, nullcontext
 
 import numpy as np
 
@@ -294,6 +295,7 @@ class DifferentialPartition:
     _resource: object = field(repr=False, compare=False)
     _supports: tuple = field(repr=False, compare=False)
     _compact: object = field(repr=False, compare=False)
+    _stream_query_counts: tuple = field(repr=False, compare=False)
 
     def __init__(self, *args, **kwargs):
         raise TypeError('DifferentialPartition is issued by prepare_differential_partition')
@@ -2187,6 +2189,52 @@ def _interface_identity(constraint):
     return None
 
 
+class _AngularCache:
+    """Proof cache for one partition assembly."""
+    __slots__ = ('entries', 'owner')
+
+    def __init__(self, owner):
+        self.entries = {}
+        self.owner = owner
+
+
+class _PoseCache:
+    """Memoised constraint poses with pre-scaled normals for one partition assembly."""
+    __slots__ = ('entries', 'owner')
+
+    def __init__(self, owner):
+        self.entries = {}
+        self.owner = owner
+
+
+def _constraint_identity_key(name, constraint):
+    identity = _interface_identity(constraint)
+    return identity[0] if identity is not None else name
+
+
+def partition_stream_query_counts(partition):
+    """Return (component_count, pair_query_sum) for stream_allowance without whole-partition expansion."""
+    cached = getattr(partition, '_stream_query_counts', None)
+    if cached is not None:
+        return cached
+    counter = _counting.PairQueryCounter(contiguous=False)
+    for support in partition.supports:
+        row = support.record()
+        tokens = {}
+        for part in row['components']:
+            counter.add_component()
+            for name, _ in part['constraints']:
+                constraint = row['constraints'][name]
+                token = tokens.get(name)
+                if token is None:
+                    identity = _interface_identity(constraint)
+                    token = (tuple(row['voxel_index']), row['source_chart_id'],
+                             identity[0] if identity is not None else name)
+                    tokens[name] = token
+                counter.add_token(token)
+    return counter.count, counter.pair_sum
+
+
 def _shape_item(constraint, sign):
     identity = _interface_identity(constraint)
     if identity is not None:
@@ -2273,7 +2321,7 @@ def _material_frame_constraint(constraint, omega):
 
 
 def _angular_possible(literals, constraints, omega, duration, arena, cache, owner_rays=(), *,
-                      owner_ray_ids=(), decoded_rays=None):
+                      owner_ray_ids=(), decoded_rays=None, _record_rays=None):
     """Prove zero angular measure in a material-corotating frame.
 
     Independent world-frame pose errors otherwise turn a shared moving vertex
@@ -2282,6 +2330,10 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
     iff it has positive volume inside the unit cube; no voxel is approximated
     by that cube. An unresolved/noncoaxial case is retained.
     """
+    if type(cache) is _AngularCache:
+        entries, owner = cache.entries, cache.owner
+    else:
+        entries, owner = cache if cache is not None else ({}, arena)
     angular = []
     for name, sign in literals:
         original = constraints[name]
@@ -2292,10 +2344,11 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
             return True
         angular.append((transformed, sign))
     angular_key = tuple((canonical_json(value), sign) for value, sign in angular)
+    if owner_rays is None:
+        owner_rays = () if _record_rays is None else tuple(_record_rays[name] for name in owner_ray_ids)
     context_key = canonical_json(dict(owner_rays=owner_rays, duration_s=_qtext(duration),
                                 angular_velocity_rad_s=_store_vec(omega)))
     key = angular_key, context_key
-    entries, owner = cache if cache is not None else ({}, arena)
     if key in entries:
         return entries[key]
     if decoded_rays is None:
@@ -2433,7 +2486,7 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                                max_components, budget, _owner_face_ids=None, _source_chart=None,
                                _start_fans=None, _owner_fan_indices=None, _pose_cache=None,
                                _angular_cache=None, _interval_record=None, _owned_result=False, _points=None,
-                               _plane_identities=None, _rays=None):
+                               _plane_identities=None, _rays=None, _vertices=None):
     """Conforming convex angular pieces valid over the WHOLE interval.
 
     A birth domain is current ownership minus the actual advected start owner.
@@ -2516,18 +2569,19 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                                                _plane_identities)
         arena.keep(tuple(q for item in identities.values() if item is not None
                          for vector in item[0] for q in vector), objects=2*len(identities))
-        posed = {name: _cached_constraint_pose(value, duration, arena, _pose_cache) for name, value in constraints.items()}
-        vertices = voxel._vertices()
-        absolute = sum(max(abs(p[j]) for p in vertices) for j in range(3))
+        posed = {name: _cached_constraint_pose(value, duration, arena, _pose_cache, _with_whole=True)
+                 for name, value in constraints.items()}
+        vertices, absolute = (voxel._vertices(), None) if _vertices is None else _vertices
+        if absolute is None:
+            absolute = sum(max(abs(p[j]) for p in vertices) for j in range(3))
         outer_planes = {(name, sign): (*(-sign*q for q in normal), -sign*offset+error*absolute)
-                        for name, (normal, error, offset) in posed.items() for sign in (-1, 1)}
+                        for name, (normal, error, offset, _) in posed.items() for sign in (-1, 1)}
         arena.work((16+8*len(vertices))*len(outer_planes))
         # V-2: each posed normal scaled once (an outer plane's normal is -sign*normal); the voxel's points as
         # the grid loop wrote them when it passes them (sweep w5 items 1 and 2).
-        posed_whole = {name: _v2_scaled(normal) for name, (normal, _, _) in posed.items()}
         points = _v2_points(vertices) if _points is None else _points
         impossible = {literal for literal, plane in outer_planes.items()
-                      if (any(plane[:3]) and -_v2_max(plane[:3], _v2_signed(posed_whole[literal[0]], -literal[1]),
+                      if (any(plane[:3]) and -_v2_max(plane[:3], _v2_signed(posed[literal[0]][3], -literal[1]),
                                                       vertices, points, plane[3], -1) >= 0)
                       or (not any(plane[:3]) and plane[3] < 0)}
         # The immutable box and exact halfspace broad phase are shared across
@@ -2546,8 +2600,8 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                 continue
             owner_ray_ids = fans[path[1]]
             if not _angular_possible(literals, constraints, omega, duration, arena, _angular_cache,
-                                     tuple(record['rays'][name] for name in owner_ray_ids),
-                                     owner_ray_ids=owner_ray_ids, decoded_rays=rays):
+                                     None, owner_ray_ids=owner_ray_ids, decoded_rays=rays,
+                                     _record_rays=record['rays']):
                 continue
             live = ExitStack()
             try:
@@ -2656,17 +2710,26 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
     return _issue(DifferentialSupport, result, budget)
 
 
-def _cached_constraint_pose(value, duration, arena, cache):
+def _cached_constraint_pose(value, duration, arena, cache, *, _with_whole=False):
     if cache is None:
-        return _constraint_pose(value, Q(0), duration, 0, arena)
-    entries, owner = cache
+        result = _constraint_pose(value, Q(0), duration, 0, arena)
+        return (*result, _v2_scaled(result[0])) if _with_whole else result
+    if type(cache) is _PoseCache:
+        entries, owner = cache.entries, cache.owner
+    else:
+        entries, owner = cache
     key = canonical_json(value)
-    if key not in entries:
+    entry = entries.get(key)
+    if entry is None:
         result = _constraint_pose(value, Q(0), duration, 0, owner)
         owner.keep((*result[0], result[1], result[2]), objects=1)
         owner.stack.enter_context(owner.resource.reserve(128+2*len(key), category='differential-shared-pose-key'))
-        entries[key] = result
-    return entries[key]
+        entry = (*result, _v2_scaled(result[0]))
+        entries[key] = entry
+    elif len(entry) == 3:
+        entry = (*entry, _v2_scaled(entry[0]))
+        entries[key] = entry
+    return entry if _with_whole else entry[:3]
 
 
 def partition_current_support(current, plate_id, layer, voxel, *, source_key,
@@ -2937,30 +3000,39 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
     # Count candidate storage/work before making the complete Cartesian grid.
     with budget.reserve(131072+math.prod(shape)*(256+64*len(regions)),
                         category='differential-partition-candidates'), B._Arena(budget) as arena:
-        pose_cache = ({}, arena)
-        angular_cache = ({}, arena)
+        pose_cache = _PoseCache(arena)
+        angular_cache = _AngularCache(arena)
         plane_identities = {}
         owner_planes = {}
+        owner_whole = {}
+        current_duration = W._decode(current['duration_s'])
         if not static:
-            for plate in sorted({r['plate_id'] for r in regions}):
-                _, _, _, fans = _unpack(geometry, plate, budget, _record=current, _rays=ray_pair)
-                owner_planes[plate] = tuple(tuple(_cached_constraint_pose(dict(kind='moving-ray-edge',
-                    rays=[current['rays'][a], current['rays'][b]]), W._decode(current['duration_s']), arena, pose_cache)
-                    for a, b in zip(fan, fan[1:]+fan[:1])) for fan in fans)
+            plates = sorted({r['plate_id'] for r in regions})
+            fans_by_plate = {plate: [] for plate in plates}
+            for fan_row in current['ownership_fans']:
+                bucket = fans_by_plate.get(fan_row['plate_id'])
+                if bucket is not None:
+                    bucket.append(tuple(fan_row['ray_ids']))
+            for plate in plates:
+                posed_fans = tuple(tuple(_cached_constraint_pose(dict(kind='moving-ray-edge',
+                    rays=[current['rays'][a], current['rays'][b]]), current_duration, arena, pose_cache, _with_whole=True)
+                    for a, b in zip(fan, fan[1:]+fan[:1])) for fan in fans_by_plate[plate])
+                owner_planes[plate] = tuple(tuple(item[:3] for item in group) for group in posed_fans)
+                owner_whole[plate] = tuple(tuple(item[3] for item in group) for group in posed_fans)
         carried_planes = {}
+        carried_whole = {}
         for region in regions:
             chart = region.get('source_constraint_chart')
             if chart is not None:
-                carried_planes[region['source_chart_id']] = tuple((sign, *_cached_constraint_pose(
-                    chart['constraints'][name], W._decode(current['duration_s']), arena, pose_cache))
+                posed_carried = tuple((sign, *_cached_constraint_pose(
+                    chart['constraints'][name], current_duration, arena, pose_cache, _with_whole=True))
                     for name, sign in chart['literals'])
+                carried_planes[region['source_chart_id']] = tuple(item[:4] for item in posed_carried)
+                carried_whole[region['source_chart_id']] = tuple(item[4] for item in posed_carried)
         # V-2: every normal written once as whole numbers for the whole grid.
-        owner_whole = {plate: tuple(tuple(_v2_scaled(normal) for normal, _, _ in planes) for planes in groups)
-                       for plate, groups in owner_planes.items()}
-        carried_whole = {chart: tuple(_v2_scaled(normal) for _, normal, _, _ in planes)
-                         for chart, planes in carried_planes.items()}
         region_whole = [None if normals is None else tuple(map(_v2_scaled, normals))
                         for *_, normals in prepared_regions]
+        stream_counter = _counting.PairQueryCounter(contiguous=True)
         for at in product(*(range(n) for n in shape)):
             box = V.CartesianCell(tuple(lines[j][at[j]] for j in range(3)),
                 tuple(lines[j][at[j]+1] for j in range(3)), origin, basis, budget=budget)
@@ -3010,7 +3082,7 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                     _plane_identities=plane_identities,
                     _interval_record=current, _rays=ray_pair,
                     _owner_face_ids=(region['source_face_id'],) if static else None,
-                    _owned_result=True, _points=points)
+                    _owned_result=True, _points=points, _vertices=(vertices, absolute))
                 row_owner = support
                 row = support.value
                 if not row['components']:
@@ -3045,9 +3117,16 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                            else supports.issue(row))
                 if compact_scope is None:
                     native_components[support.support_id] = native_projection(row, budget)
+                stream_counter.add_owned_components(
+                    row['components'],
+                    lambda name, sc=row['source_chart_id'], c=row['constraints']: (
+                        sc, _constraint_identity_key(name, c[name]),
+                    ),
+                )
                 supports.append(support)
                 by_voxel.setdefault(at, []).append(support)
                 _key_owner = row_owner = row = None
+            stream_counter.end_scope()
         contacts = {}
         for at, flat in native_voxels.items():
             for axis, end in product(range(3), (0, 1)):
@@ -3097,6 +3176,8 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                 start_remap='exact accepted chart/fan/voxel identity; other siblings are geometric zero at the start')
         # The scientific work ends with the result dict on both branches.
         # Its candidate and arena charges stay booked until the block exits.
+        stream_counts = (stream_counter.count, stream_counter.pair_sum)
+        del stream_counter, owner_whole, carried_whole
         del by_voxel, cells, native_voxels, excluded_voxels, prepared_regions
         del pose_cache, angular_cache, owner_planes, carried_planes, start_fans
         del current, native, excluded, contacts, native_components
@@ -3105,14 +3186,17 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
         if compact_scope is None:
             issued = _issue(DifferentialPartition, result, budget)
             object.__setattr__(issued, '_supports', tuple(supports))
+            object.__setattr__(issued, '_stream_query_counts', stream_counts)
             return issued
         from atlas_tectonics._private.integration.geometry.live_partition_patch import owned_support
         holder = [owned_support(result, budget)]
         del result
-    return finish(holder, supports, funding, collar, geometry, source=original['source'])
+    issued = finish(holder, supports, funding, collar, geometry, source=original['source'])
+    object.__setattr__(issued, '_stream_query_counts', stream_counts)
+    return issued
 
 
-def _growth_chart_empty(region, old_time, grid, arena, budget):
+def _growth_chart_empty(region, old_time, grid, arena, budget, *, _radial_cache=None):
     """Exact proof that a carried chart's cone has zero volume at the parent end instant.
 
     Returns the certificate name or None. See the growth_successor transform docstring.
@@ -3141,14 +3225,22 @@ def _growth_chart_empty(region, old_time, grid, arena, budget):
     first = set(region.get('parent_cells', {}))
     ordered = sorted(grid, key=lambda item: (','.join(map(str, item[0])) not in first, item[0]))
     for at, box in ordered:
-        low, high = box._radial_bounds()
+        if _radial_cache is None:
+            radial = box._radial_bounds()
+        else:
+            radial = _radial_cache.get(at)
+            if radial is None:
+                radial = box._radial_bounds()
+                if len(_radial_cache) < 4096:
+                    _radial_cache[at] = radial
+        low, high = radial
         if low >= upper2 or high <= lower2:
             continue
         zero = False
         for level in (0, 16, 32):
             detail = {}
             bounds, _, _, _ = _component_volume_certificate(layer, box, literals, inner, old_time, level,
-                                                            arena, detail=detail)
+                                                            arena, detail=detail, _radial=radial)
             if bounds[1] == 0:
                 zero = True
                 break
@@ -3175,13 +3267,15 @@ def _growth_drop_empty_charts(regions, step, old_time, grid_lines, collar, budge
             for at in product(*(range(len(a)-1) for a in lines))]
     kept = {}
     prefixes = []
+    radial_cache = {}
     with B._Arena(budget) as arena:
         ordered = [(_owned_order_key(region, lambda row: _region_order_key(
             row, step, None, (lines, origin, basis)), budget), key, region) for key, region in regions.items()]
         ordered.sort(key=lambda item: item[0].value, reverse=True)
         while ordered:
             _key_owner, key, region = ordered.pop()
-            if _growth_chart_empty(region, old_time, grid, arena, budget) is None:
+            if _growth_chart_empty(region, old_time, grid, arena, budget,
+                                   _radial_cache=radial_cache) is None:
                 kept[key] = region
                 # Retain only the paid layer/class prefix; release the full key.
                 prefixes.append(_owned_order_key(region['radial_layer'],
@@ -3229,6 +3323,7 @@ def prepare_interval_partition(parent_partition, interval, funding, sphere, coll
     finite_record = finite_stock_state.record()
     stocks = finite_record['stocks']
     birth_interval_id = None                      # hashed once, and only if a ridge row needs it
+    birth_bands = None
     for boundary in step['boundary_paths']:
         if boundary['kind'] != S.RIDGE:
             continue
@@ -3249,9 +3344,16 @@ def prepare_interval_partition(parent_partition, interval, funding, sphere, coll
                 column = M.BirthColumn.from_record(lineage['birth_column'])
                 layers = M.layer_geometry(column, tuple(s.thickness_m for s in column.sublayers), budget=budget)
                 layer = layers[lineage['sublayer']]
-                matching = {owned.value['radial_band'] for owned in partition_rows(parent_partition,
-                    'source_regions', fields=('radial_band', 'plate_id', 'radial_layer'))
-                    if owned.value['plate_id'] == plate and owned.value['radial_layer'] == layer.record()}
+                layer_record = layer.record()
+                if birth_bands is None:
+                    birth_bands = {}
+                    for owned in partition_rows(parent_partition,
+                            'source_regions', fields=('radial_band', 'plate_id', 'radial_layer')):
+                        region_row = owned.value
+                        birth_bands.setdefault(
+                            (region_row['plate_id'], canonical_json(region_row['radial_layer'])),
+                            set()).add(region_row['radial_band'])
+                matching = birth_bands.get((plate, canonical_json(layer_record)), ())
                 if len(matching) != 1:
                     raise V.VolumeError('birth radial interfaces need a shared explicit source-layer subdivision')
                 if birth_interval_id is None:
@@ -3259,7 +3361,7 @@ def prepare_interval_partition(parent_partition, interval, funding, sphere, coll
                 key = W._hash(dict(birth_interval_id=birth_interval_id, stock_id=row['stock_id']))
                 regions[key] = dict(source_chart_id=key, kind='birth',
                     source_key=[lineage['source_id'], lineage['sublayer']], plate_id=plate,
-                    radial_band=next(iter(matching)), chart=key, radial_layer=layer.record(),
+                    radial_band=next(iter(matching)), chart=key, radial_layer=layer_record,
                     finite_stock_id=row['stock_id'], stock_lineage=lineage,
                     birth_boundary_id=boundary['boundary_id'], birth_side=side)
     if not regions or len(regions) > max_components:
@@ -3268,7 +3370,7 @@ def prepare_interval_partition(parent_partition, interval, funding, sphere, coll
     final_fields = dict(finite_state_id=finite_stock_state.state_id, finite_owner_id=finite_stock_state._owner.owner_id,
         component_registry_id=finite_record['registry_id']
             if 'registry_id' in finite_record else finite_stock_state._owner._checked_registry_id())
-    del step, stocks, finite_record, old, old_owner
+    del step, stocks, finite_record, old, old_owner, birth_bands
     result = _assemble_partition(funding, sphere, interval, collar, original,
         list(regions.values()), grid_lines=grid_lines,
         max_components=max_components, budget=budget, parent_partition=parent_partition,
@@ -5243,7 +5345,8 @@ def _component_interior_cube(layer, cell, literals, posed, mask, arena, centre):
 
 
 def _component_volume_leaf(layer, cell, literals, constraints, time, level, arena, *, witness_point=False,
-                           detail=None, _clip_arena=None, _posed=None, _mask=0, _radial=None, _cone_query=None, _loose_witness=False):
+                           detail=None, _clip_arena=None, _posed=None, _mask=0, _radial=None, _cone_query=None,
+                           _loose_witness=False):
     clipping = arena if _clip_arena is None else _clip_arena
     minimum, maximum = cell._radial_bounds() if _radial is None else _radial
     lower2, upper2 = layer.bottom_radius_m**2, layer.top_radius_m**2
@@ -5428,7 +5531,8 @@ def _padded_box_contained(cell, normal, error, offset, sign, arena):
 
 
 def _component_volume_certificate(layer, cell, literals, constraints, time, level, arena, *,
-                                  detail=None, _clip_arena=None, mask=0, _cone_query=None, _loose_witness=False):
+                                  detail=None, _clip_arena=None, mask=0, _cone_query=None,
+                                  _loose_witness=False, _radial=None):
     """Volume enclosure, explicit point, inherited mask and independent witness.
 
     Bits prove whole-box containment in the TRUE angular halfspace. Descendant
@@ -5439,9 +5543,10 @@ def _component_volume_certificate(layer, cell, literals, constraints, time, leve
     clipping = arena if _clip_arena is None else _clip_arena
     if detail is not None:
         bounds, point = _component_volume_leaf(layer, cell, literals, constraints, time, level,
-            arena, witness_point=True, detail=detail, _clip_arena=clipping, _cone_query=_cone_query, _loose_witness=_loose_witness)
+            arena, witness_point=True, detail=detail, _clip_arena=clipping,
+            _cone_query=_cone_query, _loose_witness=_loose_witness, _radial=_radial)
         return bounds, point, mask, bounds[0]
-    radial_bounds = cell._radial_bounds()
+    radial_bounds = cell._radial_bounds() if _radial is None else _radial
     minimum, maximum = radial_bounds
     if minimum >= layer.top_radius_m**2 or maximum <= layer.bottom_radius_m**2:
         return (Q(0), Q(0)), None, mask, Q(0)
@@ -6146,34 +6251,51 @@ def _transferred_partition_binding(partition, header, funding, collar, budget, t
 
 
 def _carried_partition_regions(parent_partition, step, old_time, retained_rows, compact_scope):
-    from atlas_tectonics._private.integration.geometry.live_partition_patch import parent_rows
+    from atlas_tectonics._private.integration.geometry.live_partition_patch import carried_parent_supports
     regions = {}
-    for support_owner in parent_rows(parent_partition, compact_scope):
-        retained_rows.keep(support_owner)
-        r = support_owner.value
-        omega = _load_vec(step['plate_angular_velocity_rad_s'][r['plate_id']])
-        for component in r['components']:
-            identity = dict(parent_partition_id=parent_partition.partition_id,
-                parent_source_chart_id=r['source_chart_id'], parent_partition_path=component['partition_path'],
-                plate_id=r['plate_id'], radial_layer=r['radial_layer'])
-            # Content key: the parent partition id stays in parent_chart as provenance only.
-            key = W._hash({k: v for k, v in identity.items() if k != 'parent_partition_id'})
-            if key not in regions:
-                constraints, literals = {}, []
-                for name, sign in component['constraints']:
-                    # Fixed exclusions are spatial compartments, never material
-                    # charts. The aligned-grid issuer removes whole voxels.
-                    value = r['constraints'][name]
-                    constraints[name] = dict(kind='snapshot-rotated', constraint=value,
-                        snapshot_offset_s=_qtext(old_time), angular_velocity_rad_s=_store_vec(omega))
-                    literals.append((name, sign))
-                regions[key] = dict(source_chart_id=key, kind='inherited', source_key=r['source_key'],
-                    plate_id=r['plate_id'], radial_band=r['radial_band'], chart=key,
-                    radial_layer=r['radial_layer'], source_constraint_chart=dict(constraints=constraints, literals=literals),
-                    parent_owner_ray_ids=component['owner_ray_ids'], parent_cells={}, parent_chart=identity)
-                regions[key] = retained_rows.detach(regions[key])
-            cells = regions[key]['parent_cells']
-            at = ','.join(map(str, r['voxel_index']))
-            cells[at] = component['logical_cell_id']
-            retained_rows.cell()
+    plate_rates = step['plate_angular_velocity_rad_s']
+    omega_store = {}
+    old_time_text = _qtext(old_time)
+    with closing(carried_parent_supports(parent_partition, compact_scope)) as rows:
+        for support_owner, get_meta, get_constraint in rows:
+            retained_rows.keep(support_owner)
+            r = support_owner.value
+            plate = r['plate_id']
+            omega_vec = omega_store.get(plate)
+            if omega_vec is None:
+                omega_vec = omega_store[plate] = _store_vec(_load_vec(plate_rates[plate]))
+            has_meta = False
+            source_key = radial_band = meta_owner = None
+            for component in r['components']:
+                identity = dict(parent_partition_id=parent_partition.partition_id,
+                    parent_source_chart_id=r['source_chart_id'], parent_partition_path=component['partition_path'],
+                    plate_id=plate, radial_layer=r['radial_layer'])
+                # Content key: the parent partition id stays in parent_chart as provenance only.
+                key = W._hash({k: v for k, v in identity.items() if k != 'parent_partition_id'})
+                if key not in regions:
+                    if not has_meta:
+                        source_key, radial_band, meta_owner = get_meta()
+                        if meta_owner is not None:
+                            retained_rows.keep(meta_owner)
+                        has_meta = True
+                    constraints, literals = {}, []
+                    for name, sign in component['constraints']:
+                        # Fixed exclusions are spatial compartments, never material
+                        # charts. The aligned-grid issuer removes whole voxels.
+                        value, constraint_owner = get_constraint(name)
+                        if constraint_owner is not None:
+                            retained_rows.keep(constraint_owner)
+                        constraints[name] = dict(kind='snapshot-rotated', constraint=value,
+                            snapshot_offset_s=old_time_text, angular_velocity_rad_s=omega_vec)
+                        literals.append((name, sign))
+                    regions[key] = dict(source_chart_id=key, kind='inherited', source_key=source_key,
+                        plate_id=plate, radial_band=radial_band, chart=key,
+                        radial_layer=r['radial_layer'], source_constraint_chart=dict(constraints=constraints, literals=literals),
+                        parent_owner_ray_ids=component['owner_ray_ids'], parent_cells={}, parent_chart=identity)
+                    regions[key] = retained_rows.detach(regions[key])
+                cells = regions[key]['parent_cells']
+                at = ','.join(map(str, r['voxel_index']))
+                cells[at] = component['logical_cell_id']
+                retained_rows.cell()
+            meta_owner = None
     return regions

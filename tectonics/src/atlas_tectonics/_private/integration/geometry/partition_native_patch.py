@@ -12,6 +12,7 @@ region projections. Native construction of the NEW charts/partition is unchanged
 its chart dictionaries are still live work, not eliminated by this reader seam.
 """
 from dataclasses import dataclass
+import sys
 import weakref
 
 from atlas_tectonics._private.codecs import mesh_tables as M
@@ -99,6 +100,10 @@ def partition_fields(partition, fields):
     return M.OwnedRow(partition.record(), owner)
 
 
+_CARRIED_HEAD_FIELDS = ('plate_id', 'source_chart_id', 'radial_layer', 'voxel_index', 'components')
+_CARRIED_META_FIELDS = ('source_key', 'radial_band')
+
+
 def partition_rows(partition, field, *, fields=None):
     """Yield owned rows. Keep each yielded wrapper while borrowing its value."""
     view = compact_view(partition)
@@ -106,6 +111,16 @@ def partition_rows(partition, field, *, fields=None):
         owner = partition_fields(partition, ())
         for row in owner.value[field]:
             yield M.OwnedRow(row if fields is None else {k: row[k] for k in fields if k in row}, owner)
+        return
+    if _is_v2(view):
+        with view.record._read_batch(), view.root() as root, root.field(field) as rows:
+            for i in range(rows.size):
+                with rows.at(i) as row:
+                    if fields is None:
+                        _size(view, row, MAX_HEADER_BYTES)
+                        yield view.legacy_record(row)
+                    else:
+                        yield _view_fields(view, row, fields)
         return
     rows = view.root().field(field)
     for i in range(rows.size):
@@ -115,6 +130,54 @@ def partition_rows(partition, field, *, fields=None):
             yield view.legacy_record(row)
         else:
             yield _view_fields(view, row, fields)
+
+
+def v2_carried_supports(view):
+    """Yield PartitionV2 (head, get_meta, get_constraint) under one read batch."""
+    with view.record._read_batch():
+        for index in range(view.support_count):
+            with view.support(index) as ref:
+                head = _view_fields(view, ref, _CARRIED_HEAD_FIELDS)
+                constraints_ref = None
+                meta_owner = None
+                constraint_owners = {}
+                try:
+                    def get_meta():
+                        nonlocal meta_owner
+                        if meta_owner is None:
+                            meta_owner = _view_fields(view, ref, _CARRIED_META_FIELDS)
+                        val = meta_owner.value
+                        return val['source_key'], val['radial_band'], meta_owner
+
+                    def get_constraint(name):
+                        nonlocal constraints_ref
+                        owned = constraint_owners.get(name)
+                        if owned is None:
+                            if constraints_ref is None:
+                                constraints_ref = ref.field('constraints')
+                            with constraints_ref.field(name) as target:
+                                _size(view, target, MAX_NATIVE_SUPPORT_BYTES)
+                                owned = target.export(
+                                    max_logical_bytes=MAX_NATIVE_SUPPORT_BYTES,
+                                    max_owned_bytes=256 << 20)
+                            constraint_owners[name] = owned
+                        return owned.value, owned
+
+                    yield head, get_meta, get_constraint
+                except BaseException:
+                    if constraints_ref is not None:
+                        constraints_ref.__exit__(*sys.exc_info())
+                        constraints_ref = None
+                    raise
+                finally:
+                    if constraints_ref is not None:
+                        constraints_ref.close()
+                        constraints_ref = None
+                    for owned in constraint_owners.values():
+                        owned._retire()
+                    constraint_owners.clear()
+                    meta_owner = None
+                    head = None
 
 
 def owned_support_record(support):
