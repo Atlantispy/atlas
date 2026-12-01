@@ -175,17 +175,19 @@ def line(start, hand):
 
 class _Window:
     """Requests that one worker would take, in order, from one first request on."""
-    __slots__ = ('rows', 'start', 'count', 'cost', 'prefix', 'high', 'size', 'shared')
+    __slots__ = ('rows', 'start', 'count', 'cost', 'prefix', 'adopted_prefix', 'shortcut_prefix',
+                 'high', 'size', 'shared')
 
     def __init__(self, rows):
-        # rows: every request a worker may take, as (entry, index, expected, prefix, high, arrival, sizes)
+        # rows: every request a worker may take, as
+        # (entry, index, expected, prefix, adopted_prefix, shortcut_prefix, high, arrival, sizes)
         self.rows, self.start, self.count = rows, 0, 0
-        self.cost = self.prefix = self.high = 0.0
+        self.cost = self.prefix = self.adopted_prefix = self.shortcut_prefix = self.high = 0.0
         self.size, self.shared = 0, {}
 
     def first(self):
         """When the parent reaches the window's first request, running everything before it itself."""
-        return self.rows[self.start][5]
+        return self.rows[self.start][7]
 
     def added(self, sizes):
         return sum(amount for identity, amount in sizes if identity not in self.shared)
@@ -194,10 +196,12 @@ class _Window:
         """Take the newest row."""
         if not self.count:
             self.start = len(self.rows)-1
-        _, _, expected, prefix, high, _, sizes = self.rows[-1]
+        _, _, expected, prefix, adopted_prefix, shortcut_prefix, high, _, sizes = self.rows[-1]
         self.count += 1
         self.cost += expected
         self.prefix += prefix
+        self.adopted_prefix += adopted_prefix
+        self.shortcut_prefix += shortcut_prefix
         self.high += high
         for identity, amount in sizes:
             held = self.shared.get(identity, 0)
@@ -207,16 +211,18 @@ class _Window:
 
     def drop(self):
         """The parent keeps the first request after all."""
-        _, _, expected, prefix, high, _, sizes = self.rows[self.start]
+        _, _, expected, prefix, adopted_prefix, shortcut_prefix, high, _, sizes = self.rows[self.start]
         self.start += 1
         self.count -= 1
         if not self.count:
-            self.cost = self.prefix = self.high = 0.0
+            self.cost = self.prefix = self.adopted_prefix = self.shortcut_prefix = self.high = 0.0
             self.size = 0
             self.shared.clear()
             return
         self.cost -= expected
         self.prefix -= prefix
+        self.adopted_prefix -= adopted_prefix
+        self.shortcut_prefix -= shortcut_prefix
         self.high -= high
         for identity, amount in sizes:
             self.shared[identity] -= 1
@@ -225,7 +231,8 @@ class _Window:
                 self.size -= amount
 
     def span(self):
-        return self.start, self.count, self.cost, self.prefix, self.high, self.first()
+        return (self.start, self.count, self.cost, self.prefix,
+                self.adopted_prefix, self.shortcut_prefix, self.high, self.first())
 
 
 class Schedule:
@@ -250,11 +257,12 @@ class Schedule:
     def __init__(self, *, session, estimate, beyond, workers, batch_seconds, batch_jobs, horizon,
                  minimum_seconds, benefit_ratio,
                  timeout_seconds, family=None, gate=None, shippable=None, weigh=None, capacity=None, adoption=1.0,
-                 replan=REPLAN, clock=perf_counter):
+                 share=None, cutoff_seconds=None, replan=REPLAN, clock=perf_counter):
         self._open, self._estimate, self._beyond, self._gate = session, estimate, beyond, gate
         self._shippable = (lambda job: True) if shippable is None else shippable
         self._weigh = (lambda job: ()) if weigh is None else weigh
-        self.capacity = capacity
+        self._share = (lambda label: None) if share is None else share
+        self.capacity, self.cutoff = capacity, cutoff_seconds
         self.workers, self.target, self.limit, self.horizon = workers, batch_seconds, batch_jobs, horizon
         self.minimum, self.family = minimum_seconds, family
         self.timeout = timeout_seconds
@@ -269,11 +277,13 @@ class Schedule:
         self.ahead, self.live = deque(), deque()
         self.pending = deque()    # IF-1: references to already-offered rows, never a second offer
         self.position = self.offered = 0
-        self.closed, self.stopped, self.engaged = False, None, False
+        self.closed, self._closing, self.stopped, self.engaged = False, False, None, False
+        self._uses_on_finish = False
         self.reason = self.detail = None
         self._rescale()
         self._stretch, self._head = [0.0, 0.0], None
-        self._plans, self._settled = {}, set()
+        self._plans, self._captured, self._spans, self._ready = {}, set(), {}, deque()
+        self._probation_avoided = self._probation_spent = self._attributed_overhead = 0.0
         self._sight, self._free, self._wanted = 0.0, 0, 0
         self._again, self._declined = None, 0
         self._retry, self._deferrals = None, 0
@@ -310,9 +320,18 @@ class Schedule:
         too little behind the parent's own stretch asks for as much again.
         """
         lanes = self.workers+1
-        return (not self.closed and self.stopped is None and len(self.ahead) < self.horizon
+        return (not self.closed and not self._closing and self.stopped is None
+                and len(self.ahead) < self.horizon
                 and (self.offered < self._wanted or self._sight*self.scale < lanes*self.target
                      or self._free < 2*lanes))
+
+    def _pass_span(self, passed):
+        passed['batch'] = None
+        passed['passed'] = True
+        completed = passed.pop('completed', None)
+        if completed is not None:
+            self._spans.pop(passed['index'], None)
+            self._ready.append((passed['index'], passed, completed))
 
     def reached(self):
         """The parent is about to run its next offered request; whether no batch holds it.
@@ -342,6 +361,7 @@ class Schedule:
             if self.session is not None:
                 # Stops a worker nobody will ask; an unconfirmed stop propagates from the session.
                 self.session.retire(passed['batch'])
+            self._pass_span(passed)
         return kept
 
     def checkpoint_consumed(self):
@@ -353,18 +373,21 @@ class Schedule:
         """
         entry = self.ahead[0] if self.ahead else None
         held = None if entry is None else entry[2]
+        pos = self.position
         self.totals['checkpoint_consumed'] += 1
-        if held is not None:
+        if held is not None and held['last'] >= pos:
             self.totals['checkpoint_speculated'] += 1
             if not held.get('checkpoint_excluded', False):
                 # Aggregate worker time cannot separate a cached member from
                 # its uncached siblings. Exclude this whole batch from rate
                 # and avoided-time learning; actual worker costs remain costs.
                 held['checkpoint_excluded'] = True
-                self._plans.pop(held['index'], None)
                 self.totals['checkpoint_excluded_batches'] += 1
         self.reached()
         self.unlisted()     # no parent numerical sample for a restored query
+        if self.session is not None:
+            while self.pending and self.pending[0][1] < self.position:
+                self.session.returned.discard(self.pending.popleft()[3])
         while self.live and self.live[0]['last'] < self.position:
             passed = self.live[0]
             if self.session is not None:
@@ -372,6 +395,7 @@ class Schedule:
                 # A failed stop propagates and retains this batch for close.
                 self.session.retire(passed['batch'])
             self.live.popleft()
+            self._pass_span(passed)
 
     def unlisted(self):
         """The parent is about to run a request that was never offered: nothing is learned of it."""
@@ -426,11 +450,48 @@ class Schedule:
         self.startup, self.transfer = (self._figure(self._kind, name) or 0.0 for name in ('start', 'hand'))
         self.worth = self.ratio*(self.startup+self.transfer)
 
-    def _found(self, entry):
-        """An entry's (expected, high) and whether it stands unscaled: an identical request's."""
-        if entry[4] is not None:
-            return entry[4], True
-        return self._estimate(entry[3]), False
+    def _cutoff(self):
+        return self.cutoff if self.cutoff is not None else getattr(self.session, 'batch_seconds', None)
+
+    def _price_member(self, entry, base=None):
+        """(plain, exact, pref, high, expected, avoided, adopted_pref, shortcut_pref) for one entry."""
+        given = entry[4] is not None
+        if base is None:
+            found = entry[4] if given else self._estimate(entry[3])
+            if found is None:
+                return None
+            plain = 0.0 if given else found[0]
+            exact = found[0] if given else 0.0
+            pref, high = entry[1], found[1]
+        else:
+            plain, exact, pref, high = base[:4]
+        expected = exact if given else plain*self.scale
+        s = (1.0 if expected > 0 else 0.0) if given else self._share(entry[3])
+        adopted_pref = 0.0 if s is None else s*pref
+        shortcut_pref = 0.0 if s is None else (1.0-s)*pref
+        avoided = 0.0 if expected <= 0 else (
+            expected+pref*(1.0-self.adoption) if (s is None or given)
+            else (expected/s if s > 0 else 0.0)+pref*(1.0-self.adoption))
+        return plain, exact, pref, high, expected, avoided, adopted_pref, shortcut_pref
+
+    def _batch_fits(self, count, size, added, cost, body_prefix, expected, prefix, *, now=None, first=None):
+        """Whether one request fits a batch after count queued members (and at count=0 for caps)."""
+        if count >= self.limit:
+            return False
+        if self.capacity is not None and size+added > self.capacity:
+            return False
+        if not count:
+            return True
+        cutoff = self._cutoff()
+        if cutoff is not None:
+            return (cost+body_prefix)+(expected+prefix) <= cutoff
+        grown = cost+expected
+        if cost < self.target and grown <= OVERSHOOT*self.target:
+            return True
+        if now is None or first is None:
+            return False
+        # Past its target a batch grows only while the parent would still arrive after it.
+        return grown <= GROW*self.target and now+self.startup+grown+body_prefix+prefix <= first
 
     def _rescale(self):
         figure = self._times.figure((self.family, 'worker', 'slowdown'))
@@ -442,7 +503,7 @@ class Schedule:
         The session's own calls (check, launch) are made outside every guard:
         whatever they raise is a worker that could not be confirmed stopped.
         """
-        if self.closed:
+        if self.closed or self._closing:
             return
         session = self.session
         handback = session is not None and getattr(session, 'batch_seconds', None) is not None
@@ -481,7 +542,11 @@ class Schedule:
                 if self._guard(self._cuts, session) is _FAILED:
                     return self._recover(session, 'hand-back scheduling failed', self.detail)
                 self._retire_passed(session)
+                if self._guard(self._settle, session) is _FAILED:
+                    return self._recover(session, 'hand-back accounting failed', self.detail)
                 if self.pending and not self._dispatch_pending(session):
+                    return
+                if self.stopped is not None:
                     return
                 running = session.running()
                 if running >= self.workers or len(session.batches) >= 2*self.workers:
@@ -511,6 +576,9 @@ class Schedule:
                 if session is None:
                     return self._stop('session not opened', 'the optional session, its storage or its owner was refused')
                 session.on_wait = self.advance
+                if hasattr(session, 'on_finish'):
+                    session.on_finish = self._on_finish
+                    self._uses_on_finish = True
                 handback = getattr(session, 'batch_seconds', None) is not None
             timeout = min(self.timeout, max(120.0, self.startup+4*max(1.0, self.scale)*high))
             refused = session.stats['refused']
@@ -548,30 +616,32 @@ class Schedule:
         """The schedule's books for a batch its session has just started."""
         held = dict(batch=batch, first=self.position+first, last=self.position+last, estimate=finish,
                     index=batch['index'])
+        self._spans[batch['index']] = held
         if returned and any(entry[2].get('checkpoint_excluded', False) for entry in members):
             held['checkpoint_excluded'] = True
             self.totals['checkpoint_excluded_batches'] += 1
         # What of its expected seconds came from class estimates, unscaled, and what from identical requests.
         self._kinds[batch['index']] = self._kind
-        known = sum(found[0] for found, given in map(self._found, members) if given)
         if contributions is None:
-            self._plans[batch['index']] = (cost-known)/self.scale, known, prefix, cost
+            priced = [self._price_member(entry) for entry in members]
+            batch['avoided_estimates'] = tuple(0.0 if item is None else item[5] for item in priced)
+            self._plans[batch['index']] = (
+                sum(0.0 if item is None else item[0] for item in priced),
+                sum(0.0 if item is None else item[1] for item in priced),
+                prefix, cost)
         else:
+            batch['avoided_estimates'] = tuple(row[5] for row in contributions)
             self._plans[batch['index']] = (sum(row[0] for row in contributions),
                 sum(row[1] for row in contributions), prefix, cost)
-        if held.get('checkpoint_excluded', False):
-            self._plans.pop(batch['index'], None)
         if getattr(self.session, 'batch_seconds', None) is not None:
             if positions is None:
                 # A chosen batch can leave holes: positions are those of the actual rows.
                 offsets = {id(entry): self.position+index for index, entry in enumerate(self.ahead)}
                 positions = [offsets[id(entry)] for entry in members]
             if contributions is None:
-                contributions = []
-                for entry in members:
-                    found, given = self._found(entry)
-                    plain, exact = (0.0, found[0]) if given else (found[0], 0.0)
-                    contributions.append((plain, exact, entry[1], found[1], plain*self.scale+exact))
+                contributions = [
+                    (0.0, 0.0, entry[1], 0.0, 0.0, 0.0) if item is None else item[:6]
+                    for entry, item in zip(members, priced, strict=True)]
             rows = [(entry, position, contribution, token)
                 for entry, position, contribution, token in
                 zip(members, positions, contributions, batch['tokens'], strict=True)]
@@ -597,7 +667,14 @@ class Schedule:
         cuts = session.take_handbacks()
         for held, last, rows in cuts:
             held['last'] = last
-            self._plans.pop(held['index'], None)    # aggregate body time cannot price the suffix separately
+            plan = self._plans.get(held['index'])
+            if plan is not None:
+                self._plans[held['index']] = (
+                    max(0.0, plan[0]-sum(r[2][0] for r in rows)),
+                    max(0.0, plan[1]-sum(r[2][1] for r in rows)),
+                    max(0.0, plan[2]-sum(r[2][2] for r in rows)),
+                    max(0.0, plan[3]-sum(r[2][4] for r in rows)),
+                )
             self.pending.extend(rows)
         if cuts:
             self.pending = deque(sorted(self.pending, key=lambda row: row[1]))
@@ -613,6 +690,7 @@ class Schedule:
             passed = self.live[0]
             session.retire(passed['batch'])
             self.live.popleft()
+            self._pass_span(passed)
             self._again = None
 
     def _dispatch_pending(self, session):
@@ -624,6 +702,8 @@ class Schedule:
             if self._guard(self._cuts, session) is _FAILED:
                 return self._recover(session, 'hand-back scheduling failed', self.detail)
             self._retire_passed(session)
+            if self._guard(self._settle, session) is _FAILED:
+                return self._recover(session, 'hand-back accounting failed', self.detail)
             if not self.pending:
                 break
             if session.running() >= self.workers or len(session.batches) >= 2*self.workers:
@@ -635,24 +715,26 @@ class Schedule:
                 if refusal is not None:
                     return self._recover(session, *refusal)
             self._price(session)
-            chosen, shared, size = [], set(), 0
+            chosen, contributions, shared, size, cost, prefix_sum = [], [], set(), 0, 0.0, 0.0
             try:
                 for row in self.pending:
-                    if len(chosen) >= self.limit:
-                        break
-                    sizes = self._weigh(row[0][0])
+                    entry = row[0]
+                    sizes = self._weigh(entry[0])
                     added = sum(amount for identity, amount in sizes if identity not in shared)
-                    if self.capacity is not None and size+added > self.capacity:
+                    plain, exact, pref, high, expected, avoided, _, _ = self._price_member(entry, row[2])
+                    if not self._batch_fits(len(chosen), size, added, cost, prefix_sum, expected, pref):
                         break
                     chosen.append(row)
+                    contributions.append((plain, exact, pref, high, expected, avoided))
                     size += added
+                    cost += expected
+                    prefix_sum += pref
                     shared.update(identity for identity, _ in sizes)
             except Exception as error:
                 return self._recover(session, 'hand-back transport failed', str(error))
             if not chosen:
                 return self._recover(session, 'hand-back transport refused', 'the owed head cannot fit one batch')
             members = [row[0] for row in chosen]
-            contributions = [row[2] for row in chosen]
             cost, prefix, high = (sum(row[index] for row in contributions) for index in (4, 2, 3))
             timeout = min(self.timeout, max(120.0, self.startup+4*max(1.0, self.scale)*high))
             batch = session.launch([entry[0] for entry in members], timeout)
@@ -684,16 +766,9 @@ class Schedule:
 
     def _fits(self, window, now, expected, prefix, sizes):
         """Whether the window may take one more request."""
-        if window.count >= self.limit:
-            return False
-        if self.capacity is not None and window.size+window.added(sizes) > self.capacity:
-            return False
-        grown = window.cost+expected
-        if window.cost < self.target and grown <= OVERSHOOT*self.target:
-            return True
-        # Past its target a batch grows only while the parent would still arrive after it.
-        return (grown <= GROW*self.target and
-                now+self.startup+grown+window.prefix+prefix <= window.first())
+        return self._batch_fits(window.count, window.size, window.added(sizes), window.cost,
+                                window.prefix, expected, prefix, now=now,
+                                first=window.first() if window.count else None)
 
     def _choose(self, now):
         """The next batch as (entries, expected, prefix, high, finish, first, last), or None with a note.
@@ -729,21 +804,21 @@ class Schedule:
                 arrival = max(arrival, held['estimate'])+prefix*self.adoption
                 continue
             unassigned += 1
-            found = entry[4] if entry[4] is not None else self._estimate(entry[3])
-            if found is None:
+            priced = self._price_member(entry)
+            if priced is None:
                 arrival += prefix
                 continue
+            _, _, _, high, expected, _, adopted_pref, shortcut_pref = priced
             known += 1
-            # The seconds of an identical earlier request stand as they are; a class estimate is rescaled.
-            expected = found[0] if entry[4] is not None else found[0]*self.scale
             sight += expected
-            if expected > 0 and not entry[6] and self._shippable(job):
+            if expected > shortcut_pref and not entry[6] and self._shippable(job):
                 sizes = self._weigh(job)
                 while window.count and not self._fits(window, now, expected, prefix, sizes):
                     spans.append(window.span())
                     window.drop()
-                rows.append((entry, index, expected, prefix, found[1], arrival, sizes))
-                window.add()
+                if self._fits(window, now, expected, prefix, sizes):
+                    rows.append((entry, index, expected, prefix, adopted_pref, shortcut_pref, high, arrival, sizes))
+                    window.add()
             arrival += prefix+expected
         projected = sight+self._beyond()*(sight/unassigned if unassigned else 0.0)
         if not self.engaged:
@@ -765,11 +840,13 @@ class Schedule:
         best = short = None
         rated = []
         for span in spans:
-            start, count, cost, prefix, high, first = span
+            start, count, cost, prefix, adopted_pref, shortcut_pref, high, first = span
+            if cost <= shortcut_pref:
+                continue
             finish = now+self.startup+cost+prefix
             wait = max(0.0, finish-first)
             # What the parent would have paid for these requests itself, less what it still pays.
-            gain = cost+prefix*(1.0-self.adoption)-wait
+            gain = cost+adopted_pref*(1.0-self.adoption)-wait
             last = rows[start+count-1][1]
             for index, reached, estimate in gates:
                 if index > last:
@@ -792,7 +869,7 @@ class Schedule:
             if chosen is None and not starved:
                 chosen = best[1:]
         if chosen is not None:
-            (start, count, cost, prefix, high, _), finish, last = chosen
+            (start, count, cost, prefix, _, _, high, _), finish, last = chosen
             return [row[0] for row in rows[start:start+count]], cost, prefix, high, finish, rows[start][1], last
         if starved:
             # The router is asked for as much again as the lookahead holds, and at least one of its windows.
@@ -804,48 +881,83 @@ class Schedule:
                 'a worker must bring %.3f s' % (short[1], short[2], short[0], self.worth))
         return self._note('nothing to dispatch', 'no known request ahead is expected to need a worker')
 
-    def _settle(self, session):
-        """Fold newly finished batches: realised seconds rescale expectations and may stop the schedule."""
-        self._settled &= {row['index'] for row in session.log}
-        for row in session.log:
-            index = row['index']
-            if index in self._settled:
-                continue
-            self._settled.add(index)
-            self.totals['finished'] += 1
-            plain, known, prefix, cost = self._plans.pop(index, (0.0, 0.0, 0.0, 0.0))
-            body, total, kind = row['body_seconds'], row.get('total_seconds'), self._kinds.pop(index, None)
-            if kind is not None and body is not None and total is not None:
-                self._times.add((self.family, kind, 'start'), max(0.0, total-body))
-            if row.get('peak_rss'):
-                self._times.add((self.family, 'worker', 'peak'), row['peak_rss'])
-            if kind is not None and row.get('receive_seconds') is not None:
-                # A batch never received gives no hand-over.
-                self._times.add((self.family, kind, 'hand'), (row.get('start_seconds') or 0.0)+row['receive_seconds'])
-            # A wait is charged with its own batch: one for a batch still held is not yet set against it.
-            self.totals['waited_seconds'] += row['waited_seconds']
-            if row.get('returned'):
-                continue    # all actual overhead remains; no full-old-plan plus repeated-suffix credit
-            if body is None or cost+prefix <= 0:
+    def _capture_row(self, row, session):
+        """Capture one finished session log row once, holding it until its span is passed."""
+        index = row['index']
+        held = self._spans.get(index)
+        if held is not None and 'completed' in held:
+            return
+        self.totals['finished'] += 1
+        body, total, kind = row['body_seconds'], row.get('total_seconds'), self._kinds.pop(index, None)
+        if kind is not None and body is not None and total is not None:
+            self._times.add((self.family, kind, 'start'), max(0.0, total-body))
+        if row.get('peak_rss'):
+            self._times.add((self.family, 'worker', 'peak'), row['peak_rss'])
+        if kind is not None and row.get('receive_seconds') is not None:
+            # A batch never received gives no hand-over.
+            self._times.add((self.family, kind, 'hand'), (row.get('start_seconds') or 0.0)+row['receive_seconds'])
+        # A wait is charged with its own batch: one for a batch still held is not yet set against it.
+        self.totals['waited_seconds'] += row['waited_seconds']
+        if 'overhead_seconds' in row:
+            overhead = row['overhead_seconds']
+            self._attributed_overhead += overhead
+        else:
+            non_waited = 0.0 if session is None else sum(seconds for name, seconds in session.seconds.items() if name != 'waited')
+            overhead = max(0.0, non_waited-self._attributed_overhead)
+            self._attributed_overhead += overhead
+        compact = (body, row['waited_seconds'], row.get('avoided_seconds', 0.0), overhead, bool(row.get('returned')))
+        if held is not None and not held.get('passed', False) and not self.closed:
+            held['completed'] = compact
+        else:
+            self._spans.pop(index, None)
+            self._ready.append((index, held, compact))
+
+    def _drain_ready(self):
+        """Settle every ready completed batch into schedule totals and rescale expectations."""
+        settled = False
+        while self._ready:
+            settled = True
+            index, held, (body, waited, avoided, overhead, returned) = self._ready.popleft()
+            plain, known, prefix, _ = self._plans.pop(index, (0.0, 0.0, 0.0, 0.0))
+            if held is not None and held.get('checkpoint_excluded', False):
                 self.totals['judged'] += 1
+                self._probation_spent += waited+overhead
                 continue
-            if plain >= RATED*self.target:
+            self.totals['avoided_seconds'] += avoided
+            if returned:
+                surprise = body is not None and max(0.0, body-known-prefix) > SCALE[1]*max(plain, RATED*self.target)
+            elif body is not None and plain >= RATED*self.target:
                 ratio = max(0.0, body-known-prefix)/plain
                 self._times.add((self.family, 'worker', 'slowdown'), ratio)
-                if ratio > SCALE[1]:
-                    # Longer than the rescaling can express: a surprise, not a verdict on batches.
-                    self.totals['surprises'] += 1
-                    self.totals['waited_seconds'] -= row['waited_seconds']
-                    continue
+                surprise = ratio > SCALE[1]
+            else:
+                surprise = False
+            if surprise:
+                self.totals['surprises'] += 1
+                continue
             self.totals['judged'] += 1
-            # The share of the worker's seconds that the parent's own exact prefix would not have paid.
-            self.totals['avoided_seconds'] += body*cost/(cost+prefix)
-        self._rescale()
-        spent = self.totals['waited_seconds']+sum(
-            seconds for name, seconds in session.seconds.items() if name != 'waited')
-        if self.totals['judged'] >= PROBATION and self.totals['avoided_seconds'] < spent:
-            self._stop('batches are not paying', '%d finished batch(es) took %.3f s off the parent and cost it %.3f s'
-                       % (self.totals['judged'], self.totals['avoided_seconds'], spent))
+            self._probation_avoided += avoided
+            self._probation_spent += waited+overhead
+        if settled:
+            self._rescale()
+            if self.totals['judged'] >= PROBATION and self._probation_avoided < self._probation_spent:
+                self._stop('batches are not paying', '%d finished batch(es) took %.3f s off the parent and cost it %.3f s'
+                           % (self.totals['judged'], self._probation_avoided, self._probation_spent))
+
+    def _on_finish(self, row):
+        if self._guard(self._capture_row, row, self.session) is not _FAILED and self.closed:
+            self._guard(self._drain_ready)
+
+    def _settle(self, session):
+        """Fold newly finished batches: realised seconds rescale expectations and may stop the schedule."""
+        if not self._uses_on_finish:
+            self._captured &= {row['index'] for row in session.log}
+            for row in session.log:
+                index = row['index']
+                if index not in self._captured:
+                    self._captured.add(index)
+                    self._capture_row(row, session)
+        self._drain_ready()
 
     def _defer(self):
         """Only the machine gates refused the first session: look again later, a bounded number of times."""
@@ -888,20 +1000,38 @@ class Schedule:
             self.detail = None if detail is None else str(detail)[:400]
             self.reasons[reason] = self.reasons.get(reason, 0)+1
 
+    def stop_planning(self):
+        """Stop planning or starting new batches while leaving open-batch settlement intact."""
+        self._closing = True
+
     def close(self):
         """End of the pass: nothing more is planned. The owner closes the session itself."""
         if self.closed:
             return
         self.closed = True
+        self._closing = True
         if self.session is None and self._deferrals and self.stopped is None:
             # Ended while a deferred first open was pending: as before deferral, no session was opened.
             self._stop('session not opened', 'the pass ended before a deferred first session opened '
                        '(%d machine-gate refusal(s))' % self._deferrals)
+        for index, span in list(self._spans.items()):
+            span['batch'] = None
+            span['passed'] = True
+            completed = span.pop('completed', None)
+            if completed is not None:
+                self._spans.pop(index, None)
+                self._ready.append((index, span, completed))
         try:
             if self.session is not None:
                 self._settle(self.session)
+            else:
+                self._drain_ready()
         except Exception:
             pass
+        if not self._uses_on_finish:
+            self._spans.clear()
+            self._plans.clear()
+        self._captured.clear()
         self.ahead.clear()
         self.live.clear()
         self.pending.clear()

@@ -203,6 +203,16 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev99](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev99) - 2026-12-01
+
+### Optimisations
+
+- Size fresh and returned rolling-worker batches against the worker's `cutoff_seconds` body limit (`cost + prefix`) from the first launch, share `_price_member` and `_batch_fits` across fresh and pending dispatch, and gate shortcut-dominated windows where duplicated shortcut prefixes match or exceed expected integrator work.
+
+### Bugfixes
+
+- Credit frozen per-member avoided-parent estimates once on successful adoption (`result is not None`) across both cut and uncut `BatchParallelSession` batches, deliver completions directly via `on_finish` onto open scheduler spans, settle after confirmed `session.close()` in `_Rolling.close()`, and separate probation verdicts from visible `waited_seconds` and `avoided_seconds` totals (verified on focused scheduler, dispatch, and retained profile controls; controlled full-interval verification and scientific acceptance remain separate).
+
 ## [0.1.0.dev98](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev98) - 2026-12-01
 
 ### Bugfixes

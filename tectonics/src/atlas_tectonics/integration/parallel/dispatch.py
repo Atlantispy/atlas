@@ -1330,13 +1330,14 @@ class BatchParallelSession(InterfaceParallelSession):
         # Only the rolling interface owner supplies this private execution limit.
         self.batch_seconds, self.handbacks, self.returned = batch_seconds, deque(), set()
         self.log = deque(maxlen=BATCH_LOG)
-        self.on_wait = None
+        self.on_wait = self.on_finish = None
         self.cause = None       # why the session revoked itself, if it did
         self.stats.update(jobs=0, results=0, decided=0, refused=0, retired=0, peak_child_ledger=0)
         if batch_seconds is not None:
             self.stats['returned'] = 0
         # Parent seconds spent on the optional route, for the scheduler's own accounting.
         self.seconds = dict(launch=0.0, receive=0.0, adopt=0.0, waited=0.0)
+        self._refused_launch_seconds = 0.0
         # Kept workers: each holds its own baseline for its life; off is the one-shot path.
         self.keep, self.kept, self._homes = keep_workers, [], 0
         if keep_workers:
@@ -1477,6 +1478,7 @@ class BatchParallelSession(InterfaceParallelSession):
         if owner is None or self.closed or not jobs:
             return None
         begun = time.perf_counter()
+        launched = None
         try:
             with owner.condition:
                 if owner.state != 'ACTIVE' or self.running() >= self.workers:
@@ -1487,12 +1489,19 @@ class BatchParallelSession(InterfaceParallelSession):
                     # Nothing is held yet: these jobs simply stay with the parent.
                     self.last_error = str(error)[:4096]
                     return None
-                return self._start(requests, tokens, inputs, timeout)
+                launched = self._start(requests, tokens, inputs, timeout)
+                return launched
         except Exception as error:
             error.__traceback__ = None
             self.last_error = str(error)[:4096]
         finally:
-            self.seconds['launch'] += time.perf_counter()-begun
+            elapsed = time.perf_counter()-begun
+            self.seconds['launch'] += elapsed
+            if launched is not None:
+                launched['launch_seconds'] = elapsed+self._refused_launch_seconds
+                self._refused_launch_seconds = 0.0
+            else:
+                self._refused_launch_seconds += elapsed
         self.cause = self.cause or 'launch failure'
         owner.revoke()
         return None
@@ -1600,7 +1609,8 @@ class BatchParallelSession(InterfaceParallelSession):
                 dispatch=OwnedBatchDispatch(binding), inputs=inputs, requests=requests, tokens=tokens,
                 binding=binding, digest=hashlib.sha256(binding.encoded).hexdigest(), path=str(path),
                 timeout=timeout, answers=None, left=len(requests), failed=False, results=0, decided=0,
-                adopted=0, declined=0, clock=[0.0])
+                adopted=0, declined=0, clock=[0.0], avoided_seconds=0.0, avoided_estimates=None,
+                adopt_seconds=0.0, launch_seconds=0.0)
             if self.pool is None:
                 self.pool = ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix='atlas-batch')
             # From here the stop path owns the batch: it confirms the child before any release.
@@ -1698,14 +1708,20 @@ class BatchParallelSession(InterfaceParallelSession):
         batch['left'] -= 1
         result, failed = None, False
         if type(answer) is bytes:
-            if type(self) is BatchParallelSession and not self.wall and self.batch_seconds is not None:
-                try:
-                    result = self._adopt(batch, index, request, budget, answer, receipt_request=batch['tokens'][index])
-                finally:
-                    batch['requests'][index] = None
-            else:
-                result = self._adopt(batch, index, request, budget, answer)
+            adopt_begun = time.perf_counter()
+            try:
+                if type(self) is BatchParallelSession and not self.wall and self.batch_seconds is not None:
+                    try:
+                        result = self._adopt(batch, index, request, budget, answer, receipt_request=batch['tokens'][index])
+                    finally:
+                        batch['requests'][index] = None
+                else:
+                    result = self._adopt(batch, index, request, budget, answer)
+            finally:
+                batch['adopt_seconds'] += time.perf_counter()-adopt_begun
             failed = result is None
+            if result is not None and batch['avoided_estimates'] is not None:
+                batch['avoided_seconds'] += batch['avoided_estimates'][index]
         elif answer == 'declined':
             self.stats['declined'] += 1
             batch['declined'] += 1
@@ -1852,13 +1868,16 @@ class BatchParallelSession(InterfaceParallelSession):
         self.stats['peak_child_rss'] = max(self.stats['peak_child_rss'], child.peak_rss)
         self.stats['peak_child_ledger'] = max(self.stats['peak_child_ledger'], child.ledger_peak or 0)
         self.stats['retired'] += 1
-        self.log.append(dict(index=batch['index'], jobs=len(batch['tokens']), results=batch['results'],
+        overhead_seconds = (batch.get('launch_seconds') or 0.0)+(batch.get('receive_seconds') or 0.0)+batch['adopt_seconds']
+        row = dict(index=batch['index'], jobs=len(batch['tokens']), results=batch['results'],
             decided=batch['decided'], adopted=batch['adopted'], declined=batch['declined'],
             failed=batch['failed'], total_seconds=child.elapsed, body_seconds=child.body_seconds,
             peak_rss=child.peak_rss, ledger_peak=child.ledger_peak, waited_seconds=batch['clock'][0],
             start_seconds=batch.get('start_seconds'),
             receive_seconds=batch.get('receive_seconds'), stop_seconds=child.stop_seconds,
-            **({'returned': batch['returned']} if 'returned' in batch else {})))
+            avoided_seconds=batch['avoided_seconds'], overhead_seconds=overhead_seconds,
+            **({'returned': batch['returned']} if 'returned' in batch else {}))
+        self.log.append(row)
         # A queued cut already owns its one-way suffix snapshot. An unreceived batch
         # instead discards its still-owned snapshot only after confirmed termination.
         batch.pop('schedule', None)
@@ -1868,8 +1887,10 @@ class BatchParallelSession(InterfaceParallelSession):
         if dispatch is not None:
             dispatch._future = None
         batch['dispatch'] = batch['binding'] = None
-        batch['answers'] = batch['inputs'] = batch['requests'] = batch['tokens'] = None
+        batch['answers'] = batch['inputs'] = batch['requests'] = batch['tokens'] = batch['avoided_estimates'] = None
         shutil.rmtree(batch['path'], ignore_errors=True)
+        if self.on_finish is not None:
+            self.on_finish(row)
 
     def retire(self, batch):
         """Stop and return one batch the parent has passed; an unconfirmed stop propagates."""
@@ -1972,7 +1993,7 @@ class BatchParallelSession(InterfaceParallelSession):
             self.storage = None
         # The decode cache names issued supports: a closed session keeps none alive.
         self._facts.clear()
-        self.on_wait = None
+        self.on_wait = self.on_finish = None
         self.closed = True
 
 from atlas_tectonics._private.integration.geometry.partition_routing_patch import (CompactSupport, compact_transport, support_header,

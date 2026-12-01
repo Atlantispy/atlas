@@ -1203,6 +1203,8 @@ class _Rolling:
             self.schedule = RB.Schedule(session=self._open, estimate=self._expect, beyond=self._beyond,
                 gate=self._current, shippable=self._shippable, weigh=self._weigh,
                 capacity=D.MAX_BATCH_INPUT, adoption=self.adoption,
+                share=self._share,
+                cutoff_seconds=policy.batch_seconds if self.family == 'interface' else None,
                 workers=policy.workers, batch_seconds=policy.batch_seconds, batch_jobs=policy.batch_jobs,
                 horizon=policy.horizon, minimum_seconds=policy.minimum_seconds,
                 family=self.family, benefit_ratio=policy.benefit_ratio,
@@ -1247,6 +1249,13 @@ class _Rolling:
                 row[0], row[1], row[2], self.policy.minimum_samples,
                 ceiling=ceiling)
         return self.cache[label]
+
+    def _share(self, label):
+        row = self.rows.get(label)
+        if row is None:
+            return None
+        total = row[0]+row[1]
+        return row[1]/total if total else None
 
     def _learn(self, label, integrator, seconds):
         row = self.rows.get(label)
@@ -1407,11 +1416,13 @@ class _Rolling:
         # The weights name issued supports: a closed pass keeps none alive.
         self.identities.clear()
         if self.schedule is not None:
-            self.schedule.close()
+            self.schedule.stop_planning()
         session = self.session
         if session is not None and not session.closed:
             # An unconfirmed worker shutdown propagates from here, as from any session.
             session.close()
+        if self.schedule is not None:
+            self.schedule.close()
 
     def summary(self):
         """The pass's bounded report; called once, after close()."""
