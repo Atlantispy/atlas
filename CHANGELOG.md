@@ -203,6 +203,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev110](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev110) - 2026-12-01
+
+### Optimisations
+
+- Add column-only `CompactMesh.{cell_logical_id,cell_physical_id,cell_ids_pair,cell_centroid_rationals,cell_support_id}` helpers (`mesh_tables.py`) wired into `mesh_patch.prepare_indexed_inputs` (plus `_descriptor_data` for `native_issuer._bind_indexed_owner_call`), `physical_order._issued_key_reader`, and `indexed_runtime` / `joined_consumer`; pass trusted `mpq` coordinates with on-demand `moment_face` `vertices_m` expansion across `heat_payload_indexed_patch`, `private_heat_functionals_kernel_r5._prepare`, `functionals_parallel`, and `private_heat_polygon_moment_inventory_r4`; bind immutable values and metadata to exact `seal` bytes via `finish_issue_owned._attach_issued_bundle` (`try_reserve` before construction, added to `process_meter.KEPT`) for `blob is bundle.seal` reuse in `native_projection` / `projection_numerics` with `R.decoded` fallback; add `record_tables._ExactRationalPair` and chunked halving reservations in `heat_ledger_issuer_patch.exact_rows` and `live_spatial_patch.CellSink` / `RecordBuilder`; mint `CompactHeatSnapshot._computed_seal` only in `from_components` (`expected_result_id is None`, after `own_field` freezes fields) for `snapshot_store.save`; and pass Pass-1 sorted `float64` `_projected_fields` from `joined_consumer.J.finish` through `SpatialOwner.finish` into `spatial_indexed_patch.issue` (verified with `verify_u13.py`, `65/65` focused suites, and coding-safety checks; controlled full-interval verification and scientific acceptance remain separate).
+
 ## [0.1.0.dev109](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev109) - 2026-12-01
 
 ### Optimisations

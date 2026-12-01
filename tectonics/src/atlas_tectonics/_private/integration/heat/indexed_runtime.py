@@ -40,21 +40,45 @@ def ordered_cell_ids(geometry, *, cancel=None):
     else:
         for index in range(view.cell_count):
             R.check(cancel)
-            owned = view.cell(index)
-            yield owned.value['cell_id']
+            yield view.cell_id(index)
 
 
 class _Cell:
-    __slots__ = ('owner',)
+    __slots__ = ('_view', '_index', '_owner')
 
-    def __init__(self, owner):
-        self.owner = owner
+    def __init__(self, view, index):
+        self._view, self._index, self._owner = view, index, None
+
+    def _owned(self):
+        if self._owner is None:
+            self._owner = self._view.cell(self._index)
+        return self._owner.value
 
     def __getitem__(self, name):
-        return self.owner.value[name]
+        if name == 'cell_id':
+            return self._view.cell_id(self._index)
+        if name == 'logical_cell_id':
+            ident = self._view.cell_logical_id(self._index)
+            if ident is not None:
+                return ident
+        elif name == 'physical_cell_id':
+            ident = self._view.cell_physical_id(self._index)
+            if ident is not None:
+                return ident
+        return self._owned()[name]
 
     def get(self, name, default=None):
-        return self.owner.value.get(name, default)
+        if name == 'cell_id':
+            return self._view.cell_id(self._index)
+        if name == 'logical_cell_id':
+            ident = self._view.cell_logical_id(self._index)
+            if ident is not None:
+                return ident
+        elif name == 'physical_cell_id':
+            ident = self._view.cell_physical_id(self._index)
+            if ident is not None:
+                return ident
+        return self._owned().get(name, default)
 
 
 class _Cells:
@@ -68,7 +92,7 @@ class _Cells:
 
     def __iter__(self):
         for index in range(len(self)):
-            yield _Cell(self.view.cell(index))
+            yield _Cell(self.view, index)
 
 
 class _MeshRows:

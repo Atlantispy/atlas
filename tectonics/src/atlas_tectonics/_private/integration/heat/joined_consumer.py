@@ -184,12 +184,14 @@ def grouped_account(value, owner, step, mesh, *, cancel=None):
                     meta['exact_outward_boundary_energy_j'], budget=owner._budget, cancel=cancel)
 
 
-def _grouped_account_records(value, owner, step, mesh, *, graph, transported, metric, prior, cancel=None):
+def _grouped_account_records(value, owner, step, mesh, *, graph, transported, metric, prior, cancel=None, logical_ids=None):
     """Owned canonical global projection; complete ledger remains on value."""
     with R.workspace(owner._budget, 65536+4096*len(graph['cells']), cancel=cancel,
                      category='private-joined-account-index'):
         positions = {key: i for i,key in enumerate(transported['cell_ids'])}
-        old = [transported['exact_stocks']['enthalpy_j'][positions[row['logical_cell_id']]] for row in metric['cells']]
+        if logical_ids is None:
+            logical_ids = [row['logical_cell_id'] for row in metric['cells']]
+        old = [transported['exact_stocks']['enthalpy_j'][positions[cid]] for cid in logical_ids]
         public = LIVE_SPATIAL.float_sequence(value.array('enthalpy_j'),
             scope=EXCHANGE_RECORD.required_scope(owner))
         residuals = transported['exact_projection_accounts']['enthalpy_j'][:len(graph['cells'])]
@@ -211,10 +213,11 @@ The heat result remains private; this is not whole-method resource admission.
         old = owner._bound(step.parent)
         transported = _live_inputs.enter_context(LIVE_SPATIAL.transport_access(step.result, scope=EXCHANGE_RECORD.required_scope(owner)))
         metric = INDEXED.mesh_rows(mesh)
-        thermal = {row['logical_cell_id']: i for i,row in enumerate(metric['cells'])}
+        logical_ids = [row['logical_cell_id'] for row in metric['cells']]
+        thermal = {cid: i for i, cid in enumerate(logical_ids)}
         with _grouped_account_records(heat, owner, step, mesh, graph=graph,
                 transported=transported, metric=metric,
-                prior=old['projection_accounts']['enthalpy_j'], cancel=cancel) as grouped:
+                prior=old['projection_accounts']['enthalpy_j'], cancel=cancel, logical_ids=logical_ids) as grouped:
             # Heat stays encoded: do NOT re-enter Python Fraction's huge LCM path.
             projection = {k: O._q(v) for k,v in old['projection_accounts'].items() if k != 'enthalpy_j'}
             physical_count = len(graph['cells'])
@@ -224,6 +227,13 @@ The heat result remains private; this is not whole-method resource admission.
                 # Each non-enthalpy projection column was read once, above.
                 LIVE_SPATIAL.release_columns(transported, 'exact_projection_accounts', keep=('enthalpy_j',))
             exact, native, cells = transported['exact_stocks'], collar_advance.state.fields, LIVE_SPATIAL.cell_sink(owner, cancel)
+            streamed_cells = type(cells) is LIVE_SPATIAL.CellSink
+            if streamed_cells:
+                from atlas_tectonics._private.codecs.record_tables import _ExactRationalPair
+                projected_rows = []
+            else:
+                projected_rows = None
+            heat_enthalpy = heat.array('enthalpy_j')
             for at,row in enumerate(graph['cells']):
                 R.check(cancel)
                 volume = O._q(row['end_volume_m3'])
@@ -231,7 +241,8 @@ The heat result remains private; this is not whole-method resource admission.
                 if volume == 0:
                     continue
                 hi = thermal[row['cell_id']]
-                fields['enthalpy_j'] = O.Q(float(heat.array('enthalpy_j')[hi]))
+                enthalpy_float = float(heat_enthalpy[hi])
+                fields['enthalpy_j'] = O.Q(enthalpy_float)
                 if row['kind'] == 'collar':
                     ni = row['index']
                     for name in owner._names:
@@ -240,8 +251,19 @@ The heat result remains private; this is not whole-method resource admission.
                                       if name.startswith('component_mass_kg:') else native.array(name).flat[ni])
                             projection[name] += fields[name]-O.Q(float(actual))
                 else:
-                    cells.append(dict(cell_id=row['cell_id'], source_key=row['source_key'],
-                        volume_m3=O._enc(volume), exact={k: O._enc(v) for k,v in fields.items()}))
+                    if streamed_cells:
+                        enthalpy_proj = 0.0 if enthalpy_float == 0.0 else enthalpy_float
+                        projected_rows.append((
+                            row['cell_id'],
+                            tuple(enthalpy_proj if k == 'enthalpy_j' else O._project(fields[k]) for k in owner._names),
+                            O._project(volume),
+                        ))
+                        cells.append(dict(cell_id=row['cell_id'], source_key=row['source_key'],
+                            volume_m3=_ExactRationalPair(volume.numerator, volume.denominator),
+                            exact={k: _ExactRationalPair(v.numerator, v.denominator) for k, v in fields.items()}))
+                    else:
+                        cells.append(dict(cell_id=row['cell_id'], source_key=row['source_key'],
+                            volume_m3=O._enc(volume), exact={k: O._enc(v) for k,v in fields.items()}))
                     if graph.get('physical_geometry_family') == 'differential-plate-component-partition-v1':
                         cast(dict, cells[-1])['geometry_volume_error_m3'] = row['geometry_volume_error_m3']
             if LIVE_SPATIAL.EARLY_RELEASE:
@@ -251,6 +273,16 @@ The heat result remains private; this is not whole-method resource admission.
                 LIVE_SPATIAL.release_columns(transported, 'exact_stocks', keep=('enthalpy_j',))
             end = float(O._q(graph['end_time_s']))
             LIVE_SPATIAL.sort_cells(cells)
+            projected_fields = None
+            if streamed_cells:
+                projected_rows.sort(key=lambda item: item[0])
+                names = owner._names
+                projected_fields = {
+                    name: O.np.asarray([entry[1][pos] for entry in projected_rows], dtype=O.np.float64)
+                    for pos, name in enumerate(names)
+                }
+                projected_fields['volume_m3'] = O.np.asarray([entry[2] for entry in projected_rows], dtype=O.np.float64)
+                del projected_rows
             accounts = {k: O._enc(v) for k,v in projection.items()}
             accounts['enthalpy_j'] = list(grouped.value['account'])
             record = dict(schema='atlas.spatial-exterior-state.v1', owner_id=owner.owner_id,
@@ -264,8 +296,8 @@ The heat result remains private; this is not whole-method resource admission.
             if owner._measure_policy is not None:
                 record['measure_policy'] = owner._measure_policy
                 record['native_material_quadrature_m3'] = [O._enc(O.Q(float(v))) for v in native.array(O.B_NAME).flat]
-            state = owner._issue(record)
-            del record, cells, old, metric, thermal, native, exact
+            state = owner._issue(record, _projected_fields=projected_fields)
+            del record, cells, old, metric, thermal, native, exact, projected_fields, logical_ids, heat_enthalpy
             exchange = dict(schema=EXCHANGE_SCHEMA, owner_id=owner.owner_id,
                 parent_state_id=step.parent.state_id, collar_state_id=collar_advance.state.result_id,
                 source_flow_stage_id=step.source.result_id, source_audit_id=step.source.source_stage.source_audit.result_id,

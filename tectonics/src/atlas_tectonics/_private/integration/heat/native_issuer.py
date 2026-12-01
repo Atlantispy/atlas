@@ -297,32 +297,44 @@ def _bind_indexed_owner_call(owner, step, mesh, *, g, t, origin, target,
         heat_capacity_j_kg_k=owner._collar._native._material.heat_capacity_j_kg_k,
         conductivity_w_m_k=owner._definition['conductivity_w_m_k'],
         boundary=boundary, budget=owner._budget, cancel=cancel)
-    descriptor = prepared.descriptor()
-    data = cast(dict, descriptor.value)
+    immutable = getattr(prepared, '_descriptor_data', None)
+    if immutable is not None:
+        descriptor = None
+        cell_ids = list(immutable['cell_ids'])
+        boundary_map = {k: list(v) for k, v in immutable['boundary'].items()}
+        k_value = immutable['conductivity_w_m_k']
+        cp_value = immutable['heat_capacity_j_kg_k']
+    else:
+        descriptor = prepared.descriptor()
+        data = cast(dict, descriptor.value)
+        cell_ids = data['cell_ids']
+        boundary_map = data['boundary']
+        k_value = data['conductivity_w_m_k']
+        cp_value = data['heat_capacity_j_kg_k']
     # Preparation's scratch was released on return. Fund the new plan/list
     # containers separately before constructing them; this frame retains the
     # allocation if an escaping exception keeps any of those objects alive.
     assembly = INDEXED_INPUTS._Allocation(owner._budget,
-        65536+256*len(data['cell_ids']), 'indexed-heat-owner-call-assembly')
+        65536+256*len(cell_ids), 'indexed-heat-owner-call-assembly')
     arrays = {name: prepared.array(name) for name in
               ('enthalpy_j', 'capacity_j_k', 'source_w')}
     plan = dict(schema='atlas.private.composed-heat-plan.r1', method_id=METHOD,
         geometry_id=cast(MimeticGeometry, prepared.geometry).geometry_id,
-        conductivity_w_m_k=[data['conductivity_w_m_k']]*len(arrays['enthalpy_j']),
+        conductivity_w_m_k=[k_value]*len(arrays['enthalpy_j']),
         absolute_residual_target=_enc(target), absolute_residual_target_decimal=target_text,
-        original_target=_target_provenance(absolute_residual_target), boundary=data['boundary'],
+        original_target=_target_provenance(absolute_residual_target), boundary=boundary_map,
         endpoint_face_trace_status=N.A.TRACE_STATUS)
     meta = dict(schema='atlas.private.composed-owner-call.r1', owner_id=owner.owner_id,
         owner_definition_id=_hash(owner._definition),
-        heat_capacity_j_kg_k=data['heat_capacity_j_kg_k'],
+        heat_capacity_j_kg_k=cp_value,
         state_id=step.result.result_id, source_stage_id=step.source.result_id,
         graph_id=step.graph.geometry_id, thermal_mesh_id=mesh.geometry_id,
-        duration_s=float(step.source.duration_s), cell_ids=data['cell_ids'],
+        duration_s=float(step.source.duration_s), cell_ids=cell_ids,
         source_policy='already-booked-transport; zero added heat source',
         native_origin_signature=origin)
     out = _make_call(meta, arrays, prepared.geometry, execution, plan,
                      (owner, step, mesh, step.result._snapshot))
-    del meta, plan, arrays, data, descriptor, prepared
+    del meta, plan, arrays, cell_ids, boundary_map, descriptor, prepared
     del assembly
     return out
 
@@ -430,7 +442,8 @@ def _advance_verified(call, meta, plan, cancel, metadata_binding):
                     call._budget, fixture=call._fixture, supplied=call._record_scope if call._fixture else None),
                 sealed_output=sealed_output)
         finally:
-            sealed_output.clear()
+            from atlas_tectonics._private.integration.heat.finish_issue_owned import _clear_sealed_output
+            _clear_sealed_output(sealed_output)
         del values
         # The solve result and its unread diagnostics end here: projection
         # verified and decoded its own independent copy (verified_private).
@@ -518,7 +531,8 @@ def _advance_legacy_packaging_verified(call, meta, plan, cancel, metadata_bindin
                 absolute_residual_target=_q(plan['absolute_residual_target']), budget=call._budget, cancel=cancel,
                 sealed_output=sealed_output)
         finally:
-            sealed_output.clear()
+            from atlas_tectonics._private.integration.heat.finish_issue_owned import _clear_sealed_output
+            _clear_sealed_output(sealed_output)
         with projection_owner:
             projected, private = projection_owner.value
             fixed, powers = {}, {}

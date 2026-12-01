@@ -13,9 +13,10 @@ and joined finish still embeds a full thermal_mesh. Neither is bypassed here.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 import json
+from types import MappingProxyType
 
 import numpy as np
 from typing import TYPE_CHECKING, cast
@@ -54,6 +55,7 @@ class IndexedHeatPreparation:
     _metadata: bytes
     _fields: tuple
     _budget: object
+    _descriptor_data: object = field(default=None, repr=False, compare=False)
 
     @property
     def may_advance(self):
@@ -116,14 +118,20 @@ def prepare_indexed_inputs(mesh, graph, transported, *, graph_id, funding_id,
     duration = float(duration_s)
     positive = {r['cell_id'] for r in g['cells'] if _q(r['end_volume_m3']) > 0}
     logical, cell_ids = [], []
+    row = row_owner = None
     for index in range(view.cell_count):
         R.check(cancel)
-        row_owner = mesh.cell(index)
-        row = row_owner.value
+        cell_id, logical_id = view.cell_ids_pair(index)
+        if logical_id is None:
+            row_owner = mesh.cell(index)
+            row = row_owner.value
+            cell_id = row['cell_id']
+            logical_id = row['logical_cell_id']
+            row_owner = row = None
         # Copy the two small names into the admitted projection workspace;
         # no borrowed value outlives its OwnedRow reservation.
-        logical.append(row['logical_cell_id'].encode('ascii').decode('ascii'))
-        cell_ids.append(row['cell_id'].encode('ascii').decode('ascii'))
+        logical.append(logical_id.encode('ascii').decode('ascii'))
+        cell_ids.append(cell_id.encode('ascii').decode('ascii'))
     boundary = {} if boundary is None else dict(boundary)
     # Required faces are already authenticated integer references, not a
     # hidden header/list export. Access retains the actual sealed view.
@@ -163,11 +171,16 @@ def prepare_indexed_inputs(mesh, graph, transported, *, graph_id, funding_id,
     retained = _Allocation(budget, len(raw_meta)+sum(a.nbytes for a in arrays.values())+4096,
                            'indexed-heat-inputs-retained')
     fields = tuple((key, _Bytes(value.tobytes(), retained)) for key, value in arrays.items())
-    result = IndexedHeatPreparation(geometry, mesh, _Bytes(raw_meta, retained), fields, budget)
+    immutable_meta = MappingProxyType({
+        **meta,
+        'cell_ids': tuple(cell_ids),
+        'boundary': MappingProxyType({fid: tuple(entry) for fid, entry in boundary.items()}),
+    })
+    result = IndexedHeatPreparation(geometry, mesh, _Bytes(raw_meta, retained), fields, budget, immutable_meta)
     R.check(cancel)
     # Held failures keep scratch and row/header owners in this frame. Success
     # discards all scratch-only containers before releasing that reservation.
-    del arrays, raw_meta, meta, row, row_owner, header_owner, m
+    del arrays, raw_meta, meta, immutable_meta, row, row_owner, header_owner, m
     del ids, columns, positive, logical, cell_ids, old, capacity, boundary
     del scratch
     return result

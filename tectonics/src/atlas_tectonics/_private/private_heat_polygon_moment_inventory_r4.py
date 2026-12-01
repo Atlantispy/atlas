@@ -17,6 +17,9 @@ from atlas_tectonics._private import private_heat_owned_value_r4 as RETAIN
 
 
 def second_moment(face, *, budget, cancel=None):
+    if 'vertices_m' not in face and '_indexed_view' in face:
+        from atlas_tectonics._private.integration.heat import heat_payload_indexed_patch as _INDEXED_PAYLOAD
+        face = _INDEXED_PAYLOAD.moment_face(face)
     owner = M.second_moment(face, budget=budget, cancel=cancel)
     try:
         return RETAIN.transfer(owner, budget=budget, cancelled=cancel,

@@ -19,15 +19,69 @@ identity hashes the canonical record with the result_id field omitted.
 """
 
 from concurrent.futures import CancelledError
+from contextlib import ExitStack
+from dataclasses import dataclass, field
 from hashlib import sha256
 import math
 import sys
+from types import MappingProxyType
+import weakref
 
 from atlas_tectonics._private.integration.heat import correction_owned as O
 from atlas_tectonics._private.integration.heat import finish_entry_arithmetic as E
 from atlas_tectonics._private.integration.heat import finish_codec_inventory as C
 from atlas_tectonics._private import private_heat_finish_kernel_r3 as K
 from atlas_tectonics._private.integration.heat import process_meter as METER
+
+
+@dataclass(frozen=True, slots=True, weakref_slot=True)
+class _IssuedSealBundle:
+    """Immutable sealed forward result and values bound to exact _sealed bytes."""
+    seal: bytes
+    result_id: str
+    method_id: str
+    face_ids: tuple
+    physical_faces: tuple
+    old_energy: tuple
+    capacity: tuple
+    source_energy: tuple
+    corrected_energy_exact: tuple
+    enthalpy_j: tuple
+    temperature_k: tuple
+    boundary_temperature: MappingProxyType
+    prescribed_boundary_energy: MappingProxyType
+    exact_cell_residual: tuple
+    stock_projection_residual: tuple
+    public_cell_residual: tuple
+    target: object
+    source_total: object
+    outward: object
+    _workspace: object = field(default=None, repr=False, compare=False)
+    _finalizer: object = field(default=None, repr=False, compare=False)
+
+    def close(self):
+        finalizer = self._finalizer
+        if finalizer is not None:
+            object.__setattr__(self, '_finalizer', None)
+            finalizer.detach()
+        workspace = self._workspace
+        if workspace is not None:
+            object.__setattr__(self, '_workspace', None)
+            workspace.__exit__(None, None, None)
+
+
+def _close_bundle_workspace(workspace):
+    workspace.__exit__(None, None, None)
+
+
+def _clear_sealed_output(sealed_output):
+    if sealed_output is None:
+        return
+    for entry in sealed_output:
+        closer = getattr(entry, 'close', None)
+        if closer is not None:
+            closer()
+    sealed_output.clear()
 
 
 METHOD = 'private:standalone-conservative-physical-face-finish-r7'
@@ -225,10 +279,76 @@ def _issue(ar, old, cap, new, faces, face_ids, source, retained, target, fixed, 
     # A declared single step of a metered call, at the codec inventory's own figure.
     with METER.burst(ar.workspace.lease.budgets[0], ar.codec.total_bytes):
         sealed = _seal_record(record, check)
-        result = K.PrivateNumericalResult(sealed)
-        if sealed_output is not None:
-            sealed_output.append(sealed)
-        return result
+        return K.PrivateNumericalResult(sealed)
+
+
+def _bundle_retained_bytes(record, sealed):
+    scalars = (
+        record['old_energy'], record['capacity'], record['source_energy'],
+        record['corrected_energy_exact'], record['exact_cell_residual'],
+        record['stock_projection_residual'], record['public_cell_residual'],
+    )
+    phys_faces = record['physical_faces']
+    boundary_t = record['boundary_temperature']
+    boundary_q = record['prescribed_boundary_energy']
+    return (
+        8192 + 256 * (len(record['old_energy']) + len(phys_faces))
+        + 128 * (len(boundary_t) + len(boundary_q))
+        + len(sealed)
+        + sum(sys.getsizeof(v) for seq in scalars for v in seq)
+        + sum(sys.getsizeof(amount) for _, _, amount in phys_faces)
+        + sum(sys.getsizeof(v) for v in boundary_q.values())
+        + sum(sys.getsizeof(v) for v in boundary_t.values())
+        + sum(sys.getsizeof(record[k]) for k in (
+            'independently_supplied_absolute_residual_target',
+            'exact_global_source_energy',
+            'exact_global_outward_energy',
+        ))
+    )
+
+
+def _attach_issued_bundle(sealed_output, record, sealed, budget):
+    retained_bytes = _bundle_retained_bytes(record, sealed)
+    bundle_stack = ExitStack()
+    try:
+        admitted = bundle_stack.enter_context(
+            budget.try_reserve(retained_bytes, category='heat-issued-seal-bundle')
+        )
+    except BaseException:
+        bundle_stack.close()
+        raise
+    if not admitted:
+        bundle_stack.close()
+        return
+    try:
+        bundle = _IssuedSealBundle(
+            seal=sealed,
+            result_id=record['result_id'],
+            method_id=record['method_id'],
+            face_ids=tuple(record['face_ids']),
+            physical_faces=tuple((i, j, amount) for i, j, amount in record['physical_faces']),
+            old_energy=tuple(record['old_energy']),
+            capacity=tuple(record['capacity']),
+            source_energy=tuple(record['source_energy']),
+            corrected_energy_exact=tuple(record['corrected_energy_exact']),
+            enthalpy_j=tuple(record['enthalpy_j']),
+            temperature_k=tuple(record['temperature_k']),
+            boundary_temperature=MappingProxyType(dict(record['boundary_temperature'])),
+            prescribed_boundary_energy=MappingProxyType(dict(record['prescribed_boundary_energy'])),
+            exact_cell_residual=tuple(record['exact_cell_residual']),
+            stock_projection_residual=tuple(record['stock_projection_residual']),
+            public_cell_residual=tuple(record['public_cell_residual']),
+            target=record['independently_supplied_absolute_residual_target'],
+            source_total=record['exact_global_source_energy'],
+            outward=record['exact_global_outward_energy'],
+            _workspace=bundle_stack,
+        )
+        object.__setattr__(bundle, '_finalizer',
+                           weakref.finalize(bundle, _close_bundle_workspace, bundle_stack))
+    except BaseException:
+        bundle_stack.close()
+        raise
+    sealed_output.append(bundle)
 
 
 def _seal_record(record, check):
@@ -304,7 +424,10 @@ def issue(old, cap, new, faces, face_ids, source, retained, target, fixed, power
         # buffers no longer exist. Exceptions never take this return credit.
         ar.containers -= ar.codec.work_bytes
         ar.settle(ar.retained_record)
+        if _sealed_output is not None:
+            _attach_issued_bundle(_sealed_output, ar.retained_record, result._sealed, budget)
         return IssueOwner(result, owned)
     except BaseException:
+        _clear_sealed_output(_sealed_output)
         owned.__exit__(*sys.exc_info())
         raise

@@ -259,7 +259,7 @@ frame disappears before the returned result graph replaces its entire stack.
 
     try:
         stage('prepare-issued-metric-low')
-        startup = complete(GEOMETRY.prepare(geometry, k, boundary, budget=budget, cancel=check))
+        startup = complete(GEOMETRY.prepare(geometry, k, boundary, budget=budget, cancel=check, _trusted=True))
         normalized = startup.value['prepared']['boundary']
         temperatures = {fid for fid, (kind, _) in normalized.items() if kind == 'temperature'}
         powers = set(normalized)-temperatures
@@ -552,7 +552,8 @@ work; no old-generation credit precedes independent output admission.
         return OwnedAdvance(output, geometry)
     except BaseException:
         if _sealed_output is not None:
-            _sealed_output.clear()
+            from atlas_tectonics._private.integration.heat.finish_issue_owned import _clear_sealed_output
+            _clear_sealed_output(_sealed_output)
         if meter is not None:
             meter.fail()
         raise

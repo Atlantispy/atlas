@@ -161,8 +161,38 @@ def _reserve_issued_temperatures(ar, _temperatures, _stored, cap):
         ar.reserve(1075)
 
 
+def _reserve_exact(ar, value):
+    if type(value) is int:
+        bits = max(1, value.bit_length())
+    else:
+        bits = max(1, value.numerator.bit_length(), value.denominator.bit_length())
+    approx_decimal = (bits * 30103) // 100000 + 2
+    ar.reserve(max(ar.peak_bits, 4 * approx_decimal + 1))
+
+
+def _load_exact_array(ar, values, count):
+    result = ar.array(count)
+    for at, value in enumerate(values):
+        _reserve_exact(ar, value)
+        ar.put(result, at, value)
+    return result[1]
+
+
+def _verify_values(ar, values, expected, label, bundled):
+    if not bundled:
+        ar.encoded_equal(values, expected, label)
+        return
+    for at, (value, target) in enumerate(zip(values, expected, strict=True)):
+        ar.encoded_location = dict(array=label, index=at)
+        _reserve_exact(ar, target)
+        if not ar.equal(value, target):
+            raise ValueError('Returned '+label+' differs from the actual original values')
+
+
 def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt, target_value, *,
                face_arrays=_checked_face_arrays, check_temperatures=_check_temperatures):
+    from atlas_tectonics._private.integration.heat.finish_issue_owned import _IssuedSealBundle
+    bundled = type(record) is _IssuedSealBundle
     n, nf = len(old_values), len(incidence)
     old, cap, source = [ar.decoded_array(values, n) for values in (old_values, cap_values, source_values)]
     if any(not ar.less(0, e) or not ar.less(0, c) for e, c in zip(old, cap, strict=True)):
@@ -172,15 +202,24 @@ def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt,
     for i, value in enumerate(source):
         ar.put(src, i, ar.op('multiply', delta, value))
     source = src[1]
-    for values, key in ((old, 'old_energy'), (cap, 'capacity'), (source, 'source_energy')):
-        ar.encoded_equal(values, record[key], 'original stocks/capacities/sources')
+    expected_inputs = ((record.old_energy, 'old_energy'), (record.capacity, 'capacity'),
+                       (record.source_energy, 'source_energy')) if bundled else (
+                       (record['old_energy'], 'old_energy'), (record['capacity'], 'capacity'),
+                       (record['source_energy'], 'source_energy'))
+    for values, (expected, key) in zip((old, cap, source), expected_inputs, strict=True):
+        _verify_values(ar, values, expected, key, bundled)
     out, canonical = face_arrays(ar, record, n, nf)
     zero = ar.G.mpq(0)
     plus, minus = [[zero] for _ in range(n)], [[] for _ in range(n)]    # out = 0 + inflow - outflow
     outward = ar.G.mpq(0)
-    for f, ((_, j, pair), linked) in enumerate(zip(record['physical_faces'], incidence, strict=True)):
+    faces = record.physical_faces if bundled else record['physical_faces']
+    for f, ((_, j, pair), linked) in enumerate(zip(faces, incidence, strict=True)):
         ar.check()
-        amount = ar.decode(pair)
+        if bundled:
+            _reserve_exact(ar, pair)
+            amount = pair
+        else:
+            amount = ar.decode(pair)
         signed = amount if linked[0][1] == 1 else ar.neg(amount)
         ar.put(canonical, f, signed)
         for owner, sign in linked:
@@ -189,8 +228,10 @@ def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt,
             outward = ar.op('add', outward, amount)
     ar.cell_sums(plus, minus, into=out)
     del plus, minus
-    new = ar.decoded_array(record['corrected_energy_exact'], n)
-    stored, temperatures = record['enthalpy_j'], record['temperature_k']
+    new = (_load_exact_array(ar, record.corrected_energy_exact, n) if bundled
+           else ar.decoded_array(record['corrected_energy_exact'], n))
+    stored = list(record.enthalpy_j) if bundled else record['enthalpy_j']
+    temperatures = list(record.temperature_k) if bundled else record['temperature_k']
     if stored != [ar.public(value) for value in new]:
         raise ValueError('Public energy is not the single correctly rounded exact stock projection')
     check_temperatures(ar, temperatures, stored, cap)
@@ -205,18 +246,23 @@ def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt,
     # residuals used old/out. Clear exact entries before releasing admission.
     # Source values stay live for the unchanged final source-total operation.
     ar.release_arrays(old, cap, out[1])
-    for key, values in (('exact_cell_residual', retained[1]), ('stock_projection_residual', projection[1]),
-                        ('public_cell_residual', public[1])):
-        ar.encoded_equal(values, record[key], key)
+    residual_checks = (('exact_cell_residual', retained[1], record.exact_cell_residual if bundled else record['exact_cell_residual']),
+                       ('stock_projection_residual', projection[1], record.stock_projection_residual if bundled else record['stock_projection_residual']),
+                       ('public_cell_residual', public[1], record.public_cell_residual if bundled else record['public_cell_residual']))
+    for key, values, expected in residual_checks:
+        _verify_values(ar, values, expected, key, bundled)
     for a, b, c in zip(retained[1], projection[1], public[1], strict=True):
         if not ar.equal(ar.op('add', a, b), c):
             raise ArithmeticError('Total public residual must include retained and projection terms')
     # Retained for the issuer's independent physical declaration check. It
     # must not decode the same potentially large rationals again unaccounted.
     boundary = {}
-    for name in ('boundary_temperature', 'prescribed_boundary_energy'):
-        values = ar.decoded_array(list(record[name].values()), len(record[name]))
-        boundary[name] = dict(zip(record[name], values, strict=True))
+    boundary_sources = (('boundary_temperature', record.boundary_temperature if bundled else record['boundary_temperature']),
+                        ('prescribed_boundary_energy', record.prescribed_boundary_energy if bundled else record['prescribed_boundary_energy']))
+    for name, raw_boundary in boundary_sources:
+        values = (_load_exact_array(ar, raw_boundary.values(), len(raw_boundary)) if bundled
+                  else ar.decoded_array(list(raw_boundary.values()), len(raw_boundary)))
+        boundary[name] = dict(zip(raw_boundary, values, strict=True))
     return dict(new=new, retained=retained[1], projection=projection[1], public=public[1],
         canonical=canonical[1], target=target, source_total=ar.total(source), outward=outward, boundary=boundary)
 
@@ -229,6 +275,10 @@ def calculate(record, geometry, old, cap, source, dt, target, *, budget, cancel=
 
 def _calculate_issued(record, geometry, old, cap, source, dt, target, *, budget, cancel=None):
     """Project the record decoded from the exact seal issued on the fixed forward route."""
+    from atlas_tectonics._private.integration.heat.finish_issue_owned import _IssuedSealBundle
+    if type(record) is _IssuedSealBundle:
+        return _calculate_owned(record, geometry, old, cap, source, dt, target, budget=budget, cancel=cancel,
+                                face_arrays=_checked_face_arrays, check_temperatures=_check_temperatures)
     return _calculate_owned(record, geometry, old, cap, source, dt, target, budget=budget, cancel=cancel,
                             face_arrays=_issued_face_arrays, check_temperatures=_reserve_issued_temperatures)
 

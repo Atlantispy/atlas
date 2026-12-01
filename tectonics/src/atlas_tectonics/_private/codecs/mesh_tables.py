@@ -940,6 +940,33 @@ class CompactMesh:
     def cell_id(self, index):
         return self.ident(int(self._arrays['c.id'][index, 0]))
 
+    def cell_logical_id(self, index):
+        if int(self._arrays['c.mask'][index]) & 1:
+            return self.ident(int(self._arrays['c.id'][index, 1]))
+        return None
+
+    def cell_physical_id(self, index):
+        if int(self._arrays['c.mask'][index]) & 2:
+            return self.ident(int(self._arrays['c.id'][index, 2]))
+        return None
+
+    def cell_ids_pair(self, index):
+        a = self._arrays
+        ident = self.ident(int(a['c.id'][index, 0]))
+        logical = self.ident(int(a['c.id'][index, 1])) if int(a['c.mask'][index]) & 1 else None
+        return ident, logical
+
+    def cell_centroid_rationals(self, index):
+        a = self._arrays
+        return tuple(self.rational(int(a['c.q'][index, k])) for k in (1, 2, 3))
+
+    def cell_support_id(self, index, slot):
+        a = self._arrays
+        if not (int(a['c.mask'][index]) & 32):
+            return None
+        value = int(a['c.support'][index, slot])
+        return None if value == NULL else self.ident(value)
+
     def face_id(self, index):
         return self.ident(int(self._arrays['f.id'][index]))
 

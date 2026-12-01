@@ -254,6 +254,10 @@ def _prepared_copy(prepared, payload, order, inverse, cancel):
     result = dict(prepared, rows=rows,
                   conductivity=[prepared["conductivity"][i] for i in order])
     projected = dict(cells=[payload["cells"][i] for i in order], faces=payload["faces"])
+    if payload.get("_trusted"):
+        projected["_trusted"] = True
+        if "_indexed" in payload:
+            projected["_indexed"] = payload["_indexed"]
     return result, projected, original_incidence
 
 
@@ -302,14 +306,53 @@ def _independent_key_reader(view, payload, native_rows, differential):
 
 
 def _issued_key_reader(view, _payload, native_rows, differential):
+    arrays = view._arrays
+    tag_cache = {}
     if differential:
         def read(index):
-            owner = view.cell(index)
-            return _compact_differential_key(owner.value, view)
+            tag_index = int(arrays['c.tag'][index])
+            tag = tag_cache.get(tag_index)
+            if tag is None:
+                tag = view._tag(tag_index)
+                tag_cache[tag_index] = tag
+            kind = tag.get("kind")
+            if kind == "collar":
+                return view.cell_centroid_rationals(index)
+            if kind == "exterior":
+                ident = view.cell_support_id(index, 3)
+                logical = view.cell_support_id(index, 4)
+                cell_logical = view.cell_logical_id(index)
+                if ident is None or logical is None or cell_logical is None:
+                    return _compact_differential_key(view.cell(index).value, view)
+                if cell_logical != logical:
+                    raise ValueError("Differential logical support differs")
+                view.support("differential_supports", ident)
+                return view.cell_centroid_rationals(index)
+            raise ValueError("Unsupported differential cell family")
     else:
         def read(index):
-            native_rows[index] = view.cell(index)
-            return _compact_physical_key(native_rows[index].value)
+            tag_index = int(arrays['c.tag'][index])
+            tag = tag_cache.get(tag_index)
+            if tag is None:
+                tag = view._tag(tag_index)
+                tag_cache[tag_index] = tag
+            kind = tag.get("kind")
+            if kind == "collar":
+                phys_id = view.cell_physical_id(index)
+                voxel_id = view.cell_support_id(index, 0)
+                if phys_id is None or voxel_id is None:
+                    native_rows[index] = view.cell(index)
+                    return _compact_physical_key(native_rows[index].value)
+                if phys_id != voxel_id:
+                    raise ValueError("Collar physical cell and support differ")
+                _indices(tag.get("index"), 3)
+                return view.cell_centroid_rationals(index)
+            if kind == "exterior":
+                source = tag.get("source_key")
+                source[0]
+                _indices(tag.get("voxel_index"), 3)
+                return view.cell_centroid_rationals(index)
+            raise ValueError("Unsupported physical cell family")
     return read
 
 
@@ -344,6 +387,8 @@ def _order(geometry, startup_owner, old, capacity, source, budget, cancel, issue
             keys[i] = read_key(i)
         order, inverse = _permutation(keys, cancel)
         mapped, projected, incidence = copy_prepared(prepared, payload, order, inverse, cancel)
+        if key_reader is _issued_key_reader and projected.get("_trusted"):
+            projected["_indexed"] = view
         value = dict(policy=POLICY, prepared=mapped, payload=projected,
                      old=[old[i] for i in order], capacity=[capacity[i] for i in order],
                      source=[source[i] for i in order], canonical_to_original=order,

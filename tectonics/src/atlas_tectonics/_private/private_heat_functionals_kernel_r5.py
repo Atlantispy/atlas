@@ -59,7 +59,10 @@ def _prepare(payload, boundary_point_faces, boundary_power_faces, conductivity, 
             for field in fields:
                 raw = record[field]
                 for pair in raw:
-                    largest_bits = max(largest_bits, 4*len(pair[0]), 4*len(pair[1]))
+                    if type(pair) is G.mpq:
+                        largest_bits = max(largest_bits, 8*sys.getsizeof(pair))
+                    else:
+                        largest_bits = max(largest_bits, 4*len(pair[0]), 4*len(pair[1]))
     from atlas_tectonics._private.integration.heat import gmp_resources as R
     metadata = 262144+I.D.CONTAINER_UNIT*(24*len(cells)+48*len(faces)+16*incidence+256)
     work = R.OwnedWorkspace(budget, metadata, category='heat-functional-geometry', cancelled=cancelled)
@@ -68,6 +71,9 @@ def _prepare(payload, boundary_point_faces, boundary_power_faces, conductivity, 
         arena = E.Arithmetic(work, G, scalar_slots=3*len(cells)+8*len(faces)+128,
             container_bytes=metadata, initial_bits=max(largest_bits, 8*B.B._coordinate(conductivity)), cancelled=cancelled)
         def decode(pair):
+            if type(pair) is G.mpq:
+                arena.reserve(max(pair.numerator.bit_length(), pair.denominator.bit_length(), 1))
+                return pair
             arena.reserve(max(4*len(pair[0]), 4*len(pair[1]), 1))
             return G.mpq(int(pair[0], 16), int(pair[1], 16))
         def vector(raw):
@@ -91,6 +97,7 @@ def _prepare(payload, boundary_point_faces, boundary_power_faces, conductivity, 
             for fid, sign in cell['faces']:
                 linked[fid, i] = sign
                 owners_of.setdefault(fid, set()).add(i)
+        indexed_view = payload.get('_indexed')
         geometry, face_data = {}, {}
         for face in faces:
             I.check(cancelled)
@@ -98,7 +105,8 @@ def _prepare(payload, boundary_point_faces, boundary_power_faces, conductivity, 
             owners = sorted((ids[cid], linked[fid, ids[cid]]) for cid in face['owners'])
             centre, normal = vector(face['centroid_m']), vector(face['area_vector_m2'])
             geometry[fid] = dict(centre=centre, normal=normal, owners=owners)
-            face_data[fid] = face
+            face_data[fid] = (dict(face, _indexed_view=indexed_view)
+                              if indexed_view is not None and '_indexed_view' not in face else face)
             if fid in dirichlet:
                 points['wall', fid] = centre
             elif fid in neumann:

@@ -105,7 +105,15 @@ def save(candidate, snapshot, *, bindings, budget=None, scope=None, cancel=None)
     scope = _scope(candidate, scope, budget)
     token = _token(cancel)
     cancel_check(token)
-    snapshot.verify_identity(check=lambda: cancel_check(token))
+    sealed = getattr(snapshot, '_computed_seal', None)
+    if (type(snapshot) is CompactHeatSnapshot and sealed is not None and
+            sealed[0] == snapshot.result_id and sealed[1] is snapshot._ledger and
+            sealed[2] is snapshot._fields):
+        snapshot._live()
+        cancel_check(token)
+    else:
+        actual = snapshot.verify_identity(check=lambda: cancel_check(token))
+        require(actual == snapshot.result_id, 'compact heat snapshot identity differs')
     logical = _logical(snapshot, bindings)
     producer = sha256(canonical(logical['bindings'])).hexdigest()
     backend = SegmentBackend()

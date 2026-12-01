@@ -33,13 +33,17 @@ def _hex(value):
 
 
 def _encode(record, exact, geometry, ordered_cell_ids, arrays, state_id, dt, cancel, record_scope=None):
+    from atlas_tectonics._private.integration.heat.finish_issue_owned import _IssuedSealBundle
+    bundled = type(record) is _IssuedSealBundle
     metadata = dict(schema='atlas.private.native-heat-contract.r1',
         native_issue_performed=False, native_resource_admitted=False, production_acceptance=False,
-        private_result_id=record['result_id'], geometry_id=geometry.geometry_id,
+        private_result_id=record.result_id if bundled else record['result_id'],
+        geometry_id=geometry.geometry_id,
         unverified_advance_context=dict(state_id=state_id, duration_s=dt),
         origin_binding_status='NOT_ESTABLISHED: native plan, state, duration and numerical geometry provenance must be bound by the native producer before adoption',
         cell_ids=ordered_cell_ids, face_ids=list(geometry._face_ids),
-        endpoint_face_trace_status=A.TRACE_STATUS, method_id=record['method_id'],
+        endpoint_face_trace_status=A.TRACE_STATUS,
+        method_id=record.method_id if bundled else record['method_id'],
         independently_supplied_absolute_residual_target=_hex(exact['target']),
         exact_corrected_enthalpy_j=(list(map(_hex, exact['new'])) if record_scope is None else HEAT_LEDGER.exact_rows(exact['new'], record_scope, lambda: R.check(cancel))),
         exact_retained_solver_residual_j=(list(map(_hex, exact['retained'])) if record_scope is None else HEAT_LEDGER.exact_rows(exact['retained'], record_scope, lambda: R.check(cancel))),
@@ -51,8 +55,10 @@ def _encode(record, exact, geometry, ordered_cell_ids, arrays, state_id, dt, can
         accounting='Native storage residual is TOTAL public residual; signed exact face amounts are not projected to binary64.')
     # Native projection has already checked and captured these lists. Its
     # owner stays live until the independent immutable snapshot is admitted.
-    output = dict(metadata=metadata, arrays=dict(enthalpy_j=record['enthalpy_j'],
-        temperature_k=record['temperature_k'], input_enthalpy_j=LIVE_SPATIAL.float_list(arrays[0]),
+    output = dict(metadata=metadata, arrays=dict(
+        enthalpy_j=list(record.enthalpy_j) if bundled else record['enthalpy_j'],
+        temperature_k=list(record.temperature_k) if bundled else record['temperature_k'],
+        input_enthalpy_j=LIVE_SPATIAL.float_list(arrays[0]),
         input_capacity_j_k=LIVE_SPATIAL.float_list(arrays[1]), input_source_w=LIVE_SPATIAL.float_list(arrays[2])))
     # The internal exact boundary view is not part of JSON or the result ID.
     # It remains borrowed from the numerical owner until issuance finishes.
@@ -131,7 +137,9 @@ def _project(result, geometry, *, cell_ids, enthalpy_j, capacity_j_k, source_w,
             derived_before_each_exact_operation=True, numerical=numerical.inventory,
             output_components=codec['components'], output_widths_derived_after_validation_before_encoding=True,
             allocator_or_rss_bound=False, native_admission=False, single_verified_private_decode=True)
-        return R.P.OwnedSolve((projected, record), work)
+        private_meta = (dict(result_id=record.result_id, method_id=record.method_id)
+                        if hasattr(record, 'seal') else record)
+        return R.P.OwnedSolve((projected, private_meta), work)
     except BaseException:
         work.__exit__(*sys.exc_info())
         raise

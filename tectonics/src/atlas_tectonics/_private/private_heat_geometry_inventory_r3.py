@@ -68,7 +68,7 @@ def admit(geometry, conductivity, boundary, *, budget, cancel=None):
         raise
 
 
-def prepare(geometry, conductivity, boundary, *, budget, cancel=None):
+def prepare(geometry, conductivity, boundary, *, budget, cancel=None, _trusted=False):
     """Return owner of {'prepared', 'payload', 'inventory'}; borrow while live.
 
     Startup order/numbers are unchanged: LOW extraction then geometry.record().
@@ -83,7 +83,8 @@ def prepare(geometry, conductivity, boundary, *, budget, cancel=None):
         prepared = LOW.prepare_geometry(geometry, conductivity, boundary, cancel=cancel)
         _check(cancel)
         if INDEXED_PAYLOAD.is_indexed(geometry):
-            payload_owner = work.stack.enter_context(INDEXED_PAYLOAD.materialise(geometry, budget=budget, cancel=cancel))
+            payload_owner = work.stack.enter_context(INDEXED_PAYLOAD.materialise(
+                geometry, budget=budget, cancel=cancel, _trusted=_trusted))
             payload = payload_owner.value
         else:
             # One json.loads, no safe point inside: a declared single step of a metered call.

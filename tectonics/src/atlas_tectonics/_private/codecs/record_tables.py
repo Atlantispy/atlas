@@ -147,6 +147,45 @@ class StreamingRows:
 
 
 @dataclass(frozen=True, slots=True)
+class _ExactRationalPair:
+    """Trusted exact integer pair skipping hex encode -> int(..., 16) round-trip."""
+    numerator: int
+    denominator: int
+
+
+class _NodeBatchLease:
+    """Shared bounded chunk lease for incremental _BuiltNode lifetimes."""
+    __slots__ = ('_lease', '_count')
+
+    def __init__(self, lease):
+        self._lease = lease
+        self._count = 1
+
+    def acquire(self):
+        self._count += 1
+        return _NodeBatchRef(self)
+
+    def release(self):
+        self._count -= 1
+        if self._count == 0 and self._lease is not None:
+            lease, self._lease = self._lease, None
+            lease.__exit__(None, None, None)
+
+
+class _NodeBatchRef:
+    __slots__ = ('_batch',)
+
+    def __init__(self, batch):
+        self._batch = batch
+
+    def __del__(self):
+        batch = getattr(self, '_batch', None)
+        if batch is not None:
+            self._batch = None
+            batch.release()
+
+
+@dataclass(frozen=True, slots=True)
 class _BuiltNode:
     """Opaque append result, usable only by its still-open originating builder."""
     token: object
@@ -1263,6 +1302,8 @@ class _Builder:
                 self.float_index.insert(fp, payload)
             self.emit(canonical(value))
             return self._scalar_node(FLOAT, payload, self.length-start, 4096)
+        if type(value) is _ExactRationalPair:
+            return self._rational_pair(value.numerator, value.denominator, depth)
         if type(value) is str:
             return self._string(value)
         if is_ref or type(value) in (list, dict, StreamingRows):
@@ -1340,6 +1381,42 @@ class _Builder:
         del raw
         logical = self.length-start
         return self._scalar_node(TEXT, payload, logical, 4096+16*logical)
+
+    def _hex_integer_node(self, number):
+        start = self.length
+        approx_chars = 3+((abs(number).bit_length()+3)//4)
+        work = self._row(4096+2*approx_chars)
+        payload = self.integer(number)
+        text = hex(number)
+        if len(text) <= CHUNK:
+            self.emit(b'"'+text.encode('ascii')+b'"')
+        else:
+            for part in string_parts(text):
+                self.emit(part)
+        del text
+        logical = self.length-start
+        result = self._scalar_node(HEX, payload, logical, 4096+16*logical)
+        self.live.give(work)
+        return result
+
+    def _rational_pair(self, numerator, denominator, depth):
+        require(depth < MAX_DEPTH, 'record nesting exceeds bound')
+        n_bytes = (abs(numerator).bit_length()+7)//8 if numerator else 1
+        d_bytes = (abs(denominator).bit_length()+7)//8 if denominator else 1
+        if n_bytes > MAX_INTEGER_BYTES or d_bytes > MAX_INTEGER_BYTES:
+            return self._array(2, self.length, item=lambda i: self._string(hex(numerator if i == 0 else denominator)))
+        start = self.length
+        work = self._row(_ARRAY_OBJECT+8+256)
+        children = array('I', [0, 0])
+        self.emit(b'[')
+        children[0] = self._hex_integer_node(numerator)
+        self.emit(b',')
+        children[1] = self._hex_integer_node(denominator)
+        self.emit(b']')
+        result = self._finish_array(children, start)
+        del children
+        self.live.give(work)
+        return result
 
     def _object(self, keys, child, start):
         count = len(keys)
@@ -1728,6 +1805,34 @@ class RecordBuilder:
         self.scope, self.check = scope, check
         self._builder, self._busy = _Builder(scope, check), False
         self._appended = array('I')
+        self._batch, self._batch_free = None, 0
+
+    def _release_batch(self):
+        batch = self._batch
+        if batch is not None:
+            self._batch = None
+            self._batch_free = 0
+            batch.release()
+
+    def _acquire_node_owner(self, budget, unit):
+        if self._batch is not None and unit <= self._batch_free:
+            self._batch_free -= unit
+            return self._batch.acquire()
+        self._release_batch()
+        block = 256
+        while block > 1:
+            lease = budget.try_reserve(block*unit, category='record-workspace')
+            if lease.__enter__():
+                self._batch = _NodeBatchLease(lease)
+                self._batch_free = block*unit-unit
+                return self._batch.acquire()
+            lease.__exit__(None, None, None)
+            block //= 2
+        lease = budget.reserve(unit, category='record-workspace')
+        lease.__enter__()
+        self._batch = _NodeBatchLease(lease)
+        self._batch_free = 0
+        return self._batch.acquire()
 
     def append(self, value, *, record_schema):
         LogicalIdentity(record_schema, '0'*64, 0)
@@ -1737,7 +1842,7 @@ class RecordBuilder:
             builder.digest, builder.length = sha256(), 0
             node = builder.add(value)
             builder._flush()
-            owner = Scratch(builder.work_budget, 1024+4*len(record_schema))
+            owner = self._acquire_node_owner(builder.work_budget, 1024+4*len(record_schema))
             result = _BuiltNode(builder._build_token, node,
                 LogicalIdentity(record_schema, builder.digest.hexdigest(), builder.length), owner)
             if len(self._appended) % 1024 == 0:
@@ -1748,6 +1853,7 @@ class RecordBuilder:
             return result
         except BaseException:
             # Do not reuse a partially built inventory; failed frames keep it paid.
+            self._release_batch()
             self._builder = None
             builder.close()
             raise
@@ -1759,6 +1865,7 @@ class RecordBuilder:
         self._busy = True
         builder = self._builder
         try:
+            self._release_batch()
             builder.digest, builder.length = sha256(), 0
             root = builder.add(value)
             record = builder.finish_record(root, record_schema, self._appended)
@@ -1771,11 +1878,13 @@ class RecordBuilder:
                 raise
             return record
         finally:
+            self._release_batch()
             builder.close()
             self._builder, self._busy = None, False
             self._appended = array('I')
 
     def close(self):
+        self._release_batch()
         if self._builder is not None:
             self._builder.release()
         self._builder = None

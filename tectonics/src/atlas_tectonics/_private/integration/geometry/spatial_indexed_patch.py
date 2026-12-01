@@ -300,7 +300,7 @@ def snapshot_metadata_matches(snapshot, binding):
     return _checked_identity(snapshot)[1] == binding
 
 
-def issue(owner, body):
+def issue(owner, body, *, _projected_fields=None):
     """Called only by the actual native owner's existing issue boundary."""
     from atlas_tectonics._private.integration import native_transfer as N
     from atlas_tectonics._private.integration.geometry import spatial_transfer as S
@@ -321,7 +321,12 @@ def issue(owner, body):
     count = cell_count(body['cells'], owner._budget)
     scratch = N._Allocation(owner._budget, 65536+3*N._width(small)+
         32*count*(len(owner._names)+1), category='indexed-spatial-issue')
-    if is_compact_cells(body['cells']):
+    if (_projected_fields is not None and is_compact_cells(body['cells']) and
+            set(_projected_fields) == {*owner._names, 'volume_m3'} and
+            all(type(arr) is np.ndarray and arr.dtype == np.float64 and arr.shape == (count,)
+                for arr in _projected_fields.values())):
+        fields = {name: _projected_fields[name] for name in (*owner._names, 'volume_m3')}
+    elif is_compact_cells(body['cells']):
         fields = {k: np.empty(count, dtype=np.float64) for k in (*owner._names, 'volume_m3')}
         for at, row in enumerate(iter_state_cells(body['cells'], owner._budget)):
             for name in owner._names:

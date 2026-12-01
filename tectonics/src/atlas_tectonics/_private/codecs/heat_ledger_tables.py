@@ -205,7 +205,8 @@ def snapshot_identity(record, fields, *, check=lambda: None):
 
 class CompactHeatSnapshot:
     """Immutable compact snapshot; consumers must request bounded fields/rows."""
-    __slots__ = ('record', '_fields', 'result_id', '_check', '_closed', '_ledger', '_metadata_identity', '_mesh_binding')
+    __slots__ = ('record', '_fields', 'result_id', '_check', '_closed', '_ledger',
+                 '_metadata_identity', '_mesh_binding', '_computed_seal')
 
     def __init__(self, record, fields, *, check=lambda: None, expected_result_id=None,
                  mesh=None, mesh_binding=None, expected_metadata_identity=None):
@@ -230,6 +231,7 @@ class CompactHeatSnapshot:
         object.__setattr__(self, '_ledger', logical)
         object.__setattr__(self, '_metadata_identity', metadata_identity)
         object.__setattr__(self, '_mesh_binding', canonical(mesh_binding))
+        object.__setattr__(self, '_computed_seal', None)
 
     def __setattr__(self, name, value):
         raise ContractError('compact heat snapshots are immutable')
@@ -256,8 +258,12 @@ class CompactHeatSnapshot:
             # zeros in the shape); r12 accepts it with sha256(b'') (Decision 5).
             raw = memoryview(value).cast('B') if value.size else b''
             owned_fields.append((name, tuple(value.shape), own_field(raw, scope=scope)))
-        return cls(record, tuple(owned_fields), check=check, expected_result_id=expected_result_id,
-                   mesh=mesh, mesh_binding=binding)
+        snapshot = cls(record, tuple(owned_fields), check=check, expected_result_id=expected_result_id,
+                       mesh=mesh, mesh_binding=binding)
+        if expected_result_id is None:
+            object.__setattr__(snapshot, '_computed_seal',
+                               (snapshot.result_id, snapshot._ledger, snapshot._fields))
+        return snapshot
 
     def _live(self):
         self.record._live()
@@ -278,8 +284,7 @@ class CompactHeatSnapshot:
 
     def verify_identity(self, *, check=lambda: None):
         self._live()
-        actual = snapshot_identity(self._ledger, self._fields, check=check)
-        return actual
+        return snapshot_identity(self._ledger, self._fields, check=check)
 
     @property
     def metadata_identity(self):
@@ -332,4 +337,5 @@ class CompactHeatSnapshot:
                 self._ledger.close()
             self.record.close()
             object.__setattr__(self, '_fields', ())
+            object.__setattr__(self, '_computed_seal', None)
             object.__setattr__(self, '_closed', True)

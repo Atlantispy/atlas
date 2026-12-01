@@ -599,8 +599,31 @@ def verified_private(result, method, *, budget, cancel=None):
     return owner
 
 
+class _IssuedBundleOwner:
+    __slots__ = ('value',)
+
+    def __init__(self, value):
+        self.value = value
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        bundle, self.value = self.value, None
+        if bundle is not None:
+            bundle.close()
+        return False
+
+
 def _verified_private(result, method, *, budget, cancel, expected_seal=None):
     blob = result._sealed
+    if expected_seal is not None and type(expected_seal).__name__ == '_IssuedSealBundle':
+        from atlas_tectonics._private.integration.heat.finish_issue_owned import _IssuedSealBundle
+        if type(expected_seal) is _IssuedSealBundle:
+            if blob is expected_seal.seal:
+                return _IssuedBundleOwner(expected_seal), True
+            expected_seal.close()
+            expected_seal = None
     issued_record = blob is expected_seal
     del expected_seal
     owner = decoded(blob, budget=budget, cancel=cancel)

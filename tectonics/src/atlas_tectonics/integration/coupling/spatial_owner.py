@@ -443,10 +443,10 @@ class PreparedSpatialOwner:
     def initial_state(self):
         return self._initial
 
-    def _issue(self, record):
+    def _issue(self, record, *, _projected_fields=None):
         from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import is_compact, issue
         if is_compact(record.get('thermal_mesh')):
-            return issue(self, record)
+            return issue(self, record, _projected_fields=_projected_fields)
         # Geometry is encoded once as provenance, not multiplied into field
         # workspaces. Exact field stocks and binary reporting arrays are bound.
         with self._budget.reserve(65536+3*_width(record)+32*len(record['cells'])*(len(self._names)+1),

@@ -41,36 +41,67 @@ def row_part_bytes(bits):
 
 
 ROW_FIXED_BYTES = 512
+EXACT_ROW_CHUNK = 256
+
+
+class _ChunkRow:
+    __slots__ = ('value', '_check')
+
+    def __init__(self, value, check):
+        self.value, self._check = value, check
+
+    def __enter__(self):
+        self._check()
+        return self
+
+    def __exit__(self, *_):
+        return False
 
 
 def exact_rows(values, scope, check):
-    """Encode one exact kernel rational at a time, funded before hex allocation.
+    """Encode exact kernel rationals in bounded chunks, falling back per-row on tight budgets.
 
     The unchanged projection workspace owns the exact input list. A failed
-    row retains its own charge in the traceback, including after that workspace
-    exits. Successful rows are released by RecordCodec before the next row.
-    Charges derive from the exact part bit lengths (S7IO-5), not a multiplier.
+    row retains its chunk/row charge in the traceback. Successful chunks/rows
+    release deterministically before the next batch/row. Charges derive from
+    exact widths/part bit lengths (S7IO-5).
     """
     from atlas_tectonics._private.codecs.content_cache import ChargeSpec
-    from atlas_tectonics._private.codecs.record_tables import StreamingRows
+    from atlas_tectonics._private.codecs.record_tables import StreamingRows, _ExactRationalPair
     from atlas_tectonics._exact_runtime import selected
     def rows():
         selected.library()
-        for value in values:
+        total = len(values)
+        at = 0
+        while at < total:
             check()
-            # GMP getters copy an integer part. sys.getsizeof(mpq) covers both
-            # allocated parts without a copy, so it funds the one-at-a-time
-            # copies that measure the exact bit lengths.
-            probe = 4096+sys.getsizeof(value)
-            with scope.reserve(ChargeSpec('heat-ledger-exact-row-width', probe)):
-                bits = (value.numerator.bit_length(), value.denominator.bit_length())
-            parts = tuple(map(row_part_bytes, bits))
-            size = ROW_FIXED_BYTES+parts[0][0]+parts[1][0]
-            work = 4096+max(parts[0][1], parts[1][1])
-            with scope.reserve(ChargeSpec('heat-ledger-exact-row', size)) as reservation:
-                with scope.reserve(ChargeSpec('heat-ledger-exact-row-conversion', work)):
-                    row = [hex(int(value.numerator)), hex(int(value.denominator))]
-                yield reservation.commit(row)
+            chunk = values[at:at+EXACT_ROW_CHUNK]
+            max_sizeof = max(sys.getsizeof(v) for v in chunk)
+            part_ret, part_work = row_part_bytes(8*max_sizeof)
+            chunk_bytes = 4096+max_sizeof+ROW_FIXED_BYTES+2*part_ret+4096+part_work
+            reserved = scope.reserve(ChargeSpec('heat-ledger-exact-row', chunk_bytes), required=False)
+            if reserved is not None:
+                with reserved:
+                    for value in chunk:
+                        check()
+                        yield _ChunkRow(_ExactRationalPair(int(value.numerator), int(value.denominator)), check)
+            else:
+                for value in chunk:
+                    check()
+                    # GMP getters copy an integer part. sys.getsizeof(mpq) covers both
+                    # allocated parts without a copy, so it funds the one-at-a-time
+                    # copies that measure the exact bit lengths.
+                    probe = 4096+sys.getsizeof(value)
+                    with scope.reserve(ChargeSpec('heat-ledger-exact-row-width', probe)):
+                        bits = (value.numerator.bit_length(), value.denominator.bit_length())
+                    parts = tuple(map(row_part_bytes, bits))
+                    size = ROW_FIXED_BYTES+parts[0][0]+parts[1][0]
+                    work = 4096+max(parts[0][1], parts[1][1])
+                    with scope.reserve(ChargeSpec('heat-ledger-exact-row', size)) as reservation:
+                        with scope.reserve(ChargeSpec('heat-ledger-exact-row-conversion', work)):
+                            pair = _ExactRationalPair(int(value.numerator), int(value.denominator))
+                        yield reservation.commit(pair)
+            at += len(chunk)
     return StreamingRows(len(values), rows)
 
 

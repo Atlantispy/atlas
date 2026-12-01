@@ -108,13 +108,29 @@ def _plain_bytes(value, COUNT, G, counted, padding, cancel, depth=0):
         for key, child in value.items():
             total += _plain_bytes(key, COUNT, G, counted, padding, cancel, depth+1)
             total += _plain_bytes(child, COUNT, G, counted, padding, cancel, depth+1)
-    elif type(value) is list:
+    elif type(value) in (list, tuple):
         for child in value:
             total += _plain_bytes(child, COUNT, G, counted, padding, cancel, depth+1)
     return total
 
 
-def materialise(geometry, *, budget, cancel=None):
+def moment_face(face):
+    """Build the hex polygon-moment face dictionary on demand from CompactMesh."""
+    if 'vertices_m' in face:
+        return face
+    view = face['_indexed_view']
+    index = face['_index']
+    a = view._arrays
+    vertices = view._range('f.vertex_offset', index)
+    return dict(
+        face_id=face['face_id'],
+        centroid_m=[view._pair(q) for q in a['f.q'][index, :3]],
+        area_vector_m2=[view._pair(q) for q in a['f.q'][index, 3:]],
+        vertices_m=[[view._pair(q) for q in point] for point in a['f.vertex'][vertices]],
+    )
+
+
+def materialise(geometry, *, budget, cancel=None, _trusted=False):
     """Return actual P.OwnedSolve of the fully funded minimal metric graph.
 
     Fixed-length table lists are prospectively admitted before allocation.
@@ -139,18 +155,66 @@ def materialise(geometry, *, budget, cancel=None):
         counted = COUNT.supported(G)
         padding = None if counted else COUNT.padding()
         graph = dict(cells=[None]*payload.cell_count, faces=[None]*payload.face_count)
+        if _trusted:
+            graph['_trusted'] = True
         count = lambda value: _plain_bytes(value, COUNT, G, counted, padding, cancel)
         held, empty = count(graph), count(None)
         work.resize_before_allocation_or_after_drop(max(initial, 65536+held))
-        for rows, getter in ((graph['cells'], payload.cell), (graph['faces'], payload.face)):
-            for index in range(len(rows)):
+        if _trusted:
+            view, a = payload.view, payload.view._arrays
+            cell_ids = [view.cell_id(i) for i in range(payload.cell_count)]
+            face_ids = [view.face_id(i) for i in range(payload.face_count)]
+            q_cache = {}
+            def mpq(q_index):
+                q_index = int(q_index)
+                value = q_cache.get(q_index)
+                if value is None:
+                    if view._segment is not None:
+                        frac = view.rational(q_index)
+                        value = G.mpq(frac.numerator, frac.denominator)
+                    else:
+                        pair = a['q.pair'][q_index]
+                        value = G.mpq(view.integer(int(pair[0])), view.integer(int(pair[1])))
+                    q_cache[q_index] = value
+                return value
+            for index in range(payload.cell_count):
                 _check(cancel)
-                owned = getter(index)
-                increment = count(owned.value)-empty
+                linked = view._range('c.face_offset', index)
+                row = dict(
+                    cell_id=cell_ids[index],
+                    centroid_m=[mpq(q) for q in a['c.q'][index, 1:4]],
+                    faces=[[face_ids[int(fi)], int(sign)] for fi, sign in
+                           zip(a['c.face'][linked], a['c.sign'][linked], strict=True)],
+                )
+                increment = count(row)-empty
                 work.resize_before_allocation_or_after_drop(max(work.lease.count, 65536+held+increment))
-                rows[index] = owned.value
+                graph['cells'][index] = row
                 held += increment
-                owned = None  # complete row remains charged by this payload lease
+            for index in range(payload.face_count):
+                _check(cancel)
+                owners = view._range('f.owner_offset', index)
+                row = dict(
+                    face_id=face_ids[index],
+                    centroid_m=[mpq(q) for q in a['f.q'][index, :3]],
+                    area_vector_m2=[mpq(q) for q in a['f.q'][index, 3:]],
+                    owners=[cell_ids[int(ci)] for ci in a['f.owner'][owners]],
+                    _index=index,
+                )
+                increment = count(row)-empty
+                work.resize_before_allocation_or_after_drop(max(work.lease.count, 65536+held+increment))
+                graph['faces'][index] = row
+                held += increment
+            del q_cache, cell_ids, face_ids
+        else:
+            for rows, getter in ((graph['cells'], payload.cell), (graph['faces'], payload.face)):
+                for index in range(len(rows)):
+                    _check(cancel)
+                    owned = getter(index)
+                    increment = count(owned.value)-empty
+                    work.resize_before_allocation_or_after_drop(max(work.lease.count, 65536+held+increment))
+                    rows[index] = owned.value
+                    held += increment
+                    owned = None  # complete row remains charged by this payload lease
         _check(cancel)
         work.resize_before_allocation_or_after_drop(65536+held)
         return P.OwnedSolve(graph, work)

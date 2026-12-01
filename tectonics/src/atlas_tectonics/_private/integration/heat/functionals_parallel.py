@@ -474,7 +474,15 @@ def _clone():
 
 
 # ------------------------------------------------------------ the calling process
+def _resolved_moment_face(face):
+    if 'vertices_m' in face:
+        return face
+    from atlas_tectonics._private.integration.heat import heat_payload_indexed_patch as INDEXED_PAYLOAD
+    return INDEXED_PAYLOAD.moment_face(face)
+
+
 def _moment_part(face):
+    face = _resolved_moment_face(face)
     return {name: face[name] for name in MOMENT_FIELDS}
 
 
@@ -615,6 +623,7 @@ def _reused_moment_owner(value, retained_bytes, *, budget, cancel=None):
 
 def _acquire_moment(kernel_moment, fid, face, *, budget, cancel=None):
     """Reuse exact polygon moment within an open hold() when funded, else compute via kernel_moment."""
+    face = _resolved_moment_face(face)
     held = _state['hold']
     if held is None:
         return kernel_moment.second_moment(face, budget=budget, cancel=cancel)
