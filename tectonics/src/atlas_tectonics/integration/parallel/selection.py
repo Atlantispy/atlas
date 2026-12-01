@@ -131,6 +131,8 @@ class InterfaceParallelPolicy:
     batch_jobs: int = 512
     horizon: int = 4096
     keep_workers: bool = False
+    stage: str | None = None
+    parent_peaks: tuple[int, int] | None = None
 
     def __post_init__(self):
         if (not _real(self.minimum_seconds, 0) or not _real(self.benefit_ratio, 0)
@@ -153,9 +155,37 @@ class InterfaceParallelPolicy:
                 or not _whole(self.horizon, self.batch_jobs, MAX_HORIZON)):
             raise ValueError('a positive batch target or None, a batch within the binding limit and a '
                              'horizon of at least one batch required')
+        if self.stage is not None and (type(self.stage) is not str or self.stage not in RG.STAGES):
+            raise ValueError('stage must be None or one of ' + ', '.join(RG.STAGES))
+        if self.parent_peaks is not None:
+            if (type(self.parent_peaks) not in (tuple, list) or len(self.parent_peaks) != 2
+                    or any(type(v) is not int or v < 0 for v in self.parent_peaks)):
+                raise ValueError('parent_peaks must be a pair of nonnegative integers')
+            if type(self.parent_peaks) is list:
+                object.__setattr__(self, 'parent_peaks', tuple(self.parent_peaks))
 
 
 DEFAULT_POLICY = InterfaceParallelPolicy()
+
+
+def _root_budget_max(budget):
+    while budget._parent is not None:
+        budget = budget._parent
+    return budget.max_bytes
+
+
+def _structural_ceiling(policy, budget, machine, chosen):
+    if policy.stage is None or policy.mode != 'auto':
+        return policy.workers
+    cores, _ = RG.run_cores(machine, chosen)
+    ceiling = (chosen['widths'].get(policy.stage) or max(1, cores-1)) if chosen['mode'] == 'manual' else max(1, cores-1)
+    if policy.parent_peaks is not None:
+        _, logical_peak = policy.parent_peaks
+        one = policy.child_bytes+D.CHILD_BASELINE
+        fixed = D.PARENT_STORAGE+8192+256*len(nodes_for((budget,)))
+        free_bytes = max(0, _root_budget_max(budget)-logical_peak)
+        ceiling = max(1, RG.step_down(ceiling, lambda n: fixed+n*(one+raw_capacity(0)) <= policy.budget_fraction*free_bytes))
+    return ceiling
 
 
 def _stored(rows):
@@ -512,7 +542,8 @@ class _Automatic:
         if not self._gate('owner', registered, not registered):
             return self._serial('owner', 'another optional owner is registered on this budget ancestry')
         machine = MON.reading(load=0)    # the gate counts cores, so no load sample
-        cpus, _ = RG.run_cores(machine, RG.setting(machine))
+        chosen = RG.setting(machine)
+        cpus, _ = RG.run_cores(machine, chosen)
         if not self._gate('workers', dict(policy=policy.workers, host_cores=cpus), cpus >= 2):
             return self._serial('workers', 'one core cannot overlap a worker with its parent')
         self.admitted = True
@@ -533,9 +564,10 @@ class _Automatic:
         # nothing beside itself. At one or two workers this is RC1's route unchanged.
         # A per-contact floor (minimum_job_seconds) is a single-contact rule the rolling schedule
         # does not apply, so a policy that sets one keeps RC1's route.
-        if not self._gate('interface-route', dict(workers=policy.workers, batch_seconds=policy.batch_seconds,
+        ceiling = _structural_ceiling(policy, budget, machine, chosen)
+        if not self._gate('interface-route', dict(workers=ceiling, batch_seconds=policy.batch_seconds,
                                                   minimum_job_seconds=policy.minimum_job_seconds),
-                          policy.workers <= 2 or policy.batch_seconds is None
+                          ceiling <= 2 or policy.batch_seconds is None
                           or policy.minimum_job_seconds is not None):
             return self._serial('rolling interface batches',
                 'more than two workers: the single-contact planner is not opened, so the rolling '
@@ -667,7 +699,8 @@ class _Automatic:
                 self._serial('psutil', 'psutil is required to watch and stop a worker')
                 return False
             machine = MON.reading()
-            cores, _ = RG.run_cores(machine, RG.setting(machine))
+            chosen = RG.setting(machine)
+            cores, _ = RG.run_cores(machine, chosen)
             # Conservative on both counts. The sample is of logical CPUs, and
             # each busy one is taken to occupy a physical core of its own:
             # eight busy threads on eight cores read as half idle. And the
@@ -675,11 +708,20 @@ class _Automatic:
             # using looked idle: workers need that many free cores beside it.
             logical, busy, load = machine['logical_cpus'], machine['busy_cores'], machine['load_percent']
             free, memory = RG.free_cores(machine, cores), machine['available_bytes']
+            if chosen['mode'] != 'manual' and chosen['memory_bytes'] is not None:
+                memory = min(memory, chosen['memory_bytes']+RG.RESERVE_BYTES)
             one = policy.child_bytes+D.CHILD_BASELINE
             # Free memory counts a worker at its pool's largest measured peak, at the allowance before one.
             peak = self._times.peak((self.family, 'worker', 'peak')) or one
             fixed = D.PARENT_STORAGE+8192+256*len(nodes_for((budget,)))
             free_bytes, free_units = budget.available_bytes, budget._predicate_work.available_bytes
+            if policy.parent_peaks is not None:
+                real_peak, logical_peak = policy.parent_peaks
+                current_rss = psutil.Process().memory_info().rss
+                memory = max(0, memory-max(0, real_peak-current_rss))
+                # logical_peak (logical_budget_final.peak_reserved_bytes) is the parent interval's whole-budget peak
+                # including prior pool reservations, retained conservatively as an upper bound against root max_bytes.
+                free_bytes = min(free_bytes, max(0, _root_budget_max(budget)-logical_peak))
             limits = (
                 ('cpu', dict(physical_cores=cores, logical_cpus=logical, busy_cpus=round(busy, 2),
                              free_cores=round(free, 2), idle_cores=round(cores*(1-load/100), 2)),
@@ -692,7 +734,11 @@ class _Automatic:
                 ('predicate units', dict(available_units=free_units, per_worker_units=policy.predicate_units),
                  lambda n: n*policy.predicate_units <= policy.budget_fraction*free_units,
                  'the worker unit envelope exceeds the allowed fraction of the available predicate units'))
-            workers = policy.workers
+            if policy.stage is not None and policy.mode == 'auto':
+                workers = ((chosen['widths'].get(policy.stage) or max(1, cores-1))
+                           if chosen['mode'] == 'manual' else max(1, cores-1))
+            else:
+                workers = policy.workers
             for name, value, fits, refusal in limits:
                 workers = RG.step_down(workers, fits)
                 if not self._gate(name, dict(value, workers=workers), workers > 0):
@@ -1200,12 +1246,16 @@ class _Rolling:
             self.notes.append('stored estimates unreadable: '+_text(error))
         self.reason = self._admission()
         if self.reason is None:
+            if policy.stage is not None and policy.mode == 'auto':
+                machine = MON.reading(load=0)
+                chosen = RG.setting(machine)
+                self.workers = _structural_ceiling(policy, parent.budget, machine, chosen)
             self.schedule = RB.Schedule(session=self._open, estimate=self._expect, beyond=self._beyond,
                 gate=self._current, shippable=self._shippable, weigh=self._weigh,
                 capacity=D.MAX_BATCH_INPUT, adoption=self.adoption,
                 share=self._share,
                 cutoff_seconds=policy.batch_seconds if self.family == 'interface' else None,
-                workers=policy.workers, batch_seconds=policy.batch_seconds, batch_jobs=policy.batch_jobs,
+                workers=self.workers, batch_seconds=policy.batch_seconds, batch_jobs=policy.batch_jobs,
                 horizon=policy.horizon, minimum_seconds=policy.minimum_seconds,
                 family=self.family, benefit_ratio=policy.benefit_ratio,
                 timeout_seconds=policy.timeout_seconds)

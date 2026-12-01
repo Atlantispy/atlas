@@ -203,6 +203,16 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev100](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev100) - 2026-12-01
+
+### Optimisations
+
+- Preserve `keep_workers=True`, `stage='ale'`, and `parent_peaks` in `policy_from_selection`, re-evaluate stage-entry worker pool width via `_structural_ceiling` and 4-gate `step_down` in `_Automatic._resources` using a single `MON.reading`/`RG.setting` sample and conservative `logical_budget_final.peak_reserved_bytes` and `real_peak_bytes` bounds, and lift `AutomaticEndpoints._open`'s 2-worker clamp.
+
+### Bugfixes
+
+- Preserve the raw `MON.reading()` in `select_composed` `inputs.machine` alongside `cores` and `effective_available_bytes` under adaptive memory caps, and clear `self.session = None` when `ComponentParallelSession.open()` refuses admission (verified on bounded selection, stage-entry, and 4-gate replay checks; controlled full-interval verification and scientific acceptance remain separate).
+
 ## [0.1.0.dev99](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev99) - 2026-12-01
 
 ### Optimisations

@@ -49,8 +49,8 @@ PRESSURE_FORCE = {'pressure_max_leaves': 2**19, 'initial_trace_max_leaves': 2**1
 # policy (o3). A successor entered without a measured
 # worker selection keeps fixed serial ALE: that is Plan11's comparison arm, and it establishes
 # no automatic or parallel ALE parity of its own.
-PARALLEL = {'mode': 'auto', 'workers': 2}    # pressure walls; the count is replaced by first_workers at launch
-ALE_PARALLEL = {'mode': 'auto', 'workers': 4, 'keep_workers': True}    # o3, Part B: execution-only policy; no result depends on it
+PARALLEL = {'mode': 'auto', 'workers': 2, 'stage': 'pressure'}    # pressure walls; re-evaluated at stage entry
+ALE_PARALLEL = {'mode': 'auto', 'workers': 4, 'keep_workers': True, 'stage': 'ale'}    # o3, Part B: execution-only policy; no result depends on it
 
 
 def launch_samples():

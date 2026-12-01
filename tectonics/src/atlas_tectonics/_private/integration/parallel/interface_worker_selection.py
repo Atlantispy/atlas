@@ -35,10 +35,13 @@ def first_interval_workers(policy, load=None, stage=None):
                            policy.ram_reserve_bytes, stage)
 
 
-def _fits(workers, *, booking, raw, fixed, policy, parent, machine, logical_budget_bytes):
+def _fits(workers, *, booking, raw, fixed, policy, parent, machine, logical_budget_bytes,
+          cores=None, available_bytes=None):
     from atlas_shared.machine.resources_gate import free_cores as cores_free
-    free_cores = cores_free(machine, machine['physical_cores'])
-    free_memory = machine['available_bytes']-parent['real_peak_bytes']
+    cores = machine['physical_cores'] if cores is None else cores
+    available = machine['available_bytes'] if available_bytes is None else available_bytes
+    free_cores = cores_free(machine, cores)
+    free_memory = available-parent['real_peak_bytes']
     free_budget = logical_budget_bytes-parent['logical_peak_bytes']
     checks = {'cores': free_cores >= workers+1,
               'memory': free_memory >= workers*booking+policy.ram_reserve_bytes,
@@ -48,7 +51,7 @@ def _fits(workers, *, booking, raw, fixed, policy, parent, machine, logical_budg
 
 
 def select(*, policy_type, child_baseline_bytes, parent_storage_bytes, raw_result_bytes, parent, machine,
-           logical_budget_bytes, ceiling=None):
+           logical_budget_bytes, ceiling=None, cores=None, available_bytes=None):
     """The interface worker ceiling and the record run.json keeps.
 
     parent: {'real_peak_bytes', 'logical_peak_bytes'}, the parent's measured peaks (the
@@ -65,11 +68,18 @@ def select(*, policy_type, child_baseline_bytes, parent_storage_bytes, raw_resul
         raise ValueError('measured CPU load percentage required')
     if not 0 <= machine.get('busy_cores', -1) <= machine['logical_cpus']:
         raise ValueError('measured busy cores required')
+    if cores is not None and (type(cores) is not int or cores < 1):
+        raise ValueError('counted cores required')
+    if available_bytes is not None and (type(available_bytes) is not int or available_bytes < 0):
+        raise ValueError('effective available memory required')
+    cores = machine['physical_cores'] if cores is None else cores
+    effective_available = machine['available_bytes'] if available_bytes is None else available_bytes
     policy = policy_type()
     booking = policy.child_bytes+child_baseline_bytes
     fixed = parent_storage_bytes+PARENT_FIXED_EXTRA
     options = {'booking': booking, 'raw': raw_result_bytes, 'fixed': fixed, 'policy': policy, 'parent': parent,
-               'machine': machine, 'logical_budget_bytes': logical_budget_bytes}
+               'machine': machine, 'logical_budget_bytes': logical_budget_bytes, 'cores': cores,
+               'available_bytes': effective_available}
     from atlas_shared.machine.resources_gate import step_down
     ceiling = max(1, machine['physical_cores']-1 if ceiling is None else ceiling)
     chosen = max(1, step_down(ceiling, lambda n: all(_fits(n, **options)[0].values())))
@@ -81,7 +91,9 @@ def select(*, policy_type, child_baseline_bytes, parent_storage_bytes, raw_resul
     return {'schema': SCHEMA, 'chosen': chosen, 'selected': chosen, 'ceiling': ceiling, 'reason': reason,
             'per_worker_booked_bytes': booking,
             'checks': {str(chosen): checks}, 'free_at_launch': free,
-            'inputs': {'parent': dict(parent), 'machine': dict(machine), 'logical_budget_bytes': logical_budget_bytes,
+            'inputs': {'parent': dict(parent), 'machine': dict(machine), 'cores': cores,
+                       'effective_available_bytes': effective_available,
+                       'logical_budget_bytes': logical_budget_bytes,
                        'child_bytes': policy.child_bytes, 'child_baseline_bytes': child_baseline_bytes,
                        'raw_result_bytes': raw_result_bytes, 'fixed_bytes': fixed,
                        'ram_reserve_bytes': policy.ram_reserve_bytes, 'budget_fraction': policy.budget_fraction},
@@ -96,10 +108,17 @@ def select_composed(*, parent, logical_budget_bytes):
     from atlas_tectonics.integration.parallel.results import raw_capacity
     from atlas_tectonics.integration.parallel.selection import InterfaceParallelPolicy
     machine = MON.reading()
-    host, source = RG.run_cores(machine, RG.setting(machine))
+    chosen_setting = RG.setting(machine)
+    host, source = RG.run_cores(machine, chosen_setting)
+    ceiling = ((chosen_setting['widths'].get('ale') or max(1, host-1))
+               if chosen_setting['mode'] == 'manual' else max(1, host-1))
+    effective_available = (min(machine['available_bytes'], chosen_setting['memory_bytes']+RG.RESERVE_BYTES)
+                           if chosen_setting['mode'] != 'manual' and chosen_setting['memory_bytes'] is not None
+                           else machine['available_bytes'])
     result = select(policy_type=InterfaceParallelPolicy, child_baseline_bytes=dispatch.CHILD_BASELINE,
                     parent_storage_bytes=dispatch.PARENT_STORAGE, raw_result_bytes=raw_capacity(0), parent=parent,
-                    machine=machine, logical_budget_bytes=logical_budget_bytes, ceiling=host-1)
+                    machine=machine, logical_budget_bytes=logical_budget_bytes, ceiling=ceiling, cores=host,
+                    available_bytes=effective_available)
     result['ceiling_source'] = source
     return result
 
@@ -110,4 +129,11 @@ PARENT_SELECTION_SCHEMA = 'atlas.parent-measured-interface-workers.v1'
 def policy_from_selection(selection):
     """Consume the runner's authenticated parent measurement, never a bare worker override."""
     decision = selection['decision']
-    return {'mode': 'auto', 'workers': decision['chosen']}
+    parent = decision['inputs']['parent']
+    return {
+        'mode': 'auto',
+        'workers': decision['chosen'],
+        'keep_workers': True,
+        'stage': 'ale',
+        'parent_peaks': (parent['real_peak_bytes'], parent['logical_peak_bytes']),
+    }

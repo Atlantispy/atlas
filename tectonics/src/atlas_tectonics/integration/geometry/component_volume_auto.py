@@ -209,9 +209,7 @@ class AutomaticEndpoints(S._Rolling):
         if refusal is not None:
             # A momentary machine refusal defers the open (see _Rolling._refused).
             return self._refused(refusal)
-        # Endpoint sessions keep RC1's bound of two workers (ComponentParallelSession is
-        # 1..2); a larger policy count serves the wall and interface batches only.
-        self.workers = min(self.workers, 2)
+        # Use the full admitted worker ceiling (BatchParallelSession supports workers > 2).
         policy = self.policy
         session = ComponentParallelSession(budget=self.parent.budget,
             max_width_m3=self.width, max_leaves=self.parent.leaves, workers=self.workers,
@@ -221,6 +219,7 @@ class AutomaticEndpoints(S._Rolling):
         self.schedule.workers = self.workers
         self.session = session
         if not session.open(self.parent.context):
+            self.session = None
             self.notes.append('session: %s' % (session.plan.get('funding') or
                 S._public(session.last_error or 'not opened')))
             return None
