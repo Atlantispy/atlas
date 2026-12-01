@@ -420,6 +420,7 @@ class _Child:
         # A kept worker serves one batch at a time: the session sets batch and baseline.
         self.kept, self.batch, self.baseline, self.rss, self.bad_end = kept, None, None, None, None
         self._served_batch = None
+        self._retire = False
         self.stop_seconds = 0.0
         # None surveys the whole system in every round, as the one-job routes always did.
         self.interval, self._surveyed = interval, None
@@ -793,6 +794,11 @@ class _Child:
                         if failure is not None:
                             raise RuntimeError('optional child tree shutdown unconfirmed') from failure
                         if self._worker_known():
+                            if process.stdin is not None and not process.stdin.closed:
+                                try:
+                                    process.stdin.close()
+                                except OSError:
+                                    pass
                             self.exited = True
                             return
                     if time.monotonic() >= deadline:
@@ -829,6 +835,7 @@ class InterfaceParallelSession:
         self.units = None if budget._predicate_work is None else predicate_units
         self.timeout = timeout_seconds
         self.owner = self.storage = self.pool = self.directory = None
+        self._owner_bytes = 0
         self.jobs = {}
         self.prepared = self.closed = False
         self.stats = dict(scanned=0, cheap=0, started=0, adopted=0, declined=0, peak_child_rss=0)
@@ -893,6 +900,7 @@ class InterfaceParallelSession:
         try:
             owner = RevocableOwner((self.budget,), self._stop)
             weakref.finalize(owner, owner_lease.close)
+            self._owner_bytes = owner_lease.count
         except BaseException:
             owner_lease.close()
             raise
@@ -1215,6 +1223,7 @@ class InterfaceParallelSession:
         if self.owner is not None:
             self.owner.__exit__(None, None, None)
             self.owner = None
+        self._owner_bytes = 0
         if self.directory is not None:
             if self.planner is None:
                 self.directory.cleanup()
@@ -1293,6 +1302,186 @@ class _Served:
             self.stop_seconds += time.perf_counter()-begun
 
 
+_UNSET = object()
+BATCH_KINDS = ('volume', 'wall', 'interface')
+
+
+class _SharedPassSession:
+    """Lightweight per-pass view over a shared BatchParallelSession."""
+
+    def __init__(self, shared, *, pass_key, kind, width_text, batch_seconds=None):
+        self._shared = shared
+        self.pass_key = pass_key
+        self.kind = kind
+        self.width_text = width_text
+        self.batch_seconds = batch_seconds
+        self._bucket = shared._pass_bucket(pass_key, batch_seconds=batch_seconds)
+
+    @property
+    def stats(self):
+        return self._bucket['stats']
+
+    @property
+    def seconds(self):
+        return self._bucket['seconds']
+
+    @property
+    def waits(self):
+        return self._bucket['waits']
+
+    @property
+    def log(self):
+        return self._bucket['log']
+
+    @property
+    def batches(self):
+        return self._shared.batches
+
+    @property
+    def kept(self):
+        return self._shared.kept
+
+    @property
+    def keep(self):
+        return self._shared.keep
+
+    @property
+    def workers(self):
+        return self._shared.workers
+
+    @property
+    def handbacks(self):
+        return self._shared.handbacks
+
+    @property
+    def returned(self):
+        return self._shared.returned
+
+    @property
+    def plan(self):
+        return self._shared.plan
+
+    @property
+    def owner(self):
+        return self._shared.owner
+
+    @property
+    def closed(self):
+        return self._shared.closed
+
+    @property
+    def budget(self):
+        return self._shared.budget
+
+    @property
+    def context(self):
+        return self._shared.context
+
+    @property
+    def child_bytes(self):
+        return self._shared.child_bytes
+
+    @property
+    def units(self):
+        return self._shared.units
+
+    @property
+    def timeout(self):
+        return self._shared.timeout
+
+    @property
+    def fraction(self):
+        return self._shared.fraction
+
+    @property
+    def leaves(self):
+        return self._shared.leaves
+
+    @property
+    def cause(self):
+        return self._shared.cause
+
+    @cause.setter
+    def cause(self, value):
+        self._shared.cause = value
+
+    @property
+    def last_error(self):
+        error = self._bucket['last_error']
+        if error is not None:
+            return error
+        return self._shared.last_error if self._shared.cause is not None else None
+
+    @last_error.setter
+    def last_error(self, value):
+        self._bucket['last_error'] = value
+        self._shared.last_error = value
+
+    @property
+    def on_wait(self):
+        return self._shared._pass_callback(self.pass_key, 'on_wait')
+
+    @on_wait.setter
+    def on_wait(self, value):
+        self._shared.set_pass_callbacks(self.pass_key, on_wait=value)
+
+    @property
+    def on_finish(self):
+        return self._shared._pass_callback(self.pass_key, 'on_finish')
+
+    @on_finish.setter
+    def on_finish(self, value):
+        self._shared.set_pass_callbacks(self.pass_key, on_finish=value)
+
+    def running(self):
+        return self._shared.running()
+
+    def done(self, batch):
+        return self._shared.done(batch)
+
+    def busy(self):
+        return self._shared.busy()
+
+    def active(self):
+        return self._shared.active()
+
+    def ended(self):
+        return self._shared.ended()
+
+    def check(self):
+        return self._shared.check()
+
+    def take_handbacks(self):
+        return self._shared.take_handbacks()
+
+    def shippable(self, support, other=None):
+        return self._shared.shippable(support, other)
+
+    def member_request(self, support, key, name, pair):
+        return self._shared.member_request(support, key, name, pair, kind=self.kind, width_text=self.width_text)
+
+    def admit_workers(self, workers):
+        return self._shared.admit_workers(workers)
+
+    def launch(self, jobs, timeout, *, kind=None, width_text=None, batch_seconds=_UNSET, pass_key=None):
+        return self._shared.launch(
+            jobs, timeout,
+            kind=self.kind if kind is None else kind,
+            width_text=self.width_text if width_text is None else width_text,
+            batch_seconds=self.batch_seconds if batch_seconds is _UNSET else batch_seconds,
+            pass_key=self.pass_key if pass_key is None else pass_key)
+
+    def claim(self, request, budget):
+        return self._shared.claim(request, budget)
+
+    def retire(self, batch):
+        return self._shared.retire(batch)
+
+    def close(self):
+        self._shared.retire_pass(self.pass_key)
+        self._shared.clear_pass_callbacks(self.pass_key)
+
+
 class BatchParallelSession(InterfaceParallelSession):
     """Rolling one-shot workers, each answering one bounded batch of exact requests.
 
@@ -1320,17 +1509,23 @@ class BatchParallelSession(InterfaceParallelSession):
     """
     def __init__(self, *, budget, max_width_m3, max_leaves, wall, workers=2, child_bytes=128 << 20,
                  predicate_units=1 << 34, timeout_seconds=1800, budget_fraction=1.0, keep_workers=False,
-                 batch_seconds=None):
+                 batch_seconds=None, kind=None):
+        if kind is None:
+            kind = 'wall' if wall else 'interface'
+        elif kind not in BATCH_KINDS:
+            raise ValueError('batch kind must be volume, wall or interface')
         super().__init__(budget=budget, context=None, max_width_m3=max_width_m3, max_leaves=max_leaves,
                          child_bytes=child_bytes, predicate_units=predicate_units,
                          timeout_seconds=timeout_seconds)
-        self.wall, self.workers, self.fraction = wall, workers, budget_fraction
+        self.wall, self.kind, self.workers, self.fraction = wall, kind, workers, budget_fraction
         self._width_text = G._qtext(G.W._q(max_width_m3))
         self.batches, self.members, self._facts = [], {}, {}
         # Only the rolling interface owner supplies this private execution limit.
         self.batch_seconds, self.handbacks, self.returned = batch_seconds, deque(), set()
+        self._returned_pass = {}
         self.log = deque(maxlen=BATCH_LOG)
         self.on_wait = self.on_finish = None
+        self._pass_callbacks, self._pass_data = {}, {}
         self.cause = None       # why the session revoked itself, if it did
         self.stats.update(jobs=0, results=0, decided=0, refused=0, retired=0, peak_child_ledger=0)
         if batch_seconds is not None:
@@ -1340,11 +1535,176 @@ class BatchParallelSession(InterfaceParallelSession):
         self._refused_launch_seconds = 0.0
         # Kept workers: each holds its own baseline for its life; off is the one-shot path.
         self.keep, self.kept, self._homes = keep_workers, [], 0
+        self._retired_pools, self._pool_workers = [], 0
         if keep_workers:
             self.stats['recycled'] = 0
 
     def prepare(self, jobs):
         raise RuntimeError('a batch session is opened and launched by its scheduler')
+
+    def _pass_bucket(self, pass_key, *, batch_seconds=None):
+        bucket = self._pass_data.get(pass_key)
+        if bucket is None:
+            stats = dict(scanned=0, cheap=0, started=0, adopted=0, declined=0,
+                         peak_child_rss=0, jobs=0, results=0, decided=0, refused=0,
+                         retired=0, peak_child_ledger=0)
+            if self.keep:
+                stats['recycled'] = 0
+            bucket = self._pass_data[pass_key] = dict(
+                stats=stats,
+                seconds=dict(launch=0.0, receive=0.0, adopt=0.0, waited=0.0),
+                waits=0, log=deque(maxlen=BATCH_LOG),
+                refused_launch_seconds=0.0, last_error=None)
+        if batch_seconds is not None:
+            bucket['stats'].setdefault('returned', 0)
+        return bucket
+
+    def _record_stat(self, pass_key, name, delta=1):
+        self.stats[name] += delta
+        if pass_key is not None:
+            self._pass_bucket(pass_key)['stats'][name] += delta
+
+    def _record_peak(self, pass_key, name, value):
+        if value > self.stats[name]:
+            self.stats[name] = value
+        if pass_key is not None:
+            stats = self._pass_bucket(pass_key)['stats']
+            if value > stats[name]:
+                stats[name] = value
+
+    def _record_second(self, pass_key, name, delta):
+        self.seconds[name] += delta
+        if pass_key is not None:
+            self._pass_bucket(pass_key)['seconds'][name] += delta
+
+    def _set_pass_error(self, pass_key, text):
+        self.last_error = text
+        if pass_key is not None:
+            self._pass_bucket(pass_key)['last_error'] = text
+
+    def set_pass_callbacks(self, pass_key, *, on_wait=_UNSET, on_finish=_UNSET):
+        """Register or update per-pass wait/finish callbacks without affecting other passes."""
+        if pass_key is None:
+            if on_wait is not _UNSET:
+                self.on_wait = on_wait
+            if on_finish is not _UNSET:
+                self.on_finish = on_finish
+            return
+        entry = self._pass_callbacks.setdefault(pass_key, {'on_wait': None, 'on_finish': None})
+        if on_wait is not _UNSET:
+            entry['on_wait'] = on_wait
+        if on_finish is not _UNSET:
+            entry['on_finish'] = on_finish
+
+    def clear_pass_callbacks(self, pass_key):
+        """Remove callbacks registered for ``pass_key``."""
+        if pass_key is None:
+            self.on_wait = self.on_finish = None
+        else:
+            self._pass_callbacks.pop(pass_key, None)
+
+    def _pass_callback(self, pass_key, name):
+        if pass_key is None:
+            return getattr(self, name)
+        entry = self._pass_callbacks.get(pass_key)
+        return None if entry is None else entry.get(name)
+
+    def pass_view(self, pass_key, *, kind=None, width_text=None, batch_seconds=_UNSET):
+        """Lightweight per-pass session view sharing this session's pool and worker budget."""
+        kind = self.kind if kind is None else kind
+        if kind not in BATCH_KINDS:
+            raise ValueError('batch kind must be volume, wall or interface')
+        width_text = self._width_text if width_text is None else width_text
+        if batch_seconds is _UNSET:
+            batch_seconds = self.batch_seconds if kind == 'interface' else None
+        elif kind != 'interface' and batch_seconds is not None:
+            raise ValueError('batch_seconds applies only to interface batches')
+        return _SharedPassSession(self, pass_key=pass_key, kind=kind,
+                                  width_text=width_text, batch_seconds=batch_seconds)
+
+    def held_bytes(self):
+        """Optional bytes currently held on self.budget by this session."""
+        total = 0 if self.storage is None else self.storage.count
+        if self.owner is not None:
+            total += self._owner_bytes
+        total += sum(w.baseline.count for w in self.kept if w.baseline is not None)
+        for batch in self.batches:
+            if batch.get('fit') is not None:
+                total += batch['fit'].max_bytes
+            if batch.get('baseline') is not None:
+                total += batch['baseline'].count
+        return total
+
+    def held_units(self):
+        """Optional predicate units currently held on self.budget by this session."""
+        return sum(batch['fit'].max_units for batch in self.batches
+                   if batch.get('fit') is not None and batch['fit'].max_units is not None)
+
+    def _resize_pool(self, workers):
+        busy = any(batch['dispatch']._future is not None and not batch['dispatch']._future.done()
+                   for batch in self.batches)
+        if self.pool is not None:
+            if not busy:
+                if workers == 0 or workers != self._pool_workers:
+                    self.pool.shutdown(wait=True)
+                    self.pool = None
+                    self._pool_workers = 0
+            elif workers > self._pool_workers:
+                self._retired_pools.append(self.pool)
+                self.pool = None
+                self._pool_workers = 0
+        if self._retired_pools and not busy:
+            while self._retired_pools:
+                self._retired_pools.pop().shutdown(wait=True)
+
+    def admit_workers(self, workers):
+        """Apply a new live worker ceiling, immediately retiring surplus idle kept workers."""
+        if type(workers) is not int or workers < 0:
+            raise ValueError('nonnegative integer worker count required')
+        owner = self.owner
+        if owner is None or self.closed:
+            self.workers = workers
+            return 0
+        revoke = False
+        with owner.condition:
+            if owner.state != 'ACTIVE' or self.closed:
+                return 0
+            self.workers = workers
+            if self.keep:
+                for idle in [kept for kept in reversed(self.kept) if kept.batch is None]:
+                    if len(self.kept) <= workers:
+                        break
+                    self._end_worker(idle)
+                surplus = max(0, len(self.kept)-workers)
+                for kept in self.kept:
+                    kept._retire = False
+                for kept in reversed(self.kept):
+                    if not surplus:
+                        break
+                    if kept.batch is not None:
+                        kept._retire = True
+                        surplus -= 1
+                revoke = self.cause is not None
+            self._resize_pool(workers)
+        if revoke:
+            owner.revoke()
+        return len(self.kept)
+
+    def retire_pass(self, pass_key):
+        """Retire any unreached batches belonging to ``pass_key`` without closing the session."""
+        owner = self.owner
+        if owner is None or self.closed:
+            return
+        for batch in tuple(self.batches):
+            if batch.get('pass_key') == pass_key:
+                self.retire(batch)
+        with owner.condition:
+            for token in [key for key, owner_key in self._returned_pass.items() if owner_key == pass_key]:
+                self._returned_pass.pop(token, None)
+                self.returned.discard(token)
+            if self.handbacks:
+                self.handbacks = deque(
+                    item for item in self.handbacks if item[0].get('pass_key') != pass_key)
 
     def _support_facts(self, support):
         """(support id, interval id, start, end, shippable) of one issued support, decoded once."""
@@ -1363,19 +1723,33 @@ class BatchParallelSession(InterfaceParallelSession):
         """Whether these supports fit the optional transport; never an error."""
         return self._support_facts(support)[4] and (other is None or self._support_facts(other)[4])
 
-    def member_request(self, support, key, name, pair):
-        """The request the issuer itself builds for this job."""
+    def member_request(self, support, key, name, pair, *, kind=None, width_text=None):
+        """The request the issuer itself builds for this job, dispatched strictly on explicit ``kind``."""
+        if kind is None:
+            kind = self.kind
+        if width_text is None:
+            width_text = self._width_text
         identity, interval, start, end, _ = self._support_facts(support)
-        if self.wall:
+        if kind == 'volume':
+            if pair:
+                raise ValueError('a volume job takes an empty selector')
+            if name not in ('start', 'end'):
+                raise ValueError('a volume endpoint must be start or end')
+            from atlas_tectonics.integration.geometry.component_volume_parallel import request_for
+            return request_for(support, key, name, start if name == 'start' else end,
+                               G.W._decode(width_text), self.leaves)
+        if kind == 'wall':
             return dict(schema=G.MEASURE_SCHEMA, kind=WALL_KIND, support_id=identity, interval_id=interval,
                 logical_cell_id=key, axis=name, end=pair['end'], start_time_s=start, end_time_s=end,
-                max_width_m3=self._width_text, max_leaves=self.leaves)
-        other = pair.get('other_support')
-        return dict(schema=G.MEASURE_SCHEMA, kind='component-moving-radial-interface',
-            support_id=identity, interval_id=interval, logical_cell_id=key, constraint_name=name,
-            other_support_id=None if other is None else self._support_facts(other)[0],
-            other_logical_cell_id=pair.get('other_logical_cell_id'),
-            start_time_s=start, end_time_s=end, max_width_m3=self._width_text, max_leaves=self.leaves)
+                max_width_m3=width_text, max_leaves=self.leaves)
+        if kind == 'interface':
+            other = pair.get('other_support')
+            return dict(schema=G.MEASURE_SCHEMA, kind='component-moving-radial-interface',
+                support_id=identity, interval_id=interval, logical_cell_id=key, constraint_name=name,
+                other_support_id=None if other is None else self._support_facts(other)[0],
+                other_logical_cell_id=pair.get('other_logical_cell_id'),
+                start_time_s=start, end_time_s=end, max_width_m3=width_text, max_leaves=self.leaves)
+        raise ValueError('unsupported batch kind: %r' % (kind,))
 
     def open(self, context):
         """Parent storage, the strict context, the owner and the directory, in the other routes' order.
@@ -1405,7 +1779,10 @@ class BatchParallelSession(InterfaceParallelSession):
         return False
 
     def running(self):
-        return sum(not batch['child'].done.is_set() for batch in self.batches)
+        return sum(not batch['child'].done.is_set()
+                   or (self.keep and getattr(batch['child'], 'worker', None) is not None
+                       and batch['child'].worker.batch is batch)
+                   for batch in self.batches)
 
     def done(self, batch):
         """Scheduling hint: has this batch's worker returned, well or badly?"""
@@ -1447,9 +1824,9 @@ class BatchParallelSession(InterfaceParallelSession):
                     if error is not None:
                         # As _claim_ready: the Future's exception must not pin frames.
                         error.__traceback__ = None
-                        self.last_error = str(error)[:4096]
+                        self._set_pass_error(batch.get('pass_key'), str(error)[:4096])
                         batch['failed'] = failed = True
-                    elif self.batch_seconds is not None:
+                    elif batch['kind'] == 'interface' and batch['batch_seconds'] is not None:
                         # A completed hand-back frees its worker before any fresh selection.
                         self._receive(batch)
                         failed = failed or batch['failed']
@@ -1466,7 +1843,7 @@ class BatchParallelSession(InterfaceParallelSession):
         self.handbacks.clear()
         return cuts
 
-    def launch(self, jobs, timeout):
+    def launch(self, jobs, timeout, *, kind=None, width_text=None, batch_seconds=_UNSET, pass_key=None):
         """Fund and start one worker for (support, key, name, pair) jobs; the batch, or None.
 
         None starts nothing: no free worker, an inactive owner, a refused
@@ -1474,6 +1851,18 @@ class BatchParallelSession(InterfaceParallelSession):
         cannot be shipped or repeat a live request (last_error says which).
         A failure after funding began revokes the session.
         """
+        if kind is None:
+            kind = self.kind
+        elif kind not in BATCH_KINDS:
+            raise ValueError('batch kind must be volume, wall or interface')
+        if width_text is None:
+            width_text = self._width_text
+        if batch_seconds is _UNSET:
+            batch_seconds = self.batch_seconds if kind == 'interface' else None
+        elif kind != 'interface' and batch_seconds is not None:
+            raise ValueError('batch_seconds applies only to interface batches')
+        if pass_key is not None:
+            self._pass_bucket(pass_key, batch_seconds=batch_seconds)
         owner = self.owner
         if owner is None or self.closed or not jobs:
             return None
@@ -1484,35 +1873,49 @@ class BatchParallelSession(InterfaceParallelSession):
                 if owner.state != 'ACTIVE' or self.running() >= self.workers:
                     return None
                 try:
-                    requests, tokens, inputs = self._bind_jobs(jobs)
+                    requests, tokens, inputs = self._bind_jobs(jobs, kind=kind, width_text=width_text)
                 except ValueError as error:
                     # Nothing is held yet: these jobs simply stay with the parent.
-                    self.last_error = str(error)[:4096]
+                    self._set_pass_error(pass_key, str(error)[:4096])
                     return None
-                launched = self._start(requests, tokens, inputs, timeout)
+                launched = self._start(requests, tokens, inputs, timeout,
+                                       kind=kind, width_text=width_text,
+                                       batch_seconds=batch_seconds, pass_key=pass_key)
                 return launched
         except Exception as error:
             error.__traceback__ = None
-            self.last_error = str(error)[:4096]
+            self._set_pass_error(pass_key, str(error)[:4096])
         finally:
             elapsed = time.perf_counter()-begun
-            self.seconds['launch'] += elapsed
-            if launched is not None:
-                launched['launch_seconds'] = elapsed+self._refused_launch_seconds
-                self._refused_launch_seconds = 0.0
+            self._record_second(pass_key, 'launch', elapsed)
+            if pass_key is None:
+                if launched is not None:
+                    launched['launch_seconds'] = elapsed+self._refused_launch_seconds
+                    self._refused_launch_seconds = 0.0
+                else:
+                    self._refused_launch_seconds += elapsed
             else:
-                self._refused_launch_seconds += elapsed
+                bucket = self._pass_bucket(pass_key)
+                if launched is not None:
+                    launched['launch_seconds'] = elapsed+bucket['refused_launch_seconds']
+                    bucket['refused_launch_seconds'] = 0.0
+                else:
+                    bucket['refused_launch_seconds'] += elapsed
         self.cause = self.cause or 'launch failure'
         owner.revoke()
         return None
 
-    def _bind_jobs(self, jobs):
+    def _bind_jobs(self, jobs, *, kind=None, width_text=None):
         requests, inputs, size = [], InputMap(MAX_INPUT, PARENT_STORAGE), 0
+        custom = type(self).member_request is not BatchParallelSession.member_request
         for support, key, name, pair in jobs:
             other = pair.get('other_support')
             if not self.shippable(support, other):
                 raise ValueError('a batch support exceeds the optional transport envelope')
-            requests.append(self.member_request(support, key, name, pair))
+            if custom and not getattr(self, '_accepts_kind', False):
+                requests.append(self.member_request(support, key, name, pair))
+            else:
+                requests.append(self.member_request(support, key, name, pair, kind=kind, width_text=width_text))
             for item in (support, other):
                 if item is None:
                     continue
@@ -1529,24 +1932,28 @@ class BatchParallelSession(InterfaceParallelSession):
         tokens = [canonical(request) for request in requests]
         return requests, tokens, inputs
 
-    def _start(self, requests, tokens, inputs, timeout):
+    def _start(self, requests, tokens, inputs, timeout, *, kind=None, width_text=None,
+               batch_seconds=None, pass_key=None):
         begun = time.perf_counter()
+        if kind is None:
+            kind = self.kind
+        if width_text is None:
+            width_text = self._width_text
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError('finite positive batch timeout required')
         timeout = min(self.timeout, timeout)    # never beyond the ceiling this session was built with
         worker = None
         if self.keep:
-            if self.batch_seconds is not None:
-                for idle in tuple(self.kept):
-                    if idle.batch is None and idle.process is not None and idle.process.poll() is not None:
-                        # A redirector's exit alone proves nothing about its worker tree.
-                        with idle.lock:
-                            idle._surveyed = None
-                            live, whole = idle._measure(idle.process)
-                            dead = whole and not live and idle._worker_known()
-                        if dead:
-                            self.stats['recycled'] += 1
-                            self._end_worker(idle)
+            for idle in tuple(self.kept):
+                if idle.batch is None and idle.process is not None and idle.process.poll() is not None:
+                    # A redirector's exit alone proves nothing about its worker tree.
+                    with idle.lock:
+                        idle._surveyed = None
+                        live, whole = idle._measure(idle.process)
+                        dead = whole and not live and idle._worker_known()
+                    if dead:
+                        self._record_stat(pass_key, 'recycled')
+                        self._end_worker(idle)
             # One baseline for each live kept worker, one envelope for each batch.
             worker = next((kept for kept in self.kept if kept.batch is None), None)
             if worker is None and len(self.kept) >= self.workers:
@@ -1560,11 +1967,11 @@ class BatchParallelSession(InterfaceParallelSession):
                                       for batch in self.batches)
             need = self.child_bytes+CHILD_BASELINE
         if held+need > self.fraction*(self.budget.available_bytes+held):
-            self.stats['refused'] += 1
+            self._record_stat(pass_key, 'refused')
             return None
         fit = FitWitness.attempt(R, self.budget, self.child_bytes, self.units)
         if fit is None:
-            self.stats['refused'] += 1
+            self._record_stat(pass_key, 'refused')
             return None
         baseline = batch = None
         try:
@@ -1572,15 +1979,17 @@ class BatchParallelSession(InterfaceParallelSession):
                 baseline = SlotLease.attempt(R, self.budget, CHILD_BASELINE)
                 if baseline is None:
                     fit.release()
-                    self.stats['refused'] += 1
+                    self._record_stat(pass_key, 'refused')
                     return None
             # Only this concrete producer establishes the fixed moving-interface shape.
             # Volume/initial/pressure subclasses and walls retain the raw validating factory.
-            factory = (BatchBinding._create_owned if type(self) is BatchParallelSession and
-                       not self.wall and self.batch_seconds is not None else BatchBinding.create)
+            interface = type(self) is BatchParallelSession and kind == 'interface' and batch_seconds is not None
+            if interface:
+                self.stats.setdefault('returned', 0)
+            factory = BatchBinding._create_owned if interface else BatchBinding.create
             binding = factory(requests=requests,
                 context=self.context, child_bytes=self.child_bytes, predicate_units=self.units,
-                batch_seconds=self.batch_seconds)
+                batch_seconds=batch_seconds if kind == 'interface' else None)
             path = Path(self.directory.name)/('batch-%d' % self.stats['started'])
             (path/'inputs').mkdir(parents=True)
             W.save_pose_memo(path/W.pose_memo_file)
@@ -1608,11 +2017,15 @@ class BatchParallelSession(InterfaceParallelSession):
             batch = dict(index=self.stats['started'], fit=fit, baseline=baseline, child=child,
                 dispatch=OwnedBatchDispatch(binding), inputs=inputs, requests=requests, tokens=tokens,
                 binding=binding, digest=hashlib.sha256(binding.encoded).hexdigest(), path=str(path),
-                timeout=timeout, answers=None, left=len(requests), failed=False, results=0, decided=0,
+                timeout=timeout, kind=kind, width_text=width_text,
+                batch_seconds=batch_seconds if kind == 'interface' else None, pass_key=pass_key,
+                answers=None, left=len(requests), failed=False, results=0, decided=0,
                 adopted=0, declined=0, clock=[0.0], avoided_seconds=0.0, avoided_estimates=None,
                 adopt_seconds=0.0, launch_seconds=0.0)
             if self.pool is None:
-                self.pool = ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix='atlas-batch')
+                pool_workers = max(1, self.workers)
+                self.pool = ThreadPoolExecutor(max_workers=pool_workers, thread_name_prefix='atlas-batch')
+                self._pool_workers = pool_workers
             # From here the stop path owns the batch: it confirms the child before any release.
             if worker is not None:
                 worker.batch = batch
@@ -1627,8 +2040,8 @@ class BatchParallelSession(InterfaceParallelSession):
                 if baseline is not None:
                     baseline.close()
             raise
-        self.stats['started'] += 1
-        self.stats['jobs'] += len(requests)
+        self._record_stat(pass_key, 'started')
+        self._record_stat(pass_key, 'jobs', len(requests))
         batch['start_seconds'] = time.perf_counter()-begun    # Part B parent mark
         return batch
 
@@ -1639,7 +2052,7 @@ class BatchParallelSession(InterfaceParallelSession):
         owner = self.owner
         result, failed, clock = None, False, None
         while True:
-            retry = False
+            retry, wait_pass = False, None
             with owner.condition:
                 if owner.state != 'ACTIVE':
                     return None
@@ -1648,11 +2061,13 @@ class BatchParallelSession(InterfaceParallelSession):
                     if key not in self.returned:
                         return None
                     retry, event = True, None
+                    wait_pass = self._returned_pass.get(key)
                 else:
                     batch, index = member
+                    wait_pass = batch.get('pass_key')
                     future = batch['dispatch']._future
                     if batch['failed'] or future is None or future.done():
-                        if self.batch_seconds is None:
+                        if not (batch['kind'] == 'interface' and batch['batch_seconds'] is not None):
                             # Preserve the shared disabled route: the current decided member
                             # belongs to _member, not _receive's discount of other decisions.
                             del self.members[key]
@@ -1666,8 +2081,11 @@ class BatchParallelSession(InterfaceParallelSession):
                                 del self.members[key]
                                 result, failed = self._member(batch, index, request, budget)
                                 self.returned.discard(key)
+                                self._returned_pass.pop(key, None)
                             else:
                                 retry = key in self.returned
+                                if retry:
+                                    wait_pass = self._returned_pass.get(key, wait_pass)
                         event = None
                     else:
                         # Waiting retains only the small event and counter, not the batch graph
@@ -1681,7 +2099,10 @@ class BatchParallelSession(InterfaceParallelSession):
             if retry:
                 # Enabled sessions belong to the rolling scheduler. It gives this pinned
                 # serial head the freed prefix slot, or uses existing whole-session recovery.
-                self.on_wait()
+                on_wait = self._pass_callback(wait_pass, 'on_wait')
+                if on_wait is None:
+                    return None
+                on_wait()
                 continue
             if event is None:
                 return result
@@ -1690,18 +2111,22 @@ class BatchParallelSession(InterfaceParallelSession):
             self.waits += 1
             waited = time.perf_counter()-begun
             clock[0] += waited
-            self.seconds['waited'] += waited
+            self._record_second(wait_pass, 'waited', waited)
+            if wait_pass is not None:
+                self._pass_bucket(wait_pass)['waits'] += 1
             self._heartbeat()
-            if self.on_wait is not None:
+            on_wait = self._pass_callback(wait_pass, 'on_wait')
+            if on_wait is not None:
                 # The scheduler may start further batches while this thread only waits.
-                self.on_wait()
+                on_wait()
 
     def _member(self, batch, index, request, budget):
         """One member at its serial position: (funded measure or None, whether to revoke)."""
+        pass_key = batch.get('pass_key')
         if batch['answers'] is None and not batch['failed']:
             self._receive(batch)
         if batch['failed']:
-            self.stats['declined'] += 1
+            self._record_stat(pass_key, 'declined')
             batch['declined'] += 1
             return None, True
         answer, batch['answers'][index] = batch['answers'][index], None
@@ -1710,7 +2135,7 @@ class BatchParallelSession(InterfaceParallelSession):
         if type(answer) is bytes:
             adopt_begun = time.perf_counter()
             try:
-                if type(self) is BatchParallelSession and not self.wall and self.batch_seconds is not None:
+                if type(self) is BatchParallelSession and batch['kind'] == 'interface' and batch['batch_seconds'] is not None:
                     try:
                         result = self._adopt(batch, index, request, budget, answer, receipt_request=batch['tokens'][index])
                     finally:
@@ -1723,7 +2148,7 @@ class BatchParallelSession(InterfaceParallelSession):
             if result is not None and batch['avoided_estimates'] is not None:
                 batch['avoided_seconds'] += batch['avoided_estimates'][index]
         elif answer == 'declined':
-            self.stats['declined'] += 1
+            self._record_stat(pass_key, 'declined')
             batch['declined'] += 1
         if not batch['left'] and not failed:
             self._finish(batch)
@@ -1732,7 +2157,8 @@ class BatchParallelSession(InterfaceParallelSession):
     def _receive(self, batch):
         # owner.condition is held through decoding and validation, as for one job.
         begun = time.perf_counter()
-        interface = type(self) is BatchParallelSession and not self.wall and self.batch_seconds is not None
+        pass_key = batch.get('pass_key')
+        interface = type(self) is BatchParallelSession and batch['kind'] == 'interface' and batch['batch_seconds'] is not None
         try:
             child = batch['child']
             dispatch = batch['dispatch']
@@ -1740,13 +2166,13 @@ class BatchParallelSession(InterfaceParallelSession):
             args = (batch['tokens'], batch['digest']) if interface else ()
             answers = receiver(*args, timeout=batch['timeout']+15, requests=batch['requests'],
                 context=self.context,
-                child_bytes=self.child_bytes, predicate_units=self.units, batch_seconds=self.batch_seconds)
+                child_bytes=self.child_bytes, predicate_units=self.units, batch_seconds=batch['batch_seconds'])
             if not (child.exited or child.served):
                 raise RuntimeError('worker exit not confirmed before adoption')
             if self.keep:
                 # Stop/recycle must succeed before accepting answers or exposing a suffix.
                 self._release(child.worker)
-            self.stats['peak_child_rss'] = max(self.stats['peak_child_rss'], child.peak_rss)
+            self._record_peak(pass_key, 'peak_child_rss', child.peak_rss)
             batch['fit'].complete()
             # The child process is gone, or a kept worker has finished with this batch and keeps
             # its own baseline. The envelope stays charged until the last adoption.
@@ -1775,15 +2201,18 @@ class BatchParallelSession(InterfaceParallelSession):
                         del self.members[token]
                         batch['left'] -= 1
                         self.returned.add(token)
+                        if pass_key is not None:
+                            self._returned_pass[token] = pass_key
             if cut is not None:
                 batch['returned'] = len(answers)-cut
-                self.stats['returned'] += batch['returned']
+                self._record_stat(pass_key, 'returned', batch['returned'])
             snapshot = batch.pop('schedule', None)
             if cut is not None:
                 held, rows = snapshot
+                held['pass_key'] = pass_key
                 self.handbacks.append((held, rows[cut-1][1], rows[cut:]))
-            self.stats['results'] += batch['results']
-            self.stats['decided'] += batch['decided']
+            self._record_stat(pass_key, 'results', batch['results'])
+            self._record_stat(pass_key, 'decided', batch['decided'])
             if interface:
                 dispatch._consumed = batch['requests']
             batch['answers'] = answers
@@ -1792,17 +2221,18 @@ class BatchParallelSession(InterfaceParallelSession):
         except Exception as error:
             # As _claim_ready: the Future's exception must not pin these frames.
             error.__traceback__ = None
-            self.last_error = str(error)[:4096]
+            self._set_pass_error(pass_key, str(error)[:4096])
             batch['failed'] = True
             if interface:
                 batch['requests'] = None
             self.cause = self.cause or 'worker failure'
         finally:
             batch['receive_seconds'] = time.perf_counter()-begun    # Part B parent mark
-            self.seconds['receive'] += batch['receive_seconds']
+            self._record_second(pass_key, 'receive', batch['receive_seconds'])
 
     def _adopt(self, batch, index, request, budget, answer, *, receipt_request=None):
         begun = time.perf_counter()
+        pass_key = batch.get('pass_key')
         hint = None
         try:
             member = dict(schema='private.parallel-batch-member.v1', batch=batch['digest'], index=index)
@@ -1831,20 +2261,20 @@ class BatchParallelSession(InterfaceParallelSession):
                     receipt_request=receipt_request, receipt_dispatch=dispatch)
             if result is None:
                 raise ValueError('optional result verification declined')
-            self.stats['adopted'] += 1
+            self._record_stat(pass_key, 'adopted')
             batch['adopted'] += 1
             return result
         except Exception as error:
             error.__traceback__ = None
-            self.last_error = str(error)[:4096]
+            self._set_pass_error(pass_key, str(error)[:4096])
             self.cause = self.cause or 'adoption declined'
-            self.stats['declined'] += 1
+            self._record_stat(pass_key, 'declined')
             batch['declined'] += 1
             return None
         finally:
             if hint is not None:
                 hint.close()    # returns the slot unless the measure took it over
-            self.seconds['adopt'] += time.perf_counter()-begun
+            self._record_second(pass_key, 'adopt', time.perf_counter()-begun)
 
     def _finish(self, batch):
         """Return everything a batch still holds; its child is already confirmed stopped.
@@ -1853,6 +2283,7 @@ class BatchParallelSession(InterfaceParallelSession):
         interrupt in between leaves it to the close that follows. Both returns
         may be repeated.
         """
+        pass_key = batch.get('pass_key')
         dispatch = batch['dispatch']
         if type(dispatch) is OwnedBatchDispatch and dispatch._consumed is batch['requests']:
             dispatch._consumed = True
@@ -1865,9 +2296,9 @@ class BatchParallelSession(InterfaceParallelSession):
             if self.members.get(token, (None,))[0] is batch:
                 del self.members[token]
         child = batch['child']
-        self.stats['peak_child_rss'] = max(self.stats['peak_child_rss'], child.peak_rss)
-        self.stats['peak_child_ledger'] = max(self.stats['peak_child_ledger'], child.ledger_peak or 0)
-        self.stats['retired'] += 1
+        self._record_peak(pass_key, 'peak_child_rss', child.peak_rss)
+        self._record_peak(pass_key, 'peak_child_ledger', child.ledger_peak or 0)
+        self._record_stat(pass_key, 'retired')
         overhead_seconds = (batch.get('launch_seconds') or 0.0)+(batch.get('receive_seconds') or 0.0)+batch['adopt_seconds']
         row = dict(index=batch['index'], jobs=len(batch['tokens']), results=batch['results'],
             decided=batch['decided'], adopted=batch['adopted'], declined=batch['declined'],
@@ -1878,6 +2309,8 @@ class BatchParallelSession(InterfaceParallelSession):
             avoided_seconds=batch['avoided_seconds'], overhead_seconds=overhead_seconds,
             **({'returned': batch['returned']} if 'returned' in batch else {}))
         self.log.append(row)
+        if pass_key is not None:
+            self._pass_bucket(pass_key)['log'].append(row)
         # A queued cut already owns its one-way suffix snapshot. An unreceived batch
         # instead discards its still-owned snapshot only after confirmed termination.
         batch.pop('schedule', None)
@@ -1889,8 +2322,9 @@ class BatchParallelSession(InterfaceParallelSession):
         batch['dispatch'] = batch['binding'] = None
         batch['answers'] = batch['inputs'] = batch['requests'] = batch['tokens'] = batch['avoided_estimates'] = None
         shutil.rmtree(batch['path'], ignore_errors=True)
-        if self.on_finish is not None:
-            self.on_finish(row)
+        on_finish = self._pass_callback(pass_key, 'on_finish')
+        if on_finish is not None:
+            on_finish(row)
 
     def retire(self, batch):
         """Stop and return one batch the parent has passed; an unconfirmed stop propagates."""
@@ -1919,8 +2353,11 @@ class BatchParallelSession(InterfaceParallelSession):
         A worker being recycled keeps its batch and its place in kept until its stop is confirmed (V-4):
         if stop() raises, no batch is handed to it and _stop tries it again.
         """
-        if worker.rss is None or worker.rss > CHILD_BASELINE:
-            self.stats['recycled'] += 1
+        if getattr(worker, '_retire', False) or len(self.kept) > self.workers:
+            self._end_worker(worker)
+        elif worker.rss is None or worker.rss > CHILD_BASELINE:
+            pass_key = worker.batch.get('pass_key') if worker.batch is not None else None
+            self._record_stat(pass_key, 'recycled')
             self._end_worker(worker)
         else:
             worker.batch = None
@@ -1966,6 +2403,9 @@ class BatchParallelSession(InterfaceParallelSession):
         if self.pool is not None:
             self.pool.shutdown(wait=True, cancel_futures=True)
             self.pool = None
+            self._pool_workers = 0
+        while self._retired_pools:
+            self._retired_pools.pop().shutdown(wait=True, cancel_futures=True)
         for batch in tuple(self.batches):
             self._finish(batch)
         for worker in self.kept:
@@ -1974,6 +2414,7 @@ class BatchParallelSession(InterfaceParallelSession):
         self.kept = []
         self.members.clear()
         self.returned.clear()
+        self._returned_pass.clear()
         self.handbacks.clear()
         if self.storage is not None:
             self.storage.close()
@@ -1985,6 +2426,7 @@ class BatchParallelSession(InterfaceParallelSession):
         if self.owner is not None:
             self.owner.__exit__(None, None, None)
             self.owner = None
+        self._owner_bytes = 0
         if self.directory is not None:
             self._remove_directory()
             self.directory = None
@@ -1993,6 +2435,7 @@ class BatchParallelSession(InterfaceParallelSession):
             self.storage = None
         # The decode cache names issued supports: a closed session keeps none alive.
         self._facts.clear()
+        self._pass_callbacks.clear()
         self.on_wait = self.on_finish = None
         self.closed = True
 

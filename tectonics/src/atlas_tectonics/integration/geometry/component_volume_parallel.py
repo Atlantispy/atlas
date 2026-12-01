@@ -80,9 +80,11 @@ def component_answers(requests, inputs, new_ledger, room, observed):
 
 class ComponentParallelSession(P.BatchParallelSession):
     """Existing bounded transfer, adoption, revocation and stop implementation."""
+    _accepts_kind = True
 
     def __init__(self, *, workers=1, **kwargs):
         self._read_ahead = None
+        kwargs.setdefault('kind', 'volume')
         super().__init__(wall=False, workers=workers, **kwargs)
 
     def _stop(self):
@@ -117,10 +119,13 @@ class ComponentParallelSession(P.BatchParallelSession):
             self._read_ahead = None
         super()._stop()
 
-    def member_request(self, support, key, endpoint, pair):
+    def member_request(self, support, key, endpoint, pair, *, kind=None, width_text=None):
+        if kind not in (None, 'volume'):
+            raise ValueError('ComponentParallelSession supports volume jobs only')
         _, _, start, end, _ = self._support_facts(support)
+        width = self._width_text if width_text is None else width_text
         return request_for(support, key, endpoint, start if endpoint == 'start' else end,
-                           G.W._decode(self._width_text), self.leaves)
+                           G.W._decode(width), self.leaves)
 
 
 class EndpointBatchPass:

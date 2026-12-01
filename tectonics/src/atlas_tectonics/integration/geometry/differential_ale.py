@@ -447,7 +447,25 @@ def _route_exterior_surfaces(components, component_keys, boxes, native_at, exclu
         # Its own instance of the lazy lookahead below: which contacts a session is offered.
         _observer.lookahead(components, boxes, _exterior_interface_jobs(components, groups, owned))
     if _parallel is not None:
-        _parallel.prepare(_exterior_interface_jobs(components, groups, owned))
+        automatic = None if _observer is None else getattr(_observer, '_automatic', None)
+        shared = None if automatic is None else getattr(automatic, 'shared_session', None)
+        if shared is not None:
+            if (shared.active() and automatic.policy is not None
+                    and automatic.policy.minimum_job_seconds is None):
+                _parallel.close()
+                automatic._serial('rolling interface batches',
+                    'shared batch session active: rolling interface batches own the interface pass')
+            else:
+                if not shared.closed:
+                    shared.close()
+                if shared.closed:
+                    automatic.shared_session = None
+                    if _observer is not None:
+                        _observer.session = _parallel
+                        if hasattr(_observer, '_sync_session'):
+                            _observer._sync_session()
+        if not getattr(_parallel, 'closed', False):
+            _parallel.prepare(_exterior_interface_jobs(components, groups, owned))
     # Scheduling only: the rolling batches of this pass read their own instances of that lookahead.
     interface_batches = S.open_interface_batches(
         _observer, _parallel, lambda: _exterior_interface_jobs(components, groups, owned))

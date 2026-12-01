@@ -12,7 +12,6 @@ from time import perf_counter
 
 from atlas_tectonics.integration.parallel import selection as S
 from . import differential_geometry as G
-from atlas_tectonics.integration.geometry.component_volume_parallel import ComponentParallelSession
 
 
 class AutomaticEndpoints(S._Rolling):
@@ -204,26 +203,8 @@ class AutomaticEndpoints(S._Rolling):
             self.schedule._stop('endpoint lookahead error', S._text(error))
             self._drop_reading()
 
-    def _open(self):
-        refusal = self._machine()
-        if refusal is not None:
-            # A momentary machine refusal defers the open (see _Rolling._refused).
-            return self._refused(refusal)
-        # Use the full admitted worker ceiling (BatchParallelSession supports workers > 2).
-        policy = self.policy
-        session = ComponentParallelSession(budget=self.parent.budget,
-            max_width_m3=self.width, max_leaves=self.parent.leaves, workers=self.workers,
-            child_bytes=policy.child_bytes, predicate_units=policy.predicate_units,
-            timeout_seconds=policy.timeout_seconds, budget_fraction=policy.budget_fraction,
-            keep_workers=policy.keep_workers)    # W-1 (a): as the wall and interface sessions
-        self.schedule.workers = self.workers
-        self.session = session
-        if not session.open(self.parent.context):
-            self.session = None
-            self.notes.append('session: %s' % (session.plan.get('funding') or
-                S._public(session.last_error or 'not opened')))
-            return None
-        return session
+    def _batch_spec(self):
+        return 'volume', G._qtext(self.width), None
 
     def claim(self, request, budget):
         self.label = self.started = None

@@ -273,6 +273,13 @@ class _Observer:
     def _fail(self, error):
         self._off, self.error = True, _text(error)
 
+    def _sync_session(self):
+        session = self.session
+        if session is not None:
+            self._adopted = session.stats['adopted']
+            self._declined = session.stats['declined']
+            self._waits = session.waits
+
     def mark(self, phase):
         """Close one phase of the enclosure: seconds since the previous mark."""
         if self._off:
@@ -281,6 +288,8 @@ class _Observer:
             now = perf_counter()
             self._phases[phase] = self._phases.get(phase, 0.0)+now-self._mark
             self._mark = now
+            if phase == 'fixed-walls':
+                self._sync_session()
         except Exception as error:
             self._fail(error)
 
@@ -457,7 +466,7 @@ class _Automatic:
     family = 'interface'
 
     def __init__(self):
-        self.session = self.observer = self.policy = self.budget = None
+        self.session = self.shared_session = self.observer = self.policy = self.budget = None
         self.store = self.digest = self.code = self._context = self._owned = None
         self._rows, self._classes, self._exact, self._finished, self.workers = [], {}, False, False, 0
         self._times = MON.Timings()
@@ -715,6 +724,11 @@ class _Automatic:
             peak = self._times.peak((self.family, 'worker', 'peak')) or one
             fixed = D.PARENT_STORAGE+8192+256*len(nodes_for((budget,)))
             free_bytes, free_units = budget.available_bytes, budget._predicate_work.available_bytes
+            shared = self.shared_session
+            if shared is not None and shared.active() and shared.budget is budget:
+                free_bytes += shared.held_bytes()
+                if free_units is not None:
+                    free_units += shared.held_units()
             if policy.parent_peaks is not None:
                 real_peak, logical_peak = policy.parent_peaks
                 current_rss = psutil.Process().memory_info().rss
@@ -851,9 +865,14 @@ class _Automatic:
             if walls is not None:
                 walls.close()
         finally:
-            interfaces = None if observer is None else getattr(observer, 'interface_batches', None)
-            if interfaces is not None:
-                interfaces.close()
+            try:
+                interfaces = None if observer is None else getattr(observer, 'interface_batches', None)
+                if interfaces is not None:
+                    interfaces.close()
+            finally:
+                shared = self.shared_session
+                if shared is not None and not shared.closed:
+                    shared.close()
 
     def finish(self):
         """Fold the observations, save the store and record the decision.
@@ -874,12 +893,12 @@ class _Automatic:
             PF.record_decision(self.decision)
         except Exception:
             pass
-        session = self.session
-        if session is not None and session.closed:
-            # This object is the closed session's planner. Left in place, the
-            # pair, the observer and any context created here would be cyclic
-            # garbage after every funded enclosure, kept until a full collection.
-            session.planner = None
+        for session in (self.session, self.shared_session):
+            if session is not None and session.closed:
+                # This object is the closed session's planner. Left in place, the
+                # pair, the observer and any context created here would be cyclic
+                # garbage after every funded enclosure, kept until a full collection.
+                session.planner = None
         if self.observer is not None:
             self.observer._automatic = None
 
@@ -1227,6 +1246,7 @@ class _Rolling:
     def __init__(self, parent):
         policy = self.policy = parent.policy
         self.parent, self.session, self.schedule = parent, None, None
+        self.pass_key = self.family
         self.components = self.boxes = None
         self.record = PF.current_binding(parent.budget, code=parent.code, family=self.family)
         self.digest = PF.binding_digest(self.record)
@@ -1375,11 +1395,17 @@ class _Rolling:
         probe = _Automatic()
         probe.family = self.family    # its memory gate reads this pass's measured peaks
         probe.policy, probe.budget = self.policy, self.parent.budget
+        probe.shared_session = getattr(self.parent, 'shared_session', None)
         probe.workers = self.policy.workers
         admitted = probe._resources()
         self.gates = probe.decision['gates']
         self.workers = probe.workers if admitted else 0
         return None if admitted else (probe.decision['reason'], probe.decision['detail'])
+
+    def _batch_spec(self):
+        return (('wall' if self.family == 'wall' else 'interface'),
+                self.parent.width_text,
+                self.policy.batch_seconds if self.family == 'interface' else None)
 
     def _refused(self, refusal):
         """A machine-gate refusal of the first open: RB.LATER to look again, or None if it can never pass.
@@ -1395,30 +1421,48 @@ class _Rolling:
         return None if refusal[0] in PERMANENT_GATES else RB.LATER
 
     def _open(self):
-        """The schedule's first batch is worth starting: machine gates, then the funded session.
+        """The schedule's first batch is worth starting: live machine gates, then the shared session.
 
         Machine gates are momentary hints (nothing is reserved), so their refusal
-        defers the open (RB.LATER); a refused session or its funding still stops.
+        defers the open (RB.LATER) and immediately retires surplus idle workers; a
+        refused session or its funding still stops.
         """
+        parent, policy = self.parent, self.policy
+        shared = getattr(parent, 'shared_session', None)
         refusal = self._machine()
         if refusal is not None:
+            if shared is not None and shared.active():
+                shared.admit_workers(0)
             return self._refused(refusal)
-        parent, policy = self.parent, self.policy
-        session = D.BatchParallelSession(budget=parent.budget, max_width_m3=G.W._decode(parent.width_text),
-            max_leaves=parent.leaves, wall=self.family == 'wall', workers=self.workers,
-            child_bytes=policy.child_bytes, predicate_units=policy.predicate_units,
-            timeout_seconds=policy.timeout_seconds, budget_fraction=policy.budget_fraction,
-            keep_workers=policy.keep_workers,
-            batch_seconds=policy.batch_seconds if self.family == 'interface' else None)
-        self.schedule.workers = self.workers
-        # Known to this pass before it funds anything: whatever interrupts its opening, the
-        # pass's close reaches it.
-        self.session = session
-        if not session.open(parent.context):
+        kind, width_text, batch_seconds = self._batch_spec()
+        if shared is None:
+            shared = D.BatchParallelSession(budget=parent.budget, max_width_m3=G.W._decode(width_text),
+                max_leaves=parent.leaves, wall=False, workers=self.workers,
+                child_bytes=policy.child_bytes, predicate_units=policy.predicate_units,
+                timeout_seconds=policy.timeout_seconds, budget_fraction=policy.budget_fraction,
+                keep_workers=policy.keep_workers, batch_seconds=None, kind=kind)
+            if not shared.open(parent.context):
+                self.session = None
+                self.notes.append('session: %s' % (shared.plan.get('funding') or _public(shared.last_error or 'not opened')))
+                return None
+            parent.shared_session = shared
+            observer = getattr(parent, 'observer', None)
+            if observer is not None:
+                observer.session = shared
+                if hasattr(observer, '_sync_session'):
+                    observer._sync_session()
+        elif not shared.active():
+            reason, detail = shared.ended()
             self.session = None
-            self.notes.append('session: %s' % (session.plan.get('funding') or _public(session.last_error or 'not opened')))
+            self.notes.append('session: %s' % _public(detail or reason))
             return None
-        self._attached(session)
+        else:
+            shared.admit_workers(self.workers)
+        session = shared.pass_view(self.pass_key, kind=kind, width_text=width_text, batch_seconds=batch_seconds)
+        self.schedule.workers = self.workers
+        # Known to this pass before it launches anything: its close retires unreached batches.
+        self.session = session
+        self._attached(shared)
         return session
 
     def _attached(self, session):
@@ -1456,10 +1500,10 @@ class _Rolling:
         return None if session is None else session.claim(request, budget)
 
     def close(self):
-        """End of the pass: every worker is confirmed stopped before anything is returned.
+        """End of the pass: retire this pass's unreached batches without closing the shared session.
 
-        May be called again. After an interrupt or an unconfirmed shutdown in
-        the router's close, the enclosure's own close finishes what is left:
+        May be called again. After an interrupt or an unconfirmed shutdown, the
+        enclosure's own close retries retirement and closes the shared session:
         nothing here is marked done before it is done.
         """
         self.closed = True      # nothing more is scheduled
@@ -1467,12 +1511,21 @@ class _Rolling:
         self.identities.clear()
         if self.schedule is not None:
             self.schedule.stop_planning()
-        session = self.session
-        if session is not None and not session.closed:
-            # An unconfirmed worker shutdown propagates from here, as from any session.
-            session.close()
+        shared = getattr(self.parent, 'shared_session', None)
+        if shared is not None and not shared.closed and self.session is not None:
+            # An unconfirmed worker shutdown propagates from here; shared_session stays open.
+            shared.retire_pass(self.pass_key)
+            observer = getattr(self.parent, 'observer', None)
+            if (self.family != 'interface' and observer is not None
+                    and observer.session is shared and hasattr(observer, '_sync_session')):
+                observer._sync_session()
+        elif self.session is not None and not self.session.closed:
+            # Standalone pass without parent.shared_session retains direct close.
+            self.session.close()
         if self.schedule is not None:
             self.schedule.close()
+        if shared is not None and self.session is not None:
+            shared.clear_pass_callbacks(self.pass_key)
 
     def summary(self):
         """The pass's bounded report; called once, after close()."""
@@ -1644,7 +1697,8 @@ class _RollingWalls(_Rolling):
         self.report['contacts'] += len(jobs)
         observer = self.window = _WallObserver(self.parent.leaves, self.parent.bucket, self.limit)
         observer.exact_floor = self._line()[0]
-        self._follow(observer, self.session)
+        shared = getattr(self.parent, 'shared_session', None)
+        self._follow(observer, shared if shared is not None and shared.active() else self.session)
         observer.lookahead(self.components, self.boxes)
 
     @staticmethod
@@ -1751,6 +1805,8 @@ class _RollingInterfaces(_Rolling):
         self._spent = 0.0       # the schedule's own seconds inside the contact being timed
         super().__init__(parent)
         observer = parent.observer
+        if observer is not None and observer.session is not None and hasattr(observer, '_sync_session'):
+            observer._sync_session()
         self.components, self.boxes = observer.components, observer.boxes
         if self.schedule is not None and self.components is None:
             self.schedule, self.reason = None, ('no routing views', 'the router offered no views to label contacts')
@@ -1804,7 +1860,10 @@ class _RollingInterfaces(_Rolling):
 
     def _attached(self, session):
         # The enclosure's observer must not teach the store a timing taken beside these workers.
-        self.parent.observer.session = session
+        if self.parent.observer.session is not session:
+            self.parent.observer.session = session
+            if hasattr(self.parent.observer, '_sync_session'):
+                self.parent.observer._sync_session()
 
     def claim(self, request, budget):
         """The issuer's seam for every contact: where the parent is, then its funded result if any."""

@@ -111,11 +111,12 @@ class InitialParallelSession(ComponentParallelSession):
             raise ValueError('explicit exact relative error below one required')
         # ComponentParallelSession's own initialisation, under this family's bound.
         self._read_ahead = None
+        kwargs.setdefault('kind', 'volume')
         P.BatchParallelSession.__init__(self, wall=False, workers=workers, **kwargs)
         self._relative_text = G._qtext(Q(relative_error))
 
-    def member_request(self, support, key, endpoint, pair):
-        request = super().member_request(support, key, endpoint, pair)
+    def member_request(self, support, key, endpoint, pair, *, kind=None, width_text=None):
+        request = super().member_request(support, key, endpoint, pair, kind=kind, width_text=width_text)
         request['relative_error'] = self._relative_text
         return request
 

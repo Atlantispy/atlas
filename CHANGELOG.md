@@ -203,6 +203,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev105](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev105) - 2026-12-01
+
+### Optimisations
+
+- Share one persistent kept-worker `BatchParallelSession` across sequential `endpoint-volumes`, `fixed-walls`, and `moving-interfaces` ALE passes in `dispatch.py`, `selection.py`, `component_volume_auto.py`, `component_volume_parallel.py`, `initial_parallel.py`, and `differential_ale.py` using explicit per-launch `kind`/`width_text`/`batch_seconds`, `_SharedPassSession` keyed `on_wait`/`on_finish` routing and per-pass accounting, live U3 `admit_workers` surplus-worker retirement, observer contention syncing, and confirmed single-contact handoff/fallback while preserving `_enclose` parent visit order and `SpatialALEBounds` canonical issuance (verified on `5/5` `verify_u8.py` suites, `6/6` `test_dispatch_survey_signal.py` + `test_schedule_parent_reasons.py`, and `31/31` coding-safety tests; controlled full-interval verification and scientific acceptance remain separate).
+
 ## [0.1.0.dev104](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev104) - 2026-12-01
 
 ### Optimisations
