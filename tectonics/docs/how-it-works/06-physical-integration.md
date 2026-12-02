@@ -2100,8 +2100,17 @@ results can also be shared by the jobs of one worker process: exact rotations
 replay their work charges on a hit, and jet columns built on them are reused for
 the two interval classes whose point and product read no budget. These process
 tables are off until a byte cap is set from a measured Debug peak; while the cap
-is unset nothing is stored. Each result, enclosure and refusal is the same as
-before.
+is unset nothing is stored. Moving-interface evaluation keeps world-normal
+construction and `t = 0` reduced-line admission in the original literal order,
+while deferring pure chart-line projections and flow lines until a clipping or
+incidence step needs them, and reuses per-pass incidence checks, active-edge
+rearrangements and empty plane-factor lookups. Plain outward-rounded `Decimal`
+jet addition, negation, subtraction, scaling and division operate directly on
+the interval endpoints without intermediate wrappers, and moving-face clipping
+skips zero-coefficient multiplications and ranks active edges by precomputed
+geometric order for plain jets. Circular disk-moment loops tighten rectangle-tagged coordinates in place without
+list churn and accumulate line and arc moments directly. Each result, enclosure
+and refusal is the same as before.
 
 ### Refine only the geometric bounds that need it
 

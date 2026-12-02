@@ -308,29 +308,113 @@ def _gpy_mul(J, a, b):
     return tuple(result)
 
 
-def _gpy_div(J, a, b):
+def _build_div_spec():
+    """Precompute 7x7 corner dispatch rows for codes 0=zero-end, 1=pos, 2=neg, 3=mix, 4=pt-zero, 5=pt-pos, 6=pt-neg."""
+    base = (0, 1, 2, 3, 0, 1, 2)
+    rows = []
+    for cx in range(7):
+        row = []
+        for cy in range(7):
+            if cx >= 4 and cy >= 4:
+                row.append((0, 0, 0, 0))
+            else:
+                bx, by = base[cx], base[cy]
+                if bx == 0 or by == 0:
+                    row.append(None)
+                elif bx == 3 and by == 3:
+                    row.append(False)
+                else:
+                    (li, lj), (hi, hj) = _GPY_CORNERS[bx, by]
+                    row.append((li, lj, hi, hj))
+        rows.append(tuple(row))
+    return tuple(rows)
+
+
+_GPY_DIV_SPEC = _build_div_spec()
+
+
+def _is_plain_i(I):
+    if type(I) is not _Intervals:
+        return False
+    idict = I.__dict__
+    return (len(idict) == 2 and 'lo' in idict and 'hi' in idict
+            and type(I.lo) is Context and type(I.hi) is Context)
+
+
+def _fast_gpy_div(J, a, b):
     """J.div(a, b) for a plain J, or None for the original."""
-    if type(a) is not tuple or type(b) is not tuple or len(a) != ORDER+1 or len(b) != ORDER+1:
+    n = ORDER + 1
+    if type(a) is not tuple or type(b) is not tuple or len(a) != n or len(b) != n:
         return None
-    kb = [_gpy_class(y) for y in b]
-    if None in kb:
-        return None
+    dec = _GPY_DECIMAL
+    isf = dec.is_finite
+    z_cmp = _GPY_ZERO_CMP
+    div_spec = _GPY_DIV_SPEC
+    kb = []
+    for y in b:
+        if type(y) is not tuple or len(y) != 2:
+            return None
+        y0, y1 = y
+        if type(y0) is not dec or type(y1) is not dec or not (isf(y0) and isf(y1)):
+            return None
+        if y0 == y1:
+            if not y0:
+                kb.append(4)
+            elif y0 > z_cmp:
+                kb.append(5)
+            else:
+                kb.append(6)
+        elif not y0 or not y1:
+            kb.append(0)
+        elif y0 > z_cmp:
+            kb.append(1)
+        elif y1 < z_cmp:
+            kb.append(2)
+        else:
+            kb.append(3)
     I = J.I
     lm, hm, la, ha = I.lo.multiply, I.hi.multiply, I.lo.add, I.hi.add
+    idiv = I.div
+    isub = I.sub
     z0, z1 = J.zero
-    result, kr = [], []
-    for k in range(ORDER+1):
+    b0 = b[0]
+    result = []
+    kr = []
+    for k in range(n):
         t0, t1 = z0, z1
-        for i in range(1, k+1):
-            p0, p1 = _gpy_product(lm, hm, b[i], kb[i], result[k-i], kr[k-i])
+        for i in range(1, k + 1):
+            x = b[i]
+            y = result[k - i]
+            spec = div_spec[kb[i]][kr[k - i]]
+            if spec:
+                li, lj, hi, hj = spec
+                p0 = lm(x[li], y[lj])
+                p1 = hm(x[hi], y[hj])
+            elif spec is False:
+                p0 = min(lm(x[0], y[1]), lm(x[1], y[0]))
+                p1 = max(hm(x[0], y[0]), hm(x[1], y[1]))
+            else:
+                p0, p1 = _gpy_zero_corners(lm, hm, x, y)
             t0 = la(t0, p0)
             t1 = ha(t1, p1)
-        value = I.div(I.sub(a[k], (t0, t1)), b[0])
-        known = _gpy_class(value)
-        if known is None:
+        value = idiv(isub(a[k], (t0, t1)), b0)
+        if type(value) is not tuple or len(value) != 2:
             return None
+        v0, v1 = value
+        if type(v0) is not dec or type(v1) is not dec or not (isf(v0) and isf(v1)):
+            return None
+        if v0 == v1:
+            kc = 4 if not v0 else (5 if v0 > z_cmp else 6)
+        elif not v0 or not v1:
+            kc = 0
+        elif v0 > z_cmp:
+            kc = 1
+        elif v1 < z_cmp:
+            kc = 2
+        else:
+            kc = 3
         result.append(value)
-        kr.append(known)
+        kr.append(kc)
     return tuple(result)
 
 
@@ -347,28 +431,94 @@ class _Jets:
         return (self.I.point(q),)+(self.zero,)*ORDER
 
     def add(self, a, b):
-        if a == self.z:
+        z = self.z
+        if a is z or a == z:
             return b
-        if b == self.z:
+        if b is z or b == z:
             return a
-        return tuple(self.I.add(x, y) for x, y in zip(a, b))
+        I = self.I
+        if type(self) is _Jets and _is_plain_i(I):
+            la, ha = I.lo.add, I.hi.add
+            return tuple((la(x[0], y[0]), ha(x[1], y[1])) for x, y in zip(a, b, strict=False))
+        return tuple(I.add(x, y) for x, y in zip(a, b, strict=False))
 
     def neg(self, a):
-        return tuple(self.I.neg(q) for q in a)
+        I = self.I
+        if type(self) is _Jets and _is_plain_i(I):
+            return tuple((q[1].copy_negate(), q[0].copy_negate()) for q in a)
+        return tuple(I.neg(q) for q in a)
 
-    sub = _arithmetic_sub
+    def sub(self, a, b):
+        I = self.I
+        if (type(self) is _Jets and _is_plain_i(I)
+                and 'add' not in self.__dict__ and 'neg' not in self.__dict__):
+            z = self.z
+            if a is z or a == z:
+                return tuple((q[1].copy_negate(), q[0].copy_negate()) for q in b)
+            if b is z or b == z:
+                return a
+            la, ha = I.lo.add, I.hi.add
+            return tuple((la(x[0], y[1].copy_negate()), ha(x[1], y[0].copy_negate()))
+                         for x, y in zip(a, b, strict=False))
+        return self.add(a, self.neg(b))
 
     def scale(self, a, q):
         if not q:
             return self.z
         if q == 1:
             return a
-        factor = self.I.point(q)
-        return tuple(self.I.mul(v, factor) for v in a)
+        I = self.I
+        factor = I.point(q)
+        if type(self) is _Jets and _is_plain_i(I) and isinstance(a, (tuple, list)):
+            dec = _GPY_DECIMAL
+            isf = dec.is_finite
+            f0, f1 = factor
+            if type(f0) is dec and type(f1) is dec and isf(f0) and isf(f1):
+                f_z = f0.is_zero() or f1.is_zero()
+                if not f_z:
+                    lm, hm = I.lo.multiply, I.hi.multiply
+                    f_eq = (f0 == f1)
+                    f_pos = f0 > 0
+                    f_neg = f1 < 0
+                    out = []
+                    for v in a:
+                        if not isinstance(v, (tuple, list)) or len(v) != 2:
+                            break
+                        v0, v1 = v
+                        if type(v0) is not dec or type(v1) is not dec or not (isf(v0) and isf(v1)):
+                            break
+                        if v0 == v1 and f_eq:
+                            out.append((lm(v0, f0), hm(v0, f0)))
+                        elif v0.is_zero() or v1.is_zero():
+                            out.append(_gpy_zero_corners(lm, hm, v, factor))
+                        elif v0 > 0:
+                            if f_pos:
+                                out.append((lm(v0, f0), hm(v1, f1)))
+                            elif f_neg:
+                                out.append((lm(v1, f0), hm(v0, f1)))
+                            else:
+                                out.append((lm(v1, f0), hm(v1, f1)))
+                        elif v1 < 0:
+                            if f_pos:
+                                out.append((lm(v0, f1), hm(v1, f0)))
+                            elif f_neg:
+                                out.append((lm(v1, f1), hm(v0, f0)))
+                            else:
+                                out.append((lm(v0, f1), hm(v0, f0)))
+                        elif f_pos:
+                            out.append((lm(v0, f1), hm(v1, f1)))
+                        elif f_neg:
+                            out.append((lm(v1, f0), hm(v0, f0)))
+                        else:
+                            out.append((min(lm(v0, f1), lm(v1, f0)), max(hm(v0, f0), hm(v1, f1))))
+                    else:
+                        return tuple(out)
+        return tuple(I.mul(x, factor) for x in a)
 
     def mul(self, a, b):
-        if a == self.z or b == self.z:
-            return self.z
+        z = self.z
+        if a is z or a == z or b is z or b == z:
+            return z
         # Do not repeat the leading equality checks: custom inputs may observe
         # them. Declining an optimisation is not a physical-resource refusal.
         if type(self) is not _Jets:
@@ -467,7 +617,7 @@ class _Jets:
 
     def div(self, a, b):
         if _gpy_plain(self):
-            classed = _gpy_div(self, a, b)
+            classed = _fast_gpy_div(self, a, b)
             if classed is not None:
                 return classed
         result = []
@@ -654,7 +804,7 @@ def _edge_order(constraints, literals):
     return order
 
 
-def _active_intersection(line, active, line_for, J, removable=None, *, order, ordered_all=None):
+def _active_intersection(line, active, line_for, J, removable=None, *, order, ordered_all=None, ordered_rank=None):
     """Intersect two actual edge lines, only with a closed-interval inverse.
 
     A shrinking edge can have coincident endpoint vertices at t=0 although
@@ -670,14 +820,69 @@ def _active_intersection(line, active, line_for, J, removable=None, *, order, or
         regular = removable()
         if regular is not None:
             return regular
-    names = (n for n in ordered_all if n in active) if ordered_all is not None else sorted(active, key=order)
+    if ordered_rank is not None:
+        n_act = len(active)
+        if n_act == 0:
+            names = ()
+        elif n_act == 1:
+            a = next(iter(active))
+            names = (a,) if a in ordered_rank else ()
+        elif n_act == 2:
+            a, b = active
+            ra, rb = ordered_rank.get(a), ordered_rank.get(b)
+            if ra is not None and rb is not None:
+                names = (a, b) if ra < rb else (b, a)
+            elif ra is not None:
+                names = (a,)
+            elif rb is not None:
+                names = (b,)
+            else:
+                names = ()
+        else:
+            names = sorted((n for n in active if n in ordered_rank), key=ordered_rank.__getitem__)
+    elif ordered_all is not None:
+        names = (n for n in ordered_all if n in active)
+    else:
+        names = sorted(active, key=order)
+    j_mul, j_sub, j_neg, j_div = J.mul, J.sub, J.neg, J.div
+    l0, l1, l2 = line[0], line[1], line[2]
+    use_z_fast = _interval_key(J) is not None
+    if not use_z_fast:
+        for name in names:
+            edge = line_for(name)
+            determinant = j_sub(j_mul(l0, edge[1]), j_mul(l1, edge[0]))
+            if determinant[0][0] <= 0 <= determinant[0][1]:
+                continue
+            return (
+                j_div(j_sub(j_mul(l1, edge[2]), j_mul(l2, edge[1])), determinant),
+                j_div(j_sub(j_mul(l2, edge[0]), j_mul(l0, edge[2])), determinant),
+            )
+        return None
+    jz = J.z
+    l0_z = (l0 == jz)
+    l1_z = (l1 == jz)
+    l2_z = (l2 == jz)
     for name in names:
         edge = line_for(name)
-        determinant = J.sub(J.mul(line[0], edge[1]), J.mul(line[1], edge[0]))
+        e0, e1, e2 = edge[0], edge[1], edge[2]
+        e0_z = (e0 == jz)
+        e1_z = (e1 == jz)
+        p0 = jz if (l0_z or e1_z) else j_mul(l0, e1)
+        q0 = jz if (l1_z or e0_z) else j_mul(l1, e0)
+        if p0 is jz and q0 is jz:
+            continue
+        determinant = j_neg(q0) if p0 is jz else (p0 if q0 is jz else j_sub(p0, q0))
         if determinant[0][0] <= 0 <= determinant[0][1]:
             continue
-        return (J.div(J.sub(J.mul(line[1], edge[2]), J.mul(line[2], edge[1])), determinant),
-                J.div(J.sub(J.mul(line[2], edge[0]), J.mul(line[0], edge[2])), determinant))
+        e2_z = (e2 == jz)
+        px = jz if (l1_z or e2_z) else j_mul(l1, e2)
+        qx = jz if (l2_z or e1_z) else j_mul(l2, e1)
+        num_x = (j_neg(jz) if qx is jz else j_neg(qx)) if px is jz else ((j_neg(jz) if px == jz else px) if qx is jz else j_sub(px, qx))
+        x = j_div(num_x, determinant)
+        py = jz if (l2_z or e0_z) else j_mul(l2, e0)
+        qy = jz if (l0_z or e2_z) else j_mul(l0, e2)
+        num_y = (j_neg(jz) if qy is jz else j_neg(qy)) if py is jz else ((j_neg(jz) if py == jz else py) if qy is jz else j_sub(py, qy))
+        return x, j_div(num_y, determinant)
     return None
 
 
@@ -959,46 +1164,60 @@ def _origin_crossing(proof, line_for, J, arena, bounds=None):
 
 def _clip(poly, line, identity, J, incidence=None, guard=None, classification=None, intersection=None,
           origin_crossing=None):
-    if not poly:
+    n_poly = len(poly)
+    if not n_poly:
         return ()
-    def value(point, index):
-        if identity in point[2]:
-            result, proved = J.z, None
-        else:
-            proved = incidence is not None and bool(incidence(identity, point[2]))
-            result = J.z if proved else J.add(J.add(J.mul(line[0], point[0]), J.mul(line[1], point[1])), line[2])
-        if guard is not None:
-            result = guard(identity, index, len(poly), result, point[2])
-        return result, proved
-    def inside(v, index):
-        if classification is not None:
-            proved = classification(identity, index, len(poly))
-            if proved is not None:
-                return proved
-        if v[0][0] >= 0:
-            return True
-        if v[0][1] < 0:
-            return False
-        raise _Branch()
-    def strict(v, index, positive):
-        if (v[0][0] > 0) if positive else (v[0][1] < 0):
-            return True
-        proved = classification(identity, index, len(poly)) if classification is not None else None
-        return proved is positive
-    out = []
+    jz = J.z
+    j_add, j_mul, j_sub, j_div = J.add, J.mul, J.sub, J.div
+    l0, l1, l2 = line[0], line[1], line[2]
+    orig_tok = _PHYSICAL_ORIGIN
+
     previous = poly[-1]
-    old, _ = value(previous, len(poly)-1)
-    old_inside = inside(old, len(poly)-1)
+    p2 = previous[2]
+    if identity in p2:
+        old = jz
+    else:
+        proved_prev = incidence is not None and bool(incidence(identity, p2))
+        old = jz if proved_prev else j_add(j_add(j_mul(l0, previous[0]), j_mul(l1, previous[1])), l2)
+    if guard is not None:
+        old = guard(identity, n_poly - 1, n_poly, old, p2)
+    proved_cls = classification(identity, n_poly - 1, n_poly) if classification is not None else None
+    if proved_cls is not None:
+        old_inside = proved_cls
+    elif old[0][0] >= 0:
+        old_inside = True
+    elif old[0][1] < 0:
+        old_inside = False
+    else:
+        raise _Branch()
+
+    out = []
     tag_last = False
+    last_idx = n_poly - 1
     for index, point in enumerate(poly):
-        current, proved = value(point, index)
-        current_inside = inside(current, index)
+        p2 = point[2]
+        if identity in p2:
+            current, proved = jz, None
+        else:
+            proved = incidence is not None and bool(incidence(identity, p2))
+            current = jz if proved else j_add(j_add(j_mul(l0, point[0]), j_mul(l1, point[1])), l2)
+        if guard is not None:
+            current = guard(identity, index, n_poly, current, p2)
+        proved_cls = classification(identity, index, n_poly) if classification is not None else None
+        if proved_cls is not None:
+            current_inside = proved_cls
+        elif current[0][0] >= 0:
+            current_inside = True
+        elif current[0][1] < 0:
+            current_inside = False
+        else:
+            raise _Branch()
         skip_on_cut = False
         if current_inside != old_inside:
             # An exactly on-cut endpoint IS the crossing, including when the
             # other endpoint departs only on the open time interval. Retain
             # all its incidence identities; interpolating would form 0/0.
-            on_cut = previous if old == J.z else point if current == J.z else None
+            on_cut = previous if old == jz else point if current == jz else None
             if on_cut is point and current_inside:
                 skip_on_cut = True
             elif on_cut is previous and old_inside:
@@ -1008,29 +1227,43 @@ def _clip(poly, line, identity, J, incidence=None, guard=None, classification=No
                 else:
                     tag_last = True
             if not skip_on_cut:
-                active = on_cut[2] if on_cut is not None else (previous[2] & point[2]) - {_PHYSICAL_ORIGIN}
+                active = on_cut[2] if on_cut is not None else (previous[2] & p2) - {orig_tok}
                 crossing = on_cut[:2] if on_cut is not None else None
-                if (crossing is None and origin_crossing is not None and
-                        strict(old, (index-1) % len(poly), old_inside) and strict(current, index, current_inside)):
-                    crossing = origin_crossing(identity, active, strict_crossing=True)
-                    if crossing is not None:
-                        active = active | {_PHYSICAL_ORIGIN}
+                if crossing is None and origin_crossing is not None:
+                    old_strict = (
+                        True if (old[0][0] > 0 if old_inside else old[0][1] < 0)
+                        else (classification(identity, (index - 1) % n_poly, n_poly) is old_inside
+                              if classification is not None else False)
+                    )
+                    if old_strict:
+                        cur_strict = (
+                            True if (current[0][0] > 0 if current_inside else current[0][1] < 0)
+                            else (classification(identity, index, n_poly) is current_inside
+                                  if classification is not None else False)
+                        )
+                        if cur_strict:
+                            crossing = origin_crossing(identity, active, strict_crossing=True)
+                            if crossing is not None:
+                                active = active | {orig_tok}
                 if crossing is None and intersection is not None:
                     crossing = intersection(line, active)
                 if crossing is None:
-                    fraction = J.div(old, J.sub(old, current))
-                    crossing = tuple(J.add(previous[j], J.mul(fraction, J.sub(point[j], previous[j]))) for j in range(2))
+                    fraction = j_div(old, j_sub(old, current))
+                    crossing = (
+                        j_add(previous[0], j_mul(fraction, j_sub(point[0], previous[0]))),
+                        j_add(previous[1], j_mul(fraction, j_sub(point[1], previous[1]))),
+                    )
                 out.append((*crossing, active | {identity}))
         if current_inside:
             # An explicit identity bypassed the first proof, so keep its first call here.
             if proved is None:
-                proved = incidence is not None and incidence(identity, point[2])
-            if proved or skip_on_cut or (index == len(poly)-1 and tag_last):
-                out.append((*point[:2], point[2] | {identity}))
+                proved = incidence is not None and incidence(identity, p2)
+            if proved or skip_on_cut or (index == last_idx and tag_last):
+                out.append((*point[:2], p2 | {identity}))
             else:
                 out.append(point)
         previous, old, old_inside = point, current, current_inside
-    if len(out) < 3 or (all(identity in p[2] for p in out) and any(q[0][0] > 0 or q[0][1] < 0 for q in line[:2])):
+    if len(out) < 3 or (all(identity in p[2] for p in out) and (l0[0][0] > 0 or l0[0][1] < 0 or l1[0][0] > 0 or l1[0][1] < 0)):
         return ()
     return tuple(out)
 

@@ -6,8 +6,8 @@ substitution is used. Unproved line/circle topology raises the existing Branch
 exception for the caller's original bounded enclosure/refinement.
 SPDX-License-Identifier: AGPL-3.0-only
 """
-from fractions import Fraction as Q
 from contextlib import contextmanager
+from fractions import Fraction as Q
 
 from atlas_tectonics.integration.coupling.q2_directed import _Branch
 from . import volume as V
@@ -163,20 +163,29 @@ def _rectangle_coordinate_jets(polygon,coordinates,J,arena):
     size=4096+128*bits+512*(4+2*len(polygon))*len(J.z)
     with arena.resource.reserve(size,category='circular-fixed-coordinate-jets'):
         authority=tuple(tuple(J.constant(q) for q in pair) for pair in coordinates)
+        work_count = 2 * len(J.z)
         result=[]
         for point in polygon:
-            jets=list(point[:2])
-            for tag in (() if len(point)<3 else point[2]):
-                if (type(tag) is not tuple or len(tag)!=3 or tag[0]!='rectangle' or
-                        type(tag[1]) is not int or type(tag[2]) is not int or
-                        tag[1] not in (0,1) or tag[2] not in (0,1)):
-                    continue
-                axis,end=tag[1:]
-                arena.work(2*len(J.z))
-                tightened=tuple((max(a[0],b[0]),min(a[1],b[1]))
-                    for a,b in zip(jets[axis],authority[axis][end]))
-                jets[axis]=tightened
-            result.append((*jets,*point[2:]))
+            if len(point) < 3:
+                result.append(point)
+                continue
+            j0, j1 = point[0], point[1]
+            changed = False
+            for tag in point[2]:
+                if type(tag) is tuple and len(tag) == 3 and tag[0] == 'rectangle':
+                    axis, end = tag[1], tag[2]
+                    if type(axis) is int and type(end) is int and (axis == 0 or axis == 1) and (end == 0 or end == 1):
+                        arena.work(work_count)
+                        auth = authority[axis][end]
+                        cur = j0 if axis == 0 else j1
+                        tightened = tuple((a[0] if a[0] >= b[0] else b[0], a[1] if a[1] <= b[1] else b[1])
+                                          for a, b in zip(cur, auth, strict=False))
+                        if axis == 0:
+                            j0 = tightened
+                        else:
+                            j1 = tightened
+                        changed = True
+            result.append((j0, j1, *point[2:]) if changed else point)
         yield tuple(result)
 
 
@@ -232,77 +241,88 @@ def annular_first_moments(polygon,outer_r2,inner_r2,J,arena,*,fixed_axis_coordin
 
 def _disk_first_moments(points,r2,J,arena,order,dot,norm,edges):
     """One disk's edge loop over the shared vertex/edge tables."""
-    radius=_sqrt(J.constant(r2),J)
-    total=[J.z,J.z]
-    n=len(points)
+    radius = _sqrt(J.constant(r2), J)
+    jz = J.z
+    total0, total1 = jz, jz
+    n = len(points)
+    r2_third = r2 / 3
+    one_sixth = Q(1, 6)
+    one_jet = J.constant(1)
+    work_edge = 128 * (order + 1) ** 2
+    work_branch = 32 * (order + 1) ** 2
+    j_add, j_sub, j_mul, j_div, j_scale = J.add, J.sub, J.mul, J.div, J.scale
 
-    def add(values):
-        for i,value in enumerate(values):
-            total[i]=J.add(total[i],value)
-
-    def project(point,on_circle,index):
+    def project(point, on_circle, index):
         if on_circle:
             return point
-        length=_sqrt(_dot(point,point,J),J) if index is None else norm(index)
-        scale=J.div(radius,length)
-        return tuple(J.mul(q,scale) for q in point)
+        length = _sqrt(_dot(point, point, J), J) if index is None else norm(index)
+        scale = j_div(radius, length)
+        return j_mul(point[0], scale), j_mul(point[1], scale)
 
-    def arc(a,b,ia,ib,a_circle=False,b_circle=False):
-        a,b=project(a,a_circle,ia),project(b,b_circle,ib)
-        add((J.scale(J.sub(b[1],a[1]),r2/3),J.scale(J.sub(a[0],b[0]),r2/3)))
+    def arc(a, b, ia, ib, a_circle=False, b_circle=False):
+        nonlocal total0, total1
+        a, b = project(a, a_circle, ia), project(b, b_circle, ib)
+        total0 = j_add(total0, j_scale(j_sub(b[1], a[1]), r2_third))
+        total1 = j_add(total1, j_scale(j_sub(a[0], b[0]), r2_third))
 
-    def line(a,b):
-        cross=J.sub(J.mul(a[0],b[1]),J.mul(a[1],b[0]))
-        add(tuple(J.scale(J.mul(cross,J.add(x,y)),Q(1,6)) for x,y in zip(a,b)))
+    def line(a, b):
+        nonlocal total0, total1
+        cross = j_sub(j_mul(a[0], b[1]), j_mul(a[1], b[0]))
+        total0 = j_add(total0, j_scale(j_mul(cross, j_add(a[0], b[0])), one_sixth))
+        total1 = j_add(total1, j_scale(j_mul(cross, j_add(a[1], b[1])), one_sixth))
 
     for i in range(n):
-        j=(i+1)%n
-        arena.work(128*(order+1)**2)
-        a,b=points[i],points[j]
-        if a==b:
+        j = (i + 1) % n
+        arena.work(work_edge)
+        a, b = points[i], points[j]
+        if a == b:
             continue
         # A disk is convex: complete endpoint enclosures inside the
         # closed disk certify the complete segment, even if its length
         # vanishes or two exact-equal endpoints have distinct interval
         # representations. Retain both representations and their line
         # integral; do not infer equality or attempt unnecessary roots.
-        if (dot(i)[0][1] <= r2 and dot(j)[0][1] <= r2):
-            line(a,b)
+        if dot(i)[0][1] <= r2 and dot(j)[0][1] <= r2:
+            line(a, b)
             continue
         # A short/collapsing exterior edge needs no line-circle roots.
         # Prove complete chord separation, not merely outside endpoints;
         # keep its directed arc and all distinct endpoint jets unchanged.
-        if _segment_box_outside(a,b,r2,arena):
-            arc(a,b,i,j)
+        if _segment_box_outside(a, b, r2, arena):
+            arc(a, b, i, j)
             continue
-        roots=_roots(a,b,r2,J,edges[i],lambda:dot(i),lambda:dot(j))
+        roots = _roots(a, b, r2, J, edges[i], lambda ii=i: dot(ii), lambda jj=j: dot(jj))
         if roots is None:
-            arc(a,b,i,j)
+            arc(a, b, i, j)
             continue
         try:
-            lo,lo_circle=_clamp_root(roots[0],J)
-            hi,hi_circle=_clamp_root(roots[1],J)
+            lo, lo_circle = _clamp_root(roots[0], J)
+            hi, hi_circle = _clamp_root(roots[1], J)
         except _Branch:
-            arena.work(32*(order+1)**2)
-            positions=_endpoint_root_positions(a,b,r2,roots,J)
+            arena.work(work_branch)
+            positions = _endpoint_root_positions(a, b, r2, roots, J)
             if positions is None:
                 raise
-            lo,lo_circle,hi,hi_circle=positions
-        if lo==hi:
-            arc(a,b,i,j)
+            lo, lo_circle, hi, hi_circle = positions
+        if lo == hi:
+            arc(a, b, i, j)
             continue
-        delta=edges[i][0]  # _roots filled it: the same b-a jets
-
-        def point(t):
-            if t==J.z:
-                return a,i
-            if t==J.constant(1):
-                return b,j
-            return tuple(J.add(x,J.mul(t,d)) for x,d in zip(a,delta)),None
-        (start,i_start),(end,i_end)=point(lo),point(hi)
-        if lo!=J.z:
-            arc(a,start,i,i_start,b_circle=lo_circle)
-        line(start,end)
-        if hi!=J.constant(1):
-            arc(end,b,i_end,j,a_circle=hi_circle)
-    return tuple(total)
+        delta = edges[i][0]  # _roots filled it: the same b-a jets
+        if lo == jz:
+            start, i_start = a, i
+        elif lo == one_jet:
+            start, i_start = b, j
+        else:
+            start, i_start = (j_add(a[0], j_mul(lo, delta[0])), j_add(a[1], j_mul(lo, delta[1]))), None
+        if hi == jz:
+            end, i_end = a, i
+        elif hi == one_jet:
+            end, i_end = b, j
+        else:
+            end, i_end = (j_add(a[0], j_mul(hi, delta[0])), j_add(a[1], j_mul(hi, delta[1]))), None
+        if lo != jz:
+            arc(a, start, i, i_start, b_circle=lo_circle)
+        line(start, end)
+        if hi != one_jet:
+            arc(end, b, i_end, j, a_circle=hi_circle)
+    return (total0, total1)

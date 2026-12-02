@@ -32,8 +32,12 @@ ORDER = T.ORDER
 
 
 def _dot(a, b, J):
+    if len(a) == 3 == len(b):
+        return J.add(J.add(J.add(J.z, J.mul(a[0], b[0])), J.mul(a[1], b[1])), J.mul(a[2], b[2]))
+    if len(a) == 2 == len(b):
+        return J.add(J.add(J.z, J.mul(a[0], b[0])), J.mul(a[1], b[1]))
     value = J.z
-    for x, y in zip(a, b):
+    for x, y in zip(a, b, strict=False):
         value = J.add(value, J.mul(x, y))
     return value
 
@@ -818,6 +822,9 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             ray_paths[('flow', sign)] = frozenset().union(*(ray_paths[('cone', i)]
                 for i, ray in enumerate((first, second)) if D._load_vec(ray['angular_velocity_rad_s']) == omega
                 or _axial_flow_ray(ray, omega, arena)))
+        iface_ray_paths = {k: (v & interface_paths) for k, v in ray_paths.items() if v & interface_paths}
+        ordered_rank = {edge: idx for idx, edge in enumerate(ordered_all)}
+        factor_all_none = set()
         start_planes, start_cache, factor_cache, fixed_lines = {}, {}, {}, {}
         corner_cache, reduced_cache = {}, {}
         ray_rates = tuple(D._load_vec(ray['angular_velocity_rad_s']) for ray in (first, second))
@@ -1065,32 +1072,88 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                     face_jets.update(a=a,b=b,normal=T._cross(a,b,J))
                 vector=_reduced_normal_admitted(found,normal,face_jets,ray_rates,bounds,rate_cache,J,arena)
                 return (*(J.scale(_dot(vector,axis,J),sign) for axis in (e1,e2)),J.z)
+            voxel_specs = {}
             for i, jets, offset in fixed_jets:
-                lines[('voxel', i)] = reduced_line(('voxel', i), jets, 1) or pull(jets, offset)
-            world_normals={}
+                vname = ('voxel', i)
+                red = reduced_line(vname, jets, 1)
+                if red is not None:
+                    lines[vname] = red
+                else:
+                    voxel_specs[vname] = (jets, offset)
+            world_normals = {}
+            cut_specs = {}
             for name, sign, constraint in cuts:
                 normal, offset = T._normal(constraint, bounds, J, arena)
-                world_normals[name]=normal
-                lines[name] = reduced_line(name, normal, sign) or tuple(J.scale(q, sign) for q in pull(normal, offset))
-            for sign in (-1, 1):
-                lines[('flow', sign)] = (*tuple(J.scale(q, sign) for q in velocity), J.z)
+                world_normals[name] = normal
+                red = reduced_line(name, normal, sign)
+                if red is not None:
+                    cut_specs.pop(name, None)
+                    lines[name] = red
+                else:
+                    lines.pop(name, None)
+                    cut_specs[name] = (normal, offset, sign)
+            def line_for(name):
+                res = lines.get(name)
+                if res is not None:
+                    return res
+                if isinstance(name, tuple):
+                    if name[0] == 'flow':
+                        s = name[1]
+                        res = (*tuple(J.scale(q, s) for q in velocity), J.z)
+                    else:
+                        jets, offset = voxel_specs[name]
+                        res = pull(jets, offset)
+                else:
+                    normal, offset, s = cut_specs[name]
+                    res = tuple(J.scale(q, s) for q in pull(normal, offset))
+                lines[name] = res
+                return res
             # A sign certified on a containing time leaf for the identical
             # clipping prefix stays valid on every part of that leaf.
             signs = dict(known or ())
+            bounds0_zero = (bounds[0] == 0)
+            bounds_point = (bounds[0] >= bounds[1])
+            j_i_add, j_i_mul = J.I.add, J.I.mul
+            if time_radius is not None:
+                displacement = (J.I.point(-time_radius)[0], J.I.point(time_radius)[1])
+                zero_to_upper = (J.I.point(0)[0], J.I.point(bounds[1])[1]) if bounds0_zero else None
+            else:
+                displacement = None
+                zero_to_upper = None
+            rearrange_active_cache = {}
+            contains_cache = {}
             predicate_factors={}
             world_intersections={}
             face_normal=world_rays=None
             clipping=[None]
-            def rearrange(name,active,value):
-                nonlocal face_normal,world_rays
-                if name not in world_normals or reduced(name) is not None:
+            def rearrange(name, active, value):
+                nonlocal face_normal, world_rays
+                if not start:
+                    v0 = value[0]
+                    if v0[0] > 0 or v0[1] < 0 or name not in world_normals:
+                        return value
+                else:
+                    if name not in world_normals or coincident_start(name) is not None:
+                        return value
+                    # The correlated form only refines an AMBIGUOUS enclosure. A
+                    # strict sign on the whole leaf needs no second evaluation.
+                    v0 = value[0]
+                    if v0[0] > 0 or v0[1] < 0:
+                        return value
+                na_key = (name, active)
+                if na_key in factor_all_none:
                     return value
-                # The correlated form only refines an AMBIGUOUS enclosure. A
-                # strict sign on the whole leaf needs no second evaluation.
-                if value[0][0]>0 or value[0][1]<0:
+                cached_edges = rearrange_active_cache.get(active)
+                if cached_edges is None:
+                    cut_edges = tuple(e for e in unique_ordered_cuts if e in active and e in world_normals)
+                    section_edges = tuple(s for s in ordered_sections if s in active)
+                    cached_edges = rearrange_active_cache[active] = (cut_edges, section_edges)
+                else:
+                    cut_edges, section_edges = cached_edges
+                if not cut_edges or not section_edges:
+                    factor_all_none.add(na_key)
                     return value
-                cut_edges=tuple(e for e in unique_ordered_cuts if e in active and e in world_normals)
-                section_edges=tuple(s for s in ordered_sections if s in active)
+                any_factor = False
                 for edge in cut_edges:
                     for section in section_edges:
                         key=name,edge,section
@@ -1101,6 +1164,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                         factor=factor_cache[key]
                         if factor is None:
                             continue
+                        any_factor = True
                         if key not in predicate_factors:
                             try:
                                 if face_normal is None:
@@ -1123,6 +1187,8 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                                 predicate_factors[key]=None
                         if predicate_factors[key] is not None:
                             value=_intersect_predicate(value,predicate_factors[key])
+                if not any_factor:
+                    factor_all_none.add(na_key)
                 return value
             def removable_world_crossing(name,active):
                 if not isinstance(name,tuple) or name[0]!='voxel':
@@ -1151,27 +1217,49 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                         return world_intersections[key]
                 return None
             def contains(name, active):
-                key=physical_plane_keys.get(name)
-                if key is not None and any(physical_plane_keys.get(edge)==key for edge in active):
-                    return True
-                # Both physical planes contain the same actual boundary ray
-                # of this moving face. One closed-nonzero restricted active
-                # line then identifies its entire ray line, not a near hit.
-                paths = ray_paths.get(name, frozenset()) & interface_paths
-                for edge in active:
-                    if paths & ray_paths.get(edge, frozenset()) and any(
-                            q[0][0] > 0 or q[0][1] < 0 for q in lines[edge][:2]):
-                        return True
+                ckey = (name, active)
+                cached = contains_cache.get(ckey)
+                if cached is not None:
+                    return cached
+                res = False
+                key = physical_plane_keys.get(name)
+                if key is not None:
+                    for edge in active:
+                        if physical_plane_keys.get(edge) == key:
+                            res = True
+                            break
+                if not res:
+                    # Both physical planes contain the same actual boundary ray
+                    # of this moving face. One closed-nonzero restricted active
+                    # line then identifies its entire ray line, not a near hit.
+                    paths = iface_ray_paths.get(name)
+                    if paths:
+                        for edge in active:
+                            ep = ray_paths.get(edge)
+                            if ep and (paths & ep):
+                                le = line_for(edge)
+                                if le[0][0][0] > 0 or le[0][0][1] < 0 or le[1][0][0] > 0 or le[1][0][1] < 0:
+                                    res = True
+                                    break
                 # Independent homogeneous lines intersect at the physical
                 # origin. Retain this exact incidence through every cut.
-                if lines[name][2] == J.z:
-                    homogeneous = [edge for edge in ordered_all if edge in active and lines[edge][2] == J.z]
-                    for one, two in combinations(homogeneous, 2):
-                        a,b = lines[one],lines[two]
-                        determinant = _incidence_constant(a, b, J)
-                        if determinant[0] > 0 or determinant[1] < 0:
-                            return True
-                return False
+                if not res and line_for(name)[2] == J.z and len(active) >= 2:
+                    homog_cnt = 0
+                    for edge in active:
+                        if line_for(edge)[2] == J.z:
+                            homog_cnt += 1
+                            if homog_cnt >= 2:
+                                break
+                    if homog_cnt >= 2:
+                        homogeneous = [edge for edge in ordered_all if edge in active and line_for(edge)[2] == J.z]
+                        for one, two in combinations(homogeneous, 2):
+                            a, b = line_for(one), line_for(two)
+                            determinant = _incidence_constant(a, b, J)
+                            if determinant[0] > 0 or determinant[1] < 0:
+                                res = True
+                                break
+                contains_cache[ckey] = res
+                return res
             wide={}
             def wide_jet(name):
                 # Jets on [0,b]: Taylor about t=0 needs the remainder there,
@@ -1279,7 +1367,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                     if not held & ray_paths[('cone',i)]:
                         continue
                     arena.work(32*(ORDER+1))
-                    found=_ray_line_sign(lines[identity],lines[('cone',i)],clipping[0][index],i,
+                    found=_ray_line_sign(line_for(identity),line_for(('cone',i)),clipping[0][index],i,
                         i==1 and cone_corner(index,active),J)
                     if found is not None:
                         return found
@@ -1292,137 +1380,173 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                 return True if identity==('cone',1) and cone_corner(index,active) else \
                     ray_line_sign(identity,index,active)
             def guard(identity, index, count, value, active):
-                value=rearrange(identity,active,value)
+                value = rearrange(identity, active, value)
                 key = identity, index, count
                 if time_radius is None:
                     reference[key] = value
-                    if value[0][0]<0<=value[0][1] and key not in signs:
+                    v0 = value[0]
+                    if v0[0] < 0 <= v0[1] and key not in signs:
                         # One instant whose rounded value straddles zero: a
                         # vertex that stays ON a ray line (a rigid face at
                         # the saturating angle). Only the whole-time ray-line
                         # signs can speak for an instant.
-                        held=face_ray_sign(identity,index,active)
+                        held = face_ray_sign(identity, index, active)
                         if held is not None:
-                            signs[key]=held
+                            signs[key] = held
                     return value
-                displacement = (J.I.point(-time_radius)[0], J.I.point(time_radius)[1])
-                mean = J.I.add(reference[key][0], J.I.mul(displacement, value[1]))
-                pair = max(mean[0], value[0][0]), min(mean[1], value[0][1])
+                v0 = value[0]
+                v1 = value[1]
+                mean = j_i_add(reference[key][0], j_i_mul(displacement, v1))
+                p0 = mean[0] if mean[0] >= v0[0] else v0[0]
+                p1 = mean[1] if mean[1] <= v0[1] else v0[1]
                 # A reduced line's predicate is f/t. With f/factor=sum(c[k]*t**k)
                 # exact and c[0]=0, its own prefix is c[1:] and its exact start
                 # is c[1]: the start and Taylor rules below never read the
                 # unreduced prefix. (numerator_event still reads f=g/det, but
                 # only its SIGN and roots, which f/t shares for t>0.)
-                plain = reduced(identity) is None
-                def exact_prefix():
-                    exact=exact_coefficients(identity,active)
-                    return exact if plain else _reduced_prefix(exact)
-                if plain:
-                    zero_start = bounds[0]==0 and exact_start_zero(identity,active)
+                if not bounds0_zero:
+                    plain = True
+                    zero_start = False
                 else:
-                    zero_start = bounds[0]==0 and pair[0]<0<=pair[1] and key not in signs and \
-                        _reduced_zero_start(exact_coefficients(identity,active))
+                    plain = coincident_start(identity) is None
+                    if plain:
+                        zero_start = exact_start_zero(identity, active)
+                    else:
+                        zero_start = (p0 < 0 <= p1 and key not in signs and
+                            _reduced_zero_start(exact_coefficients(identity, active)))
                 if zero_start:
-                    departure=J.I.mul((J.I.point(0)[0],J.I.point(bounds[1])[1]),value[1])
-                    pair=max(pair[0],departure[0]),min(pair[1],departure[1])
-                    if value[1][0]>0:
-                        signs[key]=True
-                    elif value[1][1]<0:
-                        signs[key]=False
+                    departure = j_i_mul(zero_to_upper, v1)
+                    if departure[0] > p0:
+                        p0 = departure[0]
+                    if departure[1] < p1:
+                        p1 = departure[1]
+                    if v1[0] > 0:
+                        signs[key] = True
+                    elif v1[1] < 0:
+                        signs[key] = False
                     if key not in signs:
-                        exact=exact_prefix()
+                        exact = exact_coefficients(identity, active)
+                        if not plain:
+                            exact = _reduced_prefix(exact)
                         if exact is not None:
-                            coefficients,axis=exact
-                            factor=J.constant(1) if axis is None else scales[0] if axis==0 else J.mul(*scales)
-                            departure,open_sign=_scaled_departure(coefficients,value,factor,bounds[1],J)
+                            coefficients, axis = exact
+                            factor = J.constant(1) if axis is None else scales[0] if axis == 0 else J.mul(*scales)
+                            departure, open_sign = _scaled_departure(coefficients, value, factor, bounds[1], J)
                             if departure is not None:
-                                pair=max(pair[0],departure[0]),min(pair[1],departure[1])
+                                p0 = max(p0, departure[0])
+                                p1 = min(p1, departure[1])
                             if open_sign is not None:
-                                signs[key]=open_sign
-                elif bounds[0]==0 and pair[0]<0<=pair[1]:
+                                signs[key] = open_sign
+                elif bounds0_zero and p0 < 0 <= p1:
                     # Only an actually ambiguous closed-leaf sign consults the
                     # exact initial jets; a proved zero start is handled above.
-                    exact=exact_prefix()
-                    if exact is not None and exact[0][0]!=0:
-                        coefficients,axis=exact
-                        factor=J.constant(1) if axis is None else scales[0] if axis==0 else J.mul(*scales)
-                        with V._work(coefficients,arena.resource, convert_values=False):
-                            enclosure,closed_sign=_initial_value_enclosure(coefficients,value,factor,bounds[1],J)
-                        pair=max(pair[0],enclosure[0]),min(pair[1],enclosure[1])
+                    exact = exact_coefficients(identity, active)
+                    if not plain:
+                        exact = _reduced_prefix(exact)
+                    if exact is not None and exact[0][0] != 0:
+                        coefficients, axis = exact
+                        factor = J.constant(1) if axis is None else scales[0] if axis == 0 else J.mul(*scales)
+                        with V._work(coefficients, arena.resource, convert_values=False):
+                            enclosure, closed_sign = _initial_value_enclosure(coefficients, value, factor, bounds[1], J)
+                        p0 = max(p0, enclosure[0])
+                        p1 = min(p1, enclosure[1])
                         if closed_sign is not None:
-                            signs[key]=closed_sign
-                if pair[0]<0<=pair[1] and key not in signs:
-                    axial=axial_sign(identity,index,active)
+                            signs[key] = closed_sign
+                if p0 < 0 <= p1 and key not in signs:
+                    axial = axial_sign(identity, index, active)
                     if axial is not None:
-                        signs[key]=axial
-                        pair=(max(pair[0],0),pair[1]) if axial else (pair[0],min(pair[1],0))
-                located=None
-                if pair[0]<0<=pair[1] and key not in signs:
-                    found=numerator_event(identity,active)
-                    if found is not None and found[0]=='sign' and found[1] is not None:
-                        signs[key]=found[1]
-                    elif found is not None and found[0]=='event':
-                        located=(found[1],found[2],key,found[3],found[4])
-                if pair[0]<0<=pair[1] and key not in signs and located is None:
-                    # Order-ORDER midpoint model of the SAME predicate: its
-                    # leaf-wide slope, and certified values at both leaf ends.
-                    model=reference[key]
-                    slope=_taylor_slope(model,value,-time_radius,time_radius,J)
-                    slope=max(slope[0],value[1][0]),min(slope[1],value[1][1])
-                    value=(value[0],slope,*value[2:])
-                    monotone=slope[0]>0 or slope[1]<0
-                    if monotone:
-                        ends=tuple(_taylor_point(model,value,offset,J) for offset in (-time_radius,time_radius))
-                        pair=(max(pair[0],min(ends[0][0],ends[1][0])),
-                              min(pair[1],max(ends[0][1],ends[1][1])))
-                        if zero_start:
-                            signs[key]=slope[0]>0
-                    if pair[0]<0<=pair[1] and key not in signs and bounds[0]==0:
-                        exact=exact_prefix()
-                        factor=None if exact is None else (J.constant(1) if exact[1] is None else
-                            scales[0] if exact[1]==0 else J.mul(*scales))
-                        if factor is not None and factor[0][0]>0:
-                            with V._work(exact[0],arena.resource,pairs=4*(ORDER+1), convert_values=False):
-                                arena.work(64*(ORDER+1))
-                                found=_start_event(exact[0],J.div(value,factor),bounds[1],J)
-                                if found is not None and found[0]=='sign':
-                                    signs[key]=found[1]
-                                elif found is not None:
-                                    down,up=_event_grid(found[1],found[2],Q(0),bounds[1])
-                                    located=(Q(0) if down is None else down,up,key,
-                                        None if down is None else found[3],
-                                        found[4] if up<bounds[1] else None)
-                    if located is None and pair[0]<0<=pair[1] and key not in signs and monotone:
-                        arena.work(64*(ORDER+1))
-                        found=_monotone_event(model,value,slope,-time_radius,time_radius,J)
-                        if found is not None:
-                            middle=(bounds[0]+bounds[1])/2
-                            located=(middle+found[0],middle+found[1],key,
-                                found[2] if found[0]>-time_radius else None,
-                                (not found[2]) if found[1]<time_radius else None)
-                if pair[0]<0<=pair[1] and key not in signs:
-                    # Still open: the face's own ray lines, last of all. A
-                    # whole-leaf sign supersedes any bracket found above.
-                    held=face_ray_sign(identity,index,active)
-                    if held is not None:
-                        signs[key]=held
-                        located=None
-                        pair=(max(pair[0],0),pair[1]) if held else (pair[0],min(pair[1],0))
-                if located is not None and key not in signs and event is not None and event[0] is None:
-                    arena.keep(located[:2],2)
-                    event[0]=located
-                if pair[0] > pair[1]:
+                        signs[key] = axial
+                        if axial:
+                            p0 = max(p0, 0)
+                        else:
+                            p1 = min(p1, 0)
+                    located = None
+                    if p0 < 0 <= p1 and key not in signs:
+                        found = numerator_event(identity, active)
+                        if found is not None and found[0] == 'sign' and found[1] is not None:
+                            signs[key] = found[1]
+                        elif found is not None and found[0] == 'event':
+                            located = (found[1], found[2], key, found[3], found[4])
+                    if p0 < 0 <= p1 and key not in signs and located is None:
+                        # Order-ORDER midpoint model of the SAME predicate: its
+                        # leaf-wide slope, and certified values at both leaf ends.
+                        model = reference[key]
+                        slope = _taylor_slope(model, value, -time_radius, time_radius, J)
+                        slope = max(slope[0], v1[0]), min(slope[1], v1[1])
+                        value = (v0, slope, *value[2:])
+                        v1 = slope
+                        monotone = slope[0] > 0 or slope[1] < 0
+                        if monotone:
+                            ends = tuple(_taylor_point(model, value, offset, J) for offset in (-time_radius, time_radius))
+                            p0 = max(p0, min(ends[0][0], ends[1][0]))
+                            p1 = min(p1, max(ends[0][1], ends[1][1]))
+                            if zero_start:
+                                signs[key] = slope[0] > 0
+                        if p0 < 0 <= p1 and key not in signs and bounds0_zero:
+                            exact = exact_coefficients(identity, active)
+                            if not plain:
+                                exact = _reduced_prefix(exact)
+                            factor = None if exact is None else (J.constant(1) if exact[1] is None else
+                                scales[0] if exact[1] == 0 else J.mul(*scales))
+                            if factor is not None and factor[0][0] > 0:
+                                with V._work(exact[0], arena.resource, pairs=4*(ORDER+1), convert_values=False):
+                                    arena.work(64*(ORDER+1))
+                                    found = _start_event(exact[0], J.div(value, factor), bounds[1], J)
+                                    if found is not None and found[0] == 'sign':
+                                        signs[key] = found[1]
+                                    elif found is not None:
+                                        down, up = _event_grid(found[1], found[2], Q(0), bounds[1])
+                                        located = (Q(0) if down is None else down, up, key,
+                                            None if down is None else found[3],
+                                            found[4] if up < bounds[1] else None)
+                        if located is None and p0 < 0 <= p1 and key not in signs and monotone:
+                            arena.work(64*(ORDER+1))
+                            found = _monotone_event(model, value, slope, -time_radius, time_radius, J)
+                            if found is not None:
+                                middle = (bounds[0] + bounds[1]) / 2
+                                located = (middle + found[0], middle + found[1], key,
+                                    found[2] if found[0] > -time_radius else None,
+                                    (not found[2]) if found[1] < time_radius else None)
+                    if p0 < 0 <= p1 and key not in signs:
+                        # Still open: the face's own ray lines, last of all. A
+                        # whole-leaf sign supersedes any bracket found above.
+                        held = face_ray_sign(identity, index, active)
+                        if held is not None:
+                            signs[key] = held
+                            located = None
+                            if held:
+                                p0 = max(p0, 0)
+                            else:
+                                p1 = min(p1, 0)
+                    if located is not None and key not in signs and event is not None and event[0] is None:
+                        arena.keep(located[:2], 2)
+                        event[0] = located
+                if p0 > p1:
                     raise V.VolumeError('moving-interface predicate enclosures contradict')
-                strict = T._strict_interior_sign((pair, *value[1:]), bounds)
-                if strict is not None:
-                    signs[key] = strict
-                return (pair, *value[1:])
+                if not bounds_point and (v1[0] > 0 or v1[1] < 0):
+                    if p0 >= 0:
+                        signs[key] = True
+                    elif p1 <= 0:
+                        signs[key] = False
+                if p0 is v0[0] and p1 is v0[1]:
+                    return value
+                return ((p0, p1), *value[1:])
+            def classify(identity, index, count):
+                return signs.get((identity, index, count))
+            def intersect_plain(line, active):
+                return T._active_intersection(line, active, line_for, J, None,
+                    order=edge_order, ordered_all=ordered_all, ordered_rank=ordered_rank)
             def clip(polygon, name):
-                clipping[0]=polygon
-                return T._clip(polygon, lines[name], name, J, incidence=contains, guard=guard,
-                    classification=lambda identity, index, count: signs.get((identity, index, count)),
-                    intersection=lambda line, active: T._active_intersection(line, active, lines.__getitem__, J,
-                        removable=lambda:removable_world_crossing(name,active), order=edge_order, ordered_all=ordered_all))
+                clipping[0] = polygon
+                if isinstance(name, tuple) and name[0] == 'voxel':
+                    def ix(line, active):
+                        return T._active_intersection(line, active, line_for, J,
+                            removable=lambda: removable_world_crossing(name, active),
+                            order=edge_order, ordered_all=ordered_all, ordered_rank=ordered_rank)
+                else:
+                    ix = intersect_plain
+                return T._clip(polygon, line_for(name), name, J, incidence=contains, guard=guard,
+                    classification=classify, intersection=ix)
             polygon = initial_polygon
             for name in clip_edges:
                 polygon = clip(polygon, name)
