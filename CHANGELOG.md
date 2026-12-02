@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev118 - 2026-12-02
+
+- Cold root admission can hand an immediately available worker to a fully funded successor batch. Seeded readers and later intervals retain one-shot behaviour.
+- One-shot sessions derive outstanding funding from live leases. Kept sessions record stop time on the worker's current handle, avoiding repeated stops on older handles.
+
 ## 0.1.0.dev117 - 2026-12-02
 
 - Initial volume bounds reuse the component count recorded when the partition was built. Older partitions count their support components as before.

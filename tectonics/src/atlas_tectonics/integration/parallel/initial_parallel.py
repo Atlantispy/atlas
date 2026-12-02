@@ -3,7 +3,7 @@
 enclose_initial_partition measures every exterior component of an initial
 partition with one retained relative-error query (integration_dual_geometry.
 measure_initial_component), serially. The queries are independent. A caller
-that opens InitialParallel around the initial metrics lets one-shot workers of
+that opens InitialParallel around the initial metrics lets workers of
 the existing component session compute them ahead, in contiguous batches in
 the serial order. Read-ahead starts only when a query is not a
 measurement-cache hit: the parent measures that query itself while workers
@@ -13,10 +13,9 @@ wrapper (reservation, accuracy and witness checks, its own diagnostics, the
 measurement-store record) and substitutes only the DifferentialMeasure that a
 source-bound worker issued for exactly that call.
 
-Everything else is the endpoint route's machinery, unchanged: the binding of
-sources, runtime and inputs; one envelope per batch; adoption only after the
-worker has exited; revocation of the whole session on any worker, completion
-or adoption failure. Before use, the adopted record also passes the query
+The endpoint session binds sources, runtime and inputs and funds one envelope
+per batch. Adoption follows worker exit or verified handback. A worker,
+completion or adoption failure revokes the whole session. Before use, the adopted record also passes the query
 checks a measurement-cache hit passes. A member without such an answer runs
 the unchanged serial call at its own position, so every refusal and every
 diagnostic is the parent's own. With no pass opened, active() is None and
@@ -103,7 +102,7 @@ def initial_ceiling():
 class InitialParallelSession(ComponentParallelSession):
     """The component session for start-endpoint queries with one exact relative error."""
 
-    def __init__(self, *, workers=1, relative_error, **kwargs):
+    def __init__(self, *, workers=1, relative_error, keep_workers=False, **kwargs):
         ceiling = initial_ceiling()
         if type(workers) is not int or not 1 <= workers <= ceiling:
             raise ValueError('one to %d initial workers required' % ceiling)
@@ -112,7 +111,8 @@ class InitialParallelSession(ComponentParallelSession):
         # ComponentParallelSession's own initialisation, under this family's bound.
         self._read_ahead = None
         kwargs.setdefault('kind', 'volume')
-        P.BatchParallelSession.__init__(self, wall=False, workers=workers, **kwargs)
+        self._immediate_reuse = keep_workers
+        P.BatchParallelSession.__init__(self, wall=False, workers=workers, keep_workers=keep_workers, **kwargs)
         self._relative_text = G._qtext(Q(relative_error))
 
     def member_request(self, support, key, endpoint, pair, *, kind=None, width_text=None):
@@ -131,7 +131,8 @@ class InitialParallel:
     """
 
     def __init__(self, *, workers, budget, context, batch_jobs=BATCH_JOBS, outstanding=None,
-                 child_bytes=CHILD_BYTES, predicate_units=1 << 34, timeout_seconds=1800, budget_fraction=1.0):
+                 child_bytes=CHILD_BYTES, predicate_units=1 << 34, timeout_seconds=1800, budget_fraction=1.0,
+                 keep_workers=False):
         ceiling = initial_ceiling()
         if type(workers) is not int or not 1 <= workers <= ceiling:
             raise ValueError('one to %d initial workers required' % ceiling)
@@ -139,7 +140,7 @@ class InitialParallel:
         self.workers, self.budget, self.context = workers, budget, context
         self.batch_jobs, self.outstanding = batch_jobs, outstanding
         self.options = dict(child_bytes=child_bytes, predicate_units=predicate_units,
-                            timeout_seconds=timeout_seconds, budget_fraction=budget_fraction)
+                            timeout_seconds=timeout_seconds, budget_fraction=budget_fraction, keep_workers=keep_workers)
         self.session = self.token = None
         # Serial position of each (support, component); the lazy read-ahead; the next
         # position to launch; launched batches with the last position each holds.

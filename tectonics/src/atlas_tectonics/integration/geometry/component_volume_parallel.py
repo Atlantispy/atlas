@@ -101,21 +101,7 @@ class ComponentParallelSession(P.BatchParallelSession):
                 # This is only the non-releasing phase of the base contract.
                 # Preserve its precedence: true uncertainty stays FAILED;
                 # cancellation alone permits an explicit cleanup retry.
-                interrupted = failure if isinstance(failure, (KeyboardInterrupt, SystemExit)) else None
-                unconfirmed = None if interrupted is failure else failure
-                for batch in self.batches:
-                    try:
-                        batch['child'].stop()
-                    except BaseException as error:
-                        if isinstance(error, (KeyboardInterrupt, SystemExit)):
-                            interrupted = interrupted or error
-                        else:
-                            unconfirmed = unconfirmed or error
-                if unconfirmed is not None:
-                    if interrupted is not None:
-                        raise unconfirmed from interrupted
-                    raise unconfirmed
-                raise interrupted
+                self._stop_children(failure)
             self._read_ahead = None
         super()._stop()
 

@@ -158,7 +158,7 @@ def preparation_ids(case, owner):
 
 
 def admission(m, *, budget, artifacts, phase, measurements=None, initial_workers=0, before_measurements=None,
-              launch_load=None, observe_heat_width=None, start_state=True):
+              launch_load=None, observe_heat_width=None, start_state=True, keep_workers=False):
     """r9's deterministic admission with r9's execution contexts and measurement cache open.
 
     A plain function returning the context manager, not a decorated one: the loaded-source
@@ -180,7 +180,8 @@ def admission(m, *, budget, artifacts, phase, measurements=None, initial_workers
     return contextmanager(_admission)(m, budget=budget, artifacts=artifacts, phase=phase,
                                       measurements=measurements, initial_workers=initial_workers,
                                       before_measurements=before_measurements, launch_load=launch_load,
-                                      observe_heat_width=observe_heat_width, start_state=start_state)
+                                      observe_heat_width=observe_heat_width, start_state=start_state,
+                                      keep_workers=keep_workers)
 
 
 # A2: queries per Plan09 admission batch (the pool accepts 1 to 64; its default is 16).
@@ -188,7 +189,7 @@ INITIAL_BATCH_JOBS = 64
 
 
 def _admission(m, *, budget, artifacts, phase, measurements=None, initial_workers=0, before_measurements=None,
-               launch_load=None, observe_heat_width=None, start_state=True):
+               launch_load=None, observe_heat_width=None, start_state=True, keep_workers=False):
     # Plan09 eight-worker initial admission (R1): producers, and since o2 the ordinary reader. 0 = serial (an overlap
     # reader, Plan11 section 4).
     from atlas_tectonics.integration.parallel.initial_parallel import initial_ceiling
@@ -213,7 +214,7 @@ def _admission(m, *, budget, artifacts, phase, measurements=None, initial_worker
         if initial_workers:
             from atlas_tectonics.integration.parallel.initial_parallel import InitialParallel
             initial_pass = InitialParallel(workers=initial_workers, budget=budget, context=reference_execution,
-                                           batch_jobs=INITIAL_BATCH_JOBS)
+                                           batch_jobs=INITIAL_BATCH_JOBS, keep_workers=keep_workers)
         with m.ArrayStore(artifacts/'initial-measurements.sqlite', m.StoreLimits(**MEASUREMENT_CACHE),
                           m.Compression(codec=MEASUREMENT_CODEC), budget=budget) as cache:
             with (nullcontext() if initial_pass is None else initial_pass):
@@ -255,7 +256,7 @@ def create_root(m, *, open_store, budget, artifacts, phase, finish_root, measure
     """
     _seed_pinned()
     with admission(m, budget=budget, artifacts=artifacts, phase=phase,
-                   measurements=measurements, initial_workers=initial_admission_workers()) as a:
+                   measurements=measurements, initial_workers=initial_admission_workers(), keep_workers=True) as a:
         collar, funding = a.case['collar'], a.case['funding']
         workflow_id = m.Workflow._identity(collar, funding,
                                            m.Workflow._exterior_inputs(a.owner, collar, funding, budget))

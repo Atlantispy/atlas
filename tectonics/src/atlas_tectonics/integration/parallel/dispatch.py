@@ -1507,6 +1507,8 @@ class BatchParallelSession(InterfaceParallelSession):
     A real unconfirmed shutdown remains failed and charged. These safeguards
     do not make the lower-level funding operations interruption-atomic.
     """
+    _immediate_reuse = False  # cold root keeps the one-shot booking for each batch
+
     def __init__(self, *, budget, max_width_m3, max_leaves, wall, workers=2, child_bytes=128 << 20,
                  predicate_units=1 << 34, timeout_seconds=1800, budget_fraction=1.0, keep_workers=False,
                  batch_seconds=None, kind=None):
@@ -1780,7 +1782,7 @@ class BatchParallelSession(InterfaceParallelSession):
 
     def running(self):
         return sum(not batch['child'].done.is_set()
-                   or (self.keep and getattr(batch['child'], 'worker', None) is not None
+                   or (self.keep and not self._immediate_reuse and getattr(batch['child'], 'worker', None) is not None
                        and batch['child'].worker.batch is batch)
                    for batch in self.batches)
 
@@ -1943,7 +1945,7 @@ class BatchParallelSession(InterfaceParallelSession):
             raise ValueError('finite positive batch timeout required')
         timeout = min(self.timeout, timeout)    # never beyond the ceiling this session was built with
         worker = None
-        if self.keep:
+        if self.keep and not self._immediate_reuse:
             for idle in tuple(self.kept):
                 if idle.batch is None and idle.process is not None and idle.process.poll() is not None:
                     # A redirector's exit alone proves nothing about its worker tree.
@@ -1962,9 +1964,8 @@ class BatchParallelSession(InterfaceParallelSession):
             need = self.child_bytes+(0 if worker is not None else CHILD_BASELINE)
         else:
             # Everything this session holds, with one more worker, stays inside its share of what
-            # the budget would have available without it. A finished worker has returned its baseline.
-            held = PARENT_STORAGE+sum(self.child_bytes+(0 if batch['answers'] is not None else CHILD_BASELINE)
-                                      for batch in self.batches)
+            # the budget would have available without it. Count the leases still held at this serial position.
+            held = PARENT_STORAGE+sum(self.child_bytes+batch['baseline'].count for batch in self.batches)
             need = self.child_bytes+CHILD_BASELINE
         if held+need > self.fraction*(self.budget.available_bytes+held):
             self._record_stat(pass_key, 'refused')
@@ -2002,14 +2003,16 @@ class BatchParallelSession(InterfaceParallelSession):
             if not self.keep:
                 child = _Child(path, timeout, CHILD_BASELINE+self.child_bytes, interval=SURVEY)
             else:
+                if self._immediate_reuse:
+                    worker = self._worker_for_successor()
                 if worker is None:
                     home = Path(self.directory.name)/('worker-%d' % self._homes)
                     home.mkdir()
                     with (home/'kept').open('xb'):
                         pass
                     worker = _Child(home, timeout, CHILD_BASELINE+self.child_bytes, interval=SURVEY, kept=True)
-                    # From here the worker owns the baseline; _stop closes it after its stop is confirmed.
-                    worker.baseline, baseline = baseline, None
+                    if not self._immediate_reuse:
+                        worker.baseline, baseline = baseline, None
                     self._homes += 1
                     self.kept.append(worker)
                 worker.deadline = timeout
@@ -2121,6 +2124,17 @@ class BatchParallelSession(InterfaceParallelSession):
                 # The scheduler may start further batches while this thread only waits.
                 on_wait()
 
+    def _worker_for_successor(self):
+        """The successor already holds its full one-shot booking and its binding is ready."""
+        for worker in self.kept:
+            previous = worker.batch
+            if previous is not None and self.done(previous):
+                ready = self._receive(previous, redispatch=True)
+                if previous['failed']:
+                    raise RuntimeError(self.last_error or 'worker handback failed')
+                return ready
+        return None
+
     def _member(self, batch, index, request, budget):
         """One member at its serial position: (funded measure or None, whether to revoke)."""
         pass_key = batch.get('pass_key')
@@ -2130,6 +2144,9 @@ class BatchParallelSession(InterfaceParallelSession):
             self._record_stat(pass_key, 'declined')
             batch['declined'] += 1
             return None, True
+        if self._immediate_reuse and batch['baseline'].count:
+            # Early receipt for redispatch leaves this lease at its original serial release point.
+            batch['baseline'].close()
         answer, batch['answers'][index] = batch['answers'][index], None
         batch['left'] -= 1
         result, failed = None, False
@@ -2155,11 +2172,12 @@ class BatchParallelSession(InterfaceParallelSession):
             self._finish(batch)
         return result, failed
 
-    def _receive(self, batch):
+    def _receive(self, batch, *, redispatch=False):
         # owner.condition is held through decoding and validation, as for one job.
         begun = time.perf_counter()
         pass_key = batch.get('pass_key')
         interface = type(self) is BatchParallelSession and batch['kind'] == 'interface' and batch['batch_seconds'] is not None
+        ready = None
         try:
             child = batch['child']
             dispatch = batch['dispatch']
@@ -2172,12 +2190,14 @@ class BatchParallelSession(InterfaceParallelSession):
                 raise RuntimeError('worker exit not confirmed before adoption')
             if self.keep:
                 # Stop/recycle must succeed before accepting answers or exposing a suffix.
-                self._release(child.worker)
+                ready = self._release(child.worker, redispatch=redispatch)
+                if self._immediate_reuse and self.cause is not None:
+                    raise RuntimeError(self.last_error or self.cause)
             self._record_peak(pass_key, 'peak_child_rss', child.peak_rss)
             batch['fit'].complete()
             # The child process is gone, or a kept worker has finished with this batch and keeps
-            # its own baseline. The envelope stays charged until the last adoption.
-            if batch['baseline'] is not None:
+            # a funded baseline. Early redispatch preserves the old booking until its first claim.
+            if batch['baseline'] is not None and not redispatch:
                 batch['baseline'].close()
             cut = None
             for index, answer in enumerate(answers):
@@ -2232,6 +2252,7 @@ class BatchParallelSession(InterfaceParallelSession):
             self._record_second(pass_key, 'receive', batch['receive_seconds'])
         if not batch['failed'] and not batch['left']:
             self._finish(batch)
+        return ready
 
     def _adopt(self, batch, index, request, budget, answer, *, receipt_request=None):
         begun = time.perf_counter()
@@ -2344,35 +2365,44 @@ class BatchParallelSession(InterfaceParallelSession):
                         batch['child'].stop()
                     elif batch['answers'] is None:
                         # Its worker is still on it: stopped, as a one-shot worker is.
-                        batch['child'].stop()
                         self._end_worker(batch['child'].worker)
                     self._finish(batch)
         if failed:
             owner.revoke()
 
-    def _release(self, worker):
+    def _release(self, worker, *, redispatch=False):
         """After a received batch: the worker is idle again, or ended above its baseline (design 4.4).
 
         A worker being recycled keeps its batch and its place in kept until its stop is confirmed (V-4):
         if stop() raises, no batch is handed to it and _stop tries it again.
         """
+        exit_code = worker.process.poll() if redispatch else None
+        if exit_code:
+            raise RuntimeError('kept worker ended with exit %s: %s' % (exit_code, worker._stderr()))
         if getattr(worker, '_retire', False) or len(self.kept) > self.workers:
             self._end_worker(worker)
-        elif worker.rss is None or worker.rss > CHILD_BASELINE:
+        elif (worker.rss is None or worker.rss > CHILD_BASELINE
+              or exit_code is not None):
             pass_key = worker.batch.get('pass_key') if worker.batch is not None else None
             self._record_stat(pass_key, 'recycled')
             self._end_worker(worker)
         else:
             worker.batch = None
+            if self._immediate_reuse and not redispatch:
+                self._end_worker(worker)
+            else:
+                return worker
+        return None
 
     def _end_worker(self, worker):
         batch = worker.batch
-        worker.stop()
+        (worker if batch is None else batch['child']).stop()
         if worker.batch is batch:
             worker.batch = None
         # Its stop is confirmed: only now is its baseline returned.
         self.kept = [kept for kept in self.kept if kept is not worker]
-        worker.baseline.close()
+        if worker.baseline is not None:
+            worker.baseline.close()
         self._ended(worker)
 
     def _ended(self, worker):
@@ -2380,12 +2410,16 @@ class BatchParallelSession(InterfaceParallelSession):
             self.cause = self.cause or 'worker failure'
             self.last_error = worker.bad_end[:4096]
 
-    def _stop(self):
+    def _stop_children(self, failure=None):
         # ALL children confirmed stopped before ANY child funding is released. One that
         # cannot be confirmed must not leave the others unsignalled: each stop
         # is attempted, then shutdown failure or cancellation propagates without release.
-        unconfirmed = interrupted = None
-        for child in [batch['child'] for batch in self.batches]+self.kept:
+        unconfirmed, interrupted = failure, None
+        if isinstance(failure, (KeyboardInterrupt, SystemExit)):
+            unconfirmed, interrupted = None, failure
+        children = ((worker if worker.batch is None else worker.batch['child'] for worker in self.kept)
+                    if self.keep else (batch['child'] for batch in self.batches))
+        for child in children:
             try:
                 child.stop()
             except BaseException as error:
@@ -2403,6 +2437,9 @@ class BatchParallelSession(InterfaceParallelSession):
             # Every sibling has been signalled, but no funding is returned.
             # The owner permits only an explicit close to resume this cleanup.
             raise interrupted
+
+    def _stop(self):
+        self._stop_children()
         if self.pool is not None:
             self.pool.shutdown(wait=True, cancel_futures=True)
             self.pool = None
@@ -2412,7 +2449,8 @@ class BatchParallelSession(InterfaceParallelSession):
         for batch in tuple(self.batches):
             self._finish(batch)
         for worker in self.kept:
-            worker.baseline.close()
+            if worker.baseline is not None:
+                worker.baseline.close()
             self._ended(worker)
         self.kept = []
         self.members.clear()

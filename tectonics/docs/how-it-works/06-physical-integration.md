@@ -1889,6 +1889,15 @@ geometry proof and timing are component evidence, not whole-interval performance
 
 In the [working snapshot](../../optimisation/working-snapshot-20261113/README.md#attribute-kept-worker-rss-to-the-batch-it-served), a kept worker stamps its post-collection memory report with the batch it served. The parent uses RSS only from that batch; an older report leaves RSS unknown and invokes the existing recycle rule. Live monitoring and thresholds are unchanged. The stale-report and serve controls cover this route with its timing marks retained.
 
+A cold root computes its initial component measurements in serial order, with optional
+batches running ahead. A finished worker can take another batch once the parent has
+funded that batch's full one-shot envelope, predicate allowance and 256 MiB baseline.
+The previous batch keeps its original booking until its first claim or retirement.
+When the parent receives a result without an admitted successor, it stops the worker
+before adopting the result. Unknown or over-baseline worker RSS requires recycling.
+Seeded readers and restart use their existing admission policy. Successor intervals
+skip initial measurements, so this reuse has zero IV2 saving.
+
 ### Look ahead across supports to keep endpoint workers busy
 
 [Plan18](../../optimisation/workbench/plan18/README.md) allows bounded endpoint
