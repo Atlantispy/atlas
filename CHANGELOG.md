@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev116 - 2026-12-02
+
+- Fresh intervals use the existing guard polling cadence for routine endpoint queries. Checkpoint hits and publication retain a fresh cancellation check.
+- The optional stack sampler writes its final partial window on normal process exit.
+
 ## [0.1.0.dev115](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev115) - 2026-12-02
 
 ### Optimisations
