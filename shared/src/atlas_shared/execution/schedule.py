@@ -260,11 +260,12 @@ class Schedule:
     def __init__(self, *, session, estimate, beyond, workers, batch_seconds, batch_jobs, horizon,
                  minimum_seconds, benefit_ratio,
                  timeout_seconds, family=None, gate=None, shippable=None, weigh=None, capacity=None, adoption=1.0,
-                 share=None, cutoff_seconds=None, replan=REPLAN, clock=perf_counter):
+                 share=None, cutoff_seconds=None, fill=None, replan=REPLAN, clock=perf_counter):
         self._open, self._estimate, self._beyond, self._gate = session, estimate, beyond, gate
         self._shippable = (lambda job: True) if shippable is None else shippable
         self._weigh = (lambda job: ()) if weigh is None else weigh
         self._share = (lambda label: None) if share is None else share
+        self._fill = fill
         self.capacity, self.cutoff = capacity, cutoff_seconds
         self.workers, self.target, self.limit, self.horizon = workers, batch_seconds, batch_jobs, horizon
         self.minimum, self.family = minimum_seconds, family
@@ -355,7 +356,7 @@ class Schedule:
                 if self.stopped is None:
                     self._why = 'batch not bound' if entry[6] else self._standing or 'not planned'
             else:
-                kept = False
+                kept, self._head = False, entry
                 if self.stopped is None:
                     self._why = 'batch handed back'
         position, self.position = self.position, self.position+1
@@ -500,6 +501,11 @@ class Schedule:
         figure = self._times.figure((self.family, 'worker', 'slowdown'))
         self.scale = 1.0 if figure is None else min(SCALE[1], max(SCALE[0], figure))
 
+    def _on_wait(self):
+        if self._fill is not None:
+            self._guard(self._fill)
+        self.advance()
+
     def advance(self):
         """Start whatever is worth starting now. Cheap when nothing changed since it last looked.
 
@@ -578,7 +584,7 @@ class Schedule:
                 self.session = session
                 if session is None:
                     return self._stop('session not opened', 'the optional session, its storage or its owner was refused')
-                session.on_wait = self.advance
+                session.on_wait = self._on_wait
                 if hasattr(session, 'on_finish'):
                     session.on_finish = self._on_finish
                     self._uses_on_finish = True
@@ -683,7 +689,8 @@ class Schedule:
             self.pending = deque(sorted(self.pending, key=lambda row: row[1]))
             self.live = deque(sorted(self.live, key=lambda row: row['last']))
             self._again = None
-        while self.pending and self.pending[0][1] < self.position:
+        while self.pending and (self.pending[0][1] < self.position or (
+                self.pending[0][1] == self.position and self.pending[0][3] not in session.returned)):
             session.returned.discard(self.pending.popleft()[3])
 
     def _retire_passed(self, session):
@@ -801,7 +808,7 @@ class Schedule:
                     window.drop()
                 if held is not seen:
                     seen = held
-                    if not session.done(held['batch']):
+                    if held['batch'] is not None and not session.done(held['batch']):
                         # Still running: (its first request ahead, the parent's arrival there, its finish).
                         gates.append((index, arrival, held['estimate']))
                 arrival = max(arrival, held['estimate'])+prefix*self.adoption

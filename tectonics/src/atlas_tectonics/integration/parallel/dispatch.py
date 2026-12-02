@@ -2052,7 +2052,7 @@ class BatchParallelSession(InterfaceParallelSession):
         owner = self.owner
         result, failed, clock = None, False, None
         while True:
-            retry, wait_pass = False, None
+            returned_head, wait_pass = False, None
             with owner.condition:
                 if owner.state != 'ACTIVE':
                     return None
@@ -2060,8 +2060,9 @@ class BatchParallelSession(InterfaceParallelSession):
                 if member is None:
                     if key not in self.returned:
                         return None
-                    retry, event = True, None
-                    wait_pass = self._returned_pass.get(key)
+                    self.returned.discard(key)
+                    wait_pass = self._returned_pass.pop(key, wait_pass)
+                    returned_head, event = True, None
                 else:
                     batch, index = member
                     wait_pass = batch.get('pass_key')
@@ -2083,9 +2084,10 @@ class BatchParallelSession(InterfaceParallelSession):
                                 self.returned.discard(key)
                                 self._returned_pass.pop(key, None)
                             else:
-                                retry = key in self.returned
-                                if retry:
-                                    wait_pass = self._returned_pass.get(key, wait_pass)
+                                if key in self.returned:
+                                    self.returned.discard(key)
+                                    wait_pass = self._returned_pass.pop(key, wait_pass)
+                                    returned_head = True
                         event = None
                     else:
                         # Waiting retains only the small event and counter, not the batch graph
@@ -2096,14 +2098,13 @@ class BatchParallelSession(InterfaceParallelSession):
                 # Failed custody wins over any returned marker from an earlier dispatch.
                 owner.revoke()
                 return result
-            if retry:
-                # Enabled sessions belong to the rolling scheduler. It gives this pinned
-                # serial head the freed prefix slot, or uses existing whole-session recovery.
+            if returned_head:
+                # Absorb the returned frontier head at self.position and let the rolling
+                # scheduler immediately overlap workers on the remaining > self.position suffix.
                 on_wait = self._pass_callback(wait_pass, 'on_wait')
-                if on_wait is None:
-                    return None
-                on_wait()
-                continue
+                if on_wait is not None:
+                    on_wait()
+                return None
             if event is None:
                 return result
             begun = time.perf_counter()
@@ -2229,6 +2230,8 @@ class BatchParallelSession(InterfaceParallelSession):
         finally:
             batch['receive_seconds'] = time.perf_counter()-begun    # Part B parent mark
             self._record_second(pass_key, 'receive', batch['receive_seconds'])
+        if not batch['failed'] and not batch['left']:
+            self._finish(batch)
 
     def _adopt(self, batch, index, request, budget, answer, *, receipt_request=None):
         begun = time.perf_counter()

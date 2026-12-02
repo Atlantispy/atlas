@@ -27,6 +27,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 from collections import deque
 from dataclasses import dataclass, fields
 from itertools import islice
+import json
 import math
 import os
 import re
@@ -1284,6 +1285,7 @@ class _Rolling:
                 capacity=D.MAX_BATCH_INPUT, adoption=self.adoption,
                 share=self._share,
                 cutoff_seconds=policy.batch_seconds if self.family == 'interface' else None,
+                fill=getattr(self, '_fill', None),
                 workers=self.workers, batch_seconds=policy.batch_seconds, batch_jobs=policy.batch_jobs,
                 horizon=policy.horizon, minimum_seconds=policy.minimum_seconds,
                 family=self.family, benefit_ratio=policy.benefit_ratio,
@@ -1811,6 +1813,7 @@ class _RollingInterfaces(_Rolling):
 
     def __init__(self, parent, jobs):
         self.order, self.jobs, self.left = deque(), None, 0
+        self.borrowed = {}
         self._spent = 0.0       # the schedule's own seconds inside the contact being timed
         super().__init__(parent)
         observer = parent.observer
@@ -1827,6 +1830,68 @@ class _RollingInterfaces(_Rolling):
 
     def _settings(self, key):
         return key.rsplit(',', 2)[0] == PF.class_key(self.parent.leaves, self.parent.bucket, True, 0).rsplit(',', 2)[0]
+
+    def _class_parts(self, key):
+        try:
+            parts = json.loads(key)
+        except ValueError:
+            return None
+        if (type(parts) is list and len(parts) == 4
+                and parts[0] == self.parent.leaves and type(parts[1]) is int
+                and type(parts[2]) is bool and type(parts[3]) is int):
+            return parts[1], PF.class_key(self.parent.leaves, self.parent.bucket, parts[2], parts[3])
+        return None
+
+    def _seed(self):
+        self.borrowed = {}
+        super()._seed()
+        target = getattr(self.parent, 'bucket', None)
+        if type(target) is not int:
+            return
+        min_s = self.policy.minimum_samples
+        fallback = {}
+        for key, row in PF.class_rows(self.parent.store, self.digest).items():
+            parsed = self._class_parts(key)
+            if parsed is None:
+                continue
+            bucket, label = parsed
+            if bucket == target:
+                continue
+            if not ((row['integrator'] >= min_s and len(row['samples']) >= min(min_s, row['integrator']))
+                    or (not row['integrator'] and row['shortcut'] >= min_s)):
+                continue
+            distance = (abs(bucket-target), bucket <= target, bucket)
+            held = fallback.get(label)
+            if held is None or distance < held[0]:
+                fallback[label] = distance, row
+        for label, (_, row) in fallback.items():
+            self.borrowed[label] = [row['shortcut'], row['integrator'],
+                                    deque((sample[0] for sample in row['samples']), maxlen=PF.MAX_SAMPLES)]
+
+    def _expect(self, label):
+        ceiling = self._line()[1] if self.exact and self.total <= self.policy.lookahead else None
+        if ceiling != self.ceiling:
+            self.cache.clear()    # the class estimates are made again when the line moves
+            self.ceiling = ceiling
+        if label not in self.cache:
+            row = self.rows.get(label)
+            found = None if row is None else RB.expectation(
+                row[0], row[1], row[2], self.policy.minimum_samples, ceiling=ceiling)
+            if found is None:
+                borrowed = self.borrowed.get(label)
+                if borrowed is not None:
+                    found = RB.expectation(
+                        borrowed[0], borrowed[1], borrowed[2], self.policy.minimum_samples, ceiling=ceiling)
+            self.cache[label] = found
+        return self.cache[label]
+
+    def _share(self, label):
+        row = self.rows.get(label)
+        total = 0 if row is None else row[0]+row[1]
+        if not total:
+            row = self.borrowed.get(label)
+            total = 0 if row is None else row[0]+row[1]
+        return row[1]/total if total else None
 
     def _label(self, key, paired):
         token = paired, PF.component_walls(self.components[key][1], self.boxes, self.walls)
@@ -1896,7 +1961,10 @@ class _RollingInterfaces(_Rolling):
             # session made here is the schedule's work, not the contact's.
             self._spent = perf_counter()-begun
         self._begin()
+        claim_begun = perf_counter()
         result = super().claim(request, budget)
+        if result is None and self.session is not None:
+            self._spent += perf_counter()-claim_begun
         if pinned:
             begun = perf_counter()
             self.order.popleft()

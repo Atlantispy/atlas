@@ -203,6 +203,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev115](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev115) - 2026-12-02
+
+### Optimisations
+
+- Overlap parent frontier execution with worker suffixes and harden rolling interface scheduling across `schedule.py`, `dispatch.py`, and `selection.py`: absorb `returned` frontier contacts at `self.position` in `BatchParallelSession.claim` while launching workers on `> self.position` via `Schedule._cuts` pruning (`row[1] == self.position and row[3] not in session.returned`), record `self._head` on handed-back frontier contacts in `Schedule.reached` with `claim_begun` overhead exclusion in `_RollingInterfaces.claim`, and guard `held['batch'] is not None` in `Schedule._choose`; add `Schedule(fill=...)` / `_on_wait` feeding `_RollingInterfaces._fill` during `claim` waits while keeping `_RollingWalls.schedule._fill` unset; release zero-left batches immediately in `BatchParallelSession._receive`; and scope cross-`width_bucket` fallback (`_RollingInterfaces.borrowed` filtered by `RB.expectation` eligibility, separated from local `self.rows`, and superseded once local rows reach `minimum_samples`) plus the `self.total <= lookahead` `ceiling` rule strictly to `_RollingInterfaces` (verified with `verify_dev114_sched.py`, `verify_u8.py`, focused tectonics tests, `preflight_gate.py --full`, and coding-safety checks; controlled full-interval runs remain separate).
+
 ## [0.1.0.dev113](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev113) - 2026-12-02
 
 ### Optimisations
