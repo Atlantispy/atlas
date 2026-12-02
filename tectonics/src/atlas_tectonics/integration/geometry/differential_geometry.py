@@ -230,6 +230,7 @@ class DifferentialSupport:
     _compact_ref: object = field(repr=False, compare=False)
     _support_id: str = field(repr=False, compare=False)
     _decoded_capacity: int = field(repr=False, compare=False)
+    _v2_memo_key: object = field(repr=False, compare=False)
 
     def __init__(self, *args, **kwargs):
         raise TypeError('DifferentialSupport is issued by partition_physical_support')
@@ -3671,8 +3672,18 @@ _support_records = BoundedLRUMemo(lambda: _support_records_cap_bytes, ('support'
 _support_lock = threading.Lock()
 
 
+def _support_memo_key(support):
+    v2_key = getattr(support, '_v2_memo_key', None)
+    return v2_key if v2_key is not None else support._json
+
+
+def _kept_support_by_key(key):
+    with _support_lock:
+        return _support_records.get('support', key)
+
+
 def _support_cached_or_decode(support):
-    key = support._json
+    key = _support_memo_key(support)
     with _support_lock:
         kept = _support_records.get('support', key)
     if kept is not None:
@@ -3684,12 +3695,13 @@ def _support_cache_put(support, record):
     cells = {}
     for row in record['components']:
         cells.setdefault(row['logical_cell_id'], row)   # the first row of an id, as the search found it
+    key = _support_memo_key(support)
     with _support_lock:
-        _support_records.put('support', support._json, (record, cells))
+        _support_records.put('support', key, (record, cells))
 
 
 def _support_kept(support):
-    key = support._json
+    key = _support_memo_key(support)
     with _support_lock:
         kept = _support_records.get('support', key)
         if kept is not None:
@@ -3704,8 +3716,8 @@ def _support_kept(support):
     return kept
 
 
-def _support_component(support, logical_cell_id, budget):
-    record, cells = _support_kept(support)
+def _unpack_support_component(kept, logical_cell_id, budget):
+    record, cells = kept
     try:
         component = cells.get(logical_cell_id)
     except TypeError:                                   # an unhashable id matched no row before either
@@ -3714,6 +3726,10 @@ def _support_component(support, logical_cell_id, budget):
                            for key in ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
     cell = V.CartesianCell.from_record(record['voxel'], budget=budget)
     return record, cast(dict, component), layer, cell
+
+
+def _support_component(support, logical_cell_id, budget):
+    return _unpack_support_component(_support_kept(support), logical_cell_id, budget)
 
 
 def _wall_cone_zero_measure(record, component, face, duration, arena):
@@ -3827,24 +3843,13 @@ def _wall_outer_zero_measure(record, component, layer, face, duration, arena):
                     scope='zero fixed-face area throughout the complete time interval')
 
 
-def enclose_component_wall(support, logical_cell_id, axis, end, *, max_width_m3, max_leaves, budget,
-                           moment_polynomials=(), max_moment_widths=(), endpoint=None,
-                           normal_polynomial=None, moments_only=False, _funded=None, _screen_only=False):
-    """True component-masked Cartesian flux and separately bounded moments.
-
-    The chart is identical to the whole-owner face API. With ``endpoint`` the
-    moments are SPATIAL and the velocity integral is a rate; otherwise all
-    quantities are integrated over the complete actual interval. This is the
-    mask needed for componentwise work-conjugate native trace constraints.
-    With ``moments_only`` (endpoint queries) the query is judged on its
-    moments alone, as the whole-owner face API does when no rate width is
-    requested: the leaf still evaluates the rates, so the work and every
-    other field are those of the full query, and the record carries no rate.
-    """
-    record, component, layer, cell = _support_component(support, logical_cell_id, budget)
+def _enclose_component_wall_resolved(support_id, record, component, layer, cell, logical_cell_id, axis, end, *,
+                                   max_width_m3, max_leaves, budget, moment_polynomials=(),
+                                   max_moment_widths=(), endpoint=None, normal_polynomial=None,
+                                   moments_only=False, _funded=None, _screen_only=False):
     static = 'current_geometry_id' in record
     if _GEOMETRY_PROGRESS is not None:
-        _GEOMETRY_PROGRESS.start('wall', support.support_id, logical_cell_id, (axis, end))
+        _GEOMETRY_PROGRESS.start('wall', support_id, logical_cell_id, (axis, end))
     if static and endpoint is None:
         raise V.VolumeError('instantaneous component requires spatial endpoint evaluation')
     normal = None if normal_polynomial is None else _polynomials((normal_polynomial,))[0]
@@ -3885,7 +3890,7 @@ def enclose_component_wall(support, logical_cell_id, axis, end, *, max_width_m3,
             # order. Only the unchanged unresolved body may come from a live,
             # source-bound worker funded by this same resource owner.
             request = dict(schema=MEASURE_SCHEMA, kind='component-fixed-voxel-face',
-                support_id=support.support_id, interval_id=record['interval_id'],
+                support_id=support_id, interval_id=record['interval_id'],
                 logical_cell_id=logical_cell_id, axis=axis, end=end,
                 start_time_s=record['start_time_s'], end_time_s=record['end_time_s'],
                 max_width_m3=_qtext(widths[0]), max_leaves=max_leaves)
@@ -4033,7 +4038,7 @@ def enclose_component_wall(support, logical_cell_id, axis, end, *, max_width_m3,
             error.component_moment_failure = _wall_failure_payload(record, query, budget, error,
                 budget_scope='component arena still live; failed integration scratch has unwound')
             raise
-        result = dict(schema=MEASURE_SCHEMA, kind='component-fixed-voxel-face', support_id=support.support_id,
+        result = dict(schema=MEASURE_SCHEMA, kind='component-fixed-voxel-face', support_id=support_id,
             interval_id=record['interval_id'], logical_cell_id=logical_cell_id, axis=axis, end=end,
             physical_cell_id=cell.cell_id, start_time_s=record['start_time_s'], end_time_s=record['end_time_s'],
             inward_volume_bounds_m3=[_qtext(q) for q in values[0]], outward_volume_bounds_m3=[_qtext(q) for q in values[1]],
@@ -4088,6 +4093,46 @@ def enclose_component_wall(support, logical_cell_id, axis, end, *, max_width_m3,
     if _GEOMETRY_PROGRESS is not None:
         _GEOMETRY_PROGRESS.end(result)
     return _issue(DifferentialMeasure, result, budget)
+
+
+def enclose_component_wall(support, logical_cell_id, axis, end, *, max_width_m3, max_leaves, budget,
+                           moment_polynomials=(), max_moment_widths=(), endpoint=None,
+                           normal_polynomial=None, moments_only=False, _funded=None, _screen_only=False):
+    """True component-masked Cartesian flux and separately bounded moments.
+
+    The chart is identical to the whole-owner face API. With ``endpoint`` the
+    moments are SPATIAL and the velocity integral is a rate; otherwise all
+    quantities are integrated over the complete actual interval. This is the
+    mask needed for componentwise work-conjugate native trace constraints.
+    With ``moments_only`` (endpoint queries) the query is judged on its
+    moments alone, as the whole-owner face API does when no rate width is
+    requested: the leaf still evaluates the rates, so the work and every
+    other field are those of the full query, and the record carries no rate.
+    """
+    record, component, layer, cell = _support_component(support, logical_cell_id, budget)
+    return _enclose_component_wall_resolved(
+        support.support_id, record, component, layer, cell, logical_cell_id, axis, end,
+        max_width_m3=max_width_m3, max_leaves=max_leaves, budget=budget,
+        moment_polynomials=moment_polynomials, max_moment_widths=max_moment_widths,
+        endpoint=endpoint, normal_polynomial=normal_polynomial,
+        moments_only=moments_only, _funded=_funded, _screen_only=_screen_only)
+
+
+def _enclose_v2_kept_wall(support, v2_key, admit, logical_cell_id, axis, end, *, max_width_m3, max_leaves, budget,
+                          moment_polynomials=(), max_moment_widths=(), endpoint=None,
+                          normal_polynomial=None, moments_only=False, _funded=None, _screen_only=False):
+    """Bypass stream materialisation for a proven in-memory PartitionV2 handle whose decode is held."""
+    kept = _kept_support_by_key(v2_key)
+    if kept is None:
+        return None
+    with admit():
+        record, component, layer, cell = _unpack_support_component(kept, logical_cell_id, budget)
+        return _enclose_component_wall_resolved(
+            support.support_id, record, component, layer, cell, logical_cell_id, axis, end,
+            max_width_m3=max_width_m3, max_leaves=max_leaves, budget=budget,
+            moment_polynomials=moment_polynomials, max_moment_widths=max_moment_widths,
+            endpoint=endpoint, normal_polynomial=normal_polynomial,
+            moments_only=moments_only, _funded=_funded, _screen_only=_screen_only)
 
 
 def _moving_interface_leaf(layer, voxel, first, second, outward_sign, omega, constraints,

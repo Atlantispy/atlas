@@ -1,15 +1,23 @@
 """Explicit compact-support retention at native routing/scheduling boundaries.
 
 Runtime helpers for the text edits in partition_routing_transform. Not a
-replacement scientific issuer: every numerical call receives an actual native
-DifferentialSupport with the identical canonical bytes (identity checked).
-Only retained routing definitions/handles are DAG references. A failed query
-is replayed from the arena's prepaid two-operand capacity, with no reservation
-after the refusal. Worker input copies have their own retained charges; native
-source/request/result binding, transport ceilings, worker adoption and
-cancellation are unchanged. A plain native support or partition takes the
-original statements: no new decode, reservation or retained object.
+replacement scientific issuer: native queries receive an actual native
+DifferentialSupport with the identical canonical bytes (identity checked),
+except exterior fixed-wall queries on proven _Memory-backed PartitionV2 RecordRef
+handles via differential_geometry._enclose_v2_kept_wall, which bypass redundant
+DifferentialSupport stream materialisation when its verified (record, cells)
+decode is held in _support_records while preserving exact liveness/identity
+checks, cancellation check, and per-call transient WorkBudget admission.
+_Segment-backed PartitionV2, native-contacts, and NodeRef handles stay on their
+full streaming/materialisation routes. Only retained routing definitions/handles
+are DAG references. A failed query is replayed from the arena's prepaid
+two-operand capacity, with no reservation after the refusal. Worker input copies
+have their own retained charges; native source/request/result binding, transport
+ceilings, worker adoption and cancellation are unchanged. A plain native support
+or partition takes the original statements: no new decode, reservation or
+retained object.
 """
+from contextlib import contextmanager
 import copy
 from dataclasses import dataclass
 import hashlib
@@ -387,7 +395,26 @@ def as_native_with_record(support):
     return result, owned
 
 
-def _stream_native_support(ref, identity, size, capacity, resource, *, proven=None, index=None):
+def _verified_v2_ref(ref, resource, support_id, encoded_size):
+    from atlas_tectonics._private.codecs.record_views import RecordRef, _Memory
+    partition = getattr(ref, '_partition', None)
+    if isinstance(ref, RecordRef) and P._is_v2(partition):
+        ref._live()
+        ref._view._live()
+        if partition.budget is resource and ref._view is partition._record:
+            index = partition._index.value[1].get(support_id)
+            proven = getattr(partition, '_proven', None)
+            if index is not None and proven is not None and proven[index]:
+                node, held = partition.support_entry(support_id)
+                if (node == ref.index and held.sha256 == support_id and
+                        held.canonical_bytes == encoded_size <= P.MAX_NATIVE_SUPPORT_BYTES):
+                    memory_key = (('v2-memory-proven', id(partition._record), ref.index, support_id, encoded_size)
+                                  if type(partition._record._columns) is _Memory else None)
+                    return True, memory_key
+    return False, None
+
+
+def _stream_native_support(ref, identity, size, capacity, resource, *, proven=None, index=None, _v2_memo_key=None):
     """Issue a native DifferentialSupport directly from its bounded canonical stream."""
     D = P._native()
     retained = resource.reserve(8192+size, category='differential-geometry-retained')
@@ -417,6 +444,8 @@ def _stream_native_support(ref, identity, size, capacity, resource, *, proven=No
         attrs = dict(_json=encoded, _resource=resource, _support_id=identity, _compact_ref=ref)
         if capacity is not None:
             attrs['_decoded_capacity'] = capacity
+        if _v2_memo_key is not None:
+            attrs['_v2_memo_key'] = _v2_memo_key
         for key, value in attrs.items():
             object.__setattr__(result, key, value)
         weakref.finalize(result, retained.__exit__, None, None, None)
@@ -429,21 +458,12 @@ def _stream_native_support(ref, identity, size, capacity, resource, *, proven=No
 def as_native(support):
     if type(support) is not CompactSupport:
         return support
-    ref = support._ref
-    from atlas_tectonics._private.codecs.record_views import RecordRef
-    partition = getattr(ref, '_partition', None)
-    if isinstance(ref, RecordRef) and P._is_v2(partition):
-        ref._live()
-        ref._view._live()
-        if partition.budget is support._resource and ref._view is partition._record:
-            index = partition._index.value[1].get(support.support_id)
-            proven = getattr(partition, '_proven', None)
-            if index is not None and proven is not None and proven[index]:
-                node, held = partition.support_entry(support.support_id)
-                if (node == ref.index and held.sha256 == support.support_id and
-                        held.canonical_bytes == support.encoded_size <= P.MAX_NATIVE_SUPPORT_BYTES):
-                    return _stream_native_support(ref, support.support_id, support.encoded_size,
-                                                  support.decoded_capacity, support._resource)
+    ok, memory_key = _verified_v2_ref(
+        support._ref, support._resource, support.support_id, support.encoded_size)
+    if ok:
+        return _stream_native_support(
+            support._ref, support.support_id, support.encoded_size,
+            support.decoded_capacity, support._resource, _v2_memo_key=memory_key)
     return as_native_with_record(support)[0]
 
 
@@ -478,6 +498,35 @@ def owned_constraint(value):
 
 def wall(support, *args, **kwargs):
     return P._native().enclose_component_wall(as_native(support), *args, **kwargs)
+
+
+@contextmanager
+def _admit_bypassed_support(resource, size):
+    with resource.reserve(8192+size, category='differential-geometry-retained'):
+        _scratch = M._Allocation(resource, 4096+size)
+        del _scratch
+        yield
+
+
+def exterior_wall(support, *args, **kwargs):
+    D = P._native()
+    if type(support) is CompactSupport:
+        ok, memory_key = _verified_v2_ref(
+            support._ref, support._resource, support.support_id, support.encoded_size)
+        if ok:
+            if memory_key is not None:
+                hit = D._enclose_v2_kept_wall(
+                    support, memory_key,
+                    lambda: _admit_bypassed_support(support._resource, support.encoded_size),
+                    *args, **kwargs)
+                if hit is not None:
+                    return hit
+            return D.enclose_component_wall(
+                _stream_native_support(
+                    support._ref, support.support_id, support.encoded_size,
+                    support.decoded_capacity, support._resource, _v2_memo_key=memory_key),
+                *args, **kwargs)
+    return D.enclose_component_wall(as_native(support), *args, **kwargs)
 
 
 def interface(support, *args, **kwargs):

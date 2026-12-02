@@ -809,7 +809,7 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
 
     ownership = _route_exterior_surfaces(components, component_keys, boxes, native_at, excluded_at,
         _physical_boundary_index(step), stocks, streams,
-        wall=lambda support, key, axis, end: retain(_compact_wall(support, key, axis, end,
+        wall=lambda support, key, axis, end: retain(_compact_exterior_wall(support, key, axis, end,
             max_width_m3=stream_width, max_leaves=max_leaves, budget=budget,
             _funded=getattr(getattr(_observer, 'wall_batches', None), 'claim', None))),
         interface=lambda support, key, name, **pair: retain(_compact_interface(support, key, name,
@@ -846,4 +846,4 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
         result['max_native_mask_leaves'] = max_native_mask_leaves
     return A._issue(A.SpatialALEBounds, result, budget, physical_surfaces=streams.physical_surfaces)
 
-from atlas_tectonics._private.integration.geometry.partition_routing_patch import owned_constraint, wall as _compact_wall, interface as _compact_interface
+from atlas_tectonics._private.integration.geometry.partition_routing_patch import owned_constraint, wall as _compact_wall, exterior_wall as _compact_exterior_wall, interface as _compact_interface

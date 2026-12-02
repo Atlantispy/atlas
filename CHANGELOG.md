@@ -203,6 +203,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev113](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev113) - 2026-12-02
+
+### Optimisations
+
+- Bypass redundant `DifferentialSupport` stream materialisation in `partition_routing_patch.exterior_wall` (used by `differential_ale._route_exterior_surfaces`) for proven `_Memory`-backed `PartitionV2` `RecordRef` handles whose verified `(record, cells)` decode is already held in `differential_geometry._support_records` via private `_enclose_v2_kept_wall`, while keeping exact `enclose_component_wall` and `_support_component` signatures, liveness/identity and cancellation checks, per-call transient `WorkBudget` admission (`_admit_bypassed_support`), and full streaming/materialisation on `_Segment`-backed `PartitionV2`, `native-contacts`, and `NodeRef` routes (verified with `verify_dev113.py` dropping eligible `_stream_native_support` renders from `1196` to `64` on a 64-support representative slice, `28/28` focused tests, `preflight_gate.py --full`, and coding-safety checks; controlled full-interval runs remain separate).
+
 ## [0.1.0.dev112](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev112) - 2026-12-02
 
 ### Optimisations
