@@ -207,6 +207,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 - Fresh intervals use the existing guard polling cadence for routine endpoint queries. Checkpoint hits and publication retain a fresh cancellation check.
 - The optional stack sampler writes its final partial window on normal process exit.
+- At chain start or resume, a private interpreter bound with both content and listing hashes can reuse its content hash when the listing matches. Older bindings and changed listings receive a full content check.
 
 ## [0.1.0.dev115](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev115) - 2026-12-02
 
