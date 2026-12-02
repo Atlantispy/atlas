@@ -676,7 +676,7 @@ def initial_allocation(bounds, total, *, relative_limits, max_total_width, budge
 
 
 def measure_initial_component(support, cell_id, *, relative_error, absolute_width_m3,
-                              max_leaves_per_query, budget, _volume=None):
+                              max_leaves_per_query, budget, _volume=None, _support_record=None):
     """One retained certified query on unchanged initial static support.
 
     Absolute and relative stopping use the progressively refined enclosure.
@@ -690,7 +690,9 @@ def measure_initial_component(support, cell_id, *, relative_error, absolute_widt
 
     r, width = Q(relative_error), Q(absolute_width_m3)
     with budget.reserve(65536+16*len(support._json), category='initial-local-accuracy'):
-        raw = support.record()
+        raw = _support_record
+        if _volume is not None and raw is None:
+            raw = support.record()
         queries = []
 
         def query(target):
@@ -833,7 +835,8 @@ def _require_received_initial_cache_record(result, cell_id, support_id, time_s, 
 
 
 def cached_initial_component(support, cell_id, *, relative_error, absolute_width_m3,
-                             max_leaves_per_query, budget, store, context, _volume=None, _group=None):
+                             max_leaves_per_query, budget, store, context, _volume=None, _group=None,
+                             _support_record=None):
     """Explicit lossless reuse of successful static measurements, not material.
 
     Use the existing verified ArrayStore and full ExecutionContext identity.
@@ -857,7 +860,7 @@ def cached_initial_component(support, cell_id, *, relative_error, absolute_width
             max_leaves_per_query < 1 or type(store) is not ArrayStore or
             type(context) is not ExecutionContext or context.backend != 'reference'):
         raise V.VolumeError('explicit initial query, ArrayStore and reference ExecutionContext required')
-    raw = support.record()
+    raw = support.record() if _support_record is None else _support_record
     r, width = Q(relative_error), Q(absolute_width_m3)
     metadata = dict(schema='atlas.initial-component-cache.v1',
         execution_identity=context.identity if _group is None else _group.identity,
@@ -871,7 +874,7 @@ def cached_initial_component(support, cell_id, *, relative_error, absolute_width
         if restored is None:
             result = measure_initial_component(support, cell_id, relative_error=r,
                 absolute_width_m3=width, max_leaves_per_query=max_leaves_per_query, budget=budget,
-                _volume=_volume)
+                _volume=_volume, _support_record=raw)
             payload = json.dumps(result, default=str, sort_keys=True, separators=(',', ':'),
                                  allow_nan=False).encode('utf8')
             if len(payload) > 1 << 20:

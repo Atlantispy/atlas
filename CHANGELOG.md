@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev117 - 2026-12-02
+
+- Initial volume bounds reuse the component count recorded when the partition was built. Older partitions count their support components as before.
+- Initial measurements reuse the decoded support record across component queries, including measurement-store hits and misses.
+
 ## 0.1.0.dev116 - 2026-12-02
 
 - Fresh intervals use the existing guard polling cadence for routine endpoint queries. Checkpoint hits and publication retain a fresh cancellation check.

@@ -3373,7 +3373,11 @@ def enclose_initial_partition(partition, *, max_volume_error_m3, max_leaves, bud
     """
     p = partition.record()
     width = W._q(max_volume_error_m3)
-    count = sum(len(s.record()['components']) for s in partition.supports)
+    issued_counts = getattr(partition, '_stream_query_counts', None)
+    if issued_counts is None:
+        count = sum(len(s.record()['components']) for s in partition.supports)
+    else:
+        count = issued_counts[0]
     local_width = width/max(1, count)
     # initpar r1 (T/ck/transforms/initpar_r1.py): None unless a caller opened a pass.
     prefetch = None
@@ -3406,6 +3410,7 @@ def enclose_initial_partition(partition, *, max_volume_error_m3, max_leaves, bud
                     measure = measure_initial_component if measurement_store is None else cached_initial_component
                     reuse = {} if measurement_store is None else dict(store=measurement_store,
                         context=measurement_context, _group=group)
+                    reuse['_support_record'] = row
                     if prefetch is not None:
                         reuse['_volume'] = prefetch
                     accuracy = cast(dict[str, Any], measure(support, component['logical_cell_id'],
