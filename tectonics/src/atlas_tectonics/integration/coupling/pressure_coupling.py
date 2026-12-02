@@ -24,7 +24,8 @@ from atlas_tectonics.integration.geometry import volume_overlap as O
 from atlas_tectonics.integration.heat import patch_heat as PH
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.mechanics.stokes_execution import _factored_scale
-from atlas_tectonics.mechanics.pressure_midpoint_values import _over as _over, _dyadic_outward, _on_grid, _add, _mul, _minus, _scale as _arithmetic_original_scale
+from atlas_tectonics.mechanics.pressure_midpoint_values import (_grid_product, _grid_square_product,
+    _over as _over, _dyadic_outward, _on_grid, _add, _mul, _minus, _scale as _arithmetic_original_scale)
 
 
 class PressureCouplingRefused(TectonicsError):
@@ -653,11 +654,6 @@ def _grid_scale(a, q, bits):
     return _grid_made(*ks, bits)
 
 
-def _grid_product(x0, x1, y0, y1):
-    p = x0*y0, x0*y1, x1*y0, x1*y1
-    return min(p), max(p)
-
-
 def _grid_mul(a, b, bits):
     if len(a) == 3:
         return _grid_scale(b, a[0][0], bits)
@@ -671,11 +667,6 @@ def _grid_mul(a, b, bits):
     t0, t1 = _grid_product(a[0], a[1], b[4], b[5])
     return _grid_made(v0 >> bits, -(-v1 >> bits), (p0+q0) >> bits, -(-(p1+q1) >> bits),
                       (r0+2*s0+t0) >> bits, -(-(r1+2*s1+t1) >> bits), bits)
-
-
-def _grid_square_product(lo, hi):
-    products = lo*lo, lo*hi, hi*hi
-    return min(products), max(products)
 
 
 def _grid_cube(a, bits):

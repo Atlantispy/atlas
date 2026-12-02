@@ -1881,6 +1881,16 @@ endpoints in the exact-fraction calculation when a nonconstant input or intermed
 off-grid representation. Seeded endpoint tests compare exact values, types, ordering flags and returned
 operands. The four synthetic integration fixtures also compare the bounds, leaves and work budgets.
 
+At a wall-worker midpoint, the donor calculation needs only the value interval.
+It multiplies eligible bounds as grid integers, rounds each product outward and
+uses the rounded cube again for the fourth power. Off-grid products use exact
+fractions. Scaling takes the lower floor and upper ceiling directly from the
+exact rational product. Radial tags and constant flags still determine the
+shortcuts. Each retained intermediate is a fraction pair in a worker-owned
+value wrapper. The scratch ledger charges the pair and wrapper at creation and
+releases them together after the attempt. A capacity miss uses the existing
+full-jet fallback.
+
 ### Choose rolling geometry workers from an authenticated parent
 
 The [Plan16 selection](../../optimisation/workbench/plan16/README.md) sets a successor's

@@ -338,14 +338,75 @@ def _positive_interval_primitive(lower, upper, primitive):
     return (result, fixed)
 
 
+def _grid_product(x0, x1, y0, y1):
+    p = x0*y0, x0*y1, x1*y0, x1*y1
+    return min(p), max(p)
+
+
+def _grid_square_product(lo, hi):
+    products = lo*lo, lo*hi, hi*hi
+    return min(products), max(products)
+
+
+def _donor_scale(a, q, denominator):
+    if q == 0 or q == 1 or classify(a):
+        return _jet_scale(a, q)
+    lo, hi = a[0]
+    if (lo > hi) != (q < 0):
+        lo, hi = hi, lo
+    # Round the exact scaled fractions directly, including off-grid endpoints.
+    n = q.numerator * denominator
+    d = q.denominator
+    lower = lo.numerator * n // (lo.denominator * d)
+    upper = -(-hi.numerator * n // (hi.denominator * d))
+    return Value((_over(lower, denominator), _over(upper, denominator)))
+
+
+def _donor_mul(a, b, bits, denominator):
+    if classify(a):
+        return _donor_scale(b, a[0][0], denominator)
+    if classify(b):
+        return _donor_scale(a, b[0][0], denominator)
+    left, right = a[0], b[0]
+    if not _on_grid(left, denominator) or (a is not b and not _on_grid(right, denominator)):
+        return _rounded(_mul(left, right))
+    lo, hi = (q.numerator * (denominator // q.denominator) for q in left)
+    if a is b:
+        lower, upper = _grid_square_product(lo, hi)
+    else:
+        low, high = (q.numerator * (denominator // q.denominator) for q in right)
+        lower, upper = _grid_product(lo, hi, low, high)
+    return Value((_over(lower >> bits, denominator), _over(-(-upper >> bits), denominator)))
+
+
 def _donor_radial_pressure(receiver_low, receiver_high, donor_low, donor_high):
     """J=integral r^2*max(0,b-max(a,r)) dr, using true donor endpoints a,b."""
+    bits = _JET_PRECISION.get()
+    denominator = 1 << bits
+
+    def rounded_cube(r):
+        square = _donor_mul(r, r, bits, denominator)
+        return _donor_mul(square, r, bits, denominator)
+
+    def middle_primitive(r):
+        if classify(r):
+            third = _jet_constant(r[0][0] ** 3)
+            fourth = _jet_constant(r[0][0] ** 4)
+        else:
+            third = rounded_cube(r)
+            fourth = _donor_mul(third, r, bits, denominator)
+        return _jet_add(_donor_scale(_donor_mul(donor_high, third, bits, denominator), _THIRD, denominator),
+                        _donor_scale(fourth, _MINUS_QUARTER, denominator))
+
     below_high, first_fixed = _jet_extreme(receiver_high, donor_low, maximum=False)
-    below, order_fixed = _positive_interval_primitive(receiver_low, below_high, lambda r: _jet_scale(_jet_power(r, 3), _THIRD))
-    below = _jet_mul(below, _jet_add(donor_high, _jet_scale(donor_low, -1)))
+    below, order_fixed = _positive_interval_primitive(receiver_low, below_high,
+        lambda r: _donor_scale(_jet_constant(r[0][0] ** 3) if classify(r) else rounded_cube(r),
+                               _THIRD, denominator))
+    span = _jet_add(donor_high, _donor_scale(donor_low, -1, denominator))
+    below = _donor_mul(below, span, bits, denominator)
     middle_low, low_fixed = _jet_extreme(receiver_low, donor_low, maximum=True)
     middle_high, high_fixed = _jet_extreme(receiver_high, donor_high, maximum=False)
-    middle, mid_order_fixed = _positive_interval_primitive(middle_low, middle_high, lambda r: _jet_add(_jet_scale(_jet_mul(donor_high, _jet_power(r, 3)), _THIRD), _jet_scale(_jet_power(r, 4), _MINUS_QUARTER)))
+    middle, mid_order_fixed = _positive_interval_primitive(middle_low, middle_high, middle_primitive)
     return (_jet_add(below, middle), all((first_fixed, order_fixed, low_fixed, high_fixed, mid_order_fixed)))
 
 
@@ -373,7 +434,7 @@ def _rounded(pair):
 def _on_grid(pair, denominator):
     """Both endpoints are Fractions on the grid 1/denominator (a power of two): each is its own outward rounding.
 
-    P-1 entry test only; _rounded_sum and pressure_coupling._jet_outward_sum keep inline copies (one call less per sum)."""
+    Used for full-jet entry and midpoint products; _rounded_sum and pressure_coupling._jet_outward_sum keep inline copies (one call less per sum)."""
     lo, hi = pair
     return type(lo) is Q and type(hi) is Q and not denominator % lo._denominator and not denominator % hi._denominator
 
