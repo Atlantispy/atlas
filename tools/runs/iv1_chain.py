@@ -718,7 +718,7 @@ def interpreter_checks(config):
     pin = config['interpreter']
     listing_digest = None
     verified_by = 'hash'
-    if pin.get('listing_sha256') is not None:
+    if pin.get('tree_sha256') is not None and pin.get('listing_sha256') is not None:
         listing_digest, count, size, members = tree_digest(root, hashed='listing')
     if listing_digest is not None and listing_digest == pin['listing_sha256']:
         digest = pin['tree_sha256']
