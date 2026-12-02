@@ -102,7 +102,7 @@ class EndpointCheckpoints:
     of the open's scan (None for columnar: its rows are counted by its backend).
     """
     SPLIT_MAX_KEYS = 1 << 18  # the Tier 1 map bound, with max_entries (about 80 B per key, measured)
-    def __init__(self, directory, *, context, budget, cancel=None,
+    def __init__(self, directory, *, context, budget, cancel=None, routine_poll=None,
                  max_store_bytes=1 << 30, max_entries=100000, storage='files'):
         if (type(max_store_bytes) is not int or max_store_bytes < HEADER.size
                 or type(max_entries) is not int or max_entries < 1):
@@ -110,6 +110,7 @@ class EndpointCheckpoints:
         self.storage, self._compact = storage, None
         self.directory = _absolute_path(directory)
         self.context, self.budget, self.cancel = context, budget, cancel
+        self._routine_poll = routine_poll
         self.max_store_bytes, self.max_entries = max_store_bytes, max_entries
         self._stack, self._lock = ExitStack(), None
         self._memory = ExitStack()
@@ -127,12 +128,13 @@ class EndpointCheckpoints:
         # key -> (partial path, final path): written and synced, not yet visible.
         self._held, self._held_work = {}, 0
 
-    def _live(self):
-        if self.cancel is not None and self.cancel():
+    def _live(self, *, strict=False):
+        poll = self.cancel if strict or self._routine_poll is None else self._routine_poll
+        if poll is not None and poll():
             raise CancelledError('endpoint checkpoint operation cancelled')
 
     def _check(self):
-        self._live()
+        self._live(strict=True)
         self.cached_checks += 1
 
     def __enter__(self):
@@ -185,7 +187,7 @@ class EndpointCheckpoints:
             compact.close()
         self._pending = self._runtime = None
         self._seen = {}
-        self.context = self.budget = self.cancel = None
+        self.context = self.budget = self.cancel = self._routine_poll = None
         self._stack.close()
         self._lock = None
         # A failed before/after frame can still retain binding metadata. Its

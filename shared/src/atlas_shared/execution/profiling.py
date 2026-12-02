@@ -217,7 +217,9 @@ def collect(guard, directory, *, enabled, record, metadata=None, source_sha256=N
 
 def start_stacks(folder, mode):
     """Start the workload's optional sampling thread."""
-    import collections, threading
+    import atexit, collections, threading
+
+    stopped = threading.Event()
 
     def top(pair):
         return {'samples': sum(pair[0].values()), 'stacks': pair[0].most_common(50), 'top3': pair[1].most_common(50)}
@@ -228,8 +230,15 @@ def start_stacks(folder, mode):
             out = str(folder/('stacks-%s-%d.json' % (mode, os.getpid())))
             me, t0 = threading.get_ident(), time.monotonic()
             done, minute, pair, last = {}, 0, (collections.Counter(), collections.Counter()), t0
-            while True:
-                time.sleep(0.2)
+            def publish():
+                try:
+                    with open(out+'.tmp', 'w') as stream:
+                        json.dump({**done, str(minute*60): top(pair)}, stream)
+                    os.replace(out+'.tmp', out)
+                except OSError:
+                    pass
+
+            while not stopped.wait(0.2):
                 now = time.monotonic()
                 if int((now-t0)//60) != minute:
                     done[str(minute*60)] = top(pair)
@@ -246,17 +255,19 @@ def start_stacks(folder, mode):
                 frame = None
                 if now-last >= 30:
                     last = now
-                    try:
-                        with open(out+'.tmp', 'w') as stream:
-                            json.dump({**done, str(minute*60): top(pair)}, stream)
-                        os.replace(out+'.tmp', out)
-                    except OSError:  # an open handle on the file makes the replace fail on Windows; next try in 30 s
-                        pass
+                    publish()
+            publish()
         except Exception:  # a profiler failure never stops the step (rule 18)
             pass
 
     try:
-        threading.Thread(target=run, name='profile-stack-sampler', daemon=True).start()
+        worker = threading.Thread(target=run, name='profile-stack-sampler', daemon=True)
+        def finish():
+            stopped.set()
+            worker.join(timeout=1.0)
+
+        worker.start()
+        atexit.register(finish)
     except Exception:  # G-3: a thread that cannot start never stops the step either
         pass
 

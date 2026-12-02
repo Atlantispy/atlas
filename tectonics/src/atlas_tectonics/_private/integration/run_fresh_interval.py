@@ -949,7 +949,7 @@ class QueryStages:
 
 @contextmanager
 def completed_queries(owner_type, directory, *, declared, arguments, execution, budget, cancel, limits, record,
-                      save, query_stages=None):
+                      save, query_stages=None, routine_poll=None):
     """The declared completed-query owner; flush() BEFORE its counts are recorded.
 
     Held queries are acknowledged in ``written`` only by their commit, so counts
@@ -959,9 +959,12 @@ def completed_queries(owner_type, directory, *, declared, arguments, execution, 
     failure is attached to that failure as a note, never raised in its place; on
     the success path it is raised.
     """
+    owner_arguments = arguments
+    if routine_poll is not None and "routine_poll" in inspect.signature(owner_type).parameters:
+        owner_arguments = dict(arguments, routine_poll=routine_poll)
     with owner_type(directory, context=execution, budget=budget, cancel=cancel,
                     max_store_bytes=limits['max_store_bytes'], max_entries=limits['max_entries'],
-                    **arguments) as owner:
+                    **owner_arguments) as owner:
         flush = getattr(owner, 'flush', None)
         if query_stages is not None:
             query_stages.opened(owner)
@@ -1218,7 +1221,7 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
     def query_checkpoints(execution):
         return completed_queries(owner_type, query_directory, declared=declared, arguments=query_arguments,
                                  execution=execution, budget=budget, cancel=check, limits=limits, record=record,
-                                 save=save, query_stages=query_stages)
+                                 save=save, query_stages=query_stages, routine_poll=guard.check)
 
     def finish(workflow, *, before, after, parent, root_bytes):
         RUN._successor_checks(workflow, store=store, before=before, parent=parent,
