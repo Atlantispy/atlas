@@ -15,7 +15,9 @@ constitutive field, source reservoir or native velocity is changed here.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from atlas_shared.errors import AtlasError
+from atlas_shared.execution.memo import BoundedLRUMemo
 from atlas_shared.formulas import counting as _counting
+from atlas_shared.formulas import geometry_pose as _geometry_pose
 from dataclasses import dataclass, field
 from fractions import Fraction as Q
 import hashlib
@@ -550,8 +552,7 @@ class _ComponentRayCache:
         values = (*ray, *omega, a, b, level,
                   *(v for w, duration in prior for v in (*w, duration)),
                   *point, error, *(v for pair in boxes for v in pair))
-        size = (1024+128*len(values)+128*(12+3*len(prior))+
-                4*sum((V._bits(v)+7)//8 for v in values))
+        size = B._keep_bytes(values, 12+3*len(prior))
         if size > self.MAX_BYTES-self.retained_bytes:
             return False
         self.stack.enter_context(self.owner.resource.reserve(size, category='component-ray-cache'))
@@ -573,8 +574,7 @@ class _ComponentRayCache:
         answer = _constraint_pose(constraint, time, time, level, recorded)
         normal, error, offset = answer
         values = (time, level, *normal, error, offset)
-        size = (1024+128*(len(values)+len(recorded.counts)+4)+4*len(name)+
-                4*sum((V._bits(v)+7)//8 for v in values))
+        size = B._keep_bytes(values, len(recorded.counts)+4)+4*len(name)
         if size <= self.MAX_BYTES-self.pose_bytes:
             with ExitStack() as admission:
                 if admission.enter_context(arena.resource.try_reserve(size, category='component-ray-cache')):
@@ -1136,7 +1136,7 @@ except ImportError:          # the original Fraction route remains complete
 _WP23_MEMO_LIMIT = 4096
 # 16 MiB shared LRU pool (None or <= 0 disables). shortcut: moves to atlas_shared limits when the step-ceiling landing creates it
 ROTATION_TABLE_CAP_BYTES = 16 << 20
-_ROTATION_TABLE = W.BoundedLRUMemo(
+_ROTATION_TABLE = BoundedLRUMemo(
     lambda: ROTATION_TABLE_CAP_BYTES,
     ('a', 'b', 'normal', 'chart', 'ie_fixed', 'ie_radcap'),
 )
@@ -1947,26 +1947,15 @@ def enclose_boundary_exchange(interval, boundary_id, side, layer, *, physical_ce
 
 
 def _pose_edge_cross(values, directions, rotations, arena):
-    (p, ep), (q, eq) = values
-    normal = O._cross(p, q)
-    error = ep*sum(map(abs, q))+eq*sum(map(abs, p))+ep*eq
+    normal, error = _geometry_pose.pose_edge_cross_normal_error(values)
     axis = next((w for w in rotations if any(w)), None)
     if axis is not None:
         with V._work((*normal, error, *(x for v in (*directions, *rotations) for x in v)),
                      arena.resource, convert_values=False):
             arena.work(64+32*len(rotations))
-            if (all(not any(O._cross(axis, w)) for w in rotations) and
-                    all(not O._dot(axis, direction) for direction in directions)):
-                # Every exact ray stays in axis-perp, so its cross product
-                # is axial. The existing enclosure certifies its sign for
-                # the WHOLE [a,b], including all actual prior rotations.
-                # Strict separation excludes zero/reversal; no epsilon.
-                centre = O._dot(axis, normal)
-                padding = error*sum(map(abs, axis))
-                if centre > padding:
-                    return axis, Q(0), Q(0)
-                if centre < -padding:
-                    return tuple(-x for x in axis), Q(0), Q(0)
+            certified = _geometry_pose.certify_axial_edge_pose(axis, normal, error, directions, rotations)
+            if certified is not None:
+                return certified
     return normal, error, Q(0)
 
 
@@ -2248,18 +2237,8 @@ def _shape_key(constraints, literals, *, memo=None):
     """sha256 of a cell's own bounding half-spaces: each literal's plane in canonical form times its side, equal items
     dropped, encoded items sorted. No name, id, index, chart or volume enters. Bound to the stored form: a ray record
     grows each interval, so the key names a shape within one graph record, never a cell across intervals."""
-    if memo is None:
-        items = {canonical_json(_shape_item(constraints[name], sign)) for name, sign in literals}
-    else:
-        items = set()
-        for name, sign in literals:
-            key = (name, sign)
-            encoded = memo.get(key)
-            if encoded is None:
-                encoded = canonical_json(_shape_item(constraints[name], sign))
-                memo[key] = encoded
-            items.add(encoded)
-    return hashlib.sha256(b'\n'.join(sorted(items))).hexdigest()
+    return _geometry_pose.canonical_set_sha256(
+        literals, lambda item: canonical_json(_shape_item(constraints[item[0]], item[1])), memo=memo)
 
 
 def _material_plane(constraint, omega):
@@ -3688,7 +3667,7 @@ def _mesh_posed_support(support, record, *, endpoint, booked, budget):
 # each with its first component per logical cell id. Lower-case: the execution identity captures upper-case
 # module values. Callers only read what they get. The lock: interface and batch threads call here.
 _support_records_cap_bytes = 8 << 20
-_support_records = W.BoundedLRUMemo(lambda: _support_records_cap_bytes, ('support',))
+_support_records = BoundedLRUMemo(lambda: _support_records_cap_bytes, ('support',))
 _support_lock = threading.Lock()
 
 

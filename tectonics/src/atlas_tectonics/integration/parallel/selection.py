@@ -44,7 +44,7 @@ from atlas_shared.machine import resources_monitor as MON
 from atlas_shared.machine import resources_gate as RG
 
 schedule = RB.schedule
-_own = RB._own
+_own = RB.own_estimate
 
 DECISION_SCHEMA = 'atlas.interface-parallel-decision.v1'
 MODES = ('auto', 'serial', 'off')
@@ -174,11 +174,23 @@ def _root_budget_max(budget):
     return budget.max_bytes
 
 
+def stage_worker_ceiling(chosen, cores, stage):
+    """Maximum worker count for a stage given the machine setting and counted cores."""
+    return (chosen['widths'].get(stage) or max(1, cores-1)) if chosen['mode'] == 'manual' else max(1, cores-1)
+
+
+def effective_available_memory(machine, chosen):
+    """Effective physical memory available under manual or automatic machine limits."""
+    return (min(machine['available_bytes'], chosen['memory_bytes']+RG.RESERVE_BYTES)
+            if chosen['mode'] != 'manual' and chosen['memory_bytes'] is not None
+            else machine['available_bytes'])
+
+
 def _structural_ceiling(policy, budget, machine, chosen):
     if policy.stage is None or policy.mode != 'auto':
         return policy.workers
     cores, _ = RG.run_cores(machine, chosen)
-    ceiling = (chosen['widths'].get(policy.stage) or max(1, cores-1)) if chosen['mode'] == 'manual' else max(1, cores-1)
+    ceiling = stage_worker_ceiling(chosen, cores, policy.stage)
     if policy.parent_peaks is not None:
         _, logical_peak = policy.parent_peaks
         one = policy.child_bytes+D.CHILD_BASELINE
@@ -716,9 +728,7 @@ class _Automatic:
             # parent slept through the sample, so the core it will go on
             # using looked idle: workers need that many free cores beside it.
             logical, busy, load = machine['logical_cpus'], machine['busy_cores'], machine['load_percent']
-            free, memory = RG.free_cores(machine, cores), machine['available_bytes']
-            if chosen['mode'] != 'manual' and chosen['memory_bytes'] is not None:
-                memory = min(memory, chosen['memory_bytes']+RG.RESERVE_BYTES)
+            free, memory = RG.free_cores(machine, cores), effective_available_memory(machine, chosen)
             one = policy.child_bytes+D.CHILD_BASELINE
             # Free memory counts a worker at its pool's largest measured peak, at the allowance before one.
             peak = self._times.peak((self.family, 'worker', 'peak')) or one
@@ -749,8 +759,7 @@ class _Automatic:
                  lambda n: n*policy.predicate_units <= policy.budget_fraction*free_units,
                  'the worker unit envelope exceeds the allowed fraction of the available predicate units'))
             if policy.stage is not None and policy.mode == 'auto':
-                workers = ((chosen['widths'].get(policy.stage) or max(1, cores-1))
-                           if chosen['mode'] == 'manual' else max(1, cores-1))
+                workers = stage_worker_ceiling(chosen, cores, policy.stage)
             else:
                 workers = policy.workers
             for name, value, fits, refusal in limits:

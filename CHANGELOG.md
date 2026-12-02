@@ -203,6 +203,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev112](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev112) - 2026-12-02
+
+### Optimisations
+
+- Consolidate shared exact/formula/memo/schedule helpers into `atlas_shared` (`atlas_shared.exact.accounting`, `atlas_shared.exact.decimal_intervals`, `atlas_shared.formulas.geometry_pose`, `atlas_shared.execution.memo`, and public `atlas_shared.execution.schedule.own_estimate`) and wire compatible callers across `volume.py`, `volume_bounds.py`, `differential_geometry.py` (including `_ComponentRayCache.{retain,pose}`, `_pose_edge_cross`, and `_shape_key`), `wall_measures.py`, `q2_directed.py`, and `selection.py` / `interface_worker_selection.py` (`stage_worker_ceiling`, `effective_available_memory`) while keeping `resources_gate.py`, `resources_monitor.py`, `moving_face_moments._Jets`, and `dispatch.BatchParallelSession` pass accounting in their existing boundaries (`U14a`; verified with `verify_u14a.py`, `135/135` focused tests, `preflight_gate.py --full`, and coding-safety checks; controlled full-interval runs remain separate).
+
 ## [0.1.0.dev111](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev111) - 2026-12-02
 
 ### Optimisations

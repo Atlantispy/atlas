@@ -106,15 +106,16 @@ def select_composed(*, parent, logical_budget_bytes):
     from atlas_shared.machine import resources_monitor as MON
     from atlas_shared.machine import resources_gate as RG
     from atlas_tectonics.integration.parallel.results import raw_capacity
-    from atlas_tectonics.integration.parallel.selection import InterfaceParallelPolicy
+    from atlas_tectonics.integration.parallel.selection import (
+        InterfaceParallelPolicy,
+        effective_available_memory,
+        stage_worker_ceiling,
+    )
     machine = MON.reading()
     chosen_setting = RG.setting(machine)
     host, source = RG.run_cores(machine, chosen_setting)
-    ceiling = ((chosen_setting['widths'].get('ale') or max(1, host-1))
-               if chosen_setting['mode'] == 'manual' else max(1, host-1))
-    effective_available = (min(machine['available_bytes'], chosen_setting['memory_bytes']+RG.RESERVE_BYTES)
-                           if chosen_setting['mode'] != 'manual' and chosen_setting['memory_bytes'] is not None
-                           else machine['available_bytes'])
+    ceiling = stage_worker_ceiling(chosen_setting, host, 'ale')
+    effective_available = effective_available_memory(machine, chosen_setting)
     result = select(policy_type=InterfaceParallelPolicy, child_baseline_bytes=dispatch.CHILD_BASELINE,
                     parent_storage_bytes=dispatch.PARENT_STORAGE, raw_result_bytes=raw_capacity(0), parent=parent,
                     machine=machine, logical_budget_bytes=logical_budget_bytes, ceiling=ceiling, cores=host,

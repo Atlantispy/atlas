@@ -95,6 +95,9 @@ def _own(clock, work, alive, slowdown):
     return clock+work*slowdown if work <= fits else alive+(work-fits)
 
 
+own_estimate = _own
+
+
 def schedule(costs, eligible, *, workers, startup, transfer, contention, benefit_ratio, parent_slowdown=1.0):
     """Best set of at most ``workers`` eligible positions to dispatch; pure.
 

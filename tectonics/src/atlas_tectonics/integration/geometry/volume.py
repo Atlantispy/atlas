@@ -21,6 +21,7 @@ import hashlib
 import json
 import math
 
+from atlas_shared.exact import accounting as _accounting
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.integration.resources import select_budget
 
@@ -34,15 +35,10 @@ class VolumeError(TectonicsError):
 
 
 def _bits(value):
-    if type(value) is int:
-        return max(1, value.bit_length())
-    if type(value) is Fraction:
-        return max(1, value.numerator.bit_length()+value.denominator.bit_length())
-    if type(value) is float and math.isfinite(value):
-        # Binary64 numerator and denominator before conversion, including a
-        # subnormal. A fixed upper bound avoids allocating them before admission.
-        return 2150
-    raise VolumeError('finite int, float or Fraction required; booleans and implicit numeric coercions are refused')
+    bits = _accounting.rational_bits(value)
+    if bits is None:
+        raise VolumeError('finite int, float or Fraction required; booleans and implicit numeric coercions are refused')
+    return bits
 
 
 @contextmanager

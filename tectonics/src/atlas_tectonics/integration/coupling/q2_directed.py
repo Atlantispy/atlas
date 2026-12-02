@@ -7,7 +7,8 @@ the exact two-dimensional Bernstein enclosure, never a guessed root/sign.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from atlas_shared.errors import AtlasError
-from decimal import Context, Decimal as D, ROUND_CEILING, ROUND_FLOOR
+from atlas_shared.exact.decimal_intervals import DecimalIntervals
+from decimal import Decimal as D
 from contextlib import ExitStack
 from fractions import Fraction as Q
 import heapq
@@ -29,79 +30,11 @@ class _Branch(AtlasError):
     pass
 
 
-class _Intervals:
+class _Intervals(DecimalIntervals):
+    branch_error = _Branch
+
     def __init__(self):
-        self.lo = Context(prec=80, rounding=ROUND_FLOOR)
-        self.hi = Context(prec=80, rounding=ROUND_CEILING)
-
-    def point(self, q):
-        q = Q(q)
-        return (self.lo.divide(D(q.numerator), D(q.denominator)),
-                self.hi.divide(D(q.numerator), D(q.denominator)))
-
-    def add(self, a, b):
-        return self.lo.add(a[0], b[0]), self.hi.add(a[1], b[1])
-
-    def neg(self, a):
-        return a[1].copy_negate(), a[0].copy_negate()
-
-    sub = _arithmetic_sub
-
-    def mul(self, a, b):
-        # Multiplication is monotone in each argument while its sign is fixed.
-        # Select the SAME exact extrema as the four-corner rule, then round
-        # those products outward. Mixed/mixed intervals need two candidates
-        # per bound, not all four. This changes neither precision nor bounds.
-        if a[0] == a[1] and b[0] == b[1]:
-            return self.lo.multiply(a[0], b[0]), self.hi.multiply(a[0], b[0])
-        # Preserve the old first-corner convention for signed-zero ties.
-        if ((a[0].is_zero() or a[1].is_zero() or b[0].is_zero() or b[1].is_zero())
-                if len(a) == 2 == len(b) else any(x.is_zero() for x in (*a, *b))):
-            return (min(self.lo.multiply(x, y) for x in a for y in b),
-                    max(self.hi.multiply(x, y) for x in a for y in b))
-        if a[0] > 0:
-            if b[0] > 0:
-                low, high = (a[0], b[0]), (a[1], b[1])
-            elif b[1] < 0:
-                low, high = (a[1], b[0]), (a[0], b[1])
-            else:
-                low, high = (a[1], b[0]), (a[1], b[1])
-        elif a[1] < 0:
-            if b[0] > 0:
-                low, high = (a[0], b[1]), (a[1], b[0])
-            elif b[1] < 0:
-                low, high = (a[1], b[1]), (a[0], b[0])
-            else:
-                low, high = (a[0], b[1]), (a[0], b[0])
-        elif b[0] > 0:
-            low, high = (a[0], b[1]), (a[1], b[1])
-        elif b[1] < 0:
-            low, high = (a[1], b[0]), (a[0], b[0])
-        else:
-            return (min(self.lo.multiply(a[0], b[1]), self.lo.multiply(a[1], b[0])),
-                    max(self.hi.multiply(a[0], b[0]), self.hi.multiply(a[1], b[1])))
-        return self.lo.multiply(*low), self.hi.multiply(*high)
-
-    def div(self, a, b):
-        if b[0] <= 0 <= b[1]:
-            raise _Branch()
-        if (len(a) == 2 == len(b)
-                and type(a[0]) is D and type(a[1]) is D
-                and type(b[0]) is D and type(b[1]) is D
-                and a[0].is_finite() and a[1].is_finite()
-                and b[0].is_finite() and b[1].is_finite()
-                and a[0].as_tuple() == a[1].as_tuple()
-                and b[0].as_tuple() == b[1].as_tuple()):
-            return self.lo.divide(a[0], b[0]), self.hi.divide(a[0], b[0])
-        return (min(self.lo.divide(x, y) for x in a for y in b),
-                max(self.hi.divide(x, y) for x in a for y in b))
-
-    def sqrt(self, a):
-        if a[0] <= 0:
-            raise _Branch()
-        # Decimal.sqrt is correctly nearest-rounded regardless of context's
-        # rounding attribute; one adjacent Decimal on each side encloses it.
-        return self.lo.next_minus(self.lo.sqrt(a[0])), self.hi.next_plus(self.hi.sqrt(a[1]))
+        super().__init__(branch_error=_Branch)
 
 
 class _Jets:

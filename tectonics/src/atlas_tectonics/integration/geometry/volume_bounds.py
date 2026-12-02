@@ -20,6 +20,7 @@ import math
 import sys
 import weakref
 
+from atlas_shared.exact import accounting as _accounting
 from atlas_tectonics._exact_runtime import BACKEND
 from . import volume as V
 from . import volume_overlap as O
@@ -38,8 +39,7 @@ _BOX_RINGS = ((4, 6, 7, 5), (0, 1, 3, 2),
 
 
 def _keep_bytes(values, objects=0, *, bits=None):
-    measure = V._bits if bits is None else bits
-    return 1024+128*len(values)+128*objects+4*sum((measure(v)+7)//8 for v in values)
+    return _accounting.keep_bytes(values, objects, bits=V._bits if bits is None else bits)
 
 
 class _Arena:
