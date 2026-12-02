@@ -606,7 +606,7 @@ def refuse_reparse(path):
 _package_tree = {}                       # 777: package root -> (digest, members) of this run's package_checks
 
 
-def tree_inventory(root, hashed=True):
+def tree_inventory(root, hashed=True, *, listing_members=None):
     """Exact complete file set: {posix path: sha256}; reparse points refused everywhere, root included.
     r16 (D1): hashed=False gives {posix path: size} and opens no file.
     r36 (IH): hashed='listing' gives {posix path: [size, mtime_ns]} and opens no file."""
@@ -625,7 +625,10 @@ def tree_inventory(root, hashed=True):
                 pending.append(path)
                 continue
             require(stat.S_ISREG(info.st_mode), f'not a regular file: {path}')
-            members[path.relative_to(root).as_posix()] = (sha_file(path) if hashed is True else
+            relative_name = path.relative_to(root).as_posix()
+            if listing_members is not None:
+                listing_members[relative_name] = [info.st_size, info.st_mtime_ns]
+            members[relative_name] = (sha_file(path) if hashed is True else
                                                           [info.st_size, info.st_mtime_ns] if hashed == 'listing'
                                                           else info.st_size)
             size += info.st_size
@@ -634,8 +637,20 @@ def tree_inventory(root, hashed=True):
 
 def tree_digest(root, hashed=True):
     count, size, members = tree_inventory(root, hashed=hashed)
+    return inventory_digest(members), count, size, members
+
+
+def inventory_digest(members):
     encoded = json.dumps(members, sort_keys=True, separators=(',', ':')).encode('utf-8')
-    return hashlib.sha256(encoded).hexdigest(), count, size, members
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def bind_interpreter(root):
+    """Bind both identities of the staged interpreter in its existing content walk."""
+    listing = {}
+    _, _, members = tree_inventory(root, listing_members=listing)
+    return {'root': str(root), 'tree_sha256': inventory_digest(members),
+            'listing_sha256': inventory_digest(listing)}
 
 
 def delivery_digest(materialiser, pin, root, *, members=None):
@@ -700,13 +715,24 @@ def startup_hooks(members):
 def interpreter_checks(config):
     """Interpreter tree discovery, the steps' python is its file, no ._pth, exactly the configured .pth (or none)."""
     root, pth = config['interpreter']['root'], config['pth']
-    digest, count, size, members = tree_digest(root)
+    pin = config['interpreter']
+    listing_digest = None
+    verified_by = 'hash'
+    if pin.get('listing_sha256') is not None:
+        listing_digest, count, size, members = tree_digest(root, hashed='listing')
+    if listing_digest is not None and listing_digest == pin['listing_sha256']:
+        digest = pin['tree_sha256']
+        verified_by = 'listing'
+    else:
+        digest, count, size, members = tree_digest(root)
     require(relative(config['python'], root) in members, f'python is not a file of the interpreter tree: {config["python"]}')
     require(not any(folded(name, ('._pth',)) for name in members), 'a ._pth file is present in the interpreter tree')
     hooks = startup_hooks(members)
     require(not hooks, f'startup hook modules in the interpreter tree: {hooks}')
     found = site_pth(members)
     result = {'tree_sha256': digest, 'files': count, 'bytes': size, 'pth_files': found}
+    if listing_digest is not None:
+        result.update(verified_by=verified_by, listing_sha256=listing_digest)
     if pth is None:
         require(not found, f'.pth files present where none is expected: {found}')
         return result
