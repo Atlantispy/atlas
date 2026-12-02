@@ -57,7 +57,7 @@ from atlas_shared.execution import profiling
 from atlas_tectonics._private.integration import run_prepared_restart as RUN
 from atlas_tectonics._private.integration import start_gate as SG
 from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
-from atlas_tectonics._private.integration.interval_admission import admitted, protect_profile
+from atlas_tectonics._private.integration.interval_admission import admitted, durable_move, protect_profile
 from atlas_shared.machine import resources_monitor as MONITOR
 
 PROFILE_SCHEMA = 'atlas.fresh-interval-profile.v2'
@@ -666,10 +666,14 @@ def _copy_pinned(source, target, pin, check):
     """Exclusive byte copy of the receipt-selected closed store; performs no SQLite byte-hash comparison."""
     found = _sidecars(source)
     require(not found, 'the seed store has a journal or WAL: '+', '.join(found))
+    return _copy_store_file(source, target, check)
+
+
+def _copy_store_file(source, target, check, block_size=COPY_BLOCK):
     size = 0
     with RUN.ordinary(source).open('rb') as reader, target.open('xb') as writer:
         try:
-            while block := reader.read(COPY_BLOCK):
+            while block := reader.read(block_size):
                 check()
                 size += len(block)
                 writer.write(block)
@@ -680,6 +684,24 @@ def _copy_pinned(source, target, pin, check):
             target.unlink(missing_ok=True)
             raise
     return size
+
+
+def _resume_measurements(requested, output, profile_sha, check, budget):
+    """Consume the chain's released selection. Publish the database only after its sidecars are complete."""
+    issued = os.environ.get('ATLAS_CHAIN_ROOT_MEASUREMENTS')
+    require(issued is not None and json.loads(issued) == [profile_sha, str(requested)],
+            'the current chain did not select this measurement source')
+    source, target = requested/MEASUREMENT_STORE, output/MEASUREMENT_STORE
+    pending = target.with_suffix('.copying')
+    block_size = min(COPY_BLOCK, budget.available_bytes // 2)
+    with budget.try_reserve(2 * block_size, category='initial-measurement-restart-copy') as admitted:
+        if not admitted or not block_size:
+            return {'from': str(requested), 'copied': False, 'reason': 'no copy workspace'}
+        for name in _sidecars(source):
+            _copy_store_file(source.parent/name, output/name, check, block_size)
+        size = _copy_store_file(source, pending, check, block_size)
+        durable_move(pending, target)
+    return {'from': str(requested), 'copied': True, 'bytes': size}
 
 
 def seed_initial_measurements(seed, *, profile_sha256, root_runner, store_directory, root_output, artifacts,
@@ -1018,7 +1040,7 @@ def _store_configuration(store):
 
 def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_before_advance=False, seed=None,
                        start_gate=None, query_stages=None, interval=None, parent_adopted_sha256=None,
-                       recorded=None, require_heat_pool=False, diagnostic_captures=False):
+                       recorded=None, require_heat_pool=False, diagnostic_captures=False, resume_measurements=None):
     """Run A or run B under the selected pinned sources and the live external guard.
 
     ``stop_before_advance`` (run B only, the smoke): stop after the adopted root is
@@ -1076,6 +1098,11 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
     measurements = observe_measurements(observed, closed=publish_store)
     RUN.ordinary(store_directory.parent, directory=True)
     with profiling.diagnostic_captures(captures), RUN.retained_run(budget, record) as scope:
+        if resume_measurements is not None:
+            require(mode == 'root' and diagnostic_tree(sources) and not record.get('open_proofs'),
+                    'interrupted measurements require a diagnostic root without open proofs')
+            record['resumed_measurements'] = _resume_measurements(
+                resume_measurements, output, profile.sha256, check, budget)
         if mode == 'root':
             if store_directory.exists():
                 # A protected pre-root restart may leave the persistent publisher lock.
@@ -1352,7 +1379,7 @@ def pressure_launch_environment(environ=None):
 def command(profile, python, *, mode, stop_before_advance=False, seed=None, start_gate=None,
             interval=None, parent_adopted_sha256=None, record_failed_prior=False,
             open_proofs=False, run_profile=frozenset(), require_heat_pool=False,
-            diagnostic_captures=False, _sources=None):
+            diagnostic_captures=False, _sources=None, resume_measurements=None):
     """Inspectable guarded command only; never launches or reads a store. ``start_gate`` goes last."""
     number = interval_number(mode, interval)
     pin = parent_pin(number, parent_adopted_sha256)
@@ -1383,6 +1410,7 @@ def command(profile, python, *, mode, stop_before_advance=False, seed=None, star
             *(['--interval', str(number), '--parent-adopted-sha256', pin] if number >= 2 else []),
             *(['--record-failed-prior'] if record_failed_prior else []),
             *(['--open-proofs'] if open_proofs else []),
+            *(['--resume-measurements', str(resume_measurements)] if resume_measurements is not None else []),
             *(['--diagnostic-captures'] if diagnostic_captures else []),
             *([SG.ARGUMENT, SG.encode(start_gate)] if start_gate is not None else [])]
 
@@ -1417,7 +1445,7 @@ def _heat_faces(folder, sources):
 def _workload(profile, *, mode, stop_before_advance=False, seed=None, start_gate=None,
               interval=None, parent_adopted_sha256=None, record_failed_prior=False,
               open_proofs=False, run_profile=frozenset(), require_heat_pool=False,
-              diagnostic_captures=False):
+              diagnostic_captures=False, resume_measurements=None):
     if open_proofs:    # proof mode, on before anything is opened, never off
         from atlas_tectonics._private.codecs import compact_contracts
         compact_contracts.open_proofs = True
@@ -1462,7 +1490,7 @@ def _workload(profile, *, mode, stop_before_advance=False, seed=None, start_gate
                                         start_gate=start_gate, query_stages=query_stages,
                                         interval=interval, parent_adopted_sha256=parent_adopted_sha256,
                                         recorded=recorded, require_heat_pool=require_heat_pool,
-                                        diagnostic_captures=diagnostic_captures)
+                                        diagnostic_captures=diagnostic_captures, resume_measurements=resume_measurements)
         record['status'] = 'VERIFYING_FINALISATION'
     except BaseException as error:  # noqa: BLE001 - every failure, guard aborts included, is recorded in run.json
         record['status'] = 'FAILED'
@@ -1507,6 +1535,8 @@ def main(argv=None):
     parser.add_argument('--require-heat-pool', action='store_true',
                         help='defer a matched ordinary interval if fewer than two heat workers are configured')
     parser.add_argument('--seed-receipt-sha256', help='run B only, with --seed-store-sha256: run A receipt (item 7)')
+    parser.add_argument('--resume-measurements', type=Path,
+                        help='diagnostic root only: released measurement source selected by the chain')
     parser.add_argument('--seed-store-sha256', help='run B only: the measurement store SHA-256 run A recorded')
     parser.add_argument('--reuse-previous-run', help='run B with a seed, diagnostic only: the earlier profile (D-3)')
     parser.add_argument('--reuse-previous-run-sha256', help='with --reuse-previous-run: its SHA-256')
@@ -1551,13 +1581,13 @@ def main(argv=None):
                              parent_adopted_sha256=args.parent_adopted_sha256,
                              record_failed_prior=args.record_failed_prior, open_proofs=args.open_proofs,
                              run_profile=run_profile, require_heat_pool=args.require_heat_pool,
-                             diagnostic_captures=args.diagnostic_captures)
+                             diagnostic_captures=args.diagnostic_captures, resume_measurements=args.resume_measurements)
         argv = command(profile, sys.executable, mode=args.mode,
                        stop_before_advance=args.stop_before_advance, seed=seed, start_gate=gate, interval=args.interval,
                        parent_adopted_sha256=args.parent_adopted_sha256,
                        record_failed_prior=args.record_failed_prior, open_proofs=args.open_proofs,
                        run_profile=run_profile, require_heat_pool=args.require_heat_pool,
-                       diagnostic_captures=args.diagnostic_captures)
+                       diagnostic_captures=args.diagnostic_captures, resume_measurements=args.resume_measurements)
         output = mode_output(profile.record(), args.mode, args.interval)
         argv = profiling.profile_command(run_profile, argv, raw_path=output/'profile-tree.raw',
                                          executable=args.profile_tool)

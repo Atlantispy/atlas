@@ -39,6 +39,11 @@ and push state; this page does not authorise execution or lift holds.
 | Installed Windows desktop | The recorded accepted build is 3 October at `30a79e6`, including I01/I02, R7 and I03. Its regional UI/private UI snapshot do not supply whole-planet advancement or later source changes. Rebuilding and installed qualification are separate work. | [Desktop build and checks](../desktop/README.md) |
 | Wider generator and other categories | R31, runtime R12 and native terrain R5 provide connected entry points and bounded storage/session support, not 18 accepted systems or an end-to-end world. R5 performance observations are historical original-workspace results. Other module scopes remain plans. | [Code routes](CODING_SAFETY.md), [R5 operations](R5_OPERATIONS.md), [R5 evidence](R5_OPERATIONS.md#obtained-evidence-15-september-2026), [public development](INDEPENDENT_DEVELOPMENT.md), [module scopes](MODULE_SCOPES.md), [product contract](PRODUCT_AND_SCALE_CONTRACT.md) |
 
+The [mid-step restart candidate](../tectonics/docs/how-it-works/03-coupling-and-reliability.md)
+connects an interrupted diagnostic root's committed measurements to root admission.
+Step 5 retains completed-query and heat-face reuse. Direct continuation from the
+diagnostic prefinish record and final-release interruption qualification remain open.
+
 ## Boundaries and next work
 
 - The scientific-fidelity repair remains paused at the owner's request. R4.4 and

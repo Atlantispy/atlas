@@ -619,6 +619,23 @@ override on a proof-mode producer) still refuse. The
 plan, the producer check and the three reader entry points; no run has
 exercised a miss.
 
+An interrupted diagnostic root can reuse the component measurements SQLite has
+committed. With `takes_resumed_measurements` enabled, the chain settles the
+released attempt, selects its measurement store and passes the selection to the
+guarded root producer. The producer copies any SQLite sidecars first and publishes
+the copied database last. SQLite recovers the copy on open. Root admission uses
+its ordinary keyed lookup for every component and computes the misses, including
+measurements that were still in memory. A recorded execution error excludes the
+unfinished producer's units. The existing capture, proof, package-change and
+scientific branding rules still apply.
+
+For step 5, `keep_query_leftovers` lets an eligible restart use completed queries
+and matching heat faces. The diagnostic prefinish record contains the numerical
+inputs to the heat finish. The interval writer's transaction stays open until the
+seal, and the native projection also needs the live geometry and origin binding.
+Recovery therefore re-enters the producer from the adopted root and uses its
+saved units on the way through the heat calculation.
+
 The interval-1 producer can likewise be seeded with run A's initial
 measurements. In a diagnostic tree a seed that fails (another store pin, an
 unreadable receipt, a failed copy) is also a miss: any measurement store and

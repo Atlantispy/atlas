@@ -1518,6 +1518,7 @@ class Chain:
                         'steps': [], 'status': 'RUNNING', 'driver_identity': process_identity(os.getpid()),
                         'child_identities': []}                                 # R-1: from the start
         _child_hook[0] = self.note_child
+        self.partial_stop = None
         self.key_differs = False                        # S-1: the resume key differed (stop_reuse from resume_key)
         self.trees = {'attempt': self.attempt, 'store': self.store, 'queries': self.queries}
         self.launched, self.checkpoint, self.earlier, self.reusable = False, None, None, {}
@@ -1929,27 +1930,96 @@ class Chain:
                                                                   self.earlier['started_utc'], 'package')
         self.save()
 
+    def partial_stop_reason(self, name, attempt_files):
+        """A stale RUNNING chain can outlive a child that already wrote its failure receipt."""
+        if self.key_differs or self.torn:
+            return 'changed resume key or torn output'
+        stop = self.stop_kind()
+        if not name.endswith('-producer'):
+            return None if stop == 'pause' else 'first rerun is not the interrupted producer'
+        mode = name.split('-')[1]
+        directory = folder('run', mode)
+        receipt = directory+'/run.json'
+        if receipt not in attempt_files:
+            # A second interruption before the copy was published still has the earlier issued source.
+            if (mode == 'root' and stop == 'outside' and directory+'/'+MEASUREMENT_STORE not in attempt_files
+                    and member(self.earlier, 'resume', 'measurements', 'taken')):
+                return None
+            return None if self.heat_of_passed_step() else 'no interrupted producer receipt'
+        overlap = name.removesuffix('-producer')+'-overlap'
+        if not any(step['step'] in (name, overlap) for step in self.earlier['steps']):
+            return 'producer was not launched by the stopped chain'
+        try:
+            with (self.attempt/receipt).open(encoding='utf-8') as stream:
+                result = json.load(stream)
+            # The supervisor can record a child failure even when its final update to run.json failed.
+            guard_file = directory+'/run.guard.json'
+            if member(result, 'status') == 'STARTED' and guard_file in attempt_files:
+                with (self.attempt/guard_file).open(encoding='utf-8') as stream:
+                    guard = json.load(stream)
+                if (member(guard, 'status') not in ('STARTING', 'RUNNING') or member(guard, 'reason') or
+                        member(guard, 'workload_exit_code') is not None):
+                    return 'guard recorded an abnormal or terminal outcome'
+        except (OSError, ValueError):
+            return 'unreadable producer or guard receipt'
+        if not isinstance(result, dict) or result.get('mode') != MODE[mode] or (
+                result.get('profile_sha256') != self.earlier.get('profile_sha256')):
+            return 'producer receipt differs'
+        if stop == 'outside' and result.get('status') == 'STARTED' and result.get('errors') == []:
+            return None
+        # A user cancellation may have a nonzero wrapper exit. A simultaneous solver or cleanup failure wins.
+        supervisor = result.get('supervisor') or {}
+        reason = member(supervisor, 'reason')
+        if (reason == 'user_cancel' and
+                supervisor.get('status') in ('PARENT_EXITED', 'HARD_STOPPED') and
+                member(supervisor, 'cleanup', 'remaining') == [] and
+                member(supervisor, 'cleanup', 'action_errors') == [] and
+                result.get('status') == 'INTERRUPTED'):
+            guard_error = {'source': 'continuation_guard', 'failure': 'Independent continuation guard: '+reason}
+            errors = result.get('errors')
+            if isinstance(errors, list) and errors and errors[-1] == guard_error and all(
+                    e == guard_error or isinstance(e, dict) and e.get('type') == 'GuardAborted' and
+                    member(e, 'first_raised', 'type') == 'GuardAborted' and
+                    member(e, 'first_raised', 'message') == 'Independent guard: '+reason
+                    for e in errors):
+                return None
+        return 'producer did not stop cleanly'
+
     def measurement_words(self, name):
         """S-1 (design 3942586a s7c): a resume whose first launch is step 1 names the stopped attempt's measurement
         folder, where settle moved it, to the producer. Not when the resume key differs, across a package change
         (F-6) unless its record says keeps_measurements, on a tree that is not diagnostic, or with capture."""
         if name != '1-root-producer' or self.earlier is None:
             return ()
-        moved = self.journal['resume'].get('leftovers')
-        source = None if moved is None or not moved['moved'] else Path(moved['aside'])/'attempt'/folder('run', 'root')
-        if self.mixed_restart is not None:
-            source = self.mixed_restart.aside/'attempt'/folder('run', 'root')
         change = self.package_change
-        why = ('no stopped measurement store' if source is None or not (source/MEASUREMENT_STORE).is_file() else
-               'the resume key differs' if self.key_differs else
-               'package change' if change is not None and not change['keeps_measurements'] else
-               'capture' if self.config['capture'] else
-               'not a diagnostic tree' if not diagnostic_profile(self.profile) else
-               'the tree does not take resumed measurements'                         # F-9
-               if not self.config.get('takes_resumed_measurements', False) else None)
+        why = self.partial_stop or (
+            'the resume key differs' if self.key_differs else
+            'package change' if change is not None and not change['keeps_measurements'] else
+            'capture' if self.config['capture'] else 'open proofs' if self.config.get('open_proofs') else
+            'not a diagnostic tree' if not diagnostic_profile(self.profile) else
+            'the tree does not take resumed measurements' if not self.config.get('takes_resumed_measurements') else None)
+        source = None
+        if not why:
+            moved = self.journal['resume'].get('leftovers')
+            aside = self.mixed_restart.aside if self.mixed_restart is not None else (
+                Path(moved['aside']) if moved and moved['moved'] else None)
+            if aside is not None:
+                candidate = aside/'attempt'/folder('run', 'root')
+                if (candidate/MEASUREMENT_STORE).is_file():
+                    source = candidate
+            if source is None and self.mixed_restart is None:
+                previous = member(self.earlier, 'resume', 'measurements') or {}
+                if previous.get('taken') and (Path(previous['from'])/MEASUREMENT_STORE).is_file():
+                    source = Path(previous['from'])
+            if source is None:
+                why = 'no stopped measurement store'
         self.journal['resume']['measurements'] = {'taken': why is None,
                                                   **({'from': str(source)} if why is None else {'reason': why})}
-        return () if why else ('--resume-measurements', str(source))
+        if why:
+            return ()
+        # Forward the issued selection to the guarded child without reading the chain journal again.
+        self.env['ATLAS_CHAIN_ROOT_MEASUREMENTS'] = json.dumps([self.profile_sha, str(source)])
+        return ('--resume-measurements', str(source))
 
     def seed_words(self, mode, seed):
         """D-3 (decision 726): step 5 across a package change other than reader files only keeps its seed and names
@@ -2107,10 +2177,17 @@ class Chain:
             bare = {reader, f'launch-{reader}', f'{reader}.tracking.json'}   # its reader's: aside
         for label, root in self.trees.items():
             kept = before.get(label)
-            if not os.path.lexists(root):
+            now = tree_inventory(root, hashed=False)[2] if os.path.lexists(root) else None
+            if label == 'attempt' and not final:
+                first = self.journal['resume']['rerun_from']
+                if self.config.get('keep_query_leftovers') or (first == '1-root-producer' and
+                        self.config.get('takes_resumed_measurements')):
+                    self.partial_stop = self.partial_stop_reason(first, now or {})
+                    if self.partial_stop:
+                        self.journal['resume']['partial_unit_ineligible'] = self.partial_stop
+            if now is None:
                 require(kept is None, f'{label} tree vanished since the last reused step')
                 continue
-            now = tree_inventory(root, hashed=False)[2]                     # r16 D1: presence and size
             if kept is None:
                 found = {'': now}
             else:
@@ -2119,7 +2196,7 @@ class Chain:
                 require(not changed, f'{label} files changed or vanished since the last reused step: {changed[:5]}')
                 found = {unit: {name: size for name, size in now.items() if name == unit or name.startswith(unit+'/')}
                          for unit in leftover_units(root, kept)}
-            if (label == 'queries' and found and not final and                               # KQ
+            if (label == 'queries' and found and not final and self.partial_stop is None and
                     (self.package_change is None or self.package_change['keeps_queries'])
                     and self.config.get('keep_query_leftovers') is True):
                 self.journal['kept_query_leftovers'] = sum(len(files) for files in found.values())  # decision 267
@@ -2143,7 +2220,7 @@ class Chain:
         heat = self.attempt.parent/'completed-heat'   # r24 (098861a9 s3): the step's home, RFI:1537; no tree
         if not final and os.path.lexists(heat) and (self.config.get('keep_query_leftovers') is not True     # as the queries
                 and not self.heat_of_passed_step()                    # item 4: a passed step's, at a pause
-                or self.package_change is not None):                  # r26 F-5: any package change
+                or self.package_change is not None or self.partial_stop is not None):
             require(heat.is_dir() and not any(inside(heat, root) for root in self.trees.values()),
                     f'{heat} is not a folder outside the trees')
             units['completed-heat'] = {'': tree_inventory(heat, hashed=False)[2]}
@@ -2522,8 +2599,10 @@ class Chain:
         gate (K43; review W-2); each step journaled with its command; one checkpoint for the pair."""
         n = NUMBER[mode]
         producer_argv = self.producer_argv(mode, seed)
-        self.pause_point(f'{n*4+1}-{mode}-producer')                          # B-2
-        self.first_launch(f'{n*4+1}-{mode}-producer', producer_argv)
+        producer_name = f'{n*4+1}-{mode}-producer'
+        self.pause_point(producer_name)
+        self.first_launch(producer_name, producer_argv)
+        measurements = self.measurement_words(producer_name)
         self.brand_resume()                                                  # B-1
         OG, OR, OC, LP, shas = overlap_modules(self.config)
         settings = self.config['overlap']
@@ -2580,8 +2659,8 @@ class Chain:
             record['start_gate_bytes'] = RG.start_need(pair)
             record['free_cores_at_launch'] = machine_at_launch(self.config)
             record['start_utc'] = utc()
-            producer = start('producer', producer_argv, run, f'{n*4+1}-{mode}-producer',
-                             [*self.seed_words(mode, seed), *self.producer_profile_words])
+            producer = start('producer', producer_argv, run, producer_name,
+                             [*self.seed_words(mode, seed), *measurements, *self.producer_profile_words])
             args, _ = self.booking('reader-'+mode)
             began = time.monotonic()
             try:

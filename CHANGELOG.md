@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev120 - 2026-12-02
+
+- Guarded diagnostic root admission can resume committed component measurements after a clean interruption. On failed steps, including resource-guard failures, the chain moves unfinished measurement stores, completed query leftovers and saved heat faces aside for recomputation.
+
 ## 0.1.0.dev119 - 2026-12-02
 
 - Wall workers share integer endpoint products with full-jet pressure coupling and reuse the rounded cube in midpoint pressure integration. The off-grid path and scratch capacity fallback remain available.
