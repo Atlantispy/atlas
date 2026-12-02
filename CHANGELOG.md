@@ -203,6 +203,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## [0.1.0.dev111](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev111) - 2026-12-02
+
+### Optimisations
+
+- Bind `(LogicalIdentity, WG.OptionalScan)` onto exact `LiveRecord` roots across `borrow()`/`detach()` in `live_composite.py` with recursive `MappingProxyType` width-result freezing (`width_gate._freeze_fields`) for reuse in `spatial_record_recipes.value_identity` and `spatial_records_patch.publish_records`; replace duplicate `RecordCodec().pack_record` on `rows['state']` with bounded zero-pack `_stream_value` (`string_parts(text, 49152)` and per-dict `sorted(node)` `Scratch` funding); add two-pass selected-field `Planner._plan`/`resolve` routing eligible `<= 4 MiB` `RecordRef`s (including `dict` branches) to `('direct', slot, ref.index)`; and add live-backing fast paths (`_same_mesh` with support-reader check, `_same_live_ref`, `_check_live_ref`) in `indexed_runtime.compare_spatial_records` while preserving byte-stream comparison for independently opened or projected values (`O3-B`; verified with `verify_u14.py`, `42/42` focused persistence/joined/equivalence suites prior to `#2315`, and coding-safety checks; controlled full-interval runs remain separate).
+
 ## [0.1.0.dev110](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev110) - 2026-12-01
 
 ### Optimisations

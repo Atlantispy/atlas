@@ -72,13 +72,14 @@ def publish_records(store, rows, *, budget, source_producer, scope=None, cancel=
     check = lambda: _check(cancel)
     producer = _producer(source_producer)
     planner = RECIPES.Planner(scope)
-    plain, recipes, plain_borrowed = {}, {}, 0
+    plain, planned, plain_borrowed = {}, {}, 0
     for kind in sorted(rows):
         if RECIPES.needs_recipe(rows[kind]):
-            recipes[kind] = planner.recipe(rows[kind])
+            planned[kind] = planner._plan(rows[kind])
         else:
             plain[kind] = rows[kind]
             plain_borrowed += RECIPES.borrowed_bytes(rows[kind])
+    recipes = {kind: planner.resolve(tree) for kind, tree in planned.items()}
     # Small borrowed rows still share one bundle with the natives; together
     # with recipe fragments they stay inside one bounded builder import.
     _require(plain_borrowed+planner.imported_bytes <= RECIPES.MAX_IMPORT_BYTES,
@@ -125,12 +126,20 @@ def publish_records(store, rows, *, budget, source_producer, scope=None, cancel=
             direct_slots={key[1]: at for key, at in slots.items() if key[0] == 'direct'},
             fragment_nodes=nodes)
         segments = [bundle_ref if key == ('bundle',) else direct_refs[key[1]] for key in order]
-        scan = None if proofs is None else WG.OptionalScan()
-        # The original's stream gives the identity; the rebuilt record matched it on every run (C05430, removed).
-        got = RECIPES.value_identity(rows[kind], scope=scope, check=check, feed=None if scan is None else scan.feed)
-        result[kind] = RECIPES.descriptor_wire(kind, got, segments, wire)
-        if scan is not None:
-            proofs.enter(result[kind], got, scan)
+        from atlas_tectonics._private.integration import live_composite as LIVE
+        seal = None if proofs is None else LIVE.root_seal(rows[kind])
+        if proofs is not None and seal is not None and seal[1] is not None:
+            # Exact LiveRecord root created inside collect_proofs: reuse identity and scan without re-streaming.
+            got = RECIPES.value_identity(rows[kind], scope=scope, check=check, feed=None)
+            result[kind] = RECIPES.descriptor_wire(kind, got, segments, wire)
+            proofs.enter(result[kind], got, seal[1])
+        else:
+            scan = None if proofs is None else WG.OptionalScan()
+            # The original's stream gives the identity; the rebuilt record matched it on every run (C05430, removed).
+            got = RECIPES.value_identity(rows[kind], scope=scope, check=check, feed=None if scan is None else scan.feed)
+            result[kind] = RECIPES.descriptor_wire(kind, got, segments, wire)
+            if scan is not None:
+                proofs.enter(result[kind], got, scan)
     planner.close()
     if packed is not None:
         packed.close()

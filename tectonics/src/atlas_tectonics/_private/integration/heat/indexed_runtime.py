@@ -129,6 +129,56 @@ def spatial_record(state):
     return logical_record(state)
 
 
+def _same_mesh(a, b, compact_mesh_cls):
+    if type(a) is not compact_mesh_cls or type(b) is not compact_mesh_cls:
+        return False
+    if a._arrays is None or b._arrays is None or a._reader is None or b._reader is None:
+        return False
+    if a is b:
+        return True
+    if not (a._arrays is b._arrays and a._header == b._header and a._logical_identity == b._logical_identity):
+        return False
+    return getattr(b._reader, 'read', None) is a._reader or getattr(a._reader, 'read', None) is b._reader
+
+
+def _same_live_ref(a, b, ordinary, obj_cls):
+    if type(a) is not type(b):
+        return False
+    if type(a) in ordinary:
+        return (a._fields is None and b._fields is None and a._view is not None
+                and a._view is b._view and a.index == b.index)
+    if type(a) is obj_cls:
+        a._live()
+        b._live()
+        base_a, overlay_a, keys_a, over_keys_a, _, overrides_a = a._owner.value
+        base_b, overlay_b, keys_b, over_keys_b, _, overrides_b = b._owner.value
+        if (keys_a != keys_b or over_keys_a != over_keys_b or
+                overrides_a.keys() != overrides_b.keys() or
+                (overlay_a is None) != (overlay_b is None)):
+            return False
+        if not _same_live_ref(base_a, base_b, ordinary, obj_cls):
+            return False
+        if overlay_a is not None and not _same_live_ref(overlay_a, overlay_b, ordinary, obj_cls):
+            return False
+        return all(_same_live_ref(overrides_a[k], overrides_b[k], ordinary, obj_cls) for k in overrides_a)
+    return False
+
+
+def _check_live_ref(ref, obj_cls):
+    ref._live()
+    if type(ref) is obj_cls:
+        base, overlay, _, _, _, overrides = ref._owner.value
+        _check_live_ref(base, obj_cls)
+        if overlay is not None:
+            _check_live_ref(overlay, obj_cls)
+        for child in overrides.values():
+            _check_live_ref(child, obj_cls)
+        return
+    seg = getattr(getattr(ref._view, '_columns', None), 'segment', None)
+    if seg is not None:
+        seg.check_unchanged()
+
+
 def compare_spatial_records(test, state, expected):
     """Exact logical comparison, including every geometry byte, without expansion.
 
@@ -138,10 +188,16 @@ def compare_spatial_records(test, state, expected):
     (audit D4(i), 16 Oct 2026); every other field keeps ordinary equality.
     """
     from atlas_tectonics._private.codecs.mesh_tables import CompactMesh
-    from atlas_tectonics._private.codecs.record_views import RecordRef
+    from atlas_tectonics._private.codecs.record_views import (
+        LogicalExchange,
+        LogicalRecord,
+        RecordRef,
+        _ObjectRecordRef,
+    )
     from atlas_tectonics._private.integration import native_transfer as N
     import json
     actual = spatial_record(state)
+    ordinary = (RecordRef, LogicalRecord, LogicalExchange)
 
     def compact(value):
         return type(value) is CompactMesh or isinstance(value, RecordRef)
@@ -171,7 +227,16 @@ def compare_spatial_records(test, state, expected):
     # Chunk boundaries need not match (legacy JSON vs compact streams). Compare
     # bounded byte slices in order rather than weakening equality to a hash.
     for key in streamed:
-        readers = (iter(chunks(actual[key])), iter(chunks(expected[key])))
+        a_val, b_val = actual[key], expected[key]
+        if _same_mesh(a_val, b_val, CompactMesh):
+            a_val.identity()
+            b_val.identity()
+            continue
+        if _same_live_ref(a_val, b_val, ordinary, _ObjectRecordRef):
+            _check_live_ref(a_val, _ObjectRecordRef)
+            _check_live_ref(b_val, _ObjectRecordRef)
+            continue
+        readers = (iter(chunks(a_val)), iter(chunks(b_val)))
         a = b = memoryview(b'')
         while True:
             if not a:

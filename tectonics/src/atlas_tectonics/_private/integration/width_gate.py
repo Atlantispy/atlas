@@ -30,6 +30,7 @@ from contextvars import ContextVar
 from hashlib import sha256
 import json
 import re
+from types import MappingProxyType
 from typing import cast
 
 LIMIT_BITS = 8*(1 << 20)
@@ -261,6 +262,10 @@ class WidthTable:
         return table
 
 
+def _freeze_fields(fields):
+    return MappingProxyType({name: MappingProxyType(dict(row)) for name, row in sorted(fields.items())})
+
+
 class OptionalScan:
     """A width scan riding on a proving stream. Item 14's rule: an optional speed-up never turns a stream that
     passes into a refusal, so any scanner error turns the scan off and the reader streams the record itself."""
@@ -280,7 +285,7 @@ class OptionalScan:
         if self._scanner is None:
             return None
         try:
-            return self._scanner.finish()
+            return _freeze_fields(self._scanner.finish())
         except Exception:  # noqa: BLE001 - as in feed
             self._scanner = None
             return None
@@ -305,9 +310,9 @@ class Proofs:
         return json.dumps(descriptor, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False)
 
     def enter(self, descriptor, identity, scan):
-        result = scan.result()
+        result = scan if isinstance(scan, (dict, MappingProxyType)) else scan.result()
         if result is not None:
-            self._proved[self._key(descriptor)] = (dict(identity), result)
+            self._proved[self._key(descriptor)] = (MappingProxyType(dict(identity)), _freeze_fields(result))
 
     def get(self, descriptor):
         """(identity {'bytes', 'sha256'}, fields), or None."""

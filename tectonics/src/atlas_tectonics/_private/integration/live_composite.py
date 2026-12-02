@@ -18,7 +18,13 @@ from hashlib import sha256
 
 from atlas_tectonics._private.codecs.compact_contracts import ContractError, LogicalIdentity
 from atlas_tectonics._private.codecs.record_tables import MAX_DEPTH, RecordCodec
-from atlas_tectonics._private.codecs.record_views import CompactRecord, RecordRef, _ObjectRecordRef
+from atlas_tectonics._private.codecs.record_views import (
+    CompactRecord,
+    LogicalExchange,
+    LogicalRecord,
+    RecordRef,
+    _ObjectRecordRef,
+)
 
 SCHEMA = 'atlas.live-composite-record.v1'
 # Test-only route switch for same-source A/B measurement: False sends every
@@ -68,6 +74,14 @@ class Imports:
                 stack.extend(item)
 
 
+def root_seal(ref):
+    """Return (identity, width_scan) only for an exact LiveRecord root or its exact borrow."""
+    if type(ref) is _ObjectRecordRef or (type(ref) in (RecordRef, LogicalRecord, LogicalExchange)
+                                        and ref._fields is None):
+        return getattr(ref, '_live_seal', None)
+    return None
+
+
 def detach(ref, depth=0):
     """An independent paid borrow of the same immutable node or overlay.
 
@@ -77,13 +91,18 @@ def detach(ref, depth=0):
     the backing funded exactly as long as the composite, and nothing longer.
     """
     require(depth <= MAX_DEPTH, 'record overlay nesting exceeds bound')
+    seal = root_seal(ref)
     if type(ref) is _ObjectRecordRef:
         base, overlay, keys, _, _, overrides = ref._owner.value
-        return _ObjectRecordRef(detach(base, depth+1), fields=keys,
+        result = _ObjectRecordRef(detach(base, depth+1), fields=keys,
             overlay=None if overlay is None else detach(overlay, depth+1),
             overrides={key: detach(child, depth+1) for key, child in overrides.items()} or None)
-    ref._live()
-    return RecordRef(ref._view, ref.index, parent_owner=ref._view._owner)
+    else:
+        ref._live()
+        result = RecordRef(ref._view, ref.index, parent_owner=ref._view._owner)
+    if seal is not None:
+        result._live_seal = seal
+    return result
 
 
 def _compose(value, *, record_schema, scope, check, imports, depth):
@@ -138,7 +157,11 @@ class LiveRecord:
     def identity(self):
         self._live()
         if self._identity is None:
-            self._identity = stream_identity(self._ref, self._schema, self._stream_check)
+            from atlas_tectonics._private.integration import width_gate as WG
+            scan = WG.OptionalScan() if WG.collecting() else None
+            self._identity = stream_identity(self._ref, self._schema, self._stream_check,
+                                             feed=None if scan is None else scan.feed)
+            self._ref._live_seal = (self._identity, None if scan is None else scan.result())
         return self._identity
 
     def root(self):
@@ -157,7 +180,7 @@ class LiveRecord:
         self._ref.close()
 
 
-def stream_identity(ref, record_schema, check):
+def stream_identity(ref, record_schema, check, feed=None):
     digest, length = sha256(), 0
     with ref.iter_json() as stream:
         for block in stream:
@@ -165,6 +188,8 @@ def stream_identity(ref, record_schema, check):
                 check()
                 digest.update(block.value)
                 length += len(block.value)
+                if feed is not None:
+                    feed(block.value)
     return LogicalIdentity(record_schema, digest.hexdigest(), length)
 
 
@@ -176,8 +201,15 @@ def compose_record(value, *, record_schema, scope, check, eager_identity=True):
     imports = Imports()
     ref = _compose(value, record_schema=record_schema, scope=scope, check=check,
                    imports=imports, depth=0)
-    identity = stream_identity(ref, record_schema, check) if eager_identity else None
+    identity = width_scan = None
+    if eager_identity:
+        from atlas_tectonics._private.integration import width_gate as WG
+        scan = WG.OptionalScan() if WG.collecting() else None
+        identity = stream_identity(ref, record_schema, check, feed=None if scan is None else scan.feed)
+        width_scan = None if scan is None else scan.result()
     check()
+    if identity is not None:
+        ref._live_seal = (identity, width_scan)
     return LiveRecord(ref, identity, imports, record_schema=record_schema, check=check)
 
 

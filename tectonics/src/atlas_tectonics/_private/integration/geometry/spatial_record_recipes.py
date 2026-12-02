@@ -23,7 +23,14 @@ from hashlib import sha256
 
 from atlas_tectonics._private.codecs.compact_contracts import ContractError, SegmentRef
 from atlas_tectonics._private.codecs.record_tables import SCHEMA as CODEC_SCHEMA
-from atlas_tectonics._private.codecs.record_tables import canonical
+from atlas_tectonics._private.codecs.record_tables import (
+    CHUNK,
+    MAX_DEPTH,
+    Scratch,
+    _SURROGATE_PAIR,
+    canonical,
+    string_parts,
+)
 from atlas_tectonics._private.codecs.record_views import (
     CompactRecord,
     LogicalExchange,
@@ -73,6 +80,24 @@ def needs_recipe(value):
     return borrowed_bytes(value) > SMALL_IMPORT_BYTES
 
 
+def _uses_direct(node, views):
+    tag = node[0]
+    if tag == 'direct':
+        return True
+    if tag == 'ref':
+        return id(node[1]._view) in views
+    if tag == 'fragval':
+        return False
+    if tag == 'dict':
+        return any(_uses_direct(child, views) for child in node[3].values())
+    _, base, _, overlay, overrides = node
+    if _uses_direct(base, views):
+        return True
+    if overlay is not None and _uses_direct(overlay, views):
+        return True
+    return overrides is not None and any(_uses_direct(child, views) for child in overrides.values())
+
+
 class Planner:
     """Symbolic recipes; segment slots and node numbers are fixed after publish."""
 
@@ -105,7 +130,7 @@ class Planner:
             self.direct.append(view)
         return ('direct', slot, ref.index)
 
-    def recipe(self, value, depth=0, needed=None):
+    def _plan(self, value, depth=0, needed=None):
         """Plan only what the selected keys need (needed=None: the whole value).
 
         An overlay that hides keys (an exchange body without its graph and
@@ -119,9 +144,9 @@ class Planner:
             overrides = {key: child for key, child in overrides.items() if key in keys}
             from_overlay = set(keys) & set(overlay_keys) if overlay is not None else set()
             from_base = set(keys) - set(overrides) - from_overlay
-            return ('overlay', self.recipe(base, depth+1, from_base), keys,
-                    self.recipe(overlay, depth+1, from_overlay) if from_overlay else None,
-                    {key: self.recipe(child, depth+1) for key, child in overrides.items()} or None)
+            return ('overlay', self._plan(base, depth+1, from_base), keys,
+                    self._plan(overlay, depth+1, from_overlay) if from_overlay else None,
+                    {key: self._plan(child, depth+1) for key, child in overrides.items()} or None)
         if isinstance(value, RecordRef):
             _leaf(value)
             if needed is not None and value.kind == 'object':
@@ -133,16 +158,55 @@ class Planner:
                     for key in sorted(needed):
                         child = value.field(key)
                         self.keep.append(child)
-                        selected[key] = self.recipe(child, depth+1)
-                    return ('overlay', self._fragment({}), tuple(sorted(needed)), None, selected or None)
-            if value._logical_length() <= SMALL_IMPORT_BYTES:
+                        selected[key] = self._plan(child, depth+1)
+                    return ('overlay', ('fragval', {}), tuple(sorted(needed)), None, selected or None)
+            if getattr(value, '_fields', None) is None:
+                if value._logical_length() > SMALL_IMPORT_BYTES:
+                    return self._direct(value)
+                return ('ref', value)
+            return ('fragval', value)
+        if type(value) is dict and borrowed_bytes(value) > 0:
+            native, subs = {}, {}
+            for key, child in value.items():
+                cb = borrowed_bytes(child)
+                if cb > SMALL_IMPORT_BYTES or (cb > 0 and (isinstance(child, RecordRef) or type(child) is dict)):
+                    subs[key] = self._plan(child, depth+1)
+                else:
+                    native[key] = child
+            return ('dict', value, native, subs)
+        return ('fragval', value)
+
+    def resolve(self, node):
+        """Resolve small RecordRefs against the complete selected direct views."""
+        tag = node[0]
+        if tag == 'direct':
+            return node
+        if tag == 'fragval':
+            return self._fragment(node[1])
+        if tag == 'ref':
+            ref = node[1]
+            if id(ref._view) in self.views:
+                return self._direct(ref)
+            return self._fragment(ref)
+        if tag == 'dict':
+            _, value, native, subs = node
+            kept = dict(native)
+            large = {}
+            for key, sub in subs.items():
+                if borrowed_bytes(value[key]) > SMALL_IMPORT_BYTES or _uses_direct(sub, self.views):
+                    large[key] = self.resolve(sub)
+                else:
+                    kept[key] = value[key]
+            if not large:
                 return self._fragment(value)
-            return self._direct(value)
-        if type(value) is dict and borrowed_bytes(value) > SMALL_IMPORT_BYTES:
-            native = {key: child for key, child in value.items() if borrowed_bytes(child) <= SMALL_IMPORT_BYTES}
-            large = {key: self.recipe(child, depth+1) for key, child in value.items() if key not in native}
-            return ('overlay', self._fragment(native), tuple(sorted(value)), None, large)
-        return self._fragment(value)
+            return ('overlay', self._fragment(kept), tuple(sorted(value)), None, large)
+        _, base, keys, overlay, overrides = node
+        return ('overlay', self.resolve(base), keys,
+                None if overlay is None else self.resolve(overlay),
+                None if overrides is None else {key: self.resolve(child) for key, child in overrides.items()})
+
+    def recipe(self, value, depth=0, needed=None):
+        return self.resolve(self._plan(value, depth=depth, needed=needed))
 
 
 def wire(recipe, *, bundle_slot, direct_slots, fragment_nodes):
@@ -230,22 +294,155 @@ def stream_identity(value, check, feed=None):
     return {'bytes': length, 'sha256': digest.hexdigest()}
 
 
-def value_identity(value, *, scope, check, record_schema='atlas.spatial-record-row.v1', feed=None):
-    """Independent identity of an original row value, by its own objects; `feed` sees its bytes once."""
-    if isinstance(value, RecordRef):
-        return stream_identity(value, check, feed)
-    from atlas_tectonics._private.integration import live_composite as LIVE
-    composed = LIVE.compose_record(value, record_schema=record_schema, scope=scope, check=check)
-    if composed is None:
-        raw = canonical(value)
+def _stream_value(value, *, scope, check, feed=None):
+    """Zero-pack canonical JSON stream over dict / list / RecordRef."""
+    budget = getattr(scope, 'run_budget', None)
+    scratch = None if budget is None else Scratch(budget, 2*CHUNK+65536)
+    digest, length = sha256(), 0
+    buf = bytearray()
+
+    def emit_chunk(raw):
+        nonlocal length
+        check()
+        digest.update(raw)
+        length += len(raw)
         if feed is not None:
             feed(raw)
+
+    def flush():
+        if buf:
+            chunk = bytes(buf)
+            buf.clear()
+            emit_chunk(chunk)
+
+    def write(data):
+        n = len(data)
+        if not n:
+            return
+        if len(buf)+n < CHUNK:
+            buf.extend(data)
+            return
+        if not buf and n == CHUNK:
+            emit_chunk(data if type(data) is bytes else bytes(data))
+            return
+        view = memoryview(data)
+        at = 0
+        while at < n:
+            if buf:
+                take = min(CHUNK-len(buf), n-at)
+                buf.extend(view[at:at+take])
+                at += take
+                if len(buf) == CHUNK:
+                    flush()
+            elif n-at >= CHUNK:
+                emit_chunk(bytes(view[at:at+CHUNK]))
+                at += CHUNK
+            else:
+                buf.extend(view[at:])
+                at = n
+
+    def write_str(text):
+        if len(text) <= 4096:
+            raw = canonical(text)
+            if b'\\ud' in raw and _SURROGATE_PAIR.search(text):
+                raise ContractError('string does not round-trip through JSON (surrogate pair held as two code points)')
+            write(raw)
+            return
+        if _SURROGATE_PAIR.search(text):
+            raise ContractError('string does not round-trip through JSON (surrogate pair held as two code points)')
+        # 4096 chars * <=12 ASCII bytes/char = <=49,152 B per chunk, bounded inside 2*CHUNK+65536 Scratch.
+        for part in string_parts(text, 49152):
+            write(part)
+
+    def walk(node, depth):
+        if isinstance(node, RecordRef):
+            if node.kind != 'scalar':
+                _require(depth < MAX_DEPTH, 'record nesting exceeds bound', ContractError)
+            check()
+            with node.iter_json() as stream:
+                for block in stream:
+                    with block:
+                        check()
+                        write(block.value)
+            return
+        kind = type(node)
+        if kind is dict:
+            _require(depth < MAX_DEPTH, 'record nesting exceeds bound', ContractError)
+            check()
+            for k in node:
+                _require(type(k) is str, 'unsupported JSON-domain type; no coercion', ContractError)
+            if not node:
+                write(b'{}')
+                return
+            key_scratch = None if budget is None else Scratch(budget, 256+16*len(node))
+            keys = sorted(node)
+            write(b'{')
+            for i, key in enumerate(keys):
+                if i:
+                    write(b',')
+                write_str(key)
+                write(b':')
+                walk(node[key], depth+1)
+            write(b'}')
+            del keys, key_scratch
+            return
+        if kind is list:
+            _require(depth < MAX_DEPTH, 'record nesting exceeds bound', ContractError)
+            check()
+            write(b'[')
+            for i, item in enumerate(node):
+                if i:
+                    write(b',')
+                walk(item, depth+1)
+            write(b']')
+            return
+        if node is None:
+            write(b'null')
+        elif kind is bool:
+            write(b'true' if node else b'false')
+        elif kind is int:
+            try:
+                write(canonical(node))
+            except ValueError as exc:
+                raise ContractError('integer cannot use the unchanged legacy JSON profile') from exc
+        elif kind is float:
+            write(canonical(node))
+        elif kind is str:
+            write_str(node)
+        else:
+            raise ContractError('unsupported JSON-domain type; no coercion')
+
+    walk(value, 0)
+    flush()
+    del scratch
+    return {'bytes': length, 'sha256': digest.hexdigest()}
+
+
+def value_identity(value, *, scope, check, record_schema='atlas.spatial-record-row.v1', feed=None):
+    """Independent identity of an original row value, by its own objects; `feed` sees its bytes once."""
+    from atlas_tectonics._private.integration import live_composite as LIVE
+    if isinstance(value, RecordRef):
+        if feed is None:
+            seal = LIVE.root_seal(value)
+            if seal is not None:
+                value._live()
+                check()
+                identity, _ = seal
+                return {'bytes': identity.canonical_bytes, 'sha256': identity.sha256}
+        return stream_identity(value, check, feed)
+    if not LIVE.has_ref(value):
+        check()
+        raw = canonical(value)
+        if feed is not None:
+            if len(raw) <= CHUNK:
+                feed(raw)
+            else:
+                view = memoryview(raw)
+                for at in range(0, len(raw), CHUNK):
+                    check()
+                    feed(bytes(view[at:at+CHUNK]))
         return {'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}
-    try:
-        with composed.root() as root:
-            return stream_identity(root, check, feed)
-    finally:
-        composed.close()
+    return _stream_value(value, scope=scope, check=check, feed=feed)
 
 
 def publish_direct(store, view, *, producer, scope, cancel):
