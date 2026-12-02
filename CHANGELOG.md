@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev123 - 2026-12-02
+
+- Moving-face and moving-interface jets choose their arithmetic path once at construction.
+
 ## 0.1.0.dev122 - 2026-12-02
 
 - Moving-interface integration defers unused chart projections, reuses active-edge ordering, and reduces intermediate allocations in jet arithmetic and circular moment calculations.

@@ -60,17 +60,8 @@ _GPY_ROWS = _build_gpy_rows()
 
 
 def _gpy_plain(J):
-    """A plain _Jets over a plain Decimal _Intervals whose zero is a plain tuple of two finite Decimals equal to 0."""
-    I = J.I
-    zero = J.zero
-    if type(J) is not _Jets or type(I) is not _Intervals:
-        return False
-    idict = I.__dict__
-    if 'mul' in idict or 'add' in idict or 'sub' in idict or 'div' in idict or 'neg' in idict:
-        return False
-    return (type(zero) is tuple and len(zero) == 2
-            and type(zero[0]) is _GPY_DECIMAL and type(zero[1]) is _GPY_DECIMAL
-            and not zero[0] and not zero[1])
+    """True when J is an unsubclassed _Jets settled at construction over plain Decimal _Intervals."""
+    return type(J) is _Jets and J._plain_decimal
 
 
 def _gpy_class(x):
@@ -418,14 +409,38 @@ def _fast_gpy_div(J, a, b):
     return tuple(result)
 
 
+def _context_key(ctx):
+    return (ctx.prec, ctx.rounding, ctx.Emin, ctx.Emax, ctx.clamp,
+            tuple(sorted((k.__name__, v) for k, v in ctx.traps.items())))
+
+
 class _Jets:
     def __init__(self, intervals=None, *, budget=None):
-        self.I = _Intervals() if intervals is None else intervals
-        self.zero = self.I.point(0)
-        self.z = (self.zero,)*(ORDER+1)
+        I = _Intervals() if intervals is None else intervals
+        self.I = I
+        zero = I.point(0)
+        self.zero = zero
+        self.z = (zero,)*(ORDER+1)
         # Only an explicit owner can admit the extra integer workspace. Other
         # callers, rounded intervals and custom algebras retain the old route.
         self._convolution_budget = budget
+        plain_decimal = (
+            type(self) is _Jets
+            and budget is None
+            and (intervals is None or _is_plain_i(I))
+            and type(zero) is tuple and len(zero) == 2
+            and type(zero[0]) is _GPY_DECIMAL and type(zero[1]) is _GPY_DECIMAL
+            and zero[0].is_finite() and zero[1].is_finite()
+            and not zero[0] and not zero[1]
+        )
+        self._plain_decimal = plain_decimal
+        if plain_decimal:
+            self._interval_key = ('decimal', _context_key(I.lo), _context_key(I.hi))
+        elif type(self) is _Jets and budget is None and type(I) is _RationalIntervals and not I.__dict__:
+            self._interval_key = ('rational',)
+        else:
+            self._interval_key = None
+        self._plain_jets = self._interval_key is not None
 
     def constant(self, q):
         return (self.I.point(q),)+(self.zero,)*ORDER
@@ -437,26 +452,24 @@ class _Jets:
         if b is z or b == z:
             return a
         I = self.I
-        if type(self) is _Jets and _is_plain_i(I):
+        if self._plain_decimal:
             la, ha = I.lo.add, I.hi.add
             return tuple((la(x[0], y[0]), ha(x[1], y[1])) for x, y in zip(a, b, strict=False))
         return tuple(I.add(x, y) for x, y in zip(a, b, strict=False))
 
     def neg(self, a):
-        I = self.I
-        if type(self) is _Jets and _is_plain_i(I):
+        if self._plain_decimal:
             return tuple((q[1].copy_negate(), q[0].copy_negate()) for q in a)
-        return tuple(I.neg(q) for q in a)
+        return tuple(self.I.neg(q) for q in a)
 
     def sub(self, a, b):
-        I = self.I
-        if (type(self) is _Jets and _is_plain_i(I)
-                and 'add' not in self.__dict__ and 'neg' not in self.__dict__):
+        if self._plain_decimal:
             z = self.z
             if a is z or a == z:
                 return tuple((q[1].copy_negate(), q[0].copy_negate()) for q in b)
             if b is z or b == z:
                 return a
+            I = self.I
             la, ha = I.lo.add, I.hi.add
             return tuple((la(x[0], y[1].copy_negate()), ha(x[1], y[0].copy_negate()))
                          for x, y in zip(a, b, strict=False))
@@ -469,7 +482,7 @@ class _Jets:
             return a
         I = self.I
         factor = I.point(q)
-        if type(self) is _Jets and _is_plain_i(I) and isinstance(a, (tuple, list)):
+        if self._plain_decimal and isinstance(a, (tuple, list)):
             dec = _GPY_DECIMAL
             isf = dec.is_finite
             f0, f1 = factor
@@ -546,7 +559,7 @@ class _Jets:
                     scratch, category='exact-jet-convolution') as admitted:
                 if admitted:
                     return self._point_convolution(a, b)
-        if _gpy_plain(self):
+        if self._plain_decimal:
             classed = _gpy_mul(self, a, b)
             if classed is not None:
                 return classed
@@ -616,7 +629,7 @@ class _Jets:
         return result
 
     def div(self, a, b):
-        if _gpy_plain(self):
+        if self._plain_decimal:
             classed = _fast_gpy_div(self, a, b)
             if classed is not None:
                 return classed
@@ -632,24 +645,9 @@ def _cross(a, b, J):
                        J.mul(a[(j+2) % 3], b[(j+1) % 3])) for j in range(3))
 
 
-def _context_key(ctx):
-    return (ctx.prec, ctx.rounding, ctx.Emin, ctx.Emax, ctx.clamp,
-            tuple(sorted((k.__name__, v) for k, v in ctx.traps.items())))
-
-
 def _interval_key(J):
     """Hashable key for plain _Jets without convolution budget or overridden arithmetic."""
-    if type(J) is not _Jets or J._convolution_budget is not None:
-        return None
-    if not set(J.__dict__).issubset({'I', 'zero', 'z', '_convolution_budget'}):
-        return None
-    I = J.I
-    if type(I) is _RationalIntervals and not I.__dict__:
-        return ('rational',)
-    if (type(I) is _Intervals and set(I.__dict__).issubset({'lo', 'hi'})
-            and type(getattr(I, 'lo', None)) is Context and type(getattr(I, 'hi', None)) is Context):
-        return ('decimal', _context_key(I.lo), _context_key(I.hi))
-    return None
+    return J._interval_key if type(J) is _Jets else None
 
 
 def _rotated(vector, omega, bounds, J, arena):
@@ -846,7 +844,7 @@ def _active_intersection(line, active, line_for, J, removable=None, *, order, or
         names = sorted(active, key=order)
     j_mul, j_sub, j_neg, j_div = J.mul, J.sub, J.neg, J.div
     l0, l1, l2 = line[0], line[1], line[2]
-    use_z_fast = _interval_key(J) is not None
+    use_z_fast = type(J) is _Jets and J._plain_jets
     if not use_z_fast:
         for name in names:
             edge = line_for(name)
