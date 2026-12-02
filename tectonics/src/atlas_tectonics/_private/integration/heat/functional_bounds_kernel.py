@@ -23,7 +23,7 @@ G = K.G
 
 def functional_bounds(matrix, target, keys, base_keys, signed_tau, conversion, *,
                       gradient, base_observations, budget, cancelled=None,
-                      certification_precisions=K.PRECISIONS):
+                      certification_precisions=K.PRECISIONS, _rank_upper_bound=None):
     """Owner.value: status, row (or None), evidence, resource_evidence.
 
 No escaped diagnostic callback is supported: callers inspect the resulting
@@ -32,7 +32,7 @@ unchanged. Explicit ladders allow the separately reviewed refinement workflow.
 """
     owner = _build(matrix, target, keys, base_keys, signed_tau, conversion,
         gradient=gradient, base_observations=base_observations, budget=budget,
-        cancelled=cancelled, certification_precisions=certification_precisions)
+        cancelled=cancelled, certification_precisions=certification_precisions, rank_upper_bound=_rank_upper_bound)
     try:
         return RETAIN.transfer(owner, budget=budget, cancelled=cancelled)
     except BaseException:
@@ -41,7 +41,7 @@ unchanged. Explicit ladders allow the separately reviewed refinement workflow.
 
 
 def _build(matrix, target, keys, base_keys, signed_tau, conversion, *, gradient,
-           base_observations, budget, cancelled, certification_precisions):
+           base_observations, budget, cancelled, certification_precisions, rank_upper_bound=None):
     K._require_gmp()
     I.check(cancelled)
     metadata, largest = I.metadata_bytes(matrix, target, conversion, signed_tau, G, cancelled)
@@ -69,14 +69,14 @@ def _build(matrix, target, keys, base_keys, signed_tau, conversion, *, gradient,
         def returned(status, row=None):
             return P.OwnedSolve(dict(status=status, row=row, evidence=audit, resource_evidence=resources), work)
 
-        def interval(observations, action, name):
+        def interval(observations, action, name, rank_bound=None):
             detail = {}
             resources['interval'].append(detail)
             owner = work.stack.enter_context(CERT.assess_weights(observations, action, keys,
                 base_keys, signed_tau, conversion, budget=budget, cancelled=cancelled,
                 precisions=certification_precisions, evidence=audit[name], resource_evidence=detail,
                 _sizing=original_sizing if name == 'interval' else None, _keys_unique=True,
-                _private_output=True))
+                _private_output=True, _rank_upper_bound=rank_bound))
             result = owner.value
             if result['status'] != 'CERTIFIED':
                 audit[name+'_refusal'] = dict(type='ExactIncompatibility' if result['status'] == 'EXACT_INCOMPATIBLE' else 'Unresolved', reason=result['reason'])
@@ -102,7 +102,7 @@ def _build(matrix, target, keys, base_keys, signed_tau, conversion, *, gradient,
                 audit['independent_columns'] = independent
             return returned('CERTIFIED', dict(ordered_keys=result['keys'], bounds=result['bounds']))
 
-        first = interval(matrix, target, 'interval')
+        first = interval(matrix, target, 'interval', rank_upper_bound)
         if first['status'] == 'EXACT_INCOMPATIBLE':
             audit.update(route='exact-incompatible', rank=None, exact_incompatibility='singleton-original-moment-constraint')
             return returned('EXACT_INCOMPATIBLE')
@@ -116,7 +116,8 @@ def _build(matrix, target, keys, base_keys, signed_tau, conversion, *, gradient,
             return returned('EXACT_INCOMPATIBLE')
         if active and missing:
             audit['zero_column_interval'] = {}
-            zero = interval([[row[j] for j in active] for row in matrix], [target[j] for j in active], 'zero_column_interval')
+            zero = interval([[row[j] for j in active] for row in matrix], [target[j] for j in active],
+                            'zero_column_interval', rank_upper_bound)
             if zero['status'] == 'CERTIFIED':
                 return interval_row(zero['result'], len(active), 'literal-zero-original-columns-and-nonsingular-reduced-Gram', active)
         audit['rank_reduction'], resources['rank'] = {}, {}

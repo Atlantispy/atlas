@@ -1829,6 +1829,17 @@ The decimal core converts a boundary value once for each weight, and the pinned 
 hashes of the heat files are read once per process, while each pin is
 still compared on every call.
 
+When an incompatible heat stencil expands, the owned reconstruction keeps the
+same polynomial basis and appends observations. Each new row can raise the
+previous exact rank by at most one. If that upper bound is still below the
+number of columns, the Gram matrix is singular at every precision. Removing
+literal zero columns preserves the bound. The exact singleton screen runs first.
+On the callback-free route, the solver retains each rung's memory admission.
+It omits the arithmetic only for standard precisions where the already-sized
+operands also prove sufficient MPFR exponent range through the inverse-defect
+test. Other rungs execute normally. The original rank and target-compatibility
+calculation still decides whether to expand again.
+
 The later [small-cell finite-volume heat rule](../../optimisation/working-snapshot-20261113/README.md#blend-high-order-heat-rows-by-cell-capacity)
 uses two-point rows where a cell cannot support its fitted row. A capacity-to-low-
 conductance ratio blends between 100 and 10,000; a capacity guard of 1,000 further

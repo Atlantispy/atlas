@@ -66,7 +66,34 @@ def metadata_bytes(matrix, rhs, conversion, tau, G, cancel):
                 +R.native_workspace_allowance(8*largest, 32)), largest
 
 
-def screen_plan(matrix, rhs, conversion, tau, G, R, cancel, *, _with_support=False):
+def _shell_rank_precision_limit(shapes, target, G):
+    """Sufficient MPFR exponent headroom through the singular Gram refusal.
+
+    The owned cubic rows and target are exact rationals. Their nonzero
+    magnitudes lie between 2**-e and 2**e from the bit lengths already sized.
+    At precision p, rounded products and their Gram sums are multiples of
+    2**-(2*e+p). Midpoints cost one further exponent bit.
+
+    Below a partial pivot the elimination multiplier has magnitude at most
+    one before rounding. Thus U = 2*e+m+3*n+8 bounds log2 magnitude there,
+    allowing three bits of growth per pivot. Starting at L = 2*e+p+4, the
+    lower exponent bound -L moves to at worst -(2*L+U+2) per pivot. A
+    nonzero entry losing digits in subtraction loses at most p+1 exponent
+    bits unless it cancels to zero; a fill into zero is a product. Above the
+    pivot, either exponent magnitude grows by at most L+U+2 per step.
+    Summing this geometric series costs at most 2**n*(L+U+2). Four more
+    multiples cover the RHS product, inverse defect dots and row sums.
+    """
+    n = len(target)
+    context = G.context()
+    limit = min(context.emax, -context.emin) - 2
+    if n >= limit.bit_length():
+        return 0
+    e = 1 + max(abs(s.numerator - s.denominator) for row in chain(shapes, (target,)) for s in row)
+    return limit // ((1 << n) + 4) - (4*e + len(shapes) + 3*n + 16)
+
+
+def screen_plan(matrix, rhs, conversion, tau, G, R, cancel, *, _with_support=False, _shell_rank_limited=False):
     """Bound singleton constraint division, base jump and encoded witnesses."""
     ar = L.RationalGrowth(G, R, cancel)
     m, n = len(matrix), len(rhs)
@@ -96,10 +123,13 @@ def screen_plan(matrix, rhs, conversion, tau, G, R, cancel, *, _with_support=Fal
             for shape in (ar.choice([row[j] for row in shapes]), target[j], value):
                 rs = R.RationalShape(shape.numerator, shape.denominator)
                 codec += 3*R.hex_buffers_allowance(rs, ascii_copies=2, utf8_copies=0)
+    counts = (('observations', m), ('columns', n))
+    if _shell_rank_limited and support is not None and None not in support:
+        counts += (('shell_rank_precision_limit', _shell_rank_precision_limit(shapes, target, G)),)
     plan = Plan('exact-singleton-screen', (
         ('exact_values_and_generations', exact_slots), ('encoded_witnesses', codec),
         ('containers_and_all_attempt_audits', D.CONTAINER_UNIT*(12*m+40*n+256)),
-        ('scalar_workspace', ar.scalar_work(rational_slots=32))), (('observations', m), ('columns', n)))
+        ('scalar_workspace', ar.scalar_work(rational_slots=32))), counts)
     return (plan, support) if _with_support else plan
 
 

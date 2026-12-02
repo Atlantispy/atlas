@@ -221,6 +221,7 @@ def _face(fid, data, prepared, moment, *, budget, cancelled, certification_preci
         target = basis.target(gradient, pi, pj, signed_tau)
         matrix = [observation(key) for _, key, _ in ranked[:count]]
         attempts, expansions = [], 0
+        rank_upper_bound = None
         while True:
             I.check(cancelled)
             # Attempts retain their audits; reserve new keys/conversion/list
@@ -231,7 +232,8 @@ def _face(fid, data, prepared, moment, *, budget, cancelled, certification_preci
             conversion = [geometry[key[1]]['beta'] if key[0] == 'power' else G.mpq(1) for key in keys]
             owner = work.stack.enter_context(FUNCTIONAL.functional_bounds(matrix, target, keys,
                 (ki, kj), signed_tau, conversion, gradient=gradient, base_observations=(pi, pj),
-                budget=budget, cancelled=cancelled, certification_precisions=certification_precisions))
+                budget=budget, cancelled=cancelled, certification_precisions=certification_precisions,
+                _rank_upper_bound=rank_upper_bound))
             audit = owner.value['evidence']
             attempts.append(audit)
             if owner.value['status'] == 'CERTIFIED':
@@ -242,6 +244,9 @@ def _face(fid, data, prepared, moment, *, budget, cancelled, certification_preci
             cutoff, end = ranked[count][0], count+1
             while end < len(ranked) and ranked[end][0] == cutoff:
                 end += 1
+            # The basis and prefix stay fixed. Each appended row can add at most one rank.
+            rank = audit['rank']
+            rank_upper_bound = rank + (end - count) if rank is not None else None
             matrix.extend(observation(key) for _, key, _ in ranked[count:end])
             count, expansions = end, expansions+1
         row = dict(face_id=fid, owners=owners, **result)

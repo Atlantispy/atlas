@@ -88,7 +88,7 @@ def _export_plan(bounds, dual, proof, R, cancelled, *, retain_decimal=True):
 
 def _attempt(matrix, rhs, keys, base_keys, signed_tau, conversion, physical, *,
              precision, largest_owned_bytes, budget, cancelled, audit, resource_evidence, keys_unique=False,
-             private_output=False, retain_decimal=True):
+             private_output=False, retain_decimal=True, rank_refusal=None):
     """One isolated frame; normal refusal cannot retain prior numerical locals."""
     from atlas_tectonics._private.integration.heat import gmp_resources as R
     plan = INVENTORY.interval_plan(len(matrix), len(rhs), precision, largest_owned_bytes, R)
@@ -99,6 +99,9 @@ def _attempt(matrix, rhs, keys, base_keys, signed_tau, conversion, physical, *,
     reason = None
     try:
         try:
+            if rank_refusal is not None:
+                # Keep the rung's admission and release even when its arithmetic is redundant.
+                raise Unresolved(rank_refusal)
             dual, ar, proof = K.solve_enclosure(matrix, rhs, precision=precision,
                                                 cancelled=cancelled, evidence=audit)
             bounds = K.physical_bounds(matrix, dual, keys, base_keys, signed_tau, conversion, ar,
@@ -174,7 +177,7 @@ def _attempt(matrix, rhs, keys, base_keys, signed_tau, conversion, physical, *,
 
 def assess_weights(matrix, rhs, keys, base_keys, signed_tau, conversion, *, budget,
                       precisions=PRECISIONS, cancelled=None, evidence=None, resource_evidence=None,
-                      _sizing=None, _keys_unique=False, _private_output=False):
+                      _sizing=None, _keys_unique=False, _private_output=False, _rank_upper_bound=None):
     """Owned same-weight interval certificate; borrow result only while live.
 
     Inputs must be immutable during the call and already owned exact GMP/int
@@ -191,8 +194,9 @@ def assess_weights(matrix, rhs, keys, base_keys, signed_tau, conversion, *, budg
     work.__enter__()
     try:
         # No copied key set, source audit or exact coefficient until admitted.
+        rank_limited = _rank_upper_bound is not None and _rank_upper_bound < len(rhs) and cancelled is None
         screen, support = INVENTORY.screen_plan(matrix, rhs, conversion, signed_tau, G, R, cancelled,
-                                                _with_support=True)
+                                                _with_support=True, _shell_rank_limited=rank_limited)
         # Explicit caller ladders may contain more entries than the default;
         # audit storage is proportional to that declared finite count.
         work.resize_before_allocation_or_after_drop(metadata+screen.total+INVENTORY.D.CONTAINER_UNIT*8*len(precisions))
@@ -234,6 +238,11 @@ def assess_weights(matrix, rhs, keys, base_keys, signed_tau, conversion, *, budg
             # A nought column of M: singular at every precision, so all rungs go (ladder-unresolved.md :37).
             audit['attempts'].append(dict(status='UNRESOLVED', proof='nought-column', column=column))
             precisions = ()
+        rank_refusal = None
+        rank_precision_limit = 0
+        if rank_limited and column is None:
+            rank_precision_limit = dict(screen.counts).get('shell_rank_precision_limit', 0)
+            rank_refusal = f'Shell rank at most {_rank_upper_bound} for {len(rhs)} columns'
         for precision in precisions:
             INVENTORY.check(cancelled)
             attempt = dict(precision_bits=precision)
@@ -242,7 +251,9 @@ def assess_weights(matrix, rhs, keys, base_keys, signed_tau, conversion, *, budg
             owner, reason = _attempt(matrix, rhs, keys, base_keys, signed_tau, conversion, physical,
                 precision=precision, largest_owned_bytes=largest, budget=budget,
                 cancelled=cancelled, audit=audit, resource_evidence=resources['attempts'], keys_unique=True,
-                private_output=_private_output, retain_decimal=not _private_output)
+                private_output=_private_output, retain_decimal=not _private_output,
+                rank_refusal=(rank_refusal if rank_refusal is not None and type(precision) is int
+                              and precision in PRECISIONS and precision <= rank_precision_limit else None))
             if owner is not None:
                 work.stack.enter_context(owner)
                 attempt.update(status='CERTIFIED', seconds=perf_counter()-began)

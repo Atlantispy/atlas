@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev121 - 2026-12-02
+
+- Expanded heat stencils reuse the previous exact rank to skip interval solves that cannot certify. Eligible rungs retain workspace admission. Private face census and checkpoint diagnostics record the rank bound instead of the solver refusal and phase.
+
 ## 0.1.0.dev120 - 2026-12-02
 
 - Guarded diagnostic root admission can resume committed component measurements after a clean interruption. On failed steps, including resource-guard failures, the chain moves unfinished measurement stores, completed query leftovers and saved heat faces aside for recomputation.
