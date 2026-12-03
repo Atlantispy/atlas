@@ -102,7 +102,7 @@ def initial_ceiling():
 class InitialParallelSession(ComponentParallelSession):
     """The component session for start-endpoint queries with one exact relative error."""
 
-    def __init__(self, *, workers=1, relative_error, keep_workers=False, **kwargs):
+    def __init__(self, *, workers=1, relative_error, keep_workers=False, support_headers=None, **kwargs):
         ceiling = initial_ceiling()
         if type(workers) is not int or not 1 <= workers <= ceiling:
             raise ValueError('one to %d initial workers required' % ceiling)
@@ -114,6 +114,17 @@ class InitialParallelSession(ComponentParallelSession):
         self._immediate_reuse = keep_workers
         P.BatchParallelSession.__init__(self, wall=False, workers=workers, keep_workers=keep_workers, **kwargs)
         self._relative_text = G._qtext(Q(relative_error))
+        self._support_headers = {} if support_headers is None else support_headers
+
+    def _support_header(self, support):
+        header = self._support_headers.get(support.support_id)
+        return super()._support_header(support) if header is None else header
+
+    def close(self):
+        try:
+            super().close()
+        finally:
+            self._support_headers.clear()
 
     def member_request(self, support, key, endpoint, pair, *, kind=None, width_text=None):
         request = super().member_request(support, key, endpoint, pair, kind=kind, width_text=width_text)
@@ -179,11 +190,16 @@ class InitialParallel:
         self.started = True
         try:
             # Identifiers only: no issued support is retained beyond the read-ahead window.
-            positions, count = {}, 0
+            positions, support_cells, headers, count = {}, [], {}, 0
             for support in partition.supports:
-                for part in support.record()['components']:
-                    positions[(support.support_id, part['logical_cell_id'])] = count
+                row = support.record()
+                sid = support.support_id
+                cells = tuple(part['logical_cell_id'] for part in row['components'])
+                for cell_id in cells:
+                    positions[(sid, cell_id)] = count
                     count += 1
+                support_cells.append(cells)
+                headers[sid] = (row['interval_id'], row['start_time_s'], row['end_time_s'])
         except Exception as error:
             # Malformed input is the serial body's to refuse at its own position.
             self.report['note'] = 'positions: %s' % str(error)[:512]
@@ -194,7 +210,8 @@ class InitialParallel:
             return None
         try:
             session = InitialParallelSession(budget=budget, max_width_m3=max_width_m3, max_leaves=max_leaves,
-                                             workers=self.workers, relative_error=relative_error, **self.options)
+                                             workers=self.workers, relative_error=relative_error,
+                                             support_headers=headers, **self.options)
         except Exception as error:
             self.report['note'] = 'session: %s' % str(error)[:512]
             return None
@@ -205,19 +222,23 @@ class InitialParallel:
             return None
         self.session, self.positions = session, positions
         self.report['opened'] = True
-        self.jobs = self._jobs(partition.supports)
+        self.jobs = self._jobs(partition.supports, support_cells, lambda: self.cursor)
         # As the endpoint pass: the session's stop closes this decoding read-ahead first.
         session._read_ahead = self.jobs
         session.on_wait = self._fill
         return self
 
     @staticmethod
-    def _jobs(supports):
+    def _jobs(supports, support_cells, cursor):
         index = 0
-        for support in supports:
-            row = support.record()
-            for part in row['components']:
-                yield index, support, part['logical_cell_id']
+        for support_index, cells in enumerate(support_cells):
+            end = index+len(cells)
+            if end <= cursor():
+                index = end
+                continue
+            support = supports[support_index]
+            for cell_id in cells:
+                yield index, support, cell_id
                 index += 1
 
     def _fill(self):
@@ -310,8 +331,7 @@ class InitialParallel:
         # As the endpoint issuer: the validated token becomes the measure, taking over its charge.
         from atlas_tectonics.integration.parallel.results import adopt
         measure, funded = adopt(G.DifferentialMeasure, funded, budget), None
-        if not self._certified(measure.record(), support, logical_cell_id, record,
-                               max_width_m3, max_leaves, relative_error):
+        if not self._certified(measure.record(), max_width_m3, max_leaves, relative_error):
             # An unmet (or otherwise uncertified) answer: the serial call reports it; the rest stays serial.
             self.report['refused'] += 1
             self.report['note'] = 'adopted answer unmet or not a certified hit at %s; rest serial' % logical_cell_id
@@ -322,18 +342,21 @@ class InitialParallel:
         return measure
 
     @staticmethod
-    def _certified(query, support, logical_cell_id, record, width, max_leaves, relative_error):
-        """The query checks of a measurement-cache hit (integration_dual_geometry), on the adopted record."""
+    def _certified(query, width, max_leaves, relative_error):
+        """Bounds, completion and witness checks on a validated adopted initial record.
+
+        The seven request fields (support_id, logical_cell_id, endpoint, time_s,
+        relative_error, max_width_m3, max_leaves) are already bound by
+        initial_request(...) -> session.claim(request, budget) -> MeasureHint.claim_measure
+        -> _validated -> validated_initial_volume (canonical_json(carried) == request) -> adopt().
+        """
         W = G.W
         try:
             low, high = W._decode(query['lower_m3']), W._decode(query['upper_m3'])
             r, width = Q(relative_error), Q(width)
             error = (high-low)/low if low else Q(0)
             return bool(
-                query['support_id'] == support.support_id and query['logical_cell_id'] == logical_cell_id
-                and query['endpoint'] == 'start' and query['time_s'] == record['start_time_s']
-                and W._decode(query['relative_error']) == r and W._decode(query['max_width_m3']) == width
-                and query['met'] is True and query['max_leaves'] == max_leaves
+                query['met'] is True
                 and type(query['leaves']) is int and 1 <= query['leaves'] <= max_leaves
                 and 0 <= low <= high and not (high > 0 and low == 0) and high-low <= width
                 and W._decode(query['relative_error_bound']) == error and error <= r

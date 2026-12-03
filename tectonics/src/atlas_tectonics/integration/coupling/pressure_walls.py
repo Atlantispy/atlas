@@ -537,7 +537,7 @@ def batch_worker(directory, process, binding_bytes, requests):
     for identity in ids:
         if identity in inputs:
             continue
-        raw = D._mapped_read(directory/'inputs'/(identity+'.json'), D.MAX_INPUT)
+        raw = D._mapped_read(directory.parent/'inputs'/(identity+'.json'), D.MAX_INPUT)
         size += len(raw)
         inputs[identity] = raw
     observed = dict(body=0.0, peak=0)

@@ -732,12 +732,11 @@ def batch_facts(session, support, transport):
     key = _cache_key(support)
     held = session._facts.get(key)
     if held is None:
-        if len(session._facts) >= 512:
-            session._facts.clear()
         kept = retain_support(support)
         record = kept._header.value
-        held = session._facts[key] = (kept, (kept.support_id, record['interval_id'],
+        entry = (kept, (kept.support_id, record['interval_id'],
             record['start_time_s'], record['end_time_s'], transport(kept) is not None))
+        return session._cache_facts(key, entry)[1]
     return held[1]
 
 

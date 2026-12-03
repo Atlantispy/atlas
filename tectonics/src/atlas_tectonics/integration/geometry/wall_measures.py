@@ -175,6 +175,7 @@ _history_digests = {}
 # Forward pose after a history's steps, by (vector, vector types, level, history digest):
 # (vector, error, arena work charges of those steps). Shared by all queries of the process.
 _pose_memo = {}
+_pose_version = 0
 _pose_lock = threading.Lock()
 # shortcut: unmeasured figure; set from the entry count in the first Debug profile.
 pose_memo_limit = 4096
@@ -209,6 +210,7 @@ class _Charges:
 
 
 def _pose_vector(vector, omega, t0, t1, level, arena, prior=(), *, inverse=False):
+    global _pose_version
     digests = None if inverse or not prior else _history_digest(prior)
     if digests is None:
         steps = tuple((w, duration, duration) for w, duration in prior)+((omega, t0, t1),)
@@ -238,6 +240,7 @@ def _pose_vector(vector, omega, t0, t1, level, arena, prior=(), *, inverse=False
             while len(_pose_memo) >= pose_memo_limit:
                 del _pose_memo[next(iter(_pose_memo))]
             _pose_memo[head+digests[:1]] = hit
+            _pose_version += 1
     else:
         # Same work units as the skipped steps; their temporary reservations are not re-taken.
         for count in hit[2]:
@@ -281,12 +284,15 @@ def save_pose_memo(path, since=frozenset()):
         temporary = path.with_name(path.name+'.tmp')
         temporary.write_text(json.dumps(rows, separators=(',', ':')), encoding='utf-8')
         os.replace(temporary, path)
+        return True
+    return False
 
 
 def load_pose_memo(path):
     """Merge a memo file this run wrote (read on trust, 1804); missing or unreadable is a miss.
 
     Returns the keys held afterwards, so a worker can save only what it added."""
+    global _pose_version
     number = lambda pair: (Q if pair[0] else int)(pair[1])
     entries = {}
     try:
@@ -300,7 +306,9 @@ def load_pose_memo(path):
         for key, value in entries.items():
             if len(_pose_memo) >= pose_memo_limit:
                 break
-            _pose_memo.setdefault(key, value)
+            if key not in _pose_memo:
+                _pose_memo[key] = value
+                _pose_version += 1
         return frozenset(_pose_memo)
 
 

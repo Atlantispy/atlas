@@ -64,6 +64,7 @@ SCAN_LIMIT = 64
 MAX_BATCH_INPUT = 64 << 20    # encoded supports one batch may ship
 BATCH_LOG = 32                # finished batches named in a session's report
 SURVEY = 0.25                 # seconds between two system-wide process surveys of one batch child
+_FACTS_LIMIT = 512            # bounded oldest-inserted entries in BatchParallelSession._facts
 
 
 def _request(support, key, name, pair, width, leaves):
@@ -358,7 +359,7 @@ def _read_inputs(directory, requests):
         for identity in (request['support_id'], request.get('other_support_id')):
             if identity is None or identity in inputs:
                 continue
-            raw = inputs[identity] = _mapped_read(directory/'inputs'/(identity+'.json'), MAX_INPUT)
+            raw = inputs[identity] = _mapped_read(directory.parent/'inputs'/(identity+'.json'), MAX_INPUT)
             size += len(raw)
     return inputs
 
@@ -500,6 +501,7 @@ class _Child:
         self._signals = {}    # a kept worker's batch path -> the Event its completion line sets
         self._worker_identity = self._worker_verified = None
         self._launched_at = None
+        self._pose_memo_version = None
         # A Windows venv executable can only be the small redirector. Its
         # exit alone says nothing about the real interpreter it launched.
         base = getattr(sys, '_base_executable', sys.executable)
@@ -906,6 +908,7 @@ class InterfaceParallelSession:
         self.units = None if budget._predicate_work is None else predicate_units
         self.timeout = timeout_seconds
         self.owner = self.storage = self.pool = self.directory = None
+        self._pose_memo_examined = self._pose_memo_path = self._pose_memo_version = None
         self._owner_bytes = 0
         self.jobs = {}
         self.prepared = self.closed = False
@@ -986,7 +989,15 @@ class InterfaceParallelSession:
                 return None
             self.directory = tempfile.TemporaryDirectory(prefix='atlas-interfaces-')
             (Path(self.directory.name)/'inputs').mkdir()
-            W.save_pose_memo(Path(self.directory.name)/W.pose_memo_file)
+            if W._pose_memo:
+                memo_path = Path(self.directory.name)/W.pose_memo_file
+                with W._pose_lock:
+                    state = (W._pose_version, len(W._pose_memo))
+                wrote = W.save_pose_memo(memo_path)
+                self._pose_memo_examined = state
+                if wrote:
+                    self._pose_memo_path = memo_path
+                    self._pose_memo_version = state[0]
         return identity
 
     def _prepare_automatic(self, jobs):
@@ -1598,6 +1609,7 @@ class BatchParallelSession(InterfaceParallelSession):
         self.wall, self.kind, self.workers, self.fraction = wall, kind, workers, budget_fraction
         self._width_text = G._qtext(G.W._q(max_width_m3))
         self.batches, self.members, self._facts = [], {}, {}
+        self._retained_inputs, self._retained_input_bytes, self._input_refs, self._input_seq = {}, 0, {}, 0
         # Only the rolling interface owner supplies this private execution limit.
         self.batch_seconds, self.handbacks, self.returned = batch_seconds, deque(), set()
         self._returned_pass = {}
@@ -1785,18 +1797,27 @@ class BatchParallelSession(InterfaceParallelSession):
                 self.handbacks = deque(
                     item for item in self.handbacks if item[0].get('pass_key') != pass_key)
 
+    def _cache_facts(self, key, entry):
+        facts = self._facts
+        if key not in facts and len(facts) >= _FACTS_LIMIT:
+            del facts[next(iter(facts))]
+        facts[key] = entry
+        return entry
+
+    def _support_header(self, support):
+        record = support.record()
+        return record['interval_id'], record['start_time_s'], record['end_time_s']
+
     def _support_facts(self, support):
         """(support id, interval id, start, end, shippable) of one issued support, decoded once."""
         if type(support) is CompactSupport or getattr(support, '_compact_ref', None) is not None:
             return batch_facts(self, support, transport)
-        held = self._facts.get(id(support))
-        if held is None or held[0] is not support:
-            if len(self._facts) >= 512:
-                self._facts.clear()
-            record = support.record()
-            held = self._facts[id(support)] = (support, (support.support_id, record['interval_id'],
-                record['start_time_s'], record['end_time_s'], transport(support) is not None))
-        return held[1]
+        key = id(support)
+        held = self._facts.get(key)
+        if held is not None and held[0] is support:
+            return held[1]
+        facts = (support.support_id, *self._support_header(support), transport(support) is not None)
+        return self._cache_facts(key, (support, facts))[1]
 
     def shippable(self, support, other=None):
         """Whether these supports fit the optional transport; never an error."""
@@ -2011,6 +2032,58 @@ class BatchParallelSession(InterfaceParallelSession):
         tokens = [canonical(request) for request in requests]
         return requests, tokens, inputs
 
+    def _publish_inputs(self, inputs):
+        inputs_dir = Path(self.directory.name)/'inputs'
+        for identity, raw in inputs.items():
+            if identity in self._retained_inputs:
+                continue
+            target = inputs_dir/(identity+'.json')
+            self._input_seq += 1
+            tmp = inputs_dir/('%s.json.tmp.%d' % (identity, self._input_seq))
+            try:
+                with tmp.open('xb') as stream:
+                    stream.write(raw)
+                os.replace(tmp, target)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+            self._retained_inputs[identity] = len(raw)
+            self._retained_input_bytes += len(raw)
+
+    def _trim_inputs(self):
+        # Bound unreferenced session/inputs/ files + map against PARENT_STORAGE (64 MiB).
+        if self._retained_input_bytes <= PARENT_STORAGE or self.directory is None:
+            return
+        inputs_dir = Path(self.directory.name)/'inputs'
+        for identity in tuple(self._retained_inputs):
+            if self._retained_input_bytes <= PARENT_STORAGE:
+                break
+            if identity in self._input_refs:
+                continue
+            self._retained_input_bytes -= self._retained_inputs.pop(identity)
+            (inputs_dir/(identity+'.json')).unlink(missing_ok=True)
+
+    def _sync_pose_memo(self, batch_path, requests, worker=None):
+        if not W._pose_memo or requests[0].get('schema') == 'atlas.private.pressure-wall.r1':
+            return None
+        with W._pose_lock:
+            state = (W._pose_version, len(W._pose_memo))
+        if state != self._pose_memo_examined:
+            memo_file = Path(self.directory.name)/W.pose_memo_file
+            wrote = W.save_pose_memo(memo_file)
+            self._pose_memo_examined = state
+            if wrote:
+                self._pose_memo_path = memo_file
+                self._pose_memo_version = state[0]
+        if self._pose_memo_path is None or (worker is not None and worker._pose_memo_version == self._pose_memo_version):
+            return None
+        target = batch_path/W.pose_memo_file
+        try:
+            os.link(self._pose_memo_path, target)
+        except OSError:
+            shutil.copyfile(self._pose_memo_path, target)
+        return self._pose_memo_version
+
     def _start(self, requests, tokens, inputs, timeout, *, kind=None, width_text=None,
                batch_seconds=None, pass_key=None):
         begun = time.perf_counter()
@@ -2069,12 +2142,9 @@ class BatchParallelSession(InterfaceParallelSession):
                 context=self.context, child_bytes=self.child_bytes, predicate_units=self.units,
                 batch_seconds=batch_seconds if kind == 'interface' else None)
             path = Path(self.directory.name)/('batch-%d' % self.stats['started'])
-            (path/'inputs').mkdir(parents=True)
-            W.save_pose_memo(path/W.pose_memo_file)
-            # The batch's own encoded inputs; each child still verifies every digest.
-            for identity, raw in inputs.items():
-                with (path/'inputs'/(identity+'.json')).open('xb') as stream:
-                    stream.write(raw)
+            path.mkdir(parents=True)
+            # One encoded copy per distinct input in this session; each child still verifies every digest.
+            self._publish_inputs(inputs)
             with (path/'binding.json').open('xb') as stream:
                 stream.write(binding.encoded)
             if kind == 'interface' and not self._leaf_cache_selected:
@@ -2097,8 +2167,10 @@ class BatchParallelSession(InterfaceParallelSession):
                     self.kept.append(worker)
                 worker.deadline = timeout
                 child = _Served(worker, path)
+            memo_version = self._sync_pose_memo(path, requests, worker)
             batch = dict(index=self.stats['started'], fit=fit, baseline=baseline, child=child,
-                dispatch=OwnedBatchDispatch(binding), inputs=inputs, requests=requests, tokens=tokens,
+                dispatch=OwnedBatchDispatch(binding), inputs=inputs, input_ids=tuple(inputs),
+                requests=requests, tokens=tokens,
                 binding=binding, digest=hashlib.sha256(binding.encoded).hexdigest(), path=str(path),
                 timeout=timeout, kind=kind, width_text=width_text,
                 batch_seconds=batch_seconds if kind == 'interface' else None, pass_key=pass_key,
@@ -2112,7 +2184,12 @@ class BatchParallelSession(InterfaceParallelSession):
             # From here the stop path owns the batch: it confirms the child before any release.
             if worker is not None:
                 worker.batch = batch
+                if memo_version is not None:
+                    worker._pose_memo_version = memo_version
             self.batches.append(batch)
+            for identity in batch['input_ids']:
+                self._input_refs[identity] = self._input_refs.get(identity, 0)+1
+            self._trim_inputs()
             for index, token in enumerate(tokens):
                 self.members[token] = batch, index
             batch['dispatch'].submit(self.pool, child.run)
@@ -2122,6 +2199,7 @@ class BatchParallelSession(InterfaceParallelSession):
                 fit.release()
                 if baseline is not None:
                     baseline.close()
+                self._trim_inputs()
             raise
         self._record_stat(pass_key, 'started')
         self._record_stat(pass_key, 'jobs', len(requests))
@@ -2429,6 +2507,13 @@ class BatchParallelSession(InterfaceParallelSession):
             dispatch._future = None
         batch['dispatch'] = batch['binding'] = None
         batch['answers'] = batch['inputs'] = batch['requests'] = batch['tokens'] = batch['avoided_estimates'] = None
+        for identity in batch.pop('input_ids', ()):
+            left = self._input_refs.get(identity, 0)-1
+            if left > 0:
+                self._input_refs[identity] = left
+            else:
+                self._input_refs.pop(identity, None)
+        self._trim_inputs()
         shutil.rmtree(batch['path'], ignore_errors=True)
         on_finish = self._pass_callback(pass_key, 'on_finish')
         if on_finish is not None:
@@ -2560,6 +2645,10 @@ class BatchParallelSession(InterfaceParallelSession):
             self.storage = None
         # The decode cache names issued supports: a closed session keeps none alive.
         self._facts.clear()
+        self._retained_inputs.clear()
+        self._retained_input_bytes = 0
+        self._input_refs.clear()
+        self._pose_memo_examined = self._pose_memo_path = self._pose_memo_version = None
         self._pass_callbacks.clear()
         self.on_wait = self.on_finish = None
         self.closed = True

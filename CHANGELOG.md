@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev126 - 2026-12-03
+
+- Reuse support headers and encoded inputs across cold-root batches. Kept workers load a pose memo when a new version is published. Adoption reuses the validated request binding and retains bounds and witness checks.
+
 ## 0.1.0.dev125 - 2026-12-03
 
 - Skip unused donor-pressure arithmetic when the lower contribution is zero. Return before reserving an empty restart-copy buffer. Validate the cache inventory type when reading external provenance.
