@@ -694,8 +694,10 @@ def _resume_measurements(requested, output, profile_sha, check, budget):
     source, target = requested/MEASUREMENT_STORE, output/MEASUREMENT_STORE
     pending = target.with_suffix('.copying')
     block_size = min(COPY_BLOCK, budget.available_bytes // 2)
+    if block_size <= 0:
+        return {'from': str(requested), 'copied': False, 'reason': 'no copy workspace'}
     with budget.try_reserve(2 * block_size, category='initial-measurement-restart-copy') as admitted:
-        if not admitted or not block_size:
+        if not admitted:
             return {'from': str(requested), 'copied': False, 'reason': 'no copy workspace'}
         for name in _sidecars(source):
             _copy_store_file(source.parent/name, output/name, check, block_size)

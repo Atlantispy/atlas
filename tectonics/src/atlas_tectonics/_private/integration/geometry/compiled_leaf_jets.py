@@ -2497,9 +2497,9 @@ def cache_generation(*, source_identity: str | None = None) -> str:
     return cache_provenance(source_identity=source_identity)[0]
 
 
-def _validate_artifact_inventory(artifact_hashes: Any) -> None:
+def _validate_artifact_inventory(artifact_hashes: dict[str, Any]) -> None:
     """Qualify the compiled .nbi/.nbc entrypoint coverage over an ``artifact_sha256`` map."""
-    if not isinstance(artifact_hashes, dict) or len(artifact_hashes) < 2 * len(_LIMBS._ENTRYPOINTS):
+    if len(artifact_hashes) < 2 * len(_LIMBS._ENTRYPOINTS):
         raise ValueError('J-3 Numba cache provenance missing artifact_sha256 digest map')
     nbi_names = {
         Path(rel).name.split('.', 2)[1].split('-', 1)[0]
@@ -2552,6 +2552,8 @@ def verify_cache_dir(
         if prov.get(key) != meta[key]:
             raise ValueError(f'J-3 Numba cache metadata mismatch for {key}')
     artifact_hashes = prov.get('artifact_sha256')
+    if not isinstance(artifact_hashes, dict):
+        raise ValueError('J-3 Numba cache provenance missing artifact_sha256 digest map')
     _validate_artifact_inventory(artifact_hashes)
     actual_files = {
         p.relative_to(resolved).as_posix(): p

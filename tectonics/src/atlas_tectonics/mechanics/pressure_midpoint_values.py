@@ -402,12 +402,15 @@ def _donor_radial_pressure(receiver_low, receiver_high, donor_low, donor_high):
     below, order_fixed = _positive_interval_primitive(receiver_low, below_high,
         lambda r: _donor_scale(_jet_constant(r[0][0] ** 3) if classify(r) else rounded_cube(r),
                                _THIRD, denominator))
-    span = _jet_add(donor_high, _donor_scale(donor_low, -1, denominator))
-    below = _donor_mul(below, span, bits, denominator)
     middle_low, low_fixed = _jet_extreme(receiver_low, donor_low, maximum=True)
     middle_high, high_fixed = _jet_extreme(receiver_high, donor_high, maximum=False)
     middle, mid_order_fixed = _positive_interval_primitive(middle_low, middle_high, middle_primitive)
-    return (_jet_add(below, middle), all((first_fixed, order_fixed, low_fixed, high_fixed, mid_order_fixed)))
+    fixed = all((first_fixed, order_fixed, low_fixed, high_fixed, mid_order_fixed))
+    if _is_zero(below):
+        return (middle, fixed)
+    span = _jet_add(donor_high, _donor_scale(donor_low, -1, denominator))
+    below = _donor_mul(below, span, bits, denominator)
+    return (_jet_add(below, middle), fixed)
 
 
 if not hasattr(Q, "_from_coprime_ints"):
