@@ -1450,7 +1450,7 @@ def _fast_clip(
 
     def eval_line(pt):
         if l0_z and l1_z:
-            return clone_owning_jet(l2)
+            return l2
         if l0_z:
             if l2_z:
                 return j_mul(l1, pt[1])
@@ -1464,7 +1464,8 @@ def _fast_clip(
         p0 = j_mul(l0, pt[0], out=t0)
         p1 = j_mul(l1, pt[1], out=t1)
         if l2_z:
-            return j_add(p0, p1)
+            # The previous vertex value must survive reuse of both scratch jets.
+            return j_add(p0, p1, out=fast_empty_jet())
         s = fast_empty_jet()
         j_add(p0, p1, out=s)
         return j_add(s, l2)

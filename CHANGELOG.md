@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev128 - 2026-12-03
+
+- Fixed incorrect polygon crossings when compiled clipping reused a temporary value from the previous vertex.
+
 ## 0.1.0.dev127 - 2026-12-03
 
 - Decode each distinct constraint literal once per cone-zero certificate call and reuse its exact values for ordering, workspace admission and rigid plane paths.
