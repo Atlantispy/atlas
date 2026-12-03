@@ -2308,8 +2308,18 @@ def _material_frame_constraint(constraint, omega):
     return None
 
 
+def _angular_frame_keep(frames, name, held, arena):
+    """Optionally book one scratch entry of _angular_possible on the caller's arena; unfunded, it is not kept."""
+    text = held[1] if type(held) is tuple else held   # canonical bytes, or None for an unsupported frame
+    with ExitStack() as admission:
+        if admission.enter_context(arena.resource.try_reserve(
+                256+4*len(text or ''), category='differential-angular-frame-scratch')):
+            arena.stack.enter_context(admission.pop_all())
+            frames[name] = held
+
+
 def _angular_possible(literals, constraints, omega, duration, arena, cache, owner_rays=(), *,
-                      owner_ray_ids=(), decoded_rays=None, _record_rays=None):
+                      owner_ray_ids=(), decoded_rays=None, _record_rays=None, _frames=None):
     """Prove zero angular measure in a material-corotating frame.
 
     Independent world-frame pose errors otherwise turn a shared moving vertex
@@ -2317,6 +2327,10 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
     declared coaxial paths. A homogeneous cone has positive volume somewhere
     iff it has positive volume inside the unit cube; no voxel is approximated
     by that cube. An unresolved/noncoaxial case is retained.
+
+    ``_frames`` is one caller's scratch for one ``constraints`` mapping, omega,
+    duration and ray record: each name's transformed constraint with its key
+    text, and each owner fan's context key, are then made once.
     """
     if type(cache) is _AngularCache:
         entries, owner = cache.entries, cache.owner
@@ -2327,15 +2341,28 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
         original = constraints[name]
         if original['kind'] == 'fixed-plane':
             continue
-        transformed = _material_frame_constraint(original, omega)
-        if transformed is None:
+        held = None if _frames is None else _frames.get(name)
+        if held is None:
+            transformed = _material_frame_constraint(original, omega)
+            held = transformed, None if transformed is None else canonical_json(transformed)
+            if _frames is not None:
+                _angular_frame_keep(_frames, name, held, arena)
+        if held[0] is None:
             return True
-        angular.append((transformed, sign))
-    angular_key = tuple((canonical_json(value), sign) for value, sign in angular)
+        angular.append((*held, sign))
+    angular_key = tuple((text, sign) for _, text, sign in angular)
+    angular = tuple((value, sign) for value, _, sign in angular)
+    fan = None   # no constraint name is a tuple
     if owner_rays is None:
         owner_rays = () if _record_rays is None else tuple(_record_rays[name] for name in owner_ray_ids)
-    context_key = canonical_json(dict(owner_rays=owner_rays, duration_s=_qtext(duration),
-                                angular_velocity_rad_s=_store_vec(omega)))
+        if _frames is not None:
+            fan = 'owner-fan', tuple(owner_ray_ids)
+    context_key = None if fan is None else _frames.get(fan)
+    if context_key is None:
+        context_key = canonical_json(dict(owner_rays=owner_rays, duration_s=_qtext(duration),
+                                    angular_velocity_rad_s=_store_vec(omega)))
+        if fan is not None:
+            _angular_frame_keep(_frames, fan, context_key, arena)
     key = angular_key, context_key
     if key in entries:
         return entries[key]
@@ -2580,6 +2607,7 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
         K = B._resident()
         base_poly = K._owned_box(voxel, arena)
         parts = []
+        angular_frames = {}   # this support's constraints, omega and duration are fixed from here
         for path, literals in initial:
             literals = _consistent_literals(literals, identities)
             if literals is None:
@@ -2589,7 +2617,7 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
             owner_ray_ids = fans[path[1]]
             if not _angular_possible(literals, constraints, omega, duration, arena, _angular_cache,
                                      None, owner_ray_ids=owner_ray_ids, decoded_rays=rays,
-                                     _record_rays=record['rays']):
+                                     _record_rays=record['rays'], _frames=angular_frames):
                 continue
             live = ExitStack()
             try:
