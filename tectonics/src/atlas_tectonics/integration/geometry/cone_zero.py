@@ -74,7 +74,8 @@ def projection_bounds(u, theta, g, arena, *, order=8, carry=None):
     with G.V._work((s, A, B, D), arena.resource, convert_values=False):
         if B == D == 0:
             return A, A
-        cosine, sinc = _series(s, order, 0, arena, carry), _series(s, order, 1, arena, carry)
+        cosine = _series(s, order, 0, arena, carry)
+        sinc = _series(s, order, 1, arena, carry)
         with G.V._work((A, B, D, *cosine, *sinc), arena.resource, convert_values=False):
             arena.work(32)
             bc = sorted(B*x for x in cosine)
@@ -87,17 +88,37 @@ def projection_bounds(u, theta, g, arena, *, order=8, carry=None):
 _reference = (_series, _dot, _cross)
 
 
-def _encoded_scalars(value):
-    """Collect exact input scalars for admission, not a second path decoder."""
-    if isinstance(value, dict):
-        for item in value.values():
-            yield from _encoded_scalars(item)
-    elif isinstance(value, (list, tuple)):
-        if len(value) == 2 and all(isinstance(x, str) and x.lstrip('-').startswith('0x') for x in value):
-            yield G.W._decode(value)
-        else:
-            for item in value:
-                yield from _encoded_scalars(item)
+def _key_scalars(key):
+    """Collect decoded input scalars from a _constraint_key tuple without re-decoding."""
+    tag = key[0]
+    if tag == 0:
+        yield from key[1]
+        yield key[2]
+    elif tag == 1:
+        yield from key[1]
+        yield from key[2]
+    elif tag == 2:
+        yield key[1]
+        yield from key[2]
+        yield from _key_scalars(key[3])
+    elif tag == 3:
+        for direction, omega, history in key[1]:
+            yield from direction
+            yield from omega
+            for w, dt in history:
+                yield from w
+                yield dt
+
+
+def _prepare_literals(literals, constraints):
+    """Decode each distinct literal constraint once for sorting, admission, and path decoding."""
+    from atlas_tectonics.integration.geometry.moving_face_moments import _constraint_key   # A-46: the A-16 key, free of the caller's order
+    decoded = {}
+    for name, _ in literals:
+        if name not in decoded:
+            key = _constraint_key(constraints[name])
+            decoded[name] = key, tuple(_key_scalars(key))
+    return sorted(literals, key=lambda literal: (decoded[literal[0]][0], literal[1])), decoded
 
 
 def plane_certificate(cell, literals, constraints, time, arena, *, detail=None):
@@ -118,14 +139,13 @@ def plane_certificate(cell, literals, constraints, time, arena, *, detail=None):
     with G.V._work(values, arena.resource, convert_values=False):
         arena.work(128)
         vertices = cell._vertices()
-    from atlas_tectonics.integration.geometry.moving_face_moments import _constraint_key   # A-46: the A-16 key, free of the caller's order
-    literals = sorted(literals, key=lambda literal: (_constraint_key(constraints[literal[0]]), literal[1]))
+    literals, decoded = _prepare_literals(literals, constraints)
     for name, sign in literals:
+        key, scalars = decoded[name]
         raw = constraints[name]
-        scalars = tuple(_encoded_scalars(raw))
         with G.V._work((*scalars, time), arena.resource, convert_values=False):
             arena.work(64)
-            path = G._rigid_plane_path(raw)
+            path = G._rigid_plane_path(raw, decoded_key=key)
             if path is None:
                 continue
             normal, theta, omega = path
@@ -186,15 +206,14 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None):
         return None
     if any(type(sign) is not int or sign not in (-1, 1) for _, sign in literals):
         return None
-    from atlas_tectonics.integration.geometry.moving_face_moments import _constraint_key   # A-46: the A-16 key, free of the caller's order
-    literals = sorted(literals, key=lambda literal: (_constraint_key(constraints[literal[0]]), literal[1]))
+    literals, decoded = _prepare_literals(literals, constraints)
     groups = {}
     for name, sign in literals:
+        key, scalars = decoded[name]
         raw = constraints[name]
-        scalars = tuple(_encoded_scalars(raw))
         with G.V._work((*scalars, time), arena.resource, convert_values=False):
             arena.work(64)
-            path = G._rigid_plane_path(raw)
+            path = G._rigid_plane_path(raw, decoded_key=key)
             if path is None:
                 continue
             normal, theta, omega = path

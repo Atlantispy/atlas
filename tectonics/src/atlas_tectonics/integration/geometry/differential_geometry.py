@@ -2058,7 +2058,10 @@ def _literal_plane(literal, posed, cell, inner, scale=None):
     return (*( -sign*q for q in normal), -sign*offset-pad)
 
 
-def _rigid_plane_path(constraint, *, decoded_rays=None):
+_KEY_KINDS = ('fixed-plane', 'rotated-normal', 'snapshot-rotated', 'moving-ray-edge')
+
+
+def _rigid_plane_path(constraint, *, decoded_rays=None, decoded_key=None):
     """Exact coaxial homogeneous-plane identity, never a fitted pose.
 
     Commuting rotations add their rotation vectors. An axial ray is fixed,
@@ -2067,34 +2070,39 @@ def _rigid_plane_path(constraint, *, decoded_rays=None):
     None and retain their ordinary certified enclosure.
     """
     zero = (Q(0),)*3
-    kind = constraint['kind']
+    kind = _KEY_KINDS[decoded_key[0]] if decoded_key is not None else constraint['kind']
     if kind == 'rotated-normal':
-        result = (_load_vec(constraint['normal']), zero,
-                  _load_vec(constraint['angular_velocity_rad_s']))
+        normal, omega = (decoded_key[1], decoded_key[2]) if decoded_key is not None else (
+            _load_vec(constraint['normal']), _load_vec(constraint['angular_velocity_rad_s']))
+        result = (normal, zero, omega)
     elif kind == 'fixed-plane':
-        if W._decode(constraint['offset']):
+        offset = decoded_key[2] if decoded_key is not None else W._decode(constraint['offset'])
+        if offset:
             return None
-        result = (_load_vec(constraint['normal']), zero, zero)
+        normal = decoded_key[1] if decoded_key is not None else _load_vec(constraint['normal'])
+        result = (normal, zero, zero)
     elif kind == 'snapshot-rotated':
-        old = _rigid_plane_path(constraint['constraint'])
+        old = (_rigid_plane_path(None, decoded_key=decoded_key[3]) if decoded_key is not None
+               else _rigid_plane_path(constraint['constraint']))
         if old is None:
             return None
         normal, theta, velocity = old
-        offset = W._decode(constraint['snapshot_offset_s'])
+        offset, omega = (decoded_key[1], decoded_key[2]) if decoded_key is not None else (
+            W._decode(constraint['snapshot_offset_s']), _load_vec(constraint['angular_velocity_rad_s']))
         theta = tuple(a+offset*b for a, b in zip(theta, velocity))
-        omega = _load_vec(constraint['angular_velocity_rad_s'])
         if any(O._cross(theta, omega)):
             return None
         result = normal, theta, omega
     elif kind == 'moving-ray-edge':
-        if decoded_rays is None:
-            rays = constraint['rays']
-            directions = [_load_vec(ray['direction']) for ray in rays]
+        rays = decoded_key[1] if decoded_key is not None else decoded_rays
+        if rays is None:
+            raw_rays = constraint['rays']
+            directions = [_load_vec(ray['direction']) for ray in raw_rays]
             motions = ((_history(ray.get('prior_rotations', ())), _load_vec(ray['angular_velocity_rad_s']))
-                       for ray in rays)
+                       for ray in raw_rays)
         else:
-            directions = [direction for direction, _, _ in decoded_rays]
-            motions = ((history, velocity) for _, velocity, history in decoded_rays)
+            directions = [direction for direction, _, _ in rays]
+            motions = ((history, velocity) for _, velocity, history in rays)
         paths = []
         vectors = []
         for history, omega in motions:

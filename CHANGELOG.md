@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev127 - 2026-12-03
+
+- Decode each distinct constraint literal once per cone-zero certificate call and reuse its exact values for ordering, workspace admission and rigid plane paths.
+
 ## 0.1.0.dev126 - 2026-12-03
 
 - Reuse support headers and encoded inputs across cold-root batches. Kept workers load a pose memo when a new version is published. Adoption reuses the validated request binding and retains bounds and witness checks.

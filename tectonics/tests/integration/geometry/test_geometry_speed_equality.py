@@ -1,4 +1,6 @@
 """Old route against new route on fixed operands, work_units compared (geometry speed plan)."""
+from collections import Counter
+from contextlib import contextmanager
 from fractions import Fraction as Q
 import math
 import unittest
@@ -6,10 +8,12 @@ from unittest import mock
 
 from atlas_tectonics.integration.geometry import cone_zero as CZ
 from atlas_tectonics.integration.geometry import differential_geometry as DG
+from atlas_tectonics.integration.geometry import exact_gmp as EG
 from atlas_tectonics.integration.geometry import moving_face_moments as MFM
+from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.geometry import volume_bounds as B
 from atlas_tectonics.integration.geometry import wall_measures as W
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
 
 
 def _vec(*v):
@@ -86,6 +90,102 @@ class ConeZeroCarry(unittest.TestCase):
                 old, new = self.run_orders(False), self.run_orders(True)
                 self.assertEqual(new, old)
                 self.assertGreater(old[1], 0)
+
+
+class ConeZeroLiteralDecodeSharing(unittest.TestCase):
+    """cone_zero.certificate / plane_certificate share literal decodes and preserve admissions."""
+
+    @staticmethod
+    def _fixture():
+        def ray(d, w, prior=()):
+            rec = dict(direction=_vec(*d), angular_velocity_rad_s=_vec(*w))
+            if prior:
+                rec['prior_rotations'] = [
+                    dict(angular_velocity_rad_s=_vec(*pw), duration_s=DG._qtext(dt))
+                    for pw, dt in prior
+                ]
+            return rec
+
+        omega = (0, 0, Q(1, 20))
+        prior = (((0, 0, Q(1, 30)), Q(1)),)
+        # Three moving-ray-edge faces whose normals (-4,1,1), (-4,-1,1), (-4,0,-1) confine their cone to x <= 0.
+        edges = (
+            ('e0', ((0, -1, 1), (4, 1, 15))),
+            ('e1', ((-4, -1, 15), (0, 1, 1))),
+            ('e2', ((-1, 0, 4), (0, 1, 0))),
+        )
+        constraints = {
+            'fp_nz': dict(kind='fixed-plane', normal=_vec(1, 0, 0), offset=DG._qtext(Q(1))),
+            'fp_z': dict(kind='fixed-plane', normal=_vec(0, 1, 0), offset=DG._qtext(Q(0))),
+            'fp_neg': dict(kind='fixed-plane', normal=_vec(-1, 0, 0), offset=DG._qtext(Q(0))),
+            'rn': dict(kind='rotated-normal', normal=_vec(0, 0, 1), angular_velocity_rad_s=_vec(0, 0, Q(1, 20))),
+        }
+        for name, (d0, d1) in edges:
+            inner = dict(kind='moving-ray-edge', rays=[ray(d0, omega, prior), ray(d1, omega, prior)])
+            constraints[name] = dict(kind='snapshot-rotated', snapshot_offset_s=DG._qtext(Q(1)),
+                                     angular_velocity_rad_s=_vec(*omega), constraint=inner)
+        cell = V.CartesianCell((Q(0), Q(0), Q(0)), (Q(1), Q(1), Q(1)))
+        literals = [('fp_nz', 1), ('fp_z', 1), ('rn', 1), ('e0', 1), ('e0', 1), ('e1', 1), ('e2', 1)]
+        plane_literals = [('fp_nz', 1), ('fp_z', 1), ('fp_neg', 1), ('rn', 1), ('e0', 1), ('e1', 1), ('e2', 1)]
+        return cell, literals, plane_literals, constraints, Q(1)
+
+    @staticmethod
+    def _run_with_logs(fn, cell, literals, constraints, time, *, max_bytes=1 << 30, log_work=True):
+        work_calls = []
+        decode_calls = [0]
+        orig_work = V._work
+        orig_decode = W._decode
+
+        @contextmanager
+        def logged_work(values, budget, *, pairs=0, convert_values=True):
+            work_calls.append((len(values), Counter(values), sum(V._bits(v) for v in values), pairs))
+            with orig_work(values, budget, pairs=pairs, convert_values=convert_values) as held:
+                yield held
+
+        def logged_decode(pair):
+            decode_calls[0] += 1
+            return orig_decode(pair)
+
+        budget = WorkBudget(max_bytes)
+        work_patch = mock.patch.object(V, '_work', logged_work) if log_work else mock.patch.object(
+            CZ.G.B, '_resident', CZ.G.B._resident)
+        with work_patch, mock.patch.object(W, '_decode', logged_decode):
+            with B._Arena(budget) as arena:
+                result = fn(cell, literals, constraints, time, arena)
+                work_units = arena.work_units
+            stats = budget.statistics()
+            return (result, work_calls, work_units, budget.peak_reserved_bytes,
+                    decode_calls[0], stats)
+
+    def test_certificate_and_plane_certificate_share_decodes_and_preserve_admissions(self):
+        cell, literals, plane_literals, constraints, time = self._fixture()
+        for fn, lits, expected_kind in (
+            (CZ.certificate, literals, 'exact-rigid-normal-cone-voxel-endpoint-zero-volume'),
+            (CZ.plane_certificate, plane_literals, 'exact-rigid-plane-voxel-endpoint-zero-volume'),
+        ):
+            for log_work in (True, False):
+                with self.subTest(fn=fn.__name__, log_work=log_work):
+                    DG._history_rows.clear()
+                    shared = self._run_with_logs(fn, cell, lits, constraints, time, log_work=log_work)
+                    self.assertIsNotNone(shared[0])
+                    self.assertEqual(shared[0]['kind'], expected_kind)
+                    self.assertGreater(shared[2], 0)
+                    self.assertEqual(shared[5]['reserved_bytes'], 0)
+                    self.assertEqual(shared[5]['refusals'], 0)
+                    if log_work:
+                        self.assertTrue(shared[1])
+
+                    expected_decodes = (
+                        4 + 4 + 6 + 3 * (4 + 2 * (6 + 4)) if fn is CZ.certificate
+                        else 4 + 4 + 4 + 6 + 3 * (4 + 2 * (6 + 4))
+                    )
+                    self.assertEqual(shared[4], expected_decodes)
+
+        miss_cell = V.CartesianCell((Q(-1), Q(-1), Q(-1)), (Q(1), Q(1), Q(1)))
+        with B._Arena(WorkBudget(1 << 30)) as arena:
+            self.assertIsNone(CZ.certificate(miss_cell, literals, constraints, time, arena))
+        with self.assertRaises(MemoryLimitError):
+            self._run_with_logs(CZ.certificate, cell, literals, constraints, time, max_bytes=80000)
 
 
 
