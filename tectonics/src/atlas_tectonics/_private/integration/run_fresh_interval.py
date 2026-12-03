@@ -1305,6 +1305,7 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
     memo_path = store_directory.with_name(wall_measures.pose_memo_name(store_directory.name))
     held = frozenset() if lineage is None else wall_measures.load_pose_memo(memo_path)
     record['compiled_clip'] = _compiled_clip_route()
+    record['compiled_leaf_jets'] = _compiled_leaf_jets_route(source_identity=identities['producer_identity'])
     guard.phase('advance-exactly-one-fresh-interval')
     # Unit A: the publications inside the advance enter their proofs for finish's width pass.
     from atlas_tectonics._private.integration import width_gate as WG       # function-local: not a pressure-startup module
@@ -1336,6 +1337,41 @@ def _compiled_clip_route():
     except Exception as error:  # the optional compiled route could not load
         route = 'unavailable: %s: %s' % (type(error).__name__, error)
     return {'route': route}
+
+
+def _compiled_leaf_jets_route(*, cache_root=None, enable=True, source_identity=None):
+    """Interval producers only: moving_interface_moments._compiled_leaf_factory compiled J-3 route.
+
+    On by default using a shared keyed cache under ``compiled_leaf_jets.default_cache_root()``
+    (outside pinned/hashed package trees), or an explicit ``ATLAS_J3_COMPILED_CACHE`` generation.
+    When ``source_identity`` is provided (e.g. ``identities['producer_identity']``), cache key
+    selection avoids reading or hashing kernel ``.py`` files on warm starts. Set
+    ``ATLAS_J3_COMPILED_CACHE=off`` (or ``0`` / ``disabled``, or ``enable=False``) to opt out
+    without importing Numba. Stores only path-free route and generation identifiers.
+    """
+    configured = os.environ.get('ATLAS_J3_COMPILED_CACHE')
+    if not enable or (configured is not None and configured.strip().lower() in ('off', '0', 'disabled')):
+        im = sys.modules.get('atlas_tectonics.integration.geometry.moving_interface_moments')
+        if im is not None:
+            im._compiled_leaf_factory = None
+        return {'route': 'disabled'}
+    j3_mod = None
+    try:
+        from atlas_tectonics._private.integration.geometry import compiled_leaf_jets as J3
+        j3_mod = J3
+        if configured:
+            route = J3.install()
+        else:
+            root = J3.default_cache_root() if cache_root is None else cache_root
+            cache_dir, _ = J3.ensure_warm_cache(root, source_identity=source_identity)
+            route = J3.install(cache_dir)
+        return {'route': route, 'generation': J3.installed_generation()}
+    except Exception as error:
+        im = sys.modules.get('atlas_tectonics.integration.geometry.moving_interface_moments')
+        if im is not None:
+            im._compiled_leaf_factory = None
+        reason = ('unavailable:' + type(error).__name__) if j3_mod is None else j3_mod.fallback_route_reason(error)
+        return {'route': reason, 'generation': None}
 
 
 def final_status(errors, mode, record=None):

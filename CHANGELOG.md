@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev124 - 2026-12-03
+
+- Use compiled limb arithmetic for eligible moving-interface leaves. Workers reuse a cache generation for each staged source location and stamp. Older generations remain on disk.
+
 ## 0.1.0.dev123 - 2026-12-02
 
 - Moving-face and moving-interface jets choose their arithmetic path once at construction.

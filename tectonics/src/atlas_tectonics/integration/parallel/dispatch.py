@@ -174,7 +174,7 @@ def _replace(source, target, tries=50, pause=0.02):
             time.sleep(pause)
 
 
-def _resource_report(directory, process, body_seconds=None, ledger_peak=None, *, batch=None):
+def _resource_report(directory, process, body_seconds=None, ledger_peak=None, *, batch=None, leaf_route=None):
     memory = process.memory_info()
     report = dict(pid=process.pid, create_time=process.create_time(),
         rss=memory.rss, peak_rss=getattr(memory, 'peak_wset', memory.rss))
@@ -187,9 +187,66 @@ def _resource_report(directory, process, body_seconds=None, ledger_peak=None, *,
     if ledger_peak is not None:
         # The largest accounted peak of a batch's child ledgers: for the report only.
         report['ledger_peak'] = ledger_peak
+    if leaf_route is not None:
+        report['leaf_route'] = leaf_route
     with (directory/'resource-next.json').open('wb') as stream:
         stream.write(canonical(report))
     _replace(directory/'resource-next.json', directory/'resource.json')
+
+
+def _select_leaf_cache_once():
+    """Select immutable ``(numba_cache_dir, cache_key)`` once per moving-interface session."""
+    raw = os.environ.get('ATLAS_J3_COMPILED_CACHE')
+    if raw is not None and raw.strip().lower() in ('off', '0', 'disabled'):
+        return None, None
+    try:
+        from atlas_tectonics._private.integration.geometry import compiled_leaf_jets as J3
+        if raw:
+            resolved = Path(raw).resolve()
+            expected_key = os.environ.get('ATLAS_J3_CACHE_KEY') or None
+            if not J3.is_safe_cache_dir(resolved) or not resolved.is_dir():
+                return None, None
+            if expected_key is not None and resolved.name != expected_key:
+                return None, None
+            return str(resolved), expected_key
+        info = J3.installed_info()
+        if info:
+            return info['cache_dir'], info['generation']
+        source_identity = os.environ.get('ATLAS_J3_SOURCE_IDENTITY') or None
+        cache_dir, cache_key = J3.ensure_warm_cache(J3.default_cache_root(), source_identity=source_identity)
+        return cache_dir, cache_key
+    except Exception:
+        return None, None
+
+
+_j3_route_attempted = False
+_j3_route_result = None
+
+
+def _compiled_leaf_jets_route():
+    """Moving-interface workers only: idempotently install J-3 hook from forwarded cache env."""
+    global _j3_route_attempted, _j3_route_result
+    if _j3_route_attempted:
+        return _j3_route_result
+    _j3_route_attempted = True
+    configured = os.environ.get('ATLAS_J3_COMPILED_CACHE')
+    if not configured or configured.strip().lower() in ('off', '0', 'disabled'):
+        _j3_route_result = None
+        return None
+    j3_mod = None
+    try:
+        from atlas_tectonics._private.integration.geometry import compiled_leaf_jets as J3
+        j3_mod = J3
+        _j3_route_result = J3.install()
+    except Exception as error:
+        from atlas_tectonics.integration.geometry import moving_interface_moments as IM
+        IM._compiled_leaf_factory = None
+        _j3_route_result = (
+            'unavailable:' + type(error).__name__
+            if j3_mod is None
+            else j3_mod.fallback_route_reason(error)
+        )
+    return _j3_route_result
 
 
 def worker_main(directory):
@@ -227,6 +284,8 @@ def worker_main(directory):
     other = None if 'other' not in inputs else _support(inputs['other'], request['other_support_id'], child_budget)
     body = []
     held = W.load_pose_memo(directory.parent/W.pose_memo_file)
+    if request.get('kind') != WALL_KIND and request.get('schema') != VOLUME_SCHEMA:
+        _compiled_leaf_jets_route()
     with ExecutionContext('reference') as context:
         def run(actual_budget):
             begun = time.perf_counter()
@@ -240,7 +299,7 @@ def worker_main(directory):
             stream.write(receipt)
     W.save_pose_memo(directory/W.pose_memo_added_file, held)
     try:
-        _resource_report(directory, process, body[0] if body else None)
+        _resource_report(directory, process, body[0] if body else None, leaf_route=_j3_route_result)
     except Exception:
         # The receipt is complete and verified. A late resource report proves
         # nothing more and must not turn a finished result into a decline.
@@ -287,7 +346,7 @@ def _batch_body(directory, process, binding, record):
         _complete(directory, binding_bytes, requests, inputs, context, observed,
                   batch_seconds=record.get('batch_seconds'), _binding=binding, _record=record)
     try:
-        _resource_report(directory, process, observed['body'], observed['peak'])
+        _resource_report(directory, process, observed['body'], observed['peak'], leaf_route=_j3_route_result)
     except Exception:
         pass    # as for a one-job worker: the completion is already verified
 
@@ -319,6 +378,8 @@ def _complete(directory, binding_bytes, requests, inputs, context, observed, *, 
         if requests[0].get('schema') == VOLUME_SCHEMA:
             from atlas_tectonics.integration.geometry.component_volume_parallel import component_answers
             return component_answers(requests, inputs, new_ledger, room, observed)
+        if not wall:
+            _compiled_leaf_jets_route()
         for index, request in enumerate(requests):
             if not wall and index and batch_seconds is not None and observed['body'] >= batch_seconds:
                 # Nothing of this suffix has started, including support/ledger preparation.
@@ -403,7 +464,7 @@ def _kept_worker(home, process):
             del binding_bytes, requests, inputs, record, binding
             gc.collect()
             try:
-                _resource_report(home, process, observed['body'], observed['peak'], batch=directory.name)
+                _resource_report(home, process, observed['body'], observed['peak'], batch=directory.name, leaf_route=_j3_route_result)
             except Exception:
                 pass    # the completion is already verified
             with (directory/'done').open('xb'):
@@ -415,11 +476,13 @@ def _kept_worker(home, process):
 class _Child:
     served = False    # a one-shot child is adopted only after its exit is confirmed
 
-    def __init__(self, directory, deadline, rss_limit, interval=None, kept=False):
+    def __init__(self, directory, deadline, rss_limit, interval=None, kept=False, leaf_cache=(None, None)):
         self.directory, self.deadline, self.rss_limit = directory, deadline, rss_limit
         # A kept worker serves one batch at a time: the session sets batch and baseline.
         self.kept, self.batch, self.baseline, self.rss, self.bad_end = kept, None, None, None, None
         self._served_batch = None
+        self._leaf_cache = leaf_cache
+        self.leaf_route = None
         self._retire = False
         self.stop_seconds = 0.0
         # None surveys the whole system in every round, as the one-job routes always did.
@@ -522,6 +585,10 @@ class _Child:
         peak = record.get('ledger_peak')
         if type(peak) is int and 0 <= peak < 1 << 62:
             self.ledger_peak = peak
+        leaf_route = record.get('leaf_route')
+        if (type(leaf_route) is str and len(leaf_route) <= 256
+                and (not self.kept or record.get('batch') == self._served_batch)):
+            self.leaf_route = leaf_route
 
     def _discover(self):
         import psutil
@@ -609,7 +676,9 @@ class _Child:
         return live, True
 
     def run(self, binding_bytes):
-        command, env = _worker_launch(self.directory)
+        numba_cache_dir, j3_cache_key = self._leaf_cache
+        command, env = _worker_launch(
+            self.directory, numba_cache_dir=numba_cache_dir, j3_cache_key=j3_cache_key)
         started = time.monotonic()
         launched = time.perf_counter()
         process = self._popen(command, env, subprocess.DEVNULL, subprocess.DEVNULL)
@@ -683,10 +752,12 @@ class _Child:
         self._served_batch = path.name
         started, launched = time.monotonic(), time.perf_counter()
         self.peak_rss, self.rss = 0, None
-        self.body_seconds = self.ledger_peak = None
+        self.body_seconds = self.ledger_peak = self.leaf_route = None
         try:
             if self.process is None:
-                command, env = _worker_launch(self.directory)
+                numba_cache_dir, j3_cache_key = self._leaf_cache
+                command, env = _worker_launch(
+                    self.directory, numba_cache_dir=numba_cache_dir, j3_cache_key=j3_cache_key)
                 self._popen(command, env, subprocess.PIPE, subprocess.PIPE)
                 threading.Thread(target=self._read_signals, args=(self.process.stdout,), daemon=True,
                                  name='atlas-kept-signal').start()
@@ -841,6 +912,8 @@ class InterfaceParallelSession:
         self.stats = dict(scanned=0, cheap=0, started=0, adopted=0, declined=0, peak_child_rss=0)
         self.last_error = None
         self.plan, self.outcomes, self.waits, self._events = {}, [], 0, []
+        if not hasattr(self, '_leaf_cache'):
+            self._leaf_cache = _select_leaf_cache_once()
 
     def prepare(self, jobs):
         self.prepared = True
@@ -1061,7 +1134,7 @@ class InterfaceParallelSession:
                         pass  # child's exact digest verification remains required
                 with (path/'binding.json').open('xb') as stream:
                     stream.write(binding.encoded)
-                child = _Child(path, self.timeout, CHILD_BASELINE+self.child_bytes)
+                child = _Child(path, self.timeout, CHILD_BASELINE+self.child_bytes, leaf_cache=self._leaf_cache)
                 dispatch = OwnedDispatch(binding)
                 token = canonical(request)
                 if token in self.jobs:
@@ -1281,7 +1354,7 @@ class _Served:
     def __init__(self, worker, path):
         self.worker, self.path = worker, path
         self.done = threading.Event()
-        self.elapsed = self.body_seconds = self.ledger_peak = None
+        self.elapsed = self.body_seconds = self.ledger_peak = self.leaf_route = None
         self.peak_rss, self.stop_seconds = 0, 0.0
 
     def run(self, binding_bytes):
@@ -1293,6 +1366,7 @@ class _Served:
         finally:
             self.elapsed, self.body_seconds, self.peak_rss = worker.elapsed, worker.body_seconds, worker.peak_rss
             self.ledger_peak = worker.ledger_peak
+            self.leaf_route = worker.leaf_route
 
     def stop(self):
         begun = time.perf_counter()
@@ -1516,6 +1590,8 @@ class BatchParallelSession(InterfaceParallelSession):
             kind = 'wall' if wall else 'interface'
         elif kind not in BATCH_KINDS:
             raise ValueError('batch kind must be volume, wall or interface')
+        self._leaf_cache_selected = (not wall and kind == 'interface')
+        self._leaf_cache = _select_leaf_cache_once() if self._leaf_cache_selected else (None, None)
         super().__init__(budget=budget, context=None, max_width_m3=max_width_m3, max_leaves=max_leaves,
                          child_bytes=child_bytes, predicate_units=predicate_units,
                          timeout_seconds=timeout_seconds)
@@ -1529,7 +1605,8 @@ class BatchParallelSession(InterfaceParallelSession):
         self.on_wait = self.on_finish = None
         self._pass_callbacks, self._pass_data = {}, {}
         self.cause = None       # why the session revoked itself, if it did
-        self.stats.update(jobs=0, results=0, decided=0, refused=0, retired=0, peak_child_ledger=0)
+        self.stats.update(jobs=0, results=0, decided=0, refused=0, retired=0, peak_child_ledger=0,
+                          leaf_route_fallback=0)
         if batch_seconds is not None:
             self.stats['returned'] = 0
         # Parent seconds spent on the optional route, for the scheduler's own accounting.
@@ -1549,7 +1626,7 @@ class BatchParallelSession(InterfaceParallelSession):
         if bucket is None:
             stats = dict(scanned=0, cheap=0, started=0, adopted=0, declined=0,
                          peak_child_rss=0, jobs=0, results=0, decided=0, refused=0,
-                         retired=0, peak_child_ledger=0)
+                         retired=0, peak_child_ledger=0, leaf_route_fallback=0)
             if self.keep:
                 stats['recycled'] = 0
             bucket = self._pass_data[pass_key] = dict(
@@ -2000,8 +2077,11 @@ class BatchParallelSession(InterfaceParallelSession):
                     stream.write(raw)
             with (path/'binding.json').open('xb') as stream:
                 stream.write(binding.encoded)
+            if kind == 'interface' and not self._leaf_cache_selected:
+                self._leaf_cache_selected = True
+                self._leaf_cache = _select_leaf_cache_once()
             if not self.keep:
-                child = _Child(path, timeout, CHILD_BASELINE+self.child_bytes, interval=SURVEY)
+                child = _Child(path, timeout, CHILD_BASELINE+self.child_bytes, interval=SURVEY, leaf_cache=self._leaf_cache)
             else:
                 if self._immediate_reuse:
                     worker = self._worker_for_successor()
@@ -2010,7 +2090,7 @@ class BatchParallelSession(InterfaceParallelSession):
                     home.mkdir()
                     with (home/'kept').open('xb'):
                         pass
-                    worker = _Child(home, timeout, CHILD_BASELINE+self.child_bytes, interval=SURVEY, kept=True)
+                    worker = _Child(home, timeout, CHILD_BASELINE+self.child_bytes, interval=SURVEY, kept=True, leaf_cache=self._leaf_cache)
                     if not self._immediate_reuse:
                         worker.baseline, baseline = baseline, None
                     self._homes += 1
@@ -2324,6 +2404,7 @@ class BatchParallelSession(InterfaceParallelSession):
         self._record_peak(pass_key, 'peak_child_ledger', child.ledger_peak or 0)
         self._record_stat(pass_key, 'retired')
         overhead_seconds = (batch.get('launch_seconds') or 0.0)+(batch.get('receive_seconds') or 0.0)+batch['adopt_seconds']
+        leaf_route = getattr(child, 'leaf_route', None)
         row = dict(index=batch['index'], jobs=len(batch['tokens']), results=batch['results'],
             decided=batch['decided'], adopted=batch['adopted'], declined=batch['declined'],
             failed=batch['failed'], total_seconds=child.elapsed, body_seconds=child.body_seconds,
@@ -2331,7 +2412,10 @@ class BatchParallelSession(InterfaceParallelSession):
             start_seconds=batch.get('start_seconds'),
             receive_seconds=batch.get('receive_seconds'), stop_seconds=child.stop_seconds,
             avoided_seconds=batch['avoided_seconds'], overhead_seconds=overhead_seconds,
-            **({'returned': batch['returned']} if 'returned' in batch else {}))
+            **({'returned': batch['returned']} if 'returned' in batch else {}),
+            **({'leaf_route': leaf_route} if leaf_route is not None else {}))
+        if leaf_route is not None and leaf_route.startswith('unavailable:'):
+            self._record_stat(pass_key, 'leaf_route_fallback')
         self.log.append(row)
         if pass_key is not None:
             self._pass_bucket(pass_key)['log'].append(row)

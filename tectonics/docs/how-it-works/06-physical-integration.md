@@ -2115,6 +2115,55 @@ tighten rectangle-tagged coordinates in place without list churn and accumulate
 line and arc moments directly. Each result, enclosure and refusal is the same
 as before.
 
+An external compiled leaf route in `_private/integration/geometry/`
+(`compiled_leaf_limbs.py` and `compiled_leaf_jets.py`) accelerates moving-interface
+leaf arithmetic behind the single `moving_interface_moments.integrate` driver via
+its `_compiled_leaf_factory` module switch (`None` on plain module import, enabled
+by default for interval producers and eligible moving-interface worker sessions), while
+keeping geometry setup, exact $t = 0$ rational closures, certified event splitting,
+`WorkBudget` charges, fallback recursion, and exact `Decimal` / `_Jets` parity in
+the core driver. When installed, `make_leaf_evaluator` returns `(eval_leaf,
+enclose_leaf)` to replace only the per-leaf jet evaluation and interval enclosure
+work inside `leaf()`, accelerating five leaf-interior operation groups over fixed
+`11`-element little-endian base-$10^9$ `int64` limb vectors (`PREC = 80` digits
+across `[ETINY, EMAX] = [-1000078, 999999]`, `EMIN = -999999`, directed
+`ROUND_FLOOR`/`ROUND_CEILING` rounding, sticky-bit outward tie rounding in
+`_finish_sticky_n`, and Knuth Algorithm D division): scalar/interval primitives
+(`_iszero`, `_rec_eq`, `cmp`, `add_interval`, `sub_interval`, `neg_interval`,
+`mul_interval`, `div_interval`), jet vector arithmetic (`_jet_is_zero`,
+`_zero_jet`, `_copy_jet`, `jet_add`, `jet_sub`, `jet_neg`, `jet_mul`,
+`jet_div`, `jet_scale_pair`), Taylor square-root tails (`_jet_sqrt_tail`), and
+the batched rotated-jet transform (`rotated_limb_jets_kernel` with a bounded
+`16 MiB` `_ROTATION_TABLE` cache). Fixed `int64[11]` arrays represent directed
+`[lo, hi]` intervals without per-operand Python `Decimal` boxing inside Numba,
+while unsupported inputs, non-finite values, exponents outside range, straddling
+predicates, or unsupported `k = 1..12` square-root tails signal a clean per-leaf
+fallback to `Decimal` / `_Jets` (no speculative host pre-conversion when an
+operand overflows or falls outside the limb range).
+
+Cache generation, provenance, and runtime activation stay separate:
+build/qualification uses `prewarm_cache()`, `verify_cache_dir()`, and
+`_self_test()` to populate `<cache_root>/<cache_key>` outside pinned/hashed
+package trees and seal `.nbi`/`.nbc` `artifact_sha256` digests in
+`cache-provenance.json`; producer setup (`_compiled_leaf_jets_route()`) and
+eligible moving-interface sessions (`BatchParallelSession` with `kind == 'interface'`,
+`InterfaceParallelSession`) use `ensure_warm_cache()` over the shared user cache root
+(`default_cache_root()`) to warm a missing generation once per key in a clean
+subprocess and activate `J-3` by default unless `ATLAS_J3_COMPILED_CACHE` is set
+to `'off'`, `'0'`, or `'disabled'`. `BatchParallelSession` selects the immutable
+cache generation once (`_select_leaf_cache_once()`), `worker_bootstrap.clean_child_env()`
+strips ambient `NUMBA_*`/`ATLAS_J3_*` and forwards only explicit verified cache
+variables into moving-interface workers (wall, pressure-wall, and component-volume
+workers never load it), and `compiled_leaf_jets.install()` validates only the cheap path, key, and `.nbi`/`.nbc`
+load boundary via `cache_load_only()` before locking via `disable_compile()` — without
+runtime file hashing, directory walks, or `_self_test()`. By owner decision, the
+compiled generation is outside the run's source binding and is not re-verified after
+build. If worker installation fails, `_compiled_leaf_factory` is cleared to
+`None`, the worker reports a stable path-free fallback code (such as
+`'unavailable:cache_miss'`) as `leaf_route` in `_resource_report`, and
+`BatchParallelSession` records `row['leaf_route']` and increments
+`stats['leaf_route_fallback']`.
+
 ### Refine only the geometric bounds that need it
 
 [Plan19](../../optimisation/workbench/plan19/README.md) uses tighter bounds and an

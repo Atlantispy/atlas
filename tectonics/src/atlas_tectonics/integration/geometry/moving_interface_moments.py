@@ -724,6 +724,7 @@ def _chart(first, second, omega, outward_sign, bounds, J, arena, *, preposed=Non
 
 
 _constraint_key, _EDGE_CLASS = T._constraint_key, T._EDGE_CLASS   # A-16: one copy, in T
+_compiled_leaf_factory = None  # set only by _private/integration/geometry/compiled_leaf_jets.install()
 
 
 def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
@@ -1046,6 +1047,44 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             arena.keep((),2)
             start_cache[key]=result
             return result
+
+        leaf_pair = None if _compiled_leaf_factory is None else _compiled_leaf_factory(
+            layer=layer,
+            first=first,
+            second=second,
+            outward_sign=outward_sign,
+            omega=omega,
+            constraints=constraints,
+            cuts=cuts,
+            cut_signs=cut_signs,
+            fixed=fixed,
+            rectangle=rectangle,
+            clip_edges=clip_edges,
+            ordered_all=ordered_all,
+            ordered_rank=ordered_rank,
+            ordered_sections=ordered_sections,
+            ordered_voxels=ordered_voxels,
+            unique_ordered_cuts=unique_ordered_cuts,
+            edge_order=edge_order,
+            path_record=path_record,
+            interface_record=interface_record,
+            physical_plane_keys=physical_plane_keys,
+            ray_paths=ray_paths,
+            iface_ray_paths=iface_ray_paths,
+            axial_planes=axial_planes,
+            ray_rates=ray_rates,
+            factor_all_none=factor_all_none,
+            factor_cache=factor_cache,
+            fixed_lines=fixed_lines,
+            corner_cache=corner_cache,
+            ray_prefix=ray_prefix,
+            coincident_start=coincident_start,
+            exact_start_zero=exact_start_zero,
+            exact_coefficients=exact_coefficients,
+            numerator_exact=numerator_exact,
+            J=J,
+            arena=arena,
+        )
 
         def evaluate(bounds, reference, time_radius=None, known=None, event=None, start=False):
             # ``start``: this evaluation belongs to a leaf beginning at t=0,
@@ -1574,6 +1613,13 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             try:
                 middle, time_radius = (a+b)/2, (b-a)/2
                 reference = {}
+                if leaf_pair is not None:
+                    eval_leaf, enclose_leaf = leaf_pair
+                    coefficients = eval_leaf((middle, middle), reference, known=known, start=a==0)
+                    with arena.resource.reserve(4096+256*(ORDER+1)*len(reference),
+                                                category='moving-interface-midpoint-jets'):
+                        derivatives = eval_leaf((a, b), reference, time_radius, known=known, event=event, start=a==0)
+                    return enclose_leaf(original, coefficients, derivatives, time_radius), None
                 coefficients = evaluate((middle, middle), reference, known=known, start=a==0)
                 with arena.resource.reserve(4096+256*(ORDER+1)*len(reference),
                                             category='moving-interface-midpoint-jets'):
