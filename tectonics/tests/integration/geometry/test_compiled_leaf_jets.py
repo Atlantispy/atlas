@@ -474,6 +474,240 @@ print(json.dumps(RFI._compiled_leaf_jets_route()))
         self.assertEqual(len(fallback['rows']), 1)
         self.assertEqual(fallback['rows'][0]['leaf_route'], 'unavailable:cache_miss')
 
+    def test_lazy_cut_normals(self) -> None:
+        got = _run_child(
+            '''
+from fractions import Fraction as Q
+from types import SimpleNamespace
+import traceback
+from unittest import mock
+from atlas_tectonics.integration.geometry import (
+    differential_geometry as D,
+    moving_face_moments as T,
+    moving_interface_moments as IM,
+    volume_bounds as B,
+)
+from atlas_tectonics.integration.resources import (
+    MemoryLimitError,
+    PredicateWorkLimitError,
+    WorkBudget,
+)
+from atlas_tectonics._private.integration.geometry import compiled_leaf_jets as J3
+
+def _dvec(v):
+    return D._store_vec(tuple(Q(x) for x in v))
+
+def _snap(value):
+    if isinstance(value, tuple):
+        return [_snap(v) for v in value]
+    if hasattr(value, 'is_signed'):
+        return [str(value), bool(value.is_signed())]
+    return [value.numerator, value.denominator] if hasattr(value, 'numerator') and hasattr(value, 'denominator') else str(value)
+
+layer = SimpleNamespace(top_radius_m=Q(10), bottom_radius_m=Q(8))
+omega_i = (Q(1, 15), 0, Q(1, 20))
+widths = (Q(1, 10000), Q(1, 10000))
+_fb = lambda t0, t1, level: ((Q(-10), Q(10)), (Q(-10), Q(10)))
+
+# (b) Early exit on c_early skips unused cut normal c_skip
+cell_early = SimpleNamespace(
+    basis=((1, 0, 0), (0, 1, 0), (0, 0, 1)),
+    origin_m=(Q(0), Q(0), Q(0)),
+    lower_m=(Q(-3), Q(-3), Q(7)),
+    upper_m=(Q(3), Q(3), Q(11)),
+)
+first_early = {'direction': _dvec((1, 0, 3)), 'angular_velocity_rad_s': _dvec((0, 0, Q(1, 20))), 'prior_rotations': ()}
+second_early = {'direction': _dvec((0, 1, 3)), 'angular_velocity_rad_s': _dvec((0, Q(1, 30), 0)), 'prior_rotations': ()}
+c_early = {'kind': 'rotated-normal', 'normal': _dvec((-10, 0, 0)), 'angular_velocity_rad_s': _dvec((0, 0, Q(1, 25)))}
+c_skip = {'kind': 'rotated-normal', 'normal': _dvec((0, 1, 0)), 'angular_velocity_rad_s': _dvec((0, 0, Q(1, 17)))}
+cons_early = {'c_early': c_early, 'c_skip': c_skip}
+lits_early = (('c_early', 1), ('c_skip', 1))
+
+# (c) reduced_line cut c_red entering active populates world_normals for later rearrange() on c_lat
+cell_red = SimpleNamespace(
+    basis=((1, 0, 0), (0, 1, 0), (0, 0, 1)),
+    origin_m=(Q(0), Q(0), Q(0)),
+    lower_m=(Q(1), Q(1), Q(7)),
+    upper_m=(Q(3), Q(3), Q(11)),
+)
+first_red = {'direction': _dvec((1, 0, 3)), 'angular_velocity_rad_s': _dvec((0, 0, Q(1, 10))), 'prior_rotations': ()}
+second_red = {'direction': _dvec((0, 1, 3)), 'angular_velocity_rad_s': _dvec((0, 0, Q(1, 10))), 'prior_rotations': ()}
+c_red = {'kind': 'rotated-normal', 'normal': _dvec((-3, -3, 1)), 'angular_velocity_rad_s': _dvec((0, 0, Q(1, 20)))}
+c_lat = {'kind': 'rotated-normal', 'normal': _dvec((1, -1, 0)), 'angular_velocity_rad_s': _dvec((0, 0, Q(1, 20)))}
+cons_red = {'c_red': c_red, 'c_lat': c_lat}
+lits_red = (('c_red', 1), ('c_lat', -1))
+
+# (d) Mid-clip PredicateWorkLimitError / MemoryLimitError inside line_for -> _normal / _limb_normal
+c_ok = {'kind': 'rotated-normal', 'normal': _dvec((1, 0, 0)), 'angular_velocity_rad_s': _dvec((0, 0, Q(1, 25)))}
+c_boom = {
+    'kind': 'snapshot-rotated',
+    'snapshot_offset_s': D._qtext(Q(1, 100)),
+    'angular_velocity_rad_s': _dvec((Q(1, 30), 0, Q(1, 17))),
+    'constraint': {'kind': 'rotated-normal', 'normal': _dvec((0, 1, 0)), 'angular_velocity_rad_s': _dvec((0, Q(1, 19), Q(1, 23)))},
+}
+cons_abort = {'c_ok': c_ok, 'c_boom': c_boom}
+lits_abort = (('c_ok', 1), ('c_boom', 1))
+
+def _run_case(cell, first, second, cons, lits, max_leaves, *, mark_key=None):
+    D._ROTATION_TABLE.clear()
+    seen = []
+    cpf_hits = []
+    red_hits = []
+    marks = []
+    orig_tn = T._normal
+    orig_ln = J3._limb_normal
+    orig_cpf = IM._common_plane_factor
+    orig_red = IM._reduced_normal_admitted
+    budget = WorkBudget(64 << 20, max_predicate_work_units=1 << 28)
+    arena_holder = [None]
+
+    def spy_tn(c, bounds, J, arena, **kw):
+        for k, v in cons.items():
+            if c is v:
+                seen.append(k)
+                if k == mark_key and arena_holder[0] is not None:
+                    marks.append((arena_holder[0].work_units, budget.peak_reserved_bytes))
+        return orig_tn(c, bounds, J, arena, **kw)
+
+    def spy_ln(be, c, bounds, J, arena, **kw):
+        for k, v in cons.items():
+            if c is v:
+                seen.append(k)
+                if k == mark_key and arena_holder[0] is not None:
+                    marks.append((arena_holder[0].work_units, budget.peak_reserved_bytes))
+        return orig_ln(be, c, bounds, J, arena, **kw)
+
+    def spy_cpf(*args):
+        res = orig_cpf(*args)
+        if res is not None:
+            cpf_hits.append(True)
+        return res
+
+    def spy_red(*args):
+        red_hits.append(True)
+        return orig_red(*args)
+
+    with mock.patch.object(T, '_normal', side_effect=spy_tn), \\
+         mock.patch.object(J3, '_limb_normal', side_effect=spy_ln), \\
+         mock.patch.object(IM, '_common_plane_factor', side_effect=spy_cpf), \\
+         mock.patch.object(IM, '_reduced_normal_admitted', side_effect=spy_red):
+        with B._Arena(budget) as arena:
+            arena_holder[0] = arena
+            res = IM.integrate(
+                layer=layer, cell=cell, first=first, second=second, outward_sign=1,
+                omega=omega_i, constraints=cons, literals=lits, duration=Q(1, 100),
+                widths=widths, max_leaves=max_leaves, fallback=_fb, arena=arena,
+            )
+    return {
+        'res': _snap(res),
+        'wu': arena.work_units,
+        'peak': budget.peak_reserved_bytes,
+        'seen': seen,
+        'cpf_hits': len(cpf_hits),
+        'red_hits': len(red_hits),
+        'marks': marks,
+    }
+
+def _run_abort(exc_cls, max_bytes, max_wu):
+    D._ROTATION_TABLE.clear()
+    budget = WorkBudget(max_bytes, max_predicate_work_units=max_wu)
+    orig_tn = T._normal
+    orig_ln = J3._limb_normal
+    in_cut = []
+    raised = False
+    frames = []
+
+    def spy_tn(c, bounds, J, arena, **kw):
+        if c is c_boom:
+            in_cut.append('c_boom')
+        return orig_tn(c, bounds, J, arena, **kw)
+
+    def spy_ln(be, c, bounds, J, arena, **kw):
+        if c is c_boom:
+            in_cut.append('c_boom')
+        return orig_ln(be, c, bounds, J, arena, **kw)
+
+    try:
+        with mock.patch.object(T, '_normal', side_effect=spy_tn), \\
+             mock.patch.object(J3, '_limb_normal', side_effect=spy_ln):
+            with B._Arena(budget) as arena:
+                IM.integrate(
+                    layer=layer, cell=cell_red, first=first_early, second=second_early, outward_sign=1,
+                    omega=omega_i, constraints=cons_abort, literals=lits_abort, duration=Q(1, 100),
+                    widths=widths, max_leaves=2, fallback=_fb, arena=arena,
+                )
+    except exc_cls as exc:
+        raised = True
+        frames = [f.name for f in traceback.extract_tb(exc.__traceback__)]
+    return {
+        'raised': raised,
+        'reserved_bytes': budget.reserved_bytes,
+        'in_cut': in_cut,
+        'frames': frames,
+    }
+
+with mock.patch.object(D, 'ROTATION_TABLE_CAP_BYTES', 16 << 20):
+    IM._compiled_leaf_factory = None
+    im_early = _run_case(cell_early, first_early, second_early, cons_early, lits_early, 4)
+    im_red = _run_case(cell_red, first_red, second_red, cons_red, lits_red, 2)
+    im_abort_base = _run_case(cell_red, first_early, second_early, cons_abort, lits_abort, 2, mark_key='c_boom')
+    im_wu_abort = _run_abort(PredicateWorkLimitError, 64 << 20, im_abort_base['marks'][0][0] + 500)
+    im_mem_abort = _run_abort(MemoryLimitError, im_abort_base['marks'][0][1] + 5000, 1 << 28)
+
+    J3.install(os.environ['TEST_J3_CACHE'])
+    j3_early = _run_case(cell_early, first_early, second_early, cons_early, lits_early, 4)
+    j3_red = _run_case(cell_red, first_red, second_red, cons_red, lits_red, 2)
+    j3_abort_base = _run_case(cell_red, first_early, second_early, cons_abort, lits_abort, 2, mark_key='c_boom')
+    j3_wu_abort = _run_abort(PredicateWorkLimitError, 64 << 20, j3_abort_base['marks'][0][0] + 500)
+    j3_mem_abort = _run_abort(MemoryLimitError, j3_abort_base['marks'][0][1] + 5000, 1 << 28)
+
+print(json.dumps({
+    'im_early': im_early,
+    'j3_early': j3_early,
+    'im_red': im_red,
+    'j3_red': j3_red,
+    'im_abort_base': im_abort_base,
+    'j3_abort_base': j3_abort_base,
+    'im_wu_abort': im_wu_abort,
+    'im_mem_abort': im_mem_abort,
+    'j3_wu_abort': j3_wu_abort,
+    'j3_mem_abort': j3_mem_abort,
+}))
+''',
+            env_updates={
+                'TEST_J3_CACHE': self._cache_dir,
+                'ATLAS_J3_CACHE_KEY': self._cache_key,
+                'NUMBA_CACHE_DIR': self._cache_dir,
+            },
+        )
+        for key in ('res', 'wu', 'peak'):
+            self.assertEqual(got['j3_early'][key], got['im_early'][key])
+            self.assertEqual(got['j3_red'][key], got['im_red'][key])
+            self.assertEqual(got['j3_abort_base'][key], got['im_abort_base'][key])
+        self.assertIn('c_early', got['im_early']['seen'])
+        self.assertIn('c_early', got['j3_early']['seen'])
+        self.assertNotIn('c_skip', got['im_early']['seen'])
+        self.assertNotIn('c_skip', got['j3_early']['seen'])
+        self.assertIn('c_red', got['im_red']['seen'])
+        self.assertIn('c_red', got['j3_red']['seen'])
+        self.assertGreaterEqual(got['im_red']['red_hits'], 1)
+        self.assertGreaterEqual(got['im_red']['cpf_hits'], 1)
+        self.assertGreaterEqual(got['j3_red']['cpf_hits'], 1)
+        for abort_key, expected_site in (
+            ('im_wu_abort', ('clip', 'line_for', '_normal')),
+            ('im_mem_abort', ('clip', 'line_for', '_normal')),
+            ('j3_wu_abort', ('clip', 'line_for', '_limb_normal')),
+            ('j3_mem_abort', ('clip', 'line_for', '_limb_normal')),
+        ):
+            self.assertTrue(got[abort_key]['raised'], abort_key)
+            self.assertEqual(got[abort_key]['reserved_bytes'], 0, abort_key)
+            self.assertEqual(got[abort_key]['in_cut'], ['c_boom'], abort_key)
+            frames = [f for f in got[abort_key]['frames'] if f not in ('__call__', '_mock_call', '_execute_mock_call', 'spy_tn', 'spy_ln')]
+            self.assertTrue(
+                any(tuple(frames[i:i + 3]) == expected_site for i in range(len(frames) - 2)),
+                (abort_key, expected_site, got[abort_key]['frames']),
+            )
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

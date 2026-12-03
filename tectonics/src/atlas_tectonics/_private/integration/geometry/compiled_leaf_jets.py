@@ -1712,7 +1712,7 @@ def make_leaf_evaluator(
     outward_sign,
     omega,
     constraints,
-    cuts,
+    cut_specs,
     cut_signs,
     fixed,
     rectangle,
@@ -1847,17 +1847,6 @@ def make_leaf_evaluator(
                 voxel_specs[vname] = (jets, offset)
 
         world_normals = {}
-        cut_specs = {}
-        for name, sign, constraint in cuts:
-            normal, offset = _limb_normal(backend, constraint, bounds, J, arena, ikey=limb_ikey)
-            world_normals[name] = normal
-            red = reduced_line(name, normal, sign)
-            if red is not None:
-                cut_specs.pop(name, None)
-                lines[name] = red
-            else:
-                lines.pop(name, None)
-                cut_specs[name] = (normal, offset, sign)
 
         def line_for(name):
             res = lines.get(name)
@@ -1871,8 +1860,12 @@ def make_leaf_evaluator(
                     jets, offset = voxel_specs[name]
                     res = pull(jets, offset)
             else:
-                normal, offset, s = cut_specs[name]
-                res = tuple(backend.jet_scale_q(q, s) for q in pull(normal, offset))
+                sign, constraint = cut_specs[name]
+                normal, offset = _limb_normal(backend, constraint, bounds, J, arena, ikey=limb_ikey)
+                world_normals[name] = normal
+                res = reduced_line(name, normal, sign)
+                if res is None:
+                    res = tuple(backend.jet_scale_q(q, sign) for q in pull(normal, offset))
             lines[name] = res
             return res
 
@@ -1903,10 +1896,10 @@ def make_leaf_evaluator(
         def rearrange(name, active, value):
             nonlocal face_normal, world_rays
             if not start:
-                if not backend.iv_straddles_zero(value[0]) or name not in world_normals:
+                if not backend.iv_straddles_zero(value[0]) or name not in cut_specs:
                     return value
             else:
-                if name not in world_normals or coincident_start(name) is not None:
+                if name not in cut_specs or coincident_start(name) is not None:
                     return value
                 if not backend.iv_straddles_zero(value[0]):
                     return value
@@ -1915,7 +1908,7 @@ def make_leaf_evaluator(
                 return value
             cached_edges = rearrange_active_cache.get(active)
             if cached_edges is None:
-                cut_edges = tuple(e for e in unique_ordered_cuts if e in active and e in world_normals)
+                cut_edges = tuple(e for e in unique_ordered_cuts if e in active)
                 section_edges = tuple(s for s in ordered_sections if s in active)
                 cached_edges = rearrange_active_cache[active] = (cut_edges, section_edges)
             else:

@@ -757,11 +757,12 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
         # Loops over active edges visit them in the order of their constraints' numbers, never of their names
         # (a geometric order). A cut is a name, a sign and a record, and no two cuts share both, so no two keys tie.
         cut_signs = {}
+        cut_specs = {}
         edge_keys = {}
         for name, sign, item in cuts:
             cut_signs.setdefault(name, sign)
+            cut_specs[name] = (sign, item)
             edge_keys.setdefault(name, (0, _constraint_key(item), sign))
-        cut_names = frozenset(cut_signs)
 
         def edge_order(name):
             if isinstance(name, tuple):
@@ -888,7 +889,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
         def exact_coefficients(name,active):
             # The world predicate must have exactly the chart line's scale.
             # Cone/flow cuts use a different normalisation, so decline here.
-            if name not in cut_names and not (isinstance(name,tuple) and name[0]=='voxel'):
+            if name not in cut_specs and not (isinstance(name,tuple) and name[0]=='voxel'):
                 return None
             key=name,active
             if key in endpoint_coefficients:
@@ -938,7 +939,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             # f=g/det at the vertex of two actual planes on the moving face:
             # g and det are ENTIRE in time (rotations only), so their exact
             # Maclaurin prefix stays useful beyond a near-initial pole of f.
-            if name not in cut_names and not (isinstance(name,tuple) and name[0]=='voxel'):
+            if name not in cut_specs and not (isinstance(name,tuple) and name[0]=='voxel'):
                 return None
             key=name,active
             if key in numerator_cache:
@@ -1055,7 +1056,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             outward_sign=outward_sign,
             omega=omega,
             constraints=constraints,
-            cuts=cuts,
+            cut_specs=cut_specs,
             cut_signs=cut_signs,
             fixed=fixed,
             rectangle=rectangle,
@@ -1120,17 +1121,6 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                 else:
                     voxel_specs[vname] = (jets, offset)
             world_normals = {}
-            cut_specs = {}
-            for name, sign, constraint in cuts:
-                normal, offset = T._normal(constraint, bounds, J, arena)
-                world_normals[name] = normal
-                red = reduced_line(name, normal, sign)
-                if red is not None:
-                    cut_specs.pop(name, None)
-                    lines[name] = red
-                else:
-                    lines.pop(name, None)
-                    cut_specs[name] = (normal, offset, sign)
             def line_for(name):
                 res = lines.get(name)
                 if res is not None:
@@ -1143,8 +1133,12 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                         jets, offset = voxel_specs[name]
                         res = pull(jets, offset)
                 else:
-                    normal, offset, s = cut_specs[name]
-                    res = tuple(J.scale(q, s) for q in pull(normal, offset))
+                    sign, constraint = cut_specs[name]
+                    normal, offset = T._normal(constraint, bounds, J, arena)
+                    world_normals[name] = normal
+                    res = reduced_line(name, normal, sign)
+                    if res is None:
+                        res = tuple(J.scale(q, sign) for q in pull(normal, offset))
                 lines[name] = res
                 return res
             # A sign certified on a containing time leaf for the identical
@@ -1169,10 +1163,10 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                 nonlocal face_normal, world_rays
                 if not start:
                     v0 = value[0]
-                    if v0[0] > 0 or v0[1] < 0 or name not in world_normals:
+                    if v0[0] > 0 or v0[1] < 0 or name not in cut_specs:
                         return value
                 else:
-                    if name not in world_normals or coincident_start(name) is not None:
+                    if name not in cut_specs or coincident_start(name) is not None:
                         return value
                     # The correlated form only refines an AMBIGUOUS enclosure. A
                     # strict sign on the whole leaf needs no second evaluation.
@@ -1184,7 +1178,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                     return value
                 cached_edges = rearrange_active_cache.get(active)
                 if cached_edges is None:
-                    cut_edges = tuple(e for e in unique_ordered_cuts if e in active and e in world_normals)
+                    cut_edges = tuple(e for e in unique_ordered_cuts if e in active)
                     section_edges = tuple(s for s in ordered_sections if s in active)
                     cached_edges = rearrange_active_cache[active] = (cut_edges, section_edges)
                 else:
