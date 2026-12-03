@@ -4,6 +4,7 @@ Never a material debit, wall/flux certificate, approximate sign decision or
 universal zero-volume solver. Unsupported or inconclusive queries decline.
 SPDX-License-Identifier: AGPL-3.0-only
 """
+from contextlib import ExitStack
 from fractions import Fraction as Q
 from itertools import combinations
 
@@ -81,6 +82,34 @@ def projection_bounds(u, theta, g, arena, *, order=8, carry=None):
             bc = sorted(B*x for x in cosine)
             ds = sorted(D*x for x in sinc)
             return A+bc[0]+ds[0], A+bc[1]+ds[1]
+
+
+class BoundsMemo:
+    """projection_bounds pairs of one caller pass, by exact (u, theta, g, order).
+
+    The enclosure is a pure exact function of that key, so a held pair is the
+    pair a new call would return. Each kept pair is booked on ``owner`` (an
+    arena that outlives the pass) with its key, or not kept if that is refused;
+    a hit charges no work. No carry is held: a higher order after a hit runs
+    the whole series again.
+    """
+    __slots__ = ('pairs', 'owner')
+
+    def __init__(self, owner):
+        self.pairs, self.owner = {}, owner
+
+    def bounds(self, u, theta, g, arena, order, carry):
+        key = u, theta, g, order
+        try:
+            return self.pairs[key]
+        except KeyError:
+            pair = projection_bounds(u, theta, g, arena, order=order, carry=carry)
+        size = G.B._keep_bytes((*u, *theta, *g, *(pair or ())), 6)
+        with ExitStack() as admission:   # optional: an unfunded pair is not kept and counts no refusal
+            if admission.enter_context(self.owner.resource.try_reserve(size, category='differential-cone-bounds-memo')):
+                self.owner.stack.enter_context(admission.pop_all())
+                self.pairs[key] = pair
+        return pair
 
 
 # The reference series and products as loaded; a wrapped or replaced one keeps
@@ -180,7 +209,7 @@ def plane_certificate(cell, literals, constraints, time, arena, *, detail=None):
     return None
 
 
-def certificate(cell, literals, constraints, time, arena, *, detail=None):
+def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds_memo=None):
     """Prove endpoint cone intersect voxel has zero volume, or return None.
 
     For independent signed normal rows m_i, signed adjugate columns g_j obey
@@ -244,6 +273,7 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None):
                 carries = tuple({} for _ in generators)   # one per (u, g): sABD depends on both
                 for order in ORDERS:
                     bounds = tuple(projection_bounds(u, theta, g, arena, order=order, carry=c)
+                                   if bounds_memo is None else bounds_memo.bounds(u, theta, g, arena, order, c)
                                    for g, c in zip(generators, carries, strict=True))
                     if any(pair is None for pair in bounds):
                         break

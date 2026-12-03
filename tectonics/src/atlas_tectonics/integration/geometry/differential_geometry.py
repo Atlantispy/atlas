@@ -3184,7 +3184,7 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
     return issued
 
 
-def _growth_chart_empty(region, old_time, grid, arena, budget, *, _radial_cache=None):
+def _growth_chart_empty(region, old_time, grid, arena, budget, *, _radial_cache=None, _bounds_memo=None):
     """Exact proof that a carried chart's cone has zero volume at the parent end instant.
 
     Returns the certificate name or None. See the growth_successor transform docstring.
@@ -3228,7 +3228,8 @@ def _growth_chart_empty(region, old_time, grid, arena, budget, *, _radial_cache=
         for level in (0, 16, 32):
             detail = {}
             bounds, _, _, _ = _component_volume_certificate(layer, box, literals, inner, old_time, level,
-                                                            arena, detail=detail, _radial=radial)
+                                                            arena, detail=detail, _radial=radial,
+                                                            _bounds_memo=_bounds_memo)
             if bounds[1] == 0:
                 zero = True
                 break
@@ -3257,13 +3258,15 @@ def _growth_drop_empty_charts(regions, step, old_time, grid_lines, collar, budge
     prefixes = []
     radial_cache = {}
     with B._Arena(budget) as arena:
+        from atlas_tectonics.integration.geometry.cone_zero import BoundsMemo
+        bounds_memo = BoundsMemo(arena)   # charts share literal triples and the voxels one basis
         ordered = [(_owned_order_key(region, lambda row: _region_order_key(
             row, step, None, (lines, origin, basis)), budget), key, region) for key, region in regions.items()]
         ordered.sort(key=lambda item: item[0].value, reverse=True)
         while ordered:
             _key_owner, key, region = ordered.pop()
             if _growth_chart_empty(region, old_time, grid, arena, budget,
-                                   _radial_cache=radial_cache) is None:
+                                   _radial_cache=radial_cache, _bounds_memo=bounds_memo) is None:
                 kept[key] = region
                 # Retain only the paid layer/class prefix; release the full key.
                 prefixes.append(_owned_order_key(region['radial_layer'],
@@ -5410,7 +5413,7 @@ def _component_interior_cube(layer, cell, literals, posed, mask, arena, centre):
 
 def _component_volume_leaf(layer, cell, literals, constraints, time, level, arena, *, witness_point=False,
                            detail=None, _clip_arena=None, _posed=None, _mask=0, _radial=None, _cone_query=None,
-                           _loose_witness=False):
+                           _loose_witness=False, _bounds_memo=None):
     clipping = arena if _clip_arena is None else _clip_arena
     minimum, maximum = cell._radial_bounds() if _radial is None else _radial
     lower2, upper2 = layer.bottom_radius_m**2, layer.top_radius_m**2
@@ -5420,7 +5423,8 @@ def _component_volume_leaf(layer, cell, literals, constraints, time, level, aren
     # wall area/flux, change material accounts, or recur on every child.
     if detail is not None and level == 0:
         from atlas_tectonics.integration.geometry.cone_zero import certificate
-        if certificate(cell, literals, constraints, time, arena, detail=detail) is not None:
+        if certificate(cell, literals, constraints, time, arena, detail=detail,
+                       bounds_memo=_bounds_memo) is not None:
             return ((Q(0), Q(0)), None) if witness_point else (Q(0), Q(0))
     contained = _mask == (1 << len(literals))-1
     zero_certificate = None if contained else _corotating_plane_pair_zero_volume(cell, literals, constraints, arena, _query=_cone_query)
@@ -5596,7 +5600,7 @@ def _padded_box_contained(cell, normal, error, offset, sign, arena):
 
 def _component_volume_certificate(layer, cell, literals, constraints, time, level, arena, *,
                                   detail=None, _clip_arena=None, mask=0, _cone_query=None,
-                                  _loose_witness=False, _radial=None):
+                                  _loose_witness=False, _radial=None, _bounds_memo=None):
     """Volume enclosure, explicit point, inherited mask and independent witness.
 
     Bits prove whole-box containment in the TRUE angular halfspace. Descendant
@@ -5608,7 +5612,8 @@ def _component_volume_certificate(layer, cell, literals, constraints, time, leve
     if detail is not None:
         bounds, point = _component_volume_leaf(layer, cell, literals, constraints, time, level,
             arena, witness_point=True, detail=detail, _clip_arena=clipping,
-            _cone_query=_cone_query, _loose_witness=_loose_witness, _radial=_radial)
+            _cone_query=_cone_query, _loose_witness=_loose_witness, _radial=_radial,
+            _bounds_memo=_bounds_memo)
         return bounds, point, mask, bounds[0]
     radial_bounds = cell._radial_bounds() if _radial is None else _radial
     minimum, maximum = radial_bounds
