@@ -91,12 +91,59 @@ class BoundsMemo:
     pair a new call would return. Each kept pair is booked on ``owner`` (an
     arena that outlives the pass) with its key, or not kept if that is refused;
     a hit charges no work. No carry is held: a higher order after a hit runs
-    the whole series again.
+    the whole series again. certificate also takes from it the parts that
+    depend on the voxel alone or on the chart alone.
     """
-    __slots__ = ('pairs', 'owner')
+    __slots__ = ('pairs', 'owner', 'cells', 'chart', 'chart_lease')
 
     def __init__(self, owner):
         self.pairs, self.owner = {}, owner
+        # certificate's voxel-only axes, by voxel object; and the chart-only groups and triples of the
+        # chart in progress, known by the very literals and constraints objects its caller passes for
+        # every voxel. Both hold their key objects, so an identity match is the same input.
+        self.cells, self.chart, self.chart_lease = {}, None, ExitStack()
+        owner.stack.enter_context(self.chart_lease)
+
+    def _keep(self, stack, values, objects):
+        """Optional booking of retained values on ``stack``; False keeps nothing and counts no refusal."""
+        with ExitStack() as admission:
+            if admission.enter_context(self.owner.resource.try_reserve(
+                    G.B._keep_bytes(values, objects), category='differential-cone-bounds-memo')):
+                stack.enter_context(admission.pop_all())
+                return True
+        return False
+
+    def axes(self, cell):
+        held = self.cells.get(id(cell))
+        return held[1] if held is not None and held[0] is cell else None
+
+    def keep_axes(self, cell, axes):
+        if self._keep(self.owner.stack, tuple(x for u, maximum in axes for x in (*u, maximum)), 2+2*len(axes)):
+            self.cells[id(cell)] = cell, axes
+
+    def groups(self, literals, constraints, time):
+        """The held chart's groups and triples; any other chart first drops the held one and its bookings."""
+        held = self.chart
+        if held is not None:
+            if held[0] is literals and held[1] is constraints and held[2] == time:
+                return held[3], held[4]
+            self.chart = None
+            self.chart_lease.close()
+        return None, None
+
+    def keep_groups(self, literals, constraints, time, groups):
+        values = (time, *(x for theta, entries in groups.items() for x in (*theta, *(q for row in entries for q in row[2]))))
+        triples = {}
+        if self._keep(self.chart_lease, values, 4+len(groups)+2*sum(map(len, groups.values()))):
+            self.chart = literals, constraints, time, groups, triples
+            return triples
+        return None
+
+    def keep_triple(self, triples, attempt, entry):
+        normals, delta, generators, identity = entry
+        values = (delta, *(x for rows in (generators or (), identity or ()) for row in rows for x in row))
+        if self._keep(self.chart_lease, values, 10):
+            triples[attempt] = entry
 
     def bounds(self, u, theta, g, arena, order, carry):
         key = u, theta, g, order
@@ -104,11 +151,8 @@ class BoundsMemo:
             return self.pairs[key]
         except KeyError:
             pair = projection_bounds(u, theta, g, arena, order=order, carry=carry)
-        size = G.B._keep_bytes((*u, *theta, *g, *(pair or ())), 6)
-        with ExitStack() as admission:   # optional: an unfunded pair is not kept and counts no refusal
-            if admission.enter_context(self.owner.resource.try_reserve(size, category='differential-cone-bounds-memo')):
-                self.owner.stack.enter_context(admission.pop_all())
-                self.pairs[key] = pair
+        if self._keep(self.owner.stack, (*u, *theta, *g, *(pair or ())), 6):
+            self.pairs[key] = pair
         return pair
 
 
@@ -217,58 +261,77 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
     halfspaces. Projections >=0 plus max_voxel(u.x)<=0 restrict it to a plane.
     Extra literals and radial constraints can only restrict this intersection.
     """
+    # first, so another chart's held set-up is released before any return or reservation here
+    groups, triples = (None, None) if bounds_memo is None else bounds_memo.groups(literals, constraints, time)
     if not 3 <= len(literals) <= MAX_LITERALS:
         return None
-    values = (*cell.origin_m, *cell.lower_m, *cell.upper_m,
-              *(q for row in cell.basis for q in row))
-    with G.V._work(values, arena.resource, convert_values=False):
-        arena.work(128)
-        vertices = cell._vertices()
-        axes = []
-        for j in range(3):
-            for sign in (1, -1):
-                u = tuple(sign*cell.basis[i][j] for i in range(3))
-                maximum = max(_dot(u, p) for p in vertices)
-                if any(u) and maximum <= 0:
-                    axes.append((u, maximum))
+    axes = None if bounds_memo is None else bounds_memo.axes(cell)
+    if axes is None:
+        values = (*cell.origin_m, *cell.lower_m, *cell.upper_m,
+                  *(q for row in cell.basis for q in row))
+        with G.V._work(values, arena.resource, convert_values=False):
+            arena.work(128)
+            vertices = cell._vertices()
+            axes = []
+            for j in range(3):
+                for sign in (1, -1):
+                    u = tuple(sign*cell.basis[i][j] for i in range(3))
+                    maximum = max(_dot(u, p) for p in vertices)
+                    if any(u) and maximum <= 0:
+                        axes.append((u, maximum))
+        if bounds_memo is not None:
+            bounds_memo.keep_axes(cell, axes)
     if not axes:
         return None
     if any(type(sign) is not int or sign not in (-1, 1) for _, sign in literals):
         return None
-    literals, decoded = _prepare_literals(literals, constraints)
-    groups = {}
-    for name, sign in literals:
-        key, scalars = decoded[name]
-        raw = constraints[name]
-        with G.V._work((*scalars, time), arena.resource, convert_values=False):
-            arena.work(64)
-            path = G._rigid_plane_path(raw, decoded_key=key)
-            if path is None:
-                continue
-            normal, theta, omega = path
-            endpoint = tuple(a+time*b for a, b in zip(theta, omega))
-            if _dot(endpoint, endpoint) > 1:
-                continue
-            signed = tuple(sign*x for x in normal)
-        groups.setdefault(endpoint, []).append((name, sign, signed))
+    if groups is None:
+        given = literals
+        literals, decoded = _prepare_literals(literals, constraints)
+        groups = {}
+        for name, sign in literals:
+            key, scalars = decoded[name]
+            raw = constraints[name]
+            with G.V._work((*scalars, time), arena.resource, convert_values=False):
+                arena.work(64)
+                path = G._rigid_plane_path(raw, decoded_key=key)
+                if path is None:
+                    continue
+                normal, theta, omega = path
+                endpoint = tuple(a+time*b for a, b in zip(theta, omega))
+                if _dot(endpoint, endpoint) > 1:
+                    continue
+                signed = tuple(sign*x for x in normal)
+            groups.setdefault(endpoint, []).append((name, sign, signed))
+        if bounds_memo is not None:
+            triples = bounds_memo.keep_groups(given, constraints, time, groups)
     attempts = 0
     for theta, entries in groups.items():
         for triple in combinations(entries, 3):
             attempts += 1
             if attempts > MAX_TRIPLES:
                 return None
-            normals = tuple(row[2] for row in triple)
-            with G.V._work((*theta, *(x for row in normals for x in row)), arena.resource, convert_values=False):
-                arena.work(128)
-                delta = _dot(normals[0], _cross(normals[1], normals[2]))
-                if not delta:
-                    continue
-                sign = 1 if delta > 0 else -1
-                generators = tuple(tuple(sign*x for x in _cross(normals[(i+1) % 3], normals[(i+2) % 3]))
-                                   for i in range(3))
-            with G.V._work((delta, *(x for row in (*normals, *generators) for x in row)), arena.resource, convert_values=False):
-                arena.work(128)
-                identity = tuple(tuple(_dot(m, g) for g in generators) for m in normals)
+            entry = None if triples is None else triples.get(attempts)
+            if entry is None:
+                normals = tuple(row[2] for row in triple)
+                generators = identity = None
+                with G.V._work((*theta, *(x for row in normals for x in row)), arena.resource, convert_values=False):
+                    arena.work(128)
+                    delta = _dot(normals[0], _cross(normals[1], normals[2]))
+                    if delta:
+                        sign = 1 if delta > 0 else -1
+                        generators = tuple(tuple(sign*x for x in _cross(normals[(i+1) % 3], normals[(i+2) % 3]))
+                                           for i in range(3))
+                if delta:
+                    with G.V._work((delta, *(x for row in (*normals, *generators) for x in row)), arena.resource, convert_values=False):
+                        arena.work(128)
+                        identity = tuple(tuple(_dot(m, g) for g in generators) for m in normals)
+                entry = normals, delta, generators, identity
+                if triples is not None:
+                    bounds_memo.keep_triple(triples, attempts, entry)
+            normals, delta, generators, identity = entry
+            if not delta:
+                continue
             for u, maximum in axes:
                 carries = tuple({} for _ in generators)   # one per (u, g): sABD depends on both
                 for order in ORDERS:

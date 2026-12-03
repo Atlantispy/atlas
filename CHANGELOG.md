@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev131 - 2026-12-03
+
+- Reuse voxel axes and chart geometry across cone certificates during partition preparation.
+
 ## 0.1.0.dev130 - 2026-12-03
 
 - Reuse exact cone projection bounds across voxels during partition preparation.
