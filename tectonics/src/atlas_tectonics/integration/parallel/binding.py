@@ -124,7 +124,8 @@ def _validate(record):
 
 def _validate_batch(record):
     requests = record['requests']
-    {request_fields(request) for request in requests}
+    for request in requests:
+        request_fields(request)
 
 
 
@@ -304,9 +305,29 @@ class BatchBinding:
     @classmethod
     def create(cls, *, requests, context, child_bytes, predicate_units,
                dispatch_token=None, batch_seconds=None):
-        return cls(canonical(_batch_record(requests=requests,
-            context=context, child_bytes=child_bytes, predicate_units=predicate_units,
-            dispatch_token=dispatch_token, batch_seconds=batch_seconds)))
+        record = _batch_record(requests=requests, context=context, child_bytes=child_bytes,
+            predicate_units=predicate_units, dispatch_token=dispatch_token, batch_seconds=batch_seconds)
+        # Snapshot each ordinary request's fields before validating and encoding the
+        # same snapshot. Pressure requests also validate the contents of their input list.
+        if type(requests) in (list, tuple):
+            snapshots = []
+            for request in requests:
+                if type(request) is not dict:
+                    break
+                row = request.copy()
+                if row.get('schema') == 'atlas.private.pressure-wall.r1' and type(row.get('inputs')) in (list, tuple):
+                    row['inputs'] = list(row['inputs'])
+                snapshots.append(row)
+            else:
+                record['requests'] = snapshots
+                try:
+                    _validate_batch(record)
+                except (TypeError, ValueError, KeyError):
+                    # JSON normalisation can make e.g. an integer subclass a valid axis.
+                    pass
+                else:
+                    return cls._owned_bytes(canonical(record))
+        return cls(canonical(record))
 
     def record(self):
         return _decode(self.encoded)
@@ -316,9 +337,9 @@ class BatchBinding:
 
     def _verify_record(self, record, *, requests, context, child_bytes, predicate_units,
                        batch_seconds=None):
-        _batch_record(requests=requests, context=context,
-            child_bytes=child_bytes, predicate_units=predicate_units,
-            dispatch_token=record['dispatch_token'], batch_seconds=batch_seconds)
+        # The raw constructor historically requires this field at consumption.
+        record['dispatch_token']
+        capture_runtime(context)
 
 
 def _batch_record(*, requests, context, child_bytes, predicate_units,
