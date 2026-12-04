@@ -1,6 +1,8 @@
 """Prepare central save paths before a new IV chain configuration is frozen."""
 from hashlib import sha256
 import json
+import os
+from tempfile import NamedTemporaryFile
 from pathlib import Path
 from uuid import uuid4
 
@@ -10,8 +12,21 @@ from runs import iv1_chain as chain
 
 def write_binding(path, value):
     raw = json.dumps(value, indent=1, sort_keys=True, allow_nan=False).encode() + b'\n'
-    with path.open('xb') as stream:
-        stream.write(raw)
+    # Concurrent prepares for the same initial attempt may reuse identical bytes.
+    # Link a finished sibling file exclusively so readers never see a partial binding.
+    with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temp = Path(stream.name)
+        try:
+            stream.write(raw)
+            stream.close()
+            try:
+                os.link(temp, path)
+            except FileExistsError:
+                if path.read_bytes() != raw:
+                    raise ValueError('the selected run already has a different frozen configuration')
+        finally:
+            stream.close()
+            temp.unlink(missing_ok=True)
     return {'path': str(path), 'sha256': sha256(raw).hexdigest()}
 
 
@@ -29,15 +44,51 @@ def prepare(config_path, config_pin, save_root, run_id=None):
         if (Path(profile['output_directory']) != module / 'outputs' or Path(profile['store_directory']) != module / 'store'
                 or queries != module / 'queries'):
             raise ValueError('the selected run does not own this continuation profile')
+        if config['resume_from'] is not None:
+            journal = Path(config['resume_from']['path']).resolve()
+            if (not journal.is_file() or journal.name != 'CHAIN-JOURNAL.json' or journal.parent.name != 'journal'
+                    or journal.parent.parent.parent != (module / 'attempts').resolve()):
+                raise ValueError('the resume journal belongs to another run or attempt layout')
         if not module.is_dir():
             raise ValueError('the selected run is missing')
+        attempt = new_attempt(module)
     else:
-        try:
-            module.mkdir(parents=True, exist_ok=False)
-        except FileExistsError as error:
-            raise ValueError(f'run {run_id} already has tectonics data; use a continuation configuration or a new run ID') from error
+        module.mkdir(parents=True, exist_ok=True)
+        if any(item.name != 'attempts' for item in module.iterdir()):
+            raise ValueError('the selected run already has tectonics data')
+        attempts = module / 'attempts'
+        attempts.mkdir(exist_ok=True)
+        previous = set(attempts.iterdir())
+        successors = {prior: attempts / sha256(prior.name.encode()).hexdigest()[:12] for prior in previous}
+        roots = previous.difference(successors.values())
+        if previous and len(roots) != 1:
+            raise ValueError('the selected run has ambiguous pre-journal attempts')
+        attempt = roots.pop() if roots else attempts / 'initial'
+        while attempt in previous:
+            prior = attempt
+            previous.remove(prior)
+            if not prior.is_dir() or (prior / 'journal').exists():
+                raise ValueError('the selected run already has a journal or an unknown attempt')
+            process = prior / 'process'
+            if process.exists():
+                result = process / 'result.json'
+                if not result.is_file():
+                    raise ValueError('the previous process has no final result')
+                receipt = json.loads(result.read_bytes())
+                state = receipt.get('process') if type(receipt) is dict else None
+                if type(state) is not dict:
+                    raise ValueError('the previous process receipt lacks finality')
+                if (state.get('tree_final') is not True or state.get('outcome') != 'failed'
+                        or type(state.get('active_members')) is not int or state['active_members'] != 0):
+                    raise ValueError('the previous process is not a final failed attempt')
+                attempt = successors[prior]
+            else:
+                attempt = prior
+                break
+        if previous:
+            raise ValueError('the selected run has unrelated attempts')
+        attempt.mkdir(exist_ok=True)
 
-    attempt = new_attempt(module)
     if not continuing:
         queries = module / 'queries'
         workspace = Path(profile['workspace'])

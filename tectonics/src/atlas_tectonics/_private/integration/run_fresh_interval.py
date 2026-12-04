@@ -270,14 +270,34 @@ class FreshProfile(RUN.RestartProfile):
                 and RUN._sha(historical['sha256']) == RUN.HISTORICAL_INPUTS_SHA256,
                 'explicit fixed historical input catalogue required')
         RUN._sha(driver['sha256'])
-        RUN.canonical_absolute(row['output_directory'], 'attempt output directory')
-        RUN.canonical_absolute(row['store_directory'], 'compact store directory')
-        query_path = row['completed_query_directory']
-        local_queries = Path(row['output_directory']).parent / 'queries'
-        if query_path != str(local_queries):
-            require(type(query_path) is str and query_path and '\\' not in query_path and ':' not in query_path and
-                    not Path(query_path).is_absolute() and '..' not in Path(query_path).parts,
+        for field in ('output_directory', 'store_directory', 'workspace'):
+            value = row[field]
+            require(type(value) is str and Path(value).is_absolute() and '..' not in Path(value).parts,
+                    f'absolute {field} without parent traversal required')
+        output = Path(row['output_directory'])
+        store = Path(row['store_directory'])
+        workspace = Path(row['workspace'])
+        query_name = row['completed_query_directory']
+        require(type(query_name) is str and query_name and '..' not in Path(query_name).parts,
+                'explicit contained completed-query directory required')
+        query = Path(query_name)
+        require(query != Path('.'), 'completed-query directory must name a directory below its owner')
+        if not query.is_absolute():
+            require(not query.anchor and '\\' not in query_name and ':' not in query_name,
                     'explicit contained completed-query directory required')
+        workspace = workspace.resolve()
+        query_dir = (workspace / query).resolve()
+        owner = output.parent.resolve()
+        output_dir = output.resolve()
+        saved = (owner.name.lower() == 'tectonics' and output.name.lower() == 'outputs'
+                 or output_dir.parent.name.lower() == 'tectonics' and output_dir.name.lower() == 'outputs')
+        if saved or query.is_absolute():
+            require(output_dir.parent == owner and store.resolve() == owner / 'store'
+                    and query_dir == owner / 'queries',
+                    'the save layout requires output, store and queries from the same run')
+        else:
+            require(query_dir != workspace and query_dir.is_relative_to(workspace),
+                    'completed-query directory must be inside its workspace')
         quota = row['completed_query_limits']
         require(type(quota) is dict and set(quota) == RUN.QUERY_LIMIT_FIELDS and
                 all(type(value) is int and value > 0 for value in quota.values()),

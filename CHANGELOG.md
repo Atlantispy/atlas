@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev161 - 2026-12-04
+
+- Validate resolved save-layout and legacy completed-query directories in fresh profiles, link prepared bindings atomically, and allow pre-journal retry attempts only after a final failed process receipt.
+
 ## 0.1.0.dev160 - 2026-12-04
 
 - Carry worker result digests in non-interface batch measure receipts to avoid duplicate request encoding and payload hashing.

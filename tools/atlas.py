@@ -30,10 +30,11 @@ def main():
     if "save_root" in options:
         import json
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared" / "src"))
+        from runs.iv1_chain import ChainStop
         from runs.save_layout import prepare as prepare_run
         try:
             issued = prepare_run(options.config, options.config_sha256, options.save_root, options.run_id)
-        except ValueError as error:
+        except (ChainStop, ValueError) as error:
             parser.error(str(error))
         print(json.dumps(issued, indent=2))
         return 0
