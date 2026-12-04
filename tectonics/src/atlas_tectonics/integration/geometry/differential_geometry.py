@@ -2960,9 +2960,7 @@ def prepare_differential_partition(funding, sphere, geometry, collar, *,
     used as a substitute for disjoint coverage. All-time continuation/births
     require the corresponding carried partition issuer, not this fresh route.
     """
-    current = geometry.record()
     original, regions = _initial_partition_sources(funding, sphere, budget=budget)
-    del current
     return _assemble_partition(funding, sphere, geometry, collar, original, regions,
         grid_lines=grid_lines, max_components=max_components, budget=budget, compact_scope=compact_scope)
 

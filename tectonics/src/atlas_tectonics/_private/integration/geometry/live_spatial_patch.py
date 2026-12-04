@@ -220,17 +220,24 @@ def holder_record(holder):
 def holder_member(holder, name, default=None):
     """One top-level member of a holder's record, as holder_record() would give it, else ``default``.
 
-    An issued body kept as bytes is read for that member alone; the rest stays the bytes it is.
+    An issued body kept as bytes is read for that member alone; the rest stays the bytes it is. The
+    copy of the member and its decode are reserved on the holder's ledger while they are made; the
+    value returned is the caller's. A packed holder is refused: its members are views that live only
+    inside record_access().
     """
     payload = holder._json
     if LIVE_COMPOSITE.is_compact(payload):
-        return payload.root().get(name, default)
+        raise ContractError('a packed holder is read through record_access, not holder_member')
     from atlas_tectonics._private.codecs.compact_restart_patch import member_span
+    from atlas_tectonics._private.codecs.mesh_tables import _decode_charge_funded
     try:
         start, end = member_span(payload, name)
     except KeyError:
         return default
-    return json.loads(payload[start:end])
+    with workspace(holder._resource, 65536+end-start):
+        part = payload[start:end]
+        with workspace(holder._resource, _decode_charge_funded(part, holder._resource)):
+            return json.loads(part)
 
 
 def holder_bytes(holder):

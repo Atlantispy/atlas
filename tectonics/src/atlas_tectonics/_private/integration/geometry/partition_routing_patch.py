@@ -801,7 +801,16 @@ class InputMap(dict):
     """
     def __init__(self, maximum, storage):
         super().__init__()
-        self._limits, self._owners = (maximum, storage), []
+        self._limits, self._owners, self._deferred = (maximum, storage), [], {}
+
+    def defer(self, name, support):
+        """Name a handle whose exact bytes its user already holds: copied only if take() is asked."""
+        self[name], self._deferred[name] = None, support
+
+    def take(self, name):
+        if name in self._deferred:
+            self.add(name, self._deferred.pop(name))
+        return self[name]
 
     def add(self, name, support):
         if type(support) is not CompactSupport:

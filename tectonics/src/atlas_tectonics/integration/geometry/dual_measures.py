@@ -5,15 +5,12 @@ advanced once by that same positive operator, alongside mass and enthalpy.
 These are caller-declared numerical admission limits, not physical defaults.
 SPDX-License-Identifier: AGPL-3.0-only
 """
-from contextlib import nullcontext
 from fractions import Fraction as Q
-import hashlib
-import json
 
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
 from atlas_tectonics.integration.coupling.regional_inventory import _width
-from atlas_tectonics.integration.coupling.spatial_transport import (_json_encoding_capacity, _integer_storage,
+from atlas_tectonics.integration.coupling.spatial_transport import (_integer_storage,
     _hex_pair_bits, _exact_bits, _rational_storage, _rational_encoding_storage,
     _difference_bits, _sum_profile_bits, _add_profile, _workspace)
 
@@ -99,19 +96,15 @@ def _dual_audit_capacity(graph, result, prior_geometry, policy, budget):
 def transport_audit(graph, result, prior_geometry, policy, *, budget):
     """Audit the actual complete physical+finite solve, never a second solve."""
     with _SV.transport_access(graph, result) as (graph, result):
-        encoded_bytes, encoding_scratch = _SV.encoding_capacity(graph, budget, _json_encoding_capacity)
         with _workspace(budget, _dual_audit_capacity(graph, result, prior_geometry, policy, budget),
                         'dual-measure-audit'):
-            return _transport_audit(graph, result, prior_geometry, policy,
-                _encoding_scope=_workspace(budget, encoded_bytes+encoding_scratch, 'dual-measure-graph-encoding'))
+            return _transport_audit(graph, result, prior_geometry, policy)
 
 
-def _transport_audit(graph, result, prior_geometry, policy, *, _encoding_scope=None):
+def _transport_audit(graph, result, prior_geometry, policy):
     with _SV.transport_access(graph, result) as (graph, result):
         rows = graph['cells']
         keys = [r['cell_id'] for r in rows]
-        with nullcontext() if _encoding_scope is None else _encoding_scope:
-            _SV.content_identity(graph, lambda value: hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest())
         starts = {r['cell_id']: _q(r['start_volume_m3']) for r in rows}
         ends = {r['cell_id']: _q(r['end_volume_m3']) for r in rows}
         before = dict(zip(keys, map(_q, result['exact_input_stocks'][B_NAME])))

@@ -28,7 +28,6 @@ import gc
 import hashlib
 from itertools import islice
 import json
-from typing import cast
 import math
 import mmap
 import os
@@ -149,8 +148,31 @@ def transport(support):
 
 def _mapped_read(path, limit):
     with Path(path).open('rb') as stream:
+        # Refused from the file's size, before any of it is mapped; the mapping is then held to the same bound.
+        if not 0 < os.fstat(stream.fileno()).st_size <= limit:
+            raise ValueError('an optional transport file is empty or exceeds its bound')
         with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+            if len(mapped) > limit:
+                raise ValueError('an optional transport file exceeds its bound')
             return mapped[:]
+
+
+def _read_input(directory, identity):
+    """One support's bytes from the session's inputs, named by its SHA-256 digest and by nothing else."""
+    if type(identity) is not str or len(identity) != 64 or identity.strip('0123456789abcdef'):
+        raise ValueError('a worker input is named by its SHA-256 digest')
+    return _mapped_read(directory.parent/'inputs'/(identity+'.json'), MAX_INPUT)
+
+
+def _write_input(target, raw, tmp):
+    """A complete input file under its digest name, or none: no reader maps a partial write."""
+    try:
+        with tmp.open('xb') as stream:
+            stream.write(raw)
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _replace(source, target, tries=50, pause=0.02):
@@ -305,7 +327,8 @@ def worker_main(directory):
     for name, identity in (('support', request['support_id']), ('other', request.get('other_support_id'))):
         if identity is None and name == 'other':
             continue
-        inputs[name] = _mapped_read(directory.parent/'inputs'/(cast(str, identity)+'.json'), MAX_INPUT)
+        inputs[name] = (inputs['support'] if name == 'other' and identity == request['support_id'] else
+                        _read_input(directory, identity))
     child_budget = R.WorkBudget(**record['child_budget'])
     # Reissued support retention is inside E too, making child admission
     # stricter than the parent's already-retained inputs, never more lenient.
@@ -389,7 +412,7 @@ def _read_inputs(directory, requests):
         for identity in (request['support_id'], request.get('other_support_id')):
             if identity is None or identity in inputs:
                 continue
-            inputs[identity] = _mapped_read(directory.parent/'inputs'/(identity+'.json'), MAX_INPUT)
+            inputs[identity] = _read_input(directory, identity)
     return inputs
 
 
@@ -438,7 +461,7 @@ def _complete(directory, binding_bytes, requests, inputs, context, observed, *, 
                         observed['body'] += time.perf_counter()-begun
                     raise
                 observed['body'] += time.perf_counter()-begun
-                if wall and json.loads(raw).keys() & {'exact_zero_normal_flux', 'exact_zero_wall_measure'}:
+                if wall and (b'"exact_zero_normal_flux":' in raw or b'"exact_zero_wall_measure":' in raw):
                     answers.append('decided')
                 elif len(raw) > MAX_RESULT or 2*len(raw)+256 > room:
                     answers.append('declined')    # the bounded completion has no room for it
@@ -1172,8 +1195,9 @@ class InterfaceParallelSession:
                 inputs.add('support', support)
                 input_digests = {'support': support.support_id}
                 if other is not None:
-                    inputs.add('other', other)
                     input_digests['other'] = other.support_id
+                    if other.support_id != support.support_id:      # its own partner: the one file serves both
+                        inputs.add('other', other)
                 binding = JobBinding.create(request=request, context=self.context,
                     child_bytes=self.child_bytes, predicate_units=self.units)
                 hint = MeasureHint(slot, max_payload=MAX_RESULT, request=request,
@@ -1185,11 +1209,8 @@ class InterfaceParallelSession:
                 # owns its JSON decoding. No whole-world input copy is made.
                 for name, raw in inputs.items():
                     input_path = Path(self.directory.name)/'inputs'/(input_digests[name]+'.json')
-                    try:
-                        with input_path.open('xb') as stream:
-                            stream.write(raw)
-                    except FileExistsError:
-                        pass  # child's exact digest verification remains required
+                    if not input_path.exists():    # written whole or not at all, by this session's one writer
+                        _write_input(input_path, raw, input_path.with_name(input_path.name+'.tmp'))
                 with (path/'binding.json').open('xb') as stream:
                     stream.write(binding.encoded)
                 child = _Child(path, self.timeout, CHILD_BASELINE+self.child_bytes, leaf_cache=self._leaf_cache)
@@ -2094,6 +2115,11 @@ class BatchParallelSession(InterfaceParallelSession):
                 if type(item) is CompactSupport and size+item.encoded_size > MAX_BATCH_INPUT:
                     # Refused before its exact copy is made or charged.
                     raise ValueError('batch exceeds the optional transport envelope')
+                if type(item) is CompactSupport and identity in self._retained_inputs:
+                    # Its file is in this session's inputs already: no second copy unless that file has gone.
+                    inputs.defer(identity, item)
+                    size += item.encoded_size
+                    continue
                 inputs.add(identity, item)
                 size += len(inputs[identity])
         if size > MAX_BATCH_INPUT or not 1 <= len(requests) <= BATCH_LIMIT:
@@ -2106,16 +2132,12 @@ class BatchParallelSession(InterfaceParallelSession):
         for identity, raw in inputs.items():
             if identity in self._retained_inputs:
                 continue
+            if raw is None:      # a compact support named without a copy, whose file has since gone
+                raw = inputs.take(identity)
             target = inputs_dir/(identity+'.json')
             self._input_seq += 1
             tmp = inputs_dir/('%s.json.tmp.%d' % (identity, self._input_seq))
-            try:
-                with tmp.open('xb') as stream:
-                    stream.write(raw)
-                os.replace(tmp, target)
-            except BaseException:
-                tmp.unlink(missing_ok=True)
-                raise
+            _write_input(target, raw, tmp)
             self._retained_inputs[identity] = len(raw)
             self._retained_input_bytes += len(raw)
 

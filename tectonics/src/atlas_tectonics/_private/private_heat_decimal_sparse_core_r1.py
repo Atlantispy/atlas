@@ -130,22 +130,10 @@ def _finite(value):
 
 def _validate(system, old, capacity, dt, source, boundary, target, context, cancel):
     n = system.cells
-    count = 0
-    for row in system.operator:
-        _checkpoint(cancel, None, 'validate-operator-row')
-        for j, value in row:
-            count += 1
-    faces = set()
+    _checkpoint(cancel, None, 'validate-operator-row')
     for row in system.rows:
         _checkpoint(cancel, None, 'validate-face-row')
-        faces.add(row.face_id)
-        indices, signs = set(), []
-        for i, sign in row.owners:
-            indices.add(i)
-            signs.append(sign)
-        keys = set()
         for (kind, key), value in row.weights:
-            keys.add((kind, key))
             if kind == 'cell':
                 if type(key) is not int or not 0 <= key < n:
                     raise ValueError('Cell observation index outside declared ordered arrays')

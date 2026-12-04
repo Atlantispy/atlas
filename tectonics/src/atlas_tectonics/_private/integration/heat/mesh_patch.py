@@ -116,7 +116,6 @@ def prepare_indexed_inputs(mesh, graph, transported, *, graph_id, funding_id,
     scratch = _Allocation(budget, projection_bytes+R.UNIT*(
         view.face_count+len(t['cell_ids'])+2*boundary_count+16), 'indexed-heat-preparation')
     duration = float(duration_s)
-    positive = {r['cell_id'] for r in g['cells'] if _q(r['end_volume_m3']) > 0}
     logical, cell_ids = [], []
     row = row_owner = None
     for index in range(view.cell_count):
@@ -150,7 +149,6 @@ def prepare_indexed_inputs(mesh, graph, transported, *, graph_id, funding_id,
         del mass
     k = float(conductivity_w_m_k)
     geometry = MimeticGeometry.from_compact(view, budget=budget)
-    ids = {name: i for i, name in enumerate(geometry._face_ids)}
     for fid, entry in boundary.items():
         R.check(cancel)
         kind, value = entry
@@ -181,6 +179,6 @@ def prepare_indexed_inputs(mesh, graph, transported, *, graph_id, funding_id,
     # Held failures keep scratch and row/header owners in this frame. Success
     # discards all scratch-only containers before releasing that reservation.
     del arrays, raw_meta, meta, immutable_meta, row, row_owner, header_owner, m
-    del ids, columns, positive, logical, cell_ids, old, capacity, boundary
+    del columns, logical, cell_ids, old, capacity, boundary
     del scratch
     return result

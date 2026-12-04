@@ -600,7 +600,6 @@ def measured_successor_workers(profile, lineage, number, selector, recorded=None
     result = {'schema': selector.PARENT_SELECTION_SCHEMA,
               'parent_receipt': {'path': str(path), 'sha256': pin}, 'parent': parent,
               'decision': selector.select_composed(parent=parent, logical_budget_bytes=logical_budget_bytes)}
-    selector.policy_from_selection(result)
     return result
 
 
@@ -1543,7 +1542,7 @@ def _workload(profile, *, mode, stop_before_advance=False, seed=None, start_gate
         gc.collect()
         budget = budget if budget is not None else getattr(guard, 'budget', None)
         if budget is not None:
-            RUN._settle_meter(budget)
+            RUN._settle_meter(budget, record.setdefault('errors', []))
             record['final_reserved_bytes'] = budget.reserved_bytes
             statistics = budget.statistics()
             record['logical_budget_final'] = {'peak_reserved_bytes': statistics['peak_reserved_bytes'],

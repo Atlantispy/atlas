@@ -515,23 +515,13 @@ class PreparedSpatialTransport:
                     a, b = _q(row['start_volume_m3']), _q(row['end_volume_m3'])
                     keys[key] = len(keys); start.append(a); end.append(b)
                 nc = len(keys)
-                out = [Q(0)]*nc; incoming = [Q(0)]*nc
-                reverse = [[] for _ in keys]
-                transfers, face_ids = [], set()
+                out = [Q(0)]*nc
+                transfers = []
                 for row in faces:
-                    fid = row.get('face_id')
-                    face_ids.add(fid)
                     donor, receiver = row.get('donor'), row.get('receiver')
                     volume = _q(row['volume_m3'])
                     i, j = keys[donor], keys[receiver]
-                    transfers.append((i, j, volume)); out[i] += volume; incoming[j] += volume
-                    reverse[j].append(i)
-                anchored = {i for i, volume in enumerate(end) if volume > 0}
-                pending = list(anchored)
-                while pending:
-                    for i in reverse[pending.pop()]:
-                        if i not in anchored:
-                            anchored.add(i); pending.append(i)
+                    transfers.append((i, j, volume)); out[i] += volume
                 diagonal = tuple(b+f for b, f in zip(end, out))
                 surface_cache = dict(physical_surfaces or {})
                 physical, _ = _physical_cell_keys(geometry, stock_keys=stock_keys,
@@ -569,8 +559,8 @@ class PreparedSpatialTransport:
                 self._stats = dict(advances=0, krylov_iterations=0, matrix_builds=1)
                 self._verify()
                 # Drop scratch containers before their construction lease.
-                del keys, start, end, out, incoming, reverse, transfers, face_ids
-                del anchored, pending, matrix_rows, matrix_cols, data, entries
+                del keys, start, end, out, transfers
+                del matrix_rows, matrix_cols, data, entries
                 del physical, physical_values, order, inverse, surface_cache
         except BaseException as error:
             # Locals still own plan arrays/bytes through the escaping frame.
@@ -629,7 +619,7 @@ class PreparedSpatialTransport:
             for name in sorted(stocks):
                 _cancel(cancel)
                 try:
-                    old = tuple(Q(v) for v in stocks[name]); bound = Q(max_projection_errors[name])
+                    old = tuple(v if type(v) is Q else Q(v) for v in stocks[name]); bound = Q(max_projection_errors[name])
                 except (ValueError, TypeError, OverflowError) as exc:
                     raise TectonicsError('finite exact spatial stocks and absolute bounds required') from exc
                 exact_old[name] = old

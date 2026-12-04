@@ -182,7 +182,8 @@ class EndGeometryProvider:
                       arena, subdivisions, shared_lines, measures, booked, unbooked):
         from atlas_tectonics._private.integration.geometry.endpoint_factory import validate_active
         validate_active(self)
-        row = support.record()
+        # The decode the mesh passes already hold for this support, read only.
+        row = self.D._support_kept(support)[0] if hasattr(support, '_json') else support.record()
         state = self._end_pass
         endpoint_pass = _open_end_pass(state, self.budget, self._arena, self.H, booked)
         if endpoint_pass is not None:

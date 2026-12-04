@@ -326,7 +326,7 @@ class PreparedFiniteStocks:
             by_id = {r['stock_id']: r for r in old['stocks']}
             nodes = {key: 'finite-stock:'+key for key in by_id}
             delta = dict.fromkeys(by_id, Q(0))
-            used = set(); face_ids = {r['face_id'] for r in transfers}
+            used = set()
             for row in exchanges:
                 key, cell, fid = row['stock_id'], row['physical_cell_id'], row['face_id']
                 row['physical_certificate_id']
@@ -339,7 +339,7 @@ class PreparedFiniteStocks:
                     delta[key] += volume
                 else:
                     raise TectonicsError('supply/export direction disagrees with declared finite owner')
-                used.add(key); face_ids.add(fid)
+                used.add(key)
                 transfers.append(dict(face_id=fid, donor=donor, receiver=receiver, volume_m3=_enc(volume),
                                       physical_certificate_id=row['physical_certificate_id']))
             active = []
@@ -374,13 +374,17 @@ class PreparedFiniteStocks:
         self._verify()
         with LIVE_SPATIAL.access(proposal.record()) as p, LIVE_SPATIAL.access(result.record()) as r:
             with self._budget.reserve(131072+8*(LIVE_FINITE.width(p, _width)+LIVE_FINITE.width(r, _width)), category='finite-spatial-stock-finish'):
-                new = self._finished_record(p, r)
+                new = self._finished_record(p, r, in_place=True)
                 return dict(state_id=_hash(new), **new)
 
-    def _finished_record(self, p, r):
+    def _finished_record(self, p, r, *, in_place=False):
         positions = {key: i for i, key in enumerate(r['cell_ids'])}
         endvol = {row['cell_id']: row['end_volume_m3'] for row in p['graph']['cells']}
-        new = json.loads(_json(p['parent']))
+        parent = p['parent']
+        parent_state_id = parent['state_id']
+        # ``in_place``: finish_record decoded a bytes-held proposal for that call alone, so its parent record is
+        # that call's own to finish. Any other caller's record, and a packed one (a view), is copied out.
+        new = parent if in_place and type(p) is dict and type(parent) is dict else json.loads(_json(parent))
         for row in new['stocks']:
             node = 'finite-stock:'+row['stock_id']
             if node not in positions:
@@ -395,7 +399,7 @@ class PreparedFiniteStocks:
                 account[name] = _enc(_q(account[name])+_q(r['exact_projection_accounts'][name][at]))
             self._check_fields(row)
         new.pop('state_id')
-        new.update(intervals=new['intervals']+1, parent_state_id=p['parent']['state_id'], transport_id=r['result_id'])
+        new.update(intervals=new['intervals']+1, parent_state_id=parent_state_id, transport_id=r['result_id'])
         return new
 
     def validate_saved(self, state_record, proposal_record, transport_record):

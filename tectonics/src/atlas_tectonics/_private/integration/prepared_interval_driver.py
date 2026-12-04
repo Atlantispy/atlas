@@ -385,7 +385,7 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
     record['heat_workers_strict'] = J.I.F.FUNCTIONS.PARALLEL.strict()     # a value other than unset, '' or 1 refuses
     if not heat_pool_set:    # a fresh successor launch has set this launch's width (its _admission); restarts set it here
         from atlas_tectonics._private.integration.fresh_interval_driver import heat_workers
-        J.I.F.FUNCTIONS.PARALLEL.configure(workers=heat_workers())
+        J.I.F.FUNCTIONS.PARALLEL.configure(workers=heat_workers(opens_launch=True))
 
     def second(driver, pressure, datum, current, partition, prior_interval, network,
                state, spatial_state, owner, provenance, **extra):

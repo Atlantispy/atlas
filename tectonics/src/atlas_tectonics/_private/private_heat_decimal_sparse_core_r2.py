@@ -144,6 +144,8 @@ def _solve_rounded(system, old, capacity, dt, source, boundary, target, *,
     if plan is None:
         plan = I.derive(system, old, capacity, dt, source, boundary, target,
                         budget=budget, cancel=cancel)
+    elif type(plan) is not I.InventoryPlan:
+        raise TypeError('plan must be the result of decimal_inventory.derive for these inputs')
     counts = dict(plan.counts)
     support_bound = counts['system_support_bound']
     result_multiplier = 2*counts['owner_entries']+counts['cells']+32
@@ -207,7 +209,7 @@ def _solve(system, old, capacity, dt, source, boundary, target, *, budget, plan,
     delta = D.from_float(float(dt))
     rhs = [D.from_float(float(e))+delta*(D.from_float(float(s))-b)
            for e, s, b in zip(old, source, wall, strict=True)]
-    dm, data, indices, indptr = [], [], [], [0]
+    dm, approximate_nnz = [], 0    # entries whose binary64 value is nonzero: reported, never factorised
     use_ordered_structure = issued
     structure_indices, structure_indptr = ([], [0]) if use_ordered_structure else (None, None)
     for i, row in enumerate(op):
@@ -225,20 +227,13 @@ def _solve(system, old, capacity, dt, source, boundary, target, *, budget, plan,
                 entries.append((j, value))
                 if use_ordered_structure:
                     structure_indices.append(j)
-                approximate = float(value)
-                if approximate:
-                    indices.append(j)
-                    data.append(approximate)
+                approximate_nnz += bool(float(value))
         dm.append(entries)
-        indptr.append(len(data))
         if use_ordered_structure:
             structure_indptr.append(len(structure_indices))
     decimal_nnz = structure_indptr[-1] if use_ordered_structure else sum(map(len, dm))
     P._checkpoint(cancel, observe, 'decimal-system-ready')
-    approximate = csr_matrix((np.asarray(data, dtype=float), np.asarray(indices), np.asarray(indptr)),
-                             shape=(nc, nc)).tocsc()
-    approximate.sort_indices()
-    del data, indices, indptr, wall
+    del wall
     P._checkpoint(cancel, observe, 'before-factorisation')
     if not use_ordered_structure:
         structure_indices = [j for row in dm for j, _ in row]
@@ -312,7 +307,7 @@ def _solve(system, old, capacity, dt, source, boundary, target, *, budget, plan,
         minimum_real_eigenvalue=None, raw=fluxes,
         evidence={'absolute_target_decimal': target, 'raw_outward_energy_decimal': fluxes},
         sparse_diagnostics=dict(cells=nc, exact_operator_nnz=system.exact_operator_nnz,
-            decimal_system_nnz=decimal_nnz, approximate_system_nnz=approximate.nnz,
+            decimal_system_nnz=decimal_nnz, approximate_system_nnz=approximate_nnz,
             factor_L_plus_U_nnz=factor_nnz, factor_precision_bits=PRECISION,
             residual_history=residual_history, factor_seconds=factor.value['seconds'],
             mpfr_context='NEAREST_DEFAULT_EXPONENT_NONTRAPPING_CHECKED',

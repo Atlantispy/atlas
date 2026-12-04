@@ -1321,14 +1321,18 @@ class _Rolling:
         return None
 
     def _seed(self):
-        """Class rows of these numerical settings under the stored binding, and its typical exact prefix."""
-        for key, row in PF.class_rows(self.parent.store, self.digest).items():
+        """Class rows of these numerical settings under the stored binding, and its typical exact prefix.
+
+        Returns the binding's detached class rows, for a subclass that reads more of them."""
+        classes = PF.class_rows(self.parent.store, self.digest)
+        for key, row in classes.items():
             if self._settings(key):
                 self.rows[key] = [row['shortcut'], row['integrator'],
                                   deque((sample[0] for sample in row['samples']), maxlen=PF.MAX_SAMPLES)]
         held = PF.entry_observations(self.parent.store, self.digest)['interfaces'].get('shortcut')
         if held and held['count']:
             self.prefix = [held['count'], held['seconds']]
+        return classes
 
     def _line(self):
         """This pass's line: measured in the run, else stored; a pass with no schedule has the stored line."""
@@ -1876,13 +1880,13 @@ class _RollingInterfaces(_Rolling):
 
     def _seed(self):
         self.borrowed = {}
-        super()._seed()
+        classes = super()._seed()
         target = getattr(self.parent, 'bucket', None)
         if type(target) is not int:
             return
         min_s = self.policy.minimum_samples
         fallback = {}
-        for key, row in PF.class_rows(self.parent.store, self.digest).items():
+        for key, row in classes.items():
             parsed = self._class_parts(key)
             if parsed is None:
                 continue

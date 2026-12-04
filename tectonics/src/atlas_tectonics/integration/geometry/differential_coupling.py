@@ -198,14 +198,9 @@ class PreparedDifferentialIteration:
             from atlas_tectonics._private.integration.continuation_transfer import select_parent_transfer
             self._runtime_transfer = select_parent_transfer(parent_partition, funding, collar, budget, _runtime_transfer)
         D._name(heat_source)
-        from atlas_tectonics._private.integration.geometry.partition_native_patch import partition_fields
-        part_owner = partition_fields(parent_partition, ('end_time_s', 'funding_id'))
-        current_geometry.record(); part_owner.value; pressure.descriptor()
         drive = initial_driver.descriptor()
         start_step, end_step, start, end = drive['interval']
         duration = Q(end)-Q(start)
-        (G.prepare_current_geometry(network, budget=budget) if prior_interval is None else
-         G.current_geometry_from_interval(prior_interval, budget=budget))
         sizes = (math.prod(collar._native.cells)*27*3, math.prod(collar._native.cells))
         self._guard = budget.reserve(131072+24*sum(sizes)+2048*max_attempts, category='differential-iteration-inputs')
         self._guard.__enter__()
@@ -250,15 +245,15 @@ class PreparedDifferentialIteration:
         return dict(iteration_id=self.iteration_id, **json.loads(canonical_json(self._definition)))
 
     def propose(self, driver=None, *, cancel=None):
-        self.descriptor(); _cancel(cancel)
+        _cancel(cancel)
         driver = self._initial_driver if driver is None else driver
         if self._attempts >= self._max_attempts:
             raise TectonicsError('declared same-parent differential iteration attempt limit reached')
         trace = driver._lift._trace
         if self._last_interval_id is not None:
             if (not trace._interval_predictor or trace._interval.interval_id != self._last_interval_id or
-                    trace.descriptor().get('component_partition', {}).get('partition_id') != self._last_partition_id or
-                    trace.descriptor()['interval_predictor']['force_geometry_id'] != self._current.geometry_id):
+                    (described := trace.descriptor()).get('component_partition', {}).get('partition_id') != self._last_partition_id or
+                    described['interval_predictor']['force_geometry_id'] != self._current.geometry_id):
                 raise TectonicsError('next attempt requires the preceding actual-rate interval predictor')
         elif (trace._endpoint != 'current' or trace._interval.geometry_id != self._current.geometry_id or
                 trace.descriptor().get('component_partition', {}).get('partition_id') != self._parent_partition.partition_id):
@@ -344,7 +339,7 @@ class PreparedDifferentialIteration:
         a next interval predictor, or retry unchanged publication after success.
         There is no angular-rate convergence tolerance or automatic bound change.
         """
-        self.descriptor(); _cancel(cancel)
+        _cancel(cancel)
         p = proposal.record()         # the bounds are read once, by the closure below
         audit = T.audit_interval_solution(final_trace, proposal.native_faces, proposal.force_exchange,
             max_l2_error_squared=max_l2_error_squared, max_work_error=max_work_error, budget=self._budget)
@@ -368,7 +363,6 @@ class PreparedDifferentialIteration:
             self._guard = None
 
     def __enter__(self):
-        self.descriptor()
         return self
 
     def __exit__(self, *_):

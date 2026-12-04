@@ -210,7 +210,7 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
             # bitwise repeated rate is already its own candidate geometry.
             for _ in range(force_control.interval_predictor_proposals):
                 candidate_width, _ = stream_allowance(proposal.partition, proposal.interval,
-                    len(collar.cell_geometries()), force_control=force_control)
+                    int(np.prod(collar.cells)), force_control=force_control)
                 proposal = iteration.propose(predictors.enter_context(
                     cast('Callable[..., Any]', predictor)(proposal.interval, proposal.partition, candidate_width)))
                 fixed_point.append(proposal.force_exchange.array('omega_rad_s').tolist())
@@ -242,7 +242,7 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
                 actual_booked_source_energy_j=V._encoded(booked),
                 current_minimum_capacity_j_k=V._encoded(minimum_capacity),
                 current_cell_capacities_j_k=[V._encoded(Q(float(v))) for v in capacities.flat])
-        width, queries = stream_allowance(partition, interval, len(collar.cell_geometries()),
+        width, queries = stream_allowance(partition, interval, int(np.prod(collar.cells)),
                                          force_control=force_control)
         projection = project_native_faces(measured, funding, budget=budget)
         native_leaf_limit = native_directed_max_leaves
@@ -453,8 +453,8 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
             native_enthalpy_change_j=V._encoded(sum((Q(float(v)) for v in
                 accepted.state.native_state.array('enthalpy_j').flat), Q(0))-
                 sum((Q(float(v)) for v in state.native_state.array('enthalpy_j').flat), Q(0))),
-            accepted_start_pressure_uses_native_state_id=pressure.descriptor()['native_state_id'],
-            accepted_start_pressure_uses_spatial_state_id=pressure.descriptor()['spatial_state_id'],
+            accepted_start_pressure_uses_native_state_id=(pressure_record := pressure.descriptor())['native_state_id'],
+            accepted_start_pressure_uses_spatial_state_id=pressure_record['spatial_state_id'],
             finite_exchanges=len(exchanges),
             # Measured against the declared bound of each field, in its units.
             transport_projection_error_and_bound={name: [float(_q(row['sum_absolute_local_and_binary_residual'])),

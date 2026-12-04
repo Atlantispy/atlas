@@ -103,9 +103,6 @@ def _carried_start_cells(state, geometry):
     previous = _SV.start_rows(state['cells'])
     if geometry.get('physical_geometry_family') != 'differential-plate-component-partition-v1':
         return previous
-    from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import mesh_header, is_compact
-    _parent_mesh = state['thermal_mesh']
-    _parent_header = mesh_header(_parent_mesh, _parent_mesh.budget if is_compact(_parent_mesh) else None)
     mapping = geometry.get('identity_start_cells')
     parents, children, carried = set(), set(), _SV.carried_rows(previous)
     for item in mapping:
@@ -385,8 +382,6 @@ class PreparedSpatialOwner:
             with budget.reserve(65536+3*_width(definition)+2*_width(initial_record),
                                 category='spatial-owner-restore'):
                 f = funding.descriptor()
-                from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import mesh_header
-                _initial_mesh_header = mesh_header(initial_record['thermal_mesh'], budget)
                 if 'finite_stocks' in definition:
                     fd = definition['finite_stocks']
                     self._finite = PreparedFiniteStocks(fd['registry_id'], fd['initial_stocks'],
@@ -401,29 +396,6 @@ class PreparedSpatialOwner:
                 self._definition = self._make_definition(f, definition['grid_id'],
                                                          definition['initial_mesh_id'], definition['method'])
                 self.owner_id = _hash(content_record(self._definition))
-                remainders = {(r['patch_id'], r['sublayer']): r['stocks'] for r in funding.exterior_remainder()}
-                volumes = dict.fromkeys(remainders, Q(0))
-                for row in _SV.rows(initial_record['cells']):
-                    key = tuple(row['source_key'])
-                    stock, volume = remainders[key], _q(row['volume_m3'])
-                    total = _q(stock['volume_m3'])
-                    expected = dict.fromkeys(self._names, Q(0))
-                    expected['component_mass_kg:'+str(self._keys.index(key))] = _q(stock['mass_kg'])*volume/total
-                    expected['enthalpy_j'] = _q(stock['enthalpy_j'])*volume/total
-                    expected['tracer:source_kappa'] = _q(stock['source_kappa_mass_kg'])*volume/total
-                    if self._measure_policy is not None:
-                        expected[B_NAME] = volume
-                    volumes[key] += volume
-                if self._measure_policy is not None:
-                    funded = funding.arrays()['component_mass_kg']
-                    with _component_workspace(funded.shape[1:], funded.shape[0], budget) as (scratch, _scratch_owner):
-                        native_b = _component_sum(funded, out=np.empty(funded.shape[1:]), scratch=scratch)
-                        del scratch, _scratch_owner
-                    np.divide(native_b, collar._native._material.density_kg_m3, out=native_b)
-                    width = Q(0)
-                    for row in _SV.rows(initial_record['cells']):
-                        low, high = (_q(row['volume_m3'])+_q(e) for e in row['geometry_volume_error_m3'])
-                        width += high-low
                 guard = budget.reserve(8192+3*_width(self._definition)+_width(self._errors)+_width(self._names),
                                        category='spatial-owner-definition')
                 guard.__enter__()
@@ -515,7 +487,6 @@ class PreparedSpatialOwner:
             donor = {k: source.inventory.array(k) for k in source.inventory.array_names}
             stocks = {k: [] for k in self._names}
             for row in g['cells']:
-                _q(row['start_volume_m3'])
                 if row['kind'] == 'collar':
                     at = row['index']
                     values = {('component_mass_kg:'+str(i)): Q(float(donor['component_mass_kg'][i].flat[at]))
@@ -529,9 +500,6 @@ class PreparedSpatialOwner:
                         values = {k: _q(v) for k, v in before['exact'].items()}
                 for k in stocks:
                     stocks[k].append(values[k])
-            if self._measure_policy is not None and g.get('physical_geometry_family') == 'differential-plate-component-partition-v1':
-                bound_b = {row['cell_id']: value for row, value in zip(g['cells'], stocks[B_NAME])}
-                bound_b.update({row['cell_id']: Q(0) for row in g.get('inactive_zero_measure_cells', [])})
             finite_proposal = None
             transport_graph = g
             if self._finite is not None:
@@ -575,19 +543,6 @@ class PreparedSpatialOwner:
                 object.__setattr__(step, k, v)
             _retain(step, 4096+(0 if measure_audit is None else len(measure_audit)), self._budget)
             return step
-
-    def _validate_heat_plan(self, definition, heat_record, mesh):
-        """Bind the actual solver identity to this owner's declared operator.
-
-        Older exchanges lacking this evidence cannot establish which solver
-        produced their arrays. Refuse them rather than infer a default or replay
-        geometry/heat while restoring an accepted state.
-        """
-        with _SV.access(definition, heat_record) as (definition, heat_record):
-            try:
-                _SV.is_record(definition) and _SV.identity(definition, _hash) == heat_record.get('plan_id')
-            except (TypeError, ValueError):
-                pass
 
     def heat(self, step, mesh, *, boundary=None, cancel=None, execution=None,
              absolute_residual_target=None, checkpoint_store=None):
@@ -652,9 +607,9 @@ class PreparedSpatialOwner:
             native = collar_advance.state.fields
             for at, row in enumerate(graph['cells']):
                 volume = _q(row['end_volume_m3'])
-                fields = {k: _q(exact[k][at]) for k in self._names}
                 if volume == 0:
                     continue
+                fields = {k: _q(exact[k][at]) for k in self._names}
                 hi = thermal[row['cell_id']]
                 # The binary HMM solve consumes projected transported energy. Its
                 # actual local energy equation supplies the signed residual below;

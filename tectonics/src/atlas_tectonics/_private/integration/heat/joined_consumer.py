@@ -237,9 +237,9 @@ The heat result remains private; this is not whole-method resource admission.
             for at,row in enumerate(graph['cells']):
                 R.check(cancel)
                 volume = O._q(row['end_volume_m3'])
-                fields = {k: O._q(exact[k][at]) for k in owner._names if k != 'enthalpy_j'}
                 if volume == 0:
                     continue
+                fields = {k: O._q(exact[k][at]) for k in owner._names if k != 'enthalpy_j'}
                 hi = thermal[row['cell_id']]
                 enthalpy_float = float(heat_enthalpy[hi])
                 fields['enthalpy_j'] = O.Q(enthalpy_float)

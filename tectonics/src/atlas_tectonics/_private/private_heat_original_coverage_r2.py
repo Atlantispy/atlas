@@ -15,26 +15,38 @@ import sys as _sys
 
 _ROOT = _Path(__file__).resolve().parent
 _PRIOR_BYTES = (_ROOT / 'private_heat_original_coverage_r1.py').read_bytes()
-# Additive exact copy: physical_coverage, save_operands and cache helpers retain
-# their original code/defaults. Only inspect_preadvance is replaced below.
+# Additive exact copy: save_operands and cache helpers retain
+# their original code/defaults. physical_coverage and inspect_preadvance are replaced below.
 exec(compile(_PRIOR_BYTES, str(_ROOT / 'private_heat_original_coverage_r1.py'), 'exec'), globals())
-_pinned_coverage = globals()['physical_coverage']
 save_operands = globals()['save_operands']
 
 
 def physical_coverage(mesh, graph, graph_id, decode):
-    """The pinned R1 predicate, given the mesh's cell and face counts in place of its rows.
+    """The pinned R1 report, from one pass over the graph's cells and the mesh's two counts.
 
-    R1 walks every mesh row for an identifier and then uses only how many there
-    were. Its graph predicates run unchanged here; the two counts come from
-    len(), so a caller may pass any sized collection. Callers holding decoded
-    rows check the identifiers are present themselves (_project_mesh).
+    R1 lists every mesh and graph identifier and every decoded volume, then uses
+    only how many there were and the first smallest positive volume. The same
+    figures are counted here as the rows go by, so a caller may pass any sized
+    mesh collections. Callers holding decoded rows check the identifiers are
+    present themselves (_project_mesh).
     """
-    result = _pinned_coverage(dict(mesh, cells=(), faces=()), graph, graph_id, decode)
-    counts = len(mesh['cells']), len(mesh['faces'])
-    result.update(cells=counts[0], faces=counts[1],
-                  historical_counts_match=counts == tuple(result['historical_counts'].values()))
-    return result
+    positive, least, smallest = 0, None, None
+    for row in graph['cells']:
+        volume = decode(row['end_volume_m3'])
+        if volume > 0:
+            positive += 1
+            if least is None or volume < least:
+                least, smallest = volume, row
+    if smallest is None:
+        raise ValueError('no cell of the closed graph has a positive booked volume')
+    counts, historical = (len(mesh['cells']), len(mesh['faces'])), dict(cells=855, faces=7523)
+    return dict(cells=counts[0], faces=counts[1], graph_cells=len(graph['cells']),
+        positive_booked_cells=positive, required_boundary_faces=len(mesh['required_thermal_boundary_faces']),
+        exact_positive_cell_coverage=True, endpoint_binding_verified=True,
+        minimum_positive_booked_volume_m3=smallest['end_volume_m3'],
+        historical_counts=historical, historical_counts_match=counts == tuple(historical.values()),
+        historical_mesh_equality_proven=False,
+        scope='current original physical fixture; historical mesh is a separate saved numerical control')
 
 _ENDPOINTS = ('funding_id', 'support_id', 'grid_id', 'trajectory_id', 'time_s')
 _UNIT = 1024

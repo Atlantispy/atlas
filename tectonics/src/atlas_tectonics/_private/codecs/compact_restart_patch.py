@@ -5,7 +5,7 @@ no scientific issuer is replaced, and cold readers retain full validation.
 """
 import json
 import re
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import sys
 
@@ -197,7 +197,7 @@ def member_spans(blob, names, check=None):
     for count, token in enumerate(_JSON_TOKEN.finditer(blob)):
         if check is not None and not count % 4096:
             check()
-        opens = token.group()[:1]
+        opens = blob[token.start():token.start()+1]      # the first byte alone: a long string is not copied to test it
         if opens in b'[{':
             depth += 1
         elif opens in b']}':
@@ -229,12 +229,13 @@ def member_spans(blob, names, check=None):
 def decoded_member(blob, name, resources, budget, cancel, *, category):
     """``{name: value}`` decoded from one member of a JSON record, leaving the rest as the bytes it is."""
     start, end = member_span(blob, name, lambda: resources.check(cancel))
-    with resources.workspace(budget, 65536+end-start, cancel=cancel, category=category):
-        # One allocation: the lease covers a single copy of the span.
-        part = b''.join((json.dumps(name).encode('ascii').join((b'{', b':')), memoryview(blob)[start:end], b'}'))
-        with resources.decoded(part, budget=budget, cancel=cancel) as decoded:
+    with ExitStack() as held:
+        with resources.workspace(budget, 65536+end-start, cancel=cancel, category=category):
+            # One allocation: the lease covers a single copy of the span, and ends with that copy.
+            part = b''.join((json.dumps(name).encode('ascii').join((b'{', b':')), memoryview(blob)[start:end], b'}'))
+            decoded = held.enter_context(resources.decoded(part, budget=budget, cancel=cancel))
             del part
-            yield decoded
+        yield decoded
 
 
 def inspect_compact_preadvance(coverage, mesh, graph, bounds, resources, budget,

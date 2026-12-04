@@ -111,9 +111,14 @@ def initial_admission_workers(load=None):
     return _width('admission', D.CHILD_BASELINE+I.CHILD_BYTES, load)
 
 
-def heat_workers(load=None):
-    """The heat pool by the resources gate's launch rule; its per-call bound still applies."""
+def heat_workers(load=None, *, opens_launch=False):
+    """The heat pool by the resources gate's launch rule; its per-call bound still applies.
+
+    ``opens_launch``: a restart sizes no admission pool, so its heat width opens the launch's record."""
     from atlas_tectonics._private.integration.heat.process_meter import CHILD_START
+    if opens_launch:
+        global LAUNCH_DECISIONS
+        LAUNCH_DECISIONS = {}
     return _width('heat', CHILD_START, load)
 
 
@@ -613,7 +618,10 @@ def retain_closed_graph(artifacts, record, sequence, budget):
                 reason='the closed graph is not held as bytes' if graph is not None else 'no closed graph was held')
             return
         # Threads: this run's own geometry pool width, whose workers have finished; one where none is recorded.
+        # A first interval records it with the launch widths, a successor in its interface policy.
         width = ((record.get('pool_widths') or {}).get('widths') or {}).get('ale')
+        if type(width) is not int:
+            width = (record.get('ale_parallel_policy') or {}).get('workers')
         threads = max(1, min(os.cpu_count() or 1, width)) if type(width) is int else 1
         begun = perf_counter()
         from uuid import uuid4

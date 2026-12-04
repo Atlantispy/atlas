@@ -228,7 +228,8 @@ class _KernelPose:
 
 
 def _boundary_views(network, geometry, endpoint, operator_error, budget):
-    if type(geometry) is G.DifferentialInterval or geometry.record().get('accepted_interval_id'):
+    record = None if type(geometry) is G.DifferentialInterval else geometry.record()      # read once for both branches
+    if record is None or record.get('accepted_interval_id'):
         for boundary in network.boundaries:
             issued = G.posed_boundary(geometry, boundary.boundary_id, endpoint=endpoint,
                 max_operator_error=operator_error, budget=budget)
@@ -244,7 +245,6 @@ def _boundary_views(network, geometry, endpoint, operator_error, budget):
     else:
         # Only a fresh instantaneous source is allowed here. Continued current
         # geometry needs the retained boundary history, never a rounded reset.
-        record = geometry.record()
         identity = tuple(tuple(Q(int(i == j)) for j in range(3)) for i in range(3))
         for boundary in network.boundaries:
             chain = list(boundary.vertex_ids)
@@ -415,8 +415,8 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
             exterior_parent_state_id=exterior_parent_state_id, funding_id=funding.funding_id,
             native_state_id=state.native_state.result_id, spatial_state_id=spatial_state.state_id,
             volume_map_id=f['volume_map_id'], native_plan_id=native.plan_id,
-            native_material_source=native.descriptor()['material_source'],
-            pressure_reference=native.descriptor().get('pressure_reference'), radial_datum=datum.record(),
+            native_material_source=(native_record := native.descriptor())['material_source'],
+            pressure_reference=native_record.get('pressure_reference'), radial_datum=datum.record(),
             reservoir_closure_id=reservoir_pressure.closure_id, reservoir_native_side=pressure['side'],
             reservoir_pressure=pressure, physical_densities=densities,
             boundary_pose_ids=certificates, cut_face_certificates=cut_records, exact_torque_bounds=exact,

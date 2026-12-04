@@ -181,7 +181,8 @@ def _decode_charge_blocks(raw):
     for offset in range(0, len(view), _CHARGE_BLOCK):
         block = np.frombuffer(view[offset:offset+_CHARGE_BLOCK], dtype=np.uint8)
         slash, quote = block == 92, block == 34
-        if odd or slash.any():
+        slashed = bool(slash.any())
+        if odd or slashed:
             # A byte is escaped when the run of backslashes before it is odd, counted on from the last block.
             index = np.arange(1, len(block)+1, dtype=np.int32)
             last = np.maximum.accumulate(np.where(slash, np.int32(0), index))    # one past the last other byte so far
@@ -193,7 +194,7 @@ def _decode_charge_blocks(raw):
         count = np.cumsum(quote, dtype=np.int32)
         inside = ((count-quote+quoted) & 1).astype(bool)                 # in a string before this byte
         outside = ~inside
-        if (slash & outside).any():
+        if slashed and (slash & outside).any():
             return _decode_charge(raw)
         total += (128*int(np.count_nonzero(quote & outside))
                   + 256*int(np.count_nonzero(((block == 123) | (block == 91)) & outside))

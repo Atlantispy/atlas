@@ -600,6 +600,14 @@ def _endpoint_pass(supports, *, endpoint, booked, local_width, max_leaves, budge
                 automatic.finish()
 
 
+def _support_ids(supports):
+    """The supports' identifiers. A compact partition gives them from its view: walking it would issue a
+    handle (export, encoding and digest) for each support only to read its name."""
+    view = getattr(supports, 'view', None)
+    return ([s.support_id for s in supports] if view is None else
+            [view.support_id(index) for index in range(len(supports))])
+
+
 def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
                             max_geometry_volume_error_m3, max_leaves, budget,
                             thermal_subdivisions=1, max_witness_refinements=0, closed_graph=None, compact_context=None,
@@ -638,7 +646,7 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
     booked = None
     if closed_graph is not None:
         booked = _booked_end_volumes(closed_graph, budget)
-    ids = [s.support_id for s in supports]
+    ids = _support_ids(supports)
     def foreign(r):
         return ((r.get('current_geometry_id') != b['current_geometry_id'] or r['start_time_s'] != b['time_s'])
                 if static else (r['interval_id'] != b['interval_id'] or r[endpoint+'_time_s'] != b[endpoint+'_time_s']))
@@ -849,7 +857,7 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
     booked = None
     if closed_graph is not None:
         booked = _booked_end_volumes(closed_graph, budget)
-    ids = [s.support_id for s in supports]
+    ids = _support_ids(supports)
     def foreign(r):
         return ((r.get('current_geometry_id') != b['current_geometry_id'] or r['start_time_s'] != b['time_s'])
                 if static else (r['interval_id'] != b['interval_id'] or r[endpoint+'_time_s'] != b[endpoint+'_time_s']))

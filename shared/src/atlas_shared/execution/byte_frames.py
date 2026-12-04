@@ -79,11 +79,13 @@ def read(path, *, expect=None, limit=None, admit=None):
     import blosc2
     frame = blosc2.open(str(path), mode='r')
     bound = expect if expect is not None else limit
+    if frame.nbytes < 0 or (admit is not None and bound is None):
+        raise ValueError('frame states %d bytes; a size is admitted only under a bound' % frame.nbytes)
     if bound is not None:
         if (frame.nbytes != expect if expect is not None else frame.nbytes > limit):
             raise ValueError('frame holds %d bytes; %s %d' % (frame.nbytes, 'expected' if expect is not None else 'limit', bound))
         bound = frame.nbytes               # what was admitted; a limit is not room beyond it
-        if frame.chunksize > CHUNK or frame.nchunks > -(-bound//CHUNK):
+        if frame.chunksize > CHUNK or not 0 <= frame.nchunks <= -(-bound//CHUNK):
             raise ValueError('frame chunks exceed its stated size')
     if admit is not None:
         admit(frame.nbytes)

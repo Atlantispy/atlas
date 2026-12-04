@@ -506,7 +506,10 @@ class Meter:
         """The producer has returned: its workspaces are gone, the result is admitted."""
         if self.closed:
             return
-        self.read()
+        if not self.failed:
+            # A failed call's meter is closed during its caller's unwinding: the lease is returned
+            # below, and is not first grown to a last reading that the ledger might refuse.
+            self.read()
         left = self.side.reserved_bytes
         if left:
             # A re-read may leave objects with the reader (a restored plan, a record) whose
@@ -713,7 +716,9 @@ def settle(budget):
     if meter.children:
         return False
     meter.expected = 0
-    meter.failed = False
+    meter.asked, meter.asked_read = (None, 0), True
+    # Closed while still marked failed, which its report keeps: no last reading is taken, so nothing
+    # is refused and the lease is returned while the caller's own unwinding goes on.
     finish(meter)
     return True
 

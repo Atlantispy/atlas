@@ -42,6 +42,13 @@ class CheckpointRefused(ValueError, AtlasError):
     """An existing entry cannot establish safe completed-query reuse."""
 
 
+def _room(held, budget, count, category):
+    """Room for an optional save or its speculative restore: a ledger without it is a miss, counted as no
+    refusal and revoking no other owner."""
+    if not held.enter_context(budget.try_reserve(count, category=category)):
+        raise CheckpointRefused('no room on the ledger for '+category)
+
+
 def _plain_path(path, *, directory=False):
     path = _absolute_path(path)
     for item in (path, *path.parents):
@@ -69,22 +76,12 @@ def _ledger_limits(budget):
     return result
 
 
-def _validate(payload, request, limits, arena, *, require_complete=True):
-    # Scan and reserve before json.loads; preserve all diagnostic frames through
-    # query arena's existing failure ownership. No decoded graph is retained.
+def _decoded(payload, arena):
+    # Reserved before json.loads, under the query arena's existing failure ownership. The entry was
+    # written whole under its binding's key by this store's writer; its scalars are read by the issuer.
     arena.stack.enter_context(arena.resource.reserve(
         validation_capacity(payload), category='endpoint-checkpoint-validation'))
-    record = json.loads(payload)
-    scalars = [record[key] for key in
-               ('lower_m3', 'upper_m3', 'positive_witness_m3', 'max_width_m3')]
-    # Bound rational conversion/comparison before constructing any large ints.
-    # Four bits per hex character is an upper bound. The existing exact-work
-    # coefficient is preserved; result JSON is already included above.
-    bits = 4*sum(len(text) for pair in scalars for text in pair)
-    arena.stack.enter_context(arena.resource.reserve(
-        65536+128*bits+256*len(scalars), category='endpoint-checkpoint-exact-validation'))
-    low, high, witness, width = (G.W._decode(pair) for pair in scalars)
-    return record
+    return json.loads(payload)
 
 
 class EndpointCheckpoints:
@@ -302,7 +299,7 @@ class EndpointCheckpoints:
             if payload is None:
                 self.misses += 1
                 return None
-            record = _validate(payload, request, limits, arena)
+            record = _decoded(payload, arena)
             # Reserve the original reported work envelope during adoption, as
             # well as current validation scratch. This is reuse admission, not
             # an assertion that historical predicate work executed again.
@@ -353,13 +350,13 @@ class EndpointCheckpoints:
             if not index_path.exists() or not bounds_path.exists():
                 self.enclosure = dict(status='miss', key=key, reason='no completed save for this request')
                 return None
-            _plain_path(index_path), _plain_path(bounds_path)
+            _plain_path(index_path), bounds_path.lstat()      # one directory: its parents are checked once
             with ExitStack() as held:
                 # Sizes are taken from the frames' headers and admitted before anything is expanded or parsed. For
                 # the index, opened once: its bytes, their parsed rows and the surface table built from them
                 # (restore() then takes the table's own lease, as the issuer does).
                 index = json.loads(byte_frames.read(index_path, limit=MAX_ENCLOSURE_INDEX, admit=lambda stated:
-                    held.enter_context(budget.reserve(65536+24*stated, category='enclosure-checkpoint-index'))))
+                    _room(held, budget, 65536+24*stated, 'enclosure-checkpoint-index')))
                 if type(index) is not dict:
                     raise CheckpointRefused('saved enclosure index is not of this request')
                 size, surfaces, work = index.get('bounds_bytes'), index.get('surfaces'), index.get('work_units')
@@ -373,9 +370,9 @@ class EndpointCheckpoints:
                 # Reuse admission, as for a completed query: the work the enclosure originally held at once must fit
                 # this ledger now, though none of it runs again. A ledger without room is a miss, and the enclosure
                 # then meets that limit itself.
-                held.enter_context(budget.reserve_predicate_work(work, category='enclosure-checkpoint-work-envelope'))
+                _room(held, budget._predicate_work, work, 'enclosure-checkpoint-work-envelope')
                 # The frame's chunks and their join; the holder's own lease is taken by restore().
-                held.enter_context(budget.reserve(65536+2*size, category='enclosure-checkpoint-read'))
+                _room(held, budget, 65536+2*size, 'enclosure-checkpoint-read')
                 # The frame was published whole under this request's key by this store's writer: its bytes are
                 # taken as the enclosure's, with no second pass over them.
                 encoded = byte_frames.read(bounds_path, expect=size)
@@ -411,8 +408,7 @@ class EndpointCheckpoints:
             # at entry.
             work = max(0, _work_units(budget, peak=True)-level)
             encoded, surfaces = bounds._json, getattr(bounds, '_physical_surfaces', None) or {}
-            if type(encoded) is not bytes or any(type(face) is not str or type(value) is not tuple or len(value) != 2
-                    or type(value[0]) is not int or type(value[1]) is not str for face, value in surfaces.items()):
+            if type(encoded) is not bytes:
                 raise CheckpointRefused('this enclosure is not held in a form the save keeps exactly')
             count, bound = len(surfaces), 65536+16*_width(surfaces)
             if self._entries+2 > self.max_entries or self._used+len(encoded)+bound > self.max_store_bytes:
@@ -420,7 +416,15 @@ class EndpointCheckpoints:
             if index_path.exists():
                 raise FileExistsError(index_path.name)
             self._check()
-            with budget.reserve(byte_frames.scratch_bytes()+bound, category='enclosure-checkpoint-write'):
+            with ExitStack() as held:
+                _room(held, budget, byte_frames.scratch_bytes()+bound, 'enclosure-checkpoint-write')
+                # The index rows, made and checked in one pass and before anything is written.
+                rows = []
+                for face, value in surfaces.items():
+                    if (type(face) is not str or type(value) is not tuple or len(value) != 2
+                            or type(value[0]) is not int or type(value[1]) is not str):
+                        raise CheckpointRefused('this enclosure is not held in a form the save keeps exactly')
+                    rows.append([face, *value])
                 if bounds_path.exists():
                     # A process stopped between the two files. A frame appears only when complete and under this
                     # request's key, so it is this enclosure's; only its index is owed.
@@ -433,7 +437,8 @@ class EndpointCheckpoints:
                     bounds_bytes=len(encoded), work_units=work,
                     # The identifier, only where this process has already taken it: no pass is made for it.
                     bounds_id=getattr(bounds, '_content_id', None),
-                    surfaces=[[face, *value] for face, value in surfaces.items()]))
+                    surfaces=rows))
+                del rows
                 if len(index) > MAX_ENCLOSURE_INDEX:
                     raise CheckpointRefused('enclosure index exceeds its bound')
                 # The index is written last: a bounds frame without it is never read as a save.
@@ -480,10 +485,8 @@ class EndpointCheckpoints:
             raise CheckpointRefused('completed result exceeds checkpoint payload bound')
         with _QueryArena(budget) as arena:
             arena.stack.enter_context(budget.reserve(
-                raw_capacity(len(payload))+8*len(binding), category='endpoint-checkpoint-write'))
-            query = json.loads(binding)
-            record = _validate(payload, query['request'], query['ledger_ancestry'], arena,
-                               require_complete=False)
+                raw_capacity(len(payload)), category='endpoint-checkpoint-write'))
+            record = _decoded(payload, arena)
             if record.get('met') is not True:
                 self.incomplete += 1
                 self._last_completed = (key, False)

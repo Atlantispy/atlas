@@ -872,7 +872,7 @@ def _workload(profile, *, mode, producer_receipt_sha256, review=False, start_gat
                     del scope
             budget = budget if budget is not None else getattr(guard, 'budget', None)
             if budget is not None:
-                RUN._settle_meter(budget)
+                RUN._settle_meter(budget, record.setdefault('errors', []))
                 record['final_reserved_bytes'] = budget.reserved_bytes
                 statistics = budget.statistics()
                 record['logical_budget_final'] = {'peak_reserved_bytes': statistics['peak_reserved_bytes'],

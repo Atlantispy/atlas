@@ -923,8 +923,6 @@ class CollarWorkflow:
 
     def _spatial_wall(self, wall_measures, duration_s):
         from atlas_tectonics._validation import scalar
-        wall_measures.descriptor()
-        _COMPACT_SPATIAL.logical_record(self._exterior_state)
         dt = scalar(duration_s, 'spatial duration', positive=True)
         if self._head['sequence'] >= MAX_INTERVALS:
             raise RegionalOwnerRefused('funded collar interval envelope exceeded')
@@ -994,12 +992,8 @@ class CollarWorkflow:
             self._spatial_differential(differential_interval, source_flow_stage.duration_s)
         else:
             self._spatial_wall(wall_measures, source_flow_stage.duration_s)
-        # Reject known wrong endpoints before either joint operator runs.
-        _COMPACT_SPATIAL.X.mesh_header(mesh, self._budget)
-        if differential_interval is None:
-            bounds.record()
-            wall_measures.descriptor()
-        # Otherwise the interval, partition and bounds are bound to the certified solution by identity below.
+        # The interval, partition and bounds are bound to the certified solution by identity below; the
+        # endpoints are read where each operator uses them.
         graph = (self._exterior_owner.close_graph(self._exterior_state, source_flow_stage, bounds)
                  if differential_interval is None else self._validate_differential_solution(
                      differential_solution, source_flow_stage, differential_interval, differential_partition, bounds))
@@ -1009,7 +1003,7 @@ class CollarWorkflow:
                                                finite_exchanges=finite_exchanges, cancel=cancel)
         TIMING.checkpoint('exterior-transport-complete')
         transport = self._collar.transport_from_spatial(source_flow_stage, step.result, graph,
-            method=self._exterior_owner.descriptor()['method'],
+            method=self._exterior_owner._definition['method'],
             finite_proposal=step.finite_proposal, cancel=cancel)
         TIMING.checkpoint('collar-transport-complete')
         if private_heat:

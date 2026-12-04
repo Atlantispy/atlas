@@ -728,13 +728,11 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
     width, stream_width = W._q(max_volume_error_m3), W._q(max_stream_error_m3)
     if getattr(partition, '_compact', None) is None:
         p, step = partition.record(), interval.record()
-        funding.descriptor()
     else:
         # Only the fields read below, owned while borrowed; original call order.
         from atlas_tectonics._private.integration.geometry.partition_native_patch import partition_fields as _partition_fields
         partition_owner = _partition_fields(partition, ('scope', 'interval_id', 'funding_id', 'collar_plan_id', 'source', 'component_keys', 'start_time_s', 'end_time_s', 'finite_owner_id', 'finite_state_id', 'grid_lines', 'grid_origin_m', 'grid_basis', 'native_contacts', 'parent_partition_id', 'start_support_id', 'end_support_id', 'trajectory', 'trajectory_id', 'prior_trajectory_id', 'grid_id', 'support_ids', 'identity_start_cells'))
         p, step = partition_owner.value, interval.record()
-        funding.descriptor()
     native, directed = native_measures.record(), native_directed_volumes.record()
     stock_record = finite_stock_state.record()
     stocks = {r['stock_id']: r for r in stock_record['stocks']}
