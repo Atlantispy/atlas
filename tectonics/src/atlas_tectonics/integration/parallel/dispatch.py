@@ -70,13 +70,10 @@ _FACTS_LIMIT = 512            # bounded oldest-inserted entries in BatchParallel
 def _request(support, key, name, pair, width, leaves):
     header_owner = support_header(support)
     record = header_owner.value
-    return dict(schema=G.MEASURE_SCHEMA, kind='component-moving-radial-interface',
-        support_id=support.support_id, interval_id=record['interval_id'],
-        logical_cell_id=key, constraint_name=name,
-        other_support_id=None if pair.get('other_support') is None else pair['other_support'].support_id,
-        other_logical_cell_id=pair.get('other_logical_cell_id'),
-        start_time_s=record['start_time_s'], end_time_s=record['end_time_s'],
-        max_width_m3=G._qtext(G.W._q(width)), max_leaves=leaves)
+    return G.interface_request(support.support_id, record['interval_id'], record['start_time_s'],
+        record['end_time_s'], key, name,
+        None if pair.get('other_support') is None else pair['other_support'].support_id,
+        pair.get('other_logical_cell_id'), G._qtext(G.W._q(width)), leaves)
 
 
 def _call(support, other, request, budget, *, screen_only=False):
@@ -1844,11 +1841,9 @@ class BatchParallelSession(InterfaceParallelSession):
                 max_width_m3=width_text, max_leaves=self.leaves)
         if kind == 'interface':
             other = pair.get('other_support')
-            return dict(schema=G.MEASURE_SCHEMA, kind='component-moving-radial-interface',
-                support_id=identity, interval_id=interval, logical_cell_id=key, constraint_name=name,
-                other_support_id=None if other is None else self._support_facts(other)[0],
-                other_logical_cell_id=pair.get('other_logical_cell_id'),
-                start_time_s=start, end_time_s=end, max_width_m3=width_text, max_leaves=self.leaves)
+            return G.interface_request(identity, interval, start, end, key, name,
+                None if other is None else self._support_facts(other)[0],
+                pair.get('other_logical_cell_id'), width_text, self.leaves)
         raise ValueError('unsupported batch kind: %r' % (kind,))
 
     def open(self, context):

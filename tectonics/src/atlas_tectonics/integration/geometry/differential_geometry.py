@@ -4392,6 +4392,17 @@ def _cp_gate(fallback, constraint, constraints, literals, duration, arena, *, st
     return gated
 
 
+def interface_request(support_id, interval_id, start_time_s, end_time_s, logical_cell_id, constraint_name,
+                      other_support_id, other_logical_cell_id, width_text, max_leaves):
+    """The one request a moving-interface measure is dispatched, answered and claimed under."""
+    return dict(schema=MEASURE_SCHEMA, kind='component-moving-radial-interface',
+        support_id=support_id, interval_id=interval_id,
+        logical_cell_id=logical_cell_id, constraint_name=constraint_name,
+        other_support_id=other_support_id, other_logical_cell_id=other_logical_cell_id,
+        start_time_s=start_time_s, end_time_s=end_time_s,
+        max_width_m3=width_text, max_leaves=max_leaves)
+
+
 def enclose_component_interface(support, logical_cell_id, constraint_name, *,
                                  other_support=None, other_logical_cell_id=None,
                                  max_width_m3, max_leaves, budget, _funded=None, _screen_only=False):
@@ -4446,16 +4457,15 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
             literals += ((key, s),)
         if not matched:
             raise V.VolumeError('paired components have no identical opposite physical interface')
-    # A live parent-owned dispatch may supply the unchanged body's result only
-    # HERE: every original prefix check and admission above has still happened
-    # in serial order. Optional failure/absence runs the original body below.
+    # A live parent-owned dispatch may supply the unchanged body's result HERE,
+    # after every prefix check and admission above, for a caller that has not
+    # already asked. The compact route (partition_routing_patch.interface) asks
+    # once before decoding and, unanswered, passes no _funded: a request is
+    # claimed once. Optional failure/absence runs the original body below.
     if _funded is not None:
-        request = dict(schema=MEASURE_SCHEMA, kind='component-moving-radial-interface',
-            support_id=support.support_id, interval_id=record['interval_id'],
-            logical_cell_id=logical_cell_id, constraint_name=constraint_name,
-            other_support_id=other_id, other_logical_cell_id=other_logical_cell_id,
-            start_time_s=record['start_time_s'], end_time_s=record['end_time_s'],
-            max_width_m3=_qtext(widths[0]), max_leaves=max_leaves)
+        request = interface_request(support.support_id, record['interval_id'], record['start_time_s'],
+            record['end_time_s'], logical_cell_id, constraint_name, other_id, other_logical_cell_id,
+            _qtext(widths[0]), max_leaves)
         funded = _funded(request, budget)
         if funded is not None:
             from atlas_tectonics.integration.parallel.results import adopt

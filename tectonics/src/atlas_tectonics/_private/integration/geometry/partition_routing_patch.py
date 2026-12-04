@@ -395,7 +395,9 @@ def as_native_with_record(support):
     return result, owned
 
 
-def _verified_v2_ref(ref, resource, support_id, encoded_size):
+def _verified_v2_ref(ref, resource, support_id, encoded_size, *, marked=True):
+    """(live entry of its own partition, memory key). ``marked`` also needs the partition's proven
+    mark, tested before the entry lookup so an unmarked handle pays for no identity check."""
     from atlas_tectonics._private.codecs.record_views import RecordRef, _Memory
     partition = getattr(ref, '_partition', None)
     if isinstance(ref, RecordRef) and P._is_v2(partition):
@@ -404,7 +406,7 @@ def _verified_v2_ref(ref, resource, support_id, encoded_size):
         if partition.budget is resource and ref._view is partition._record:
             index = partition._index.value[1].get(support_id)
             proven = getattr(partition, '_proven', None)
-            if index is not None and proven is not None and proven[index]:
+            if index is not None and (not marked or proven is not None and proven[index]):
                 node, held = partition.support_entry(support_id)
                 if (node == ref.index and held.sha256 == support_id and
                         held.canonical_bytes == encoded_size <= P.MAX_NATIVE_SUPPORT_BYTES):
@@ -529,10 +531,33 @@ def exterior_wall(support, *args, **kwargs):
     return D.enclose_component_wall(as_native(support), *args, **kwargs)
 
 
-def interface(support, *args, **kwargs):
-    if type(kwargs.get('other_support')) is CompactSupport:
-        kwargs['other_support'] = as_native(kwargs['other_support'])
-    return P._native().enclose_component_interface(as_native(support), *args, **kwargs)
+def interface(support, logical_cell_id, constraint_name, **kwargs):
+    """The interface measure of retained supports. For handles that are live entries of their own
+    PartitionV2 a live dispatch is asked first, from the handles' own header, before either support is
+    decoded: an answered contact decodes nothing here. Its worker ran the whole body on supports whose
+    identities are the hashes of the bytes it was sent, and the dispatch compares those carried
+    identities with this request before it answers. Unanswered, the serial body runs and does not ask
+    again. Every other input converts first."""
+    funded, other = kwargs.get('_funded'), kwargs.get('other_support')
+    if funded is not None and not kwargs.get('_screen_only') and all(
+            type(s) is CompactSupport and
+            _verified_v2_ref(s._ref, s._resource, s.support_id, s.encoded_size, marked=False)[0]
+            for s in ((support,) if other is None else (support, other))):
+        D, header, budget = P._native(), support._header.value, kwargs['budget']
+        other_cell = kwargs.get('other_logical_cell_id')
+        answer = funded(D.interface_request(support.support_id, header['interval_id'], header['start_time_s'],
+            header['end_time_s'], logical_cell_id, constraint_name, None if other is None else other.support_id,
+            other_cell, D._qtext(D.W._q(kwargs['max_width_m3'])), kwargs['max_leaves']), budget)
+        if answer is not None:
+            if D._GEOMETRY_PROGRESS is not None:
+                D._GEOMETRY_PROGRESS.start('interface', support.support_id, logical_cell_id, constraint_name,
+                                           other=other_cell)
+            from atlas_tectonics.integration.parallel.results import adopt
+            return adopt(D.DifferentialMeasure, answer, budget)
+        kwargs['_funded'] = None
+    if type(other) is CompactSupport:
+        kwargs['other_support'] = as_native(other)
+    return P._native().enclose_component_interface(as_native(support), logical_cell_id, constraint_name, **kwargs)
 
 
 def project_compact(rows, support):
