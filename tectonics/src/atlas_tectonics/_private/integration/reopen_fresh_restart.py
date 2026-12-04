@@ -1249,6 +1249,37 @@ def restore_retained_interval(store_directory, disposition, *, scope, assert_exc
         return pins[adoption.name]
 
 
+def publish_closed_graph(row, mode, interval, verdict):
+    """After adoption: give the adopted attempt's staged closed-graph frame its final name.
+
+    The producer's own durable record is the request: nothing in the adopting process selects it, so an adoption
+    made later from another shell still publishes. A root adoption, or an interval whose output folder holds no
+    staged frame, reads nothing more. The verdict pins the adopted producer's receipt, and that receipt names the
+    frame its own attempt staged, a name no other attempt has. Only that file is published, and only if nothing
+    holds the final name. Returns 'published', or None when there is nothing of this attempt to publish.
+    """
+    if mode != 'interval':
+        return None
+    import re
+    from atlas_shared.execution import byte_frames
+    output = F.mode_output(row, mode, interval)
+    if not any(output.glob('closed-graph-*.staged-*')):
+        return None
+    receipt, digest = OR.read_json(RUN.ordinary(output/'run.json'), limit=RO.MAX_RECEIPT)
+    require(digest == verdict.get('producer_receipt_sha256'), 'producer receipt differs from the adopted verdict')
+    note = receipt.get('closed_graph_capture') if type(receipt) is dict else None
+    if type(note) is not dict or note.get('written') is not True:
+        return None
+    staged, final = note.get('file'), note.get('publishes_as')
+    require(type(staged) is str and type(final) is str and
+            re.fullmatch(r'closed-graph-\d+\.staged-[0-9a-f]{16}\.json'+re.escape(byte_frames.SUFFIX), staged) and
+            final == staged.split('.staged-')[0]+'.json'+byte_frames.SUFFIX, 'closed-graph capture names are not ordinary')
+    if not (output/staged).exists():      # published before, or never kept: the final name alone proves neither
+        return None
+    byte_frames.publish(RUN.ordinary(output/staged), output/final)
+    return 'published'
+
+
 @protect_profile
 def adopt(profile, *, mode, verdict_sha256, approval_sha256=None, interval=None):
     """Promote the sealed interval after its reader PASS, from the durable records only."""
@@ -1299,6 +1330,12 @@ def adopt(profile, *, mode, verdict_sha256, approval_sha256=None, interval=None)
         pin = sha256(RUN.ordinary(path).read_bytes()).hexdigest()
     else:
         pin = F.write_durable(path, value)
+    try:                                  # the adoption above stands whatever happens to the diagnostic frame
+        graph = publish_closed_graph(row, mode, interval, verdict)
+        if graph is not None:
+            print('closed-graph capture:', graph, file=sys.stderr, flush=True)
+    except Exception as error:
+        print('closed-graph capture not published:', repr(error)[:300], file=sys.stderr, flush=True)
     print(json.dumps({'status': ADOPTED_STATUS, 'adopted': str(path), 'sha256': pin}), flush=True)
     return 0
 

@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev148 - 2026-12-04
+
+- Add optional Blosc2 byte frames to shared storage and publish a requested IV2 replay graph after adoption.
+
 ## 0.1.0.dev147 - 2026-12-04
 
 - Record inclusive timings for finite-stock proposal preparation, transport inputs and held-record reads.

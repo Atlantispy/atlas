@@ -568,6 +568,72 @@ def _closure(fn, name):
     return found[0]
 
 
+# Opt-in replay operand: the closed graph of one requested interval, exactly as proposal preparation is given it.
+# ATLAS_CLOSED_GRAPH_INTERVAL names that interval by the sequence of its committed endpoint; unset, nothing is held
+# or written. The graph is held as its canonical bytes for the whole advance, so the capture is those bytes streamed
+# to a compressed frame (atlas_shared.execution.byte_frames) after the endpoint is committed: no decode, no second
+# graph, no uncompressed file. Only a weak reference is kept meanwhile, so nothing lives longer for it. The choice
+# is by interval, not by process, so a run of one process an interval still writes one graph. The producer's commit
+# is not adoption, so the frame is only staged here, under a name of this attempt alone; that name and the graph's
+# digest go in this attempt's record, and adoption (reopen_fresh_restart.publish_closed_graph) gives the final name
+# to the frame of exactly the attempt it adopted. Nothing here can stop an advance: every failure is a note in the record.
+CLOSED_GRAPH_INTERVAL_ENV = 'ATLAS_CLOSED_GRAPH_INTERVAL'
+_CLOSED_GRAPH = dict(held=None, error=None)
+
+
+def hold_closed_graph(solution):
+    _CLOSED_GRAPH.update(held=None, error=None)
+    if not os.environ.get(CLOSED_GRAPH_INTERVAL_ENV):
+        return
+    try:
+        import weakref
+        _CLOSED_GRAPH['held'] = weakref.ref(solution.graph)
+    except Exception as error:
+        _CLOSED_GRAPH['error'] = '%s: %s' % (type(error).__name__, str(error)[:256])
+
+
+def retain_closed_graph(artifacts, record, sequence, budget):
+    """After commit. A capture that fails is a note in the record, never a failure of the interval."""
+    wanted = os.environ.get(CLOSED_GRAPH_INTERVAL_ENV)
+    held, problem = _CLOSED_GRAPH['held'], _CLOSED_GRAPH['error']
+    _CLOSED_GRAPH.update(held=None, error=None)
+    if not wanted or str(sequence) != wanted:
+        return
+    from atlas_shared.execution import profiling as TIMING
+    try:
+        from pathlib import Path
+        from time import perf_counter
+        from atlas_shared.execution import byte_frames
+        if problem is not None:
+            raise RuntimeError('the closed graph could not be held: '+problem)
+        graph = None if held is None else held()
+        raw = getattr(graph, '_json', None)
+        if type(raw) is not bytes:
+            record['closed_graph_capture'] = dict(written=False, interval=sequence,
+                reason='the closed graph is not held as bytes' if graph is not None else 'no closed graph was held')
+            return
+        # Threads: this run's own geometry pool width, whose workers have finished; one where none is recorded.
+        width = ((record.get('pool_widths') or {}).get('widths') or {}).get('ale')
+        threads = max(1, min(os.cpu_count() or 1, width)) if type(width) is int else 1
+        begun = perf_counter()
+        from uuid import uuid4
+        final = 'closed-graph-%s.json%s' % (wanted, byte_frames.SUFFIX)
+        target = Path(artifacts)/('closed-graph-%s.staged-%s.json%s' % (wanted, uuid4().hex[:16], byte_frames.SUFFIX))
+        with budget.reserve(byte_frames.scratch_bytes(threads), category='closed-graph-capture'):
+            written = byte_frames.write(target, raw, threads=threads)
+        record['closed_graph_capture'] = dict(written=True, interval=sequence, file=target.name,
+            status='staged; published on adoption', publishes_as=final,
+            graph_bytes=written['raw_bytes'], graph_sha256=written['raw_sha256'], stored_bytes=written['stored_bytes'],
+            codec=written['codec'], seconds=round(perf_counter()-begun, 3), threads=threads,
+            reader='atlas_shared.execution.byte_frames.read',
+            stage='closed graph given to the spatial advance; written after commit')
+    except Exception as error:
+        record['closed_graph_capture'] = dict(written=False, interval=sequence,
+                                              error='%s: %s' % (type(error).__name__, str(error)[:256]))
+    finally:
+        TIMING.checkpoint('closed-graph-capture-complete')
+
+
 def _before_advance(m, a, guard, artifacts, record, save, phase, *, store_limits):
     from atlas_shared.execution import profiling as TIMING
     budget = a.case['budget']
@@ -580,6 +646,7 @@ def _before_advance(m, a, guard, artifacts, record, save, phase, *, store_limits
 
     def before_advance(source, end_bounds, end_mesh, solution):
         TIMING.checkpoint('geometry-advance-arguments-and-cancel-control-complete')
+        hold_closed_graph(solution)
         if getattr(end_mesh, 'is_compact', False):
             from atlas_tectonics._private.codecs.compact_restart_patch import inspect_compact_preadvance
             coverage = inspect_compact_preadvance(m.D.physical_control, end_mesh, solution.graph,
@@ -633,4 +700,5 @@ def _completed(m, a, workflow, record, phase, *, artifacts):
         if TIMING.diagnostic_captures_enabled():
             record['receiving_preimages'] = m.prepared_interval_driver.P26ReceivingCapture.capture(result,
                 output_directory=artifacts, limits=asdict(workflow._store.limits))
+        retain_closed_graph(artifacts, record, workflow._head.get('sequence'), a.case['budget'])
     return completed

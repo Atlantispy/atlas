@@ -395,6 +395,8 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
 
         def before_advance(source, end_bounds, end_mesh, solution):
             TIMING.checkpoint('geometry-advance-arguments-and-cancel-control-complete')
+            from atlas_tectonics._private.integration.fresh_interval_driver import hold_closed_graph
+            hold_closed_graph(solution)
             if getattr(end_mesh, 'is_compact', False):
                 from atlas_tectonics._private.codecs.compact_restart_patch import inspect_compact_preadvance
                 coverage = inspect_compact_preadvance(D.physical_control, end_mesh, solution.graph,
@@ -446,6 +448,8 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
             if TIMING.diagnostic_captures_enabled():
                 record['receiving_preimages'] = P26ReceivingCapture.capture(result,
                     output_directory=artifacts, limits=asdict(workflow._store.limits))
+            from atlas_tectonics._private.integration.fresh_interval_driver import retain_closed_graph
+            retain_closed_graph(artifacts, record, workflow._head.get('sequence'), budget)
 
         options = dict(D.ADVANCE_OPTIONS)
         if 'predictor' in extra:
