@@ -87,6 +87,28 @@ def _preserve_workspace(error, stack):
     return owner
 
 
+def _drop_preserved_workspaces(error):
+    """Release what _preserve_workspace kept for ``error``, its causes and its contexts.
+
+    For a caller that has handled the failure and goes on using the budget: the
+    frames are cleared and each escaped workspace is closed now, not when the
+    error is collected.
+    """
+    import traceback
+    pending, seen = [error], set()
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        if current.__traceback__ is not None:
+            traceback.clear_frames(current.__traceback__)
+            current.__traceback__ = None
+        for owner in current.__dict__.pop('_integration_workspace_owners', ()):
+            owner._finalizer()
+        pending += (current.__cause__, current.__context__)
+
+
 class _workspace:
     """Scoped leases survive an escaping exception or separately held traceback."""
     def __init__(self, budget, count, category):

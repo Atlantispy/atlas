@@ -111,7 +111,9 @@ def pool_widths(load, admission):
     from atlas_shared.machine import resources_monitor as MON
     from atlas_shared.machine import resources_gate as RG
     machine = MON.reading(load)
-    return RG.widths_record(machine, RG.setting(machine), {'admission': admission})
+    widths = RG.widths_record(machine, RG.setting(machine), {'admission': admission})
+    widths['launch_load'] = load
+    return widths
 
 
 SUCCESSOR_COMPARISON_ALE = {'mode': 'serial', 'workers': 2}    # the one explicit policy prepared_interval_driver accepts
@@ -604,6 +606,7 @@ def _completed(m, a, workflow, record, phase, *, artifacts):
             'maximum': float(temperatures.max()), 'count': int(temperatures.size),
             'array_sha256': sha256(temperatures.tobytes()).hexdigest()}
         record['heat_first_pass'] = m.J.I.F.FUNCTIONS.PARALLEL.report()
+        record['heat_low_predictor'] = m.J.I.F.LOW.report()
         door = m.J.I.F.DOOR
         record['heat_door'] = dict(door.last or {'written': False})
         door.folder = door.context = None

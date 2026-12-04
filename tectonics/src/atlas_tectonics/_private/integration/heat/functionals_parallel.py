@@ -1758,7 +1758,7 @@ def _run_worker_face(kernel, worker_ledger, prepared, records, moments, fid, ent
                      ladder, held_moments, memory_limit_error, ledger_limit=WORKER_LEDGER):
     """Run ``_face_result`` and on ``MemoryLimitError`` evict held moments and retry with retention off."""
     from atlas_tectonics.integration.resources import WorkBudget
-    import traceback as _tb
+    from atlas_tectonics.integration.coupling.spatial_transport import _drop_preserved_workspaces
     face_budget = (WorkBudget(ledger_limit) if worker_ledger is None
                    else WorkBudget(ledger_limit, parent=worker_ledger))
     try:
@@ -1770,15 +1770,7 @@ def _run_worker_face(kernel, worker_ledger, prepared, records, moments, fid, ent
             raise
         # Never let optional held moments block mandatory face work on a tight worker ledger;
         # release the failed attempt's preserved leases and disable cross-pass retention on retry.
-        if error.__traceback__ is not None:
-            _tb.clear_frames(error.__traceback__)
-            error.__traceback__ = None
-        for owner in getattr(error, '_integration_workspace_owners', ()):
-            finalizer = getattr(owner, '_finalizer', None)
-            if finalizer is not None:
-                finalizer()
-        if hasattr(error, '_integration_workspace_owners'):
-            del error._integration_workspace_owners
+        _drop_preserved_workspaces(error)
         _clear_held(held_moments)
     face_budget = WorkBudget(ledger_limit)
     facts, value = _face_result(kernel, face_budget, prepared, records, moments,

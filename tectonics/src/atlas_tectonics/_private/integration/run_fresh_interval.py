@@ -1540,6 +1540,7 @@ def _workload(profile, *, mode, stop_before_advance=False, seed=None, start_gate
         gc.collect()
         budget = budget if budget is not None else getattr(guard, 'budget', None)
         if budget is not None:
+            RUN._settle_meter(budget)
             record['final_reserved_bytes'] = budget.reserved_bytes
             statistics = budget.statistics()
             record['logical_budget_final'] = {'peak_reserved_bytes': statistics['peak_reserved_bytes'],

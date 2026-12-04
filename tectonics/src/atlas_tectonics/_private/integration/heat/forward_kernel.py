@@ -68,6 +68,7 @@ from atlas_tectonics._private.integration.heat import process_meter as METER
 from atlas_tectonics._private.integration.heat import physical_order as ORDER
 from atlas_tectonics._private.integration.heat import door as DOOR
 from atlas_tectonics._private.integration.heat import small_cell_rule as SMALL
+from atlas_tectonics.integration.coupling.spatial_transport import _drop_preserved_workspaces
 
 # What a returned stage leaves that is in no result graph: tuple and other free
 # lists of the interpreter (at most about 5.5 MB), the exact library's object
@@ -190,6 +191,24 @@ def _exact_route(selected, used, first, ladder):
     return [(None, stuck)] if stuck and len(ladder) > 1 else []
 
 
+class _BesideAbort(CancelledError):
+    """Internal reconstruction abort when the beside predictor already failed."""
+
+
+def _has_beside_abort(error):
+    """Whether ``error`` is the abort, or was raised from or while handling it."""
+    pending, seen = [error], set()
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in seen:
+            continue
+        if isinstance(current, _BesideAbort):
+            return True
+        seen.add(id(current))
+        pending += (current.__cause__, current.__context__)
+    return False
+
+
 def _beside(solve, stop):
     """Start the predictor in one thread. The caller joins before using box[0]."""
     import contextvars
@@ -293,9 +312,11 @@ frame disappears before the returned result graph replaces its entire stack.
 
                     def guarded():
                         if box and isinstance(box[0], BaseException):
-                            raise box[0]          # the predictor failed: end the reconstruction now
+                            # Fresh abort only: raising box[0] here traps it in finalize._registry via work.stack.
+                            raise _BesideAbort()
                         return check()
 
+                    pending_error = None
                     try:
                         row_owner = complete(FUNCTIONS.reconstruct(payload,
                             boundary_point_faces=temperatures, boundary_power_faces=powers,
@@ -306,22 +327,45 @@ frame disappears before the returned result graph replaces its entire stack.
                             if not thread.is_alive():
                                 break
                             check()
-                    except BaseException:
+                    except BaseException as exc:
                         stop.set()
                         thread.join()
-                        if box and not isinstance(box[0], BaseException):
-                            retain(box[0])        # a finished predictor stays in this frame's custody
+                        if box:
+                            item = box[0]
+                            box.clear()
+                            if isinstance(item, BaseException):
+                                if _has_beside_abort(exc):
+                                    # The reconstruction ended because the predictor failed, however
+                                    # the abort was wrapped on its way out: the predictor's error is the failure.
+                                    _drop_preserved_workspaces(exc)
+                                    pending_error = item
+                                else:
+                                    _drop_preserved_workspaces(item)
+                                    raise
+                            else:
+                                retain(item)      # a finished predictor stays in this frame's custody
+                                raise
+                        else:
+                            raise
+                    if pending_error is not None:
+                        raise pending_error
+                    item = box[0]
+                    box.clear()
+                    if not isinstance(item, BaseException):
+                        retain(item)              # custody first: the fresh guard below may raise
+                    try:
+                        check()                   # the caller's guard, fresh, before the result is used
+                    except BaseException:
+                        if isinstance(item, BaseException):
+                            _drop_preserved_workspaces(item)
                         raise
-                    if not isinstance(box[0], BaseException):
-                        retain(box[0])            # custody first: the fresh guard below may raise
-                    check()                       # the caller's guard, fresh, before the result is used
-                    if isinstance(box[0], BaseException):
-                        raise box[0]
+                    if isinstance(item, BaseException):
+                        raise item
                     if observe is not None:
                         for event in events:
                             observe(*event)
                     # Errata r3: the run's ledger takes the result before the side lease is released.
-                    low = retain(LIFE.compact(box[0], budget=budget, source=side, cancelled=check))
+                    low = retain(LIFE.compact(item, budget=budget, source=side, cancelled=check))
             rows, proof = row_owner.value
             witness = proof
             assessment = None

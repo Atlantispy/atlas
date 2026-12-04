@@ -1032,6 +1032,27 @@ def command(profile, python, *, stop_before_advance=False, start_gate=None, run_
         *([SG.ARGUMENT, SG.encode(start_gate)] if start_gate is not None else [])]
 
 
+def _settle_meter(budget):
+    """Close any unwound failed or carried process meter on ``budget`` before final accounting.
+
+    Call after the runner's own gc.collect(): a failed call's meter can close only once its frames are gone.
+    """
+    meter_scope = getattr(budget, '_scope', None)
+    candidates = []
+    names = ('atlas_tectonics._private.integration.heat.process_meter', 'private_heat_process_meter_r1')
+    if meter_scope is not None:
+        names = (type(meter_scope).__module__, *names)
+    for name in names:
+        mod = sys.modules.get(name)
+        if mod is not None and mod not in candidates:
+            candidates.append(mod)
+    for mod in candidates:
+        if hasattr(mod, 'settle'):
+            mod.settle(budget)
+        if hasattr(mod, 'settle_carried'):
+            mod.settle_carried(budget)
+
+
 def _workload(profile, *, stop_before_advance=False, start_gate=None, run_profile=frozenset(),
               diagnostic_captures=False):
     child = SG.child_admit(start_gate, MONITOR.free_memory())
@@ -1072,6 +1093,7 @@ def _workload(profile, *, stop_before_advance=False, start_gate=None, run_profil
         gc.collect()
         budget = budget if budget is not None else getattr(guard, 'budget', None)
         if budget is not None:
+            _settle_meter(budget)
             record['final_reserved_bytes'] = budget.reserved_bytes
             statistics = budget.statistics()
             record['logical_budget_final'] = dict(peak_reserved_bytes=statistics['peak_reserved_bytes'],

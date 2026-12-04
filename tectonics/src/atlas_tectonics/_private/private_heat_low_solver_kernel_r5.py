@@ -53,6 +53,15 @@ from atlas_tectonics._private.integration.heat import counted_blocks as COUNT
 PUBLIC_GLOBAL_GATE = Q(1, 10**11)
 
 
+# Report only, this process: sparse solves completed, and how many of them the MPFR512 core answered
+# after the binary64 core failed the residual target.
+_solves = [0, 0]
+
+
+def report():
+    return dict(sparse_solves=_solves[0], r1_residual_fallbacks=_solves[1])
+
+
 def _cancel(cancel):
     if cancel is not None and cancel():
         raise CancelledError('Sparse-backed linear low predictor cancelled')
@@ -284,23 +293,56 @@ def _solve(prepared, old, capacity, dt, source, *, target, budget, workspace,
         sparse_plan = INVENTORY.derive(rounded, old64, capacity64, dt64, source64,
             prepared['boundary'], str(target), budget=budget, cancel=cancel)
         with threadpool_limits(1):
-            solved = workspace.stack.enter_context(P.solve_rounded(rounded, old64, capacity64, dt64, source64,
-                prepared['boundary'], str(target), budget=budget, inventory=sparse_plan.inventory,
-                cancel=cancel, observe=observe))
+            fallback = None
+            try:
+                solved = workspace.stack.enter_context(P.solve_rounded(rounded, old64, capacity64, dt64, source64,
+                    prepared['boundary'], str(target), budget=budget, inventory=sparse_plan.inventory,
+                    cancel=cancel, observe=observe))
+            except ValueError as error:
+                if type(error) is not ValueError or str(error) != 'High predictor failed unchanged algebraic residual target':
+                    raise
+                # Release r1's escaping workspace and frames before r2 runs on the same budget.
+                from atlas_tectonics.integration.coupling.spatial_transport import _drop_preserved_workspaces
+                _drop_preserved_workspaces(error)
+                fallback = error
+            if fallback is not None:
+                # binary64 factorisation lost the residual (cancellation on sliver cells). The MPFR512 core
+                # the high predictor uses solves the same rounded system to the same unchanged target.
+                from atlas_tectonics._private import private_heat_decimal_sparse_core_r2 as R2
+                from atlas_tectonics._private.integration.heat import stage_lifetime as LIFE
+                try:
+                    raw_solved = workspace.stack.enter_context(R2.solve_rounded(rounded, old64, capacity64, dt64, source64,
+                        prepared['boundary'], str(target), budget=budget, cancel=cancel, observe=observe,
+                        plan=sparse_plan))
+                except BaseException as refused:
+                    # r1's failure stays the recorded reason this solve was attempted at all.
+                    if refused.__cause__ is None:
+                        refused.__cause__ = fallback
+                    raise
+                solved = workspace.stack.enter_context(LIFE.compact(raw_solved, budget=budget, cancelled=cancel,
+                    category='heat-sparse-decimal-private'))
+                raw_solved = None
         state = solved.value
-        _settle(solved, state, cancel)
+        _solves[0] += 1
+        _solves[1] += fallback is not None
+        if fallback is None:
+            _settle(solved, state, cancel)
         ledger_plan = _admit_ledger(workspace, prepared, old, capacity, dt, source, target,
             budget, returned=state, cancel=cancel, observe=observe)
         energy = list(map(Q, state['energy']))
         diagnostics = {key: state[key] for key in ('refinements', 'residual',
                        'symmetric_part_minimum_eigenvalue', 'minimum_real_eigenvalue')}
         diagnostics['exact_constant_path'] = False
+        # True: the binary64 core failed the residual target and the MPFR512 core produced this answer.
+        diagnostics['low_r1_residual_fallback'] = fallback is not None
         diagnostics['sparse_backend'] = state['sparse_diagnostics']
         diagnostics['assembly_inventory'] = dict(derived_from_owned_inputs=True,
             input_bytes=assembly_plan.inventory.input_bytes, work_bytes=assembly_plan.inventory.work_bytes,
             result_bytes=assembly_plan.inventory.result_bytes, allocator_or_rss_bound=False,
             whole_method_admission=False)
         diagnostics['sparse_inventory'] = dict(derived_from_immutable_inputs=True,
+            # The decimal plan is common to both cores; r2's ordering and factor leases are in sparse_backend's own figures.
+            core='binary64-r1' if fallback is None else 'mpfr512-r2',
             input_bytes=sparse_plan.inventory.input_bytes, work_bytes=sparse_plan.inventory.work_bytes,
             result_bytes=sparse_plan.inventory.result_bytes, allocator_or_rss_bound=False,
             whole_method_admission=False)

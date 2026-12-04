@@ -115,15 +115,18 @@ def _runtime(cancel):
 
 
 def solve_rounded(system, old, capacity, dt, source, boundary, target, *,
-                  budget, cancel=None, observe=None, spectrum=False):
+                  budget, cancel=None, observe=None, spectrum=False, plan=None):
     """Return OwnedSolve; immutable binary64 tuples and explicit budget required.
+
+    ``plan`` is decimal_inventory.derive's result for these same inputs, from a
+    caller that already holds it; without one it is derived here.
 
     No manual sparse allowance, physical target substitution or automatic
     budget increase. A staged refusal leaves already allocated inputs owned
     by their caller; failed frames preserve admitted work under native policy.
     """
     return _solve_rounded(system, old, capacity, dt, source, boundary, target,
-                          budget=budget, cancel=cancel, observe=observe, spectrum=spectrum, issued=False)
+                          budget=budget, cancel=cancel, observe=observe, spectrum=spectrum, issued=False, plan=plan)
 
 
 def _solve_issued(system, old, capacity, dt, source, boundary, target, *,
@@ -134,12 +137,13 @@ def _solve_issued(system, old, capacity, dt, source, boundary, target, *,
 
 
 def _solve_rounded(system, old, capacity, dt, source, boundary, target, *,
-                   budget, cancel, observe, spectrum, issued):
+                   budget, cancel, observe, spectrum, issued, plan=None):
     P._checkpoint(cancel, observe, 'admission-start')
     M.A.exact_library()
     from atlas_tectonics._private.integration.heat import sparse_resources as resources
-    plan = I.derive(system, old, capacity, dt, source, boundary, target,
-                    budget=budget, cancel=cancel)
+    if plan is None:
+        plan = I.derive(system, old, capacity, dt, source, boundary, target,
+                        budget=budget, cancel=cancel)
     counts = dict(plan.counts)
     support_bound = counts['system_support_bound']
     result_multiplier = 2*counts['owner_entries']+counts['cells']+32

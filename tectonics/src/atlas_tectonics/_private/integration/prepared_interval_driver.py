@@ -439,6 +439,7 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
                 array_sha256=sha256(temperatures.tobytes()).hexdigest())
             _note(record, 'heat_forward_memory', lambda: METER.record(budget))
             _note(record, 'heat_first_pass', lambda: J.I.F.FUNCTIONS.PARALLEL.report())
+            _note(record, 'heat_low_predictor', lambda: J.I.F.LOW.report())
             TIMING.checkpoint('heat-projection-and-endpoint-publication-complete')
             guard.phase('actual-heat-endpoint-committed')
             if TIMING.diagnostic_captures_enabled():
