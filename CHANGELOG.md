@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev145 - 2026-12-04
+
+- Copy only the graph containers modified during joined finite-stock proposal preparation.
+
 ## 0.1.0.dev144 - 2026-12-04
 
 - Reuse the finite-stock proposal graph identity while constructing its transport operator.

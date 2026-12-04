@@ -57,6 +57,24 @@ def _legacy_clone_graph(record, budget, owned):
             return json.loads(encoded)
 
 
+def _borrowed_graph(record, stocks, exchanges, budget, owned):
+    """The graph a joined proposal adds to: a new record with new ``cells`` and ``transfers`` lists.
+
+    Only for a decoded graph its caller holds open until the proposal is issued (the joined route).
+    The proposal appends at most one cell a stock and one transfer an exchange and sets one field, so
+    those two lists and the record are its own; the rows and every other field are the caller's, read
+    and never changed. The containers are reserved before they are made, with room for the appends.
+    """
+    cells, transfers = record['cells'], record['transfers']
+    # A list slot is 8 bytes and append over-allocates by an eighth; a dict entry is under 104.
+    owned.enter_context(budget.reserve(
+        65536+16*(len(cells)+stocks+len(transfers)+exchanges)+104*(len(record)+1),
+        category='finite-stock-live-graph-copy'))
+    graph = dict(record)
+    graph['cells'], graph['transfers'] = list(cells), list(transfers)
+    return graph
+
+
 def _proposal_work(physical_graph, physical_stocks, exchanges, state):
     """Additional numeric tables and new rows, excluding copied provenance."""
     # Keep the preceding generous arithmetic allowance for every consumed
@@ -286,7 +304,10 @@ class PreparedFiniteStocks:
         with _workspace(self._budget, size, 'finite-spatial-stock-proposal') as owned:
             old = state.record()
             # Encoding copies exact declared geometry, not caller-owned mutable lists.
-            graph = _clone_graph(physical_graph, self._budget, owned)
+            if borrow_exact and type(physical_graph) is dict:
+                graph = _borrowed_graph(physical_graph, len(old['stocks']), len(exchanges), self._budget, owned)
+            else:
+                graph = _clone_graph(physical_graph, self._budget, owned)
             cells, transfers = graph['cells'], graph['transfers']
             ids = [r['cell_id'] for r in cells]
             if borrow_exact:
