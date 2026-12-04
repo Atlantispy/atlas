@@ -9,6 +9,7 @@ from contextlib import contextmanager, ExitStack
 from fractions import Fraction
 import hashlib
 import json
+from atlas_shared.execution import profiling as TIMING
 from atlas_tectonics._private.codecs import compact_restart_patch as _RESTART
 from atlas_tectonics._private.integration.geometry import spatial_records_patch as _COMPACT_RECORDS
 from atlas_tectonics._private.integration.geometry import spatial_workflow_patch as _COMPACT_SPATIAL
@@ -1003,11 +1004,14 @@ class CollarWorkflow:
                  if differential_interval is None else self._validate_differential_solution(
                      differential_solution, source_flow_stage, differential_interval, differential_partition, bounds))
         _cancel(cancel)
+        TIMING.checkpoint('spatial-transport-inputs-ready')
         step = self._exterior_owner.transport(self._exterior_state, source_flow_stage, graph,
                                                finite_exchanges=finite_exchanges, cancel=cancel)
+        TIMING.checkpoint('exterior-transport-complete')
         transport = self._collar.transport_from_spatial(source_flow_stage, step.result, graph,
             method=self._exterior_owner.descriptor()['method'],
             finite_proposal=step.finite_proposal, cancel=cancel)
+        TIMING.checkpoint('collar-transport-complete')
         if private_heat:
             # R3: where this workflow's own heat checkpoint save starts (None: today's path).
             _r3_mark = self._r3_write_mark()

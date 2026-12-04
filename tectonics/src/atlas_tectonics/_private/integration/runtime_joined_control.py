@@ -324,6 +324,10 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
                     error.add_note('Complete ALE replay capture failed: '+str(capture_error))
             raise
         _report_interface_parallel(folder, before_head['intervals']+1, scheduled)
+        # Stage boundaries of the geometry stage in the run's timing record. Each row is a whole-process stamp, so
+        # the span between two of them includes everything nested in it (the enclosure's own phases among them).
+        from atlas_shared.execution import profiling as TIMING
+        TIMING.checkpoint('geometry-end-bounds-enclosed')
         original_trace = driver._lift._trace
         try:
             with T.PreparedDifferentialTrace(original_trace._native, case['volume_map'], interval,
@@ -354,6 +358,7 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
                                                 allow_nan=False).encode('ascii'))
                     print('Final trace/closure replay retained:', target.name, flush=True)
             raise
+        TIMING.checkpoint('geometry-final-trace-and-closure-certified')
         # The exact closure names the components that carry material: those
         # are the thermal cells, as the heat solve requires.
         try:
@@ -378,6 +383,7 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
                                    (type(capture_error).__name__, capture_error))
             raise
         boundary = {name: ('power', 0.) for name in mesh.record()['required_thermal_boundary_faces']}
+        TIMING.checkpoint('geometry-end-thermal-mesh-built')    # after the line above: a source-text patch is anchored on it
         # This owner funds finite stocks, so the caller declares the finite
         # exchanges explicitly: exactly the selection of the exact closure it
         # hands over, which may be empty. Nothing is added or left out here.

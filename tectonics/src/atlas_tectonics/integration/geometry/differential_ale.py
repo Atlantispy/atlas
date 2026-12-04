@@ -314,6 +314,24 @@ def _exterior_wall_events(components, component_keys, boxes, native_at, excluded
                 return
 
 
+class _Advancing:
+    """An iterator that counts the seconds spent advancing it, and nothing between its items."""
+    __slots__ = ('_source', 'seconds')
+
+    def __init__(self, source):
+        self._source, self.seconds = iter(source), 0.0
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        begun = perf_counter()
+        try:
+            return next(self._source)
+        finally:
+            self.seconds += perf_counter()-begun
+
+
 def _wall_event_batch(events, controller):
     """Bound both useful queries and metadata, retaining physical visit order."""
     if controller is None:
@@ -383,11 +401,23 @@ def _route_exterior_surfaces(components, component_keys, boxes, native_at, exclu
     # native contacts were already measured with solved Q2, never rigid Ω.
     wall_batches = S.open_wall_batches(_observer, components, boxes)
     events = _exterior_wall_events(components, component_keys, boxes, native_at, excluded_at, boundaries)
+    # Report only: where the wall pass spends the time that is not inside a wall measure. `events` is
+    # the metadata generator alone; `windows` also holds the controller's lookahead offers, so the
+    # schedule's share is windows minus events, plus the controller calls timed below.
+    part = getattr(_observer, 'part', None)
+    scheduled = 0.0
+    if part is not None:
+        events = _Advancing(events)
+    windows = _wall_windows(events, wall_batches)
+    if part is not None:
+        windows = _Advancing(windows)
     try:
-        for batch in _wall_windows(events, wall_batches):
+        for batch in windows:
             if wall_batches is not None:
+                begun = perf_counter()
                 wall_batches.prepare((event['support'], event['key'], event['axis'], dict(end=event['end']))
                                      for event in batch if 'error' not in event and event['query'])
+                scheduled += perf_counter()-begun
             for event in batch:
                 if 'error' in event:
                     raise event['error']
@@ -405,14 +435,18 @@ def _route_exterior_surfaces(components, component_keys, boxes, native_at, exclu
                 if not event['query']:
                     continue
                 if wall_batches is not None:
+                    begun = perf_counter()
                     wall_batches.begin_wall()
+                    scheduled += perf_counter()-begun
                 begun = None if _observer is None else perf_counter()
                 ident, measured = wall(support, key, axis, end)
                 if _observer is not None:
                     seconds = perf_counter()-begun
                     _observer.wall(measured, seconds)
                     if wall_batches is not None:
+                        begun = perf_counter()
                         wall_batches.wall(key, axis, end, measured, seconds)
+                        scheduled += perf_counter()-begun
                 inward, outward = (_pair(measured, name) for name in ('inward_volume_bounds_m3', 'outward_volume_bounds_m3'))
                 if stock is not None:
                     exchange(stock, key, 'supply', inward, ident, dict(component=key, axis=axis, end=end, direction='supply'))
@@ -421,11 +455,18 @@ def _route_exterior_surfaces(components, component_keys, boxes, native_at, exclu
                     add(key, other, outward, dict(component=key, axis=axis, end=end, direction='out'), physical_certificate_id=ident)
                     add(other, key, inward, dict(component=key, axis=axis, end=end, direction='in'), physical_certificate_id=ident)
             if wall_batches is not None:
+                begun = perf_counter()
                 wall_batches.close_batch()
+                scheduled += perf_counter()-begun
     finally:
         if wall_batches is not None:
             # End of the wall pass, also on an error: every wall worker is confirmed stopped here.
+            begun = perf_counter()
             wall_batches.close()
+            scheduled += perf_counter()-begun
+        if part is not None:
+            part('fixed-walls:events', events.seconds)
+            part('fixed-walls:schedule', scheduled+windows.seconds-events.seconds)
 
     # Moving fan separators need their actual relative speed. Material chart
     # boundaries (including earlier clipped boundaries) move with the material

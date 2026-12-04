@@ -19,6 +19,7 @@ from atlas_shared.execution.memo import BoundedLRUMemo
 from atlas_shared.formulas import counting as _counting
 from atlas_shared.formulas import geometry_pose as _geometry_pose
 from dataclasses import dataclass, field
+from atlas_shared.execution.profiling import inclusive_timing
 from fractions import Fraction as Q
 import hashlib
 import heapq
@@ -2513,6 +2514,7 @@ def _v2_max(normal, whole, vertices, points, offset=0, sign=1):
     return Q(max(sign*(a*x+b*y+c*z) for x, y, z in rows), dn*d)-sign*offset
 
 
+@inclusive_timing('partition_physical_support')
 def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                                kind='inherited', source_cones=None, exclusion_cells=(),
                                max_components, budget, _owner_face_ids=None, _source_chart=None,
@@ -2956,6 +2958,7 @@ def prepare_differential_partition(funding, sphere, geometry, collar, *,
         grid_lines=grid_lines, max_components=max_components, budget=budget, compact_scope=compact_scope)
 
 
+@inclusive_timing('_assemble_partition')
 def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                         grid_lines, max_components, budget, parent_partition=None,
                         compact_scope=None, _final_fields=None, _carried_prefixes=None):
@@ -3297,6 +3300,7 @@ def _growth_chart_empty(region, old_time, grid, arena, budget, *, _radial_cache=
     return 'C5-every-voxel-instant-zero'
 
 
+@inclusive_timing('_growth_drop_empty_charts')
 def _growth_drop_empty_charts(regions, step, old_time, grid_lines, collar, budget):
     """Growth successor (b): the carried regions minus charts proved empty (exact)."""
     if not regions:

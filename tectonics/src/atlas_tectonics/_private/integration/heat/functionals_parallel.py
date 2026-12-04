@@ -755,6 +755,7 @@ class _Worker:
         self.watched, self.still = None, 0   # the face and processor time at the last look; looks without any since
         self.admitted, self.earlier = False, []   # H4: admitted once; the rows of earlier calls of a kept pool
         self.row = dict(slot=slot, pid=None, ready_seconds=None, faces=0, busy_seconds=0., compute_seconds=0.,
+                        second_moment_calls=0, second_moment_seconds=0., retained_moment_hits=0,
                         moments=0, private_peak_bytes=0, working_set_peak_bytes=0, ended_by_caller=None,
                         exit_code=None, stderr_tail=None)
 
@@ -863,6 +864,7 @@ class _Pool:
         self.affinity = {} if affinity is None else affinity
         for worker in self.workers:
             fresh = dict(worker.row, ready_seconds=None, faces=0, busy_seconds=0., compute_seconds=0., moments=0,
+                         second_moment_calls=0, second_moment_seconds=0., retained_moment_hits=0,
                          private_peak_bytes=0, working_set_peak_bytes=0)
             fresh.pop('candidate_heat_route', None)
             worker.earlier.append(worker.row)
@@ -1385,6 +1387,11 @@ def _collect(pool, kernel, prepared, face_ids, order, count, rows, census, done,
                 kind, detail = head[0], head[1] if len(head) > 1 else None
             except Exception:
                 return index, 'a worker sent an unreadable message'
+            if kind in ('row', 'error') and type(detail) is dict and index is not None and detail.get('index') == index:
+                for name in ('second_moment_calls', 'second_moment_seconds', 'retained_moment_hits'):
+                    count = detail.get(name)
+                    if type(count) in (int, float):
+                        worker.row[name] += count
             if kind == 'ready' and not worker.ready:
                 problem = pool.admit(worker, detail)
                 if problem is not None:
@@ -1681,7 +1688,12 @@ def _watch(psutil, caller):
     os._exit(3)
 
 
-def _face_result(kernel, budget, prepared, records, moments, fid, entry, record, ladder, held_moments=None):
+def _moment_stats():
+    return dict(second_moment_calls=0, second_moment_seconds=0., retained_moment_hits=0)
+
+
+def _face_result(kernel, budget, prepared, records, moments, fid, entry, record, ladder, held_moments=None,
+                 moment_stats=None):
     """One face by the kernel's own calls. Returns (facts for the caller, pickled value).
 
     ``records`` holds the polygons of the boundary power faces not yet met and
@@ -1693,6 +1705,8 @@ def _face_result(kernel, budget, prepared, records, moments, fid, entry, record,
     holds and accounts for them from then on.
     """
     fresh, owners, local, staged_moments = {}, [], {}, {}
+    if moment_stats is None:
+        moment_stats = _moment_stats()
     entries = None if held_moments is None else held_moments['entries']
     hold_stack = None if held_moments is None else held_moments['stack']
     hold_budget = None if held_moments is None else (held_moments['budget'] or budget)
@@ -1708,13 +1722,19 @@ def _face_result(kernel, budget, prepared, records, moments, fid, entry, record,
         face_record = records[key] if shared else record
         cached = None if entries is None else entries.get(key)
         if cached is not None and cached[0] == face_record:
+            moment_stats['retained_moment_hits'] += 1
             _, value, retained_bytes, owner_budget = cached
             charge = 0 if (owner_budget is budget or owner_budget is budget._parent) else retained_bytes
             owned = _reused_moment_owner(value, charge, budget=budget, cancel=None)
             owners.append(owned)
             fresh[key] = retained_bytes
         else:
-            owned = kernel.MOMENT.second_moment(face_record, budget=budget, cancel=None)
+            began = perf_counter()
+            moment_stats['second_moment_calls'] += 1
+            try:
+                owned = kernel.MOMENT.second_moment(face_record, budget=budget, cancel=None)
+            finally:
+                moment_stats['second_moment_seconds'] += perf_counter() - began
             retained_bytes = owned._workspace.lease.count
             fresh[key] = retained_bytes
             value = owned.value['moment']
@@ -1755,7 +1775,7 @@ def _face_result(kernel, budget, prepared, records, moments, fid, entry, record,
 
 
 def _run_worker_face(kernel, worker_ledger, prepared, records, moments, fid, entry, record,
-                     ladder, held_moments, memory_limit_error, ledger_limit=WORKER_LEDGER):
+                     ladder, held_moments, memory_limit_error, ledger_limit=WORKER_LEDGER, moment_stats=None):
     """Run ``_face_result`` and on ``MemoryLimitError`` evict held moments and retry with retention off."""
     from atlas_tectonics.integration.resources import WorkBudget
     from atlas_tectonics.integration.coupling.spatial_transport import _drop_preserved_workspaces
@@ -1763,7 +1783,7 @@ def _run_worker_face(kernel, worker_ledger, prepared, records, moments, fid, ent
                    else WorkBudget(ledger_limit, parent=worker_ledger))
     try:
         facts, value = _face_result(kernel, face_budget, prepared, records, moments,
-                                    fid, entry, record, ladder, held_moments=held_moments)
+                                    fid, entry, record, ladder, held_moments=held_moments, moment_stats=moment_stats)
         return facts, value, held_moments
     except memory_limit_error as error:
         if held_moments is None or not held_moments['entries']:
@@ -1774,7 +1794,7 @@ def _run_worker_face(kernel, worker_ledger, prepared, records, moments, fid, ent
         _clear_held(held_moments)
     face_budget = WorkBudget(ledger_limit)
     facts, value = _face_result(kernel, face_budget, prepared, records, moments,
-                                fid, entry, record, ladder, held_moments=None)
+                                fid, entry, record, ladder, held_moments=None, moment_stats=moment_stats)
     return facts, value, None
 
 
@@ -2320,12 +2340,14 @@ def _worker():
                     return 1
                 continue
             _, index, fid = head
+            moment_stats = _moment_stats()
             try:
                 began = perf_counter()
                 entry, record = pickle.loads(body) if len(body) else (geometry[fid], records.get(fid))
                 facts, value, held_moments = _run_worker_face(
                     kernel, worker_ledger, prepared, records, moments,
-                    fid, entry, record, ladder, held_moments, MemoryLimitError)
+                    fid, entry, record, ladder, held_moments, MemoryLimitError, moment_stats=moment_stats)
+                facts.update(moment_stats)
                 facts['seconds'] = perf_counter()-began
                 if candidate_heat_route is None or candidate_heat_route['route'] == 'NOT_OBSERVED':
                     observed = _candidate_heat_route()
@@ -2351,7 +2373,7 @@ def _worker():
                 # Preserve passive partial evidence even when the scientific face failed.
                 observed = _candidate_heat_route()
                 send(('error', dict(index=index, face_id=fid, kind=type(error).__name__, text=str(error)[:2000],
-                                    traceback=traceback.format_exc()[-6000:], candidate_heat_route=observed)))
+                                    traceback=traceback.format_exc()[-6000:], candidate_heat_route=observed, **moment_stats)))
                 continue
             send(('row', facts), value)
             head = body = entry = record = facts = value = None

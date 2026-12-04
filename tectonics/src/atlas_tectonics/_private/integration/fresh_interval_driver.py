@@ -579,6 +579,7 @@ def _before_advance(m, a, guard, artifacts, record, save, phase, *, store_limits
         door.folder = door.context = door.last = None
 
     def before_advance(source, end_bounds, end_mesh, solution):
+        TIMING.checkpoint('geometry-advance-arguments-and-cancel-control-complete')
         if getattr(end_mesh, 'is_compact', False):
             from atlas_tectonics._private.codecs.compact_restart_patch import inspect_compact_preadvance
             coverage = inspect_compact_preadvance(m.D.physical_control, end_mesh, solution.graph,

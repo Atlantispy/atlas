@@ -31,7 +31,7 @@ import json
 import math
 import os
 import re
-from time import perf_counter
+from time import perf_counter, process_time
 
 from atlas_tectonics.integration.geometry import differential_geometry as G
 from . import dispatch as D
@@ -306,6 +306,11 @@ class _Observer:
         except Exception as error:
             self._fail(error)
 
+    def part(self, name, seconds):
+        """A named share of a phase, reported beside the phases; it is inside one, never added to them."""
+        if not self._off:
+            self._phases[name] = self._phases.get(name, 0.0)+seconds
+
     def lookahead(self, components, boxes, jobs=None):
         """The router's materialised views, and the contacts its lookahead offers.
 
@@ -479,6 +484,8 @@ class _Automatic:
     family = 'interface'
 
     def __init__(self):
+        self.parent_exact_start = D._exact_counts()
+        self.parent_cpu_start = process_time()
         self.session = self.shared_session = self.observer = self.policy = self.budget = None
         self.store = self.digest = self.code = self._context = self._owned = None
         self._rows, self._classes, self._exact, self._finished, self.workers = [], {}, False, False, 0
@@ -498,6 +505,11 @@ class _Automatic:
                               lookahead_window=dict(contacts=0, seconds=0.0, integrator=0, max_seconds=0.0),
                               observer_error=None),
             overhead_seconds=dict(binding=0.0, estimates=0.0, resources=0.0, screens=0.0, save=0.0), notes=[])
+
+    @staticmethod
+    def _counter_names():
+        from atlas_tectonics.integration.geometry.exact_gmp import COUNT_NAMES
+        return COUNT_NAMES
 
     def _serial(self, reason, detail):
         # The first reason stands; a later one is a consequence of it.
@@ -900,6 +912,10 @@ class _Automatic:
             except Exception as error:
                 self.decision['notes'].append('%s: %s' % (step.__name__, _text(error)))
         try:
+            self.decision['parent_cpu_seconds'] = process_time() - self.parent_cpu_start
+            parent_counts = D._exact_counts_since(self.parent_exact_start)
+            names = self._counter_names()
+            self.decision['parent_filters'] = dict(zip(names, parent_counts or [0]*len(names)))
             PF.record_decision(self.decision)
         except Exception:
             pass
@@ -1556,7 +1572,8 @@ class _Rolling:
             route='serial', reason=None if self.reason is None else self.reason[0],
             detail=None if self.reason is None else self.reason[1], schedule=None,
             started=0, jobs=0, results=0, decided=0, adopted=0, declined=0, refused=0, waits=0,
-            peak_child_rss=0, peak_child_ledger=0, last_error=None, batches=[])
+            peak_child_rss=0, peak_child_ledger=0, last_error=None, batches=[],
+            worker_batches_reporting=0, worker_batches_total=0, worker_filters=None)
         if schedule is not None:
             planned = schedule.report()
             if planned['stopped'] == 'session not opened' and self.notes:
@@ -1566,11 +1583,17 @@ class _Rolling:
             report.update(schedule=planned, route=planned['route'], reason=planned['reason'], detail=planned['detail'])
         if session is not None:
             stats = session.stats
+            finished, reporting, sums = session.worker_exact
+            names = _Automatic._counter_names()
+            report.update(worker_batches_reporting=reporting, worker_batches_total=finished,
+                          worker_filters=dict(zip(names, sums or [0]*len(names))) if reporting else None)
             report.update(started=stats['started'], jobs=stats['jobs'], results=stats['results'],
                 decided=stats['decided'], adopted=stats['adopted'], declined=stats['declined'],
                 refused=stats['refused'], waits=session.waits, peak_child_rss=stats['peak_child_rss'],
                 last_error=None if session.last_error is None else _public(session.last_error),
-                batches=list(session.log)[-PF.MAX_DECISIONS:], peak_child_ledger=stats['peak_child_ledger'])
+                batches=list(session.rows), batch_rows_missing=stats['retired']-len(session.rows),
+                recycled=stats.get('recycled', 0), recycle_seconds=session.seconds['recycle'],
+                claim_wait_process_cpu_seconds=session.wait_cpu, peak_child_ledger=stats['peak_child_ledger'])
             if session.batch_seconds is not None:
                 report.update(returned=stats['returned'], extra_batches=schedule.totals.get('extra_batches', 0))
             if session.plan.get('cleanup'):
@@ -1583,7 +1606,7 @@ class _Rolling:
         # Both passes' batch workers in one place: 'dispatch' counts the single-contact route only.
         total = decision.setdefault('batch_workers', dict(started=0, jobs=0, results=0, decided=0, adopted=0,
             declined=0, refused=0, peak_child_rss=0, peak_child_ledger=0,
-            parent_seconds=dict(planning=0.0, launch=0.0, receive=0.0, adopt=0.0, waited=0.0)))
+            parent_seconds=dict(planning=0.0, launch=0.0, receive=0.0, adopt=0.0, waited=0.0, recycle=0.0)))
         for name in ('started', 'jobs', 'results', 'decided', 'adopted', 'declined', 'refused'):
             total[name] += report[name]
         for name in ('peak_child_rss', 'peak_child_ledger'):

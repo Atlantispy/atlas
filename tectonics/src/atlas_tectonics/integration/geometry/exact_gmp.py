@@ -109,6 +109,26 @@ from atlas_tectonics.integration.coupling.spatial_transport import _workspace as
 # Performance routing only: every declined/unsupported case stays exact.
 FILTER_PLANE_BITS = 1024
 
+# Report only: how often each filter was attempted and what it said, and how often the exact
+# routines below were entered. Counted where the decision is already in hand; nothing is evaluated
+# for the count and no decision reads it. One process's totals: a worker reports its own.
+COUNT_NAMES = (
+    'plane_side_relation.invoked', 'plane_side_relation.settled', 'plane_side_relation.fallback',
+    # straddle: certified signs on both sides, which asks for the cut and says nothing of degeneracy.
+    'plane_side_clip.invoked', 'plane_side_clip.settled', 'plane_side_clip.straddle', 'plane_side_clip.fallback',
+    'orientation2d_cap.invoked', 'orientation2d_cap.settled', 'orientation2d_cap.fallback',
+    'exact.cut', 'exact.volume', 'exact.projection_bounds')
+COUNTED_CALLERS = ('_all_beyond', '_all_within', '_cut', '_cap_face', '_volume', '_projection_bounds')
+(_REL, _REL_SETTLED, _REL_FALLBACK, _CLIP, _CLIP_SETTLED, _CLIP_STRADDLE, _CLIP_FALLBACK,
+ _CAP, _CAP_SETTLED, _CAP_FALLBACK, _CUT, _VOLUME, _PROJECTION) = range(len(COUNT_NAMES))
+_counts = [0]*len(COUNT_NAMES)
+
+
+def counts():
+    """This process's totals so far, in COUNT_NAMES order; a delta of two calls is one stage's."""
+    return list(_counts)
+
+
 def _filtered_relation(plane, points, resource, desired, poly):
     if resource is None or plane.bits < FILTER_PLANE_BITS or not points:
         return None
@@ -119,15 +139,20 @@ def _filtered_relation(plane, points, resource, desired, poly):
     bits = plane.bits+poly.bits
     allowance = _filtered.FILTER_BYTES+8*((bits+7)//8)
     with _filter_workspace(resource, allowance, 'filtered-exact-sign'):
+        _counts[_REL] += 1
         bounded = _filtered.plane_bounds(plane.source)
         if bounded is None:
+            _counts[_REL_FALLBACK] += 1
             return None
         for point in points:
             side = _filtered.plane_side_from_bounds(bounded, point)
             if side is None:
+                _counts[_REL_FALLBACK] += 1
                 return None
             if side != desired:
+                _counts[_REL_SETTLED] += 1
                 return False
+        _counts[_REL_SETTLED] += 1
         return True
 
 
@@ -138,18 +163,23 @@ def _filtered_poly_side(plane, poly, resource):
     bits = plane.bits+poly.bits
     allowance = _filtered.FILTER_BYTES+8*((bits+7)//8)
     with _filter_workspace(resource, allowance, 'filtered-exact-sign'):
+        _counts[_CLIP] += 1
         bounded = _filtered.plane_bounds(plane.source)
         if bounded is None:
+            _counts[_CLIP_FALLBACK] += 1
             return None
         first = None
         for point in points:
             side = _filtered.plane_side_from_bounds(bounded, point)
             if side is None:
+                _counts[_CLIP_FALLBACK] += 1
                 return None
             if first is None:
                 first = side
             elif side != first:
+                _counts[_CLIP_STRADDLE] += 1
                 return None
+        _counts[_CLIP_SETTLED] += 1
         return first
 
 
@@ -539,8 +569,11 @@ def _cap_face(vertices, indices, normal, poly, fresh, resource):
             def turn(i, j, k):
                 p, q, r = vertices[i], vertices[j], vertices[k]
                 decision = _filtered.orientation2d((p[x], p[y]), (q[x], q[y]), (r[x], r[y]))
+                _counts[_CAP] += 1
                 if decision is not None:
+                    _counts[_CAP_SETTLED] += 1
                     return decision
+                _counts[_CAP_FALLBACK] += 1
                 return (q[x]-p[x])*(r[y]-p[y])-(q[y]-p[y])*(r[x]-p[x])
 
             def half(sequence):
@@ -620,6 +653,7 @@ def _cut(poly, plane, arena, split):
             return (), poly
         if side == 1:
             return poly, ()
+        _counts[_CUT] += 1
         coeff, common = _row(plane)
         # Every plane entry is an exact int/Fraction with positive denominator,
         # so common is positive. It cancels from both edge-plane distances in
@@ -719,6 +753,7 @@ def _volume(poly, arena, *, _consume=None):
     points = poly.points
     arena.work(8+4*sum(map(len, poly)))
     with _work(poly.bits, 3*len(points), arena.resource):
+        _counts[_VOLUME] += 1
         origin, six_volume = points[0], mpq(0)
         bits = poly.bits+len(points)*poly.info[origin][0]
         storage = 1024+512*len(points)+4*((4*bits+8*len(points)+7)//8)
@@ -807,6 +842,7 @@ def _projection_bounds(u, theta, g, arena, order, carry=None):
     """
     with _work(sum(V._bits(x) for v in (u, theta, g) for x in v), 9, arena.resource):
         arena.work(96)
+        _counts[_PROJECTION] += 1
         if carry is not None and 'sABD' in carry:
             s, A, B, D = carry['sABD']
         else:

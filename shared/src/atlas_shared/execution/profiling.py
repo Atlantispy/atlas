@@ -9,6 +9,7 @@ thread, query hook, guard.check wrapper or workload payload capture is used.
 """
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import wraps
 from hashlib import sha256
 import json
 import os
@@ -173,6 +174,27 @@ class Recorder:
         except Exception as error:
             self.record['dev_stage_timing'].update(status='INCOMPLETE', error=str(error)[:256])
         self._release()
+
+
+def inclusive_timing(name):
+    """Aggregate nested call times in the active parent report, including failed calls."""
+    def decorate(function):
+        @wraps(function)
+        def timed(*args, **kwargs):
+            recorder = _CURRENT.get()
+            if recorder is None or not recorder.active:
+                return function(*args, **kwargs)
+            totals = recorder.record['dev_stage_timing'].setdefault('inclusive_calls', {})
+            entry = totals.setdefault(name, dict(calls=0, wall_ns=0, cpu_ns=0))
+            wall, cpu = recorder.clock(), recorder.cpu()
+            try:
+                return function(*args, **kwargs)
+            finally:
+                entry['calls'] += 1
+                entry['cpu_ns'] += recorder.cpu()-cpu
+                entry['wall_ns'] += recorder.clock()-wall
+        return timed
+    return decorate
 
 
 def checkpoint(name):

@@ -4,6 +4,7 @@ Applied after partition_native_patch, never to a loaded or frozen runtime.
 The optional scope is the caller's existing retained scope. Scientific loops
 and predicates remain native; only their record ownership/issuance changes.
 """
+from atlas_shared.execution.profiling import inclusive_timing
 from copy import deepcopy
 import sys
 
@@ -111,6 +112,7 @@ class SupportBatch:
         self._rows, self._next = [], None
         self._inventory_chunks = []
 
+    @inclusive_timing('SupportBatch.issue')
     def issue(self, row):
         self.check()
         identity = self._builder.add_support(row)
@@ -143,6 +145,7 @@ class SupportBatch:
         self._inventory_chunks.clear()
 
 
+@inclusive_timing('live_partition.finish')
 def finish(body_owner, supports, funding, collar, geometry, *, source=None):
     """One final body identity and domain admission, with no partition JSON.
 
