@@ -85,11 +85,16 @@ def _legacy_issue(cls, record, owner):
     committed = False
     try:
         with _workspace(owner._budget, scratch, 'finite-stock-issue-encode'):
-            encoded = _json(record)
+            if cls is FiniteStockProposal:
+                encoded, graph_id = _proposal_bytes(record)
+            else:
+                encoded, graph_id = _json(record), None
             live.resize(8192+len(encoded))
             obj = object.__new__(cls)
             object.__setattr__(obj, '_encoded', encoded)
             object.__setattr__(obj, '_owner', owner)
+            if graph_id is not None:
+                object.__setattr__(obj, '_graph_content_id', graph_id)
             weakref.finalize(obj, retained.close)
             committed = True
             return obj
@@ -99,6 +104,24 @@ def _legacy_issue(cls, record, owner):
     finally:
         if not committed:
             retained.close()
+
+
+def _proposal_bytes(record):
+    """_json(record) of a proposal, and the content identifier of its graph taken as those bytes are made.
+
+    The graph is encoded once, on its own, between one encoding of the fields that sort before its
+    key and one of those after, which is the same bytes _json(record) gives. Its digest is the one a transport operator
+    would reach by encoding the proposal's graph again; None when the graph holds fields a content
+    identifier leaves out, and the operator then makes its own.
+    """
+    from atlas_tectonics.integration.reuse import content_record
+    graph = record['graph']
+    body = _json(graph)
+    graph_id = hashlib.sha256(body).hexdigest() if content_record(graph) is graph else None
+    before = _json({key: value for key, value in record.items() if key < 'graph'})
+    after = _json({key: value for key, value in record.items() if key > 'graph'})
+    return b''.join((memoryview(before)[:-1], b',' if len(before) > 2 else b'', b'"graph":', body,
+                     b',' if len(after) > 2 else b'', memoryview(after)[1:])), graph_id
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
@@ -121,6 +144,8 @@ class FiniteStockState:
 class FiniteStockProposal:
     _encoded: bytes = field(repr=False)
     _owner: object = field(repr=False, compare=False)
+    # The content identifier of the graph these bytes hold, where issuance took it (unset otherwise).
+    _graph_content_id: object = field(default=None, repr=False, compare=False)
 
     def __init__(self, *args, **kwargs):
         raise TypeError('finite proposals are issued from retained stock')
@@ -140,6 +165,10 @@ class FiniteStockProposal:
 
     def _transport_inputs(self):
         return LIVE_FINITE.transport_inputs(self, _q)
+
+    def _transport_operator(self, construct):
+        """(graph, stocks, operator): _transport_inputs() and the operator ``construct`` makes of that graph."""
+        return LIVE_FINITE.transport_operator(self, _q, construct)
 
 
 class PreparedFiniteStocks:

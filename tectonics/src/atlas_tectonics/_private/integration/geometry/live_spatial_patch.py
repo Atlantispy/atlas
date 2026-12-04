@@ -165,9 +165,36 @@ def holder_content_identity(holder):
     return known
 
 
+_ISSUED = ContextVar('live-spatial-issued-graph-identity', default=None)
+
+
+@contextmanager
+def issued_identity(graph, content_id):
+    """While open, ``content_id`` (not None) is the content identifier of this one graph object.
+
+    Opened only by live_finite_patch.transport_operator, around the construction of the operator of the
+    graph it has just decoded from the bytes the identifier was taken from.
+    """
+    if content_id is None:
+        yield
+        return
+    token = _ISSUED.set((graph, content_id))
+    try:
+        yield
+    finally:
+        _ISSUED.reset(token)
+
+
+def _issued_content_id(value):
+    """The identifier standing for this graph object now (issued_identity), else None."""
+    issued = _ISSUED.get()
+    return issued[1] if issued is not None and issued[0] is value else None
+
+
 def graph_content_identity(value, ordinary):
     """E-22: a spatial graph identifier from its content form; graph_identity is the byte form."""
-    return VALIDATION.content_identity(reference(value), ordinary)
+    known = _issued_content_id(value)
+    return VALIDATION.content_identity(reference(value), ordinary) if known is None else known
 
 
 def holder_record(holder):
@@ -467,11 +494,15 @@ def graph_identity(value, ordinary):
 
 
 def graph_encoding(value, budget, ordinary):
-    return (0, 0) if isinstance(reference(value), RecordRef) else ordinary(value, budget)
+    if isinstance(reference(value), RecordRef) or _issued_content_id(value) is not None:
+        return (0, 0)
+    return ordinary(value, budget)
 
 
 def graph_encoded(value, ordinary):
-    return None if isinstance(reference(value), RecordRef) else ordinary(value)
+    if isinstance(reference(value), RecordRef) or _issued_content_id(value) is not None:
+        return None
+    return ordinary(value)
 
 
 class _MeshInput:

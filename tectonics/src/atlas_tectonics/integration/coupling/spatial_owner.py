@@ -538,17 +538,24 @@ class PreparedSpatialOwner:
                 retained = self._finite.restore(r['finite_stock_state'])
                 finite_proposal = self._finite._prepare_joined(retained, g, stocks, finite_exchanges,
                     source_stage_id=source.result_id, transport_parent_id=state.state_id)
-                transport_graph, stocks = cast(tuple, finite_proposal._transport_inputs())
             from atlas_tectonics.integration.coupling.spatial_ale import _stock_physical_key
             stock_rows = () if self._finite is None else r['finite_stock_state']['stocks']
             with LIVE_SPATIAL.workspace(self._budget, 65536 + 8 * _width(stock_rows)) as key_workspace:
                 stock_keys = {'finite-stock:' + row['stock_id']: _stock_physical_key(row['lineage'])
                               for row in stock_rows}
-                with PreparedSpatialTransport(transport_graph, budget=self._budget,
-                        stock_keys=stock_keys, physical_surfaces=getattr(graph, '_physical_surfaces', None)) as operator:
+                def construct(geometry):
+                    return PreparedSpatialTransport(geometry, budget=self._budget, stock_keys=stock_keys,
+                                                    physical_surfaces=getattr(graph, '_physical_surfaces', None))
+                if finite_proposal is None:
+                    prepared = construct(transport_graph)
+                else:
+                    # The proposal's graph is decoded and its operator made in one step (its identifier is the
+                    # proposal's own); the graph handed back for the audit below is an ordinary one.
+                    transport_graph, stocks, prepared = cast(tuple, finite_proposal._transport_operator(construct))
+                with prepared as operator:
                     result = operator.advance(stocks, state_id=state.state_id, source_stage_id=source.result_id,
                         max_projection_errors=self._errors, nonnegative_fields=self._nonnegative, cancel=cancel)
-                del stock_keys
+                del stock_keys, construct, prepared
             del key_workspace
             measure_audit = None
             if self._measure_policy is not None:

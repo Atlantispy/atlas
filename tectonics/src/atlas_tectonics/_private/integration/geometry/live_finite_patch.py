@@ -128,6 +128,21 @@ def transport_inputs(proposal, decode):
     return L._Object(ref, stack), stocks(proposal, decode)
 
 
+def transport_operator(proposal, decode, construct):
+    """transport_inputs(proposal, decode) and the operator ``construct(graph)`` makes of them, in one step.
+
+    For a proposal held as bytes whose issuance took its graph's content identifier, the operator is
+    made while that identifier stands for exactly the graph decoded here, so it is not scanned and
+    encoded again to reach it. The identifier stands for nothing once the operator is made: the graph
+    returned is an ordinary one, and any later reader of it computes from its content.
+    """
+    graph, stocks = transport_inputs(proposal, decode)
+    known = getattr(proposal, '_graph_content_id', None) if type(proposal._encoded) is bytes else None
+    with L.issued_identity(graph, known):
+        operator = construct(graph)
+    return graph, stocks, operator
+
+
 def width(value, ordinary):
     ref = L.reference(value)
     return ref.identity().canonical_bytes if isinstance(ref, RecordRef) else ordinary(value)
