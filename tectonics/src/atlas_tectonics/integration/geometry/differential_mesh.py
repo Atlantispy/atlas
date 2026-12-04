@@ -224,6 +224,37 @@ def _compact_witness(box, encoded, component, posed, layer):
     return result
 
 
+def _booked_end_volumes(closed_graph, budget):
+    """Each closure cell's booked end volume, from the two members of the closed graph that carry them.
+
+    Only those members are read, found in one pass; the rest of the issued graph,
+    mostly measure receipts, stays the bytes it is. A member's rows are decoded
+    one at a time from one text copy of its bytes, so the temporary held is that
+    copy and a row, released with this reservation: only the volumes are kept.
+    """
+    from atlas_tectonics._private.codecs.compact_restart_patch import member_spans
+    blob, names = closed_graph._json, ('cells', 'inactive_zero_measure_cells')    # a later member's row overrides
+    found, decode, booked = member_spans(blob, names), json.JSONDecoder().raw_decode, {}
+    # Four bytes a byte read: the widest a text copy of a member can be.
+    with budget.reserve(65536+4*sum(end-start for start, end in found.values()),
+                        category='differential-thermal-mesh-closure-view'):
+        for name in names:
+            start, end = found[name]
+            text = str(memoryview(blob)[start:end], 'utf-8')
+            if text[:1] != '[' or text[-1:] != ']':
+                raise ValueError('closed graph rows required: '+name)
+            at, last = 1, len(text)-1
+            while at < last and text[at].isspace():
+                at += 1
+            while at < last:
+                row, at = decode(text, at)
+                booked[row['cell_id']] = W._decode(row['end_volume_m3'])
+                while text[at] == ',' or text[at].isspace():
+                    at += 1
+            del text
+    return booked
+
+
 def _unbooked(booked, logical):
     """True when the exact closure carries no material in this component.
 
@@ -606,13 +637,7 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
     f, b = funding.descriptor(), bounds.record()
     booked = None
     if closed_graph is not None:
-        # The materialised closure view is temporary: it is released with this
-        # reservation, and only the booked end volumes are kept for the build.
-        with budget.reserve(65536+4*len(closed_graph._json), category='differential-thermal-mesh-closure-view'):
-            g = closed_graph.record()
-            booked = {row['cell_id']: W._decode(row['end_volume_m3'])
-                      for row in g['cells']+g['inactive_zero_measure_cells']}
-            del g
+        booked = _booked_end_volumes(closed_graph, budget)
     ids = [s.support_id for s in supports]
     def foreign(r):
         return ((r.get('current_geometry_id') != b['current_geometry_id'] or r['start_time_s'] != b['time_s'])
@@ -823,13 +848,7 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
     f, b = funding.descriptor(), bounds.record()
     booked = None
     if closed_graph is not None:
-        # The materialised closure view is temporary: it is released with this
-        # reservation, and only the booked end volumes are kept for the build.
-        with budget.reserve(65536+4*len(closed_graph._json), category='differential-thermal-mesh-closure-view'):
-            g = closed_graph.record()
-            booked = {row['cell_id']: W._decode(row['end_volume_m3'])
-                      for row in g['cells']+g['inactive_zero_measure_cells']}
-            del g
+        booked = _booked_end_volumes(closed_graph, budget)
     ids = [s.support_id for s in supports]
     def foreign(r):
         return ((r.get('current_geometry_id') != b['current_geometry_id'] or r['start_time_s'] != b['time_s'])

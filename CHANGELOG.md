@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev141 - 2026-12-04
+
+- Read booked end volumes from the two closure graph members in one traversal and skip unused inactive carried-row exports.
+
 ## 0.1.0.dev140 - 2026-12-04
 
 - Record the inputs to worker-width decisions and short-term CPU load variation at launch. Preserve the first machine check when a batch pass defers admission.

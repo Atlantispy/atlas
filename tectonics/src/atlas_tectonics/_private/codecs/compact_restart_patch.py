@@ -178,16 +178,22 @@ _JSON_TOKEN = re.compile(rb'[\[\]{}]|"(?:[^"\\]|\\.)*"')
 
 
 def member_span(blob, name, check=None):
-    """Where the value of top-level member ``name`` lies in one JSON object's bytes: (start, end).
+    """Where the value of top-level member ``name`` lies in one JSON object's bytes: (start, end)."""
+    return member_spans(blob, (name,), check)[name]
 
-    For a reader that needs one member of a large record. Nothing beyond that
-    member is read, and its bytes are the record's own, so decoding them gives
-    what decoding the whole record would give for it. KeyError if absent.
+
+def member_spans(blob, names, check=None):
+    """Where the values of top-level members ``names`` lie in one JSON object's bytes: {name: (start, end)}.
+
+    For a reader that needs a few members of a large record, found in one pass
+    whatever their order. Nothing beyond the last of them is read, and their
+    bytes are the record's own, so decoding them gives what decoding the whole
+    record would give for them. KeyError if one is absent.
     Only for bytes this program issued (canonical, no repeated key): the rest
-    of the record is not parsed, so damage after the member is not noticed.
+    of the record is not parsed, so damage after the last member is not noticed.
     ``check`` is called as the scan proceeds, so a caller can cancel it.
     """
-    wanted, depth, begun = json.dumps(name).encode('ascii'), 0, None
+    wanted, found, depth, begun, name = {json.dumps(n).encode('ascii'): n for n in names}, {}, 0, None, None
     for count, token in enumerate(_JSON_TOKEN.finditer(blob)):
         if check is not None and not count % 4096:
             check()
@@ -198,7 +204,7 @@ def member_span(blob, name, check=None):
             depth -= 1
             if not depth:
                 break
-        elif begun is None and depth == 1 and token.group() == wanted:
+        elif begun is None and depth == 1 and token.group() in wanted:
             colon = token.end()
             while blob[colon:colon+1].isspace():
                 colon += 1
@@ -207,12 +213,16 @@ def member_span(blob, name, check=None):
             begun = colon+1
             while blob[begun:begun+1].isspace():
                 begun += 1
-            if blob[begun:begun+1] not in b'[{"':            # a number, true, false or null
-                return begun, min(at for at in (blob.find(b',', begun), blob.find(b'}', begun)) if at >= 0)
-            continue
+            name = wanted[token.group()]
+            if blob[begun:begun+1] in b'[{"':
+                continue
+            # a number, true, false or null
+            found[name], begun = (begun, min(at for at in (blob.find(b',', begun), blob.find(b'}', begun)) if at >= 0)), None
         if begun is not None and depth == 1:
-            return begun, token.end()
-    raise KeyError(name)
+            found[name], begun = (begun, token.end()), None
+        if len(found) == len(wanted):
+            return found
+    raise KeyError(next(n for n in names if n not in found))
 
 
 @contextmanager

@@ -512,9 +512,6 @@ class PreparedSpatialOwner:
         with LIVE_SPATIAL.record_access(graph, scope=getattr(self, '_record_scope', None)) as g:
             r = self._bound(state)
             previous = _carried_start_cells(r, g)
-            if self._measure_policy is not None:
-                for row in g.get('inactive_zero_measure_cells', []):
-                    before = previous.get(row['cell_id'])
             donor = {k: source.inventory.array(k) for k in source.inventory.array_names}
             stocks = {k: [] for k in self._names}
             for row in g['cells']:
