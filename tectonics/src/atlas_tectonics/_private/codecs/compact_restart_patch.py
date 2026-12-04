@@ -149,27 +149,27 @@ def capture_operands(artifacts, *, budget, check, **operands):
 
 @contextmanager
 def coverage_projection(mesh, *, budget, check):
-    """Only the IDs and endpoint header consumed by the unchanged coverage gate."""
+    """Only the counts, required faces and endpoint header consumed by the unchanged coverage gate."""
     from atlas_tectonics._private.integration.geometry.exterior_mesh_patch import _view
     from atlas_tectonics._private.integration.native_transfer import _Allocation
     view = _view(mesh)
     required = view._arrays['required.face']
-    owner = _Allocation(budget, 65536+1024*view.cell_count+768*view.face_count+256*len(required),
-                        category='compact-coverage-projection')
+    owner = _Allocation(budget, 65536, category='compact-coverage-projection')      # the header copy
     header = view.header()
     names = ('funding_id', 'support_id', 'grid_id', 'trajectory_id', 'time_s',
              'booked_cell_rule')
     projected = {name: header.value[name] for name in names}
-    projected['required_thermal_boundary_faces'] = [view.face_id(int(index)) for index in required]
-    for field, count, method, keys in (
-            ('cells', view.cell_count, view.cell, ('cell_id', 'logical_cell_id')),
-            ('faces', view.face_count, view.face, ('face_id',))):
-        projected[field] = []
-        for index in range(count):
-            check()
-            row = method(index)
-            projected[field].append({key: row.value[key] for key in keys})
-            del row
+    # Counted only, like the cells and faces; an index outside the faces is refused as its lookup was.
+    if max(map(int, required), default=-1) >= view.face_count:
+        raise IndexError('required thermal boundary face is not a face of this mesh')
+    projected['required_thermal_boundary_faces'] = range(len(required))
+    # The gate uses the cells and faces only for how many there are, and every row of an issued
+    # compact mesh has its identifier column, so no row or identifier is issued.
+    projected['cells'], projected['faces'] = range(view.cell_count), range(view.face_count)
+    for index in range(view.cell_count):
+        check()
+        if not int(view._arrays['c.mask'][index]) & 1:       # refused as when its row was read for it
+            raise KeyError('logical_cell_id')
     yield projected
     del projected, header, owner
 
@@ -183,6 +183,8 @@ def member_span(blob, name, check=None):
     For a reader that needs one member of a large record. Nothing beyond that
     member is read, and its bytes are the record's own, so decoding them gives
     what decoding the whole record would give for it. KeyError if absent.
+    Only for bytes this program issued (canonical, no repeated key): the rest
+    of the record is not parsed, so damage after the member is not noticed.
     ``check`` is called as the scan proceeds, so a caller can cancel it.
     """
     wanted, depth, begun = json.dumps(name).encode('ascii'), 0, None
@@ -213,6 +215,18 @@ def member_span(blob, name, check=None):
     raise KeyError(name)
 
 
+@contextmanager
+def decoded_member(blob, name, resources, budget, cancel, *, category):
+    """``{name: value}`` decoded from one member of a JSON record, leaving the rest as the bytes it is."""
+    start, end = member_span(blob, name, lambda: resources.check(cancel))
+    with resources.workspace(budget, 65536+end-start, cancel=cancel, category=category):
+        # One allocation: the lease covers a single copy of the span.
+        part = b''.join((json.dumps(name).encode('ascii').join((b'{', b':')), memoryview(blob)[start:end], b'}'))
+        with resources.decoded(part, budget=budget, cancel=cancel) as decoded:
+            del part
+            yield decoded
+
+
 def inspect_compact_preadvance(coverage, mesh, graph, bounds, resources, budget,
                                cancel, artifacts, record, save):
     """Same physical predicates, with bounded projection and streamed capture."""
@@ -228,23 +242,19 @@ def inspect_compact_preadvance(coverage, mesh, graph, bounds, resources, budget,
         save()
         # The gate reads the closed graph's cells only (their ids and end volumes). Decode that member
         # and leave the rest, most of which is measure receipts, as the bytes it already is.
-        start, end = member_span(graph._json, 'cells', check)
-        with resources.workspace(budget, 65536+end-start, cancel=cancel, category='private-original-coverage-cells'):
-            # One allocation: the lease covers a single copy of the span.
-            cells = b''.join((b'{"cells":', memoryview(graph._json)[start:end], b'}'))
-            with resources.decoded(cells, budget=budget, cancel=cancel) as decoded:
-                with resources.workspace(budget, 65536+4096*sys.getrecursionlimit(),
-                        cancel=cancel, category='private-original-coverage-sizing'):
-                    size = coverage._coverage_bytes(projected, decoded.value, resources, cancel)
-                with resources.workspace(budget, size, cancel=cancel, category='private-original-coverage-check'):
-                    def decode(pair):
-                        check()
-                        return _q(pair)
-                    result = coverage.physical_coverage(projected, decoded.value, graph.geometry_id, decode)
-                    result['minimum_positive_booked_volume_m3'] = coverage._copy_value(
-                        result['minimum_positive_booked_volume_m3'], check)
+        with decoded_member(graph._json, 'cells', resources, budget, cancel,
+                            category='private-original-coverage-cells') as decoded:
+            with resources.workspace(budget, 65536+4096*sys.getrecursionlimit(),
+                    cancel=cancel, category='private-original-coverage-sizing'):
+                size = coverage._coverage_bytes(projected, decoded.value, resources, cancel)
+            with resources.workspace(budget, size, cancel=cancel, category='private-original-coverage-check'):
+                def decode(pair):
                     check()
-            del cells
+                    return _q(pair)
+                result = coverage.physical_coverage(projected, decoded.value, graph.geometry_id, decode)
+                result['minimum_positive_booked_volume_m3'] = coverage._copy_value(
+                    result['minimum_positive_booked_volume_m3'], check)
+                check()
     record['current_physical_coverage'] = result
     save()
     return result

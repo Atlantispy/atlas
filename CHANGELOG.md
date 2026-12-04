@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev139 - 2026-12-04
+
+- Use mesh counts in coverage reports and reuse issued differential inputs before advance. Saved graph inputs retain full decoding.
+
 ## 0.1.0.dev138 - 2026-12-04
 
 - Decode the issued graph cells needed by the compact pre-advance coverage check.

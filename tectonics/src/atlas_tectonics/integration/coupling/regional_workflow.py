@@ -389,16 +389,10 @@ class CollarWorkflow:
 
     def _validate_differential_solution(self, solution, source, interval, partition, bounds):
         self._certification_required(True, solution)
-        p = solution.proposal
-        iteration = p._owner
+        # validate_source binds the source, interval, partition and bounds to this solution by identity.
+        # They and the solution's records are immutable issued holders: decoding them again here, and
+        # rebuilding the endpoint geometry, only to discard the results checked nothing further.
         solution.validate_source(source, interval, partition, bounds, spatial_state_id=self._exterior_state.state_id)
-        from atlas_tectonics.integration.coupling.regional_inventory import _width
-        width = (_COMPACT_RECORDS.holder_bytes(solution)+_COMPACT_RECORDS.holder_bytes(p)+_COMPACT_RECORDS.holder_bytes(solution.graph))+p.force_exchange.nbytes+_width(iteration._definition)
-        with self._budget.reserve(65536+10*width, category='differential-certification-validation'):
-            self._certification_records(solution)
-            solution.graph.record()
-            interval.record()
-            source.source_stage.source_audit.descriptor()
         return solution.graph
 
     @staticmethod
@@ -1001,15 +995,10 @@ class CollarWorkflow:
             self._spatial_wall(wall_measures, source_flow_stage.duration_s)
         # Reject known wrong endpoints before either joint operator runs.
         _COMPACT_SPATIAL.X.mesh_header(mesh, self._budget)
-        bounds.record()
         if differential_interval is None:
+            bounds.record()
             wall_measures.descriptor()
-        else:
-            differential_interval.record()
-            if getattr(differential_partition, '_compact', None) is not None:
-                _COMPACT_PARTITION.PN.partition_fields(differential_partition, ('scope',)).value
-            else:
-                cast('DifferentialPartition', differential_partition).record()
+        # Otherwise the interval, partition and bounds are bound to the certified solution by identity below.
         graph = (self._exterior_owner.close_graph(self._exterior_state, source_flow_stage, bounds)
                  if differential_interval is None else self._validate_differential_solution(
                      differential_solution, source_flow_stage, differential_interval, differential_partition, bounds))

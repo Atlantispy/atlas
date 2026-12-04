@@ -18,8 +18,23 @@ _PRIOR_BYTES = (_ROOT / 'private_heat_original_coverage_r1.py').read_bytes()
 # Additive exact copy: physical_coverage, save_operands and cache helpers retain
 # their original code/defaults. Only inspect_preadvance is replaced below.
 exec(compile(_PRIOR_BYTES, str(_ROOT / 'private_heat_original_coverage_r1.py'), 'exec'), globals())
-physical_coverage = globals()['physical_coverage']
+_pinned_coverage = globals()['physical_coverage']
 save_operands = globals()['save_operands']
+
+
+def physical_coverage(mesh, graph, graph_id, decode):
+    """The pinned R1 predicate, given the mesh's cell and face counts in place of its rows.
+
+    R1 walks every mesh row for an identifier and then uses only how many there
+    were. Its graph predicates run unchanged here; the two counts come from
+    len(), so a caller may pass any sized collection. Callers holding decoded
+    rows check the identifiers are present themselves (_project_mesh).
+    """
+    result = _pinned_coverage(dict(mesh, cells=(), faces=()), graph, graph_id, decode)
+    counts = len(mesh['cells']), len(mesh['faces'])
+    result.update(cells=counts[0], faces=counts[1],
+                  historical_counts_match=counts == tuple(result['historical_counts'].values()))
+    return result
 
 _ENDPOINTS = ('funding_id', 'support_id', 'grid_id', 'trajectory_id', 'time_s')
 _UNIT = 1024
@@ -68,15 +83,16 @@ def _projection_bytes(mesh, check):
             count += _value_bytes(rule['closed_graph_id'], check)
     else:
         count += _value_bytes(rule, check)
+    count += 3 * _UNIT                       # three counts: no row, identifier or required face is copied
+    # Nothing below is copied or priced. The rows are still read as the pricing read them, so a saved
+    # mesh whose rows are not records is refused at the same point and with the same error.
     for rows, keys in (('cells', ('cell_id', 'logical_cell_id')), ('faces', ('face_id',))):
-        count += _UNIT + 64 * len(mesh[rows])
+        len(mesh[rows])
         for row in mesh[rows]:
             check()
-            count += _UNIT + 256 * len(keys)
             for key in keys:
                 if key in row:
-                    count += _value_bytes(row[key], check)
-    count += _value_bytes(mesh['required_thermal_boundary_faces'], check)
+                    row[key]
     # Both copy generation and its largest temporary Unicode generation fit.
     return 2 * count
 
@@ -87,10 +103,14 @@ def _project_mesh(mesh, check):
     result['booked_cell_rule'] = (
         {key: _copy_value(rule[key], check) for key in ('closed_graph_id',) if key in rule}
         if type(rule) is dict else _copy_value(rule, check))
-    for rows, keys in (('cells', ('cell_id', 'logical_cell_id')), ('faces', ('face_id',))):
-        result[rows] = [{key: _copy_value(row[key], check) for key in keys if key in row}
-                        for row in mesh[rows]]
-    result['required_thermal_boundary_faces'] = _copy_value(mesh['required_thermal_boundary_faces'], check)
+    # A row without its identifier is refused here, as the predicate's own walk of the rows used to.
+    for rows, key in (('cells', 'cell_id'), ('faces', 'face_id')):
+        for row in mesh[rows]:
+            check()
+            if key not in row:               # as the copy that skipped it and the predicate that then read it
+                raise KeyError(key)
+        result[rows] = range(len(mesh[rows]))
+    result['required_thermal_boundary_faces'] = range(len(mesh['required_thermal_boundary_faces']))
     return result
 
 
@@ -132,21 +152,28 @@ def _coverage_bytes(mesh, graph, resources, cancel):
         # in Fraction min/order comparisons, without a global denominator sum.
         arithmetic.expression_bits = max(arithmetic.expression_bits,
                                           8 * (shape.numerator + shape.denominator))
-    containers = _UNIT * (16 * len(graph['cells']) + 8 * len(mesh['cells'])
-                          + 8 * len(mesh['faces']) + 8 * len(mesh['required_thermal_boundary_faces']) + 128)
+    # The mesh contributes three counts; none of its rows or required faces is listed.
+    containers = _UNIT * (16 * len(graph['cells']) + 128)
     return containers + 2 * slots + arithmetic.scalar_work(rational_slots=16) + 16 * largest_encoded
 
 
-def check_saved(mesh_blob, graph_blob, graph_id, resources, budget, cancel=None, observe_counts=None):
+def check_saved(mesh_blob, graph_blob, graph_id, resources, budget, cancel=None, observe_counts=None,
+                *, issued_graph=False):
     """Check immutable saved operands without issuing native objects or writing.
 
     A report proves the existing physical-coverage predicates only. It does not
     prove that saved bytes are a current live owner, an accepted endpoint, or
     historically the same mesh. The caller must bind their source/provenance.
+
+    Saved graph bytes are decoded whole: that decode is what refuses a truncated
+    or malformed record. ``issued_graph`` is for the canonical bytes of a live
+    closed graph, whose cells alone are then decoded.
     """
     from atlas_tectonics.integration.heat.mimetic_heat import _q
+    from atlas_tectonics._private.codecs.compact_restart_patch import decoded_member
     with _compact_mesh(mesh_blob, resources, budget, cancel, observe_counts) as compact:
-        with resources.decoded(graph_blob, budget=budget, cancel=cancel) as decoded:
+        with (decoded_member(graph_blob, 'cells', resources, budget, cancel, category='private-original-coverage-cells')
+              if issued_graph else resources.decoded(graph_blob, budget=budget, cancel=cancel)) as decoded:
             with resources.workspace(budget, 65536 + 4096 * _sys.getrecursionlimit(), cancel=cancel,
                                      category='private-original-coverage-sizing'):
                 count = _coverage_bytes(compact.value, decoded.value, resources, cancel)
@@ -172,7 +199,7 @@ def inspect_preadvance(mesh, graph, bounds, resources, budget, cancel, artifacts
         record['observed_preadvance_counts'] = counts
         save()
     result = check_saved(mesh._json, graph._json, graph.geometry_id, resources, budget,
-                         cancel=cancel, observe_counts=observe_counts)
+                         cancel=cancel, observe_counts=observe_counts, issued_graph=True)
     record['current_physical_coverage'] = result
     save()
     return result
