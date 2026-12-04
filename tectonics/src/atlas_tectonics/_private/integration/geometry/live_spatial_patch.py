@@ -75,6 +75,7 @@ def normalise_containers(value, check):
 
 # Fresh physical graph/bounds use the caller's one existing scope. Construction
 # never installs a cache or creates a new scope on a view or holder.
+from atlas_shared.execution.profiling import inclusive_timing
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from hashlib import sha256
@@ -437,6 +438,19 @@ def access(value):
         stack.close()
 
 
+# Report only (atlas_shared.execution.profiling.inclusive_timing): the two halves of a first whole read of a
+# bytes-held record, one after the other, so their seconds add. A nested read of an open record reaches neither.
+@inclusive_timing('held-record-read:decode-charge')
+def _held_charge(holder):
+    from atlas_tectonics._private.codecs.mesh_tables import _decode_charge_funded
+    return _decode_charge_funded(holder._json, holder._resource)
+
+
+@inclusive_timing('held-record-read:decode')
+def _held_record(holder):
+    return holder.record()
+
+
 @contextmanager
 def record_access(holder, *, scope=_UNSPECIFIED):
     if not LIVE_COMPOSITE.is_compact(holder._json):
@@ -447,9 +461,8 @@ def record_access(holder, *, scope=_UNSPECIFIED):
                 return
         # Legacy compatibility still funds its explicit complete decode. Fresh
         # compact holders never enter this branch or allocate a JSON body.
-        from atlas_tectonics._private.codecs.mesh_tables import _decode_charge_funded
-        with workspace(holder._resource, _decode_charge_funded(holder._json, holder._resource)):
-            record = holder.record()
+        with workspace(holder._resource, _held_charge(holder)):
+            record = _held_record(holder)
             token = _LEGACY_READS.set(current+((holder, holder._json, holder._resource, record),))
             try:
                 yield record

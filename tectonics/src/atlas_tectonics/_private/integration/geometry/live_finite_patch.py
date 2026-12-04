@@ -1,4 +1,5 @@
 """Step 8 finite/dual mutable working rows over immutable compact provenance."""
+from atlas_shared.execution.profiling import inclusive_timing
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 from hashlib import sha256
@@ -128,6 +129,12 @@ def transport_inputs(proposal, decode):
     return L._Object(ref, stack), stocks(proposal, decode)
 
 
+# Report only: the operator's own call of transport_inputs, on either branch. '>' in a name says the span is inside
+# the one named before it, so it is never added to that one; a call of transport_inputs from elsewhere is not counted.
+_operator_inputs = inclusive_timing('finite-transport-operator>prepare-inputs')(transport_inputs)
+
+
+@inclusive_timing('finite-transport-operator')
 def transport_operator(proposal, decode, construct):
     """transport_inputs(proposal, decode) and the operator ``construct(graph)`` makes of them, in one step.
 
@@ -136,7 +143,7 @@ def transport_operator(proposal, decode, construct):
     encoded again to reach it. The identifier stands for nothing once the operator is made: the graph
     returned is an ordinary one, and any later reader of it computes from its content.
     """
-    graph, stocks = transport_inputs(proposal, decode)
+    graph, stocks = _operator_inputs(proposal, decode)
     known = getattr(proposal, '_graph_content_id', None) if type(proposal._encoded) is bytes else None
     with L.issued_identity(graph, known):
         operator = construct(graph)

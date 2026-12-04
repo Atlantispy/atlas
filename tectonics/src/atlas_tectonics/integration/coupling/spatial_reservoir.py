@@ -6,6 +6,7 @@ This module checks finite stock, exact volume closure and actual result binding;
 it does not manufacture geometry or independently publish/commit anything.
 SPDX-License-Identifier: AGPL-3.0-only
 """
+from atlas_shared.execution.profiling import inclusive_timing
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from fractions import Fraction as Q
@@ -45,6 +46,7 @@ def _clone_graph(record, budget, owned):
     return LIVE_FINITE.clone_graph(record, budget, owned, _legacy_clone_graph)
 
 
+@inclusive_timing('finite-prepare>detached-clone')
 def _legacy_clone_graph(record, budget, owned):
     """Fund the actual complete mutable graph and release finished codec work."""
     capacity, scratch = _json_encoding_capacity(record, budget)
@@ -93,8 +95,13 @@ def _issue(cls, record, owner):
     return LIVE_FINITE.issue(cls, record, owner, _legacy_issue)
 
 
+# Report only: a proposal's sizing pass under its own name; '>' says it is inside finite-prepare, never added to it.
+_proposal_capacity = inclusive_timing('finite-prepare>proposal-sizing')(_json_encoding_capacity)
+
+
 def _legacy_issue(cls, record, owner):
-    capacity, scratch = _json_encoding_capacity(record, owner._budget)
+    capacity, scratch = (_proposal_capacity if cls is FiniteStockProposal else _json_encoding_capacity)(
+        record, owner._budget)
     # One immutable byte buffer lives with the issued result. Admission occurs
     # before encoding; string/encoder workspace ends when issuance returns.
     retained = ExitStack()
@@ -124,6 +131,7 @@ def _legacy_issue(cls, record, owner):
             retained.close()
 
 
+@inclusive_timing('finite-prepare>proposal-encode')
 def _proposal_bytes(record):
     """_json(record) of a proposal, and the content identifier of its graph taken as those bytes are made.
 
@@ -289,6 +297,7 @@ class PreparedFiniteStocks:
             return self._prepare_live(state, graph, physical_stocks, exchanges,
                 source_stage_id=source_stage_id, transport_parent_id=transport_parent_id, borrow_exact=True)
 
+    @inclusive_timing('finite-prepare')
     def _prepare_live(self, state, physical_graph, physical_stocks, exchanges, *, source_stage_id,
                 transport_parent_id=None, borrow_exact=False):
         """Attach certified positive physical exchange volumes before transport.
