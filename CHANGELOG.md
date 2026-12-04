@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev155 - 2026-12-04
+
+- Gate effort-identity content scans by code-field presence, index projected native faces once per enclosure, return exact component-normal polynomial terms directly, and fund retained polynomial receipts before insertion.
+
 ## 0.1.0.dev154 - 2026-12-04
 
 - Interface workers reuse the issued support bytes and identity supplied by the parent when constructing a funded support handle.

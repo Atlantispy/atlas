@@ -833,6 +833,10 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
     for face in native['faces']:
         face_id = face['face_id']
         originals[face_id] = face if face_id not in originals else None
+    projection_record = native_projection.record()
+    projected_faces = {}
+    for projected in projection_record['faces']:
+        projected_faces.setdefault(projected['face_id'], projected)
     selected = {r['face_id']: r for r in directed['faces']}
     boundary_faces = {}
     ports = {}
@@ -869,14 +873,18 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
         for contact in group['contacts']:
             key = contact['logical_cell_id']; support, row, _ = components[key]
             voxel = boxes[tuple(row['voxel_index'])]
-            polynomial = N._component_normal_polynomial(native_measures, face['face_id'], voxel,
+            polynomial, terms = N._component_normal_polynomial(native_measures, face['face_id'], voxel,
                 contact['axis'], contact['end'], projection=native_projection, budget=budget,
-                native_view=(native, originals[face['face_id']]))
+                native_view=(native, originals[face['face_id']]), projected_faces=projected_faces, return_terms=True)
             ident, measured = retain(_compact_wall(support, key, axis, contact['end'],
-                normal_polynomial=polynomial.polynomial, max_width_m3=stream_width,
+                normal_polynomial=terms, max_width_m3=stream_width,
                 max_leaves=native_mask_leaves, budget=budget))
-            receipts[polynomial.polynomial_id] = polynomial.record()
-            keep(receipts[polynomial.polynomial_id])
+            polynomial_id = polynomial.polynomial_id
+            if polynomial_id not in receipts:
+                with budget.reserve(65536+8*len(polynomial._json), category='component-normal-decode'):
+                    polynomial_record = polynomial.record()
+                    keep(polynomial_record)
+                    receipts[polynomial_id] = polynomial_record
             add(key, port(flat, axis, end, True), _pair(measured, 'outward_volume_bounds_m3'),
                 dict(contact=key, native=face['face_id'], inward=True), physical_certificate_id=ident)
             add(port(flat, axis, end, False), key, _pair(measured, 'inward_volume_bounds_m3'),
@@ -904,7 +912,7 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
         parent_state_id=source_flow_stage.parent_state_id, source_flow_stage_id=source_flow_stage.result_id,
         flow_id=source_flow_stage.flow.flow_id, native_measure_id=native_measures.measure_id,
         native_projection_id=native_projection.projection_id, native_directed_id=native_directed_volumes.directed_id,
-        native_flux_projection=native_projection.record(), native_directed_volumes=D._without(native_directed_volumes.record(), P.DIRECTED_EFFORT),
+        native_flux_projection=projection_record, native_directed_volumes=D._without(directed, P.DIRECTED_EFFORT),
         interval_id=interval.interval_id, partition_id=partition.partition_id,
         finite_state_id=finite_stock_state.state_id, finite_owner_id=finite_stock_state._owner.owner_id,
         component_registry_id=finite_stock_state._owner._checked_registry_id(),

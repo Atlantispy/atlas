@@ -93,6 +93,13 @@ def _scale_ray(value):
     return tuple(v/scale for v in value)
 
 
+def _effort_hash(record, listed, encoded):
+    filtered = _without(record, listed)
+    if LIVE_SPATIAL._CODE_KEYS.search(encoded) is not None:
+        filtered = content_record(filtered)
+    return _record_hash(filtered)
+
+
 def _issue(cls, record, budget, endpoint=None):
     encoded = canonical_json(record)
     # The issued object retains ONE immutable byte buffer, not four decoded
@@ -106,7 +113,7 @@ def _issue(cls, record, budget, endpoint=None):
         object.__setattr__(result, '_resource', budget)
         effort = getattr(cls, '_EFFORT', None)
         if effort is not None:
-            object.__setattr__(result, effort[0], _record_hash(content_record(_without(record, effort[1]))))
+            object.__setattr__(result, effort[0], _effort_hash(record, effort[1], encoded))
         if cls is DifferentialInterval:
             object.__setattr__(result, '_endpoint', endpoint)
         weakref.finalize(result, lease.__exit__, None, None, None)
@@ -126,7 +133,7 @@ def _effort_id(obj, decoded=None):
         with obj._resource.reserve(65536+4*len(obj._json), category='differential-effort-id'):
             if decoded is None:
                 decoded = json.loads(obj._json)
-            value = _record_hash(content_record(_without(decoded, listed)))
+            value = _effort_hash(decoded, listed, obj._json)
         object.__setattr__(obj, slot, value)
         return value
 

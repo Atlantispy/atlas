@@ -86,6 +86,7 @@ class ComponentNormalPolynomial:
             return tuple((i, j, W._decode(q)) for i, j, q in self.record()['normal_polynomial_m_s'])
 
 
+
 def _component_chart_polynomial(native_face, target_face, polynomial, increasing_normal):
     """Exact scalar pullback to dimensional u/v, with outward-normal sign."""
     from atlas_tectonics.integration.geometry.differential_trace import _contact_queries, POWERS
@@ -115,7 +116,7 @@ def component_normal_polynomial(measures, face_id, voxel, axis, end, *, budget, 
     return _component_normal_polynomial(measures, face_id, voxel, axis, end, budget=budget, projection=projection)
 
 
-def _component_normal_polynomial(measures, face_id, voxel, axis, end, *, budget, projection, native_view=None):
+def _component_normal_polynomial(measures, face_id, voxel, axis, end, *, budget, projection, native_view=None, projected_faces=None, return_terms=False):
     measures.validate_source(measures._collar, measures._stage)
     projection_width = 0
     if projection is not None:
@@ -137,7 +138,13 @@ def _component_normal_polynomial(measures, face_id, voxel, axis, end, *, budget,
         polynomial = {(i, j): W._decode(q) for i, j, q in row['mechanical_normal_polynomial_m_s']}
         increment = Q(0)
         if projection is not None:
-            projected = next(r for r in projection.record()['faces'] if r['face_id'] == face_id)
+            if projected_faces is None:
+                projected = next(r for r in projection.record()['faces'] if r['face_id'] == face_id)
+            else:
+                try:
+                    projected = projected_faces[face_id]
+                except KeyError:
+                    raise StopIteration from None
             increment = W._decode(projected['normal_increment_m_s'])
             polynomial[0, 0] = polynomial.get((0, 0), Q(0))+increment
         increasing = tuple(map(W._decode, row['chart']['increasing_normal']))
@@ -152,6 +159,7 @@ def _component_normal_polynomial(measures, face_id, voxel, axis, end, *, budget,
                 for (i, j), q in transformed.items()), Q(0))
             coordinate = tuple({(i, j): q for i, j, q in query} for query in queries)
             jacobian = tuple(tuple(p.get(k, Q(0)) for k in ((1, 0), (0, 1))) for p in coordinate)
+            terms = tuple((i, j, q) for (i, j), q in sorted(transformed.items()) if q)
             output = dict(schema='atlas.native-component-normal-polynomial.v1',
                 native_measure_id=measures.measure_id, native_face_id=face_id,
                 native_physical_cell_id=native_cell.cell_id, target_physical_cell_id=voxel.cell_id,
@@ -163,7 +171,7 @@ def _component_normal_polynomial(measures, face_id, voxel, axis, end, *, budget,
                     normal_sign=int(sign), surface_area_jacobian=V._encoded(Q(1)),
                     native_normalised_coordinates=[encode(p) for p in coordinate],
                     native_normalised_coordinate_jacobian=[_vector(v) for v in jacobian]),
-                normal_polynomial_m_s=encode(transformed), derivative_u_s_1=encode(derivatives[0]),
+                normal_polynomial_m_s=[[i, j, V._encoded(q)] for i, j, q in terms], derivative_u_s_1=encode(derivatives[0]),
                 derivative_v_s_1=encode(derivatives[1]),
                 exact_mechanical_signed_volume_m3=V._encoded(integral*W._decode(record['duration_s'])),
                 native_face_numerical_evidence={k: row[k] for k in ('raw_sampling_residual_m_s',
@@ -193,7 +201,7 @@ def _component_normal_polynomial(measures, face_id, voxel, axis, end, *, budget,
             except BaseException:
                 lease.__exit__(None, None, None); raise
         measures.validate_source(measures._collar, measures._stage)
-        return result
+        return (result, terms) if return_terms else result
 
 
 def measure_native_faces(collar, source_flow_stage, *, budget):
