@@ -720,7 +720,7 @@ class _Automatic:
                 self._gate('psutil', False, False)
                 self._serial('psutil', 'psutil is required to watch and stop a worker')
                 return False
-            machine = MON.reading()
+            machine = self.machine = MON.reading()
             chosen = RG.setting(machine)
             cores, _ = RG.run_cores(machine, chosen)
             # Conservative on both counts. The sample is of logical CPUs, and
@@ -1267,6 +1267,7 @@ class _Rolling:
         # Two supports for each request in sight: a plan never empties the cache under its own feet.
         self.cached = 2*policy.horizon+64
         self.workers, self.gates, self.notes = policy.workers, [], []
+        self.first_machine_check, self.machine_checks = None, 0
         self.exact = policy.use_exact and bool(PF.exact_rows(parent.store, self.digest))
         self.prefix = [0, 0.0]    # exact-prefix count and seconds: the parent's own shortcuts
         self._mark = None
@@ -1410,6 +1411,13 @@ class _Rolling:
         probe.workers = self.policy.workers
         admitted = probe._resources()
         self.gates = probe.decision['gates']
+        # Measurement only. A deferred open repeats this check, and ``gates`` and ``workers`` are the last check's.
+        # The load series is taken at the first check only, and kept with that check's own width and gates.
+        self.machine_checks += 1
+        machine = getattr(probe, 'machine', None)
+        if self.first_machine_check is None and machine is not None:
+            self.first_machine_check = dict(workers=probe.workers if admitted else 0, admitted=admitted,
+                gates=list(self.gates), load_series=MON.load_series(machine['load_percent']))
         self.workers = probe.workers if admitted else 0
         return None if admitted else (probe.decision['reason'], probe.decision['detail'])
 
@@ -1542,6 +1550,7 @@ class _Rolling:
         """The pass's bounded report; called once, after close()."""
         session, schedule = self.session, self.schedule
         report = dict(family=self.family, binding=self.digest, workers=self.workers, gates=self.gates,
+            first_machine_check=self.first_machine_check, machine_checks=self.machine_checks,
             notes=[_public(note) for note in self.notes[-PF.MAX_DECISIONS:]], prefix_seconds=self._typical_prefix(),
             classes=len(self.rows), exact=self.exact, offered=self.total,
             route='serial', reason=None if self.reason is None else self.reason[0],

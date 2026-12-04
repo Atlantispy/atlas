@@ -34,6 +34,21 @@ def launch_load(seconds=0.05):
     return psutil.cpu_percent(interval=seconds)
 
 
+def load_series(decision, count=8, seconds=0.05):
+    """A record of how the load varied just after a launch's decision sample; it decides nothing.
+
+    ``decision`` is the sample a width was already chosen from. ``count`` further samples of ``seconds`` each
+    are taken once, here, and summarised beside it with their number, spacing and what taking them cost. They
+    describe this instant's variability only, not the load over the stage. Called once per pool launch, never
+    from a repeated dispatch check."""
+    from time import perf_counter
+    begun = perf_counter()
+    later = [launch_load(seconds) for _ in range(count)]
+    return {'decision_percent': decision, 'samples': count, 'spacing_seconds': seconds,
+            'elapsed_seconds': perf_counter()-begun, 'minimum_percent': min(later),
+            'median_percent': median(later), 'maximum_percent': max(later)}
+
+
 def free_memory():
     """Free physical memory now, in bytes."""
     import psutil

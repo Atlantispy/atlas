@@ -88,14 +88,26 @@ def _width(stage, allowance, load):
     from atlas_shared.machine import resources_gate as RG
     launch_samples()
     machine = MON.reading(load)
-    return RG.launch_width(machine, RG.setting(machine), MON.Timings().peak((stage, 'worker', 'peak')) or allowance,
-                           stage=stage)
+    stored = MON.Timings().peak((stage, 'worker', 'peak'))
+    width = RG.launch_width(machine, RG.setting(machine), stored or allowance, stage=stage)
+    # What this launch decision read, for the run record; it is not read back by any decision.
+    LAUNCH_DECISIONS[stage] = dict(width=width, load_percent=machine['load_percent'], busy_cores=machine['busy_cores'],
+        available_bytes=machine['available_bytes'], booking_bytes=stored or allowance,
+        booking_source='stored worker peak' if stored else 'allowance')
+    return width
+
+
+# stage: the reading and booking its launch width was chosen from. One record per launch: the admission width opens
+# a launch and so a new record, which that launch's later pools (heat) join; an earlier launch's record is not touched.
+LAUNCH_DECISIONS = {}
 
 
 def initial_admission_workers(load=None):
     """The producer's admission pool by the resources gate's launch rule."""
     from atlas_tectonics.integration.parallel import initial_parallel as I
     from atlas_tectonics.integration.parallel import dispatch as D
+    global LAUNCH_DECISIONS
+    LAUNCH_DECISIONS = {}
     return _width('admission', D.CHILD_BASELINE+I.CHILD_BYTES, load)
 
 
@@ -113,6 +125,10 @@ def pool_widths(load, admission):
     machine = MON.reading(load)
     widths = RG.widths_record(machine, RG.setting(machine), {'admission': admission})
     widths['launch_load'] = load
+    # Measurement only. The series is taken once per launch, after the widths that use ``load`` were chosen from
+    # it; ``decisions`` is this launch's own record, which its heat pool joins when it is sized during admission.
+    widths['launch_load_series'] = None if load is None else MON.load_series(load)
+    widths['decisions'] = LAUNCH_DECISIONS
     return widths
 
 

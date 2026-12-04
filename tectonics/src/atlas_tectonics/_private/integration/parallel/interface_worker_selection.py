@@ -121,6 +121,8 @@ def select_composed(*, parent, logical_budget_bytes):
                     machine=machine, logical_budget_bytes=logical_budget_bytes, ceiling=ceiling, cores=host,
                     available_bytes=effective_available)
     result['ceiling_source'] = source
+    # Measurement only: taken once, after the selection above was made from the reading's own sample.
+    result['load_series'] = MON.load_series(machine['load_percent'])
     return result
 
 
