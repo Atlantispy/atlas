@@ -116,15 +116,17 @@ def _issue(cls, record, budget, endpoint=None):
         raise
 
 
-def _effort_id(obj):
+def _effort_id(obj, decoded=None):
     """A-15: sha256 of the record without its counts of work (cls._EFFORT); the stored bytes keep them. Made once."""
     slot, listed = obj._EFFORT
     try:
         return getattr(obj, slot)
     except AttributeError:
-        # Bytes adopted without their record (a worker's result): decoded once under a scratch lease.
+        # A routing caller may already hold this issued measure's decoded row.
         with obj._resource.reserve(65536+4*len(obj._json), category='differential-effort-id'):
-            value = _record_hash(content_record(_without(json.loads(obj._json), listed)))
+            if decoded is None:
+                decoded = json.loads(obj._json)
+            value = _record_hash(content_record(_without(decoded, listed)))
         object.__setattr__(obj, slot, value)
         return value
 

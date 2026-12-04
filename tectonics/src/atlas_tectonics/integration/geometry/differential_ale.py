@@ -761,7 +761,7 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
             keep(row)
             raise _unmet_measure_error(row, support_rows, budget)
         # Retain the numerical evidence once; component/face rows refer to it.
-        ident = measure.measure_id
+        ident = D._effort_id(measure, row) if type(measure) is D.DifferentialMeasure else measure.measure_id
         if ident not in receipts:
             keep(row)
             receipts[ident] = row

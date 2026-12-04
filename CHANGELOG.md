@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev153 - 2026-12-04
+
+- Reuse the decoded routing row when computing the content identity of an adopted differential measure.
+
 ## 0.1.0.dev152 - 2026-12-04
 
 - Hash canonical spatial records directly when they contain no code-field keys. Remove unused bounds and pressure-geometry decodes.
