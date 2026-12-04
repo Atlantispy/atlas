@@ -4,6 +4,7 @@ Applied to reviewed sources at composition time. No frozen source is edited,
 no scientific issuer is replaced, and cold readers retain full validation.
 """
 import json
+import re
 from contextlib import contextmanager
 from pathlib import Path
 import sys
@@ -173,6 +174,45 @@ def coverage_projection(mesh, *, budget, check):
     del projected, header, owner
 
 
+_JSON_TOKEN = re.compile(rb'[\[\]{}]|"(?:[^"\\]|\\.)*"')
+
+
+def member_span(blob, name, check=None):
+    """Where the value of top-level member ``name`` lies in one JSON object's bytes: (start, end).
+
+    For a reader that needs one member of a large record. Nothing beyond that
+    member is read, and its bytes are the record's own, so decoding them gives
+    what decoding the whole record would give for it. KeyError if absent.
+    ``check`` is called as the scan proceeds, so a caller can cancel it.
+    """
+    wanted, depth, begun = json.dumps(name).encode('ascii'), 0, None
+    for count, token in enumerate(_JSON_TOKEN.finditer(blob)):
+        if check is not None and not count % 4096:
+            check()
+        opens = token.group()[:1]
+        if opens in b'[{':
+            depth += 1
+        elif opens in b']}':
+            depth -= 1
+            if not depth:
+                break
+        elif begun is None and depth == 1 and token.group() == wanted:
+            colon = token.end()
+            while blob[colon:colon+1].isspace():
+                colon += 1
+            if blob[colon:colon+1] != b':':
+                continue                                        # a value that happens to equal the name
+            begun = colon+1
+            while blob[begun:begun+1].isspace():
+                begun += 1
+            if blob[begun:begun+1] not in b'[{"':            # a number, true, false or null
+                return begun, min(at for at in (blob.find(b',', begun), blob.find(b'}', begun)) if at >= 0)
+            continue
+        if begun is not None and depth == 1:
+            return begun, token.end()
+    raise KeyError(name)
+
+
 def inspect_compact_preadvance(coverage, mesh, graph, bounds, resources, budget,
                                cancel, artifacts, record, save):
     """Same physical predicates, with bounded projection and streamed capture."""
@@ -186,18 +226,25 @@ def inspect_compact_preadvance(coverage, mesh, graph, bounds, resources, budget,
     with coverage_projection(mesh, budget=budget, check=check) as projected:
         record['observed_preadvance_counts'] = dict(cells=len(projected['cells']), faces=len(projected['faces']))
         save()
-        with resources.decoded(graph._json, budget=budget, cancel=cancel) as decoded:
-            with resources.workspace(budget, 65536+4096*sys.getrecursionlimit(),
-                    cancel=cancel, category='private-original-coverage-sizing'):
-                size = coverage._coverage_bytes(projected, decoded.value, resources, cancel)
-            with resources.workspace(budget, size, cancel=cancel, category='private-original-coverage-check'):
-                def decode(pair):
+        # The gate reads the closed graph's cells only (their ids and end volumes). Decode that member
+        # and leave the rest, most of which is measure receipts, as the bytes it already is.
+        start, end = member_span(graph._json, 'cells', check)
+        with resources.workspace(budget, 65536+end-start, cancel=cancel, category='private-original-coverage-cells'):
+            # One allocation: the lease covers a single copy of the span.
+            cells = b''.join((b'{"cells":', memoryview(graph._json)[start:end], b'}'))
+            with resources.decoded(cells, budget=budget, cancel=cancel) as decoded:
+                with resources.workspace(budget, 65536+4096*sys.getrecursionlimit(),
+                        cancel=cancel, category='private-original-coverage-sizing'):
+                    size = coverage._coverage_bytes(projected, decoded.value, resources, cancel)
+                with resources.workspace(budget, size, cancel=cancel, category='private-original-coverage-check'):
+                    def decode(pair):
+                        check()
+                        return _q(pair)
+                    result = coverage.physical_coverage(projected, decoded.value, graph.geometry_id, decode)
+                    result['minimum_positive_booked_volume_m3'] = coverage._copy_value(
+                        result['minimum_positive_booked_volume_m3'], check)
                     check()
-                    return _q(pair)
-                result = coverage.physical_coverage(projected, decoded.value, graph.geometry_id, decode)
-                result['minimum_positive_booked_volume_m3'] = coverage._copy_value(
-                    result['minimum_positive_booked_volume_m3'], check)
-                check()
+            del cells
     record['current_physical_coverage'] = result
     save()
     return result

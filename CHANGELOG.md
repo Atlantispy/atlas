@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev138 - 2026-12-04
+
+- Decode the issued graph cells needed by the compact pre-advance coverage check.
+
 ## 0.1.0.dev137 - 2026-12-04
 
 - Retry the LOW heat solve with MPFR512 when binary64 misses the residual target. Preserve predictor errors, settle failed heat reservations and record the selected solver and launch load.
