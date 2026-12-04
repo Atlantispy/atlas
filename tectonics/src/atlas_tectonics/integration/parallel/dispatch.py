@@ -110,16 +110,20 @@ def _wall_request(support, key, axis, pair, width, leaves):
 
 
 def _support(raw, identity, budget):
-    # Private transport of a parent's issued object, not a public restore. identity None: the batch route, whose
-    # parent wrote these bytes in this run under their digest name; the one-job route hashes them here.
-    if not 0 < len(raw) <= MAX_INPUT or identity is not None and hashlib.sha256(raw).hexdigest() != identity:
-        raise ValueError('complete issued support bytes differ')
-    value = G._issue(G.DifferentialSupport, json.loads(raw), budget)
-    if value._json != raw:
-        raise ValueError('noncanonical support bytes')
-    if identity is not None:
-        object.__setattr__(value, '_support_id', identity)
-    return value
+    # A funded handle over bytes this run's parent issued and wrote under their digest name: taken as they are.
+    # The first measure decodes them, once.
+    lease = budget.reserve(8192+len(raw), category='differential-geometry-retained')
+    lease.__enter__()
+    try:
+        result = object.__new__(G.DifferentialSupport)
+        object.__setattr__(result, '_json', raw)
+        object.__setattr__(result, '_resource', budget)
+        object.__setattr__(result, '_support_id', identity)
+        weakref.finalize(result, lease.__exit__, None, None, None)
+        return result
+    except BaseException:
+        lease.__exit__(None, None, None)
+        raise
 
 
 def _screen_support(support, budget):
@@ -127,18 +131,7 @@ def _screen_support(support, budget):
     raw = support._json
     if not 0 < len(raw) <= MAX_INPUT:
         raise ValueError('complete issued support bytes differ')
-    lease = budget.reserve(8192+len(raw), category='differential-geometry-retained')
-    lease.__enter__()
-    try:
-        result = object.__new__(G.DifferentialSupport)
-        object.__setattr__(result, '_json', raw)
-        object.__setattr__(result, '_resource', budget)
-        object.__setattr__(result, '_support_id', support.support_id)
-        weakref.finalize(result, lease.__exit__, None, None, None)
-        return result
-    except BaseException:
-        lease.__exit__(None, None, None)
-        raise
+    return _support(raw, support.support_id, budget)
 
 
 def transport(support):
@@ -391,13 +384,12 @@ def _batch_body(directory, process, binding, record):
 
 def _read_inputs(directory, requests):
     """The batch's encoded supports, each read once, within the transport envelope."""
-    inputs, size = {}, 0
+    inputs = {}
     for request in requests:
         for identity in (request['support_id'], request.get('other_support_id')):
             if identity is None or identity in inputs:
                 continue
-            raw = inputs[identity] = _mapped_read(directory.parent/'inputs'/(identity+'.json'), MAX_INPUT)
-            size += len(raw)
+            inputs[identity] = _mapped_read(directory.parent/'inputs'/(identity+'.json'), MAX_INPUT)
     return inputs
 
 
@@ -435,8 +427,8 @@ def _complete(directory, binding_bytes, requests, inputs, context, observed, *, 
                     held = None
                     ledger = new_ledger()
                     # Reissued support retention is inside E too, as for a one-job worker.
-                    support = _support(inputs[pair[0]], None, ledger)    # bound by the first check
-                    other = None if pair[1] is None else _support(inputs[pair[1]], None, ledger)
+                    support = _support(inputs[pair[0]], pair[0], ledger)
+                    other = None if pair[1] is None else _support(inputs[pair[1]], pair[1], ledger)
                     held = pair, ledger, support, other, ledger.reserved_bytes
                 begun = time.perf_counter()
                 try:

@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev154 - 2026-12-04
+
+- Interface workers reuse the issued support bytes and identity supplied by the parent when constructing a funded support handle.
+
 ## 0.1.0.dev153 - 2026-12-04
 
 - Reuse the decoded routing row when computing the content identity of an adopted differential measure.
