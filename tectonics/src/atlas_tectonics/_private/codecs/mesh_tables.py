@@ -154,6 +154,54 @@ def _decode_charge(raw):
     return total
 
 
+_CHARGE_BLOCK = 4096
+# What _decode_charge_funded holds while it counts: its block arrays, with room for those that overlap
+# (150 KB was the most measured, on a block of escapes).
+_CHARGE_SCRATCH = 64*_CHARGE_BLOCK
+
+
+def _decode_charge_funded(raw, budget):
+    """_decode_charge(raw), counted a block at a time when ``budget`` can hold the arrays that takes.
+
+    The arrays are reserved before they are made and released before this returns, so the caller's
+    own reservation of the charge follows them. The reservation is optional: where it does not fit,
+    nothing is revoked or counted as a refusal, and the count is _decode_charge's own, as it is for a
+    short input or one with a backslash outside a string (not JSON).
+    """
+    if len(raw) < _CHARGE_BLOCK:
+        return _decode_charge(raw)
+    with budget.try_reserve(_CHARGE_SCRATCH, category='decode-charge-scratch') as admitted:
+        return _decode_charge_blocks(raw) if admitted else _decode_charge(raw)
+
+
+def _decode_charge_blocks(raw):
+    # The same count a block at a time. A backslash outside a string (not JSON) is counted bytewise instead.
+    # The blocks are small so the arrays held for one are a fixed few bytes a block byte, whatever the input's size.
+    total, quoted, odd, view = 65536+4*len(raw), False, 0, memoryview(raw)
+    for offset in range(0, len(view), _CHARGE_BLOCK):
+        block = np.frombuffer(view[offset:offset+_CHARGE_BLOCK], dtype=np.uint8)
+        slash, quote = block == 92, block == 34
+        if odd or slash.any():
+            # A byte is escaped when the run of backslashes before it is odd, counted on from the last block.
+            index = np.arange(1, len(block)+1, dtype=np.int32)
+            last = np.maximum.accumulate(np.where(slash, np.int32(0), index))    # one past the last other byte so far
+            before = np.empty(len(block), dtype=np.int32)
+            before[0], before[1:] = 0, last[:-1]
+            run = index-1-before+np.where(before == 0, np.int32(odd), np.int32(0))
+            quote &= (run & 1) == 0
+            odd = int(len(block)-last[-1]+(odd if last[-1] == 0 else 0)) & 1
+        count = np.cumsum(quote, dtype=np.int32)
+        inside = ((count-quote+quoted) & 1).astype(bool)                 # in a string before this byte
+        outside = ~inside
+        if (slash & outside).any():
+            return _decode_charge(raw)
+        total += (128*int(np.count_nonzero(quote & outside))
+                  + 256*int(np.count_nonzero(((block == 123) | (block == 91)) & outside))
+                  + 128*int(np.count_nonzero(((block == 44) | (block == 58)) & outside)))
+        quoted = (quoted+int(count[-1])) & 1
+    return total
+
+
 class _Allocation:
     def __init__(self, budget, size):
         self.guard = None

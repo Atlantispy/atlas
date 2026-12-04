@@ -420,8 +420,8 @@ def record_access(holder, *, scope=_UNSPECIFIED):
                 return
         # Legacy compatibility still funds its explicit complete decode. Fresh
         # compact holders never enter this branch or allocate a JSON body.
-        from atlas_tectonics._private.codecs.mesh_tables import _decode_charge
-        with workspace(holder._resource, _decode_charge(holder._json)):
+        from atlas_tectonics._private.codecs.mesh_tables import _decode_charge_funded
+        with workspace(holder._resource, _decode_charge_funded(holder._json, holder._resource)):
             record = holder.record()
             token = _LEGACY_READS.set(current+((holder, holder._json, holder._resource, record),))
             try:
