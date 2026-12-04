@@ -347,8 +347,8 @@ class EndpointCheckpoints:
                                  ledger_ancestry=_ledger_limits(budget)))
         key = hashlib.sha256(binding).hexdigest()
         # The work ledger's level as the enclosure starts: its rise by the end is the envelope a later hit admits.
-        self._enclosure = (binding, key, _work_units(budget))
         index_path, bounds_path = self._enclosure_paths(key)
+        self._enclosure = (binding, key, _work_units(budget), index_path, bounds_path)
         try:
             if not index_path.exists() or not bounds_path.exists():
                 self.enclosure = dict(status='miss', key=key, reason='no completed save for this request')
@@ -364,7 +364,7 @@ class EndpointCheckpoints:
                     raise CheckpointRefused('saved enclosure index is not of this request')
                 size, surfaces, work = index.get('bounds_bytes'), index.get('surfaces'), index.get('work_units')
                 known = index.get('bounds_id')
-                if (index.get('schema') != ENCLOSURE_SCHEMA or 'work_units' not in index or index.get('binding') != binding.decode('ascii') or
+                if (index.get('schema') != ENCLOSURE_SCHEMA or index.get('binding') != binding.decode('ascii') or
                         type(size) is not int or size <= 0 or type(surfaces) is not list or
                         type(work) is not int or work < 0 or (known is not None and type(known) is not str) or
                         any(type(row) is not list or len(row) != 3 or type(row[0]) is not str or type(row[1]) is not int
@@ -405,7 +405,7 @@ class EndpointCheckpoints:
         from time import perf_counter, process_time
         from atlas_shared.execution import byte_frames
         from atlas_tectonics.integration.coupling.regional_inventory import _width
-        begun, cpu, (binding, key, level) = perf_counter(), process_time(), pending
+        begun, cpu, (binding, key, level, index_path, bounds_path) = perf_counter(), process_time(), pending
         try:
             # The most the enclosure held of the work ledger at once, as a bound: the ledger's peak above the level
             # at entry.
@@ -417,7 +417,6 @@ class EndpointCheckpoints:
             count, bound = len(surfaces), 65536+16*_width(surfaces)
             if self._entries+2 > self.max_entries or self._used+len(encoded)+bound > self.max_store_bytes:
                 raise CheckpointRefused('checkpoint disk quota exhausted')
-            index_path, bounds_path = self._enclosure_paths(key)
             if index_path.exists():
                 raise FileExistsError(index_path.name)
             self._check()

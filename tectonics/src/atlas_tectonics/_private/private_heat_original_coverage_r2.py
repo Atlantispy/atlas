@@ -72,7 +72,7 @@ def _copy_value(value, check):
     raise TypeError('Decoded JSON primitives required for compact coverage')
 
 
-def _projection_bytes(mesh, check):
+def _projection_size_and_missing_id(mesh, check):
     count = 32 * _UNIT
     for key in _ENDPOINTS:
         if key in mesh:
@@ -86,6 +86,7 @@ def _projection_bytes(mesh, check):
     count += 3 * _UNIT                       # three counts: no row, identifier or required face is copied
     # Nothing below is copied or priced. The rows are still read as the pricing read them, so a saved
     # mesh whose rows are not records is refused at the same point and with the same error.
+    missing_id = None
     for rows, keys in (('cells', ('cell_id', 'logical_cell_id')), ('faces', ('face_id',))):
         len(mesh[rows])
         for row in mesh[rows]:
@@ -93,22 +94,22 @@ def _projection_bytes(mesh, check):
             for key in keys:
                 if key in row:
                     row[key]
+                elif key == keys[0] and missing_id is None:
+                    missing_id = key
     # Both copy generation and its largest temporary Unicode generation fit.
-    return 2 * count
+    return 2 * count, missing_id
 
 
-def _project_mesh(mesh, check):
+def _project_mesh(mesh, check, missing_id):
     result = {key: _copy_value(mesh[key], check) for key in _ENDPOINTS if key in mesh}
     rule = mesh.get('booked_cell_rule', {})
     result['booked_cell_rule'] = (
         {key: _copy_value(rule[key], check) for key in ('closed_graph_id',) if key in rule}
         if type(rule) is dict else _copy_value(rule, check))
-    # A row without its identifier is refused here, as the predicate's own walk of the rows used to.
-    for rows, key in (('cells', 'cell_id'), ('faces', 'face_id')):
-        for row in mesh[rows]:
-            check()
-            if key not in row:               # as the copy that skipped it and the predicate that then read it
-                raise KeyError(key)
+    # Sizing already visited every row. Preserve the refusal after compact admission.
+    if missing_id is not None:
+        raise KeyError(missing_id)
+    for rows in ('cells', 'faces'):
         result[rows] = range(len(mesh[rows]))
     result['required_thermal_boundary_faces'] = range(len(mesh['required_thermal_boundary_faces']))
     return result
@@ -122,12 +123,12 @@ def _compact_mesh(blob, resources, budget, cancel, observe_counts):
         # The observer runs before compact admission and before graph decoding.
         with resources.workspace(budget, 65536 + 4096 * _sys.getrecursionlimit(), cancel=cancel,
                                  category='private-original-coverage-sizing'):
-            count = _projection_bytes(decoded.value, check)
+            count, missing_id = _projection_size_and_missing_id(decoded.value, check)
         workspace = resources.workspace(budget, count, cancel=cancel,
                                         category='private-original-coverage-compact')
         workspace.__enter__()
         try:
-            value = _project_mesh(decoded.value, check)
+            value = _project_mesh(decoded.value, check, missing_id)
             owner = resources.P.OwnedSolve(value, workspace)
             del value
         except BaseException:

@@ -179,9 +179,21 @@ def _exact_counts():
     return None if module is None else module.counts()
 
 
+_EXACT_COUNT_NAMES = None
+
+
 def _exact_count_names():
-    from atlas_tectonics.integration.geometry import exact_gmp
-    return len(exact_gmp.COUNT_NAMES)
+    """How many counters a full report names: a constant, read from exact_gmp once."""
+    global _EXACT_COUNT_NAMES
+    if _EXACT_COUNT_NAMES is None:
+        from atlas_tectonics.integration.geometry import exact_gmp
+        _EXACT_COUNT_NAMES = len(exact_gmp.COUNT_NAMES)
+    return _EXACT_COUNT_NAMES
+
+
+def _tail(rows):
+    """The last BATCH_LOG finished batches of ``rows``, oldest first: the short log callers print."""
+    return list(islice(reversed(rows), BATCH_LOG))[::-1]      # from the end: the earlier rows are not walked
 
 
 def _exact_counts_since(before):
@@ -1455,7 +1467,7 @@ class _SharedPassSession:
 
     @property
     def log(self):
-        return self._bucket['log']
+        return _tail(self._bucket['rows'])
 
     @property
     def rows(self):
@@ -1664,8 +1676,7 @@ class BatchParallelSession(InterfaceParallelSession):
         # Only the rolling interface owner supplies this private execution limit.
         self.batch_seconds, self.handbacks, self.returned = batch_seconds, deque(), set()
         self._returned_pass = {}
-        self.log = deque(maxlen=BATCH_LOG)
-        # Every finished batch's row for the report (log keeps its short tail for the callers that
+        # Every finished batch's row for the report (log is its short tail, for the callers that
         # print it). The *_s fields of a row are seconds on the parent's clock since this origin.
         self.rows, self._origin = deque(maxlen=BATCH_ROWS), time.perf_counter()
         # Process CPU of the parent, all its threads, over the same intervals as seconds['waited'].
@@ -1704,7 +1715,7 @@ class BatchParallelSession(InterfaceParallelSession):
             bucket = self._pass_data[pass_key] = dict(
                 stats=stats,
                 seconds=dict(launch=0.0, receive=0.0, adopt=0.0, waited=0.0, recycle=0.0),
-                waits=0, log=deque(maxlen=BATCH_LOG), rows=deque(maxlen=BATCH_ROWS), wait_cpu=0.0, worker_exact=[0, 0, []],
+                waits=0, rows=deque(maxlen=BATCH_ROWS), wait_cpu=0.0, worker_exact=[0, 0, []],
                 refused_launch_seconds=0.0, last_error=None)
         if batch_seconds is not None:
             bucket['stats'].setdefault('returned', 0)
@@ -2584,12 +2595,9 @@ class BatchParallelSession(InterfaceParallelSession):
             total[2].extend([0]*(len(counted)-len(total[2])))
             for at, count in enumerate(counted):
                 total[2][at] += count
-        self.log.append(row)
         self.rows.append(row)
         if pass_key is not None:
-            bucket = self._pass_bucket(pass_key)
-            bucket['log'].append(row)
-            bucket['rows'].append(row)
+            self._pass_bucket(pass_key)['rows'].append(row)
         # A queued cut already owns its one-way suffix snapshot. An unreceived batch
         # instead discards its still-owned snapshot only after confirmed termination.
         batch.pop('schedule', None)
@@ -2654,6 +2662,10 @@ class BatchParallelSession(InterfaceParallelSession):
             else:
                 return worker
         return None
+
+    @property
+    def log(self):
+        return _tail(self.rows)
 
     def _recycle_worker(self, worker, pass_key):
         self._record_stat(pass_key, 'recycled')
