@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev160 - 2026-12-04
+
+- Carry worker result digests in non-interface batch measure receipts to avoid duplicate request encoding and payload hashing.
+
 ## 0.1.0.dev159 - 2026-12-04
 
 - Carry received JSON decode capacity onto adopted differential measures to avoid rescanning worker measure bytes.

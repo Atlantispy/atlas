@@ -410,6 +410,9 @@ class OwnedBatchDispatch:
     def result(self, *, timeout=None, **live):
         return self._result(None, None, timeout, live)
 
+    def _measure_result(self, *, timeout=None, **live):
+        return self._result(None, None, timeout, live, carry_digest=True)
+
     def _interface_result(self, tokens, batch_digest, *, timeout=None, **live):
         return self._result(tokens, batch_digest, timeout, live)
 
@@ -421,7 +424,7 @@ class OwnedBatchDispatch:
                 return entry
         return None
 
-    def _result(self, tokens, batch_digest, timeout, live):
+    def _result(self, tokens, batch_digest, timeout, live, *, carry_digest=False):
         with self._guard:
             self._consumed = True
             future = cast('Future', self._future)
@@ -437,7 +440,15 @@ class OwnedBatchDispatch:
                 answers.append(row['outcome'])
                 continue
             raw = row.pop('canonical_json').encode('utf8')
-            # tokens[index] is canonical(requests[index]), made by the dispatch from the same list.
+            if carry_digest:
+                # Preserve whole-batch JSON admission before any member can be claimed.
+                # The worker already supplied the digest used by the later funded check.
+                _decode(raw)
+                digest = row['record_sha256']
+                if type(digest) is not str:
+                    raise ValueError('worker result digest must be a string')
+                answers.append((raw, digest))
+                continue
             member, expected = _carried_record(raw, request, request.keys(), None if tokens is None else tokens[index])
             answer = raw
             if tokens is not None and tokens[index] == expected:

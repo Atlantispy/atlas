@@ -2448,7 +2448,11 @@ class BatchParallelSession(InterfaceParallelSession):
         try:
             child = batch['child']
             dispatch = batch['dispatch']
-            receiver = dispatch._interface_result if interface else dispatch.result
+            receiver = dispatch.result
+            if interface:
+                receiver = dispatch._interface_result
+            elif type(dispatch) is OwnedBatchDispatch and type(self)._adopt is BatchParallelSession._adopt:
+                receiver = dispatch._measure_result
             args = (batch['tokens'], batch['digest']) if interface else ()
             answers = receiver(*args, timeout=batch['timeout']+15, requests=batch['requests'],
                 context=self.context,
@@ -2469,8 +2473,8 @@ class BatchParallelSession(InterfaceParallelSession):
             cut = None
             for index, answer in enumerate(answers):
                 if type(answer) is tuple:
-                    # Only the owned interface receiver can return a staged proof.
-                    batch['requests'][index] = answer
+                    # Reuse the spent request slot for interface facts or the worker's digest.
+                    batch['requests'][index] = answer if interface else answer[1]
                     answer = answers[index] = answer[0]
                 if type(answer) is bytes:
                     batch['results'] += 1
@@ -2540,7 +2544,12 @@ class BatchParallelSession(InterfaceParallelSession):
             # The hint checks this candidate digest against actual dispatch custody
             # under the live fit. An independently supplied payload uses its own hash.
             entry = batch['requests'][index] if type(dispatch) is OwnedBatchDispatch else None
-            digest = entry[2] if entry is not None else hashlib.sha256(answer).hexdigest()
+            if entry is not None:
+                digest = entry[2]
+            elif receipt_request is None and type(batch['requests'][index]) is str:
+                digest = batch['requests'][index]
+            else:
+                digest = hashlib.sha256(answer).hexdigest()
             if not hint.receive_under(self.owner, answer, digest):
                 raise ValueError('optional result slot declined')
             if receipt_request is None:
