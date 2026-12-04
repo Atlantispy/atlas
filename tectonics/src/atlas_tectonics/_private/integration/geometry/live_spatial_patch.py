@@ -175,6 +175,22 @@ def holder_record(holder):
     return payload.root() if LIVE_COMPOSITE.is_compact(payload) else json.loads(payload)
 
 
+def holder_member(holder, name, default=None):
+    """One top-level member of a holder's record, as holder_record() would give it, else ``default``.
+
+    An issued body kept as bytes is read for that member alone; the rest stays the bytes it is.
+    """
+    payload = holder._json
+    if LIVE_COMPOSITE.is_compact(payload):
+        return payload.root().get(name, default)
+    from atlas_tectonics._private.codecs.compact_restart_patch import member_span
+    try:
+        start, end = member_span(payload, name)
+    except KeyError:
+        return default
+    return json.loads(payload[start:end])
+
+
 def holder_bytes(holder):
     payload = holder._json
     return payload.identity().canonical_bytes if LIVE_COMPOSITE.is_compact(payload) else len(payload)
@@ -400,9 +416,6 @@ def record_access(holder, *, scope=_UNSPECIFIED):
         current = _LEGACY_READS.get()
         for original, payload, budget, record in reversed(current):
             if original is holder:
-                digest = sha256()
-                for part in json.JSONEncoder(sort_keys=True, separators=(',', ':'), allow_nan=False).iterencode(record):
-                    digest.update(part.encode('utf8'))
                 yield record
                 return
         # Legacy compatibility still funds its explicit complete decode. Fresh

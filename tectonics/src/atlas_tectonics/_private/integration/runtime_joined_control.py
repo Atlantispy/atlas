@@ -381,7 +381,8 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
         # This owner funds finite stocks, so the caller declares the finite
         # exchanges explicitly: exactly the selection of the exact closure it
         # hands over, which may be empty. Nothing is added or left out here.
-        exchanges = list(solution.graph.record().get('finite_exchanges', []))
+        from atlas_tectonics._private.integration.geometry.live_spatial_patch import holder_member
+        exchanges = list(holder_member(solution.graph, 'finite_exchanges', []))
         arguments = dict(differential_interval=interval, differential_partition=partition,
             differential_solution=solution, heat_boundary=boundary, finite_exchanges=exchanges)
         with test.assertRaises(CancelledError):

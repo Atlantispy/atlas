@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev142 - 2026-12-04
+
+- Reuse an open graph record for nested reads and decode only the finite exchanges needed by the interval driver.
+
 ## 0.1.0.dev141 - 2026-12-04
 
 - Read booked end volumes from the two closure graph members in one traversal and skip unused inactive carried-row exports.
