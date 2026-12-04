@@ -50,6 +50,9 @@ def _access(value, budget):
 
 
 def graph_rows(graph):
+    held = L.open_record(graph)                 # read only here: the layout and the heat adoption walk its rows
+    if held is not None:
+        return held
     record = graph.record()
     return _access(record, graph._resource) if isinstance(record, RecordRef) else record
 

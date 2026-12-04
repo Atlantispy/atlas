@@ -224,11 +224,16 @@ class P26ReceivingCapture:
         # bounds_id they are the sidecar's bytes, already held: no render, no record open. The sidecar's hash decides.
         _p26_bounds_id = _p26_holder_identity(solution.bounds)
         _p26_held = record.get('preadvance_operands', {}).get('bounds', {}).get('raw_sha256') == _p26_bounds_id
-        with (_p26_nullcontext() if _p26_held else _p26_record_access(solution.bounds)) as _p26_bounds_record:
+        # Bounds held as bytes are the very bytes ``_p26_bounds_id`` is the digest of: they are written as they
+        # stand, not decoded and encoded again. Only a packed holder is rendered through its record.
+        _p26_stored = None if _p26_held or type(solution.bounds._json) is not bytes else solution.bounds._json
+        with (_p26_nullcontext() if _p26_held or _p26_stored is not None else
+              _p26_record_access(solution.bounds)) as _p26_bounds_record:
             record['receiving_certification'] = cls.certification(solution,
                 output_directory=output_directory, limits=limits,
                 bounds_identity=_p26_bounds_id,
                 bounds_chunks=(memoryview(end_bounds._json),) if _p26_held else
+                (memoryview(_p26_stored),) if _p26_stored is not None else
                 _p26_bounds_chunks(_p26_record_reference(_p26_bounds_record)))
 
 def _require(condition, message):

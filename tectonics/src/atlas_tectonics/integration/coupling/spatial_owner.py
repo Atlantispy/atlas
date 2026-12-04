@@ -515,7 +515,11 @@ class PreparedSpatialOwner:
                     return PreparedSpatialTransport(geometry, budget=self._budget, stock_keys=stock_keys,
                                                     physical_surfaces=getattr(graph, '_physical_surfaces', None))
                 if finite_proposal is None:
-                    prepared = construct(transport_graph)
+                    # ``g`` is the decode of this holder's own bytes, so the holder's identifier is the
+                    # operator's: the graph is not put in content form, encoded and hashed again to reach it.
+                    known = graph.geometry_id if type(graph._json) is bytes else None
+                    with LIVE_SPATIAL.issued_identity(transport_graph, known):
+                        prepared = construct(transport_graph)
                 else:
                     # The proposal's graph is decoded and its operator made in one step (its identifier is the
                     # proposal's own); the graph handed back for the audit below is an ordinary one.

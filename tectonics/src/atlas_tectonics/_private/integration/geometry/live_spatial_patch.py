@@ -472,14 +472,32 @@ def _held_record(holder):
     return holder.record()
 
 
+def open_record(holder):
+    """The decode an enclosing ``record_access`` holds for this bytes-held holder, or None."""
+    for original, payload, budget, record in reversed(_LEGACY_READS.get()):
+        if original is holder:
+            return record
+    return None
+
+
+@contextmanager
+def shared_read(holder):
+    """One funded decode of a bytes-held holder for every read inside; a packed holder is left as it is."""
+    if LIVE_COMPOSITE.is_compact(holder._json):
+        yield
+        return
+    with record_access(holder):
+        yield
+
+
 @contextmanager
 def record_access(holder, *, scope=_UNSPECIFIED):
     if not LIVE_COMPOSITE.is_compact(holder._json):
         current = _LEGACY_READS.get()
-        for original, payload, budget, record in reversed(current):
-            if original is holder:
-                yield record
-                return
+        record = open_record(holder)
+        if record is not None:
+            yield record
+            return
         # Legacy compatibility still funds its explicit complete decode. Fresh
         # compact holders never enter this branch or allocate a JSON body.
         with workspace(holder._resource, _held_charge(holder)):

@@ -15,6 +15,7 @@ from atlas_tectonics._private.integration.geometry import spatial_records_patch 
 from atlas_tectonics._private.integration.geometry import spatial_workflow_patch as _COMPACT_SPATIAL
 from atlas_tectonics._private.integration.geometry import partition_workflow_patch as _COMPACT_PARTITION
 from atlas_tectonics._private.integration.geometry import publish_mesh_patch as _PUBLISH_MESH
+from atlas_tectonics._private.integration.geometry import live_spatial_patch as _LIVE_SPATIAL
 from types import SimpleNamespace
 
 from atlas_tectonics.integration import bridges as B
@@ -999,13 +1000,16 @@ class CollarWorkflow:
                      differential_solution, source_flow_stage, differential_interval, differential_partition, bounds))
         _cancel(cancel)
         TIMING.checkpoint('spatial-transport-inputs-ready')
-        step = self._exterior_owner.transport(self._exterior_state, source_flow_stage, graph,
-                                               finite_exchanges=finite_exchanges, cancel=cancel)
-        TIMING.checkpoint('exterior-transport-complete')
-        transport = self._collar.transport_from_spatial(source_flow_stage, step.result, graph,
-            method=self._exterior_owner._definition['method'],
-            finite_proposal=step.finite_proposal, cancel=cancel)
-        TIMING.checkpoint('collar-transport-complete')
+        # One decode of the graph serves the exterior and the collar transport, which each held one in turn.
+        # It ends here: the heat solve and the steps after it open their own, so nothing new is held over them.
+        with _LIVE_SPATIAL.shared_read(graph):
+            step = self._exterior_owner.transport(self._exterior_state, source_flow_stage, graph,
+                                                   finite_exchanges=finite_exchanges, cancel=cancel)
+            TIMING.checkpoint('exterior-transport-complete')
+            transport = self._collar.transport_from_spatial(source_flow_stage, step.result, graph,
+                method=self._exterior_owner._definition['method'],
+                finite_proposal=step.finite_proposal, cancel=cancel)
+            TIMING.checkpoint('collar-transport-complete')
         if private_heat:
             # R3: where this workflow's own heat checkpoint save starts (None: today's path).
             _r3_mark = self._r3_write_mark()

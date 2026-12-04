@@ -20,11 +20,18 @@ class MutableRecord(dict):
         self._budget = budget
 
 
+def _detached(value, fields):
+    """A plain record with only ``fields`` copied: the same contract the packed branch gives, where every
+    other field is a view. The closure writes into those row collections and sets top-level fields of this
+    new record; every other field stays the caller's and is read only."""
+    return {key: deepcopy(item) if key in fields else item for key, item in value.items()}
+
+
 def clone_mutable(value, fields, *, budget):
     """Detach only row collections that the physical calculation mutates."""
     ref = L.reference(value)
     if not isinstance(ref, RecordRef):
-        return deepcopy(value)
+        return _detached(value, fields)
     with ref.keys(max_owned_bytes=65536) as keys:
         names = keys.value
         owners = [Scratch(budget, 65536+512*len(names))]
@@ -162,9 +169,9 @@ def graph_hash(value, ordinary):
 
 def dual_copy(record):
     ref = L.reference(record)
-    if not isinstance(ref, RecordRef):
-        return deepcopy(record)
     # face intervals are appended to; cells are amended. Exchange rows are
     # read by the native equations and returned separately from provenance.
-    return clone_mutable(record, ('cells', 'face_intervals', 'finite_exchange_intervals'),
-                         budget=ref.scope.run_budget)
+    fields = ('cells', 'face_intervals', 'finite_exchange_intervals')
+    if not isinstance(ref, RecordRef):
+        return _detached(record, fields)
+    return clone_mutable(record, fields, budget=ref.scope.run_budget)
