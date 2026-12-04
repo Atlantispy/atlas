@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev159 - 2026-12-04
+
+- Carry received JSON decode capacity onto adopted differential measures to avoid rescanning worker measure bytes.
+
 ## 0.1.0.dev158 - 2026-12-04
 
 - Tighten byte-frame bounds, work-envelope headroom, restart and settle error cleanup, compact support-ID reads, and view-first routing and geometry paths across the interval-two wave.

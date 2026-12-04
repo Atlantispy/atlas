@@ -47,7 +47,10 @@ def validation_capacity(payload):
     JSON result, not wire copies, caller-owned request/binding snapshots or their
     comparison temporaries, live-fit metadata, or module/transport setup.
     """
-    length, decoded = len(payload), decoded_capacity(payload)
+    return _validation_bytes(len(payload), decoded_capacity(payload))
+
+
+def _validation_bytes(length, decoded):
     return 8192+length+4096+decoded+max(65536+4*length, 65536+4*decoded)
 
 
@@ -56,7 +59,8 @@ def _receive_capacity(payload, owner):
     # frame before its caller may release a slot. An escaping traceback retains
     # owner, which was allocated BEFORE the risky operation.
     try:
-        return validation_capacity(payload)
+        decoded = decoded_capacity(payload)
+        return _validation_bytes(len(payload), decoded), decoded
     except (ValueError, TypeError, OverflowError, RecursionError):
         return None
 
@@ -143,7 +147,7 @@ class Hint:
     def __init__(self, slot, *, max_payload, request, binding, fit):
         self.slot, self.max_payload = slot, max_payload
         self.request, self.binding, self.fit = canonical_json(request), canonical_json(binding), fit
-        self.payload = self.digest = None
+        self.payload = self.digest = self._size_source = None
         self.consumed = False
 
     def receive(self, payload, digest):
@@ -153,22 +157,23 @@ class Hint:
             return False
         owner = _BufferOwner(payload, self.slot)
         try:
-            required = _receive_capacity(payload, owner)
-            if required is None or not cast(SlotLease, self.slot).grow_optional(max(required, cast(SlotLease, self.slot).count)):
+            sizes = _receive_capacity(payload, owner)
+            if sizes is None or not cast(SlotLease, self.slot).grow_optional(max(sizes[0], cast(SlotLease, self.slot).count)):
                 owner._finalizer.detach()  # raw slot still belongs to the hint
                 return False
             self.payload, self.digest = payload, digest
+            self._size_source, self._decoded_size = payload, sizes[1]
             owner._finalizer.detach()  # hint resumes ownership, without release
             return True
         except BaseException:
             # The escaping traceback owns owner and the entire lease. Revoke
             # must not release it while scanner/decoder descendants survive.
-            self.slot = self.payload = self.digest = None
+            self.slot = self.payload = self.digest = self._size_source = None
             self.consumed = True
             raise
 
     def close(self):
-        self.payload = self.digest = None
+        self.payload = self.digest = self._size_source = None
         if self.slot is not None:
             self.slot.close()
             self.slot = None
@@ -321,7 +326,7 @@ class FundedMeasure:
     charge R of its bytes until adopt() moves that same lease to the measure;
     an unadopted token returns the charge when it dies.
     """
-    __slots__ = ('cls', 'budget', 'encoded', '_lease', '_finalizer', '__weakref__')
+    __slots__ = ('cls', 'budget', 'encoded', '_decoded_size', '_lease', '_finalizer', '__weakref__')
 
     def __init__(self, *args, **kwargs):
         raise TypeError('FundedMeasure is minted by a validated live-worker claim')
@@ -574,6 +579,8 @@ class MeasureHint(Hint):
                 if not fit.covers(budget):
                     return None
                 token = FundedMeasure._mint(cls, budget, self.payload, self.slot)
+                if self._size_source is self.payload:
+                    token._decoded_size = self._decoded_size
                 try:
                     entry = None
                     if receipt_dispatch is not None and receipt_request == self.request:
@@ -591,13 +598,13 @@ class MeasureHint(Hint):
                         return None
                 except BaseException:
                     # The escaping traceback owns token and so the entire slot.
-                    self.slot = self.payload = self.digest = None
+                    self.slot = self.payload = self.digest = self._size_source = None
                     self.consumed = True
                     raise
                 # Decoded graph and comparison copy are gone. E is still
                 # charged (guard held). Keep the bytes funded: shrink, never
                 # release and re-reserve. _release cannot block or revoke.
-                self.payload = self.digest = None
+                self.payload = self.digest = self._size_source = None
                 lease, self.slot = self.slot, None
                 self.consumed = True
                 lease.shrink(RETAINED_FIXED+len(token.encoded))
@@ -616,6 +623,8 @@ def adopt(cls, funded, budget):
     result = object.__new__(cls)
     object.__setattr__(result, '_json', encoded)
     object.__setattr__(result, '_resource', budget)
+    if hasattr(cls, '_received_decode_size') and hasattr(funded, '_decoded_size'):
+        object.__setattr__(result, '_received_decode_size', funded._decoded_size)
     weakref.finalize(result, lease.close)
     # Both finalizers briefly name the same lease; close() is idempotent.
     funded._finalizer.detach()

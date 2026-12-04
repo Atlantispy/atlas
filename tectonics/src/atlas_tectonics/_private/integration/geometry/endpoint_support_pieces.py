@@ -8,7 +8,7 @@ the lifetime of the supplied arena and candidate contexts.
 from fractions import Fraction as Q
 
 from atlas_tectonics.integration.coupling.routing_views import (
-    _decoded_json_capacity, _decode_workspace,
+    _measure_decode_size, _decode_workspace,
 )
 from atlas_tectonics.integration.coupling.spatial_transport import _workspace
 
@@ -95,7 +95,7 @@ def build_support_pieces(support, *, endpoint, integration_width, max_leaves, bu
                 component_return()
         with _workspace(budget, 0, 'q297-certificate-owner') as certificate_arena:
             if issued_measure is not None:
-                certificate_arena.enter_context(budget.reserve(4096 + _decoded_json_capacity(issued_measure._json),
+                certificate_arena.enter_context(budget.reserve(4096 + _measure_decode_size(issued_measure),
                                           category='q297-physical-certificate'))
                 certificate_arena.enter_context(budget.reserve(_decode_workspace(issued_measure._json),
                                           category='q297-certificate-decoder'))

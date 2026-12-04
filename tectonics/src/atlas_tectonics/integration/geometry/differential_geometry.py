@@ -199,6 +199,7 @@ class DifferentialInterval:
 class DifferentialMeasure:
     _json: bytes = field(repr=False)
     _resource: object = field(repr=False, compare=False)
+    _received_decode_size: int = field(repr=False, compare=False)
     _measure_id: str = field(repr=False, compare=False)
     _EFFORT = ('_measure_id', _paths('work_units', 'leaves', 'segments.*.leaves', 'moving_interface_moments.attempt_leaves'))
 

@@ -154,6 +154,11 @@ def _decoded_json_capacity(encoded):
     return _walked_json_capacity(encoded) if counted is None else counted
 
 
+def _measure_decode_size(measure):
+    size = getattr(measure, '_received_decode_size', None)
+    return _decoded_json_capacity(measure._json) if size is None else size
+
+
 def _decode_workspace(encoded):
     # json.loads(bytes) first makes a Unicode input. Four bytes per input byte
     # covers its widest representation; the fixed allowance covers codec state.
@@ -426,7 +431,7 @@ class SupportRoutingRows:
                 self._compact_capacities[index])
 
     def measure_record(self, measure):
-        size = 4096+_decoded_json_capacity(measure._json)
+        size = 4096+_measure_decode_size(measure)
         if size > self._measure_capacity:
             self._measure_lease.add(size-self._measure_capacity,
                 category='routing-measure-decode')
