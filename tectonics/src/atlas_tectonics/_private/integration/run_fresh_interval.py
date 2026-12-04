@@ -273,9 +273,11 @@ class FreshProfile(RUN.RestartProfile):
         RUN.canonical_absolute(row['output_directory'], 'attempt output directory')
         RUN.canonical_absolute(row['store_directory'], 'compact store directory')
         query_path = row['completed_query_directory']
-        require(type(query_path) is str and query_path and '\\' not in query_path and ':' not in query_path and
-                not Path(query_path).is_absolute() and '..' not in Path(query_path).parts,
-                'explicit contained completed-query directory required')
+        local_queries = Path(row['output_directory']).parent / 'queries'
+        if query_path != str(local_queries):
+            require(type(query_path) is str and query_path and '\\' not in query_path and ':' not in query_path and
+                    not Path(query_path).is_absolute() and '..' not in Path(query_path).parts,
+                    'explicit contained completed-query directory required')
         quota = row['completed_query_limits']
         require(type(quota) is dict and set(quota) == RUN.QUERY_LIMIT_FIELDS and
                 all(type(value) is int and value > 0 for value in quota.values()),

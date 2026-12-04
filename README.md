@@ -208,7 +208,7 @@ Proposed improvements and pull requests are welcome. No automatic merging, backg
 Cite Atlas as software, naming the release tag or commit you used, since results are tied to a version:
 
 ```text
-Atlan. Atlas: a world generator for physically informed worldbuilding (version 0.1.0.dev148,
+Atlan. Atlas: a world generator for physically informed worldbuilding (version 0.1.0.dev149,
 WORKING NON-CANON). Source code, https://github.com/Atlantispy/atlas, 2026.
 ```
 
@@ -220,3 +220,17 @@ Atlas-owned source code is licensed under **AGPL-3.0-only**. See
 [LICENSING.md](LICENSING.md) for the scope and [LICENSE](LICENSE) for the terms.
 Third-party material retains its own notices; the code licence does not implicitly
 cover fictional-world text, artwork or other non-code creative content.
+
+### Saved runs
+
+Use the top-level launcher to prepare a new IV chain configuration before booking the run.
+
+```text
+python tools/atlas.py prepare-run --config CHAIN-CONFIG.json --config-sha256 PIN --run-id WORLD
+```
+
+The default is `Save/WORLD/` beside this README. Use `--save-root` to select another storage volume or a shorter Windows path. Each module has its own directory. Tectonics writes interval reports in `tectonics/outputs/`, adopted state in `tectonics/store/`, and completed geometry queries in `tectonics/queries/`. Each invocation receives a distinct folder under `tectonics/attempts/` for its frozen configuration, journal and step logs. Supply the printed configuration path and digest to the ordinary chain and its printed process directory to the tracked launcher. Preparation does not enqueue a run.
+
+For an authorised resume or continuation, supply its prepared restart configuration and the same run ID and save root. Its pinned profile, adopted lineage and checkpoint locations are retained. Existing issued runs continue to use their original paths. A fresh profile using a save outside its issued workspace requires the updated native profile reader. Future modules can use the same run ID and bind their inputs to the upstream adoption record.
+
+The chain owns its writable query store and can move interrupted work during recovery. A new run starts with a fresh query directory. Cross-run reuse requires the chain's existing pinned reuse route where supported. The tracked launcher creates the process directory when it starts.
