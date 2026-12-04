@@ -339,7 +339,6 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
     width, operator_error = _exact(max_torque_width_n_m), _exact(max_operator_error)
     from atlas_tectonics._private.integration.coupling.pressure_indexed_patch import state_record as _pressure_state_record
     f, c, pressure = funding.descriptor(), _pressure_state_record(spatial_state), reservoir_pressure.descriptor()
-    geometry.record()
     M.bound_moving(source_moving, sphere)
     {(patch.patch_id, j) for patch in U.required(sphere.material).patches
                 for j in range(len(source_moving.cohort(patch.cohort_id).sublayers))}

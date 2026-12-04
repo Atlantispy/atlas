@@ -145,9 +145,19 @@ def holder_identity(holder):
     return payload.identity().sha256 if LIVE_COMPOSITE.is_compact(payload) else sha256(payload).hexdigest()
 
 
+def _code_keys():
+    import re
+    from atlas_tectonics.integration.reuse import _CODE_FIELDS
+    return re.compile(b'"(?:'+b'|'.join(name.encode('ascii') for name in sorted(_CODE_FIELDS))+b')":')
+
+
+# Any field content_record() drops, as it appears as a key in canonical JSON bytes: found in one pass.
+_CODE_KEYS = _code_keys()
+
+
 def holder_content_identity(holder):
     """E-22: bounds_id / geometry_id, the digest of the record's content form, made once per holder. A packed record
-    is streamed; stored bytes are decoded once (json.loads gives plain dicts, so content_record sees every field).
+    is streamed. Canonical bytes need decoding only when they may contain a code-field key.
     holder_identity stays the byte guard of the stored bytes."""
     known = getattr(holder, '_content_id', None)
     if known is None:
@@ -155,6 +165,10 @@ def holder_content_identity(holder):
         if LIVE_COMPOSITE.is_compact(payload):
             with payload.root() as root:
                 known = VALIDATION.content_identity(root, None)
+        elif _CODE_KEYS.search(payload) is None:
+            # Canonical bytes that name no code field anywhere are their own content form: nothing is decoded.
+            # (A string that happens to hold such a key only sends the record to the decode below.)
+            known = sha256(payload).hexdigest()
         else:
             from atlas_tectonics.integration.reuse import content_record
             with holder._resource.reserve(65536+4*len(payload), category='spatial-content-id'):

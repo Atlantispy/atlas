@@ -345,7 +345,7 @@ class PreparedDifferentialIteration:
         There is no angular-rate convergence tolerance or automatic bound change.
         """
         self.descriptor(); _cancel(cancel)
-        _, p = bounds.record(), proposal.record()
+        p = proposal.record()         # the bounds are read once, by the closure below
         audit = T.audit_interval_solution(final_trace, proposal.native_faces, proposal.force_exchange,
             max_l2_error_squared=max_l2_error_squared, max_work_error=max_work_error, budget=self._budget)
         graph = self._spatial_owner.close_graph(self._spatial_state, proposal.source_flow_stage, bounds)
