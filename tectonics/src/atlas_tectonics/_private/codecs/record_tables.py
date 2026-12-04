@@ -1366,8 +1366,12 @@ class _Builder:
             number = int(value, 16)
             payload = self.integer(number)
             del number
-            for part in string_parts(value):
-                self.emit(part)
+            if len(value) <= CHUNK:
+                # _HEX matched: ASCII digits, sign and 'x' only, which JSON spells as they are.
+                self.emit(b'"'+value.encode('ascii')+b'"')
+            else:
+                for part in string_parts(value):
+                    self.emit(part)
             logical = self.length-start
             result = self._scalar_node(HEX, payload, logical, 4096+16*logical)
             self.live.give(work)
