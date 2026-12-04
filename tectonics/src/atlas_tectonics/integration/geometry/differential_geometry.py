@@ -2308,18 +2308,24 @@ def _material_frame_constraint(constraint, omega):
     return None
 
 
+def _optional_keep(owner, size, category):
+    """Book ``size`` on ``owner`` for a value worth keeping but not needed; False books and refuses nothing."""
+    with ExitStack() as admission:
+        if admission.enter_context(owner.resource.try_reserve(size, category=category)):
+            owner.stack.enter_context(admission.pop_all())
+            return True
+    return False
+
+
 def _angular_frame_keep(frames, name, held, arena):
     """Optionally book one scratch entry of _angular_possible on the caller's arena; unfunded, it is not kept."""
     text = held[1] if type(held) is tuple else held   # canonical bytes, or None for an unsupported frame
-    with ExitStack() as admission:
-        if admission.enter_context(arena.resource.try_reserve(
-                256+4*len(text or ''), category='differential-angular-frame-scratch')):
-            arena.stack.enter_context(admission.pop_all())
-            frames[name] = held
+    if _optional_keep(arena, 256+4*len(text or ''), 'differential-angular-frame-scratch'):
+        frames[name] = held
 
 
 def _angular_possible(literals, constraints, omega, duration, arena, cache, owner_rays=(), *,
-                      owner_ray_ids=(), decoded_rays=None, _record_rays=None, _frames=None):
+                      owner_ray_ids=(), decoded_rays=None, _record_rays=None, _frames=None, _poses=None):
     """Prove zero angular measure in a material-corotating frame.
 
     Independent world-frame pose errors otherwise turn a shared moving vertex
@@ -2331,6 +2337,9 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
     ``_frames`` is one caller's scratch for one ``constraints`` mapping, omega,
     duration and ray record: each name's transformed constraint with its key
     text, and each owner fan's context key, are then made once.
+    ``_poses`` is the assembly's pose cache: a transformed constraint's pose,
+    and in ``cache`` each owner fan's ray boxes, are kept for the pass if they
+    can be booked; otherwise they serve this proof from scratch as before.
     """
     if type(cache) is _AngularCache:
         entries, owner = cache.entries, cache.owner
@@ -2351,7 +2360,6 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
             return True
         angular.append((*held, sign))
     angular_key = tuple((text, sign) for _, text, sign in angular)
-    angular = tuple((value, sign) for value, _, sign in angular)
     fan = None   # no constraint name is a tuple
     if owner_rays is None:
         owner_rays = () if _record_rays is None else tuple(_record_rays[name] for name in owner_ray_ids)
@@ -2372,13 +2380,18 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
     elif any(any(O._cross(decoded_rays[name][1], omega)) for name in owner_ray_ids):
         return True
     with B._ChildArena(owner) as scratch:
-        posed = tuple((_constraint_pose(value, Q(0), duration, 0, scratch), sign) for value, sign in angular)
+        posed = tuple((_cached_constraint_pose(value, duration, scratch, _poses, _optional_key=text), sign)
+                      for value, text, sign in angular)
         # The owner triangle is the positive cone of its actual three rays.
         # A separating literal excludes that entire cone if all three exact
         # ray/plane dot products have nonpositive certified upper bounds.
         # This cheap proof precedes polyhedral clipping, retaining tangencies
         # as zero positive volume, never comparing with a numerical epsilon.
-        if decoded_rays is None:
+        # The context key is these rays, omega and duration: their boxes are made once for the pass.
+        generators = entries.get(context_key)   # proof keys are tuples, never this bytes key
+        if generators is not None:
+            pass
+        elif decoded_rays is None:
             generators = tuple(_ray_box(_load_vec(ray['direction']),
                 tuple(a-b for a, b in zip(_load_vec(ray['angular_velocity_rad_s']), omega)),
                 Q(0), duration, 0, scratch, _history(ray.get('prior_rotations', ())))[:2] for ray in owner_rays)
@@ -2386,6 +2399,10 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
             generators = tuple(_ray_box(direction, tuple(a-b for a, b in zip(velocity, omega)),
                 Q(0), duration, 0, scratch, history)[:2]
                 for direction, velocity, history in map(decoded_rays.__getitem__, owner_ray_ids))
+        if cache is not None and context_key not in entries and _optional_keep(owner, 128+2*len(context_key)+B._keep_bytes(
+                tuple(q for point, error in generators for q in (*point, error)), 1+2*len(generators)),
+                'differential-angular-proof-cache'):
+            entries[context_key] = generators
         separated = False
         for (normal, error, offset), sign in posed:
             if generators and not offset and all(sign*O._dot(normal, point)+
@@ -2617,7 +2634,8 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
             owner_ray_ids = fans[path[1]]
             if not _angular_possible(literals, constraints, omega, duration, arena, _angular_cache,
                                      None, owner_ray_ids=owner_ray_ids, decoded_rays=rays,
-                                     _record_rays=record['rays'], _frames=angular_frames):
+                                     _record_rays=record['rays'], _frames=angular_frames,
+                                     _poses=_pose_cache):
                 continue
             live = ExitStack()
             try:
@@ -2726,7 +2744,7 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
     return _issue(DifferentialSupport, result, budget)
 
 
-def _cached_constraint_pose(value, duration, arena, cache, *, _with_whole=False):
+def _cached_constraint_pose(value, duration, arena, cache, *, _with_whole=False, _optional_key=None):
     if cache is None:
         result = _constraint_pose(value, Q(0), duration, 0, arena)
         return (*result, _v2_scaled(result[0])) if _with_whole else result
@@ -2734,6 +2752,17 @@ def _cached_constraint_pose(value, duration, arena, cache, *, _with_whole=False)
         entries, owner = cache.entries, cache.owner
     else:
         entries, owner = cache
+    if _optional_key is not None:
+        # The caller's canonical_json(value): a hit is reused; a miss is posed in the caller's arena as
+        # without a cache, and kept only if the whole entry can be booked.
+        entry = entries.get(_optional_key)
+        if entry is not None:
+            return entry[:3]
+        result = _constraint_pose(value, Q(0), duration, 0, arena)
+        if _optional_keep(owner, 128+2*len(_optional_key)+B._keep_bytes((*result[0], result[1], result[2]), 1),
+                          'differential-shared-pose-key'):
+            entries[_optional_key] = result
+        return result
     key = canonical_json(value)
     entry = entries.get(key)
     if entry is None:

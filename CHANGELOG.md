@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev133 - 2026-12-04
+
+- Reuse transformed poses and owner-ray boxes across angular proofs when memory permits.
+
 ## 0.1.0.dev132 - 2026-12-03
 
 - Reuse transformed angular constraints and owner fan keys within each physical support.
