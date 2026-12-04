@@ -632,6 +632,23 @@ def enclose_differential_ale(partition, interval, funding, collar, source_flow_s
     automatic = observer = None
     try:
         _native_mask_leaf_limit(max_leaves, max_native_mask_leaves)
+        # A query store without the enclosure pair (another owner type) encloses as before.
+        saves = _endpoint_checkpoints if hasattr(_endpoint_checkpoints, 'enclosure_before') else None
+        if saves is not None:
+            # The completed enclosure of exactly these inputs, saved by an earlier process of this build: the
+            # restart of an interval that stopped after its geometry. Before any worker is opened. The source check
+            # the enclosure itself opens with is made here only when a save is about to be restored.
+            def restore(encoded, surfaces, content_id):
+                native_measures.validate_source(collar, source_flow_stage)
+                return A._restore(A.SpatialALEBounds, encoded, budget, physical_surfaces=surfaces,
+                                  content_id=content_id)
+            saved = saves.enclosure_before(
+                _enclosure_request(partition, interval, funding, collar, source_flow_stage, native_measures,
+                    native_projection, native_directed_volumes, finite_stock_state, max_volume_error_m3,
+                    max_stream_error_m3, max_leaves, max_native_mask_leaves),
+                budget, restore)
+            if saved is not None:
+                return saved
         if _parallel is None:
             # After the original validation, so its errors and their order are
             # unchanged. Never raises an Exception; either part may be None.
@@ -645,7 +662,7 @@ def enclose_differential_ale(partition, interval, funding, collar, source_flow_s
             # dictionary views and this operation's encoded output are temporary.
             size = sum(len(r._json) for r in (partition, interval, native_measures, native_projection, native_directed_volumes))
             arena.stack.enter_context(budget.reserve(131072+8*size, category='differential-ale-input-views'))
-            return _enclose(partition, interval, funding, collar, source_flow_stage,
+            bounds = _enclose(partition, interval, funding, collar, source_flow_stage,
                 native_measures=native_measures, native_projection=native_projection,
                 native_directed_volumes=native_directed_volumes, finite_stock_state=finite_stock_state,
                 max_volume_error_m3=max_volume_error_m3, max_stream_error_m3=max_stream_error_m3,
@@ -653,6 +670,9 @@ def enclose_differential_ale(partition, interval, funding, collar, source_flow_s
                 max_native_mask_leaves=max_native_mask_leaves, _parallel=_parallel, _observer=observer,
                 _component_parallel=_component_parallel,
                 _endpoint_checkpoints=_endpoint_checkpoints)
+        if saves is not None:
+            saves.enclosure_after(bounds, budget)
+        return bounds
     finally:
         try:
             if _component_parallel is not None:
@@ -671,6 +691,22 @@ def enclose_differential_ale(partition, interval, funding, collar, source_flow_s
                     if automatic is not None:
                         # Folds observations and records the decision; never raises an Exception.
                         automatic.finish()
+
+
+def _enclosure_request(partition, interval, funding, collar, source_flow_stage, native_measures, native_projection,
+                       native_directed_volumes, finite_stock_state, max_volume_error_m3, max_stream_error_m3,
+                       max_leaves, max_native_mask_leaves):
+    """What an enclosure is made from: the input identities its record names, and its request settings."""
+    return dict(
+        funding_id=funding.funding_id, collar_plan_id=collar.plan_id,
+        parent_state_id=source_flow_stage.parent_state_id, source_flow_stage_id=source_flow_stage.result_id,
+        flow_id=source_flow_stage.flow.flow_id, native_measure_id=native_measures.measure_id,
+        native_projection_id=native_projection.projection_id, native_directed_id=native_directed_volumes.directed_id,
+        interval_id=interval.interval_id, partition_id=partition.partition_id,
+        finite_state_id=finite_stock_state.state_id, finite_owner_id=finite_stock_state._owner.owner_id,
+        component_registry_id=finite_stock_state._owner._checked_registry_id(),
+        max_volume_error_m3=D._qtext(W._q(max_volume_error_m3)), max_stream_error_m3=D._qtext(W._q(max_stream_error_m3)),
+        max_leaves=max_leaves, max_native_mask_leaves=max_native_mask_leaves)
 
 
 def _shape_planes(row, part, owners):

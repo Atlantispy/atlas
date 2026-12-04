@@ -39,7 +39,19 @@ class GCLInfeasible(V.VolumeError):
 
 
 def _issue(cls, record, budget, *, physical_surfaces=None):
-    result = LIVE_SPATIAL.issue(cls, record, budget, _legacy_issue)
+    return _attach_surfaces(LIVE_SPATIAL.issue(cls, record, budget, _legacy_issue), budget, physical_surfaces)
+
+
+def _restore(cls, encoded, budget, *, physical_surfaces=None, content_id=None):
+    """A holder of bytes _issue once made, with the two leases _issue gives: the saved-enclosure restart.
+    ``content_id`` is the identifier the issuing process had already taken of those bytes, if it had."""
+    result = _hold(cls, encoded, budget)
+    if content_id is not None:
+        object.__setattr__(result, '_content_id', content_id)
+    return _attach_surfaces(result, budget, physical_surfaces)
+
+
+def _attach_surfaces(result, budget, physical_surfaces):
     if physical_surfaces:
         from atlas_tectonics.integration.coupling.regional_inventory import _width
         lease = budget.reserve(4096 + 8 * _width(physical_surfaces), category='spatial-physical-surfaces')
@@ -54,7 +66,10 @@ def _issue(cls, record, budget, *, physical_surfaces=None):
 
 
 def _legacy_issue(cls, record, budget):
-    encoded = canonical_json(record)
+    return _hold(cls, canonical_json(record), budget)
+
+
+def _hold(cls, encoded, budget):
     lease = budget.reserve(8192+4*len(encoded), category='spatial-ale-retained')
     lease.__enter__()
     try:

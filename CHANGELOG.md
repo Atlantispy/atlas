@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev150 - 2026-12-04
+
+- Save enclosure bounds and physical surfaces together for a matching interval restart. Reserve memory before expanding saved frames.
+
 ## 0.1.0.dev149 - 2026-12-04
 
 - Prepare central Atlas save folders with module-owned data and separate attempt journals.

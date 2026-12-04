@@ -1017,6 +1017,7 @@ def completed_queries(owner_type, directory, *, declared, arguments, execution, 
                     'hits_warm': getattr(owner, 'hits_warm', None),
                     'split_status': getattr(owner, 'split_status', None),
                     'entries_at_open': getattr(owner, 'entries_at_open', None),
+                    'enclosure': getattr(owner, 'enclosure', None),
                     'flush': 'flushed before recording' if flush is not None else 'serial store holds none',
                     'scope': 'validated completed queries only; strict current execution binding'}
                 save()

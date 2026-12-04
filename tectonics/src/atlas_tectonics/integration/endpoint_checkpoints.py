@@ -29,6 +29,8 @@ MAX_BINDING = 32768
 MAX_PAYLOAD = 1 << 20
 OWNER_BYTES = 262144
 SCHEMA = 'private.completed-endpoint-query.v1'
+ENCLOSURE_SCHEMA = 'private.completed-enclosure.v1'
+MAX_ENCLOSURE_INDEX = 16 << 20
 # Publish completed misses in bounded groups.
 HOLD_ENTRIES = 64
 # 64 x 22,096, the median work_units of the b0 interval's 7,181 completed
@@ -52,6 +54,11 @@ def _absolute_path(path):
     if os.name == 'nt' and not value.startswith('\\\\?\\'):
         value = '\\\\?\\UNC\\'+value[2:] if value.startswith('\\\\') else '\\\\?\\'+value
     return Path(value)
+
+
+def _work_units(budget, *, peak=False):
+    """The work ledger's reserved units now, or its peak."""
+    return budget.statistics()['predicate_work']['peak_reserved_units' if peak else 'reserved_units']
 
 
 def _ledger_limits(budget):
@@ -127,6 +134,8 @@ class EndpointCheckpoints:
         self.split_status, self.entries_at_open, self._seen = 'COMPLETE', None, {}
         # key -> (partial path, final path): written and synced, not yet visible.
         self._held, self._held_work = {}, 0
+        # The completed enclosure of this open, if one is saved or restored: a status for the run's record.
+        self.enclosure, self._enclosure = None, None
 
     def _live(self, *, strict=False):
         poll = self.cancel if strict or self._routine_poll is None else self._routine_poll
@@ -309,6 +318,136 @@ class EndpointCheckpoints:
         self.hits += 1
         self._split_hit(key)
         return result
+
+    def _enclosure_paths(self, key):
+        from atlas_shared.execution import byte_frames
+        return (self.directory/(key+'.enclosure-index'+byte_frames.SUFFIX),
+                self.directory/(key+'.enclosure-bounds'+byte_frames.SUFFIX))
+
+    def enclosure_before(self, request, budget, restore):
+        """The saved enclosure of exactly this request under this runtime and ledger, else None.
+
+        ``request`` is the enclosure's input identities and settings. ``restore(encoded, surfaces, content_id)``
+        issues the holder; content_id is the identifier the saving process had already taken, or None. A save that is missing, incomplete, unreadable or of another request is a miss, and the caller
+        encloses as usual; only cancellation leaves here as an exception.
+        """
+        self._enclosure = self.enclosure = None
+        self._live()
+        if budget.max_predicate_work_units is None:
+            # A hit is admitted against the work ledger, as a completed query's is. A budget that keeps none has
+            # no envelope to admit, so nothing is restored or saved under it and the enclosure runs as before.
+            self.enclosure = dict(status='miss', reason='this budget keeps no work ledger; nothing is restored or saved')
+            return None
+        from time import perf_counter, process_time
+        from atlas_shared.execution import byte_frames
+        begun, cpu = perf_counter(), process_time()
+        if self._runtime_digest is None:
+            self._runtime_digest = hashlib.sha256(self._runtime).hexdigest()
+        binding = canonical(dict(schema=ENCLOSURE_SCHEMA, request=request, runtime_sha256=self._runtime_digest,
+                                 ledger_ancestry=_ledger_limits(budget)))
+        key = hashlib.sha256(binding).hexdigest()
+        # The work ledger's level as the enclosure starts: its rise by the end is the envelope a later hit admits.
+        self._enclosure = (binding, key, _work_units(budget))
+        index_path, bounds_path = self._enclosure_paths(key)
+        try:
+            if not index_path.exists() or not bounds_path.exists():
+                self.enclosure = dict(status='miss', key=key, reason='no completed save for this request')
+                return None
+            _plain_path(index_path), _plain_path(bounds_path)
+            with ExitStack() as held:
+                # Sizes are taken from the frames' headers and admitted before anything is expanded or parsed. For
+                # the index, opened once: its bytes, their parsed rows and the surface table built from them
+                # (restore() then takes the table's own lease, as the issuer does).
+                index = json.loads(byte_frames.read(index_path, limit=MAX_ENCLOSURE_INDEX, admit=lambda stated:
+                    held.enter_context(budget.reserve(65536+24*stated, category='enclosure-checkpoint-index'))))
+                if type(index) is not dict:
+                    raise CheckpointRefused('saved enclosure index is not of this request')
+                size, surfaces, work = index.get('bounds_bytes'), index.get('surfaces'), index.get('work_units')
+                known = index.get('bounds_id')
+                if (index.get('schema') != ENCLOSURE_SCHEMA or 'work_units' not in index or index.get('binding') != binding.decode('ascii') or
+                        type(size) is not int or size <= 0 or type(surfaces) is not list or
+                        type(work) is not int or work < 0 or (known is not None and type(known) is not str) or
+                        any(type(row) is not list or len(row) != 3 or type(row[0]) is not str or type(row[1]) is not int
+                            or type(row[2]) is not str for row in surfaces)):
+                    raise CheckpointRefused('saved enclosure index is not of this request')
+                # Reuse admission, as for a completed query: the work the enclosure originally held at once must fit
+                # this ledger now, though none of it runs again. A ledger without room is a miss, and the enclosure
+                # then meets that limit itself.
+                held.enter_context(budget.reserve_predicate_work(work, category='enclosure-checkpoint-work-envelope'))
+                # The frame's chunks and their join; the holder's own lease is taken by restore().
+                held.enter_context(budget.reserve(65536+2*size, category='enclosure-checkpoint-read'))
+                # The frame was published whole under this request's key by this store's writer: its bytes are
+                # taken as the enclosure's, with no second pass over them.
+                encoded = byte_frames.read(bounds_path, expect=size)
+                self._check()
+                result = restore(encoded, {face: (tag, text) for face, tag, text in surfaces}, known)
+                del encoded
+        except CancelledError:
+            raise
+        except Exception as error:
+            self.enclosure = dict(status='miss', key=key, reason='%s: %s' % (type(error).__name__, str(error)[:256]))
+            return None
+        self.enclosure = dict(status='restored', key=key, bounds_bytes=size, surfaces=len(surfaces),
+                              admitted_work_units=work, seconds=round(perf_counter()-begun, 3),
+                              cpu_seconds=round(process_time()-cpu, 3),
+                              work='admitted_work_units is the saved enclosure\'s envelope, reserved during adoption and '
+                                   'not executed; seconds and cpu_seconds are what this restore actually cost')
+        self._enclosure = None
+        return result
+
+    def enclosure_after(self, bounds, budget):
+        """Save the enclosure just completed for the request of enclosure_before. Never fails the enclosure:
+        a save that cannot be made is a status, and the next restart encloses again."""
+        pending, self._enclosure = self._enclosure, None
+        if pending is None:
+            return
+        self._live()
+        from time import perf_counter, process_time
+        from atlas_shared.execution import byte_frames
+        from atlas_tectonics.integration.coupling.regional_inventory import _width
+        begun, cpu, (binding, key, level) = perf_counter(), process_time(), pending
+        try:
+            # The most the enclosure held of the work ledger at once, as a bound: the ledger's peak above the level
+            # at entry.
+            work = max(0, _work_units(budget, peak=True)-level)
+            encoded, surfaces = bounds._json, getattr(bounds, '_physical_surfaces', None) or {}
+            if type(encoded) is not bytes or any(type(face) is not str or type(value) is not tuple or len(value) != 2
+                    or type(value[0]) is not int or type(value[1]) is not str for face, value in surfaces.items()):
+                raise CheckpointRefused('this enclosure is not held in a form the save keeps exactly')
+            count, bound = len(surfaces), 65536+16*_width(surfaces)
+            if self._entries+2 > self.max_entries or self._used+len(encoded)+bound > self.max_store_bytes:
+                raise CheckpointRefused('checkpoint disk quota exhausted')
+            index_path, bounds_path = self._enclosure_paths(key)
+            if index_path.exists():
+                raise FileExistsError(index_path.name)
+            self._check()
+            with budget.reserve(byte_frames.scratch_bytes()+bound, category='enclosure-checkpoint-write'):
+                if bounds_path.exists():
+                    # A process stopped between the two files. A frame appears only when complete and under this
+                    # request's key, so it is this enclosure's; only its index is owed.
+                    stored = bounds_path.stat().st_size
+                else:
+                    stored = byte_frames.write(bounds_path, encoded, digest=False)['stored_bytes']
+                    self._entries += 1
+                    self._used += stored
+                index = canonical(dict(schema=ENCLOSURE_SCHEMA, binding=binding.decode('ascii'),
+                    bounds_bytes=len(encoded), work_units=work,
+                    # The identifier, only where this process has already taken it: no pass is made for it.
+                    bounds_id=getattr(bounds, '_content_id', None),
+                    surfaces=[[face, *value] for face, value in surfaces.items()]))
+                if len(index) > MAX_ENCLOSURE_INDEX:
+                    raise CheckpointRefused('enclosure index exceeds its bound')
+                # The index is written last: a bounds frame without it is never read as a save.
+                self._used += byte_frames.write(index_path, index, digest=False)['stored_bytes']
+                self._entries += 1
+        except CancelledError:
+            raise
+        except Exception as error:
+            self.enclosure = dict(status='not saved', key=key, reason='%s: %s' % (type(error).__name__, str(error)[:256]))
+            return
+        self.enclosure = dict(status='saved', key=key, bounds_bytes=len(encoded), stored_bytes=stored,
+                              surfaces=count, work_units=work, seconds=round(perf_counter()-begun, 3),
+                              cpu_seconds=round(process_time()-cpu, 3))
 
     def _read_file(self, binding, key, arena):
         # Legacy entries remain readable, even when the successor writes columns.
