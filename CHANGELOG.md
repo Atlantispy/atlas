@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev135 - 2026-12-04
+
+- Reuse the decoded record of a live in-memory compact support across fixed-wall queries.
+
 ## 0.1.0.dev134 - 2026-12-04
 
 - Adopt available moving-interface worker results before decoding live compact supports. A miss falls back to serial evaluation after one claim.

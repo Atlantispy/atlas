@@ -528,6 +528,21 @@ def exterior_wall(support, *args, **kwargs):
                     support._ref, support.support_id, support.encoded_size,
                     support.decoded_capacity, support._resource, _v2_memo_key=memory_key),
                 *args, **kwargs)
+        # An unmarked live entry (every handle of a freshly prepared partition): its decoded record is
+        # kept under the entry's own key, so the next wall of this support decodes nothing. The record
+        # kept is the one whose issue below hashed to this identity.
+        ok, memory_key = _verified_v2_ref(
+            support._ref, support._resource, support.support_id, support.encoded_size, marked=False)
+        if ok and memory_key is not None:
+            hit = D._enclose_v2_kept_wall(
+                support, memory_key,
+                lambda: _admit_bypassed_support(support._resource, support.encoded_size),
+                *args, **kwargs)
+            if hit is not None:
+                return hit
+            native = as_native_with_record(support)[0]
+            object.__setattr__(native, '_v2_memo_key', memory_key)
+            return D.enclose_component_wall(native, *args, **kwargs)
     return D.enclose_component_wall(as_native(support), *args, **kwargs)
 
 
