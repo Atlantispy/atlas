@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev157 - 2026-12-04
+
+- Record batch worker return times before future completion, reuse unchanged worker resource decodes, detach scalar batch rows without full deepcopy in record_decision, and hoist _cap_face WorkBudget import.
+
 ## 0.1.0.dev156 - 2026-12-04
 
 - Validate snapshotted batch requests directly during BatchBinding.create and avoid constructing discarded batch records in _verify_record.

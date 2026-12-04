@@ -51,6 +51,7 @@ from itertools import product
 import sys
 
 from atlas_tectonics._exact_runtime import selected
+from atlas_tectonics.integration.resources import WorkBudget
 from . import volume as V
 from . import volume_overlap as O
 from atlas_tectonics.integration.geometry.volume_bounds import _BOX_RINGS, NATIVE_RETAINED, _ScalarSum
@@ -543,7 +544,6 @@ FILTER_CAP_POINT_BITS = 12288
 
 
 def _cap_face(vertices, indices, normal, poly, fresh, resource):
-    from atlas_tectonics.integration.resources import WorkBudget
     # Existing exact callers may use supported WorkBudget subclasses. Do not
     # impose a new resource-type refusal merely to enable this optional path.
     if type(resource) is not WorkBudget:

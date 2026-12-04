@@ -531,6 +531,7 @@ class _Child:
         self._owned = {}
         self._signals = {}    # a kept worker's batch path -> the Event its completion line sets
         self._worker_identity = self._worker_verified = None
+        self._resource_raw = self._resource_record = None
         self._launched_at = None
         self._pose_memo_version = None
         # A Windows venv executable can only be the small redirector. Its
@@ -575,12 +576,16 @@ class _Child:
             return
         if not raw or len(raw) > 4096:
             return
-        try:
-            record = json.loads(raw)
-        except (ValueError, UnicodeError):
-            return  # Startup writing may still be in progress; this proves nothing.
-        if type(record) is not dict:
-            return
+        if raw != self._resource_raw:
+            try:
+                record = json.loads(raw)
+            except (ValueError, UnicodeError):
+                return  # Startup writing may still be in progress; this proves nothing.
+            if type(record) is not dict:
+                return
+            self._resource_raw, self._resource_record = raw, record
+        else:
+            record = self._resource_record
         pid, created = record.get('pid'), record.get('create_time')
         if (type(pid) is not int or pid <= 0 or type(created) not in (int, float)
                 or not math.isfinite(created) or created <= 0
@@ -606,9 +611,10 @@ class _Child:
         reported = record.get('peak_rss')
         if type(reported) is int and reported >= 0:
             self.peak_rss = max(self.peak_rss, reported)
+        current_batch = not self.kept or record.get('batch') == self._served_batch
         rss = record.get('rss')
         if (type(rss) is int and rss >= 0
-                and (not self.kept or record.get('batch') == self._served_batch)):
+                and current_batch):
             self.rss = rss    # the recycle rule's input, from this batch only
         body = record.get('body_seconds')
         # The range alone refuses NaN and infinity, and compares an integer
@@ -620,18 +626,17 @@ class _Child:
             self.ledger_peak = peak
         leaf_route = record.get('leaf_route')
         if (type(leaf_route) is str and len(leaf_route) <= 256
-                and (not self.kept or record.get('batch') == self._served_batch)):
+                and current_batch):
             self.leaf_route = leaf_route
         cpu = record.get('worker_cpu_seconds')
         if (type(cpu) in (int, float) and 0 <= cpu < 1 << 62
-                and (not self.kept or record.get('batch') == self._served_batch)):
+                and current_batch):
             self.worker_cpu_seconds = float(cpu)
         counted = record.get('exact_counts')
         # Two shapes only: [] (that module never loaded there) or every named counter. A partial
         # vector is no report, so it cannot pass as coverage.
-        if (type(counted) is list and (not counted or len(counted) == _exact_count_names())
-                and all(type(count) is int and 0 <= count < 1 << 62 for count in counted)
-                and (not self.kept or record.get('batch') == self._served_batch)):
+        if (current_batch and type(counted) is list and (not counted or len(counted) == _exact_count_names())
+                and all(type(count) is int and 0 <= count < 1 << 62 for count in counted)):
             self.exact_counts = counted
 
     def _discover(self):
@@ -2260,12 +2265,14 @@ class BatchParallelSession(InterfaceParallelSession):
             for index, token in enumerate(tokens):
                 self.members[token] = batch, index
             batch['dispatch_s'] = time.perf_counter()-self._origin
-            batch['dispatch'].submit(self.pool, child.run)
+            def timed_run(binding_bytes, run=child.run, clock=batch['clock'], origin=self._origin):
+                try:
+                    return run(binding_bytes)
+                finally:
+                    clock[3] = time.perf_counter()-origin
 
-            def returned(_future, event=child.done, clock=batch['clock'], origin=self._origin):
-                clock[3] = time.perf_counter()-origin
-                event.set()
-            batch['dispatch']._future.add_done_callback(returned)
+            batch['dispatch'].submit(self.pool, timed_run)
+            batch['dispatch']._future.add_done_callback(lambda _future, event=child.done: event.set())
         except BaseException:
             if batch is None or not any(held is batch for held in self.batches):
                 fit.release()
@@ -2580,7 +2587,8 @@ class BatchParallelSession(InterfaceParallelSession):
         if leaf_route is not None and leaf_route.startswith('unavailable:'):
             self._record_stat(pass_key, 'leaf_route_fallback')
         counted = getattr(child, 'exact_counts', None)
-        total = self.worker_exact if pass_key is None else self._pass_bucket(pass_key)['worker_exact']
+        bucket = None if pass_key is None else self._pass_data[pass_key]
+        total = self.worker_exact if bucket is None else bucket['worker_exact']
         total[0] += 1
         if counted is not None:
             total[1] += 1
@@ -2588,8 +2596,8 @@ class BatchParallelSession(InterfaceParallelSession):
             for at, count in enumerate(counted):
                 total[2][at] += count
         self.rows.append(row)
-        if pass_key is not None:
-            self._pass_bucket(pass_key)['rows'].append(row)
+        if bucket is not None:
+            bucket['rows'].append(row)
         # A queued cut already owns its one-way suffix snapshot. An unreceived batch
         # instead discards its still-owned snapshot only after confirmed termination.
         batch.pop('schedule', None)

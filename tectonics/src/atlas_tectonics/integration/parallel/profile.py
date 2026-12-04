@@ -512,7 +512,21 @@ def record_decision(decision):
     """Keep a detached copy of one finished decision; returns its sequence number."""
     with _state.lock:
         _state.issued += 1
-        _state.decisions.append(dict(copy.deepcopy(decision), sequence=_state.issued))
+        # Finished batch rows normally contain only immutable scalars. Detach each
+        # dictionary once and let deepcopy preserve aliases throughout the decision.
+        memo = {}
+        wall = decision.get('wall_parallel')
+        rolling = wall.get('rolling') if type(wall) is dict else None
+        for report in (rolling, decision.get('interface_batches')):
+            rows = report.get('batches') if type(report) is dict else None
+            if type(rows) is not list:
+                continue
+            for row in rows:
+                if (type(row) is dict and id(row) not in memo
+                        and all(type(k) is str and type(v) in (int, float, str, bool, type(None))
+                                for k, v in row.items())):
+                    memo[id(row)] = row.copy()
+        _state.decisions.append(dict(copy.deepcopy(decision, memo), sequence=_state.issued))
         return _state.issued
 
 
