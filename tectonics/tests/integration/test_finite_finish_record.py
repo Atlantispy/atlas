@@ -45,6 +45,71 @@ class FinishRecordTests(unittest.TestCase):
             self.assertEqual(record['intervals'], 1)
             self.assertEqual(record['parent_state_id'], owner.initial().state_id)
 
+    def test_partial_decode_fallback_borrowed_result_and_compact_parity(self):
+        from atlas_tectonics._private.codecs.compact_restart_patch import member_span
+        from atlas_tectonics._private.codecs.content_cache import create_retained_scope
+        from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
+
+        graph = dict(cells=[dict(cell_id='physical', kind='exterior', start_volume_m3=_enc(1), end_volume_m3=_enc(2))],
+                     transfers=[], source='independently declared analytical one-cell fixture',
+                     physical_measure_receipts=[{'source_sha256': 'a' * 64}])
+        stocks_spec = [
+            dict(stock_id='ridge', kind='source', lineage=dict(source='declared analytical stock:ridge'),
+                 volume_m3=_enc(1), exact=dict(zip(NAMES, map(_enc, (3, 1, -2, 0, 0)), strict=True))),
+            dict(stock_id='idle', kind='source', lineage=dict(source='declared analytical stock:idle'),
+                 volume_m3=_enc(0), exact=dict(zip(NAMES, map(_enc, (0, 0, 0, 0, 0)), strict=True))),
+        ]
+        donor = {name: (amount,) for name, amount in
+                 zip(NAMES, (Fraction(3, 2), Fraction(1, 2), Fraction(3), Fraction(0), Fraction(0)), strict=True)}
+        exchange = dict(stock_id='ridge', physical_cell_id='physical', direction='supply', face_id='ridge:wall',
+                        volume_m3=_enc(1), physical_certificate_id='analytic unit wall')
+        budget = WorkBudget(64 << 20)
+        with PreparedFiniteStocks('finish registry', stocks_spec, field_names=NAMES, nonnegative_fields=NONNEGATIVE,
+                                  budget=budget) as owner:
+            proposal = owner.prepare(owner.initial(), graph, donor, [exchange], source_stage_id='source',
+                                     transport_parent_id='spatial-parent')
+            span = proposal._graph_span
+            self.assertIsNotNone(span)
+            self.assertEqual(member_span(proposal._encoded, 'graph'), span)
+            augmented, stocks = proposal._transport_inputs()
+            with threadpool_limits(1), PreparedSpatialTransport(augmented, budget=budget) as operator:
+                result = operator.advance(stocks, state_id='spatial-parent', source_stage_id='source',
+                                          max_projection_errors=dict.fromkeys(NAMES, Fraction(1, 10**11)),
+                                          nonnegative_fields=NONNEGATIVE)
+            partial = owner.finish_record(proposal, result)
+            with LIVE_SPATIAL.transport_access(result) as borrowed_r:
+                borrowed = owner.finish_record(proposal, result, _result_record=borrowed_r)
+                self.assertIn('cell_ids', borrowed_r)
+            object.__setattr__(proposal, '_graph_span', None)
+            fallback = owner.finish_record(proposal, result)
+            self.assertEqual(partial, fallback)
+            self.assertEqual(borrowed, fallback)
+
+        # Compact proposal + CompactTransportSnapshot parity and clean borrow release.
+        compact_budget = WorkBudget(64 << 20)
+        scope = create_retained_scope(compact_budget, process_epoch='finish-r5b-test')
+        try:
+            with PreparedFiniteStocks('finish registry', stocks_spec, field_names=NAMES, nonnegative_fields=NONNEGATIVE,
+                                      budget=compact_budget) as owner:
+                with LIVE_SPATIAL.construction(scope, budget=compact_budget):
+                    c_proposal = owner.prepare(owner.initial(), graph, donor, [exchange], source_stage_id='source',
+                                               transport_parent_id='spatial-parent')
+                    c_aug, c_stocks = c_proposal._transport_inputs()
+                    with threadpool_limits(1), PreparedSpatialTransport(c_aug, budget=compact_budget) as operator:
+                        c_result = operator.advance(c_stocks, state_id='spatial-parent', source_stage_id='source',
+                                                    max_projection_errors=dict.fromkeys(NAMES, Fraction(1, 10**11)),
+                                                    nonnegative_fields=NONNEGATIVE)
+                c_direct = owner.finish_record(c_proposal, c_result)
+                with LIVE_SPATIAL.transport_access(c_result) as borrowed_cr:
+                    c_borrowed = owner.finish_record(c_proposal, c_result, _result_record=borrowed_cr)
+                    self.assertIn('cell_ids', borrowed_cr)
+                self.assertEqual(c_direct, fallback)
+                self.assertEqual(c_borrowed, fallback)
+                del c_proposal, c_result, c_aug, c_stocks
+        finally:
+            scope.close()
+        self.assertEqual(compact_budget.reserved_bytes, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

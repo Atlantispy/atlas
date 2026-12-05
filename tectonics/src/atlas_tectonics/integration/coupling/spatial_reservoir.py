@@ -15,6 +15,7 @@ import json
 import weakref
 from atlas_tectonics._private.integration.geometry import live_finite_patch as LIVE_FINITE
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
+from atlas_tectonics._private.codecs.compact_restart_patch import member_span
 
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
@@ -111,15 +112,17 @@ def _legacy_issue(cls, record, owner):
     try:
         with _workspace(owner._budget, scratch, 'finite-stock-issue-encode'):
             if cls is FiniteStockProposal:
-                encoded, graph_id = _proposal_bytes(record)
+                encoded, graph_id, graph_span = _proposal_bytes(record)
             else:
-                encoded, graph_id = _json(record), None
+                encoded, graph_id, graph_span = _json(record), None, None
             live.resize(8192+len(encoded))
             obj = object.__new__(cls)
             object.__setattr__(obj, '_encoded', encoded)
             object.__setattr__(obj, '_owner', owner)
             if graph_id is not None:
                 object.__setattr__(obj, '_graph_content_id', graph_id)
+            if graph_span is not None:
+                object.__setattr__(obj, '_graph_span', graph_span)
             weakref.finalize(obj, retained.close)
             committed = True
             return obj
@@ -133,7 +136,8 @@ def _legacy_issue(cls, record, owner):
 
 @inclusive_timing('finite-prepare>proposal-encode')
 def _proposal_bytes(record):
-    """_json(record) of a proposal, and the content identifier of its graph taken as those bytes are made.
+    """_json(record) of a proposal, the content identifier of its graph taken as those bytes are made, and where
+    the graph lies in them (start, end).
 
     The graph is encoded once, on its own, between one encoding of the fields that sort before its
     key and one of those after, which is the same bytes _json(record) gives. Its digest is the one a transport operator
@@ -146,8 +150,9 @@ def _proposal_bytes(record):
     graph_id = hashlib.sha256(body).hexdigest() if content_record(graph) is graph else None
     before = _json({key: value for key, value in record.items() if key < 'graph'})
     after = _json({key: value for key, value in record.items() if key > 'graph'})
+    start = len(before)-1+(len(before) > 2)+len(b'"graph":')
     return b''.join((memoryview(before)[:-1], b',' if len(before) > 2 else b'', b'"graph":', body,
-                     b',' if len(after) > 2 else b'', memoryview(after)[1:])), graph_id
+                     b',' if len(after) > 2 else b'', memoryview(after)[1:])), graph_id, (start, start+len(body))
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
@@ -172,6 +177,8 @@ class FiniteStockProposal:
     _owner: object = field(repr=False, compare=False)
     # The content identifier of the graph these bytes hold, where issuance took it (unset otherwise).
     _graph_content_id: object = field(default=None, repr=False, compare=False)
+    # Where the graph lies in the bytes as issuance joined them (unset otherwise).
+    _graph_span: object = field(default=None, repr=False, compare=False)
 
     def __init__(self, *args, **kwargs):
         raise TypeError('finite proposals are issued from retained stock')
@@ -369,13 +376,52 @@ class PreparedFiniteStocks:
                 graph=graph, physical_cell_ids=ids, active_stock_ids=active,
                 stocks={k: list(map(_enc, v)) for k, v in stocks.items()}), self)
 
-    def finish_record(self, proposal, result):
-        """Read actual joined face transfers; return the uncommitted successor's record."""
+    def finish_record(self, proposal, result, *, _result_record=None):
+        """Read actual joined face transfers; return the uncommitted successor's record.
+
+        ``_result_record``: the result's record as its caller already holds it open (the caller closes it).
+        """
         self._verify()
-        with LIVE_SPATIAL.access(proposal.record()) as p, LIVE_SPATIAL.access(result.record()) as r:
-            with self._budget.reserve(131072+8*(LIVE_FINITE.width(p, _width)+LIVE_FINITE.width(r, _width)), category='finite-spatial-stock-finish'):
-                new = self._finished_record(p, r, in_place=True)
-                return dict(state_id=_hash(new), **new)
+        budget, encoded = self._budget, proposal._encoded
+        with ExitStack() as held:
+            r = (held.enter_context(LIVE_SPATIAL.transport_access(result)) if _result_record is None
+                 else _result_record)
+            span = getattr(proposal, '_graph_span', None) if type(encoded) is bytes else None
+            if span is not None:
+                # Finishing reads the parent and the cells' end volumes only: decode the fields after the graph and
+                # the graph's cells, and leave the rest of the graph as the bytes it is.
+                cells = member_span(encoded, 'cells', start=span[0])
+                # Admitted from the offsets before either slice exists; the tail is briefly held twice.
+                with _workspace(budget, 2*(len(encoded)-span[1])+cells[1]-cells[0],
+                                'finite-spatial-stock-finish-slices'):
+                    parts = (b'{'+encoded[span[1]+1:], encoded[slice(*cells)])
+                    held.enter_context(budget.reserve(sum(map(_decoded_json_capacity, parts)),
+                                                      category='finite-spatial-stock-finish-proposal'))
+                    with _workspace(budget, sum(map(_decode_workspace, parts)), 'finite-spatial-stock-finish-decode'):
+                        record = dict(parent=json.loads(parts[0])['parent'], graph=dict(cells=json.loads(parts[1])))
+                    del parts
+            elif type(encoded) is bytes:
+                # The decoded proposal is this call's alone: funded for as long as it lives.
+                held.enter_context(budget.reserve(_decoded_json_capacity(encoded),
+                                                  category='finite-spatial-stock-finish-proposal'))
+                with _workspace(budget, _decode_workspace(encoded), 'finite-spatial-stock-finish-decode'):
+                    record = proposal.record()
+            else:
+                record = proposal.record()
+                held.callback(record.close)
+            with LIVE_SPATIAL.access(record) as p:
+                with budget.reserve(131072+self._finish_width(p, r), category='finite-spatial-stock-finish'):
+                    new = self._finished_record(p, r, in_place=True)
+                    return dict(state_id=_hash(new), **new)
+
+    def _finish_width(self, p, r):
+        """What finishing allocates: the parent's copy, hash encoding and output; the cell position and end
+        volume tables; and the solved rationals read at the finite stocks' own cells (not the whole mesh table)."""
+        parent, names = p['parent'], self._names
+        nodes = {'finite-stock:'+row['stock_id'] for row in parent['stocks']}
+        tables = [r[key][name] for key in ('exact_stocks', 'exact_projection_accounts') for name in names]
+        read = sum(_width(table[at]) for at, key in enumerate(r['cell_ids']) if key in nodes for table in tables)
+        return (12*LIVE_FINITE.width(parent, _width)+8*_width(r['cell_ids'])+512*len(p['graph']['cells'])+8*read)
 
     def _finished_record(self, p, r, *, in_place=False):
         positions = {key: i for i, key in enumerate(r['cell_ids'])}

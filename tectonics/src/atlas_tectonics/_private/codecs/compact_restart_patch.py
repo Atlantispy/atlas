@@ -177,12 +177,12 @@ def coverage_projection(mesh, *, budget, check):
 _JSON_TOKEN = re.compile(rb'[\[\]{}]|"(?:[^"\\]|\\.)*"')
 
 
-def member_span(blob, name, check=None):
+def member_span(blob, name, check=None, *, start=0):
     """Where the value of top-level member ``name`` lies in one JSON object's bytes: (start, end)."""
-    return member_spans(blob, (name,), check)[name]
+    return member_spans(blob, (name,), check, start=start)[name]
 
 
-def member_spans(blob, names, check=None):
+def member_spans(blob, names, check=None, *, start=0):
     """Where the values of top-level members ``names`` lie in one JSON object's bytes: {name: (start, end)}.
 
     For a reader that needs a few members of a large record, found in one pass
@@ -192,9 +192,10 @@ def member_spans(blob, names, check=None):
     Only for bytes this program issued (canonical, no repeated key): the rest
     of the record is not parsed, so damage after the last member is not noticed.
     ``check`` is called as the scan proceeds, so a caller can cancel it.
+    ``start``: where the object opens in ``blob``, for one nested in a larger record.
     """
     wanted, found, depth, begun, name = {json.dumps(n).encode('ascii'): n for n in names}, {}, 0, None, None
-    for count, token in enumerate(_JSON_TOKEN.finditer(blob)):
+    for count, token in enumerate(_JSON_TOKEN.finditer(blob, start)):
         if check is not None and not count % 4096:
             check()
         opens = blob[token.start():token.start()+1]      # the first byte alone: a long string is not copied to test it
