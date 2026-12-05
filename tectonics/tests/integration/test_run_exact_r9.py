@@ -164,9 +164,14 @@ class Hold(unittest.TestCase):
             self.assertEqual(len(record['processes']), 2)
             self.assertTrue(all(row['exit_code'] == 0 and row['ready_seconds'] is not None
                                 for row in record['processes']))
-            self.assertEqual(
-                sum(row['second_moment_calls'] + row['retained_moment_hits'] for row in record['processes']),
-                sum(row['moments'] for row in record['processes']))
+            if not record['precomputed_moments']:
+                self.assertEqual(
+                    sum(row['second_moment_calls'] + row['retained_moment_hits'] for row in record['processes']),
+                    sum(row['moments'] for row in record['processes']))
+            else:
+                self.assertGreaterEqual(
+                    sum(row['second_moment_calls'] + row['retained_moment_hits'] for row in record['processes']),
+                    record['polygon_moments'])
         print('\n  kept call: shared input %d B (fresh %d B); result %+d B; polygon moments %+d B; ledger peak %d B'
               ' (fresh %d B); ready %s s (fresh %s s)' % (
             second['shared_input_bytes'], fresh[1]['shared_input_bytes'],

@@ -167,6 +167,7 @@ if __name__ != '__main__':
 
 SCHEMA = 'atlas.private.heat-functionals-parallel.r1'
 MIN_FACES = 16                   # a call with fewer faces to reconstruct stays on the serial loop
+PRECOMPUTE_MIN_FACES = 64        # fewer to reconstruct: each worker computes a boundary moment when a face asks
 LEDGER_HEADROOM = 1 << 30        # left free on the caller's ledger beside the workers' starting allowances
 START_SLACK = 32 << 20           # a worker must be ready this far below the meter's starting allowance
 WORKER_LEDGER = 1 << 62          # a worker's own ledger never refuses: its figures are a record
@@ -754,6 +755,7 @@ class _Worker:
         self.outbox = queue.SimpleQueue()
         self.began = perf_counter()
         self.watched, self.still = None, 0   # the face and processor time at the last look; looks without any since
+        self.sharding = False        # it is computing its share of the boundary moments and holds no face
         self.admitted, self.earlier = False, []   # H4: admitted once; the rows of earlier calls of a kept pool
         self.row = dict(slot=slot, pid=None, ready_seconds=None, faces=0, busy_seconds=0., compute_seconds=0.,
                         second_moment_calls=0, second_moment_seconds=0., retained_moment_hits=0,
@@ -871,7 +873,7 @@ class _Pool:
             worker.earlier.append(worker.row)
             worker.row = fresh
             rows.append(fresh)
-            worker.ready, worker.index, worker.began, worker.watched, worker.still = False, None, perf_counter(), None, 0
+            worker.ready, worker.index, worker.sharding, worker.began, worker.watched, worker.still = False, None, False, perf_counter(), None, 0
 
     def start(self, count):
         """Charge ``count`` workers, then start them. Returns why one could not be started, or None."""
@@ -960,13 +962,13 @@ class _Pool:
         count starts again with every face and with any processor time used.
         """
         for worker in self.workers:
-            if not worker.ready or worker.index is None:
+            if not worker.ready or (worker.index is None and not worker.sharding):
                 continue
             try:
                 times = worker.real.cpu_times()
             except self.psutil.Error:
                 continue                           # it has ended: its reader says so
-            now = worker.index, times.user+times.system
+            now = worker.index, worker.sharding, times.user+times.system
             if now != worker.watched:
                 worker.watched, worker.still = now, 0
                 continue
@@ -1378,6 +1380,13 @@ def _collect(pool, kernel, prepared, face_ids, order, count, rows, census, done,
                     dispatched.add(idx)
                     return idx
 
+        # Each boundary moment once: every worker computes its share and the caller passes each share on to the
+        # others unread. No face is handed out before every share has been passed on.
+        neumann_ids = sorted(prepared['neumann'])
+        shards = None
+        if (len(neumann_ids) >= len(pool.workers)
+                and _to_reconstruct(prepared, face_ids, order) >= max(PRECOMPUTE_MIN_FACES, len(neumann_ids)//8)):
+            shards = {}
         remaining = len(order)
         look = perf_counter()+STALL_LOOK_SECONDS
         while remaining:
@@ -1386,7 +1395,7 @@ def _collect(pool, kernel, prepared, face_ids, order, count, rows, census, done,
             kernel.I.check(cancelled)
             METER.tick(budget)
             for worker in pool.workers:
-                if worker.ready and worker.index is None and len(dispatched) < len(order):
+                if shards is None and worker.ready and worker.index is None and len(dispatched) < len(order):
                     worker.index, worker.began = _take_index(worker.slot), perf_counter()
                     task, given = _task(prepared, worker.index, face_ids[worker.index])
                     worker.input_digest = None if saved is None or given is None else sha256(given).hexdigest()
@@ -1426,6 +1435,22 @@ def _collect(pool, kernel, prepared, face_ids, order, count, rows, census, done,
                     call['ready_seconds'] = round(perf_counter()-began, 3)
                 if mm is not None and all(item.ready for item in pool.workers):
                     _close_mmap()
+                if shards is not None:
+                    worker.sharding, worker.began = True, perf_counter()
+                    worker.outbox.put(_pack(('moments_shard', neumann_ids[slot::len(pool.workers)])))
+            elif kind == 'moments_done' and worker.sharding and shards is not None and type(detail) is dict:
+                for name in ('second_moment_calls', 'second_moment_seconds', 'retained_moment_hits'):
+                    count = detail.get(name)
+                    if type(count) in (int, float):
+                        worker.row[name] += count
+                worker.sharding, shards[slot] = False, bytes(body)
+                if len(shards) == len(pool.workers):
+                    for other in pool.workers:
+                        for source, blob in shards.items():
+                            if source != other.slot:
+                                other.outbox.put(_pack(('shared_moments',), blob))
+                    shards = None
+                    call['precomputed_moments'] = len(neumann_ids)
             elif kind == 'row' and index is not None and type(detail) is dict and detail.get('index') == index:
                 if 'candidate_heat_route' in detail:
                     _native_accept_worker(worker, detail['candidate_heat_route'])
@@ -1565,6 +1590,7 @@ def reconstruct_faces(kernel, prepared, face_ids, *, budget, cancelled, certific
                 collected=0, in_caller=0, fallback=None, failed_face=None, restarted=False, second_fallback=None,
                 ready_seconds=None, seconds=None,
                 shared_input_bytes=0, result_bytes=0, largest_worker_ledger_peak_bytes=0, polygon_moments=0,
+                precomputed_moments=0,
                 worker_polygon_moment_bytes=0, slowest_face=None, slowest_face_seconds=0., worker_traceback=None,
                 release=[], processes=[], saved_faces=0, saved_bytes=0, saved_refused=0, saved_notes=[])
     _state['calls'].append(call)
@@ -1718,8 +1744,47 @@ def _moment_stats():
     return dict(second_moment_calls=0, second_moment_seconds=0., retained_moment_hits=0)
 
 
+def _moment_shard(kernel, records, fids, held_moments, precomputed):
+    """This worker's share of the boundary moments. Returns (figures, [(face id, moment, bytes it keeps)]).
+
+    A polygon whose moment cannot be computed here is left in ``records``: the face that asks for it meets the
+    same error as before, and a polygon no face asks for raises nothing, as before.
+    """
+    from atlas_tectonics.integration.resources import WorkBudget
+    stats, computed = _moment_stats(), []
+    entries = None if held_moments is None else held_moments['entries']
+    for fid in fids:
+        face_record = records.get(fid)
+        if face_record is None:
+            continue
+        cached = None if entries is None else entries.get(fid)
+        if cached is not None and cached[0] == face_record:
+            stats['retained_moment_hits'] += 1
+            value, retained_bytes = cached[1], cached[2]
+        else:
+            began = perf_counter()
+            stats['second_moment_calls'] += 1
+            try:
+                budget = WorkBudget(WORKER_LEDGER)
+                owned = kernel.MOMENT.second_moment(face_record, budget=budget, cancel=None)
+                retained_bytes, value = owned._workspace.lease.count, owned.value['moment']
+                owned.close()
+            except Exception:
+                continue
+            finally:
+                stats['second_moment_seconds'] += perf_counter()-began
+            hold_budget = None if entries is None else (held_moments['budget'] or budget)
+            if entries is not None and _try_retain(held_moments['stack'], hold_budget, retained_bytes,
+                                                 'heat-retained-polygon-moment'):
+                entries[fid] = (face_record, value, retained_bytes, hold_budget)
+        precomputed[fid] = (value, retained_bytes)
+        del records[fid]
+        computed.append((fid, value, retained_bytes))
+    return stats, computed
+
+
 def _face_result(kernel, budget, prepared, records, moments, fid, entry, record, ladder, held_moments=None,
-                 moment_stats=None):
+                 moment_stats=None, precomputed=None):
     """One face by the kernel's own calls. Returns (facts for the caller, pickled value).
 
     ``records`` holds the polygons of the boundary power faces not yet met and
@@ -1744,10 +1809,16 @@ def _face_result(kernel, budget, prepared, records, moments, fid, entry, record,
             return staged_moments[key]
         if key in local:
             return local[key]
-        shared = key in records
-        face_record = records[key] if shared else record
-        cached = None if entries is None else entries.get(key)
-        if cached is not None and cached[0] == face_record:
+        given = None if precomputed is None else precomputed.get(key)
+        shared = given is not None or key in records
+        face_record = None if given is not None else records[key] if shared else record
+        cached = None if entries is None or given is not None else entries.get(key)
+        if given is not None:
+            # Computed once for every worker: this face holds what the moment keeps, as if it had computed it.
+            value, retained_bytes = given
+            owners.append(_reused_moment_owner(value, retained_bytes, budget=budget, cancel=None))
+            fresh[key] = retained_bytes
+        elif cached is not None and cached[0] == face_record:
             moment_stats['retained_moment_hits'] += 1
             _, value, retained_bytes, owner_budget = cached
             charge = 0 if (owner_budget is budget or owner_budget is budget._parent) else retained_bytes
@@ -1794,6 +1865,8 @@ def _face_result(kernel, budget, prepared, records, moments, fid, entry, record,
         for key, value in staged_moments.items():
             moments[key] = value
             records.pop(key, None)
+            if precomputed is not None:
+                precomputed.pop(key, None)
         return facts, body
     finally:
         for owner in owners:
@@ -1801,7 +1874,8 @@ def _face_result(kernel, budget, prepared, records, moments, fid, entry, record,
 
 
 def _run_worker_face(kernel, worker_ledger, prepared, records, moments, fid, entry, record,
-                     ladder, held_moments, memory_limit_error, ledger_limit=WORKER_LEDGER, moment_stats=None):
+                     ladder, held_moments, memory_limit_error, ledger_limit=WORKER_LEDGER, moment_stats=None,
+                     precomputed=None):
     """Run ``_face_result`` and on ``MemoryLimitError`` evict held moments and retry with retention off."""
     from atlas_tectonics.integration.resources import WorkBudget
     from atlas_tectonics.integration.coupling.spatial_transport import _drop_preserved_workspaces
@@ -1809,7 +1883,8 @@ def _run_worker_face(kernel, worker_ledger, prepared, records, moments, fid, ent
                    else WorkBudget(ledger_limit, parent=worker_ledger))
     try:
         facts, value = _face_result(kernel, face_budget, prepared, records, moments,
-                                    fid, entry, record, ladder, held_moments=held_moments, moment_stats=moment_stats)
+                                    fid, entry, record, ladder, held_moments=held_moments, moment_stats=moment_stats,
+                                    precomputed=precomputed)
         return facts, value, held_moments
     except memory_limit_error as error:
         if held_moments is None or not held_moments['entries']:
@@ -1820,7 +1895,8 @@ def _run_worker_face(kernel, worker_ledger, prepared, records, moments, fid, ent
         _clear_held(held_moments)
     face_budget = WorkBudget(ledger_limit)
     facts, value = _face_result(kernel, face_budget, prepared, records, moments,
-                                fid, entry, record, ladder, held_moments=None, moment_stats=moment_stats)
+                                fid, entry, record, ladder, held_moments=None, moment_stats=moment_stats,
+                                precomputed=precomputed)
     return facts, value, None
 
 
@@ -2316,7 +2392,7 @@ def _worker():
         _clear_held(held_moments)
         send(('refused', '%s: %s' % (type(error).__name__, error), traceback.format_exc()[-6000:]))
         return 1
-    moments = {}
+    moments, precomputed = {}, {}
     candidate_heat_route = None
     try:
         while True:
@@ -2326,11 +2402,11 @@ def _worker():
                 return 0
             if head[0] == 'idle':
                 # H4: kept between calls; hold the imports and cached held-session state, not per-call working dicts.
-                prepared = geometry = records = moments = ladder = head = body = None
+                prepared = geometry = records = moments = precomputed = ladder = head = body = None
                 continue
             if head[0] == 'call':
                 # H4: the next call of a kept pool: either call_reuse for identical immutable base or fresh _intake.
-                prepared = geometry = records = moments = None
+                prepared = geometry = records = moments = precomputed = None
                 try:
                     head, body = _unpack(_receive(stdin))
                     if head[0] == 'call_reuse':
@@ -2352,7 +2428,7 @@ def _worker():
                             held_base = (prepared['points'], prepared['pool'], geometry, dict(records),
                                          prepared['conductivity'])
                     head = body = None
-                    moments, candidate_heat_route = {}, None
+                    moments, precomputed, candidate_heat_route = {}, {}, None
                     ready_names = _loaded_names()
                     _confirm(hello, ready_names - admitted)
                     admitted = ready_names
@@ -2365,6 +2441,17 @@ def _worker():
                     send(('refused', '%s: %s' % (type(error).__name__, error), traceback.format_exc()[-6000:]))
                     return 1
                 continue
+            if head[0] == 'moments_shard':
+                stats, computed = _moment_shard(kernel, records, head[1], held_moments, precomputed)
+                send(('moments_done', stats), _dump(computed))
+                head = body = computed = None
+                continue
+            if head[0] == 'shared_moments':
+                for key, value, retained_bytes in pickle.loads(body):
+                    precomputed[key] = (value, retained_bytes)
+                    records.pop(key, None)
+                head = body = None
+                continue
             _, index, fid = head
             moment_stats = _moment_stats()
             try:
@@ -2372,7 +2459,8 @@ def _worker():
                 entry, record = pickle.loads(body) if len(body) else (geometry[fid], records.get(fid))
                 facts, value, held_moments = _run_worker_face(
                     kernel, worker_ledger, prepared, records, moments,
-                    fid, entry, record, ladder, held_moments, MemoryLimitError, moment_stats=moment_stats)
+                    fid, entry, record, ladder, held_moments, MemoryLimitError, moment_stats=moment_stats,
+                    precomputed=precomputed)
                 facts.update(moment_stats)
                 facts['seconds'] = perf_counter()-began
                 if candidate_heat_route is None or candidate_heat_route['route'] == 'NOT_OBSERVED':

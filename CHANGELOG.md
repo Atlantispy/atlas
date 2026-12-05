@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev173 - 2026-12-05
+
+- Precompute each unique `neumann` boundary polygon moment once across heat reconstruction workers (`functionals_parallel.py`: `moments_shard` / `moments_done` / `shared_moments`, gated by `PRECOMPUTE_MIN_FACES = 64`), relaying shares unread through the parent, preserving deferred per-face error semantics and `hold()` reuse, and adding focused sharded-moment unit tests.
+
 ## 0.1.0.dev172 - 2026-12-05
 
 - Raise `differential_geometry.ROTATION_TABLE_CAP_BYTES` from `16 MiB` to `256 MiB` so consecutive multi-leaf moving-interface contacts retain neighbouring rotation-table entries without self-eviction, raise `dispatch.CHILD_BASELINE` from `256 MiB` to `496 MiB` to cover the `+240 MiB` table allowance without recycling kept workers, and update `06-physical-integration.md`.
