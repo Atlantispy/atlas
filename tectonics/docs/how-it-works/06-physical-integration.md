@@ -2134,7 +2134,7 @@ across `[ETINY, EMAX] = [-1000078, 999999]`, `EMIN = -999999`, directed
 `_zero_jet`, `_copy_jet`, `jet_add`, `jet_sub`, `jet_neg`, `jet_mul`,
 `jet_div`, `jet_scale_pair`), Taylor square-root tails (`_jet_sqrt_tail`), and
 the batched rotated-jet transform (`rotated_limb_jets_kernel` with a bounded
-`16 MiB` `_ROTATION_TABLE` cache). Fixed `int64[11]` arrays represent directed
+`256 MiB` `_ROTATION_TABLE` cache). Fixed `int64[11]` arrays represent directed
 `[lo, hi]` intervals without per-operand Python `Decimal` boxing inside Numba,
 while unsupported inputs, non-finite values, exponents outside range, straddling
 predicates, or unsupported `k = 1..12` square-root tails signal a clean per-leaf

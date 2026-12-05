@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev172 - 2026-12-05
+
+- Raise `differential_geometry.ROTATION_TABLE_CAP_BYTES` from `16 MiB` to `256 MiB` so consecutive multi-leaf moving-interface contacts retain neighbouring rotation-table entries without self-eviction, raise `dispatch.CHILD_BASELINE` from `256 MiB` to `496 MiB` to cover the `+240 MiB` table allowance without recycling kept workers, and update `06-physical-integration.md`.
+
 ## 0.1.0.dev171 - 2026-12-05
 
 - Read summed canonical support sizes directly from the `PartitionV2` index in `differential_mesh._support_json_bytes`, precompute needed booked-component constraint names once and pass exact tuple pose values (`_raw=True`) through `_mesh_posed_support_data` / `_compact_witness` / `_support_cells` without JSON round-tripping, and pass the caller's decoded support record into `ComponentVolumeQueries` (`_record`) to avoid duplicate JSON decoding.

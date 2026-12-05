@@ -1146,8 +1146,10 @@ try:
 except ImportError:          # the original Fraction route remains complete
     _wp23_gmp = _wp23_mpq = None
 _WP23_MEMO_LIMIT = 4096
-# 16 MiB shared LRU pool (None or <= 0 disables). shortcut: moves to atlas_shared limits when the step-ceiling landing creates it
-ROTATION_TABLE_CAP_BYTES = 16 << 20
+# 256 MiB shared LRU pool (None or <= 0 disables): one multi-leaf interface contact stores 105-128 MiB and reuse is
+# between neighbouring contacts, so a smaller pool evicts entries before they are met again. A worker's share is in
+# dispatch.CHILD_BASELINE. shortcut: moves to atlas_shared limits when the step-ceiling landing creates it
+ROTATION_TABLE_CAP_BYTES = 256 << 20
 _ROTATION_TABLE = BoundedLRUMemo(
     lambda: ROTATION_TABLE_CAP_BYTES,
     ('a', 'b', 'normal', 'chart', 'ie_fixed', 'ie_radcap'),
