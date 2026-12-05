@@ -3709,7 +3709,7 @@ def _make_mesh_constraint_pose(arena, pose_memo=None):
     return pose_one
 
 
-def _mesh_posed_support_data(support, record, *, endpoint, booked, budget, pose_memo=None, arena=None):
+def _mesh_posed_support_data(support, record, *, endpoint, booked, budget, pose_memo=None, arena=None, _raw=False):
     """Private partial pose data for the mesh's booked components without issuing JSON.
 
     Every constraint is still visited in its original order. Unused constraints
@@ -3721,17 +3721,19 @@ def _mesh_posed_support_data(support, record, *, endpoint, booked, budget, pose_
     with (B._Arena(budget) if arena is None else nullcontext(arena)) as pose_arena:
         pose_one = _make_mesh_constraint_pose(pose_arena, pose_memo=pose_memo)
         posed = {}
+        # one walk of the booked components' literals, not one per constraint
+        needed = {literal[0] for component in record['components'] if booked.get(component['logical_cell_id'], Q(0))
+                  for literal in component['constraints']} if filtered and record['constraints'] else ()
         for name, value in record['constraints'].items():
             if filtered:
-                needed = any(booked.get(component['logical_cell_id'], Q(0)) and
-                             any(literal[0] == name for literal in component['constraints'])
-                             for component in record['components'])
-                if not needed:
+                if name not in needed:
                     if not _constraint_pose(value, time, time, 24, pose_arena, _validate_only=True):
                         _constraint_pose(value, time, time, 24, pose_arena)
                     continue
             normal, error, offset = pose_one(value, time)
-            posed[name] = dict(normal=_store_vec(normal), error_euclidean=_qtext(error), offset=_qtext(offset))
+            # _raw: the values a reader of the text form would decode, without writing and parsing them
+            posed[name] = ((tuple(map(Q, normal)), Q(error), Q(offset)) if _raw else
+                           dict(normal=_store_vec(normal), error_euclidean=_qtext(error), offset=_qtext(offset)))
         return _posed_support_record(support, record, endpoint, posed)
 
 

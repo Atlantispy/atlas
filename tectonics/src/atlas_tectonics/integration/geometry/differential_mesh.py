@@ -197,8 +197,11 @@ def _compact_witness(box, encoded, component, posed, layer):
     constraints = []
     for name, sign in component['constraints']:
         item = posed['constraints'][name]
-        normal = tuple(sign*W._decode(v) for v in item['normal'])
-        offset, error = sign*W._decode(item['offset']), W._decode(item['error_euclidean'])
+        if type(item) is tuple:       # the mesh's own pose: exact values, never written as text
+            normal, error, offset = tuple(sign*v for v in item[0]), item[1], sign*item[2]
+        else:
+            normal = tuple(sign*W._decode(v) for v in item['normal'])
+            offset, error = sign*W._decode(item['offset']), W._decode(item['error_euclidean'])
         slack = O._dot(normal, point)-offset-error*sum(map(abs, point))
         rate = lipschitz*(sum(map(abs, normal))+3*error)
         if slack <= 0:
@@ -302,14 +305,15 @@ def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, 
         D._validate_unposed_support(support, row, endpoint=endpoint, budget=budget)
     else:
         posed = D._mesh_posed_support_data(support, row, endpoint=endpoint, booked=booked,
-                                           budget=budget, pose_memo=pose_memo, arena=arena)
+                                           budget=budget, pose_memo=pose_memo, arena=arena, _raw=True)
     voxel = V.CartesianCell.from_record(row['voxel'], budget=budget)
     layer = V.RadialLayer(*(W._decode(row['radial_layer'][k]) for k in
                             ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
-    planes = {} if posed is None else {k: (tuple(map(W._decode, r['normal'])), W._decode(r['offset']))
-                                       for k, r in posed['constraints'].items()}
+    planes = {} if posed is None else {
+        k: (r[0], r[2]) if type(r) is tuple else (tuple(map(W._decode, r['normal'])), W._decode(r['offset']))
+        for k, r in posed['constraints'].items()}
     result = []
-    with ComponentVolumeQueries(support, budget=budget) as volumes:
+    with ComponentVolumeQueries(support, budget=budget, _record=row) as volumes:
         for component in row['components']:
             logical = component['logical_cell_id']
             if _unbooked(booked, logical):
@@ -410,11 +414,11 @@ def _witness_grid(supports, lines, *, endpoint, integration_width, max_leaves,
         posed = None if _unposed(booked, row) else (
             D._posed_support_data(row, support.support_id, endpoint=endpoint, budget=budget) if booked is None else
             D._mesh_posed_support_data(support, row, endpoint=endpoint, booked=booked,
-                                       budget=budget, pose_memo=pose_memo, arena=arena))
+                                       budget=budget, pose_memo=pose_memo, arena=arena, _raw=True))
         box = V.CartesianCell.from_record(row['voxel'], budget=budget)
         layer = V.RadialLayer(*(W._decode(row['radial_layer'][k]) for k in
             ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
-        with ComponentVolumeQueries(support, budget=budget) as volumes:
+        with ComponentVolumeQueries(support, budget=budget, _record=row) as volumes:
             for component in row['components']:
                 logical = component['logical_cell_id']
                 if _unbooked(booked, logical):
@@ -608,6 +612,18 @@ def _support_ids(supports):
             [view.support_id(index) for index in range(len(supports))])
 
 
+def _support_json_bytes(supports):
+    """The summed canonical sizes of the supports. A compact partition's index holds each size: walking it
+    would issue a handle (export, encoding and digest) for every support only to measure it."""
+    view = getattr(supports, 'view', None)
+    if view is not None:
+        from atlas_tectonics._private.integration.geometry.partition_native_patch import _is_v2
+        if _is_v2(view):
+            view.identity()
+            return sum(identity.canonical_bytes for identity in view._index.value[2])
+    return sum(len(s._json) for s in supports)
+
+
 def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
                             max_geometry_volume_error_m3, max_leaves, budget,
                             thermal_subdivisions=1, max_witness_refinements=0, closed_graph=None, compact_context=None,
@@ -654,7 +670,7 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
     bounded = {r['cell_id']: r for r in b['cells'] if r['kind'] == 'exterior'}
     support_id = b['support_id'] if static else b[endpoint+'_support_id']
     with budget.reserve(131072+2*funding._snapshot.nbytes+2*len(bounds._json)+
-                        sum(2*len(s._json) for s in supports), category='differential-thermal-mesh'), B._Arena(budget) as arena:
+                        2*_support_json_bytes(supports), category='differential-thermal-mesh'), B._Arena(budget) as arena:
         candidates, boxes, radials, groups = [], {}, {}, {}
         errors = []
         pose_memo = {}
@@ -865,7 +881,7 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
     bounded = {r['cell_id']: r for r in b['cells'] if r['kind'] == 'exterior'}
     support_id = b['support_id'] if static else b[endpoint+'_support_id']
     with budget.reserve(131072+2*funding._snapshot.nbytes+2*len(bounds._json)+
-                        sum(2*len(s._json) for s in supports), category='differential-thermal-mesh'), B._Arena(budget) as arena:
+                        2*_support_json_bytes(supports), category='differential-thermal-mesh'), B._Arena(budget) as arena:
         candidates, boxes, radials, groups = [], {}, {}, {}
         errors = []
         pose_memo = {}

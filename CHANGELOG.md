@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev171 - 2026-12-05
+
+- Read summed canonical support sizes directly from the `PartitionV2` index in `differential_mesh._support_json_bytes`, precompute needed booked-component constraint names once and pass exact tuple pose values (`_raw=True`) through `_mesh_posed_support_data` / `_compact_witness` / `_support_cells` without JSON round-tripping, and pass the caller's decoded support record into `ComponentVolumeQueries` (`_record`) to avoid duplicate JSON decoding.
+
 ## 0.1.0.dev170 - 2026-12-05
 
 - Add `compact_screen_bytes` in `partition_routing_patch.py` and override `WallParallelSession._screen` in `dispatch.py` with a caller-owned one-support decode slot (`_RollingWalls._screen_cache`, `report['screen']['supports']`) that checks parent-kept decodes read-only without mutating `G._support_records`, bounds fresh decodes by stated `decoded_capacity`, verifies parent read workspace via non-revoking `try_reserve` (including legacy `_max_scalar`), and caches support-preparation refusals separately from per-wall geometry refusals.

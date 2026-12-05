@@ -64,8 +64,9 @@ class ComponentVolumeQueries:
     reused after a query fails (its caller may still retain that failed query).
     """
 
-    def __init__(self, support, *, budget):
+    def __init__(self, support, *, budget, _record=None):
         self._support, self._budget = support, budget
+        self._given = _record       # the caller's decoded record of this support: charged as ours, not decoded again
         self._record = self._owner = None
         self._active = self._closed = False
 
@@ -79,7 +80,7 @@ class ComponentVolumeQueries:
         # Do not forcibly release the owner: a failed query can still own its
         # decoded input after the caller catches it and exits normally here.
         # The finalizer closes its stack as soon as the last owner reference dies.
-        self._record = None
+        self._record = self._given = None
         self._owner = None
         self._support = None
         self._budget = None
@@ -109,16 +110,19 @@ class ComponentVolumeQueries:
                 stack.enter_context(budget.reserve(
                     4096 + support.decoded_capacity,
                     category='component-volume-decoded-input'))
-                decoder = ExitStack()
-                try:
-                    decoder.enter_context(budget.reserve(_decode_workspace(support._json),
-                        category='component-volume-decoder'))
-                    self._record = support.record()
-                except BaseException:
-                    stack.callback(decoder.close)
-                    raise
+                if self._given is not None:
+                    self._record, self._given = self._given, None
                 else:
-                    decoder.close()
+                    decoder = ExitStack()
+                    try:
+                        decoder.enter_context(budget.reserve(_decode_workspace(support._json),
+                            category='component-volume-decoder'))
+                        self._record = support.record()
+                    except BaseException:
+                        stack.callback(decoder.close)
+                        raise
+                    else:
+                        decoder.close()
             result = D._component_volume_bounds_decoded(support, logical_cell_id,
                 self._record, arena, endpoint=endpoint, max_width_m3=max_width_m3,
                 max_leaves=max_leaves, positive_witness=positive_witness,
