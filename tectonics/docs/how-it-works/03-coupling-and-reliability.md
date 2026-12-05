@@ -629,6 +629,16 @@ measurements that were still in memory. A recorded execution error excludes the
 unfinished producer's units. The existing capture, proof, package-change and
 scientific branding rules still apply.
 
+Saved completed queries, interface measures and enclosures are treated differently
+from those measurement units. Each is read back only after it matches its own
+request and digests, so the saves of a producer that failed are kept for the retry,
+which stays a branded diagnostic run. Any other unclean stop still sets them aside.
+Their keys hold the request, the numerical runtime, the ledger limits and the
+family's contract, not the package version. A later build therefore finds them
+unless a landing has raised that family's contract. Saves written before these
+keys are read only when a package-change record names the earlier build and the
+families to keep.
+
 For step 5, `keep_query_leftovers` lets an eligible restart use completed queries
 and matching heat faces. The diagnostic prefinish record contains the numerical
 inputs to the heat finish. The interval writer's transaction stays open until the

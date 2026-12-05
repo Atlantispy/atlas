@@ -54,6 +54,7 @@ if __name__ == '__main__':
 
 
 from atlas_shared.execution import profiling
+from atlas_shared.execution.save_points import canonical
 from atlas_tectonics._private.integration import run_prepared_restart as RUN
 from atlas_tectonics._private.integration import start_gate as SG
 from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
@@ -148,10 +149,6 @@ class PresealSealedForReview(FreshRefused):
 def require(condition, message):
     if not condition:
         raise FreshRefused(message)
-
-
-def canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
 
 
 def record_name(kind, interval):
@@ -1037,6 +1034,7 @@ def completed_queries(owner_type, directory, *, declared, arguments, execution, 
                     'split_status': getattr(owner, 'split_status', None),
                     'entries_at_open': getattr(owner, 'entries_at_open', None),
                     'enclosure': getattr(owner, 'enclosure', None),
+                    'interfaces': getattr(owner, 'interfaces', None),
                     'flush': 'flushed before recording' if flush is not None else 'serial store holds none',
                     'scope': 'validated completed queries only; strict current execution binding'}
                 save()
@@ -1064,7 +1062,8 @@ def _store_configuration(store):
 
 def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_before_advance=False, seed=None,
                        start_gate=None, query_stages=None, interval=None, parent_adopted_sha256=None,
-                       recorded=None, require_heat_pool=False, diagnostic_captures=False, resume_measurements=None):
+                       recorded=None, require_heat_pool=False, diagnostic_captures=False, resume_measurements=None,
+                       earlier_saves=None):
     """Run A or run B under the selected pinned sources and the live external guard.
 
     ``stop_before_advance`` (run B only, the smoke): stop after the adopted root is
@@ -1089,7 +1088,7 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
     from atlas_tectonics.integration.endpoint_checkpoints import EndpointCheckpoints
     from atlas_tectonics.integration.resources import WorkBudget
     declared = sources.query_store()
-    query_arguments = query_store_arguments(EndpointCheckpoints, declared)
+    query_arguments = dict(query_store_arguments(EndpointCheckpoints, declared), **(earlier_saves or {}))
     record['completed_query_store'] = {'declared': declared, 'arguments': query_arguments}
     m = composition(sources)
     record.update(RUN.interpreter_gate(), mode=mode, interval=number)
@@ -1419,6 +1418,29 @@ def _seed(seed, mode):
     return out
 
 
+def prior_saves(identities, families, *, sources, mode, open_proofs):
+    """The named earlier build whose saves a diagnostic interval run may read, as store arguments, or None.
+
+    Named on the command line only, never taken from the environment or found by a scan: the build's
+    recorded execution identity and each family of its saves to read, always together.
+    """
+    identities, families = (() if given is None else given for given in (identities, families))
+    require(all(type(given) in (list, tuple) and all(type(value) is str for value in given)
+                for given in (identities, families))
+            and all(value in ('query', 'enclosure') for value in families),
+            'an earlier build is named by its execution identities and the families query and enclosure')
+    if not identities and not families:
+        return None
+    identities, families = list(identities), sorted(set(families))
+    require(bool(identities) and bool(families),
+            '--prior-execution-identity and --prior-legacy-family are given together')
+    require(mode == 'interval' and not open_proofs and diagnostic_tree(sources),
+            'saves of an earlier build are read by a diagnostic interval run only, never in proof mode')
+    require(all(len(value) == 64 and not value.strip('0123456789abcdef') for value in identities),
+            '--prior-execution-identity is a SHA-256')
+    return {'prior_execution_identities': identities, 'prior_legacy_families': families}
+
+
 def _require_heat_pool_route(enabled, *, number, seed, stop_before_advance):
     require(type(enabled) is bool, 'require-heat-pool flag must be boolean')
     if enabled:
@@ -1439,7 +1461,8 @@ def pressure_launch_environment(environ=None):
 def command(profile, python, *, mode, stop_before_advance=False, seed=None, start_gate=None,
             interval=None, parent_adopted_sha256=None, record_failed_prior=False,
             open_proofs=False, run_profile=frozenset(), require_heat_pool=False,
-            diagnostic_captures=False, _sources=None, resume_measurements=None):
+            diagnostic_captures=False, _sources=None, resume_measurements=None,
+            prior_execution_identities=(), prior_legacy_families=()):
     """Inspectable guarded command only; never launches or reads a store. ``start_gate`` goes last."""
     number = interval_number(mode, interval)
     pin = parent_pin(number, parent_adopted_sha256)
@@ -1450,6 +1473,8 @@ def command(profile, python, *, mode, stop_before_advance=False, seed=None, star
         require(diagnostic_tree(sources), '--require-heat-pool needs a diagnostic first interval')
     if diagnostic_captures:
         require(diagnostic_tree(sources), '--diagnostic-captures is for diagnostic trees only')
+    earlier_saves = prior_saves(prior_execution_identities, prior_legacy_families, sources=sources, mode=mode,
+                                open_proofs=open_proofs)
     row = profile.record()
     output = mode_output(row, mode, interval)
     RUN.ordinary(output.parent, directory=True)
@@ -1472,6 +1497,10 @@ def command(profile, python, *, mode, stop_before_advance=False, seed=None, star
             *(['--open-proofs'] if open_proofs else []),
             *(['--resume-measurements', str(resume_measurements)] if resume_measurements is not None else []),
             *(['--diagnostic-captures'] if diagnostic_captures else []),
+            *(word for value in (earlier_saves or {}).get('prior_execution_identities', ())
+              for word in ('--prior-execution-identity', value)),
+            *(word for value in (earlier_saves or {}).get('prior_legacy_families', ())
+              for word in ('--prior-legacy-family', value)),
             *([SG.ARGUMENT, SG.encode(start_gate)] if start_gate is not None else [])]
 
 
@@ -1505,7 +1534,8 @@ def _heat_faces(folder, sources):
 def _workload(profile, *, mode, stop_before_advance=False, seed=None, start_gate=None,
               interval=None, parent_adopted_sha256=None, record_failed_prior=False,
               open_proofs=False, run_profile=frozenset(), require_heat_pool=False,
-              diagnostic_captures=False, resume_measurements=None):
+              diagnostic_captures=False, resume_measurements=None,
+              prior_execution_identities=(), prior_legacy_families=()):
     if open_proofs:    # proof mode, on before anything is opened, never off
         from atlas_tectonics._private.codecs import compact_contracts
         compact_contracts.open_proofs = True
@@ -1516,6 +1546,8 @@ def _workload(profile, *, mode, stop_before_advance=False, seed=None, start_gate
     _require_heat_pool_route(require_heat_pool, number=number, seed=seed, stop_before_advance=stop_before_advance)
     if diagnostic_captures:
         require(diagnostic_tree(sources), '--diagnostic-captures is for diagnostic trees only')
+    earlier_saves = prior_saves(prior_execution_identities, prior_legacy_families, sources=sources, mode=mode,
+                                open_proofs=open_proofs)
     recorded = _recording(sources, record_failed_prior)
     if seed is not None and SEED_ACROSS in seed:                # D-3: diagnostic trees only; the earlier profile by its pin
         FreshProfile.read(Path(seed[SEED_ACROSS]['path']), seed[SEED_ACROSS]['sha256'])
@@ -1550,7 +1582,8 @@ def _workload(profile, *, mode, stop_before_advance=False, seed=None, start_gate
                                         start_gate=start_gate, query_stages=query_stages,
                                         interval=interval, parent_adopted_sha256=parent_adopted_sha256,
                                         recorded=recorded, require_heat_pool=require_heat_pool,
-                                        diagnostic_captures=diagnostic_captures, resume_measurements=resume_measurements)
+                                        diagnostic_captures=diagnostic_captures, resume_measurements=resume_measurements,
+                                        earlier_saves=earlier_saves)
         record['status'] = 'VERIFYING_FINALISATION'
     except BaseException as error:  # noqa: BLE001 - every failure, guard aborts included, is recorded in run.json
         record['status'] = 'FAILED'
@@ -1607,6 +1640,11 @@ def main(argv=None):
                         help='proof mode: the open of an adopted head proves what it loads (decision 542)')
     parser.add_argument('--record-failed-prior', action='store_true',
                         help='diagnostic trees only: record how an earlier producer ended (decision 289)')
+    parser.add_argument('--prior-execution-identity', action='append',
+                        help='diagnostic interval runs only, with --prior-legacy-family: the recorded execution '
+                             'identity of a named earlier build whose saves may be read')
+    parser.add_argument('--prior-legacy-family', action='append', choices=('query', 'enclosure'),
+                        help='with --prior-execution-identity: a family of the saves of that build to read')
     parser.add_argument('--diagnostic-captures', action='store_true',
                         help='diagnostic trees only: write optional diagnostic captures')
     action = parser.add_mutually_exclusive_group()
@@ -1642,13 +1680,17 @@ def main(argv=None):
                              parent_adopted_sha256=args.parent_adopted_sha256,
                              record_failed_prior=args.record_failed_prior, open_proofs=args.open_proofs,
                              run_profile=run_profile, require_heat_pool=args.require_heat_pool,
-                             diagnostic_captures=args.diagnostic_captures, resume_measurements=args.resume_measurements)
+                             diagnostic_captures=args.diagnostic_captures, resume_measurements=args.resume_measurements,
+                       prior_execution_identities=args.prior_execution_identity,
+                       prior_legacy_families=args.prior_legacy_family)
         argv = command(profile, sys.executable, mode=args.mode,
                        stop_before_advance=args.stop_before_advance, seed=seed, start_gate=gate, interval=args.interval,
                        parent_adopted_sha256=args.parent_adopted_sha256,
                        record_failed_prior=args.record_failed_prior, open_proofs=args.open_proofs,
                        run_profile=run_profile, require_heat_pool=args.require_heat_pool,
-                       diagnostic_captures=args.diagnostic_captures, resume_measurements=args.resume_measurements)
+                       diagnostic_captures=args.diagnostic_captures, resume_measurements=args.resume_measurements,
+                       prior_execution_identities=args.prior_execution_identity,
+                       prior_legacy_families=args.prior_legacy_family)
         output = mode_output(profile.record(), args.mode, args.interval)
         argv = profiling.profile_command(run_profile, argv, raw_path=output/'profile-tree.raw',
                                          executable=args.profile_tool)

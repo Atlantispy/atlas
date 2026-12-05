@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev165 - 2026-12-05
+
+- Add shared stage save-point primitives (`atlas_shared.execution.save_points` with `FramedLog` committed batches, `DirectoryLock`, and version-free runtime compatibility keys), persist verified moving-interface measures incrementally in `<compat>.interfaces.log`, add explicit `--prior-execution-identity` / `--prior-legacy-family` cross-version restore for queries and enclosures, and retain self-verifying query saves across unclean interval stops.
+
 ## 0.1.0.dev164 - 2026-12-05
 
 - Calibrate handback worker slowdown at batch receive (`HANDBACK_MAX_SCALE`), trim calibrated pending handback frontiers by one target batch ahead of parent arrival, replace terminal handback probation stops with recoverable pauses, size interface child bookings to `ALE_CHILD_BYTES` (`320 MiB`), and gate worker admission on median CPU load samples.

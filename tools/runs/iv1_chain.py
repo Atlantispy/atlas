@@ -1644,6 +1644,11 @@ class Chain:
         require(not keeps or type(reason) is str and bool(reason.strip()),
                 'package change: keeps_queries true needs keeps_queries_reason, the fix reviewer\'s reason '
                 '(review N-6)')
+        keeps_e = change.get('keeps_enclosure', False)                      # the saved enclosures, as keeps_queries
+        require(type(keeps_e) is bool, 'package change: keeps_enclosure must be true or false')
+        reason_e = change.get('keeps_enclosure_reason')
+        require(not keeps_e or type(reason_e) is str and bool(reason_e.strip()),
+                'package change: keeps_enclosure true needs keeps_enclosure_reason, the reason of the fix reviewer')
         keeps_m = change.get('keeps_measurements', False)                   # S-1 (F-6), as keeps_queries
         require(type(keeps_m) is bool, 'package change: keeps_measurements must be true or false')
         reason_m = change.get('keeps_measurements_reason')
@@ -1689,6 +1694,7 @@ class Chain:
                 'files': files, 'earlier_tree_sha256': then_tree, 'earlier_profile': profile,
                 'runtime_identity': earlier_identity, 'reader_files_only': only,
                 'keeps_queries': keeps, 'keeps_queries_reason': reason if keeps else None,       # KQ
+                'keeps_enclosure': keeps_e, 'keeps_enclosure_reason': reason_e if keeps_e else None,
                 'keeps_measurements': keeps_m, 'keeps_measurements_reason': reason_m if keeps_m else None}   # S-1
 
     def brand(self, change):
@@ -1702,6 +1708,7 @@ class Chain:
             'earlier_tree_sha256': change['earlier_tree_sha256'], 'earlier_profile_sha256': change['earlier_profile']['sha256'],
             'reader_files_only': change['reader_files_only'], 'keeps_queries': change['keeps_queries'],   # KQ
             'keeps_queries_reason': change['keeps_queries_reason'],
+            'keeps_enclosure': change['keeps_enclosure'], 'keeps_enclosure_reason': change['keeps_enclosure_reason'],
             'keeps_measurements': change['keeps_measurements'],                                          # S-1
             'keeps_measurements_reason': change['keeps_measurements_reason']}
         if 'execution_identity' in change:
@@ -2021,6 +2028,19 @@ class Chain:
         self.env['ATLAS_CHAIN_ROOT_MEASUREMENTS'] = json.dumps([self.profile_sha, str(source)])
         return ('--resume-measurements', str(source))
 
+    def earlier_save_words(self, mode):
+        """An interval producer across a package change reads the earlier build's saves only as that change's
+        record allows: the build is named by the execution identity its own journal recorded, with each family
+        the record keeps. Journaled as added_argv, never part of the compared command."""
+        change = self.package_change
+        families = [] if change is None or MODE[mode] != 'interval' else [
+            family for family in ('query', 'enclosure')
+            if change[{'query': 'keeps_queries', 'enclosure': 'keeps_enclosure'}[family]]]
+        if not families:
+            return ()
+        return ('--prior-execution-identity', change['runtime_identity'],
+                *(word for family in families for word in ('--prior-legacy-family', family)))
+
     def seed_words(self, mode, seed):
         """D-3 (decision 726): step 5 across a package change other than reader files only keeps its seed and names
         the earlier profile, which P-2 has verified against the earlier journal. Journaled as added_argv."""
@@ -2196,8 +2216,13 @@ class Chain:
                 require(not changed, f'{label} files changed or vanished since the last reused step: {changed[:5]}')
                 found = {unit: {name: size for name, size in now.items() if name == unit or name.startswith(unit+'/')}
                          for unit in leftover_units(root, kept)}
-            if (label == 'queries' and found and not final and self.partial_stop is None and
-                    (self.package_change is None or self.package_change['keeps_queries'])
+            # Each saved result is verified against its own request and digests when read, so the saves of a
+            # producer that failed are kept as those of one that stopped cleanly are. Any other unclean stop
+            # (a differing key, a torn or unreadable receipt, a guard) still moves them aside.
+            if (label == 'queries' and found and not final
+                    and self.partial_stop in (None, 'producer did not stop cleanly') and
+                    (self.package_change is None or self.package_change['keeps_queries']
+                     or self.package_change['keeps_enclosure'])
                     and self.config.get('keep_query_leftovers') is True):
                 self.journal['kept_query_leftovers'] = sum(len(files) for files in found.values())  # decision 267
                 continue
@@ -2469,7 +2494,8 @@ class Chain:
             self.log_reused(entry)
         else:
             entry = self.run(name, argv, expected_outputs, peak,
-                             [*self.seed_words(mode, seed), *self.producer_profile_words])   # D-3
+                             [*self.seed_words(mode, seed), *self.earlier_save_words(mode),
+                              *self.producer_profile_words])   # D-3
         receipt, producer_sha = self.producer_checks(mode, entry, seed)
         self.passed(entry)
         if self.config.get('stop_after') == name:                          # r20: the step limit
@@ -2660,7 +2686,8 @@ class Chain:
             record['free_cores_at_launch'] = machine_at_launch(self.config)
             record['start_utc'] = utc()
             producer = start('producer', producer_argv, run, producer_name,
-                             [*self.seed_words(mode, seed), *measurements, *self.producer_profile_words])
+                             [*self.seed_words(mode, seed), *self.earlier_save_words(mode), *measurements,
+                              *self.producer_profile_words])
             args, _ = self.booking('reader-'+mode)
             began = time.monotonic()
             try:
@@ -3273,7 +3300,8 @@ class MixedRestart:
         require([step['step'] for step in old] == expected_steps[:len(old)] and len(accepted) == len(old)
                 and len(old) % 4 == 0,
                 'protected restart needs original runner, seal, verdict and adoption pins for every active generation')
-        require(not os.path.lexists(chain.queries) or chain.package_change['keeps_queries'],
+        require(not os.path.lexists(chain.queries) or chain.package_change['keeps_queries']
+                or chain.package_change['keeps_enclosure'],
                 'existing query tree lacks the reviewed retention binding')
         aside = next(path for index in range(1, 10000)
                      if not os.path.lexists(path := chain.attempt.parent/f'resume-aside-{index}'))

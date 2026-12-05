@@ -9,16 +9,16 @@ from concurrent.futures import CancelledError
 import hashlib
 import json
 import os
-from pathlib import Path
 import struct
 import uuid
 from typing import cast
 
 from atlas_shared.errors import AtlasError
+from atlas_shared.execution import save_points as SP
 from atlas_tectonics.integration.geometry import differential_geometry as G
-from atlas_tectonics.integration.parallel.binding import capture_runtime, canonical, request_fields
+from atlas_tectonics.integration.parallel.binding import REQUEST_FIELDS, capture_runtime, request_fields
 from atlas_tectonics.integration.parallel.results import (
-    raw_capacity, validation_capacity,
+    _interface_facts, raw_capacity, validation_capacity,
 )
 from atlas_tectonics.integration.geometry.component_volume_batch import _QueryArena, _QueryFailureOwner
 
@@ -31,6 +31,17 @@ OWNER_BYTES = 262144
 SCHEMA = 'private.completed-endpoint-query.v1'
 ENCLOSURE_SCHEMA = 'private.completed-enclosure.v1'
 MAX_ENCLOSURE_INDEX = 16 << 20
+# What each family of saved results promises. A landing that changes the numbers a family produces raises
+# that family's contract, which retires its saves; the package version is in no key.
+ENDPOINT_QUERY_CONTRACT = 'atlas.endpoint-query-save.v1'
+INTERFACE_QUERY_CONTRACT = 'atlas.moving-interface-save.v1'
+ENCLOSURE_SAVE_CONTRACT = 'atlas.spatial-ale-enclosure-save.v1'
+# The contracts whose results the builds before these keys also produced: only while a family is still at
+# this contract may a named earlier build's saves of it be read.
+LEGACY_CONTRACTS = {'query': 'atlas.endpoint-query-save.v1', 'enclosure': 'atlas.spatial-ale-enclosure-save.v1'}
+INTERFACE_SCHEMA = 'private.completed-interface-query.v1'
+INTERFACE_LOG = dict(magic=b'ATEIF01\n', commit_magic=b'ATEICMT\n', max_binding=MAX_BINDING, max_payload=MAX_PAYLOAD)
+INTERFACE_SUFFIX = '.interfaces.log'
 # Publish completed misses in bounded groups.
 HOLD_ENTRIES = 64
 # 64 x 22,096, the median work_units of the b0 interval's 7,181 completed
@@ -47,20 +58,6 @@ def _room(held, budget, count, category):
     refusal and revoking no other owner."""
     if not held.enter_context(budget.try_reserve(count, category=category)):
         raise CheckpointRefused('no room on the ledger for '+category)
-
-
-def _plain_path(path, *, directory=False):
-    path = _absolute_path(path)
-    for item in (path, *path.parents):
-        item.lstat()
-    return path
-
-
-def _absolute_path(path):
-    value = os.path.abspath(os.fspath(path))
-    if os.name == 'nt' and not value.startswith('\\\\?\\'):
-        value = '\\\\?\\UNC\\'+value[2:] if value.startswith('\\\\') else '\\\\?\\'+value
-    return Path(value)
 
 
 def _work_units(budget, *, peak=False):
@@ -107,12 +104,17 @@ class EndpointCheckpoints:
     """
     SPLIT_MAX_KEYS = 1 << 18  # the Tier 1 map bound, with max_entries (about 80 B per key, measured)
     def __init__(self, directory, *, context, budget, cancel=None, routine_poll=None,
-                 max_store_bytes=1 << 30, max_entries=100000, storage='files'):
+                 max_store_bytes=1 << 30, max_entries=100000, storage='files',
+                 prior_execution_identities=(), prior_legacy_families=frozenset()):
         if (type(max_store_bytes) is not int or max_store_bytes < HEADER.size
                 or type(max_entries) is not int or max_entries < 1):
             raise ValueError('explicit positive checkpoint disk limits required')
+        # An earlier build's saves are read only when its identity and the families to read are both named.
+        self._prior, self._legacy_families = tuple(prior_execution_identities), frozenset(prior_legacy_families)
+        if bool(self._prior) != bool(self._legacy_families) or not self._legacy_families <= LEGACY_CONTRACTS.keys():
+            raise CheckpointRefused('an earlier build and the families of its saves to read are named together')
         self.storage, self._compact = storage, None
-        self.directory = _absolute_path(directory)
+        self.directory = SP.absolute_path(directory)
         self.context, self.budget, self.cancel = context, budget, cancel
         self._routine_poll = routine_poll
         self.max_store_bytes, self.max_entries = max_store_bytes, max_entries
@@ -120,9 +122,14 @@ class EndpointCheckpoints:
         self._memory = ExitStack()
         self._owner = _QueryFailureOwner(self._memory)
         self._active = self._closed = False
-        self._pending = self._runtime = None
-        self._runtime_digest = None
+        self._pending = self._runtime_digest = None
+        self._legacy_digests, self.provenance = (), None
         self._last_completed = None
+        # The moving-interface log of this runtime and contract: opened at entry if present, else at first save.
+        self._interface_log = self._interface_path = self._interface_pending = None
+        self.interface_compat_key = self.last_interface_completed = None
+        self.interface_hits = self.interface_misses = self.interface_written = 0
+        self.interface_entries_at_open = 0
         self._used = self._entries = 0
         self.hits = self.misses = self.written = self.incomplete = 0
         self.full_checks = self.cached_checks = 0
@@ -148,27 +155,46 @@ class EndpointCheckpoints:
             _ledger_limits(self.budget)
             self._memory.enter_context(self.budget.reserve(
                 OWNER_BYTES, category='endpoint-checkpoint-owner'))
-            self._runtime = canonical(capture_runtime(self.context))
+            captured = capture_runtime(self.context)
+            runtime, seed = captured['execution_runtime'], captured['interpreter_seed']
+            # Taken once for the open. The build is kept as provenance and is in no key.
+            self._runtime_digest = SP.runtime_compat_digest({'backend': self.context.backend, **runtime}, seed)
+            self.provenance = {'execution_identity': captured['execution_identity']}
+            self._legacy_families = frozenset(
+                family for family in self._legacy_families
+                if LEGACY_CONTRACTS[family] == {'query': ENDPOINT_QUERY_CONTRACT, 'enclosure': ENCLOSURE_SAVE_CONTRACT}[family])
+            if self._legacy_families:
+                self._legacy_digests = tuple(SP.legacy_runtime_digest(prior, runtime, seed) for prior in self._prior)
             self.full_checks = 1
-            self.directory = _plain_path(self.directory, directory=True)
-            lock = self.directory / 'owner.lock'
-            if lock.exists():
-                _plain_path(lock)
-            self._lock = open(lock, 'a+b', buffering=0)
-            self._stack.callback(self._lock.close)
-            if os.name == 'nt':
-                import msvcrt
-                self._lock.seek(0)
-                msvcrt.locking(self._lock.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(self._lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.directory = SP.plain_path(self.directory, directory=True)
+            self._lock = self._stack.enter_context(SP.DirectoryLock(self.directory))
+            self.interface_compat_key = hashlib.sha256(SP.canonical(
+                {'schema': INTERFACE_QUERY_CONTRACT, 'runtime_sha256': self._runtime_digest})).hexdigest()
+            self._interface_path = self.directory/(self.interface_compat_key+INTERFACE_SUFFIX)
             committed = 0
             with os.scandir(self.directory) as entries:
                 for entry in entries:
                     if entry.name == 'owner.lock':
                         continue
-                    info = _plain_path(entry.path).stat()
+                    info = SP.plain_path(entry.path).stat()
+                    if entry.name.endswith(INTERFACE_SUFFIX):
+                        # A log counts by the results it holds. Only this open's own log is opened for writing;
+                        # one of another runtime or contract is counted and left exactly as it is.
+                        try:
+                            if entry.name == self._interface_path.name:
+                                log = self._interface_log = SP.FramedLog(self._interface_path, **INTERFACE_LOG).open()
+                                self._stack.callback(log.close)
+                                self.interface_entries_at_open = log.entry_count
+                                self._entries += log.entry_count
+                                self._used += log.file_bytes
+                            else:
+                                self._entries += SP.FramedLog.count_retained(entry.path, **INTERFACE_LOG)
+                                self._used += info.st_size
+                        except SP.SavePointCorrupt as error:
+                            raise CheckpointRefused(str(error)) from None
+                        if self._used > self.max_store_bytes or self._entries > self.max_entries:
+                            raise CheckpointRefused('checkpoint store exceeds configured disk bounds')
+                        continue
                     self._used += info.st_size
                     # Column-store rows (and its recovery journal) are counted
                     # by that backend; a hot journal is not an extra query.
@@ -191,7 +217,7 @@ class EndpointCheckpoints:
         compact, self._compact = self._compact, None
         if compact is not None:
             compact.close()
-        self._pending = self._runtime = None
+        self._pending = self._interface_pending = self._interface_log = None
         self._seen = {}
         self.context = self.budget = self.cancel = self._routine_poll = None
         self._stack.close()
@@ -211,11 +237,25 @@ class EndpointCheckpoints:
 
     @property
     def unflushed(self):
-        return len(self._held)
+        log = self._interface_log
+        return len(self._held)+(0 if log is None else log.pending_entries)
+
+    @property
+    def interfaces(self):
+        """The moving-interface saves of this open, for the run's record."""
+        log = self._interface_log
+        return dict(hits=self.interface_hits, misses=self.interface_misses, written=self.interface_written,
+                    incomplete=0,      # an unmet measure is refused by its caller and never reaches a save
+                    unflushed=0 if log is None else log.pending_entries,
+                    entries_at_open=self.interface_entries_at_open, compat_key=self.interface_compat_key,
+                    log_bytes=0 if log is None else log.file_bytes,
+                    truncated_tail_bytes=0 if log is None else log.truncated_tail_bytes)
 
     def flush(self):
         """Publish every held completed miss after ONE fresh strict check."""
-        if not self._held:
+        log = self._interface_log
+        waiting = 0 if log is None else log.pending_entries
+        if not self._held and not waiting:
             return
         try:
             self._check()
@@ -223,6 +263,10 @@ class EndpointCheckpoints:
             # A refused check drops its group, never retried: base never publishes a refused record.
             # The partial files stay, already counted, as after a stopped process.
             self._held, self._held_work = {}, 0
+            if waiting:
+                self._entries -= waiting
+                self._used -= log.pending_bytes+SP.COMMIT.size
+                log.drop()
             raise
         while self._held:
             key, (partial, path) = next(iter(self._held.items()))
@@ -230,6 +274,8 @@ class EndpointCheckpoints:
             del self._held[key]
             self.written += 1
         self._held_work = 0
+        if waiting:
+            self.interface_written += log.flush()     # its commit record was counted with the batch's first frame
 
     @property
     def last_completed(self):
@@ -280,14 +326,12 @@ class EndpointCheckpoints:
         request_fields(request)
         actual_input = support.support_id
         limits = _ledger_limits(budget)
-        if self._runtime_digest is None:
-            self._runtime_digest = hashlib.sha256(self._runtime).hexdigest()
-        binding = canonical(dict(schema=SCHEMA, request=request,
-            input_sha256=actual_input, runtime_sha256=self._runtime_digest,
-            positive_witness=True, relative_error=None, ledger_ancestry=limits))
+        binding, key = SP.producer_save_key(
+            schema=SCHEMA, contract=ENDPOINT_QUERY_CONTRACT, runtime_sha256=self._runtime_digest,
+            ledger_ancestry=limits, request=request,
+            inputs={'input_sha256': actual_input, 'positive_witness': True, 'relative_error': None})
         if len(binding) > MAX_BINDING:
             raise CheckpointRefused('endpoint request exceeds checkpoint binding bound')
-        key = hashlib.sha256(binding).hexdigest()
         if key in self._held:
             self.flush()
         self._pending = (binding, key, False)
@@ -296,6 +340,15 @@ class EndpointCheckpoints:
                        self._compact.read(binding, key, arena))
             if payload is None:
                 payload = self._read_file(binding, key, arena)
+            if payload is None and 'query' in self._legacy_families:
+                # The named earlier build's save of this request, under the key that build wrote. Read only.
+                for digest in self._legacy_digests:
+                    earlier = SP.canonical(dict(schema=SCHEMA, request=request,
+                        input_sha256=actual_input, runtime_sha256=digest,
+                        positive_witness=True, relative_error=None, ledger_ancestry=limits))
+                    payload = self._read_file(earlier, hashlib.sha256(earlier).hexdigest(), arena)
+                    if payload is not None:
+                        break
             if payload is None:
                 self.misses += 1
                 return None
@@ -338,19 +391,29 @@ class EndpointCheckpoints:
         from time import perf_counter, process_time
         from atlas_shared.execution import byte_frames
         begun, cpu = perf_counter(), process_time()
-        if self._runtime_digest is None:
-            self._runtime_digest = hashlib.sha256(self._runtime).hexdigest()
-        binding = canonical(dict(schema=ENCLOSURE_SCHEMA, request=request, runtime_sha256=self._runtime_digest,
-                                 ledger_ancestry=_ledger_limits(budget)))
-        key = hashlib.sha256(binding).hexdigest()
+        limits = _ledger_limits(budget)
+        binding, key = SP.producer_save_key(
+            schema=ENCLOSURE_SCHEMA, contract=ENCLOSURE_SAVE_CONTRACT, runtime_sha256=self._runtime_digest,
+            ledger_ancestry=limits, request=request)
         # The work ledger's level as the enclosure starts: its rise by the end is the envelope a later hit admits.
         index_path, bounds_path = self._enclosure_paths(key)
         self._enclosure = (binding, key, _work_units(budget), index_path, bounds_path)
+        earlier = False
         try:
             if not index_path.exists() or not bounds_path.exists():
-                self.enclosure = dict(status='miss', key=key, reason='no completed save for this request')
-                return None
-            _plain_path(index_path), bounds_path.lstat()      # one directory: its parents are checked once
+                for digest in self._legacy_digests if 'enclosure' in self._legacy_families else ():
+                    # The named earlier build's save of this request, under the key that build wrote. Read only:
+                    # a save made by this open still goes under the key above.
+                    binding = SP.canonical(dict(schema=ENCLOSURE_SCHEMA, request=request, runtime_sha256=digest,
+                                             ledger_ancestry=limits))
+                    index_path, bounds_path = self._enclosure_paths(hashlib.sha256(binding).hexdigest())
+                    if index_path.exists() and bounds_path.exists():
+                        earlier = True
+                        break
+                else:
+                    self.enclosure = dict(status='miss', key=key, reason='no completed save for this request')
+                    return None
+            SP.plain_path(index_path), bounds_path.lstat()      # one directory: its parents are checked once
             with ExitStack() as held:
                 # Sizes are taken from the frames' headers and admitted before anything is expanded or parsed. For
                 # the index, opened once: its bytes, their parsed rows and the surface table built from them
@@ -386,7 +449,7 @@ class EndpointCheckpoints:
             return None
         self.enclosure = dict(status='restored', key=key, bounds_bytes=size, surfaces=len(surfaces),
                               admitted_work_units=work, seconds=round(perf_counter()-begun, 3),
-                              cpu_seconds=round(process_time()-cpu, 3),
+                              cpu_seconds=round(process_time()-cpu, 3), from_earlier_build=earlier,
                               work='admitted_work_units is the saved enclosure\'s envelope, reserved during adoption and '
                                    'not executed; seconds and cpu_seconds are what this restore actually cost')
         self._enclosure = None
@@ -433,7 +496,7 @@ class EndpointCheckpoints:
                     stored = byte_frames.write(bounds_path, encoded, digest=False)['stored_bytes']
                     self._entries += 1
                     self._used += stored
-                index = canonical(dict(schema=ENCLOSURE_SCHEMA, binding=binding.decode('ascii'),
+                index = SP.canonical(dict(schema=ENCLOSURE_SCHEMA, binding=binding.decode('ascii'),
                     bounds_bytes=len(encoded), work_units=work,
                     # The identifier, only where this process has already taken it: no pass is made for it.
                     bounds_id=getattr(bounds, '_content_id', None),
@@ -460,15 +523,103 @@ class EndpointCheckpoints:
             info = path.lstat()
         except FileNotFoundError:
             return None
-        _plain_path(path)
+        SP.plain_path(path)
         arena.stack.enter_context(self.budget.reserve(
             raw_capacity(info.st_size), category='endpoint-checkpoint-read'))
         with open(path, 'rb') as source:
             header = source.read(HEADER.size)
+            if len(header) != HEADER.size:
+                raise CheckpointRefused('a saved query is cut short: '+path.name)
             magic, bound_size, size, bound_hash, result_hash = HEADER.unpack(header)
-            source.read(bound_size)
+            # The stated lengths are checked against the file's size, which is what was reserved, before any read.
+            if (magic != MAGIC or not 0 < bound_size <= MAX_BINDING or not 0 < size <= MAX_PAYLOAD
+                    or info.st_size != HEADER.size+bound_size+size):
+                raise CheckpointRefused('a saved query has a damaged header: '+path.name)
+            bound = source.read(bound_size)
             payload = source.read(size)
+        # A name is its binding's key, so these hold for every file this store wrote: anything else is damage.
+        if (len(bound) != bound_size or len(payload) != size or bound != binding
+                or hashlib.sha256(bound).digest() != bound_hash or hashlib.sha256(payload).digest() != result_hash):
+            raise CheckpointRefused('a saved query does not match its request or its own digests: '+path.name)
         return payload
+
+    def interface_before(self, support, other_support, request, budget):
+        """The saved measure of exactly this moving-interface request and its supports, else None.
+
+        Called before any worker claim or support decode. A hit is admitted against the ledger as a completed
+        query's is, and issued from its saved bytes.
+        """
+        self.last_interface_completed = self._interface_pending = None
+        self._live()
+        if request_fields(request) is not REQUEST_FIELDS:
+            raise CheckpointRefused('a moving-interface request is required')
+        binding, key = SP.producer_save_key(
+            schema=INTERFACE_SCHEMA, contract=INTERFACE_QUERY_CONTRACT, runtime_sha256=self._runtime_digest,
+            ledger_ancestry=_ledger_limits(budget), request=request,
+            inputs={'input_sha256': support.support_id,
+                    'other_input_sha256': None if other_support is None else other_support.support_id})
+        if len(binding) > MAX_BINDING:
+            raise CheckpointRefused('interface request exceeds checkpoint binding bound')
+        digest, log = hashlib.sha256(binding).digest(), self._interface_log
+        if log is not None and digest in log.pending_digests:
+            self.flush()
+        self._interface_pending = (binding, key, False)
+        with _QueryArena(budget) as arena:
+            size = None if log is None else log.size_of(digest)
+            if size is None:
+                self.interface_misses += 1
+                return None
+            arena.stack.enter_context(budget.reserve(raw_capacity(size), category='interface-checkpoint-read'))
+            try:
+                payload = log.read(binding, digest)
+            except SP.SavePointCorrupt as error:
+                raise CheckpointRefused(str(error)) from None
+            record = _decoded(payload, arena)
+            if (type(record) is not dict or record.get('met') is not True or _interface_facts(record) is None
+                    or any(record[name] != request[name] for name in REQUEST_FIELDS)):
+                raise CheckpointRefused('a saved interface measure is not of this request')
+            work = record['work_units']
+            if budget.max_predicate_work_units is None:
+                arena.stack.enter_context(budget.reserve(32*work, category='interface-checkpoint-work-envelope'))
+            else:
+                arena.stack.enter_context(budget.reserve_predicate_work(
+                    work, category='interface-checkpoint-work-envelope'))
+            self._check()
+            result = G._issue(G.DifferentialMeasure, record, budget)
+        self._interface_pending = (binding, key, True)
+        self.last_interface_completed = (key, True)
+        self.interface_hits += 1
+        return result
+
+    def interface_after(self, measure, work_units, budget):
+        """Hold the met measure just completed for the request of interface_before. No decode is made here."""
+        self._live()
+        pending, self._interface_pending = self._interface_pending, None
+        if pending is None:
+            return      # no lookup was made for this contact: nothing is owed
+        binding, key, hit = pending
+        if hit:
+            return
+        payload = measure._json
+        if type(payload) is not bytes or not 0 < len(payload) <= MAX_PAYLOAD:
+            raise CheckpointRefused('completed interface measure exceeds checkpoint payload bound')
+        if type(work_units) is not int or work_units < 0:
+            raise CheckpointRefused('a completed interface measure states its work')
+        log = self._interface_log
+        # A batch's commit record is counted with its first frame, so nothing else can take its room first.
+        size = SP.FRAME.size+len(binding)+len(payload)+(SP.COMMIT.size if log is None or not log.pending_entries else 0)
+        if self._entries+1 > self.max_entries or self._used+size > self.max_store_bytes:
+            raise CheckpointRefused('checkpoint disk quota exhausted')
+        if log is None:     # after the quota: a refused first save creates no file
+            log = self._interface_log = SP.FramedLog(self._interface_path, **INTERFACE_LOG).open()
+            self._stack.callback(log.close)
+        log.append(binding, payload)
+        self._entries += 1
+        self._used += size
+        self._held_work += work_units
+        self.last_interface_completed = (key, False)
+        if log.pending_entries >= SP.HOLD_ENTRIES or log.pending_bytes >= SP.HOLD_BYTES or self._held_work >= HOLD_WORK:
+            self.flush()
 
     def after(self, result, budget):
         """Called only on the exact result returned by the native query body."""

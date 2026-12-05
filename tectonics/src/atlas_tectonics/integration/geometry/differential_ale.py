@@ -751,13 +751,17 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
             end_volume_bounds_m3=[D._qtext(box.volume_m3)]*2)
         keep(cells[key])
 
-    def retain(measure):
+    interface_saves = _endpoint_checkpoints if hasattr(_endpoint_checkpoints, 'interface_before') else None
+
+    def retain(measure, *, save_interface=False):
         row = support_rows.measure_record(measure)
         if not row['met']:
             # Complete replay inputs use prepaid failure capacity. Their leases
             # remain live with the error/traceback until the writer is finished.
             keep(row)
             raise _unmet_measure_error(row, support_rows, budget)
+        if save_interface and interface_saves is not None:
+            interface_saves.interface_after(measure, row['work_units'], budget)
         # Retain the numerical evidence once; component/face rows refer to it.
         ident = D._effort_id(measure, row) if type(measure) is D.DifferentialMeasure else measure.measure_id
         if ident not in receipts:
@@ -890,7 +894,8 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
     if _observer is not None:
         _observer.mark('native-contacts')
 
-    ownership = _route_exterior_surfaces(components, component_keys, boxes, native_at, excluded_at,
+    try:
+        ownership = _route_exterior_surfaces(components, component_keys, boxes, native_at, excluded_at,
         _physical_boundary_index(step), stocks, streams,
         wall=lambda support, key, axis, end: retain(_compact_exterior_wall(support, key, axis, end,
             max_width_m3=stream_width, max_leaves=max_leaves, budget=budget,
@@ -898,8 +903,19 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
         interface=lambda support, key, name, **pair: retain(_compact_interface(support, key, name,
             max_width_m3=stream_width, max_leaves=max_leaves, budget=budget,
             _funded=_parallel.claim if _parallel is not None and not getattr(_parallel, 'closed', False)
-            else getattr(getattr(_observer, 'interface_batches', None), 'claim', None), **pair)),
+            else getattr(getattr(_observer, 'interface_batches', None), 'claim', None),
+            _checkpoint=interface_saves, **pair), save_interface=True),
         _parallel=_parallel, _observer=_observer)
+    except BaseException as error:
+        # The contacts finished before a failure are kept for the restart; the failure stays the failure.
+        if interface_saves is not None:
+            try:
+                interface_saves.flush()
+            except BaseException as late:
+                error.add_note('held interface saves were not written: %s: %s' % (type(late).__name__, late))
+        raise
+    if interface_saves is not None:
+        interface_saves.flush()
 
     # receipts stored without their counts; booked as the rows are (shared parts counted again).
     stripped_receipts = {k: D._without(r, D.DifferentialMeasure._EFFORT[1]) for k, r in receipts.items()}

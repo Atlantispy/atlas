@@ -1,0 +1,357 @@
+"""Keys, paths and an append-only framed log for saved stage results, shared by every domain.
+
+A saved result is found by what can change it: its request and inputs, its family's contract, the numerical
+runtime and the ledger limits. The package version is not part of a key; a caller records the producing
+build beside the result as provenance. No domain package is imported here.
+
+SPDX-License-Identifier: AGPL-3.0-only
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import struct
+
+from atlas_shared.errors import AtlasError
+
+_SHA256 = re.compile(r'[0-9a-f]{64}')
+FRAME = struct.Struct('<8sII32s32s')      # magic, binding length, payload length, sha256(binding), sha256(payload)
+COMMIT = struct.Struct('<8sQQI32s')       # magic, batch start, batch bytes, batch entries, batch digest
+HOLD_ENTRIES = 64
+HOLD_BYTES = 1 << 20
+
+
+class SavePointCorrupt(ValueError, AtlasError):
+    """A saved file is damaged in a way that is not an interrupted final write. Nothing is repaired."""
+
+
+class SavePointRefused(ValueError, AtlasError):
+    """A key, path or lock request that cannot be honoured."""
+
+
+def canonical(value):
+    """Sorted compact ASCII JSON; a non-finite float is refused."""
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('ascii')
+
+
+def absolute_path(path):
+    value = os.path.abspath(os.fspath(path))
+    if os.name == 'nt' and not value.startswith('\\\\?\\'):
+        value = '\\\\?\\UNC\\'+value[2:] if value.startswith('\\\\') else '\\\\?\\'+value
+    return Path(value)
+
+
+def plain_path(path, *, directory=None):
+    """The absolute path of an existing file or folder that is not itself a link or junction.
+
+    ``directory`` True requires a folder and False a regular file; None accepts either.
+    """
+    path = absolute_path(path)
+    for item in path.parents:
+        item.lstat()
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or os.path.isjunction(path):
+        raise SavePointRefused('a saved path may not be a link: '+str(path))
+    if directory is not None and not (stat.S_ISDIR if directory else stat.S_ISREG)(info.st_mode):
+        raise SavePointRefused('a saved path of the wrong kind: '+str(path))
+    return path
+
+
+def _plain_or_absent(path):
+    """Whether a file exists, as a plain file. An absent one has a plain folder; a link to nothing is refused."""
+    path = absolute_path(path)
+    try:
+        plain_path(path, directory=False)
+        return True
+    except FileNotFoundError:
+        if os.path.lexists(path):
+            raise SavePointRefused('a saved path may not be a link: '+str(path)) from None
+        plain_path(path.parent, directory=True)
+        return False
+
+
+def _sha256(value, label):
+    if type(value) is not str or _SHA256.fullmatch(value) is None:
+        raise SavePointRefused(label+' must be 64 lower-case hexadecimal characters')
+    return value
+
+
+def _runtime_parts(runtime, seed):
+    if (type(runtime) is not dict or not {'versions', 'binaries'} <= runtime.keys() <= {'backend', 'versions', 'binaries'}
+            or type(seed) is not dict or not seed):
+        raise SavePointRefused('an execution runtime record and an interpreter seed record are required')
+    return runtime, seed
+
+
+def runtime_compat_digest(runtime, seed):
+    """One digest of the numerical runtime and interpreter seed, taken once when a store opens."""
+    runtime, seed = _runtime_parts(runtime, seed)
+    return hashlib.sha256(canonical({'execution_runtime': runtime, 'interpreter_seed': seed})).hexdigest()
+
+
+def legacy_runtime_digest(prior_execution_identity, runtime, seed):
+    """The runtime digest an earlier build keyed its saves by, from that build's own recorded identity.
+
+    The identity comes from a named earlier attempt; none is ever written in source or found by a scan.
+    """
+    runtime, seed = _runtime_parts(runtime, seed)
+    if runtime.keys() != {'versions', 'binaries'}:
+        raise SavePointRefused('the earlier key holds the runtime record alone')
+    return hashlib.sha256(canonical({
+        'execution_identity': _sha256(prior_execution_identity, 'prior execution identity'),
+        'execution_runtime': runtime, 'interpreter_seed': seed})).hexdigest()
+
+
+def producer_save_key(*, schema, contract, runtime_sha256, ledger_ancestry, request, inputs=None):
+    """(binding bytes, key) of a result its producer saves: no package version and no build identity."""
+    if type(schema) is not str or not schema or type(contract) is not str or not contract:
+        raise SavePointRefused('a save key needs a schema and a contract')
+    binding = canonical({'schema': schema, 'contract': contract,
+                         'runtime_sha256': _sha256(runtime_sha256, 'runtime digest'),
+                         'ledger_ancestry': ledger_ancestry, 'request': request, 'inputs': inputs})
+    return binding, hashlib.sha256(binding).hexdigest()
+
+
+class DirectoryLock:
+    """The one writer of a save folder, held through ``owner.lock`` until closed or the process ends."""
+
+    def __init__(self, directory):
+        self.path = plain_path(directory, directory=True)/'owner.lock'
+        self._file = None
+
+    def __enter__(self):
+        _plain_or_absent(self.path)
+        self._file = open(self.path, 'a+b', buffering=0)
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                self._file.seek(0)
+                msvcrt.locking(self._file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self._file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BaseException:
+            self.close()
+            raise
+        return self
+
+    def close(self):
+        if self._file is not None:
+            self._file.close()
+            self._file = None
+
+    def __exit__(self, *_):
+        self.close()
+
+
+class FramedLog:
+    """Append-only saved results in one file: self-describing frames, written in committed batches.
+
+    Each flush writes its frames and one commit record, then syncs once. Opening reads the whole file in
+    order and checks every frame. A final write the process did not finish is cut off; any other damage
+    raises SavePointCorrupt and leaves the file as it is. The caller holds the folder's DirectoryLock.
+    """
+
+    def __init__(self, path, *, magic, commit_magic, max_binding, max_payload):
+        if len(magic) != 8 or len(commit_magic) != 8 or magic == commit_magic:
+            raise SavePointRefused('a framed log needs two distinct eight-byte marks')
+        self.path = absolute_path(path)
+        self.magic, self.commit_magic = magic, commit_magic
+        self.max_binding, self.max_payload = max_binding, max_payload
+        self._file = None
+        self._index = {}
+        self._pending = []
+        self.pending_digests = set()
+        self.pending_bytes = 0
+        self.entry_count = self.file_bytes = self.truncated_tail_bytes = 0
+
+    @property
+    def pending_entries(self):
+        return len(self._pending)
+
+    def frame_bytes(self, binding, payload):
+        return FRAME.size+len(binding)+len(payload)
+
+    def _commit(self, start, size, digests):
+        head = struct.pack('<QQI', start, size, len(digests))
+        mark = hashlib.sha256(b'commit\0'+head+b''.join(digests)).digest()
+        return COMMIT.pack(self.commit_magic, start, size, len(digests), mark)
+
+    def _frame_at(self, data, at):
+        """(binding, payload, key digest, payload digest, length) of the whole frame at data[at:], else None."""
+        if len(data)-at < FRAME.size:
+            return None
+        magic, blen, plen, key, mark = FRAME.unpack_from(data, at)
+        if magic != self.magic or not 0 < blen <= self.max_binding or not 0 < plen <= self.max_payload:
+            return None
+        end = at+FRAME.size+blen+plen
+        if end > len(data):
+            return None
+        binding, payload = data[at+FRAME.size:at+FRAME.size+blen], data[at+FRAME.size+blen:end]
+        if hashlib.sha256(binding).digest() != key or hashlib.sha256(payload).digest() != mark:
+            return None
+        return binding, payload, key, mark, end-at
+
+    def _scan(self, file, size):
+        """Index every checked frame. Returns (offset reached, digests of frames not yet committed)."""
+        window = HOLD_BYTES+COMMIT.size+FRAME.size+self.max_binding+self.max_payload
+        offset = start = 0
+        digests = []
+        while offset < size:
+            file.seek(offset)
+            head = file.read(FRAME.size)
+            if head[:8] == self.commit_magic and len(head) >= COMMIT.size:
+                _, begun, length, entries, mark = COMMIT.unpack_from(head)
+                if (not digests or begun != start or length != offset-start or entries != len(digests)
+                        or self._commit(begun, length, digests) != head[:COMMIT.size]):
+                    raise SavePointCorrupt('a commit record does not match the frames before it: '+str(self.path))
+                offset += COMMIT.size
+                start, digests = offset, []
+                continue
+            if len(head) == FRAME.size and head[:8] == self.magic:
+                _, blen, plen, key, mark = FRAME.unpack(head)
+                total = FRAME.size+blen+plen
+                if 0 < blen <= self.max_binding and 0 < plen <= self.max_payload and offset+total <= size:
+                    body = file.read(blen+plen)
+                    if hashlib.sha256(body[:blen]).digest() != key or hashlib.sha256(body[blen:]).digest() != mark:
+                        raise SavePointCorrupt('a saved frame does not match its digests: '+str(self.path))
+                    self._index[key] = (offset, blen, plen)
+                    digests.append(key+mark)
+                    self.entry_count += 1
+                    offset += total
+                    continue
+            # Not a whole record. It is an unfinished final write only if it lies within one flush of the
+            # end, begins as a record would, and no whole record follows it.
+            file.seek(offset)
+            tail = file.read(window+1)
+            if len(tail) > window:
+                raise SavePointCorrupt('damage before the final write: '+str(self.path))
+            if tail.strip(b'\0'):
+                first = tail[:8]
+                if not (self.magic.startswith(first) or self.commit_magic.startswith(first)):
+                    raise SavePointCorrupt('an unreadable record: '+str(self.path))
+                if first == self.magic and len(tail) >= FRAME.size:
+                    _, blen, plen, key, _ = FRAME.unpack_from(tail)
+                    if not (0 < blen <= self.max_binding and 0 < plen <= self.max_payload):
+                        raise SavePointCorrupt('a frame header with impossible lengths: '+str(self.path))
+                    if len(tail) >= FRAME.size+blen and hashlib.sha256(tail[FRAME.size:FRAME.size+blen]).digest() != key:
+                        raise SavePointCorrupt('a frame header that does not match its binding: '+str(self.path))
+                for mark in (self.magic, self.commit_magic):
+                    at = tail.find(mark, 1)
+                    while at >= 0:
+                        whole = (self._frame_at(tail, at) is not None if mark == self.magic
+                                 else len(tail)-at >= COMMIT.size)
+                        if whole:
+                            raise SavePointCorrupt('a whole record follows a damaged one: '+str(self.path))
+                        at = tail.find(mark, at+1)
+            self.truncated_tail_bytes = size-offset
+            break
+        return offset, start, digests
+
+    def open(self):
+        """Open for appending, creating the file if absent; cut an unfinished final write."""
+        self._file = open(self.path, 'r+b' if _plain_or_absent(self.path) else 'x+b', buffering=0)
+        try:
+            size = os.fstat(self._file.fileno()).st_size
+            offset, start, digests = self._scan(self._file, size)
+            self._file.seek(offset)
+            changed = offset != size
+            if changed:
+                self._file.truncate(offset)
+            if digests:       # whole frames whose commit record was not reached: they are checked; commit them
+                self._write(self._commit(start, offset-start, digests))
+                offset += COMMIT.size
+            if changed or digests:
+                os.fsync(self._file.fileno())
+            self.file_bytes = offset
+        except BaseException:
+            self.close()
+            raise
+        return self
+
+    @classmethod
+    def count_retained(cls, path, **marks):
+        """Entries of a log this process does not write, checked as open() checks them. Changes nothing."""
+        log = cls(path, **marks)
+        with open(plain_path(log.path, directory=False), 'rb') as file:
+            log._scan(file, os.fstat(file.fileno()).st_size)
+        return log.entry_count
+
+    def _write(self, data):
+        view = memoryview(data)
+        while view:
+            count = os.write(self._file.fileno(), view)
+            if count <= 0:
+                raise OSError('short save write')
+            view = view[count:]
+
+    def append(self, binding, payload):
+        """Hold one result for the next flush."""
+        if self._file is None:
+            raise SavePointRefused('this log is closed or a write to it failed')
+        if not 0 < len(binding) <= self.max_binding or not 0 < len(payload) <= self.max_payload:
+            raise SavePointRefused('a framed entry outside its size bounds')
+        key, mark = hashlib.sha256(binding).digest(), hashlib.sha256(payload).digest()
+        self._pending.append((key, mark, FRAME.pack(self.magic, len(binding), len(payload), key, mark), binding, payload))
+        self.pending_digests.add(key)
+        self.pending_bytes += self.frame_bytes(binding, payload)
+
+    def drop(self):
+        """Forget the held results, unwritten. Returns them."""
+        pending, self._pending, self.pending_digests, self.pending_bytes = self._pending, [], set(), 0
+        return pending
+
+    def flush(self, check=None):
+        """Write the held results as one committed batch. A refusing check drops them unwritten."""
+        if not self._pending:
+            return 0
+        pending = self.drop()
+        if check is not None:
+            check()
+        if self._file is None:
+            raise SavePointRefused('this log is closed or a write to it failed')
+        start = at = self.file_bytes
+        parts, index = [], {}
+        for key, mark, head, binding, payload in pending:
+            parts += (head, binding, payload)
+            index[key] = (at, len(binding), len(payload))
+            at += len(head)+len(binding)+len(payload)
+        parts.append(self._commit(start, at-start, [key+mark for key, mark, *_ in pending]))
+        try:
+            self._file.seek(start)
+            self._write(b''.join(parts))
+            os.fsync(self._file.fileno())
+        except BaseException:
+            self.close()      # what reached the file is unknown: the next open checks it
+            raise
+        self._index.update(index)
+        self.entry_count += len(pending)
+        self.file_bytes = at+COMMIT.size
+        return len(pending)
+
+    def size_of(self, key_digest):
+        """The whole frame's bytes for a saved key, or None: what a caller reserves before read()."""
+        found = self._index.get(key_digest)
+        return None if found is None else FRAME.size+found[1]+found[2]
+
+    def read(self, binding, key_digest):
+        """The saved payload of exactly this binding, or None."""
+        found = self._index.get(key_digest)
+        if found is None or self._file is None:
+            return None
+        offset, blen, plen = found
+        self._file.seek(offset)
+        data = self._file.read(FRAME.size+blen+plen)
+        frame = self._frame_at(data, 0)
+        if frame is None or frame[0] != binding:
+            raise SavePointCorrupt('a saved frame changed after it was checked: '+str(self.path))
+        return frame[1]
+
+    def close(self):
+        if self._file is not None:
+            self._file.close()
+            self._file = None

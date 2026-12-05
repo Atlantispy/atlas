@@ -594,24 +594,37 @@ def interface(support, logical_cell_id, constraint_name, **kwargs):
     decoded: an answered contact decodes nothing here. Its worker ran the whole body on supports whose
     identities are the hashes of the bytes it was sent, and the dispatch compares those carried
     identities with this request before it answers. Unanswered, the serial body runs and does not ask
-    again. Every other input converts first."""
+    again. Every other input converts first.
+
+    ``_checkpoint`` is a store of completed interface measures, asked under the same one request and before
+    the dispatch: a saved contact claims no worker and decodes nothing. The caller saves a completed miss."""
+    saves = kwargs.pop('_checkpoint', None)
+    saves = saves if hasattr(saves, 'interface_before') else None
     funded, other = kwargs.get('_funded'), kwargs.get('other_support')
-    if funded is not None and not kwargs.get('_screen_only') and all(
+    if (saves is not None or funded is not None) and not kwargs.get('_screen_only') and all(
             type(s) is CompactSupport and
             _verified_v2_ref(s._ref, s._resource, s.support_id, s.encoded_size, marked=False)[0]
             for s in ((support,) if other is None else (support, other))):
         D, header, budget = P._native(), support._header.value, kwargs['budget']
         other_cell = kwargs.get('other_logical_cell_id')
-        answer = funded(D.interface_request(support.support_id, header['interval_id'], header['start_time_s'],
+        request = D.interface_request(support.support_id, header['interval_id'], header['start_time_s'],
             header['end_time_s'], logical_cell_id, constraint_name, None if other is None else other.support_id,
-            other_cell, D._qtext(D.W._q(kwargs['max_width_m3'])), kwargs['max_leaves']), budget)
+            other_cell, D._qtext(D.W._q(kwargs['max_width_m3'])), kwargs['max_leaves'])
+        answer = None
+        if saves is not None:
+            answer = saves.interface_before(support, other, request, budget)
+            saves = None    # asked: the body below does not ask again
+        if answer is None and funded is not None:
+            answer = funded(request, budget)
+            if answer is not None:
+                from atlas_tectonics.integration.parallel.results import adopt
+                answer = adopt(D.DifferentialMeasure, answer, budget)
+            kwargs['_funded'] = None
         if answer is not None:
             if D._GEOMETRY_PROGRESS is not None:
                 D._GEOMETRY_PROGRESS.start('interface', support.support_id, logical_cell_id, constraint_name,
                                            other=other_cell)
-            from atlas_tectonics.integration.parallel.results import adopt
-            return adopt(D.DifferentialMeasure, answer, budget)
-        kwargs['_funded'] = None
+            return answer
     with ExitStack() as held:
         primary = _interface_operand(support, held)     # first, as the body reads them: the store's recency
         if other is support and type(support) is CompactSupport and getattr(primary, '_v2_memo_key', None) is not None:
@@ -620,6 +633,8 @@ def interface(support, logical_cell_id, constraint_name, **kwargs):
             kwargs['other_support'] = primary
         elif type(other) is CompactSupport:
             kwargs['other_support'] = _interface_operand(other, held)
+        if saves is not None:
+            kwargs['_checkpoint'] = saves   # handles the lookup above could not serve: the body asks, once
         return P._native().enclose_component_interface(primary, logical_cell_id, constraint_name, **kwargs)
 
 

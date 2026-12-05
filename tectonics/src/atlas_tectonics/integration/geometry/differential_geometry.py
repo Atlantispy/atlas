@@ -4417,7 +4417,8 @@ def interface_request(support_id, interval_id, start_time_s, end_time_s, logical
 
 def enclose_component_interface(support, logical_cell_id, constraint_name, *,
                                  other_support=None, other_logical_cell_id=None,
-                                 max_width_m3, max_leaves, budget, _funded=None, _screen_only=False):
+                                 max_width_m3, max_leaves, budget, _funded=None, _screen_only=False,
+                                 _checkpoint=None):
     """Relative material flux through an actual moving radial component face.
 
     The face may be an artificial fan separator: its speed is NOT assumed to
@@ -4474,11 +4475,18 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
     # already asked. The compact route (partition_routing_patch.interface) asks
     # once before decoding and, unanswered, passes no _funded: a request is
     # claimed once. Optional failure/absence runs the original body below.
-    if _funded is not None:
+    # A store of completed measures is asked first, under the same request. Its caller saves a completed miss.
+    if _screen_only:
+        _checkpoint = None
+    if _funded is not None or _checkpoint is not None:
         request = interface_request(support.support_id, record['interval_id'], record['start_time_s'],
             record['end_time_s'], logical_cell_id, constraint_name, other_id, other_logical_cell_id,
             _qtext(widths[0]), max_leaves)
-        funded = _funded(request, budget)
+        if _checkpoint is not None:
+            saved = _checkpoint.interface_before(support, other_support, request, budget)
+            if saved is not None:
+                return saved
+        funded = None if _funded is None else _funded(request, budget)
         if funded is not None:
             from atlas_tectonics.integration.parallel.results import adopt
             return adopt(DifferentialMeasure, funded, budget)
