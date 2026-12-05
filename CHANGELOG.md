@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev181 - 2026-12-05
+
+- Add an optionally funded 64 KiB paged resident prefix capped at 4 MiB (`_IdSpill`) for 32-byte ID columns in `record_tables.py` so exact ID deduplication avoids repeated spill-file reads on hot builds, relinquishing cached pages automatically whenever mandatory `_Live.take`, `finish_record`, `RecordBuilder._acquire_node_owner`, or shared/cross-budget borrowed `RecordRef`/`_ObjectRecordRef` reservations need headroom, with unit coverage in `test_exchange_composite_r2.py`.
+
 ## 0.1.0.dev180 - 2026-12-05
 
 - Observe the top-level `spatial_graph` canonical JSON stream during `_pack_with_composite` (via `RecordCodec.pack_record(..., observe_field=...)`) when inside `width_gate.collect_proofs`, record a weakref-bound `(packed, index, identity, widths)` entry on `Proofs.packed_graph`, and reuse that proof in `spatial_records_patch.publish_records` for exact unmodified `RecordRef` `'graph'` rows on the matching store while preserving full `RECIPES.value_identity` fallback for all other inputs, with unit coverage in `test_exchange_composite_r2.py`.

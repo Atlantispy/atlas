@@ -23,14 +23,18 @@ from __future__ import annotations
 
 from array import array
 from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from dataclasses import dataclass
 from hashlib import sha256
+from io import BytesIO
+from itertools import chain
 import json
 import os
 import re
 import struct
 import sys
 import tempfile
+import weakref
 from types import MappingProxyType
 
 import numpy as np
@@ -262,10 +266,17 @@ class _Live:
         self.lease = _ResizableLease(budget, category='record-workspace')
         self.lease.__enter__()
         self.free = 0
+        self.id_spill = None
 
     def take(self, size):
         if size > self.free:
             grow = max(CHUNK, size-self.free)
+            if self.id_spill is not None:
+                spill = self.id_spill()
+                if spill is None:
+                    self.id_spill = None
+                else:
+                    spill.make_room(grow)
             self.lease.resize(self.lease.count+grow)
             self.free += grow
         self.free -= size
@@ -706,6 +717,89 @@ class _Spill:
             self.live.give(booked)
 
 
+_ID_RESIDENT_BYTES = 4 << 20
+
+
+class _IdSpill(_Spill):
+    """Keep an optionally funded prefix of full ID blocks for exact lookup."""
+    __slots__ = ('budget', 'pages', 'leases', 'admitting', '__weakref__')
+
+    def __init__(self, live, budget):
+        super().__init__(live)
+        self.budget = budget
+        self.pages = []
+        self.leases = ExitStack()
+        self.admitting = True
+
+    def make_room(self, size):
+        # The file holds every cached page. Relinquish copies before mandatory
+        # builder or retained-column admission would compete with them.
+        if any(size > b.max_bytes - b.reserved_bytes for b in self.budget._ordered):
+            self._drop_pages()
+
+    def _drop_pages(self):
+        self.live.id_spill = None
+        self.admitting = False
+        self.pages.clear()
+        self.leases.close()
+
+    def _flush(self):
+        full = self.used == CHUNK
+        super()._flush()
+        if full and self.admitting:
+            # Each charge covers the immutable block, its reservation and list entry.
+            lease = self.budget.try_reserve(CHUNK + _BYTES_OBJECT + 2048,
+                                            category='record-workspace')
+            if lease.__enter__():
+                self.leases.push(lease)
+                self.pages.append(bytes(self.buffer))
+                if len(self.pages) == 1:
+                    self.live.id_spill = weakref.ref(self)
+                self.admitting = len(self.pages) * CHUNK < _ID_RESIDENT_BYTES
+            else:
+                lease.__exit__(None, None, None)
+                self.admitting = False
+
+    def peek(self, position, size):
+        # ID rows are aligned at 32 bytes and never straddle blocks.
+        block, offset = divmod(position, CHUNK)
+        if block < len(self.pages):
+            return self.pages[block][offset:offset + size]
+        return super().peek(position, size)
+
+    def read(self, position, size):
+        if position < len(self.pages) * CHUNK:
+            return self.peek(position, size)
+        return super().read(position, size)
+
+    def readall(self):
+        if not self.pages:
+            return super().readall()
+        end = len(self.pages) * CHUNK
+        if end == self.flushed:
+            return b''.join((*self.pages, memoryview(self.buffer)[:self.used]))
+        # The overflow file contains the complete column. Assemble the final
+        # immutable allocation directly from resident pages and the file suffix.
+        with BytesIO() as out:
+            out.seek(self.size - 1)
+            out.write(b'\0')
+            with out.getbuffer() as target:
+                for i, page in enumerate(self.pages):
+                    target[i*CHUNK:(i+1)*CHUNK] = page
+                self.file.seek(end)
+                while end < self.flushed:
+                    count = self.file.readinto(target[end:self.flushed])
+                    if not count:
+                        raise EOFError('incomplete ID spill')
+                    end += count
+                target[end:] = memoryview(self.buffer)[:self.used]
+            return out.getvalue()
+
+    def close(self):
+        self._drop_pages()
+        super().close()
+
+
 # Emitted bytes are hashed, and the cancel check run, once a block.
 _HASH_BLOCK = 65536
 
@@ -747,7 +841,7 @@ class _Builder:
         self.node_rows, self.edges = _Spill(live), _Spill(live)
         self.token_bytes, self.token_ends = _Spill(live), _Spill(live, _U64.pack(0))
         self.int_bytes, self.int_rows = _Spill(live), _Spill(live)
-        self.float_values, self.id_bytes = _Spill(live), _Spill(live)
+        self.float_values, self.id_bytes = _Spill(live), _IdSpill(live, self.work_budget)
         self.shape_keys, self.shape_ends = _Spill(live), _Spill(live, _U64.pack(0))
         self.pair_rows = _Spill(live)
         self.n = self.e = self.tokens = self.integers = self.floats = 0
@@ -1101,6 +1195,29 @@ class _Builder:
         return found
 
     # ---- traversal -------------------------------------------------------------
+    def _shares_reader_budget(self, ref):
+        from atlas_tectonics._private.codecs.record_views import _ObjectRecordRef
+
+        # field() can allocate against an overlay before it returns a child
+        # to add(). Walk borrowed components without materialising their keys.
+        pending = []
+        while ref is not None:
+            if any(ledger is reader for ledger in self.work_budget._ordered
+                   for reader in ref.scope.run_budget._ordered):
+                return True
+            if isinstance(ref, _ObjectRecordRef):
+                base, overlay, _, _, _, overrides = ref._owner.value
+                siblings = () if overlay is None else (overlay,)
+                pending.append(chain(siblings, overrides.values()))
+                ref = base
+                continue
+            ref = None
+            while pending and ref is None:
+                ref = next(pending[-1], None)
+                if ref is None:
+                    pending.pop()
+        return False
+
     def add(self, value, depth=0):
         from atlas_tectonics._private.codecs.record_views import RecordRef
         if type(value) is _BuiltNode:
@@ -1117,6 +1234,12 @@ class _Builder:
             self.live.give(work)
             return value.index
         if isinstance(value, RecordRef):
+            # Borrowed reads reserve through their own scope, including inside
+            # nested field and scalar access. Use the authoritative spill for
+            # the remaining build once these reservations can compete.
+            spill = self.id_bytes
+            if (spill.admitting or spill.pages) and self._shares_reader_budget(value):
+                spill._drop_pages()
             with value._view._read_batch():
                 return self._add(value, depth)
         return self._add(value, depth)
@@ -1746,6 +1869,9 @@ class _Builder:
         bound = len(canonical(dict(schema=SCHEMA, profile=PROFILE, features=[], root=root,
                                    identity=identity.to_wire(), arrays=placeholder)))
         del placeholder
+        if self.live.id_spill is not None:
+            from atlas_tectonics._private.codecs.record_views import _record_charge
+            self.id_bytes.make_room(_record_charge(total, bound, len(dtypes)))
         try:
             return CompactRecord._from_columns(build, total, scope=self.scope, check=self.check,
                                                metadata_bound=bound)
@@ -1853,6 +1979,8 @@ class RecordBuilder:
                 return self._batch.acquire()
             lease.__exit__(None, None, None)
             block //= 2
+        if self._builder.live.id_spill is not None:
+            self._builder.id_bytes.make_room(unit)
         lease = budget.reserve(unit, category='record-workspace')
         lease.__enter__()
         self._batch = _NodeBatchLease(lease)

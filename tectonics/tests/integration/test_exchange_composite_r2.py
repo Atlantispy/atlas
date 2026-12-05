@@ -160,5 +160,69 @@ class ExchangeComposite(unittest.TestCase):
                         obj.close()
 
 
+class IdSpillTierTests(unittest.TestCase):
+    def test_id_spill_parity_cleared_weakref_and_cross_budget_object_ref(self):
+        import gc
+        from atlas_tectonics._private.codecs import record_tables as RT
+        from atlas_tectonics._private.codecs.record_views import _ObjectRecordRef
+        from atlas_tectonics.integration.resources import canonical_json
+
+        ids = ['%064x' % (i + 1) for i in range(4200)]
+        payload = {'ids': ids, 'repeat': ids[:64]}
+        budget = WorkBudget(64 * 1024**2)
+        scope = create_retained_scope(budget, process_epoch='id-spill-tier-test')
+        packed = RecordCodec().pack_record(payload, record_schema=XP.BODY_SCHEMA,
+                                           scope=scope, check=lambda: None)
+        try:
+            raw = canonical_json(payload)
+            self.assertEqual(packed.identity().sha256, sha256(raw).hexdigest())
+            self.assertEqual(packed.identity().canonical_bytes, len(raw))
+        finally:
+            packed.close()
+
+        # Cleared weakref in _Live.take must not raise AttributeError.
+        live = RT._Live(budget)
+        try:
+            spill = RT._IdSpill(live, budget)
+            spill.write(b'\x01' * RT.CHUNK)
+            self.assertEqual(len(spill.pages), 1)
+            self.assertIsNotNone(live.id_spill)
+            spill.leases.close()
+            spill.file.close()
+            del spill
+            gc.collect()
+            live.take(RT.CHUNK)
+            self.assertIsNone(live.id_spill)
+        finally:
+            live.close()
+
+        # Cross-budget _ObjectRecordRef (disjoint base, shared override/overlay) must drop pages.
+        other_budget = WorkBudget(64 * 1024**2)
+        other_scope = create_retained_scope(other_budget, process_epoch='id-spill-other')
+        base_rec = RecordCodec().pack_record({'a': 1}, record_schema=XP.BODY_SCHEMA,
+                                             scope=other_scope, check=lambda: None)
+        over_rec = RecordCodec().pack_record({'b': 2}, record_schema=XP.BODY_SCHEMA,
+                                             scope=scope, check=lambda: None)
+        try:
+            disjoint_obj = _ObjectRecordRef(base_rec.root(), overlay=base_rec.root())
+            shared_overlay = _ObjectRecordRef(base_rec.root(), overlay=over_rec.root())
+            shared_override = _ObjectRecordRef(base_rec.root(), overrides={'k': over_rec.root()})
+            builder = RT._Builder(scope, check=lambda: None)
+            try:
+                builder.id_bytes.write(b'\x02' * RT.CHUNK)
+                self.assertEqual(len(builder.id_bytes.pages), 1)
+                self.assertFalse(builder._shares_reader_budget(disjoint_obj))
+                self.assertTrue(builder._shares_reader_budget(shared_overlay))
+                self.assertTrue(builder._shares_reader_budget(shared_override))
+                builder.add({'obj': shared_override})
+                self.assertEqual(len(builder.id_bytes.pages), 0)
+                self.assertFalse(builder.id_bytes.admitting)
+            finally:
+                builder.close()
+        finally:
+            over_rec.close()
+            base_rec.close()
+
+
 if __name__ == '__main__':
     unittest.main()
