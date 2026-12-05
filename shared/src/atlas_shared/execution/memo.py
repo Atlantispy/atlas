@@ -11,17 +11,28 @@ import threading
 ENTRY_OVERHEAD_BYTES = 128
 
 
-def memo_bytes(value):
-    """Recursive byte footprint for exact rational, Decimal and container memo values."""
-    size = sys.getsizeof(value)
-    kind = type(value)
-    if kind in (tuple, list, frozenset, set):
-        return size + sum(memo_bytes(item) for item in value)
-    if kind is dict:
-        return size + sum(memo_bytes(k) + memo_bytes(v) for k, v in value.items())
-    if kind is Fraction:
-        return size + sys.getsizeof(value.numerator) + sys.getsizeof(value.denominator)
-    return size
+def memo_bytes(value, _seen=None):
+    """Byte footprint for exact rational, Decimal and container memo values.
+
+    A container reached more than once is held once and counted once: a record and an index of its own
+    rows share every row. Fractions and scalars are counted at each reference.
+    """
+    seen = set() if _seen is None else _seen
+    getsizeof, total, stack = sys.getsizeof, 0, [value]
+    while stack:
+        item = stack.pop()
+        kind = type(item)
+        if kind is Fraction:
+            total += getsizeof(item.numerator) + getsizeof(item.denominator)
+        elif kind is tuple or kind is list or kind is dict or kind is frozenset or kind is set:
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
+            stack.extend(item)
+            if kind is dict:
+                stack.extend(item.values())
+        total += getsizeof(item)
+    return total
 
 
 class BoundedLRUMemo:
@@ -70,7 +81,8 @@ class BoundedLRUMemo:
         cap = self._cap_fn()
         if cap is None or cap <= 0:
             return
-        size = ENTRY_OVERHEAD_BYTES + memo_bytes(key) + memo_bytes(value)
+        seen = set()
+        size = ENTRY_OVERHEAD_BYTES + memo_bytes(key, seen) + memo_bytes(value, seen)
         if size > cap:
             return
         order_key = (name, key)

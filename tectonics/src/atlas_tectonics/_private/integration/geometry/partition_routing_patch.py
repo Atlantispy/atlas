@@ -17,7 +17,7 @@ ceilings, worker adoption and cancellation are unchanged. A plain native support
 or partition takes the original statements: no new decode, reservation or
 retained object.
 """
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import copy
 from dataclasses import dataclass
 import hashlib
@@ -546,6 +546,48 @@ def exterior_wall(support, *args, **kwargs):
     return D.enclose_component_wall(as_native(support), *args, **kwargs)
 
 
+class _KeptSupport:
+    """A live in-memory PartitionV2 entry whose decoded record is held. The interface body reads a
+    support's identity and its record only, so no bytes are rendered for it. It carries that record:
+    should the store drop it during the call, the body is given the same decode, not a second one."""
+    __slots__ = ('support_id', '_v2_memo_key', '_record')
+
+    def __init__(self, support_id, memory_key, record):
+        self.support_id, self._v2_memo_key, self._record = support_id, memory_key, record
+
+    def record(self):
+        return self._record
+
+
+def _interface_operand(support, held):
+    """The native support of an interface call, or its stand-in while the decode is held. The
+    stand-in takes the reservation its rendering would have taken, for the length of the call."""
+    if type(support) is not CompactSupport:
+        return support
+    entry = (support._ref, support._resource, support.support_id, support.encoded_size)
+    # As exterior_wall: the proven mark first (an unmarked handle is refused there before any identity
+    # check), then the unmarked live entry. Each entry is verified once.
+    proven, memory_key = _verified_v2_ref(*entry)
+    if not proven:
+        memory_key = _verified_v2_ref(*entry, marked=False)[1]
+    def issue():
+        return (_stream_native_support(support._ref, support.support_id, support.encoded_size,
+                                       support.decoded_capacity, support._resource, _v2_memo_key=memory_key)
+                if proven else as_native_with_record(support)[0])
+    if memory_key is None:
+        return issue()
+    kept = P._native()._kept_support_by_key(memory_key)
+    if kept is not None:
+        held.enter_context(_admit_bypassed_support(support._resource, support.encoded_size))
+        return _KeptSupport(support.support_id, memory_key, kept[0])
+    # Its decode is then held under the entry's own key, as exterior_wall holds it: the proven entry's
+    # stream carries the key already, and the unmarked entry's issue hashed to this identity.
+    native = issue()
+    if not proven:
+        object.__setattr__(native, '_v2_memo_key', memory_key)
+    return native
+
+
 def interface(support, logical_cell_id, constraint_name, **kwargs):
     """The interface measure of retained supports. For handles that are live entries of their own
     PartitionV2 a live dispatch is asked first, from the handles' own header, before either support is
@@ -570,9 +612,15 @@ def interface(support, logical_cell_id, constraint_name, **kwargs):
             from atlas_tectonics.integration.parallel.results import adopt
             return adopt(D.DifferentialMeasure, answer, budget)
         kwargs['_funded'] = None
-    if type(other) is CompactSupport:
-        kwargs['other_support'] = as_native(other)
-    return P._native().enclose_component_interface(as_native(support), logical_cell_id, constraint_name, **kwargs)
+    with ExitStack() as held:
+        primary = _interface_operand(support, held)     # first, as the body reads them: the store's recency
+        if other is support and type(support) is CompactSupport and getattr(primary, '_v2_memo_key', None) is not None:
+            # A contact of one support with itself: the one operand serves both, under the second's reservation.
+            held.enter_context(_admit_bypassed_support(other._resource, other.encoded_size))
+            kwargs['other_support'] = primary
+        elif type(other) is CompactSupport:
+            kwargs['other_support'] = _interface_operand(other, held)
+        return P._native().enclose_component_interface(primary, logical_cell_id, constraint_name, **kwargs)
 
 
 def project_compact(rows, support):

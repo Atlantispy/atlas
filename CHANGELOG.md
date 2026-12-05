@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev163 - 2026-12-05
+
+- Reuse cached decoded in-memory `PartitionV2` support records across parent-computed moving-interface calls (`_KeptSupport` and `_interface_operand`, including single-render self-paired compact supports) and deduplicate shared containers iteratively in `BoundedLRUMemo` byte accounting (`memo_bytes`).
+
 ## 0.1.0.dev162 - 2026-12-04
 
 - Share one bytes-held graph decode across exterior and collar transport, reuse issued geometry identity for non-proposal transport operators, stream stored bytes in P26 bounds sidecars, and copy only mutated row collections in plain ALE closures.
