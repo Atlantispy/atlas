@@ -411,6 +411,64 @@ class IntervalTables(unittest.TestCase):
                 want_third = MFM._rotated(self.VECTOR, omegas[2], self.BOUNDS, jets, arena)
             self.assertEqual(got_third, want_third)
 
+    def test_memo_bytes_invariants(self):
+        from enum import IntEnum
+        import sys
+
+        class _Flag(IntEnum):
+            A = 1
+
+        class _SubFrac(Q):
+            pass
+
+        class _SubTuple(tuple):
+            pass
+
+        def reference(value, _seen=None):
+            seen = set() if _seen is None else _seen
+            total = 0
+            stack = [value]
+            while stack:
+                item = stack.pop()
+                kind = type(item)
+                if kind is Q:
+                    total += sys.getsizeof(item.numerator) + sys.getsizeof(item.denominator)
+                elif kind is tuple or kind is list or kind is dict or kind is frozenset or kind is set:
+                    if id(item) in seen:
+                        continue
+                    seen.add(id(item))
+                    if kind is dict:
+                        for k, v in item.items():
+                            stack.append(k)
+                            stack.append(v)
+                    else:
+                        stack.extend(item)
+                total += sys.getsizeof(item)
+            return total
+
+        shared_frac = Q(17, 19)
+        shared_str = 'shared-scalar'
+        shared_tuple = (shared_frac, shared_str, True, _Flag.A)
+        cyclic = [shared_frac]
+        cyclic.append(cyclic)
+        cases = (
+            shared_frac,
+            _SubFrac(3, 5),
+            _SubTuple((Q(1, 2), 'x')),
+            (shared_frac, shared_frac, shared_str, shared_str, True, _Flag.A, None),
+            [shared_tuple, shared_tuple, {'k': (shared_frac, [1, 2])}, {shared_frac, 's'}, frozenset({1, Q(2, 3)})],
+            cyclic,
+        )
+        for case in cases:
+            got_seen, want_seen = set(), set()
+            self.assertEqual(W._memo_bytes(case, got_seen), reference(case, want_seen))
+            self.assertEqual(got_seen, want_seen)
+        # Pre-seeded _seen deduplicates containers but still counts scalars at each reference.
+        got_seen, want_seen = {id(shared_tuple), id(shared_frac)}, {id(shared_tuple), id(shared_frac)}
+        pair = (shared_tuple, shared_frac, [shared_frac])
+        self.assertEqual(W._memo_bytes(pair, got_seen), reference(pair, want_seen))
+        self.assertEqual(got_seen, want_seen)
+
 
 if __name__ == '__main__':
     unittest.main()

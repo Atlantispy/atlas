@@ -23,8 +23,22 @@ def memo_bytes(value, _seen=None):
         item = stack.pop()
         kind = type(item)
         if kind is Fraction:
-            total += getsizeof(item.numerator) + getsizeof(item.denominator)
-        elif kind is tuple or kind is list or kind is dict or kind is frozenset or kind is set:
+            total += getsizeof(item._numerator) + getsizeof(item._denominator)
+        elif kind is tuple or kind is list:
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
+            # Most members are scalars: count them here, and stack only the containers.
+            for child in item:
+                child_kind = type(child)
+                if child_kind is Fraction:
+                    total += getsizeof(child._numerator) + getsizeof(child._denominator) + getsizeof(child)
+                elif (child_kind is tuple or child_kind is list or child_kind is dict or child_kind is frozenset
+                        or child_kind is set):
+                    stack.append(child)
+                else:
+                    total += getsizeof(child)
+        elif kind is dict or kind is frozenset or kind is set:
             if id(item) in seen:
                 continue
             seen.add(id(item))

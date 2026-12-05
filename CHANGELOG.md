@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev174 - 2026-12-05
+
+- Count scalar and `Fraction` members of `tuple` and `list` containers in place inside `atlas_shared.execution.memo.memo_bytes` (`atlas-shared` `0.1.9`), stacking only nested containers and reading `Fraction._numerator` / `Fraction._denominator` directly without altering byte counts or `_seen` container deduplication, and add unit coverage for `memo_bytes` parity invariants.
+
 ## 0.1.0.dev173 - 2026-12-05
 
 - Precompute each unique `neumann` boundary polygon moment once across heat reconstruction workers (`functionals_parallel.py`: `moments_shard` / `moments_done` / `shared_moments`, gated by `PRECOMPUTE_MIN_FACES = 64`), relaying shares unread through the parent, preserving deferred per-face error semantics and `hold()` reuse, and adding focused sharded-moment unit tests.
