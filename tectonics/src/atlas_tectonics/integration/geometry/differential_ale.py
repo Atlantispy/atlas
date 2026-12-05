@@ -752,6 +752,8 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
         keep(cells[key])
 
     interface_saves = _endpoint_checkpoints if hasattr(_endpoint_checkpoints, 'interface_before') else None
+    if _observer is not None and interface_saves is not None:
+        _observer._endpoint_checkpoints = interface_saves     # it tells a restored contact from a measured one
 
     def retain(measure, *, save_interface=False):
         row = support_rows.measure_record(measure)

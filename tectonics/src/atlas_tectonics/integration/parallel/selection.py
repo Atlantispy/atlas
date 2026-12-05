@@ -371,12 +371,34 @@ class _Observer:
             self._fail(error)
 
     def interface(self, key, name, other, measured, seconds):
+        rolling = self.__dict__.get('interface_batches')
+        saves = self.__dict__.get('_endpoint_checkpoints')
+        restored = saves is not None and saves.last_interface_completed is not None
+        if restored:
+            restored, saves.last_interface_completed = saves.last_interface_completed[1], None   # read once
+        if restored and rolling is not None:
+            # A contact restored from a save: the schedule passes it without a claim. This is the schedule's
+            # progress and may return a worker, so it runs whether or not this observer still records, and
+            # whatever it raises reaches the enclosure.
+            rolling.checkpoint_consumed(key, name, other)
         if self._off:
             return
         try:
             self.instrumented = self.instrumented or PF.instrumented()
+            if restored:
+                # Its read time teaches nothing, here or in the store.
+                self._contended = False
+                self._sync_session()
+                row = self._routes.get('checkpoint')
+                if row is None:
+                    row = self._routes['checkpoint'] = [0, 0.0, 0, 0.0]
+                row[0] += 1
+                row[1] += seconds
+                row[2] += measured.get('work_units', 0)
+                row[3] = max(row[3], seconds)
+                self._calls += 1
+                return
             integrator = self._integrator(measured)
-            rolling = self.__dict__.get('interface_batches')
             # This pass's rolling schedule learns what the parent itself just paid: estimates only.
             # It answers False when its own planning or launching ran inside this contact's timing.
             spoilt = rolling is not None and rolling.observed(key, other, integrator, seconds) is False
@@ -1861,6 +1883,7 @@ class _RollingInterfaces(_Rolling):
         self.order, self.jobs, self.left = deque(), None, 0
         self.borrowed = {}
         self._spent = 0.0       # the schedule's own seconds inside the contact being timed
+        self.checkpoint_hits = 0    # contacts the parent restored from a save, listed or not
         super().__init__(parent)
         observer = parent.observer
         if observer is not None and observer.session is not None and hasattr(observer, '_sync_session'):
@@ -1978,6 +2001,20 @@ class _RollingInterfaces(_Rolling):
         except Exception as error:
             schedule._stop('schedule error', _text(error))
 
+    def checkpoint_consumed(self, key, name, other):
+        """From the enclosure's observer: the parent restored this contact from a save and claimed nothing."""
+        self._spent = 0.0
+        self.checkpoint_hits += 1
+        schedule = self.schedule
+        if schedule is None or self.closed:
+            return
+        if self.order and self.order[0] == (key, name, other):
+            self.order.popleft()
+            schedule.checkpoint_consumed()
+            self._fill()
+        else:
+            schedule.unlisted()
+
     def _attached(self, session):
         # The enclosure's observer must not teach the store a timing taken beside these workers.
         if self.parent.observer.session is not session:
@@ -2042,6 +2079,7 @@ class _RollingInterfaces(_Rolling):
         except Exception as error:
             self.notes.append('close: '+_text(error))
         rolling = self.summary()
+        rolling['checkpoint_hits'] = self.checkpoint_hits
         self.parent.decision['interface_batches'] = rolling
         self._promote(rolling, 'interface batches selected')
         self.components = self.boxes = self.parent = self.session = self.schedule = self.jobs = None
