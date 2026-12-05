@@ -6,8 +6,9 @@ runtime. WP8 attaches owner._record_scope.
 """
 from hashlib import sha256
 import json
+from weakref import ref
 
-from atlas_tectonics._private.integration import live_composite as LIVE_COMPOSITE
+from atlas_tectonics._private.integration import live_composite as LIVE_COMPOSITE, width_gate as WG
 from atlas_tectonics._private.codecs.record_tables import RecordCodec, canonical
 from atlas_tectonics._private.codecs.record_views import CompactRecord, LogicalExchange
 
@@ -49,12 +50,33 @@ def build_advance(advance_type, state, exchange, transport, heat, *, scope, chec
     return result
 
 
+class _GraphProof:
+    def __init__(self):
+        self.digest = sha256()
+        self.length = 0
+        self.index = None
+        self.scan = WG.OptionalScan()
+
+    def feed(self, data):
+        self.digest.update(data)
+        self.length += len(data)
+        self.scan.feed(data)
+
+
 def _pack_with_composite(exchange, state_id, scope, check):
     """Pack the body and hash its composite identity in the same pass, so
     initialise need not stream the body again."""
     also = sha256(b'{"exchange":')
+    proofs = WG.current_proofs()
+    graph = _GraphProof() if proofs is not None else None
     packed = RecordCodec().pack_record(exchange, record_schema=BODY_SCHEMA,
-                                      scope=scope, check=check, also=also)
+                                      scope=scope, check=check, also=also,
+                                      observe_field=('spatial_graph', graph) if graph else None)
+    if graph is not None and graph.index is not None:
+        fields = graph.scan.result()
+        if fields is not None:
+            identity = dict(bytes=graph.length, sha256=graph.digest.hexdigest())
+            proofs.packed_graph = (ref(packed), graph.index, identity, fields)
     also.update(b',"state_id":'+canonical(state_id)+b'}')
     packed._composite = (state_id, also.hexdigest())
     return packed

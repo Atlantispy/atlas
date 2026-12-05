@@ -304,6 +304,7 @@ class Proofs:
 
     def __init__(self, store):
         self.store, self._proved = store, {}
+        self.packed_graph = None
 
     @staticmethod
     def _key(descriptor):
@@ -342,6 +343,11 @@ def active(store):
     """The current reader block's proofs if it collects for this very store object, else None."""
     proofs = _PROOFS.get()
     return proofs if proofs is not None and proofs.store is store else None
+
+
+def current_proofs():
+    """Collector for this producer/reader block, if any."""
+    return _PROOFS.get()
 
 
 def collecting():

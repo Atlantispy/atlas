@@ -753,6 +753,8 @@ class _Builder:
         self.n = self.e = self.tokens = self.integers = self.floats = 0
         self.ids = self.shapes = self.pairs = self.shape_key_count = 0
         self.digest, self.length = sha256(), 0
+        self.observe_field = None
+        self.field_feed = None
         self.also = None  # optional second hash fed the same logical bytes
         self.live.take(_BYTEARRAY_OBJECT+_HASH_BLOCK)
         self._block, self._block_at = bytearray(_HASH_BLOCK), 0
@@ -784,6 +786,8 @@ class _Builder:
         self.digest.update(data)
         if self.also is not None:
             self.also.update(data)
+        if self.field_feed is not None:
+            self.field_feed(data)
 
     def _flush(self):
         """Hash the pending block; every reader of the digest calls this first."""
@@ -1323,7 +1327,23 @@ class _Builder:
                         keys_owner.close()
                 work = self._row(_LIST_OBJECT+8*count)
                 keys = sorted(value)
-                result = self._object(keys, lambda i, key: self.add(value[key], depth+1), start)
+                child = lambda i, key: self.add(value[key], depth+1)
+                if depth == 0 and self.observe_field is not None:
+                    field, observer = self.observe_field
+
+                    def child(i, key):
+                        if key != field:
+                            return self.add(value[key], 1)
+                        self._flush()  # exclude the field name and colon
+                        self.field_feed = observer.feed
+                        try:
+                            index = self.add(value[key], 1)
+                            self._flush()  # include the child's final partial block
+                            observer.index = index
+                            return index
+                        finally:
+                            self.field_feed = None
+                result = self._object(keys, child, start)
                 del keys
                 self.live.give(work)
                 return result
@@ -1755,10 +1775,11 @@ class _Builder:
 
 class RecordCodec:
     def pack_record(self, value, *, record_schema, scope, check,
-                    id_pool=None, shape_pool=None, profile=PROFILE, also=None):
+                    id_pool=None, shape_pool=None, profile=PROFILE, also=None, observe_field=None):
         LogicalIdentity(record_schema, '0'*64, 0)
         builder = _Builder(scope, check)
         builder.also = also
+        builder.observe_field = observe_field
         try:
             root = builder.add(value)
             record = builder.finish_record(root, record_schema)

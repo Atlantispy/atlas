@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev180 - 2026-12-05
+
+- Observe the top-level `spatial_graph` canonical JSON stream during `_pack_with_composite` (via `RecordCodec.pack_record(..., observe_field=...)`) when inside `width_gate.collect_proofs`, record a weakref-bound `(packed, index, identity, widths)` entry on `Proofs.packed_graph`, and reuse that proof in `spatial_records_patch.publish_records` for exact unmodified `RecordRef` `'graph'` rows on the matching store while preserving full `RECIPES.value_identity` fallback for all other inputs, with unit coverage in `test_exchange_composite_r2.py`.
+
 ## 0.1.0.dev179 - 2026-12-05
 
 - Use `check_temperatures=_reserve_issued_temperatures` on `projection_numerics._calculate_issued` (including `_IssuedSealBundle`), skip the unused `list(record.temperature_k)` copy on the reservation-only path, remove the duplicate `_issued_face_arrays` helper, preserve per-cell `WorkBudget` reservations, cancellation polling, caller-input checks, and the full `_check_temperatures` guard on `projection_numerics.calculate`, and add unit coverage in `test_heat_speed_r1.py`.

@@ -65,6 +65,100 @@ class ExchangeComposite(unittest.TestCase):
         self.assertEqual(record.identity().sha256, sha256(canonical_json(BODY)).hexdigest())
         self.assertEqual(record.identity().canonical_bytes, len(canonical_json(BODY)))
 
+    def test_e6_graph_proof_matches_canonical_bytes_and_releases_weakref(self):
+        import gc
+        from atlas_tectonics._private.integration import width_gate as WG
+        from atlas_tectonics.integration.resources import canonical_json
+
+        graph = {'cells': [{'id': 'c%d' % i, 'spatial_graph': i} for i in range(600)], 'blob': 'x'*70000}
+        exchange = {'spatial_graph': graph, 'note': 'exchange'}
+        store = object()
+        with WG.collect_proofs(store) as proofs:
+            packed = XP._pack_with_composite(exchange, STATE_ID, self.scope, lambda: None)
+            entry = proofs.packed_graph
+            self.assertIsNotNone(entry)
+            raw = canonical_json(graph)
+            expected_scan = WG.OptionalScan()
+            expected_scan.feed(raw)
+            self.assertIs(entry[0](), packed)
+            self.assertEqual(entry[2], {'bytes': len(raw), 'sha256': sha256(raw).hexdigest()})
+            self.assertEqual(entry[3], expected_scan.result())
+            packed.close()
+            del packed
+            gc.collect()
+            self.assertIsNone(entry[0]())
+
+        with WG.collect_proofs(store) as proofs:
+            packed = XP._pack_with_composite(BODY, STATE_ID, self.scope, lambda: None)
+            self.assertIsNone(proofs.packed_graph)
+            packed.close()
+
+    def test_e7_publish_records_reuses_graph_proof_and_isolates_fallbacks(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from atlas_tectonics._private.codecs.interval_store_set import IntervalStoreSet
+        from atlas_tectonics._private.codecs.record_views import RecordRef
+        from atlas_tectonics._private.integration import width_gate as WG
+        from atlas_tectonics._private.integration.geometry import (
+            spatial_record_recipes as RECIPES,
+            spatial_records_patch as SRP,
+        )
+
+        graph = {'cells': [{'id': 'c%d' % i, 'v': i} for i in range(300)], 'blob': ['y'*1024]*4500}
+        exchange = {'spatial_graph': graph, 'other': {'k': 1}}
+        producer = {'execution_identity': 'b'*64, 'role': 'synthetic graph-proof test'}
+        with tempfile.TemporaryDirectory() as tmp:
+            dir_a, dir_b = Path(tmp) / 'a', Path(tmp) / 'b'
+            dir_a.mkdir()
+            dir_b.mkdir()
+            stores_a = IntervalStoreSet.create_migration(str(dir_a / 'catalog.json'),
+                                                         workflow_id='1'*64, scope=self.scope)
+            stores_b = IntervalStoreSet.create_migration(str(dir_b / 'catalog.json'),
+                                                         workflow_id='4'*64, scope=self.scope)
+            store = other_store = None
+            try:
+                store = stores_a.begin_interval(None, producer_identity='2'*64, runtime_identity='3'*64)
+                other_store = stores_b.begin_interval(None, producer_identity='2'*64, runtime_identity='3'*64)
+                with WG.collect_proofs(store) as proofs:
+                    packed = XP._pack_with_composite(exchange, STATE_ID, self.scope, lambda: None)
+                    try:
+                        ref = packed.root().field('spatial_graph')
+                        self.assertIs(type(ref), RecordRef)
+                        calls = []
+                        orig = RECIPES.value_identity
+
+                        def spy(*args, **kwargs):
+                            calls.append(args[0])
+                            return orig(*args, **kwargs)
+
+                        with patch.object(RECIPES, 'value_identity', side_effect=spy):
+                            out = SRP.publish_records(store, {'graph': ref}, budget=self.scope.run_budget,
+                                                      source_producer=producer, scope=self.scope)
+                        self.assertEqual(calls, [])
+                        self.assertIn(WG.Proofs._key(out['graph']), proofs._proved)
+
+                        # Different store must not reuse proofs from `store`.
+                        with patch.object(RECIPES, 'value_identity', side_effect=spy):
+                            out_other = SRP.publish_records(other_store, {'graph': ref}, budget=self.scope.run_budget,
+                                                            source_producer=producer, scope=self.scope)
+                        self.assertEqual(len(calls), 1)
+                        self.assertEqual(out['graph']['sha256'], out_other['graph']['sha256'])
+                        self.assertEqual(out['graph']['bytes'], out_other['graph']['bytes'])
+
+                        # Filtered view must fall back to value_identity.
+                        filtered = ref.without('cells')
+                        with patch.object(RECIPES, 'value_identity', side_effect=spy):
+                            SRP.publish_records(store, {'graph': filtered}, budget=self.scope.run_budget,
+                                                source_producer=producer, scope=self.scope)
+                        self.assertEqual(len(calls), 2)
+                    finally:
+                        packed.close()
+            finally:
+                for obj in (store, other_store, stores_a, stores_b):
+                    if obj is not None:
+                        obj.close()
+
 
 if __name__ == '__main__':
     unittest.main()

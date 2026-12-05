@@ -128,18 +128,22 @@ def publish_records(store, rows, *, budget, source_producer, scope=None, cancel=
         segments = [bundle_ref if key == ('bundle',) else direct_refs[key[1]] for key in order]
         from atlas_tectonics._private.integration import live_composite as LIVE
         seal = None if proofs is None else LIVE.root_seal(rows[kind])
-        if proofs is not None and seal is not None and seal[1] is not None:
-            # Exact LiveRecord root created inside collect_proofs: reuse identity and scan without re-streaming.
-            got = RECIPES.value_identity(rows[kind], scope=scope, check=check, feed=None)
-            result[kind] = RECIPES.descriptor_wire(kind, got, segments, wire)
-            proofs.enter(result[kind], got, seal[1])
+        row = rows[kind]
+        graph = proofs.packed_graph if kind == 'graph' and proofs is not None else None
+        if (graph is not None and type(row) is RecordRef and row._fields is None
+                and graph[0]() is row._view and graph[1] == row.index):
+            row._live()
+            got, scan = graph[2:]
+        elif seal is not None and seal[1] is not None:
+            # Reuse the identity and widths of an exact sealed LiveRecord root.
+            got = RECIPES.value_identity(row, scope=scope, check=check, feed=None)
+            scan = seal[1]
         else:
             scan = None if proofs is None else WG.OptionalScan()
-            # The original's stream gives the identity; the rebuilt record matched it on every run (C05430, removed).
-            got = RECIPES.value_identity(rows[kind], scope=scope, check=check, feed=None if scan is None else scan.feed)
-            result[kind] = RECIPES.descriptor_wire(kind, got, segments, wire)
-            if scan is not None:
-                proofs.enter(result[kind], got, scan)
+            got = RECIPES.value_identity(row, scope=scope, check=check, feed=None if scan is None else scan.feed)
+        result[kind] = RECIPES.descriptor_wire(kind, got, segments, wire)
+        if scan is not None:
+            proofs.enter(result[kind], got, scan)
     planner.close()
     if packed is not None:
         packed.close()
