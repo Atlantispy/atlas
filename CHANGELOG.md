@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev177 - 2026-12-05
+
+- Align `atlas_tectonics.__version__`, `README.md`, and `tectonics/README.md` with `tectonics/pyproject.toml` at `0.1.0.dev177` (previously left at `0.1.0.dev173` on `dev174`–`dev176`).
+
 ## 0.1.0.dev176 - 2026-12-05
 
 - Populate `DifferentialSupport._support_id` directly from `view.support_id(index)` inside `partition_native_patch.materialise_support` so materialised compact supports do not re-hash their canonical JSON bytes on `.support_id` access, matching the existing indexed-ID trust model used across compact support paths, and add unit coverage in `test_differential_mesh_support_reuse.py`.
