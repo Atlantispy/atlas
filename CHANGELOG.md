@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev164 - 2026-12-05
+
+- Calibrate handback worker slowdown at batch receive (`HANDBACK_MAX_SCALE`), trim calibrated pending handback frontiers by one target batch ahead of parent arrival, replace terminal handback probation stops with recoverable pauses, size interface child bookings to `ALE_CHILD_BYTES` (`320 MiB`), and gate worker admission on median CPU load samples.
+
 ## 0.1.0.dev163 - 2026-12-05
 
 - Reuse cached decoded in-memory `PartitionV2` support records across parent-computed moving-interface calls (`_KeptSupport` and `_interface_operand`, including single-render self-paired compact supports) and deduplicate shared containers iteratively in `BoundedLRUMemo` byte accounting (`memo_bytes`).

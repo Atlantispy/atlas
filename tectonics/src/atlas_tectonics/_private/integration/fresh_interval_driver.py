@@ -28,6 +28,7 @@ here seals, promotes or reads back; the runner owns the store protocol.
 import functools
 import json
 import os
+from atlas_tectonics._private.integration.parallel.interface_worker_selection import ALE_CHILD_BYTES
 from atlas_shared.errors import AtlasError
 from atlas_tectonics._private.integration.runtime_checks import Checks
 from contextlib import ExitStack, contextmanager, nullcontext
@@ -50,7 +51,8 @@ PRESSURE_FORCE = {'pressure_max_leaves': 2**19, 'initial_trace_max_leaves': 2**1
 # worker selection keeps fixed serial ALE: that is Plan11's comparison arm, and it establishes
 # no automatic or parallel ALE parity of its own.
 PARALLEL = {'mode': 'auto', 'workers': 2, 'stage': 'pressure'}    # pressure walls; re-evaluated at stage entry
-ALE_PARALLEL = {'mode': 'auto', 'workers': 4, 'keep_workers': True, 'stage': 'ale'}    # o3, Part B: execution-only policy; no result depends on it
+ALE_PARALLEL = {'mode': 'auto', 'workers': 4, 'keep_workers': True, 'stage': 'ale',
+                'child_bytes': ALE_CHILD_BYTES}    # o3, Part B: execution-only policy; no result depends on it
 
 
 def launch_samples():

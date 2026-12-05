@@ -19,6 +19,7 @@ free memory per worker (first_interval_workers). The policy still steps down at 
 to serial only when it cannot keep one worker beside the parent. Execution only: no
 equation, tolerance, record or result depends on it.
 """
+ALE_CHILD_BYTES = 320 << 20
 SCHEMA = 'atlas.interface-worker-selection.v1'
 PARENT_FIXED_EXTRA = 8192    # the planner's fixed term beside PARENT_STORAGE (its node term is not known at launch)
 
@@ -111,7 +112,9 @@ def select_composed(*, parent, logical_budget_bytes):
         effective_available_memory,
         stage_worker_ceiling,
     )
-    machine = MON.reading()
+    initial = MON.reading()
+    series = MON.load_series(initial['load_percent'])
+    machine = MON.reading(load=series['median_percent'])
     chosen_setting = RG.setting(machine)
     host, source = RG.run_cores(machine, chosen_setting)
     ceiling = stage_worker_ceiling(chosen_setting, host, 'ale')
@@ -121,8 +124,7 @@ def select_composed(*, parent, logical_budget_bytes):
                     machine=machine, logical_budget_bytes=logical_budget_bytes, ceiling=ceiling, cores=host,
                     available_bytes=effective_available)
     result['ceiling_source'] = source
-    # Measurement only: taken once, after the selection above was made from the reading's own sample.
-    result['load_series'] = MON.load_series(machine['load_percent'])
+    result['load_series'] = series
     return result
 
 
@@ -138,5 +140,6 @@ def policy_from_selection(selection, *, stage='ale', keep_workers=True):
         'workers': decision['chosen'],
         'keep_workers': keep_workers,
         'stage': stage,
+        **({'child_bytes': ALE_CHILD_BYTES} if stage == 'ale' else {}),
         'parent_peaks': (parent['real_peak_bytes'], parent['logical_peak_bytes']),
     }

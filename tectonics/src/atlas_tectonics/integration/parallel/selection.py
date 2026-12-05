@@ -25,7 +25,7 @@ dispatch also uses the shared cost model.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from collections import deque
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from itertools import islice
 import json
 import math
@@ -34,6 +34,7 @@ import re
 from time import perf_counter, process_time
 
 from atlas_tectonics.integration.geometry import differential_geometry as G
+from atlas_tectonics._private.integration.parallel.interface_worker_selection import ALE_CHILD_BYTES
 from . import dispatch as D
 from . import profile as PF
 from atlas_shared.execution import schedule as RB
@@ -167,6 +168,7 @@ class InterfaceParallelPolicy:
 
 
 DEFAULT_POLICY = InterfaceParallelPolicy()
+ALE_DEFAULT_POLICY = replace(DEFAULT_POLICY, child_bytes=ALE_CHILD_BYTES)
 
 
 def _root_budget_max(budget):
@@ -490,6 +492,7 @@ class _Automatic:
         self.store = self.digest = self.code = self._context = self._owned = None
         self._rows, self._classes, self._exact, self._finished, self.workers = [], {}, False, False, 0
         self._times = MON.Timings()
+        self.load_series = None
         # Whether every gate that does not depend on a profile passed: the rolling passes ask this.
         self.admitted = False
         self.lookahead, self.screen_bytes, self.screen_units = 0, 1, 1
@@ -721,7 +724,7 @@ class _Automatic:
                          % (len(mine), self.policy.minimum_samples))
         return '; '.join(parts) or 'nothing is recorded under the current binding'
 
-    def _resources(self):
+    def _resources(self, *, first_sample=False, retry_sample=False):
         """Machine and ledger hints for the policy's workers, cut down until all fit; nothing is reserved."""
         begun = perf_counter()
         policy, budget = self.policy, self.budget
@@ -732,9 +735,20 @@ class _Automatic:
                 self._gate('psutil', False, False)
                 self._serial('psutil', 'psutil is required to watch and stop a worker')
                 return False
-            machine = self.machine = MON.reading()
+            machine = MON.reading()
+            if first_sample:
+                self.load_series = MON.load_series(machine['load_percent'])
+                machine = MON.reading(load=self.load_series['median_percent'])
             chosen = RG.setting(machine)
             cores, _ = RG.run_cores(machine, chosen)
+            if policy.stage is not None and policy.mode == 'auto':
+                workers = stage_worker_ceiling(chosen, cores, policy.stage)
+            else:
+                workers = policy.workers
+            if retry_sample and RG.free_cores(machine, cores) < workers+1:
+                series = MON.load_series(machine['load_percent'], count=3)
+                machine = MON.reading(load=series['median_percent'])
+            self.machine = machine
             # Conservative on both counts. The sample is of logical CPUs, and
             # each busy one is taken to occupy a physical core of its own:
             # eight busy threads on eight cores read as half idle. And the
@@ -771,10 +785,6 @@ class _Automatic:
                 ('predicate units', dict(available_units=free_units, per_worker_units=policy.predicate_units),
                  lambda n: n*policy.predicate_units <= policy.budget_fraction*free_units,
                  'the worker unit envelope exceeds the allowed fraction of the available predicate units'))
-            if policy.stage is not None and policy.mode == 'auto':
-                workers = stage_worker_ceiling(chosen, cores, policy.stage)
-            else:
-                workers = policy.workers
             for name, value, fits, refusal in limits:
                 workers = RG.step_down(workers, fits)
                 if not self._gate(name, dict(value, workers=workers), workers > 0):
@@ -1429,15 +1439,15 @@ class _Rolling:
         probe.policy, probe.budget = self.policy, self.parent.budget
         probe.shared_session = getattr(self.parent, 'shared_session', None)
         probe.workers = self.policy.workers
-        admitted = probe._resources()
+        first = self.first_machine_check is None
+        admitted = probe._resources(first_sample=first, retry_sample=not first)
         self.gates = probe.decision['gates']
-        # Measurement only. A deferred open repeats this check, and ``gates`` and ``workers`` are the last check's.
-        # The load series is taken at the first check only, and kept with that check's own width and gates.
+        # Keep the first admission and its sample together; retries report their current gates separately.
         self.machine_checks += 1
         machine = getattr(probe, 'machine', None)
         if self.first_machine_check is None and machine is not None:
             self.first_machine_check = dict(workers=probe.workers if admitted else 0, admitted=admitted,
-                gates=list(self.gates), load_series=MON.load_series(machine['load_percent']))
+                gates=list(self.gates), load_series=probe.load_series)
         self.workers = probe.workers if admitted else 0
         return None if admitted else (probe.decision['reason'], probe.decision['detail'])
 
@@ -2085,7 +2095,7 @@ def open_automatic(*, budget, max_width_m3, max_leaves, policy=None, context=Non
     """
     automatic = _Automatic()
     try:
-        automatic._open(budget, max_width_m3, max_leaves, policy, context)
+        automatic._open(budget, max_width_m3, max_leaves, ALE_DEFAULT_POLICY if policy is None else policy, context)
         if automatic.observer is not None:
             automatic.observer._automatic = automatic
     except Exception as error:

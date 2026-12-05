@@ -286,7 +286,8 @@ def selected_ale_policy(policy, *, ordinary, worker_selection=None):
         from atlas_tectonics._private.integration.parallel.interface_worker_selection import policy_from_selection
         return policy_from_selection(worker_selection)
     if policy is None:
-        return dict(mode='auto', workers=2)
+        from atlas_tectonics._private.integration.parallel.interface_worker_selection import ALE_CHILD_BYTES
+        return dict(mode='auto', workers=2, child_bytes=ALE_CHILD_BYTES)
     return dict(policy)
 
 

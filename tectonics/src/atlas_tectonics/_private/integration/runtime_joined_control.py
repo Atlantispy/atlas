@@ -124,7 +124,8 @@ def _interface_parallel_policy(ale_parallel):
     if ale_parallel is not None:
         return ale_parallel
     mode = os.environ.get('ATLAS_INTERFACE_PARALLEL', 'auto')
-    return PS.InterfaceParallelPolicy(mode=mode, profile_path=os.environ.get('ATLAS_INTERFACE_PROFILE') or None)
+    return PS.InterfaceParallelPolicy(mode=mode, child_bytes=PS.ALE_CHILD_BYTES,
+                                      profile_path=os.environ.get('ATLAS_INTERFACE_PROFILE') or None)
 
 def _report_interface_parallel(folder, number, previous, error=None):
     """Print, and save beside the other artifacts, what the enclosure's scheduler decided.

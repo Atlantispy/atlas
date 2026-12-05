@@ -1617,6 +1617,15 @@ class _SharedPassSession:
     def check(self):
         return self._shared.check()
 
+    def take_timings(self):
+        return self._shared.take_timings(self.pass_key)
+
+    def can_hold_batch(self):
+        return self._shared.can_hold_batch()
+
+    def discard_returned(self, token):
+        self._shared.discard_returned(token)
+
     def take_handbacks(self):
         return self._shared.take_handbacks()
 
@@ -1694,6 +1703,7 @@ class BatchParallelSession(InterfaceParallelSession):
         # Only the rolling interface owner supplies this private execution limit.
         self.batch_seconds, self.handbacks, self.returned = batch_seconds, deque(), set()
         self._returned_pass = {}
+        self._received_timings = {}
         # Every finished batch's row for the report (log is its short tail, for the callers that
         # print it). The *_s fields of a row are seconds on the parent's clock since this origin.
         self.rows, self._origin = deque(maxlen=BATCH_ROWS), time.perf_counter()
@@ -1882,6 +1892,7 @@ class BatchParallelSession(InterfaceParallelSession):
             for token in [key for key, owner_key in self._returned_pass.items() if owner_key == pass_key]:
                 self._returned_pass.pop(token, None)
                 self.returned.discard(token)
+            self._received_timings.pop(pass_key, None)
             if self.handbacks:
                 self.handbacks = deque(
                     item for item in self.handbacks if item[0].get('pass_key') != pass_key)
@@ -2023,6 +2034,32 @@ class BatchParallelSession(InterfaceParallelSession):
             self.cause = self.cause or 'worker failure'
             owner.revoke()
         return self.active()
+
+    def take_timings(self, pass_key=None):
+        return self._received_timings.pop(pass_key, ())
+
+    def discard_returned(self, token):
+        self.returned.discard(token)
+        self._returned_pass.pop(token, None)
+
+    def _next_booking_need(self):
+        if self.keep and not self._immediate_reuse:
+            worker = next((kept for kept in self.kept if kept.batch is None), None)
+            held = PARENT_STORAGE+self.child_bytes*len(self.batches)+CHILD_BASELINE*len(self.kept)
+            return worker, held, self.child_bytes+(0 if worker is not None else CHILD_BASELINE)
+        held = PARENT_STORAGE+sum(self.child_bytes+batch['baseline'].count for batch in self.batches)
+        return None, held, self.child_bytes+CHILD_BASELINE
+
+    def can_hold_batch(self):
+        if self.owner is None or self.closed or self.budget is None or self.owner.state != 'ACTIVE':
+            return False
+        worker, held, need = self._next_booking_need()
+        if self.keep and not self._immediate_reuse and worker is None and len(self.kept) >= self.workers:
+            return False
+        ledger = self.budget._predicate_work
+        units = None if ledger is None else ledger.available_bytes
+        return (held+need <= self.fraction*(self.budget.available_bytes+held)
+                and (units is None or self.units is None or units >= self.units))
 
     def take_handbacks(self):
         """Verified cuts for the scheduler, consumed on the parent thread outside the owner lock."""
@@ -2196,17 +2233,9 @@ class BatchParallelSession(InterfaceParallelSession):
                         dead = whole and not live and idle._worker_known()
                     if dead:
                         self._recycle_worker(idle, pass_key)
-            # One baseline for each live kept worker, one envelope for each batch.
-            worker = next((kept for kept in self.kept if kept.batch is None), None)
-            if worker is None and len(self.kept) >= self.workers:
-                return None
-            held = PARENT_STORAGE+self.child_bytes*len(self.batches)+CHILD_BASELINE*len(self.kept)
-            need = self.child_bytes+(0 if worker is not None else CHILD_BASELINE)
-        else:
-            # Everything this session holds, with one more worker, stays inside its share of what
-            # the budget would have available without it. Count the leases still held at this serial position.
-            held = PARENT_STORAGE+sum(self.child_bytes+batch['baseline'].count for batch in self.batches)
-            need = self.child_bytes+CHILD_BASELINE
+        worker, held, need = self._next_booking_need()
+        if self.keep and not self._immediate_reuse and worker is None and len(self.kept) >= self.workers:
+            return None
         if held+need > self.fraction*(self.budget.available_bytes+held):
             self._record_stat(pass_key, 'refused')
             return None
@@ -2521,6 +2550,11 @@ class BatchParallelSession(InterfaceParallelSession):
         finally:
             batch['receive_seconds'] = time.perf_counter()-begun    # Part B parent mark
             self._record_second(pass_key, 'receive', batch['receive_seconds'])
+        if interface and not batch['failed'] and snapshot is not None:
+            timing = dict(index=batch['index'], body_seconds=child.body_seconds, total_seconds=child.elapsed,
+                          peak_rss=child.peak_rss, start_seconds=batch.get('start_seconds'),
+                          receive_seconds=batch['receive_seconds'], returned=batch.get('returned', 0))
+            self._received_timings.setdefault(pass_key, []).append(timing)
         if not batch['failed'] and not batch['left']:
             self._finish(batch)
         return ready
@@ -2768,6 +2802,7 @@ class BatchParallelSession(InterfaceParallelSession):
         self.members.clear()
         self.returned.clear()
         self._returned_pass.clear()
+        self._received_timings.clear()
         self.handbacks.clear()
         if self.storage is not None:
             self.storage.close()
