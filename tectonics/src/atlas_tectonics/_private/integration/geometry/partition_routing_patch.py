@@ -843,6 +843,36 @@ def batch_facts(session, support, transport):
     return held[1]
 
 
+def compact_screen_bytes(support, max_bytes):
+    """The issued bytes of a compact support for a screen: no handle is issued and no budget is charged.
+    Its one copy, to be decoded and dropped by the caller."""
+    if type(support) is not CompactSupport:
+        raise TypeError('compact support handle required')
+    from atlas_tectonics._private.codecs.record_views import RecordRef
+    ref, size = support._ref, support.encoded_size
+    if not 0 < size <= max_bytes:
+        raise ValueError('complete issued support bytes differ')
+    if isinstance(ref, RecordRef):
+        ref._live()
+        ref._view._live()
+    else:
+        ref._view._check()
+    raw, at = bytearray(size), 0
+    parts = _iter_ref(ref)
+    try:
+        for piece in parts:
+            end = at+len(piece)
+            if end > size:
+                raise ValueError('materialised native support length differs')
+            raw[at:end] = piece
+            at = end
+    finally:
+        parts.close()
+    if at != size:
+        raise ValueError('materialised native support length differs')
+    return raw
+
+
 def compact_transport(support, maximum, storage):
     """The native transport() size filters, from sizes counted on the issued bytes."""
     if type(support) is not CompactSupport:

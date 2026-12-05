@@ -55,6 +55,8 @@ from atlas_tectonics.integration.parallel.results import (FitWitness, MeasureHin
 from atlas_tectonics.integration.geometry.volume_bounds import _Arena
 
 MAX_INPUT = 2 << 20
+SCREEN_DECODED_MAX = 16 << 20   # the wall screen's one-support slot holds no larger decode
+SCREEN_READ_WORKSPACE = 1 << 20     # above the store's streaming workspace for one record (384 KiB and a chunk)
 MAX_RESULT = 1 << 20
 MAX_RECEIPT = 4 << 20
 PARENT_STORAGE = 64 << 20
@@ -1420,6 +1422,90 @@ class WallParallelSession(InterfaceParallelSession):
     adopts only the complete result bound to that exact eleven-field request.
     """
     _make_request = staticmethod(_wall_request)
+
+    def _screen(self, support, other, request, *, scratch_bytes, scratch_units, _cache=None):
+        """The wall screen on the scratch budget alone: 'integrator', 'decided' or 'refused'.
+
+        The lookahead screens a support's walls one after another. The inherited screen issued the parent's
+        native handle for each of them (a reservation on the parent's budget, which can revoke its workers)
+        and put each decode into the parent's own decode cache. Here the support's issued bytes are read and
+        decoded once, kept in ``_cache`` (one support, its caller's to clear) and in no shared cache; a decode
+        the parent already holds is read from it. A support that cannot be screened is kept as refused.
+        """
+        if other is not None or request.get('kind') != 'component-fixed-voxel-face':
+            return InterfaceParallelSession._screen(self, support, other, request,
+                scratch_bytes=scratch_bytes, scratch_units=scratch_units)
+        try:
+            held = None if _cache is None else _cache[0]
+            if held is not None and held[0] is not support:
+                held = _cache[0] = None     # the last support's decode ends before the next begins
+            token = support.support_id, scratch_bytes, scratch_units
+            if held is not None and held[1] != token:
+                held = _cache[0] = None
+            if held is None:
+                kept, size = _screen_decode(support, scratch_bytes)
+                if size < 0:
+                    return 'refused'        # no room to read it now: asked again at its next wall
+                held = support, token, kept, size
+                if _cache is not None:
+                    _cache[0] = held        # the handle is held with its identity: no other can take its place
+            kept, size = held[2:]
+            if kept is None:
+                return 'refused'
+            scratch = R.WorkBudget(scratch_bytes, max_predicate_work_units=scratch_units)
+            # The admission of the inherited screen's scratch handle.
+            with scratch.reserve(8192+size, category='differential-geometry-retained'):
+                record, component, layer, cell = G._unpack_support_component(kept, request['logical_cell_id'], scratch)
+                found = G._enclose_component_wall_resolved(
+                    support.support_id, record, component, layer, cell, request['logical_cell_id'],
+                    request['axis'], request['end'], max_width_m3=G.W._decode(request['max_width_m3']),
+                    max_leaves=request['max_leaves'], budget=scratch, _screen_only=True)
+            return 'integrator' if found is None else 'decided'
+        except (ValueError, TypeError, RuntimeError, OverflowError):
+            return 'refused'
+
+
+def _screen_decode(support, scratch_bytes):
+    """(decoded record and its cells, encoded size) of a support for the wall screen.
+
+    (None, 0) when the support cannot be screened; (None, -1) when it cannot be read now.
+    """
+    try:
+        kept, compact = None, type(support) is CompactSupport
+        size = support.encoded_size if compact else len(support._json)
+        # Before any byte is read: what the scratch admits, and the slot's bound (one support's decode).
+        if not 0 < size <= MAX_INPUT or 8192+size > scratch_bytes:
+            return None, 0
+        if compact:
+            _, memory_key = _verified_v2_ref(support._ref, support._resource, support.support_id, size, marked=False)
+            if memory_key is not None:
+                kept = G._kept_support_by_key(memory_key)       # read only: the parent's own decode
+        if kept is None:
+            # A fresh decode is kept in the slot: only one whose stated decoded size is within the slot's
+            # bound. A handle retained without that size states none, and is not decoded here.
+            capacity = support.decoded_capacity
+            if capacity is None or capacity > SCREEN_DECODED_MAX:
+                return None, 0
+            if compact:
+                # The store reads a record through workspace on the parent's budget. A screen is optional
+                # and must never make that budget revoke a worker: it reads only when the workspace fits
+                # without that. Tested, released, then read: a test that held its bytes would count the
+                # workspace twice, and nothing reserves in between, because every budget call of a session
+                # is made on the parent's thread (its pool and signal threads watch processes and pipes only).
+                workspace = max(SCREEN_READ_WORKSPACE, 131072+2*getattr(support._ref._view, '_max_scalar', 0))
+                with support._resource.try_reserve(workspace+size, category='differential-wall-screen') as fits:
+                    pass
+                if not fits:
+                    return None, -1
+            raw = compact_screen_bytes(support, MAX_INPUT) if compact else support._json
+            record, cells = json.loads(raw), {}
+            del raw
+            for row in record['components']:
+                cells.setdefault(row['logical_cell_id'], row)   # the first row of an id, as G._support_kept keeps it
+            kept = record, cells
+        return kept, size
+    except (ValueError, TypeError, RuntimeError, OverflowError):
+        return None, 0
 
 
 class _Served:
@@ -2838,4 +2924,5 @@ class BatchParallelSession(InterfaceParallelSession):
         self.closed = True
 
 from atlas_tectonics._private.integration.geometry.partition_routing_patch import (CompactSupport, compact_transport, support_header,
+    compact_screen_bytes, _verified_v2_ref,
     as_native, batch_facts, InputMap)

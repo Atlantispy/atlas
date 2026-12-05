@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev170 - 2026-12-05
+
+- Add `compact_screen_bytes` in `partition_routing_patch.py` and override `WallParallelSession._screen` in `dispatch.py` with a caller-owned one-support decode slot (`_RollingWalls._screen_cache`, `report['screen']['supports']`) that checks parent-kept decodes read-only without mutating `G._support_records`, bounds fresh decodes by stated `decoded_capacity`, verifies parent read workspace via non-revoking `try_reserve` (including legacy `_max_scalar`), and caches support-preparation refusals separately from per-wall geometry refusals.
+
 ## 0.1.0.dev169 - 2026-12-05
 
 - Reuse pass-local voxel face, angular-velocity, and constraint-literal facts across exterior wall events and interface group assembly in `differential_ale.py`, preserving deferred validation error order, propagating `MemoryError`/`RecursionError` immediately, releasing each `constraint_owner` in `finally`, and reporting `fixed-walls:groups` observer timing.

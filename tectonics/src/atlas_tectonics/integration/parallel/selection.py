@@ -1680,8 +1680,9 @@ class _RollingWalls(_Rolling):
         self.seen = [0, 0, None]    # components and queries offered so far, and the last component
         self.report = dict(family='wall', batches=0, contacts=0, started=0, adopted=0, declined=0,
             peak_child_rss=0, recorded=0, discarded=0, saved=False, reasons={}, recent=[], notes=[],
-            screen={'screened': 0, 'decided': 0, 'seconds': 0.0, 'saved': 0.0, 'off': False})
+            screen={'screened': 0, 'decided': 0, 'supports': 0, 'seconds': 0.0, 'saved': 0.0, 'off': False})
         self.width = None    # W-2s: the decoded width, once a pass
+        self._screen_cache = [None]     # the last screened support's decode: a support's walls come together
 
     def _settings(self, key):
         return key.rsplit(',', 3)[0] == PF.wall_class_key(self.parent.leaves, self.parent.bucket, 0, 0, 0).rsplit(',', 3)[0]
@@ -1735,11 +1736,14 @@ class _RollingWalls(_Rolling):
                 schedule.offer(job, prefix, label, exact)
         except Exception as error:
             schedule._stop('schedule error', _text(error))
+        if schedule.stopped is not None:
+            self._screen_cache[0] = None    # a stopped schedule is offered nothing more
         screen = self.report['screen']
         screen['seconds'] += window[0]
         screen['saved'] += window[1]
         if window[0] and window[0] >= window[1]:
             screen['off'] = True    # the screen cost this window more worker seconds than it saved
+            self._screen_cache[0] = None    # nothing is screened again this pass
 
     def _screen(self, schedule, job, label, window):
         """W-2s: (0.0, 0.0) when the parent's exact proofs decide a wall a batch would carry, else None.
@@ -1755,9 +1759,14 @@ class _RollingWalls(_Rolling):
         if self.width is None:
             self.width = G.W._decode(parent.width_text)    # once a pass (sweep w5 finding 2)
         request = D._wall_request(*job, self.width, parent.leaves)
-        # The session's own screen reads nothing of its session, and none may be open yet.
+        # The session's own screen reads nothing of its session, and none may be open yet. One decode of a
+        # support serves its consecutive walls: issuing the handle for each was most of a screen's cost.
+        cache = self._screen_cache
+        same = cache[0] is not None and cache[0][0] is job[0]       # a boolean: no entry is held across the call
         outcome = D.WallParallelSession._screen(None, job[0], None, request,
-            scratch_bytes=policy.screen_bytes, scratch_units=policy.screen_units)
+            scratch_bytes=policy.screen_bytes, scratch_units=policy.screen_units, _cache=cache)
+        # A support counts when its entry is made, not at each retry of one that could not be read yet.
+        screen['supports'] += not same and cache[0] is not None and cache[0][0] is job[0]
         window[0] += perf_counter()-begun
         screen['screened'] += 1
         if outcome != 'decided':
@@ -1814,6 +1823,7 @@ class _RollingWalls(_Rolling):
                            or 'exact_zero_wall_measure' in measured), seconds)
             except Exception as error:
                 self.schedule._stop('schedule error', _text(error))
+                self._screen_cache[0] = None    # a stopped schedule is offered nothing more
 
     def close_batch(self):
         """The router leaves a window: fold its clean observations. Workers keep running."""
@@ -1835,6 +1845,7 @@ class _RollingWalls(_Rolling):
             del report['notes'][:-PF.MAX_DECISIONS]
 
     def close(self):
+        self._screen_cache[0] = None    # the screened support's decode ends with the pass
         self.close_batch()
         super().close()
 
