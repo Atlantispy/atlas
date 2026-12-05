@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev176 - 2026-12-05
+
+- Populate `DifferentialSupport._support_id` directly from `view.support_id(index)` inside `partition_native_patch.materialise_support` so materialised compact supports do not re-hash their canonical JSON bytes on `.support_id` access, matching the existing indexed-ID trust model used across compact support paths, and add unit coverage in `test_differential_mesh_support_reuse.py`.
+
 ## 0.1.0.dev175 - 2026-12-05
 
 - Predecode per-plate angular velocity, ownership fans, and fan/chart constraint poses once per assembly in `differential_geometry._assemble_partition` and pass them through `partition_physical_support` (`_plate`, `_fan_poses`, `_chart_poses`), skip the throwaway component `logical_cell_id` hash when `_owned_result and not _component_ids` (preserving booked size and overwriting IDs before any consumer reads them), free the assembly pose tables before support issuance, and add unit coverage in `test_unpack_ray_reset.py`.

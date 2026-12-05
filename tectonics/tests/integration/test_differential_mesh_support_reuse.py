@@ -214,6 +214,18 @@ class DifferentialMeshSupportReuseTests(unittest.TestCase):
         self.assertEqual(reused_budget.statistics()["category_peaks"].get("component-volume-decoder", 0), 0)
         self.assertEqual(reused_budget.reserved_bytes, 0)
 
+    def test_materialise_support_presets_support_id_without_rehashing(self):
+        from atlas_tectonics._private.integration.geometry import partition_native_patch as PNP
+
+        before = self.budget.reserved_bytes
+        sup = PNP.materialise_support(self.view, 0)
+        expected_id = sha256(sup._json).hexdigest()
+        self.assertEqual(sup._support_id, expected_id)
+        with patch.object(D.hashlib, "sha256", side_effect=AssertionError("must not re-hash")):
+            self.assertEqual(sup.support_id, expected_id)
+        del sup
+        self.assertEqual(self.budget.reserved_bytes, before)
+
 
 if __name__ == "__main__":
     unittest.main()

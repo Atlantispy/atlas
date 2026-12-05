@@ -226,6 +226,8 @@ def materialise_support(view, index):
              if _is_v2(view) else view.legacy_record(ref))
     result = D._issue(D.DifferentialSupport, owned.value, view.budget)
     object.__setattr__(result, '_compact_ref', ref)
+    # The index holds this support's id (the digest of these same bytes): the handle need not hash them again.
+    object.__setattr__(result, '_support_id', view.support_id(index))
     return result
 
 
