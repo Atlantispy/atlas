@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev167 - 2026-12-05
+
+- Release the heat polygon-reconstruction worker pool before interval assembly instead of holding idle workers into subsequent reconstruction entry gates, key saved `.faces` records via path- and version-free `atlas_shared.execution.save_points` compatibility digests, and retain `completed-heat` across unclean producer stops and `keeps_heat_faces` package changes.
+
 ## 0.1.0.dev166 - 2026-12-05
 
 - Advance the rolling moving-interface scheduler across contacts restored from saved checkpoints without recording timing observations or swallowing worker-retirement errors, and report `checkpoint_hits` in `interface_batches`.

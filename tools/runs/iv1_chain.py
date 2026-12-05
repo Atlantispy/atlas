@@ -110,7 +110,8 @@ under a package change other than reader files only step 5 starts seeded and nam
 change of reader files only (D-10; D-7 lifted). Needs a package with the D-3 patch (make_d3_seed_across_r1.py).
 
 Fast-loop r26 = r25 (b90b6eb5) + F-5 (decision 723; Reviewer Addendum 2): the completed-heat folder is moved
-aside under any package change, also one whose record says keeps_queries.
+aside under any package change, also one whose record says keeps_queries. Later: it stays when the record says
+keeps_heat_faces (with keeps_heat_faces_reason), and after a producer that failed, as the queries do.
 
 Fast-loop r25 = r24 (251efc5f) + F-4 (Reviewer Addendum 1): under a package change other than reader files only,
 a step recorded as failed is not reused; it and the later steps run again.
@@ -1649,6 +1650,11 @@ class Chain:
         reason_e = change.get('keeps_enclosure_reason')
         require(not keeps_e or type(reason_e) is str and bool(reason_e.strip()),
                 'package change: keeps_enclosure true needs keeps_enclosure_reason, the reason of the fix reviewer')
+        keeps_h = change.get('keeps_heat_faces', False)                     # the saved heat faces, as keeps_queries
+        require(type(keeps_h) is bool, 'package change: keeps_heat_faces must be true or false')
+        reason_h = change.get('keeps_heat_faces_reason')
+        require(not keeps_h or type(reason_h) is str and bool(reason_h.strip()),
+                'package change: keeps_heat_faces true needs keeps_heat_faces_reason, the reason of the fix reviewer')
         keeps_m = change.get('keeps_measurements', False)                   # S-1 (F-6), as keeps_queries
         require(type(keeps_m) is bool, 'package change: keeps_measurements must be true or false')
         reason_m = change.get('keeps_measurements_reason')
@@ -1695,6 +1701,7 @@ class Chain:
                 'runtime_identity': earlier_identity, 'reader_files_only': only,
                 'keeps_queries': keeps, 'keeps_queries_reason': reason if keeps else None,       # KQ
                 'keeps_enclosure': keeps_e, 'keeps_enclosure_reason': reason_e if keeps_e else None,
+                'keeps_heat_faces': keeps_h, 'keeps_heat_faces_reason': reason_h if keeps_h else None,
                 'keeps_measurements': keeps_m, 'keeps_measurements_reason': reason_m if keeps_m else None}   # S-1
 
     def brand(self, change):
@@ -1709,6 +1716,8 @@ class Chain:
             'reader_files_only': change['reader_files_only'], 'keeps_queries': change['keeps_queries'],   # KQ
             'keeps_queries_reason': change['keeps_queries_reason'],
             'keeps_enclosure': change['keeps_enclosure'], 'keeps_enclosure_reason': change['keeps_enclosure_reason'],
+            'keeps_heat_faces': change['keeps_heat_faces'],
+            'keeps_heat_faces_reason': change['keeps_heat_faces_reason'],
             'keeps_measurements': change['keeps_measurements'],                                          # S-1
             'keeps_measurements_reason': change['keeps_measurements_reason']}
         if 'execution_identity' in change:
@@ -2243,9 +2252,12 @@ class Chain:
             if found:
                 units[label] = found
         heat = self.attempt.parent/'completed-heat'   # r24 (098861a9 s3): the step's home, RFI:1537; no tree
-        if not final and os.path.lexists(heat) and (self.config.get('keep_query_leftovers') is not True     # as the queries
+        # As the queries: each saved face is checked against its own inputs when read, so the faces of a producer
+        # that failed are kept, and across a package change only when its record says keeps_heat_faces (F-5).
+        if not final and os.path.lexists(heat) and (self.config.get('keep_query_leftovers') is not True
                 and not self.heat_of_passed_step()                    # item 4: a passed step's, at a pause
-                or self.package_change is not None or self.partial_stop is not None):
+                or self.package_change is not None and not self.package_change['keeps_heat_faces']
+                or self.partial_stop not in (None, 'producer did not stop cleanly')):
             require(heat.is_dir() and not any(inside(heat, root) for root in self.trees.values()),
                     f'{heat} is not a folder outside the trees')
             units['completed-heat'] = {'': tree_inventory(heat, hashed=False)[2]}
@@ -3231,6 +3243,10 @@ def changed_admission_steps(change, *, require_reviewed=True):
 class MixedRestart:
     """Keep original outputs aside until a step's new predecessor pins are known."""
     def __init__(self, chain, aside, groups, intervals, origin, original, *, resuming=False):
+        # F-5, as settle(): a mixed restart, planned now or recovered from its journal, keeps the completed-heat
+        # folder only under the package change's reviewed binding. Before anything is kept or journalled.
+        require(not os.path.lexists(chain.attempt.parent/'completed-heat') or chain.package_change['keeps_heat_faces'],
+                'existing completed-heat folder lacks the reviewed retention binding')
         self.chain, self.aside, self.groups, self.intervals = chain, aside, groups, intervals
         self.origin, self.original = origin, {step['step']: step for step in original['steps']}
         self.original_identity = member(original, 'pre_checks', 'execution_identity', 'execution_identity')
@@ -3414,7 +3430,8 @@ class MixedRestart:
         record = c.journal['resume'].setdefault('mixed', {'archive': str(self.aside), 'origin': self.origin,
                     'groups': self.groups, 'intervals': self.intervals, 'committed': []})
         if os.path.lexists(c.attempt.parent/'completed-heat'):
-            record['completed_heat'] = 'retained for the existing owner to verify each pinned input and worker source'
+            record['completed_heat'] = ('retained under the reviewed keeps_heat_faces binding; each saved face is '
+                                        'checked against its own inputs when read')
         parked = {row['interval'] for row in record['committed'] if row['action'] == 'park'}
         for disposition in reversed(self.intervals):
             n = disposition['interval']

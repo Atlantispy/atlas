@@ -84,7 +84,8 @@ def children():
 CALL_DIFFER = {'shared_input_bytes', 'ready_seconds', 'seconds', 'slowest_face', 'slowest_face_seconds',
                'largest_worker_ledger_peak_bytes', 'result_bytes', 'worker_polygon_moment_bytes'}
 ROW_DIFFER = {'pid', 'ready_seconds', 'ready_private_bytes', 'ready_working_set_bytes', 'private_peak_bytes',
-              'working_set_peak_bytes', 'busy_seconds', 'compute_seconds'}
+              'working_set_peak_bytes', 'busy_seconds', 'compute_seconds',
+              'second_moment_calls', 'second_moment_seconds', 'retained_moment_hits'}
 SHARED = ('faces', 'moments')       # which worker takes which face is scheduling: compared as totals
 
 
@@ -163,6 +164,9 @@ class Hold(unittest.TestCase):
             self.assertEqual(len(record['processes']), 2)
             self.assertTrue(all(row['exit_code'] == 0 and row['ready_seconds'] is not None
                                 for row in record['processes']))
+            self.assertEqual(
+                sum(row['second_moment_calls'] + row['retained_moment_hits'] for row in record['processes']),
+                sum(row['moments'] for row in record['processes']))
         print('\n  kept call: shared input %d B (fresh %d B); result %+d B; polygon moments %+d B; ledger peak %d B'
               ' (fresh %d B); ready %s s (fresh %s s)' % (
             second['shared_input_bytes'], fresh[1]['shared_input_bytes'],

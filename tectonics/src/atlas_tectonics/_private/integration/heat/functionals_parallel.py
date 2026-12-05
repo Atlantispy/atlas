@@ -185,7 +185,8 @@ KEPT_CALLS = 16                  # call records kept for report()
 STDERR_TAIL = 4096               # bytes of a worker's stderr kept for the record of a worker that failed
 STRICT_VARIABLE = 'ATLAS_HEAT_WORKERS_STRICT'   # '1': a worker problem raises (see strict())
 FACES_VARIABLE = 'ATLAS_HEAT_FACES_DIR'         # U-2: the folder of saved faces; the step sets it (see _saved())
-FACES_SCHEMA = 'atlas.private.heat-saved-faces.r1'
+FACES_SCHEMA = 'atlas.private.heat-saved-faces.r2'
+FACES_CONTRACT = 'atlas.heat-reconstructed-faces-save.v1'     # raised by a change to any saved face's numbers
 RECORD = struct.Struct('>QI')   # a saved record: its length after these 8 bytes, its head's length; head, body, sha256
 _MMAP_PREFIX = 'atlas-heat-'
 _MMAP_ENABLED = True
@@ -228,7 +229,7 @@ def _clear_held(held_moments):
 def hold():
     """H4: a pool that served a call normally is kept for the next call inside this hold, then stopped at its end.
 
-    One forward call's reconstructions share their geometry, conductivity and budget. A kept pool is reused only
+    Consecutive reconstructions inside this hold share their geometry, conductivity and budget. A kept pool is reused only
     for the same kernel, worker count, meter and hello, with every worker ready and alive; immutable shared inputs
     and consumed exact moments are cached under optional lifetime reservations for this hold and released at exit.
     """
@@ -1060,13 +1061,18 @@ class _Saved:
     """
     def __init__(self, folder, header):
         self.header = header
-        self.path = folder/(sha256(_canonical(header)).hexdigest()+'.faces')
+        self.path = folder/(header['key']+'.faces')
         self.faces = {}            # face id -> {input digest: offset of its record}
         self.stream, self.reader, self.notes, self.taken, self.taken_bytes, self.refused = None, None, [], 0, 0, 0
 
     def open(self):
         try:
+            from atlas_shared.execution import save_points as SP
             self.path.parent.mkdir(exist_ok=True)
+            # a folder or file reached through a link or junction is refused, not followed
+            SP.plain_path(self.path.parent, directory=True)
+            if os.path.lexists(self.path):
+                SP.plain_path(self.path, directory=False)
             end = self._read() if self.path.is_file() else 0
             self.stream = self.path.open('r+b' if self.path.is_file() else 'xb')
             # N-14: a cut-off last record goes before the first append; a set-aside file was renamed (end 0).
@@ -1074,7 +1080,7 @@ class _Saved:
             self.stream.seek(end)
             if end == 0:
                 self._write(self.header)
-        except OSError as error:
+        except (OSError, ValueError) as error:      # ValueError: the refusal of a path that is not plain
             self.stop('the file of saved faces could not be opened: %s' % error)
         return self
 
@@ -1102,7 +1108,9 @@ class _Saved:
                 head, _, end = found
                 kind = head.get('record') if type(head) is dict else None
                 if at == 0:
-                    if head != json.loads(_canonical(self.header)):
+                    # the producing build and interpreter are kept in the header and never compared
+                    if type(head) is not dict or any(head.get(name) != self.header[name]
+                                                     for name in ('record', 'schema', 'key', 'binding')):
                         why = 'the header of the saved faces is not this call\'s'
                         break
                 elif kind == 'file':
@@ -1194,11 +1202,29 @@ def _saved(kernel, prepared, ladder, call):
     digest = sha256()
     for data in _shared(prepared, ladder):
         digest.update(data)
-    header = dict(record='header', schema=FACES_SCHEMA, pool=SCHEMA, kernel=kernel.__name__, runtime=_runtime(),
-                  settings=_settings(), shared=digest.hexdigest())
+    from atlas_tectonics._validation import TectonicsError
     try:
+        # Keyed as the interval's other saves are: by what can change a face's numbers, and by no path, attempt
+        # or package version. Imported here: a worker runs this file before the package is on its path.
+        from atlas_shared.execution import save_points as SP
+        from atlas_tectonics import __version__
+        from atlas_tectonics._exact_runtime import BACKEND
+        from atlas_tectonics.integration.reuse import _runtime_record
+        seed = dict(PYTHONHASHSEED=os.environ.get('PYTHONHASHSEED'), hash_randomization=sys.flags.hash_randomization)
+        binding, key = SP.producer_save_key(
+            schema=FACES_SCHEMA, contract=FACES_CONTRACT,
+            # the interval saves' runtime record without a compiled route, which no face uses; BACKEND is the
+            # exact arithmetic the faces are computed in
+            runtime_sha256=SP.runtime_compat_digest({'backend': BACKEND, **_runtime_record('reference')}, seed),
+            ledger_ancestry=dict(worker_ledger=WORKER_LEDGER),
+            request=dict(pool=SCHEMA, kernel=kernel.__name__, settings=_settings()),
+            inputs=dict(shared_sha256=digest.hexdigest()))
+        header = dict(record='header', schema=FACES_SCHEMA, key=key, binding=json.loads(binding),
+                      provenance=dict(package_version=__version__, runtime=_runtime()))
         _canonical(header)
-    except (TypeError, ValueError) as error:
+    except TectonicsError:      # a ValueError, but of the exact runtime: never a reason to skip the saves quietly
+        raise
+    except (ImportError, TypeError, ValueError) as error:   # no usable key: computed; a resource failure is raised
         call['saved_notes'].append('no header for the saved faces: %s' % error)
         return None
     return _Saved(Path(folder), header).open()
