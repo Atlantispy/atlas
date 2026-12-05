@@ -69,6 +69,59 @@ class UnpackRayReset(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "unexpectedly found"):  # the foreign entry survives
             self.check(mutant._unpack)
 
+    def test_unpack_predecoded_plate_matches_direct_and_skips_fan_scan(self):
+        budget = WorkBudget(1 << 30)
+        geometry, record = _geometry(budget)
+        direct_budget = WorkBudget(1 << 30)
+        pair_a, pair_b = [], []
+        got_direct = DG._unpack(geometry, 1, direct_budget, _record=record, _rays=pair_a)
+        pre_plate = (got_direct[1], got_direct[3])
+        no_fans = dict(record, ownership_fans=[])  # proves ownership_fans is not re-scanned when _plate is supplied
+        got_pre = DG._unpack(geometry, 1, budget, _record=no_fans, _rays=pair_b, _plate=pre_plate)
+        self.assertEqual((got_pre[1], got_pre[3]), (got_direct[1], got_direct[3]))
+        self.assertEqual(got_pre[2], got_direct[2])
+
+    def test_component_ids_guard_only_applies_to_owned_result(self):
+        from atlas_tectonics.integration.geometry import volume as V
+
+        budget = WorkBudget(1 << 30)
+        geometry = object.__new__(DG.CurrentGeometry)
+        object.__setattr__(geometry, '_resource', budget)
+        object.__setattr__(geometry, '_json', b'{}')
+        vec = lambda *v: DG._store_vec(tuple(Q(x) for x in v))
+        omega = vec(0, 0, 0)
+        record = dict(
+            radius_m=DG._qtext(Q(2)),
+            start_time_s=DG._qtext(Q(0)),
+            end_time_s=DG._qtext(Q(0)),
+            duration_s=DG._qtext(Q(0)),
+            network_id='0' * 64,
+            plate_ids=[1],
+            ownership_fans=[dict(plate_id=1, ray_ids=['a', 'b', 'c'])],
+            rays={
+                'a': dict(direction=vec(1, 0, 0), angular_velocity_rad_s=omega, prior_rotations=[]),
+                'b': dict(direction=vec(0, 1, 0), angular_velocity_rad_s=omega, prior_rotations=[]),
+                'c': dict(direction=vec(0, 0, 1), angular_velocity_rad_s=omega, prior_rotations=[]),
+            },
+        )
+        layer = V.RadialLayer(2, 0, 2, budget=budget)
+        voxel = V.CartesianCell((0, 0, 0), (1, 1, 1), budget=budget)
+        common = dict(source_key=['patch', 0], kind='inherited', max_components=16,
+                      budget=budget, _interval_record=record)
+        # Non-owned caller must always receive real hashed logical_cell_id even when _component_ids=False.
+        want = DG.partition_physical_support(geometry, 1, layer, voxel, _component_ids=True, **common)
+        got = DG.partition_physical_support(geometry, 1, layer, voxel, _component_ids=False, **common)
+        self.assertEqual(got.support_id, want.support_id)
+        self.assertEqual(got._json, want._json)
+        self.assertNotEqual(got.record()['components'][0]['logical_cell_id'], '0' * 64)
+        # Owned caller with _component_ids=False emits the 64-hex placeholder with identical booked size.
+        owned_true = DG.partition_physical_support(geometry, 1, layer, voxel, _owned_result=True,
+                                                   _component_ids=True, **common)
+        owned_false = DG.partition_physical_support(geometry, 1, layer, voxel, _owned_result=True,
+                                                    _component_ids=False, **common)
+        self.assertEqual(owned_false.value['components'][0]['logical_cell_id'], '0' * 64)
+        self.assertEqual(owned_false._owner.size, owned_true._owner.size)
+
 
 if __name__ == '__main__':
     unittest.main()

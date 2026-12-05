@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev175 - 2026-12-05
+
+- Predecode per-plate angular velocity, ownership fans, and fan/chart constraint poses once per assembly in `differential_geometry._assemble_partition` and pass them through `partition_physical_support` (`_plate`, `_fan_poses`, `_chart_poses`), skip the throwaway component `logical_cell_id` hash when `_owned_result and not _component_ids` (preserving booked size and overwriting IDs before any consumer reads them), free the assembly pose tables before support issuance, and add unit coverage in `test_unpack_ray_reset.py`.
+
 ## 0.1.0.dev174 - 2026-12-05
 
 - Count scalar and `Fraction` members of `tuple` and `list` containers in place inside `atlas_shared.execution.memo.memo_bytes` (`atlas-shared` `0.1.9`), stacking only nested containers and reading `Fraction._numerator` / `Fraction._denominator` directly without altering byte counts or `_seen` container deduplication, and add unit coverage for `memo_bytes` parity invariants.

@@ -970,10 +970,11 @@ def _bernstein_hull(polynomial, bounds):
     return min(coefficients), max(coefficients)
 
 
-def _unpack(interval, plate_id, budget, *, _record=None, _rays=None):
+def _unpack(interval, plate_id, budget, *, _record=None, _rays=None, _plate=None):
     """_rays: one assembly's list, empty until its first call stores (rays, base) in it; those rays are read only.
 
     base is the two history tables as they stand right after the rays are decoded.
+    _plate: the assembly's (angular velocity, ownership fans) of this plate, as the two decoders below give them.
     """
     with _history_lock:
         # A query starts here; a dropped entry is only a miss (the identity tests refuse a reused id).
@@ -987,8 +988,9 @@ def _unpack(interval, plate_id, budget, *, _record=None, _rays=None):
     # below still run; with a filled _rays the ray and history decoders do not.  The issued-object and
     # shared-budget checks above are never bypassed.
     record = interval.record() if _record is None else _record
-    omega = (_load_vec(record['plate_angular_velocity_rad_s'][plate_id]) if type(interval) is DifferentialInterval
-             else (Q(0),)*3)
+    if _plate is None:
+        omega = (_load_vec(record['plate_angular_velocity_rad_s'][plate_id]) if type(interval) is DifferentialInterval
+                 else (Q(0),)*3)
     if _rays:
         rays = _rays[0]
     else:
@@ -997,6 +999,8 @@ def _unpack(interval, plate_id, budget, *, _record=None, _rays=None):
         if _rays is not None:
             with _history_lock:
                 _rays[:] = rays, (dict(_history_rows), dict(W._history_digests))
+    if _plate is not None:
+        return record, _plate[0], rays, _plate[1]
     fans = tuple(tuple(row['ray_ids']) for row in record['ownership_fans'] if row['plate_id'] == plate_id)
     return record, omega, rays, fans
 
@@ -2532,7 +2536,8 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                                max_components, budget, _owner_face_ids=None, _source_chart=None,
                                _start_fans=None, _owner_fan_indices=None, _pose_cache=None,
                                _angular_cache=None, _interval_record=None, _owned_result=False, _points=None,
-                               _plane_identities=None, _rays=None, _vertices=None):
+                               _plane_identities=None, _rays=None, _vertices=None, _plate=None, _fan_poses=None,
+                               _chart_poses=None, _component_ids=True):
     """Conforming convex angular pieces valid over the WHOLE interval.
 
     A birth domain is current ownership minus the actual advected start owner.
@@ -2544,7 +2549,8 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
     surrogate or endpoint sample decides physical support. The finite work
     ceiling is caller-supplied and does not authorise material culling.
     """
-    record, omega, rays, fans = _unpack(interval, plate_id, budget, _record=_interval_record, _rays=_rays)
+    record, omega, rays, fans = _unpack(interval, plate_id, budget, _record=_interval_record, _rays=_rays,
+                                        _plate=_plate)
     if _owner_face_ids is not None:
         fans = tuple(tuple(row['ray_ids']) for row in record['ownership_fans']
             if row['plate_id'] == plate_id and row['face_id'] in _owner_face_ids)
@@ -2554,6 +2560,7 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
         raise V.VolumeError('physical radial layer and actual fixed voxel required')
     cones = (None,) if source_cones is None else tuple(V.convex_cone_union((cone,), budget=budget) for cone in source_cones)
     constraints, initial, subtract = {}, [], []
+    known = {}      # constraints the assembly has already posed: the cache entry its own lookup would return
     def fan_names(fan, prefix, advected_start=False):
         names = []
         for first, second in zip(fan, fan[1:]+fan[:1]):
@@ -2568,6 +2575,8 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                                       angular_velocity_rad_s=_store_vec(omega))
             else:
                 constraint = dict(kind='moving-ray-edge', rays=[record['rays'][first], record['rays'][second]])
+                if _fan_poses and (first, second) in _fan_poses:
+                    known[name] = _fan_poses[first, second]
             constraints[name] = constraint
             names.append(name)
         return tuple(names)
@@ -2583,6 +2592,8 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
         if _source_chart is not None:
             for name, value in _source_chart['constraints'].items():
                 constraints['carried:'+name] = value
+                if _chart_poses is not None and name in _chart_poses:
+                    known['carried:'+name] = _chart_poses[name]
             carried = tuple(('carried:'+name, sign) for name, sign in _source_chart['literals'])
         if cone is not None:
             for k, normal in enumerate(V._cone_normals(cone)):
@@ -2615,7 +2626,8 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                                                _plane_identities)
         arena.keep(tuple(q for item in identities.values() if item is not None
                          for vector in item[0] for q in vector), objects=2*len(identities))
-        posed = {name: _cached_constraint_pose(value, duration, arena, _pose_cache, _with_whole=True)
+        posed = {name: known[name] if name in known else
+                 _cached_constraint_pose(value, duration, arena, _pose_cache, _with_whole=True)
                  for name, value in constraints.items()}
         vertices, absolute = (voxel._vertices(), None) if _vertices is None else _vertices
         if absolute is None:
@@ -2725,6 +2737,11 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                 live.close()
         components = []
         for path, literals, _ in parts:
+            if _owned_result and not _component_ids:
+                # The assembly writes its own id over this one at once: a distinct text of the same storage.
+                components.append(dict(logical_cell_id='%064x' % len(components),
+                    partition_path=path, owner_ray_ids=list(fans[path[1]]), constraints=literals))
+                continue
             identity = dict(kind=kind, plate_id=plate_id, source_key=source_key,
                 voxel_id=voxel.cell_id, layer_id=layer.layer_id, partition_path=path)
             # New birth lineage intentionally includes its actual birth interval.
@@ -3064,6 +3081,7 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
         owner_planes = {}
         owner_whole = {}
         current_duration = W._decode(current['duration_s'])
+        plate_parts, fan_poses, chart_poses = {}, {}, {}     # what each support would decode and look up again
         if not static:
             plates = sorted({r['plate_id'] for r in regions})
             fans_by_plate = {plate: [] for plate in plates}
@@ -3075,6 +3093,12 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                 posed_fans = tuple(tuple(_cached_constraint_pose(dict(kind='moving-ray-edge',
                     rays=[current['rays'][a], current['rays'][b]]), current_duration, arena, pose_cache, _with_whole=True)
                     for a, b in zip(fan, fan[1:]+fan[:1])) for fan in fans_by_plate[plate])
+                for fan, group in zip(fans_by_plate[plate], posed_fans, strict=True):
+                    fan_poses.update(zip(zip(fan, fan[1:]+fan[:1], strict=True), group, strict=True))
+                # A plate the record does not move is left to _unpack, which refuses it as before.
+                if type(geometry) is DifferentialInterval and plate in current['plate_angular_velocity_rad_s']:
+                    plate_parts[plate] = (_load_vec(current['plate_angular_velocity_rad_s'][plate]),
+                                          tuple(fans_by_plate[plate]))
                 owner_planes[plate] = tuple(tuple(item[:3] for item in group) for group in posed_fans)
                 owner_whole[plate] = tuple(tuple(item[3] for item in group) for group in posed_fans)
         carried_planes = {}
@@ -3085,6 +3109,8 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                 posed_carried = tuple((sign, *_cached_constraint_pose(
                     chart['constraints'][name], current_duration, arena, pose_cache, _with_whole=True))
                     for name, sign in chart['literals'])
+                chart_poses[id(chart)] = {name: item[1:] for (name, _), item in
+                                          zip(chart['literals'], posed_carried, strict=True)}
                 carried_planes[region['source_chart_id']] = tuple(item[:4] for item in posed_carried)
                 carried_whole[region['source_chart_id']] = tuple(item[4] for item in posed_carried)
         # V-2: every normal written once as whole numbers for the whole grid.
@@ -3140,7 +3166,10 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                     _plane_identities=plane_identities,
                     _interval_record=current, _rays=ray_pair,
                     _owner_face_ids=(region['source_face_id'],) if static else None,
-                    _owned_result=True, _points=points, _vertices=(vertices, absolute))
+                    _owned_result=True, _points=points, _vertices=(vertices, absolute),
+                    _plate=plate_parts.get(region['plate_id']), _fan_poses=fan_poses,
+                    _chart_poses=chart_poses.get(id(region.get('source_constraint_chart'))),
+                    _component_ids=False)
                 row_owner = support
                 row = support.value
                 if not row['components']:
@@ -3238,6 +3267,7 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
         del stream_counter, owner_whole, carried_whole
         del by_voxel, cells, native_voxels, excluded_voxels, prepared_regions
         del pose_cache, angular_cache, owner_planes, carried_planes, start_fans
+        del plate_parts, fan_poses, chart_poses
         del current, native, excluded, contacts, native_components
         if _final_fields is not None:
             result.update(_final_fields)
