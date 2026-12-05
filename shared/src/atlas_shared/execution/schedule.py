@@ -53,7 +53,8 @@ session keeps its failures to itself except a worker that could not be
 confirmed stopped, and that one must reach the caller.
 
 Bounds: at most ``horizon`` requests ahead, ``workers`` running batches,
-twice as many held batches, ``batch_jobs`` requests and ``capacity`` encoded
+twice as many held batches (four times for timed hand-backs and for a kept
+endpoint session, while it can fund one more), ``batch_jobs`` requests and ``capacity`` encoded
 bytes in one batch, and a fixed number of rows in its report. Estimates,
 seconds and decisions never enter an issued record, a receipt row, a measure
 or any identity.
@@ -555,15 +556,17 @@ class Schedule:
             return
         if session is None and self._retry is not None and self.clock() < self._retry:
             return      # the machine gates refused the first session: nothing can start before the retry
+        # A kept endpoint session's check may receive a finished batch, which frees its worker: it is made
+        # before the count of running workers. Every other family keeps the count's early return first.
+        early = (session is not None and not handback and self.family == 'endpoint-volume'
+                 and getattr(session, 'keep', False))
+        if early and not self._checked(session):
+            return
         running = 0 if session is None else session.running()
         if self._sleeping(session, running):
             return
-        if session is not None and not handback:
-            # A worker that failed is noticed here, before anything further is started.
-            if not session.check():
-                return self._stop(*session.ended())
-            if self._guard(self._settle, session) is _FAILED or self.stopped is not None:
-                return
+        if session is not None and not handback and not early and not self._checked(session):
+            return
         while running < self.workers:
             if handback:
                 # A previous launch may already be done but still own its kept worker.
@@ -730,11 +733,22 @@ class Schedule:
             self._pass_span(passed)
             self._again = None
 
+    def _checked(self, session):
+        # A worker that failed is noticed here, before anything further is started.
+        if not session.check():
+            self._stop(*session.ended())
+            return False
+        return self._guard(self._settle, session) is not _FAILED and self.stopped is None
+
     def _has_room(self, session, handback):
         if session is None:
             return self.limit
         held = len(session.batches)
         if not handback:
+            if self.family == 'endpoint-volume' and getattr(session, 'keep', False):
+                # Received batches wait for the parent's claims with their workers already free: twice as many
+                # may be held as elsewhere, while the session can fund one more.
+                return self.limit if held < 4*self.workers and (not held or session.can_hold_batch()) else 0
             return self.limit if held < 2*self.workers else 0
         available = 2*self.workers*self.limit-sum(batch['left'] for batch in session.batches)
         if available <= 0 or held >= 4*self.workers or (held and not session.can_hold_batch()):

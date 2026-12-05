@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev168 - 2026-12-05
+
+- Eagerly receive finished endpoint-volume batches of kept non-initial workers during `BatchParallelSession.check()` (preserving `InitialParallelSession` immediate reuse), and in `atlas_shared.execution.schedule.Schedule` (`atlas-shared` `0.1.8`) check and settle kept `endpoint-volume` sessions before the running-worker sleep test with a `4 * workers` held-batch ceiling gated by `can_hold_batch()`.
+
 ## 0.1.0.dev167 - 2026-12-05
 
 - Release the heat polygon-reconstruction worker pool before interval assembly instead of holding idle workers into subsequent reconstruction entry gates, key saved `.faces` records via path- and version-free `atlas_shared.execution.save_points` compatibility digests, and retain `completed-heat` across unclean producer stops and `keeps_heat_faces` package changes.
