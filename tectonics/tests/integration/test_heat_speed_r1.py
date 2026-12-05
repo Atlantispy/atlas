@@ -505,5 +505,63 @@ class PolicyAndResize(unittest.TestCase):
         self.assertIsNone(_fb_fault(GMP.OwnedWorkspace))
 
 
+class IssuedBundleTemperatureReservation(unittest.TestCase):
+    """Item #16: _calculate_issued uses _reserve_issued_temperatures on _IssuedSealBundle only."""
+
+    def test_issued_bundle_reserves_without_rechecking_and_preserves_calculate(self):
+        from types import SimpleNamespace
+        from atlas_tectonics._private import private_heat_issuer_resources_r4 as R4
+        from atlas_tectonics._private.integration.heat import finish_issue_owned as FI
+        from atlas_tectonics.integration.resources import WorkBudget
+
+        old_f, cap_f, src_f, dt = [300.0, 620.0], [1.0, 2.0], [0.0, 0.0], 1.0
+        old, cap = [G.mpq(v) for v in old_f], [G.mpq(v) for v in cap_f]
+        source = [G.mpq(0), G.mpq(0)]
+        faces = [(0, None, G.mpq(0)), (0, 1, G.mpq(-5)), (1, None, G.mpq(0))]
+        face_ids = ['f_ext0', 'f_int', 'f_ext1']
+        new, retained, target = [G.mpq(305), G.mpq(615)], [G.mpq(0), G.mpq(0)], G.mpq(1, 10**12)
+        geom = SimpleNamespace(_cells=[0, 1], _face_ids=face_ids,
+                               _incidence=[((0, 1),), ((0, 1), (1, -1)), ((1, 1),)])
+        issue_budget = WorkBudget(1 << 30)
+        sealed_output = []
+        issue_owner = FI.issue(old, cap, new, faces, face_ids, source, retained, target, {},
+                               {0: G.mpq(0), 2: G.mpq(0)}, check=lambda: False,
+                               budget=issue_budget, _sealed_output=sealed_output)
+        try:
+            bundle = sealed_output[0]
+            self.assertIs(type(bundle), FI._IssuedSealBundle)
+            private_result = issue_owner.value
+            args = (geom, old_f, cap_f, src_f, dt, target)
+            b_issued, b_general = WorkBudget(1 << 30), WorkBudget(1 << 30)
+            with mock.patch.object(PN, '_check_temperatures', side_effect=AssertionError('must not recheck')):
+                with PN._calculate_issued(bundle, *args, budget=b_issued, cancel=None) as got:
+                    got_new = [int(x.numerator) for x in got.value['new']]
+                    got_ops = got.inventory['operations']
+            with R4.decoded(private_result._sealed, budget=b_general) as dec:
+                with PN.calculate(dec.value, *args, budget=b_general, cancel=None) as want:
+                    want_new = [int(x.numerator) for x in want.value['new']]
+                    want_ops = want.inventory['operations']
+            self.assertEqual((got_new, got_ops), (want_new, want_ops))
+            self.assertEqual((b_issued.reserved_bytes, b_general.reserved_bytes), (0, 0))
+            # Cancellation polling inside _reserve_issued_temperatures still fires.
+            b_cancel = WorkBudget(1 << 30)
+            polls = [0]
+            def cancel_on_temp():
+                polls[0] += 1
+                return polls[0] > 40
+            with self.assertRaises(CancelledError):
+                with PN._calculate_issued(bundle, *args, budget=b_cancel, cancel=cancel_on_temp):
+                    pass
+            # General calculate() still invokes _check_temperatures even on a bundle.
+            b_check = WorkBudget(1 << 30)
+            with mock.patch.object(PN, '_check_temperatures', side_effect=RuntimeError('called')) as spy:
+                with self.assertRaisesRegex(RuntimeError, 'called'):
+                    with PN.calculate(bundle, *args, budget=b_check, cancel=None):
+                        pass
+                self.assertEqual(spy.call_count, 1)
+        finally:
+            issue_owner.close()
+
+
 if __name__ == '__main__':
     unittest.main()

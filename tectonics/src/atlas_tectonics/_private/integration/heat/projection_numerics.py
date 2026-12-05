@@ -145,10 +145,6 @@ def _checked_face_arrays(ar, record, n, nf):
     return ar.array(n), ar.array(nf)
 
 
-def _issued_face_arrays(ar, _record, n, nf):
-    return ar.array(n), ar.array(nf)
-
-
 def _check_temperatures(ar, temperatures, stored, cap):
     if temperatures != [e/ar.public(c) for e, c in zip(stored, cap, strict=True)]:
         raise ValueError('Public temperature must be actual stored energy / original capacity')
@@ -231,7 +227,8 @@ def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt,
     new = (_load_exact_array(ar, record.corrected_energy_exact, n) if bundled
            else ar.decoded_array(record['corrected_energy_exact'], n))
     stored = list(record.enthalpy_j) if bundled else record['enthalpy_j']
-    temperatures = list(record.temperature_k) if bundled else record['temperature_k']
+    temperatures = (None if check_temperatures is _reserve_issued_temperatures else
+                    list(record.temperature_k) if bundled else record['temperature_k'])
     if stored != [ar.public(value) for value in new]:
         raise ValueError('Public energy is not the single correctly rounded exact stock projection')
     check_temperatures(ar, temperatures, stored, cap)
@@ -275,12 +272,8 @@ def calculate(record, geometry, old, cap, source, dt, target, *, budget, cancel=
 
 def _calculate_issued(record, geometry, old, cap, source, dt, target, *, budget, cancel=None):
     """Project the record decoded from the exact seal issued on the fixed forward route."""
-    from atlas_tectonics._private.integration.heat.finish_issue_owned import _IssuedSealBundle
-    if type(record) is _IssuedSealBundle:
-        return _calculate_owned(record, geometry, old, cap, source, dt, target, budget=budget, cancel=cancel,
-                                face_arrays=_checked_face_arrays, check_temperatures=_check_temperatures)
     return _calculate_owned(record, geometry, old, cap, source, dt, target, budget=budget, cancel=cancel,
-                            face_arrays=_issued_face_arrays, check_temperatures=_reserve_issued_temperatures)
+                            face_arrays=_checked_face_arrays, check_temperatures=_reserve_issued_temperatures)
 
 
 def _calculate_owned(record, geometry, old, cap, source, dt, target, *, budget, cancel,

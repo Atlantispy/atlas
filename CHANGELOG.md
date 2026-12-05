@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev179 - 2026-12-05
+
+- Use `check_temperatures=_reserve_issued_temperatures` on `projection_numerics._calculate_issued` (including `_IssuedSealBundle`), skip the unused `list(record.temperature_k)` copy on the reservation-only path, remove the duplicate `_issued_face_arrays` helper, preserve per-cell `WorkBudget` reservations, cancellation polling, caller-input checks, and the full `_check_temperatures` guard on `projection_numerics.calculate`, and add unit coverage in `test_heat_speed_r1.py`.
+
 ## 0.1.0.dev178 - 2026-12-05
 
 - Replace the whole-proposal and whole-result `8 * (_width(p) + _width(r))` workspace booking in `spatial_reservoir.PreparedFiniteStocks.finish_record` with funded partial decoding of only the post-graph tail (`parent`) and `graph.cells` slice (using `_graph_span` recorded by `_proposal_bytes` and `compact_restart_patch.member_span(..., start=...)`, admitting slice workspace from offsets before allocating slices and retaining the funded full-decode fallback when `_graph_span` is absent), book `finite-spatial-stock-finish` for the fields actually read and written (`_finish_width`), pass the caller's already-open `transported` record via `_result_record` from `joined_consumer.finish` and `spatial_owner.finish` (using `LIVE_SPATIAL.transport_access` for standalone callers), and expand `test_finite_finish_record.py` to cover partial/fallback, `_result_record`, and compact branches.
