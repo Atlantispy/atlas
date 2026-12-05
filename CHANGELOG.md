@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev169 - 2026-12-05
+
+- Reuse pass-local voxel face, angular-velocity, and constraint-literal facts across exterior wall events and interface group assembly in `differential_ale.py`, preserving deferred validation error order, propagating `MemoryError`/`RecursionError` immediately, releasing each `constraint_owner` in `finally`, and reporting `fixed-walls:groups` observer timing.
+
 ## 0.1.0.dev168 - 2026-12-05
 
 - Eagerly receive finished endpoint-volume batches of kept non-initial workers during `BatchParallelSession.check()` (preserving `InitialParallelSession` immediate reuse), and in `atlas_shared.execution.schedule.Schedule` (`atlas-shared` `0.1.8`) check and settle kept `endpoint-volume` sessions before the running-worker sleep test with a `4 * workers` held-batch ceiling gated by `can_hold_batch()`.

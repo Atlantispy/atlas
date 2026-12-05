@@ -90,7 +90,91 @@ def _physical_boundary_index(step):
     return result
 
 
-def _coincident_boundary_faces(row, part, voxel, axis, end, boundaries):
+class _Raised:
+    """What a step raised when it was run ahead of its place; raised again where the step belongs."""
+    __slots__ = ('error',)
+
+    def __init__(self, error):
+        self.error = error
+
+
+def _ahead(step, *operands):
+    try:
+        return step(*operands)
+    except (MemoryError, RecursionError):
+        raise       # the process's own limits are never kept for later
+    except Exception as error:
+        return _Raised(error)
+
+
+def _held(value):
+    if type(value) is _Raised:
+        raise value.error
+    return value
+
+
+def _wall_cache():
+    """One exterior routing pass's facts of its supports: read by the wall events, then by the interface groups."""
+    return dict(omega={}, face={}, literal={})
+
+
+def _forget(cache):
+    for table in cache.values():
+        table.clear()
+
+
+def _rigid_identity(path):
+    # D._interface_identity of a constraint with this rigid path, without deriving the path again
+    plane, orientation = D._plane_path_identity(path)
+    return ('rigid', plane), orientation
+
+
+def _row_omega(row, cache):
+    # id(): the pass's component table holds every row for longer than this cache lives
+    omega = cache['omega'].get(id(row))
+    if omega is None:
+        omega = cache['omega'][id(row)] = D._load_vec(row['material_angular_velocity_rad_s'])
+    return omega
+
+
+def _literal(row, name, omega, cache, first):
+    """(kind, material, rigid path, interface identity) of one constraint of a support, exported once in the pass.
+
+    The wall events (``first``) read a moving ray edge's material test and path, and its identity only for a
+    coincident face; the interface groups read every literal's material test and identity. Each step a caller
+    would have run itself raises here; a step run ahead for the later reader is kept with what it raised
+    (``_held``), so every error still surfaces at the literal and reader it did.
+
+    Order: a pass makes all its ``first`` reads before any other. A fact first made by the groups' read holds
+    no path, so a ``first`` read after it would wrongly see a moving ray edge without one.
+    """
+    token = id(row), name
+    fact = cache['literal'].get(token)
+    if fact is not None:
+        return fact
+    constraint_owner = owned_constraint(row['constraints'][name])
+    try:        # owned while it is inspected, and no longer: a kept error's frames lead back to this one
+        constraint = constraint_owner.value
+        kind, path = constraint['kind'], None
+        if first and kind != 'moving-ray-edge':
+            material = _ahead(D._material_plane, constraint, omega)
+        else:
+            material = D._material_plane(constraint, omega)
+        identity = None
+        if type(material) is not _Raised and not material:
+            if first and kind == 'moving-ray-edge':
+                path = D._rigid_plane_path(constraint)
+            if path is not None:
+                identity = _ahead(_rigid_identity, path)
+            else:
+                identity = _ahead(D._interface_identity, constraint) if first else D._interface_identity(constraint)
+    finally:
+        del constraint_owner
+    fact = cache['literal'][token] = kind, material, path, identity
+    return fact
+
+
+def _coincident_boundary_faces(row, part, voxel, axis, end, boundaries, _cache=None):
     """Angular finite-boundary faces that ARE this fixed voxel face.
 
     An exact whole-interval identity, never a small-flux exemption. The wall
@@ -106,25 +190,29 @@ def _coincident_boundary_faces(row, part, voxel, axis, end, boundaries):
     nothing is owned and the wall keeps its existing fail-closed route, as
     internal fan separators and the reversed (exterior) orientation do.
     """
-    face = W._face(voxel, axis, end)
+    cache = _wall_cache() if _cache is None else _cache
+    token = id(voxel), axis, end        # the pass's box table holds every voxel
+    known = cache['face'].get(token)
+    if known is None:
+        face = W._face(voxel, axis, end)
+        known = cache['face'][token] = face, bool(D.O._dot(face[3], face[0]))
+    face, off_centre = known
     # Angular interfaces pass through the sphere origin, not the local origin.
-    if D.O._dot(face[3], face[0]):
+    if off_centre:
         return ()
-    omega = D._load_vec(row['material_angular_velocity_rad_s'])
+    omega = _row_omega(row, cache)
     found = []
     for name, sign in part['constraints']:
-        constraint_owner = owned_constraint(row['constraints'][name])
-        constraint = constraint_owner.value
-        if constraint['kind'] != 'moving-ray-edge' or D._material_plane(constraint, omega):
+        kind, material, path, identity = _literal(row, name, omega, cache, True)
+        if kind != 'moving-ray-edge' or material:
             continue
-        path = D._rigid_plane_path(constraint)
         if path is None:
             continue
         normal, history, velocity = path
         if (any(history) or any(velocity) or any(D.O._cross(normal, face[3])) or
                 sign*D.O._dot(normal, face[3]) >= 0):
             continue
-        candidates = {b['boundary_id'] for b in boundaries.get(cast('tuple[tuple[str, Any], int]', D._interface_identity(constraint))[0], ())
+        candidates = {b['boundary_id'] for b in boundaries.get(cast('tuple[tuple[str, Any], int]', _held(identity))[0], ())
                       if b['kind'] in ('ridge', 'trench') and
                       row['plate_id'] in (b['left_plate_id'], b['right_plate_id'])}
         if len(candidates) != 1:
@@ -284,7 +372,7 @@ def _exterior_interface_jobs(components, groups, owned):
             yield support, key, name, {}
 
 
-def _exterior_wall_events(components, component_keys, boxes, native_at, excluded_at, boundaries):
+def _exterior_wall_events(components, component_keys, boxes, native_at, excluded_at, boundaries, _cache=None):
     """Lazy wall metadata in physical visit order, with deferred validation errors.
 
     Bounded lookahead may inspect later metadata but must not raise its error
@@ -304,7 +392,7 @@ def _exterior_wall_events(components, component_keys, boxes, native_at, excluded
                 native = native_at.get(neighbour) is not None
                 other = None if native else component_keys.get((neighbour, shape_key))
                 stock = None if native else excluded_at.get(neighbour)
-                found = _coincident_boundary_faces(row, part, boxes[at], axis, end, boundaries)
+                found = _coincident_boundary_faces(row, part, boxes[at], axis, end, boundaries, _cache)
                 query = not (native or other is not None and not end or
                              found and other is None and stock is None)
                 yield dict(key=key, support=support, axis=axis, end=end, native=native,
@@ -400,16 +488,17 @@ def _route_exterior_surfaces(components, component_keys, boxes, native_at, exclu
     # Physical fixed-voxel faces. Process each exterior/exterior pair once;
     # native contacts were already measured with solved Q2, never rigid Ω.
     wall_batches = S.open_wall_batches(_observer, components, boxes)
-    events = _exterior_wall_events(components, component_keys, boxes, native_at, excluded_at, boundaries)
+    wall_cache = _wall_cache()
+    events = _exterior_wall_events(components, component_keys, boxes, native_at, excluded_at, boundaries, wall_cache)
     # Report only: where the wall pass spends the time that is not inside a wall measure. `events` is
     # the metadata generator alone; `windows` also holds the controller's lookahead offers, so the
     # schedule's share is windows minus events, plus the controller calls timed below.
-    part = getattr(_observer, 'part', None)
+    report = getattr(_observer, 'part', None)
     scheduled = 0.0
-    if part is not None:
+    if report is not None:
         events = _Advancing(events)
     windows = _wall_windows(events, wall_batches)
-    if part is not None:
+    if report is not None:
         windows = _Advancing(windows)
     try:
         for batch in windows:
@@ -458,31 +547,40 @@ def _route_exterior_surfaces(components, component_keys, boxes, native_at, exclu
                 begun = perf_counter()
                 wall_batches.close_batch()
                 scheduled += perf_counter()-begun
+    except BaseException:
+        _forget(wall_cache)     # the error's frames must not keep the pass's facts
+        raise
     finally:
         if wall_batches is not None:
             # End of the wall pass, also on an error: every wall worker is confirmed stopped here.
             begun = perf_counter()
             wall_batches.close()
             scheduled += perf_counter()-begun
-        if part is not None:
-            part('fixed-walls:events', events.seconds)
-            part('fixed-walls:schedule', scheduled+windows.seconds-events.seconds)
+        if report is not None:
+            report('fixed-walls:events', events.seconds)
+            report('fixed-walls:schedule', scheduled+windows.seconds-events.seconds)
 
     # Moving fan separators need their actual relative speed. Material chart
     # boundaries (including earlier clipped boundaries) move with the material
     # and have zero relative flux. Current plate boundaries route only through
     # their original declared finite ridge/trench definitions.
     groups, boundary_exchanges = {}, []
-    for key, (support, row, part) in components.items():
-        omega = D._load_vec(row['material_angular_velocity_rad_s'])
-        for name, sign in part['constraints']:
-            constraint_owner = owned_constraint(row['constraints'][name])
-            constraint = constraint_owner.value
-            if D._material_plane(constraint, omega):
-                continue
-            identity = cast('tuple[tuple[str, Any], int]', D._interface_identity(constraint))
-            token = tuple(row['voxel_index']), row['source_chart_id'], identity[0]
-            groups.setdefault(token, []).append((key, name, sign*identity[1]))
+    grouping = None if report is None else perf_counter()
+    try:
+        for key, (support, row, part) in components.items():
+            omega = _row_omega(row, wall_cache)
+            for name, sign in part['constraints']:
+                _, material, _, identity = _literal(row, name, omega, wall_cache, False)
+                if _held(material):
+                    continue
+                identity = cast('tuple[tuple[str, Any], int]', _held(identity))
+                token = tuple(row['voxel_index']), row['source_chart_id'], identity[0]
+                groups.setdefault(token, []).append((key, name, sign*identity[1]))
+    finally:
+        _forget(wall_cache)     # the pass's constraint facts end here; the interface pass exports what it measures
+        del wall_cache
+    if report is not None:
+        report('fixed-walls:groups', perf_counter()-grouping)
     if _observer is not None:
         _observer.mark('fixed-walls')
         # Its own instance of the lazy lookahead below: which contacts a session is offered.
