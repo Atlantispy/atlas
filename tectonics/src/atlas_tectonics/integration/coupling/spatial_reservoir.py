@@ -100,13 +100,59 @@ def _issue(cls, record, owner, *, base_graph=None):
     return LIVE_FINITE.issue(cls, record, owner, _legacy_issue)
 
 
-# Report only: a proposal's sizing pass under its own name; '>' says it is inside finite-prepare, never added to it.
-_proposal_capacity = inclusive_timing('finite-prepare>proposal-sizing')(_json_encoding_capacity)
+_CHANGED = ('cells', 'finite_inventory', 'transfers')
+
+
+def _graph_parts(graph, base):
+    """Borrow runs of unchanged canonical members. Ambiguous nested labels use the full codec."""
+    # The joined owner supplied the bytes whose decode _borrowed_graph extended.
+    # Cells and transfers replace existing members. Finite inventory is inserted.
+    keys = sorted(graph)
+    view = memoryview(base)
+    parts = []
+    positions = {}
+    for i, key in enumerate(keys):
+        if key in _CHANGED:
+            parts.append(key)
+            continue
+        if i and keys[i-1] not in _CHANGED:
+            continue
+        end = i+1
+        while end < len(keys) and keys[end] not in _CHANGED:
+            end += 1
+        # Each boundary key is known to be top-level. A unique spelling therefore
+        # identifies that member without parsing the intervening values.
+        following = next((name for name in keys[end:] if name != 'finite_inventory'), None)
+        if not i:
+            positions[key] = 1
+        for name in (key, following):
+            if name is None or name in positions:
+                continue
+            label = _json(name)+b':'
+            at = base.find(label)
+            if at < 0 or base.find(label, at+len(label)) >= 0:
+                return None
+            positions[name] = at
+        stop = len(base)-1 if following is None else positions[following]-1
+        parts.append(view[positions[key]:stop])
+    return parts
+
+
+@inclusive_timing('finite-prepare>proposal-sizing')
+def _proposal_capacity(record, budget, parts):
+    if parts is None:
+        return _json_encoding_capacity(record, budget)
+    # Only changed fields enter the JSON encoder. Borrowed runs need output
+    # bytes and a separating comma each, with no encoder scratch for their trees.
+    delta = {key: record['graph'][key] for key in _CHANGED}
+    capacity, scratch = _json_encoding_capacity(dict(record, graph=delta), budget)
+    return capacity + sum(len(p)+1 for p in parts if isinstance(p, memoryview)), scratch
 
 
 def _legacy_issue(cls, record, owner, *, base_graph=None):
-    capacity, scratch = (_proposal_capacity if cls is FiniteStockProposal else _json_encoding_capacity)(
-        record, owner._budget)
+    parts = _graph_parts(record['graph'], base_graph._json) if base_graph is not None else None
+    capacity, scratch = (_proposal_capacity(record, owner._budget, parts) if cls is FiniteStockProposal
+                         else _json_encoding_capacity(record, owner._budget))
     # One immutable byte buffer lives with the issued result. Admission occurs
     # before encoding; string/encoder workspace ends when issuance returns.
     retained = ExitStack()
@@ -117,7 +163,7 @@ def _legacy_issue(cls, record, owner, *, base_graph=None):
         with _workspace(owner._budget, scratch, 'finite-stock-issue-encode'):
             if cls is FiniteStockProposal:
                 delta_spans = {} if base_graph is not None else None
-                encoded, graph_id, graph_span = _proposal_bytes(record, delta_spans)
+                encoded, graph_id, graph_span, parent_span = _proposal_bytes(record, delta_spans, parts)
             else:
                 encoded, graph_id, graph_span = _json(record), None, None
             live.resize(8192+len(encoded))
@@ -128,6 +174,7 @@ def _legacy_issue(cls, record, owner, *, base_graph=None):
                 object.__setattr__(obj, '_graph_content_id', graph_id)
             if graph_span is not None:
                 object.__setattr__(obj, '_graph_span', graph_span)
+                object.__setattr__(obj, '_parent_span', parent_span)
                 if base_graph is not None:
                     object.__setattr__(obj, '_graph_origin', weakref.ref(base_graph))
                     object.__setattr__(obj, '_delta_spans', delta_spans)
@@ -143,9 +190,9 @@ def _legacy_issue(cls, record, owner, *, base_graph=None):
 
 
 @inclusive_timing('finite-prepare>proposal-encode')
-def _proposal_bytes(record, delta_spans=None):
+def _proposal_bytes(record, delta_spans=None, layout=None):
     """_json(record) of a proposal, the content identifier of its graph taken as those bytes are made, and where
-    the graph lies in them (start, end).
+    the graph and parent lie in them (start, end).
 
     The graph is encoded once, on its own, between one encoding of the fields that sort before its
     key and one of those after, which is the same bytes _json(record) gives. Its digest is the one a transport operator
@@ -155,28 +202,36 @@ def _proposal_bytes(record, delta_spans=None):
     from atlas_tectonics.integration.reuse import content_record
     graph = record['graph']
     if delta_spans is None or not graph:
-        body = _json(graph)
+        parts = [_json(graph)]
+        offset = len(parts[0])
     else:
         parts = [b'{']
         offset = 1
-        for key in sorted(graph):
+        for key in (sorted(graph) if layout is None else layout):
+            if isinstance(key, memoryview):
+                parts.extend((key, b','))
+                offset += len(key)+1
+                continue
             label = _json(key) + b':'
             value = _json(graph[key])
             offset += len(label)
-            if key in ('cells', 'transfers', 'finite_inventory'):
+            if key in _CHANGED:
                 delta_spans[key] = (offset, offset + len(value))
             parts.extend((label, value, b','))
             offset += len(value) + 1
         parts[-1] = b'}'
-        body = b''.join(parts)
-        del parts, value
-    unchanged = not LIVE_SPATIAL.may_have_code_fields(body) or content_record(graph) is graph
-    graph_id = hashlib.sha256(body).hexdigest() if unchanged else None
     before = _json({key: value for key, value in record.items() if key < 'graph'})
     after = _json({key: value for key, value in record.items() if key > 'graph'})
     start = len(before)-1+(len(before) > 2)+len(b'"graph":')
-    return b''.join((memoryview(before)[:-1], b',' if len(before) > 2 else b'', b'"graph":', body,
-                     b',' if len(after) > 2 else b'', memoryview(after)[1:])), graph_id, (start, start+len(body))
+    end = start + offset
+    first, last = member_span(after, 'parent')
+    encoded = b''.join((memoryview(before)[:-1], b',' if len(before) > 2 else b'', b'"graph":', *parts,
+                        b',' if len(after) > 2 else b'', memoryview(after)[1:]))
+    del parts
+    body = memoryview(encoded)[start:end]
+    unchanged = not LIVE_SPATIAL.may_have_code_fields(body) or content_record(graph) is graph
+    graph_id = hashlib.sha256(body).hexdigest() if unchanged else None
+    return encoded, graph_id, (start, end), (end+first, end+last)
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
@@ -204,6 +259,7 @@ class FiniteStockProposal:
     # Where the graph lies in the bytes as issuance joined them (unset otherwise).
     _graph_span: object = field(default=None, repr=False, compare=False)
 
+    _parent_span: object = field(default=None, repr=False, compare=False)
     _graph_origin: object = field(default=None, repr=False, compare=False)
     _delta_spans: object = field(default=None, repr=False, compare=False)
 
@@ -426,22 +482,21 @@ class PreparedFiniteStocks:
                  else _result_record)
             span = getattr(proposal, '_graph_span', None) if type(encoded) is bytes else None
             if span is not None:
-                # Finishing reads the parent and the cells' end volumes only: decode the fields after the graph and
-                # the graph's cells, and leave the rest of the graph as the bytes it is.
+                # Decode only the parent and the cells holding the end volumes.
                 deltas = getattr(proposal, '_delta_spans', None)
                 if deltas is None:
                     cells = member_span(encoded, 'cells', start=span[0])
                 else:
                     first, last = deltas['cells']
                     cells = (span[0] + first, span[0] + last)
-                # Admitted from the offsets before either slice exists; the tail is briefly held twice.
-                with _workspace(budget, 2*(len(encoded)-span[1])+cells[1]-cells[0],
+                parent = proposal._parent_span
+                with _workspace(budget, parent[1]-parent[0]+cells[1]-cells[0],
                                 'finite-spatial-stock-finish-slices'):
-                    parts = (b'{'+encoded[span[1]+1:], encoded[slice(*cells)])
+                    parts = (encoded[slice(*parent)], encoded[slice(*cells)])
                     held.enter_context(budget.reserve(sum(map(_decoded_json_capacity, parts)),
                                                       category='finite-spatial-stock-finish-proposal'))
                     with _workspace(budget, sum(map(_decode_workspace, parts)), 'finite-spatial-stock-finish-decode'):
-                        record = dict(parent=json.loads(parts[0])['parent'], graph=dict(cells=json.loads(parts[1])))
+                        record = dict(parent=json.loads(parts[0]), graph=dict(cells=json.loads(parts[1])))
                     del parts
             elif type(encoded) is bytes:
                 # The decoded proposal is this call's alone: funded for as long as it lives.

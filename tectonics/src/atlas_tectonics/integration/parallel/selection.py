@@ -412,7 +412,7 @@ class _Observer:
                     route, clean = 'adopted', False
                 elif waits != self._waits or stats['declined'] != self._declined:
                     route, clean = 'waited', False
-                elif session.busy():
+                elif clean and session.busy():
                     clean = False
                 self._adopted, self._declined, self._waits = stats['adopted'], stats['declined'], waits
             work = measured.get('work_units', 0)

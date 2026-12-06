@@ -40,8 +40,7 @@ def finish_graph(graph, *, scope, check, graph_stack, inputs):
     packed = RecordCodec().pack_record(graph, record_schema='atlas.spatial-working-record.v1',
                                        scope=scope, check=check, also=scan)
     root = inputs.enter_context(packed.root())
-    if scan is not None:
-        root._live_seal = (packed.identity(), scan.result())
+    root._live_seal = (packed.identity(), None if scan is None else scan.result())
     packed._owner._retire()
     graph_stack.close()
     return root
@@ -72,12 +71,13 @@ def finish_proposal(proposal, budget, inputs, *, spatial_graph=None, origin=None
                 charge = sum(_decode_charge_funded(part, budget) for part in parts)
                 inputs.enter_context(budget.reserve(charge, category='spatial-exchange-finite-proposal'))
                 with _workspace(budget, max(map(_decode_workspace, parts)), 'spatial-exchange-finite-proposal-decode'):
-                    result = json.loads(outer)
                     overlay = live_spatial_patch.remaining(spatial_graph, spans)
                     for child in overlay.values():
                         inputs.enter_context(child)
                     overlay.update((key, json.loads(part)) for key, part in pieces.items())
-                    result.update(graph=overlay, proposal_id=proposal.proposal_id)
+                    result = {'graph': overlay}
+                    result.update(json.loads(outer))
+                    result['proposal_id'] = proposal.proposal_id
                     return result
         inputs.enter_context(budget.reserve(_decode_charge_funded(encoded, budget),
                                             category='spatial-exchange-finite-proposal'))

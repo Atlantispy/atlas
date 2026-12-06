@@ -118,9 +118,10 @@ class ComponentParallelSession(P.BatchParallelSession):
         if kind not in (None, 'volume'):
             raise ValueError('ComponentParallelSession supports volume jobs only')
         _, _, start, end, _ = self._support_facts(support)
-        width = self._width_text if width_text is None else width_text
-        return request_for(support, key, endpoint, start if endpoint == 'start' else end,
-                           G.W._decode(width), self.leaves)
+        time_s = start if endpoint == 'start' else end
+        if width_text is None or width_text == self._width_text:
+            return request_for(support, key, endpoint, time_s, self.width, self.leaves, _width_text=self._width_text)
+        return request_for(support, key, endpoint, time_s, G.W._decode(width_text), self.leaves)
 
 
 class EndpointBatchPass:

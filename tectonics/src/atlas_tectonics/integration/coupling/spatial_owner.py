@@ -160,6 +160,7 @@ class SpatialOwnerTransport:
     finite_proposal: object = field(repr=False, compare=False)
     measure_audit: bytes | None = field(repr=False, compare=False)
     _owner: object = field(repr=False, compare=False)
+    _graph_times: object = field(default=None, repr=False, compare=False)
 
     def __init__(self, *args, **kwargs):
         raise TypeError('spatial owner transport is issued from actual carried stocks')
@@ -545,7 +546,12 @@ class PreparedSpatialOwner:
             del transport_graph
             step = object.__new__(SpatialOwnerTransport)
             for k, v in dict(parent=state, source=source, graph=graph, result=result,
-                             finite_proposal=finite_proposal, measure_audit=measure_audit, _owner=self).items():
+                             finite_proposal=finite_proposal, measure_audit=measure_audit, _owner=self,
+                             # For the heat binding, which reads these two and the cells of a graph kept as bytes:
+                             # with them it need not decode the graph again.
+                             _graph_times=(g['start_time_s'], g['end_time_s'])
+                             if type(graph._json) is bytes and 'start_time_s' in g and 'end_time_s' in g
+                             else None).items():
                 object.__setattr__(step, k, v)
             _retain(step, 4096+(0 if measure_audit is None else len(measure_audit)), self._budget)
             return step
@@ -558,7 +564,7 @@ class PreparedSpatialOwner:
             return J.forward(self, step, mesh, boundary=boundary,
                 absolute_residual_target=absolute_residual_target, execution=execution,
                 store=checkpoint_store, cancel=cancel)
-        with LIVE_SPATIAL.input_stack() as _live_inputs, LIVE_SPATIAL.record_access(step.graph, scope=getattr(self, '_record_scope', None)) as g:
+        with LIVE_SPATIAL.input_stack() as _live_inputs, LIVE_SPATIAL.cells_access(step.graph, scope=getattr(self, '_record_scope', None)) as g:
             t = _live_inputs.enter_context(LIVE_SPATIAL.transport_access(step.result, scope=getattr(self, '_record_scope', None)))
             m = LIVE_SPATIAL.mesh_input(mesh)
             with LIVE_SPATIAL.workspace(self._budget, 65536+1024*(

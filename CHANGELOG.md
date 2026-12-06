@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev190 - 2026-12-06
+
+- Add bytes-only `cells_access` / `cells_only` spatial graph reads for collar adoption and heat inputs (`live_spatial_patch.py`, `spatial_owner.py`, `native_issuer.py`, `live_collar_patch.py`, `collar3d.py`) and complete redundant-work cleanups across scheduling/dispatch/results/selection (`atlas-shared` `0.1.13`: `schedule.py`, `save_points.py`), compact record building & proof entry (`record_tables.py`, `width_gate.py`), spatial exchange/proposal encoding & finish (`exchange_record_patch.py`, `spatial_reservoir.py`), checkpoint/session adoption (`endpoint_checkpoints.py`, `binding.py`, `dispatch.py`, `results.py`, `initial_parallel.py`, `component_volume_parallel.py`), and heat projection/issuance (`native_issuer.py`, `native_projection.py`, `projection_numerics.py`).
+
 ## 0.1.0.dev189 - 2026-12-06
 
 - Reuse launch tokens, stage owned measure facts and `_digest`-validated worker SHA-256 digests on serial claim without a parent canonical-byte rehash, and carry issued data directly into `EndpointCheckpoints` / `atlas_shared.execution.save_points` (`atlas-shared` `0.1.12`) and initial-volume adoption while preserving exact saved frame bytes, reopen verification, untrusted fallback checks, and worker-phase timers.

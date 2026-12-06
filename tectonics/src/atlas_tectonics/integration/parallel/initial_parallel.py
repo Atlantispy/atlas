@@ -43,10 +43,13 @@ def active():
     return _ACTIVE.get()
 
 
-def initial_request(support, logical_cell_id, time_s, width, leaves, relative_error):
+def initial_request(support, logical_cell_id, time_s, width, leaves, relative_error, *, session=None):
     """The endpoint request of a start-endpoint query plus its exact relative error."""
-    request = request_for(support, logical_cell_id, 'start', time_s, width, leaves)
-    request['relative_error'] = G._qtext(Q(relative_error))
+    width_text = session._width_text if session is not None and width == session.width else None
+    request = request_for(support, logical_cell_id, 'start', time_s, width, leaves, _width_text=width_text)
+    request['relative_error'] = (list(session._relative_text)
+                                 if session is not None and relative_error == session._relative_error
+                                 else G._qtext(Q(relative_error)))
     return request
 
 
@@ -58,16 +61,14 @@ def validated_initial_volume(record, request, fit):
     """
     from atlas_tectonics.integration.parallel.binding import INITIAL_VOLUME_REQUEST_FIELDS
     from atlas_tectonics.integration.parallel.results import (VOLUME_POSES, VOLUME_RESULT_FIELDS, VOLUME_WITNESS_FIELDS,
-        VOLUME_WITNESS_RULE, _same_request, _wall_scalar, request_fields)
+        VOLUME_WITNESS_RULE, _same_request, _wall_scalar)
     fields = INITIAL_VOLUME_REQUEST_FIELDS | VOLUME_RESULT_FIELDS | {'relative_error_bound'}
     extra = record.keys()-fields
     if (not fields <= record.keys()
             or extra not in (set(), VOLUME_WITNESS_FIELDS, {VOLUME_POSES},
                             VOLUME_WITNESS_FIELDS | {VOLUME_POSES})):
         return False
-    carried = {key: record[key] for key in INITIAL_VOLUME_REQUEST_FIELDS}
-    request_fields(carried)
-    if not _same_request(carried, request):
+    if not _same_request(record, request, INITIAL_VOLUME_REQUEST_FIELDS):
         return False
     work, leaves = record['work_units'], record['leaves']
     if (type(work) is not int or work < 0 or fit is not None and not fit.admits_work(work)
@@ -112,6 +113,7 @@ class InitialParallelSession(ComponentParallelSession):
         kwargs.setdefault('kind', 'volume')
         self._immediate_reuse = keep_workers
         P.BatchParallelSession.__init__(self, wall=False, workers=workers, keep_workers=keep_workers, **kwargs)
+        self._relative_error = relative_error
         self._relative_text = G._qtext(Q(relative_error))
         self._support_headers = {} if support_headers is None else support_headers
 
@@ -321,7 +323,7 @@ class InitialParallel:
         self._passed(position)
         self._fill()
         request = initial_request(support, logical_cell_id, record['start_time_s'],
-                                  max_width_m3, max_leaves, relative_error)
+                                  max_width_m3, max_leaves, relative_error, session=session)
         funded = session.claim(request, budget)
         self._fill()
         if funded is None:

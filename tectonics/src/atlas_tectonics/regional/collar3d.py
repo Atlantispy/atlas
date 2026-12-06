@@ -657,8 +657,8 @@ class PreparedRegionalCollar3D:
                     LIVE_COLLAR.width(v, _width) for v in (geometry, transport, thermal))) as _adoption_work:
                 with LIVE_SPATIAL.workspace(self._budget, 65536+1024*(
                         4*len(transport['cell_ids'])+12*len(thermal['cells'])+64)) as _capacity_tables:
-                    graph_rows = geometry['cells']; count = len(graph_rows)
-                    exact = transport['exact_stocks']; stage.spatial_result.arrays()
+                    graph_rows = geometry['cells']
+                    exact = transport['exact_stocks']
                     positive = {}
                     for gi, row in enumerate(cast('Iterable[Any]', graph_rows)):
                         volume = _q(row['end_volume_m3'])

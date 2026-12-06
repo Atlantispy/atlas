@@ -481,14 +481,18 @@ class FitWitness:
             if self._shared is not None:
                 self._shared.drop_holder(self._shared_token)
 
-    def _live_charge_entries(self):
-        """(owner, max_bytes, max_units) of each charge this witness still has on the budget."""
+    def _live_charge_entries(self, counted=()):
+        """(owner, max_bytes, max_units) of each charge this witness still has on the budget.
+
+        ``counted``: the ids of envelopes the caller has already found held, which are not asked again.
+        """
         with self.guard:
             entries = []
             if self._own_held:
                 entries.append((self, self.max_bytes, self.max_units))
-            if self._shared is not None and self._shared.holds(self._shared_token):
-                entries.append((self._shared, self.max_bytes, self.max_units))
+            shared = self._shared
+            if shared is not None and id(shared) not in counted and shared.holds(self._shared_token):
+                entries.append((shared, self.max_bytes, self.max_units))
             return entries
 
 
@@ -548,9 +552,12 @@ def _same_value(value, expected):
     return value == expected
 
 
-def _same_request(carried, request):
+def _same_request(record, request, fields):
     if type(request) is dict:
-        return _same_value(carried, request)
+        # The session validated the request. Compare the worker's exact wire types and values.
+        return request.keys() == fields and all(_same_value(record[k], request[k]) for k in fields)
+    carried = {key: record[key] for key in fields}
+    request_fields(carried)
     return canonical_json(carried) == request
 
 
@@ -559,9 +566,7 @@ def _validated_wall(record, request, fit):
     extra = record.keys()-fields
     if not fields <= record.keys() or extra not in (set(), {WALL_ZERO}, {WALL_ZERO_MEASURE}, {WALL_TEMPORAL}):
         return False
-    carried = {key: record[key] for key in WALL_REQUEST_FIELDS}
-    request_fields(carried)
-    if not _same_request(carried, request):
+    if not _same_request(record, request, WALL_REQUEST_FIELDS):
         return False
     work, leaves, met = record['work_units'], record['leaves'], record['met']
     if (type(work) is not int or work < 0 or fit is not None and not fit.admits_work(work)
@@ -648,9 +653,7 @@ def _validated_volume(record, request, fit):
             or extra not in (set(), VOLUME_WITNESS_FIELDS, {VOLUME_POSES},
                             VOLUME_WITNESS_FIELDS | {VOLUME_POSES})):
         return False
-    carried = {key: record[key] for key in VOLUME_REQUEST_FIELDS}
-    request_fields(carried)
-    if not _same_request(carried, request):
+    if not _same_request(record, request, VOLUME_REQUEST_FIELDS):
         return False
     work, leaves = record['work_units'], record['leaves']
     if (type(work) is not int or work < 0 or fit is not None and not fit.admits_work(work)
@@ -727,11 +730,15 @@ def _validated(encoded, digest, request, fit, owner, *, _owned_interface=False):
         if type(record) is not dict or (not _owned_interface and canonical_json(record) != encoded):
             return False
         if record.get('schema') == VOLUME_SCHEMA or record.get('kind') == WALL_KIND:
-            return _measure_structure(record, request, fit)
-        facts = _interface_facts(record)
-        return (facts is not None and (_owned_interface or canonical_json(
-            {key: record[key] for key in REQUEST_FIELDS}) == request)
-            and _admits_interface(facts, fit))
+            valid = _measure_structure(record, request, fit)
+        else:
+            facts = _interface_facts(record)
+            valid = (facts is not None and (_owned_interface or canonical_json(
+                {key: record[key] for key in REQUEST_FIELDS}) == request)
+                and _admits_interface(facts, fit))
+        if valid:
+            owner._work_units, owner._met, owner._payload_sha256 = record['work_units'], record['met'], digest
+        return valid
     except (ValueError, TypeError, OverflowError, RecursionError):
         return False
 
@@ -765,7 +772,8 @@ class MeasureHint(Hint):
                        receipt_dispatch=None, _binding_bytes=None):
         if receipt_request is None or _binding_bytes is None:
             _complete_request(request)
-            wanted, bound = canonical_json(request), canonical_json(binding)
+            wanted = canonical_json(request)
+            bound = canonical_json(binding) if _binding_bytes is None else _binding_bytes
         else:
             wanted, bound = receipt_request, _binding_bytes
         with room.condition:
@@ -785,10 +793,10 @@ class MeasureHint(Hint):
                     if receipt_dispatch is not None and receipt_request == self.request:
                         from atlas_tectonics.integration.parallel.binding import OwnedBatchDispatch
                         if type(receipt_dispatch) is OwnedBatchDispatch:
-                            entry = receipt_dispatch._receipt_for(binding['index'], self.payload,
-                                                                  self.request, binding['batch'])
+                            index, batch_digest = binding
+                            entry = receipt_dispatch._receipt_for(index, self.payload, self.request, batch_digest)
                             if entry is None:
-                                entry = receipt_dispatch._measure_receipt_for(binding['index'], self.payload)
+                                entry = receipt_dispatch._measure_receipt_for(index, self.payload)
                     if entry is None:
                         valid = _validated(self.payload, self.digest, self.request, fit, token,
                                            _owned_interface=receipt_dispatch is None and receipt_request == self.request)

@@ -540,6 +540,7 @@ class Schedule:
             return
         session = self.session
         handback = session is not None and getattr(session, 'batch_seconds', None) is not None
+        settled = False     # the session was checked and settled, and nothing was started since
         if handback:
             if not session.check():
                 return self._stop(*session.ended())
@@ -551,8 +552,11 @@ class Schedule:
             if self.stopped is not None or self._paused:
                 self._release_pending(session, permanent=self.stopped is not None)
                 return
-            if self.pending and not self._dispatch_pending(session):
+            # Nothing was started since that settle unless the owed rows went out as a batch.
+            started = self.totals['batches']
+            if self.pending and not self._dispatch_pending(session, settled=True):
                 return
+            settled = self.totals['batches'] == started
         if self.stopped is not None:
             return
         if session is None and self._retry is not None and self.clock() < self._retry:
@@ -569,7 +573,9 @@ class Schedule:
         if session is not None and not handback and not early and not self._checked(session):
             return
         while running < self.workers:
-            if handback:
+            if handback and settled:
+                settled = False     # the first turn only: every figure above is still the session's
+            elif handback:
                 # A previous launch may already be done but still own its kept worker.
                 if not session.check():
                     return self._stop(*session.ended())
@@ -578,10 +584,10 @@ class Schedule:
                 self._retire_passed(session)
                 if self._guard(self._settle, session) is _FAILED:
                     return self._recover(session, 'hand-back accounting failed', self.detail)
-                if self._paused:
-                    self._release_pending(session, permanent=False)
+                if self.stopped is not None or self._paused:
+                    self._release_pending(session, permanent=self.stopped is not None)
                     return
-                if self.pending and not self._dispatch_pending(session):
+                if self.pending and not self._dispatch_pending(session, settled=True):
                     return
                 if self.stopped is not None:
                     return
@@ -691,8 +697,11 @@ class Schedule:
             if not returned:
                 self._sight -= entry[5]
                 self._free -= 1
-        self.live.append(held)
-        self.live = deque(sorted(self.live, key=lambda row: row['last']))
+        # live is kept in order of 'last' (a cut re-sorts it): the new batch goes after its equals, as a sort would put it.
+        at = len(self.live)
+        while at and self.live[at-1]['last'] > held['last']:
+            at -= 1
+        self.live.insert(at, held)
         self.engaged, self._declined = True, 0
         self.totals['batches'] += 1
         self.totals['jobs'] += len(members)
@@ -782,13 +791,12 @@ class Schedule:
         while self.pending:
             self._release_row(session, permanent)
 
-    def _trim_frontier(self, session):
+    def _trim_frontier(self, session, lead):
         """Leave to the parent the owed rows it reaches before a worker could return each of them alone.
 
+        ``lead``: the seconds a new batch takes to start and hand over.
         Returns the seconds until the parent reaches the first owed row that is kept, or None.
         """
-        lead = ((self.startup or self._figure('new', 'start') or 0.0)
-                + (self.transfer or self._figure('new', 'hand') or 0.0))
         now = arrival = self.clock()
         for position, entry in enumerate(self.ahead, self.position):
             if not self.pending:
@@ -808,20 +816,26 @@ class Schedule:
                     arrival = max(arrival, held['estimate'])
                 arrival += entry[1]*self.adoption
 
-    def _dispatch_pending(self, session):
-        """Normal new batch funding for the earliest owed rows, within the same running/held bounds."""
+    def _dispatch_pending(self, session, *, settled=False):
+        """Normal new batch funding for the earliest owed rows, within the same running/held bounds.
+
+        ``settled``: the caller has just checked and settled the session, so the first turn does not repeat it.
+        """
         while self.pending:
-            if not session.check():
-                self._stop(*session.ended())
-                return False
-            if self._guard(self._cuts, session) is _FAILED:
-                return self._recover(session, 'hand-back scheduling failed', self.detail)
-            self._retire_passed(session)
-            if self._guard(self._settle, session) is _FAILED:
-                return self._recover(session, 'hand-back accounting failed', self.detail)
-            if self._paused or self.stopped is not None:
-                self._release_pending(session, permanent=self.stopped is not None)
-                return False
+            if settled:
+                settled = False
+            else:
+                if not session.check():
+                    self._stop(*session.ended())
+                    return False
+                if self._guard(self._cuts, session) is _FAILED:
+                    return self._recover(session, 'hand-back scheduling failed', self.detail)
+                self._retire_passed(session)
+                if self._guard(self._settle, session) is _FAILED:
+                    return self._recover(session, 'hand-back accounting failed', self.detail)
+                if self._paused or self.stopped is not None:
+                    self._release_pending(session, permanent=self.stopped is not None)
+                    return False
             while self.pending and self.pending[0][1] <= self.position:
                 self._release_row(session, 'lead-time frontier')
                 self._again = None
@@ -842,12 +856,12 @@ class Schedule:
                 if refusal is not None:
                     return self._recover(session, *refusal)
             self._price(session)
-            reach = self._trim_frontier(session)
+            lead = ((self.startup or self._figure('new', 'start') or 0.0)
+                    + (self.transfer or self._figure('new', 'hand') or 0.0))
+            reach = self._trim_frontier(session, lead)
             if not self.pending:
                 break
             # A batch of owed rows is back before the parent reaches its first row, or is that row alone.
-            lead = ((self.startup or self._figure('new', 'start') or 0.0)
-                    + (self.transfer or self._figure('new', 'hand') or 0.0))
             chosen, contributions, shared, size, cost, prefix_sum = [], [], set(), 0, 0.0, 0.0
             try:
                 for row in self.pending:
@@ -874,7 +888,7 @@ class Schedule:
             if not chosen:
                 return self._recover(session, 'hand-back transport refused', 'the owed head cannot fit one batch')
             members = [row[0] for row in chosen]
-            cost, prefix, high = (sum(row[index] for row in contributions) for index in (4, 2, 3))
+            prefix, high = prefix_sum, sum(row[3] for row in contributions)    # cost was summed as they were chosen
             timeout = min(self.timeout, max(120.0, self.startup+4*max(1.0, self.scale)*high))
             refused = session.stats['refused']
             batch = session.launch([entry[0] for entry in members], timeout)

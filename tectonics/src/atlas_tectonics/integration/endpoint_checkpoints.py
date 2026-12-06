@@ -159,6 +159,10 @@ class EndpointCheckpoints:
             runtime, seed = captured['execution_runtime'], captured['interpreter_seed']
             # Taken once for the open. The build is kept as provenance and is in no key.
             self._runtime_digest = SP.runtime_compat_digest({'backend': self.context.backend, **runtime}, seed)
+            self._query_key = SP.prepare_producer_key(
+                schema=SCHEMA, contract=ENDPOINT_QUERY_CONTRACT, runtime_sha256=self._runtime_digest)
+            self._interface_key = SP.prepare_producer_key(
+                schema=INTERFACE_SCHEMA, contract=INTERFACE_QUERY_CONTRACT, runtime_sha256=self._runtime_digest)
             self.provenance = {'execution_identity': captured['execution_identity']}
             self._legacy_families = frozenset(
                 family for family in self._legacy_families
@@ -326,28 +330,29 @@ class EndpointCheckpoints:
         request_fields(request)
         actual_input = support.support_id
         limits = _ledger_limits(budget)
-        binding, key = SP.producer_save_key(
-            schema=SCHEMA, contract=ENDPOINT_QUERY_CONTRACT, runtime_sha256=self._runtime_digest,
+        binding, digest = self._query_key(
             ledger_ancestry=limits, request=request,
             inputs={'input_sha256': actual_input, 'positive_witness': True, 'relative_error': None})
+        key = digest.hex()
         if len(binding) > MAX_BINDING:
             raise CheckpointRefused('endpoint request exceeds checkpoint binding bound')
         if key in self._held:
             self.flush()
-        self._pending = (binding, key, False)
+        self._pending = (binding, key, False, digest)
         with _QueryArena(budget) as arena:
             payload = (None if self._compact is None else
                        self._compact.read(binding, key, arena))
             if payload is None:
-                payload = self._read_file(binding, key, arena)
+                payload = self._read_file(binding, key, arena, binding_digest=digest)
             current_payload = payload
             if payload is None and 'query' in self._legacy_families:
                 # The named earlier build's save of this request, under the key that build wrote. Read only.
-                for digest in self._legacy_digests:
+                for runtime_digest in self._legacy_digests:
                     earlier = SP.canonical(dict(schema=SCHEMA, request=request,
-                        input_sha256=actual_input, runtime_sha256=digest,
+                        input_sha256=actual_input, runtime_sha256=runtime_digest,
                         positive_witness=True, relative_error=None, ledger_ancestry=limits))
-                    payload = self._read_file(earlier, hashlib.sha256(earlier).hexdigest(), arena)
+                    earlier_digest = hashlib.sha256(earlier).digest()
+                    payload = self._read_file(earlier, earlier_digest.hex(), arena, binding_digest=earlier_digest)
                     if payload is not None:
                         break
             if payload is None:
@@ -365,7 +370,7 @@ class EndpointCheckpoints:
                     work, category='endpoint-checkpoint-work-envelope'))
             self._check()
             result = G._issue(G.DifferentialMeasure, record, budget, _encoded=current_payload)
-        self._pending = (binding, key, True)
+        self._pending = (binding, key, True, digest)
         self.hits += 1
         self._split_hit(key)
         return result
@@ -517,7 +522,7 @@ class EndpointCheckpoints:
                               surfaces=count, work_units=work, seconds=round(perf_counter()-begun, 3),
                               cpu_seconds=round(process_time()-cpu, 3))
 
-    def _read_file(self, binding, key, arena):
+    def _read_file(self, binding, key, arena, *, binding_digest):
         # Legacy entries remain readable, even when the successor writes columns.
         path = self.directory / (key+'.query')
         try:
@@ -540,7 +545,7 @@ class EndpointCheckpoints:
             payload = source.read(size)
         # A name is its binding's key, so these hold for every file this store wrote: anything else is damage.
         if (len(bound) != bound_size or len(payload) != size or bound != binding
-                or hashlib.sha256(bound).digest() != bound_hash or hashlib.sha256(payload).digest() != result_hash):
+                or binding_digest != bound_hash or hashlib.sha256(payload).digest() != result_hash):
             raise CheckpointRefused('a saved query does not match its request or its own digests: '+path.name)
         return payload
 
@@ -554,17 +559,16 @@ class EndpointCheckpoints:
         self._live()
         if request_fields(request) is not REQUEST_FIELDS:
             raise CheckpointRefused('a moving-interface request is required')
-        binding, key = SP.producer_save_key(
-            schema=INTERFACE_SCHEMA, contract=INTERFACE_QUERY_CONTRACT, runtime_sha256=self._runtime_digest,
+        binding, digest = self._interface_key(
             ledger_ancestry=_ledger_limits(budget), request=request,
             inputs={'input_sha256': support.support_id,
                     'other_input_sha256': None if other_support is None else other_support.support_id})
         if len(binding) > MAX_BINDING:
             raise CheckpointRefused('interface request exceeds checkpoint binding bound')
-        digest, log = bytes.fromhex(key), self._interface_log
+        key, log = digest.hex(), self._interface_log
         if log is not None and digest in log.pending_digests:
             self.flush()
-        self._interface_pending = (binding, key, False)
+        self._interface_pending = (binding, key, False, digest)
         with _QueryArena(budget) as arena:
             size = None if log is None else log.size_of(digest)
             if size is None:
@@ -587,7 +591,7 @@ class EndpointCheckpoints:
                     work, category='interface-checkpoint-work-envelope'))
             self._check()
             result = G._issue(G.DifferentialMeasure, record, budget, _encoded=payload)
-        self._interface_pending = (binding, key, True)
+        self._interface_pending = (binding, key, True, digest)
         self.last_interface_completed = (key, True)
         self.interface_hits += 1
         return result
@@ -598,7 +602,7 @@ class EndpointCheckpoints:
         pending, self._interface_pending = self._interface_pending, None
         if pending is None:
             return      # no lookup was made for this contact: nothing is owed
-        binding, key, hit = pending
+        binding, key, hit, digest = pending
         if hit:
             return
         payload = measure._json
@@ -615,7 +619,7 @@ class EndpointCheckpoints:
             log = self._interface_log = SP.FramedLog(self._interface_path, **INTERFACE_LOG).open()
             self._stack.callback(log.close)
         mark = getattr(measure, '_payload_sha256', None)
-        log.append(binding, payload, binding_digest=bytes.fromhex(key),
+        log.append(binding, payload, binding_digest=digest,
                    payload_digest=bytes.fromhex(mark) if mark is not None else None)
         self._entries += 1
         self._used += size
@@ -629,7 +633,7 @@ class EndpointCheckpoints:
         # A hit was verified before issue; a completed miss is verified at the
         # publication boundary below; an unmet result is never stored.
         self._live()
-        binding, key, hit = cast('tuple[bytes, str, bool]', self._pending)
+        binding, key, hit, digest = cast('tuple[bytes, str, bool, bytes]', self._pending)
         if hit:
             self._last_completed = (key, True)
             self._pending = None
@@ -661,7 +665,7 @@ class EndpointCheckpoints:
             if self._entries+1 > self.max_entries or self._used+size > self.max_store_bytes:
                 raise CheckpointRefused('checkpoint disk quota exhausted')
             mark = getattr(result, '_payload_sha256', None)
-            header = HEADER.pack(MAGIC, len(binding), len(payload), bytes.fromhex(key),
+            header = HEADER.pack(MAGIC, len(binding), len(payload), digest,
                 bytes.fromhex(mark) if mark is not None else hashlib.sha256(payload).digest())
             path = self.directory / (key+'.query')
             partial = self.directory / (key+'.partial-'+uuid.uuid4().hex)

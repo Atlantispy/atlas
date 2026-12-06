@@ -193,13 +193,22 @@ class _Mesh:
 
 @contextmanager
 def heat_inputs(stage, mesh):
-    geometry = graph_rows(stage.spatial_graph)
+    transport_stack = ExitStack()
+    graph = stage.spatial_graph
+    held = L.open_record(graph)
+    if held is not None:
+        geometry = held
+    elif type(getattr(graph, '_json', None)) is bytes:
+        # The heat adoption reads the graph's cells alone: a graph kept as bytes is not decoded whole for them.
+        geometry = transport_stack.enter_context(L.cells_only(graph))
+    else:
+        record = graph.record()
+        geometry = _access(record, graph._resource) if isinstance(record, RecordRef) else record
     if mesh.is_compact:
         _reference(geometry)
         thermal = _Mesh(mesh)
     else:
         thermal = mesh.record()
-    transport_stack = ExitStack()
     transport = transport_stack.enter_context(L.transport_access(stage.spatial_result))
     same_scope(geometry, transport)
     try:

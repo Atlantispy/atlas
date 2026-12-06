@@ -524,6 +524,45 @@ def record_access(holder, *, scope=_UNSPECIFIED):
 
 
 @contextmanager
+def cells_access(holder, *, scope=_UNSPECIFIED, times=None):
+    """record_access for a reader of the graph's cells alone, or of its cells and its two interval times.
+
+    A holder kept as bytes, with no decode already open, is read for 'cells' only: the copy and its decode
+    are reserved on the holder's ledger for as long as the value is held, and the rest of the record stays
+    the bytes it is. ``times`` are the record's (start_time_s, end_time_s), from a reader that had it open;
+    they sort after the largest member, so they are not looked for here. Any other holder is record_access.
+    """
+    if type(getattr(holder, '_json', None)) is not bytes:
+        with record_access(holder, scope=scope) as record:
+            yield record
+        return
+    record = open_record(holder)
+    if record is not None:
+        yield record    # the whole decode an enclosing reader holds, as record_access would lend it
+        return
+    with cells_only(holder, times) as record:
+        yield record
+
+
+@contextmanager
+def cells_only(holder, times=None):
+    """The cells of a holder the caller knows is kept as bytes with no decode open: see cells_access."""
+    from atlas_tectonics._private.codecs.compact_restart_patch import member_span
+    from atlas_tectonics._private.codecs.mesh_tables import _decode_charge_funded
+    payload = holder._json
+    start, end = member_span(payload, 'cells')
+    with workspace(holder._resource, 65536+end-start):    # the copy alone: it is gone before the value is lent
+        part = payload[start:end]
+        held = Scratch(holder._resource, _decode_charge_funded(part, holder._resource))
+        record = {'cells': json.loads(part)}
+        del part
+    if times is not None:
+        record['start_time_s'], record['end_time_s'] = times
+    yield record
+    del record, held    # not reached when the reader fails: its frames keep the value and its charge, as workspace does
+
+
+@contextmanager
 def workspace(budget, size):
     owner = Scratch(budget, size)
     try:

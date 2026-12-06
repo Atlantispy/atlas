@@ -313,7 +313,9 @@ class Proofs:
     def enter(self, descriptor, identity, scan):
         result = scan if isinstance(scan, (dict, MappingProxyType)) else scan.result()
         if result is not None:
-            self._proved[self._key(descriptor)] = (MappingProxyType(dict(identity)), _freeze_fields(result))
+            # OptionalScan.result() and the sealed graph already own frozen rows.
+            fields = result if isinstance(result, MappingProxyType) else _freeze_fields(result)
+            self._proved[self._key(descriptor)] = (MappingProxyType(dict(identity)), fields)
 
     def get(self, descriptor):
         """(identity {'bytes', 'sha256'}, fields), or None."""

@@ -9,30 +9,22 @@ growth estimate is used. Selected GMP is gated when the method is invoked.
 JSON views follow resources r4; the metric decode is released after its one
 cell-order check instead of being carried through projection and issuance.
 """
-import hashlib
+from itertools import zip_longest
 import sys
 
 from atlas_tectonics._private import private_heat_finish_kernel_r3 as A
 from atlas_tectonics._private import private_heat_issuer_resources_r4 as R
 from atlas_tectonics._private.integration.heat import projection_numerics as NUMERICS
-from atlas_tectonics._private.integration.heat import public_float as PUBLIC
 from atlas_tectonics._private.integration.heat import heat_ledger_issuer_patch as HEAT_LEDGER
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
 from atlas_tectonics._private.integration.heat import indexed_runtime as INDEXED
-
-
-def _q(value):
-    G = A.A.exact_library()
-    if isinstance(value, (tuple, list)):
-        return G.mpq(G.mpz(value[0]), G.mpz(value[1]))
-    return G.mpq(value)
 
 
 def _hex(value):
     return [hex(int(value.numerator)), hex(int(value.denominator))]
 
 
-def _encode(record, exact, geometry, ordered_cell_ids, arrays, state_id, dt, cancel, record_scope=None):
+def _encode(record, exact, geometry, ordered_cell_ids, arrays, state_id, dt, cancel, record_scope=None, *, issued_inputs=False):
     from atlas_tectonics._private.integration.heat.finish_issue_owned import _IssuedSealBundle
     bundled = type(record) is _IssuedSealBundle
     metadata = dict(schema='atlas.private.native-heat-contract.r1',
@@ -41,7 +33,9 @@ def _encode(record, exact, geometry, ordered_cell_ids, arrays, state_id, dt, can
         geometry_id=geometry.geometry_id,
         unverified_advance_context=dict(state_id=state_id, duration_s=dt),
         origin_binding_status='NOT_ESTABLISHED: native plan, state, duration and numerical geometry provenance must be bound by the native producer before adoption',
-        cell_ids=ordered_cell_ids, face_ids=list(geometry._face_ids),
+        cell_ids=ordered_cell_ids, face_ids=(geometry._face_ids
+            if issued_inputs and record_scope is None and type(geometry._face_ids) is tuple
+            else list(geometry._face_ids)),
         endpoint_face_trace_status=A.TRACE_STATUS,
         method_id=record.method_id if bundled else record['method_id'],
         independently_supplied_absolute_residual_target=_hex(exact['target']),
@@ -53,29 +47,27 @@ def _encode(record, exact, geometry, ordered_cell_ids, arrays, state_id, dt, can
         exact_source_energy_j=_hex(exact['source_total']),
         exact_outward_boundary_energy_j=_hex(exact['outward']),
         accounting='Native storage residual is TOTAL public residual; signed exact face amounts are not projected to binary64.')
-    # Native projection has already checked and captured these lists. Its
+    # Native projection has already checked and captured these sequences. Its
     # owner stays live until the independent immutable snapshot is admitted.
+    if not issued_inputs:
+        arrays = tuple(map(LIVE_SPATIAL.float_list, arrays))
     output = dict(metadata=metadata, arrays=dict(
-        enthalpy_j=list(record.enthalpy_j) if bundled else record['enthalpy_j'],
-        temperature_k=list(record.temperature_k) if bundled else record['temperature_k'],
-        input_enthalpy_j=LIVE_SPATIAL.float_list(arrays[0]),
-        input_capacity_j_k=LIVE_SPATIAL.float_list(arrays[1]), input_source_w=LIVE_SPATIAL.float_list(arrays[2])))
-    # The internal exact boundary view is not part of JSON or the result ID.
-    # It remains borrowed from the numerical owner until issuance finishes.
+        enthalpy_j=record.enthalpy_j if bundled else record['enthalpy_j'],
+        temperature_k=record.temperature_k if bundled else record['temperature_k'],
+        input_enthalpy_j=arrays[0],
+        input_capacity_j_k=arrays[1], input_source_w=arrays[2]))
     if record_scope is None:
         R.stream_hash(output, cancel)
     # Compact rows are authenticated once by the final ledger codec.
-    output['boundary_exact'] = exact['boundary']
     return output
 
 
 def project(result, geometry, *, cell_ids, enthalpy_j, capacity_j_k, source_w,
             duration_s, state_id, absolute_residual_target, budget, cancel=None, record_scope=None):
-    """Own (projection, verified record); internal exact boundaries are borrowed.
+    """Return an owned projection and private metadata for the supplied inputs.
 
-    Only the original current finisher class and issued geometry are accepted.
-    Source/identity and input ordering are checked before and after projection.
-    This is not a constructor for a native or forward-issued result.
+    Capture caller sequences, check cell order against the metric and verify
+    the result seal and metric identity before returning. Issuance is separate.
     """
     return _project(result, geometry, cell_ids=cell_ids, enthalpy_j=enthalpy_j,
         capacity_j_k=capacity_j_k, source_w=source_w, duration_s=duration_s, state_id=state_id,
@@ -97,8 +89,12 @@ def _project(result, geometry, *, cell_ids, enthalpy_j, capacity_j_k, source_w,
                 R.check(cancel)
                 result.append(value)
             return result
-        ordered = capture(cell_ids)
-        arrays = list(map(capture, (enthalpy_j, capacity_j_k, source_w)))
+        # The fixed issuers own decoded IDs and fresh Python float lists through packaging.
+        issued_inputs = sealed_output is not None
+        ordered = cell_ids if issued_inputs else capture(cell_ids)
+        arrays = (enthalpy_j, capacity_j_k, source_w)
+        if not issued_inputs:
+            arrays = tuple(map(capture, arrays))
         dt = float(duration_s)
         blob = result._sealed
         record_owner, issued_record = R._verified_private(result, A,
@@ -114,7 +110,13 @@ def _project(result, geometry, *, cell_ids, enthalpy_j, capacity_j_k, source_w,
             raise ValueError('Expected distinct private integrated-transfer result')
         # This workspace already funds the ordered identity list. Indexed
         # access replaces only the formerly whole-mesh decode/order check.
-        if ordered != list(INDEXED.ordered_cell_ids(geometry, cancel=cancel)):
+        # Exhaust the metric iterator so its decoded workspace exits normally even on mismatch.
+        ids = INDEXED.ordered_cell_ids(geometry, cancel=cancel)
+        mismatch = False
+        for actual, expected in zip_longest(ordered, ids, fillvalue=object()):
+            if actual != expected:
+                mismatch = True
+        if mismatch:
             raise ValueError('Original cell order differs from the actual metric complex')
         calculate = NUMERICS._calculate_issued if issued_record else NUMERICS.calculate
         numerical = work.stack.enter_context(calculate(record, geometry, *arrays, dt,
@@ -130,7 +132,8 @@ def _project(result, geometry, *, cell_ids, enthalpy_j, capacity_j_k, source_w,
         work.stack.enter_context(R.workspace(budget, codec['bytes'] if record_scope is None else
                                              HEAT_LEDGER.compact_codec_bytes(exact, R, budget, cancel), cancel=cancel,
                                              category='private-heat-projection-actual-codec'))
-        projected = _encode(record, exact, geometry, ordered, arrays, state_id, dt, cancel, record_scope)
+        projected = _encode(record, exact, geometry, ordered, arrays, state_id, dt, cancel, record_scope,
+                            issued_inputs=issued_inputs)
         if result._sealed is not blob or geometry.geometry_id != INDEXED.metric_identity(geometry, cancel=cancel):
             raise ValueError('Private result or actual metric identity changed during projection')
         projected['metadata']['projection_resource_policy'] = dict(

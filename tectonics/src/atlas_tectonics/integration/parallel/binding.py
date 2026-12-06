@@ -73,25 +73,30 @@ _MEASURE_FACT_BYTES = (sum((sys.getsizeof(value)+15) & ~15 for value in
 
 def request_fields(request):
     """Exactly one supported request shape; walls are full-interval rigid flux."""
-    if type(request) is dict and request.get('schema') == 'atlas.private.pressure-wall.r1':
+    return _request_fields(request, session=False)
+
+
+def _request_fields(request, *, session):
+    if type(request) is not dict:
+        if session:
+            return None
+        raise ValueError('complete twelve-field interface request required')
+    schema = request.get('schema')
+    if schema == 'atlas.private.pressure-wall.r1':
+        if session:
+            return None
         # Pressure P1: the pressure-wall shape is checked by its own module.
         from atlas_tectonics.integration.coupling.pressure_walls import check_request
         return check_request(request)
-    if type(request) is dict and request.get('schema') == VOLUME_SCHEMA and 'relative_error' in request:
-        from atlas_tectonics.integration.parallel.results import _wall_scalar
-        return INITIAL_VOLUME_REQUEST_FIELDS
-    if type(request) is dict and request.get('schema') == VOLUME_SCHEMA:
-        # Reuse the exact existing rational wire check. The import is lazy:
-        # results imports this module, but no request is validated at import time.
-        from atlas_tectonics.integration.parallel.results import _wall_scalar
-        return VOLUME_REQUEST_FIELDS
-    if type(request) is dict and request.get('kind') == WALL_KIND:
+    if schema == VOLUME_SCHEMA:
+        return INITIAL_VOLUME_REQUEST_FIELDS if 'relative_error' in request else VOLUME_REQUEST_FIELDS
+    if request.get('kind') == WALL_KIND:
         if (request.keys() != WALL_REQUEST_FIELDS
                 or type(request['axis']) is not int or request['axis'] not in (0, 1, 2)
                 or type(request['end']) is not int or request['end'] not in (0, 1)):
             raise ValueError('complete fixed-wall request with exact axis/end required')
         return WALL_REQUEST_FIELDS
-    if type(request) is not dict or request.keys() != REQUEST_FIELDS:
+    if request.keys() != REQUEST_FIELDS:
         raise ValueError('complete twelve-field interface request required')
     return REQUEST_FIELDS
 
@@ -126,10 +131,11 @@ def _validate(record):
     request_fields(record['request'])
 
 
-def _validate_batch(record):
-    requests = record['requests']
-    for request in requests:
-        request_fields(request)
+def _validate_batch(record, *, session=False):
+    for request in record['requests']:
+        if _request_fields(request, session=session) is None:
+            return False
+    return True
 
 
 
@@ -340,6 +346,15 @@ class BatchBinding:
                           dispatch_token=None, batch_seconds=None, _tokens=None):
         record = _batch_record(requests=requests, context=context, child_bytes=child_bytes,
             predicate_units=predicate_units, dispatch_token=dispatch_token, batch_seconds=batch_seconds)
+        # Session tokens already freeze the ordinary request bytes. Pressure
+        # inputs still need their independent list snapshot below.
+        if _tokens is not None:
+            try:
+                ordinary = _validate_batch(record, session=True)
+            except (TypeError, ValueError, KeyError):
+                return cls(canonical(record))
+            if ordinary:
+                return cls._owned_bytes(_encode_batch(record, _tokens), session_owned=True)
         # Snapshot each ordinary request's fields before validating and encoding the
         # same snapshot. Pressure requests also validate the contents of their input list.
         if type(requests) in (list, tuple):
@@ -359,9 +374,7 @@ class BatchBinding:
                     # JSON normalisation can make e.g. an integer subclass a valid axis.
                     pass
                 else:
-                    if _tokens is not None and any(r.get('schema') == 'atlas.private.pressure-wall.r1' for r in snapshots):
-                        _tokens = None
-                    return cls._owned_bytes(_encode_batch(record, _tokens), session_owned=_tokens is not None)
+                    return cls._owned_bytes(canonical(record))
         return cls(canonical(record))
 
     def record(self):

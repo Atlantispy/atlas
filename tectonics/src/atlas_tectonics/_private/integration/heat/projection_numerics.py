@@ -146,7 +146,8 @@ def _checked_face_arrays(ar, record, n, nf):
 
 
 def _check_temperatures(ar, temperatures, stored, cap):
-    if temperatures != [e/ar.public(c) for e, c in zip(stored, cap, strict=True)]:
+    if (len(temperatures) != len(stored)
+            or any(t != e/ar.public(c) for t, e, c in zip(temperatures, stored, cap, strict=True))):
         raise ValueError('Public temperature must be actual stored energy / original capacity')
 
 
@@ -226,11 +227,14 @@ def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt,
     del plus, minus
     new = (_load_exact_array(ar, record.corrected_energy_exact, n) if bundled
            else ar.decoded_array(record['corrected_energy_exact'], n))
-    stored = list(record.enthalpy_j) if bundled else record['enthalpy_j']
+    stored = record.enthalpy_j if bundled else record['enthalpy_j']
     temperatures = (None if check_temperatures is _reserve_issued_temperatures else
-                    list(record.temperature_k) if bundled else record['temperature_k'])
-    if stored != [ar.public(value) for value in new]:
+                    record.temperature_k if bundled else record['temperature_k'])
+    if ((not bundled and not isinstance(stored, list)) or len(stored) != len(new)
+            or any(e != ar.public(value) for e, value in zip(stored, new, strict=True))):
         raise ValueError('Public energy is not the single correctly rounded exact stock projection')
+    if not bundled and check_temperatures is not _reserve_issued_temperatures and not isinstance(temperatures, list):
+        raise ValueError('Public temperature must be actual stored energy / original capacity')
     check_temperatures(ar, temperatures, stored, cap)
     retained, projection, public = ar.array(n), ar.array(n), ar.array(n)
     for i in range(n):
@@ -251,17 +255,18 @@ def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt,
     for a, b, c in zip(retained[1], projection[1], public[1], strict=True):
         if not ar.equal(ar.op('add', a, b), c):
             raise ArithmeticError('Total public residual must include retained and projection terms')
-    # Retained for the issuer's independent physical declaration check. It
-    # must not decode the same potentially large rationals again unaccounted.
-    boundary = {}
-    boundary_sources = (('boundary_temperature', record.boundary_temperature if bundled else record['boundary_temperature']),
-                        ('prescribed_boundary_energy', record.prescribed_boundary_energy if bundled else record['prescribed_boundary_energy']))
-    for name, raw_boundary in boundary_sources:
-        values = (_load_exact_array(ar, raw_boundary.values(), len(raw_boundary)) if bundled
-                  else ar.decoded_array(list(raw_boundary.values()), len(raw_boundary)))
-        boundary[name] = dict(zip(raw_boundary, values, strict=True))
+    # Both declarations are required. Validate encoded rationals one at a time.
+    # Issued values are already exact and retain their scalar reservation and cancellation poll.
+    if bundled:
+        for declaration in (record.boundary_temperature, record.prescribed_boundary_energy):
+            for value in declaration.values():
+                _reserve_exact(ar, value)
+    else:
+        for declaration in (record['boundary_temperature'], record['prescribed_boundary_energy']):
+            for value in declaration.values():
+                ar.decode(value)
     return dict(new=new, retained=retained[1], projection=projection[1], public=public[1],
-        canonical=canonical[1], target=target, source_total=ar.total(source), outward=outward, boundary=boundary)
+        canonical=canonical[1], target=target, source_total=ar.total(source), outward=outward)
 
 
 def calculate(record, geometry, old, cap, source, dt, target, *, budget, cancel=None):

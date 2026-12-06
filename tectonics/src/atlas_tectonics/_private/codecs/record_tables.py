@@ -731,10 +731,11 @@ class _IdSpill(_Spill):
         self.leases = ExitStack()
         self.admitting = True
 
-    def make_room(self, size):
-        # The file holds every cached page. Relinquish copies before mandatory
-        # builder or retained-column admission would compete with them.
-        if any(size > b.max_bytes - b.reserved_bytes for b in self.budget._ordered):
+    def make_room(self, size, *, shared_budget=None):
+        # Retained columns compete with pages only on shared run ledgers.
+        # Builder allocations also compete on the builder's own child ledger.
+        budget = self.budget if shared_budget is None else shared_budget
+        if any(size > b.max_bytes - b.reserved_bytes for b in budget._ordered):
             self._drop_pages()
 
     def _drop_pages(self):
@@ -806,6 +807,10 @@ _HASH_BLOCK = 65536
 
 class _Builder:
     def __init__(self, scope, check):
+        from atlas_tectonics._private.codecs import record_views as views
+        self._ref_type = views.RecordRef
+        self._object_ref_type = views._ObjectRecordRef
+        self._direct_refs = (views.RecordRef, views.LogicalRecord, views.LogicalExchange)
         self.scope, self.check = scope, check
         # A mandatory child ledger, not another retained scope/revoker. It
         # bounds all simultaneously live builder maps, buffers and row scratch.
@@ -1196,8 +1201,6 @@ class _Builder:
 
     # ---- traversal -------------------------------------------------------------
     def _shares_reader_budget(self, ref):
-        from atlas_tectonics._private.codecs.record_views import _ObjectRecordRef
-
         # field() can allocate against an overlay before it returns a child
         # to add(). Walk borrowed components without materialising their keys.
         pending = []
@@ -1205,7 +1208,7 @@ class _Builder:
             if any(ledger is reader for ledger in self.work_budget._ordered
                    for reader in ref.scope.run_budget._ordered):
                 return True
-            if isinstance(ref, _ObjectRecordRef):
+            if isinstance(ref, self._object_ref_type):
                 base, overlay, _, _, _, overrides = ref._owner.value
                 siblings = () if overlay is None else (overlay,)
                 pending.append(chain(siblings, overrides.values()))
@@ -1219,7 +1222,6 @@ class _Builder:
         return False
 
     def add(self, value, depth=0):
-        from atlas_tectonics._private.codecs.record_views import RecordRef
         if type(value) is _BuiltNode:
             # Re-emission reads one bounded block at a time and streams scalar
             # bodies in chunks. This row covers the per-node frame transients;
@@ -1233,7 +1235,7 @@ class _Builder:
                 self._referenced.add(value.index)
             self.live.give(work)
             return value.index
-        if isinstance(value, RecordRef):
+        if isinstance(value, self._ref_type):
             # Borrowed reads reserve through their own scope, including inside
             # nested field and scalar access. Use the authoritative spill for
             # the remaining build once these reservations can compete.
@@ -1383,18 +1385,18 @@ class _Builder:
         self.live.give(work)
 
     def _add(self, value, depth=0):
-        from atlas_tectonics._private.codecs.record_views import RecordRef, LogicalRecord, LogicalExchange
         self.check()
         if depth >= self._stack_levels:
             self._deeper(depth)
-        is_ref = isinstance(value, RecordRef)
+        is_ref = isinstance(value, self._ref_type)
         if is_ref:
-            if type(value) in (RecordRef, LogicalRecord, LogicalExchange) and value._fields is None:
+            if type(value) in self._direct_refs and value._fields is None:
                 value._live()
                 return self._import(value._view, value.index, depth)
-            if value.kind == 'scalar':
+            ref_kind = value.kind
+            if ref_kind == 'scalar':
                 with value.scalar(max_owned_bytes=MAX_ROW_WORK_BYTES) as scalar:
-                    return self.add(scalar.value, depth)
+                    return self._add(scalar.value, depth)
         start = self.length
         if value is None:
             self.emit(b'null')
@@ -1438,7 +1440,7 @@ class _Builder:
             require(depth < MAX_DEPTH, 'record nesting exceeds bound')
             count = value.size if is_ref else (value.count if type(value) is StreamingRows else len(value))
             require(count <= MAX_ITEMS, 'container count exceeds bound')
-            object_kind = value.kind == 'object' if is_ref else type(value) is dict
+            object_kind = ref_kind == 'object' if is_ref else type(value) is dict
             if object_kind:
                 if is_ref:
                     keys_owner = value.keys(max_owned_bytes=MAX_ROW_WORK_BYTES)
@@ -1450,8 +1452,7 @@ class _Builder:
                         keys_owner.close()
                 work = self._row(_LIST_OBJECT+8*count)
                 keys = sorted(value)
-                child = lambda i, key: self.add(value[key], depth+1)
-                if depth == 0 and self.observe_field is not None:
+                if self.observe_field is not None and depth == 0:
                     field, observer = self.observe_field
 
                     def child(i, key):
@@ -1466,6 +1467,9 @@ class _Builder:
                             return index
                         finally:
                             self.field_feed = None
+                else:
+                    def child(i, key):
+                        return self.add(value[key], depth+1)
                 result = self._object(keys, child, start)
                 del keys
                 self.live.give(work)
@@ -1478,12 +1482,17 @@ class _Builder:
         raise ContractError('unsupported JSON-domain type; no coercion')
 
     def _ref_field(self, ref, key, depth):
+        # add() already covered the entire reader tree, including overlay
+        # and override budgets. The child may still use a different segment.
         with ref.field(key) as child:
-            return self.add(child, depth+1)
+            if child._view is ref._view:
+                return self._add(child, depth+1)
+            with child._view._read_batch():
+                return self._add(child, depth+1)
 
     def _ref_item(self, ref, index, depth):
         with ref.at(index) as child:
-            return self.add(child, depth+1)
+            return self._add(child, depth+1)
 
     def _string(self, value):
         start = self.length
@@ -1742,11 +1751,8 @@ class _Builder:
                   'int.sign': self.integers, 'int.mode': self.integers, 'int.exponent': self.integers,
                   'float.value': self.floats, 'id.bytes': self.id_bytes.size,
                   'q.numerator': self.pairs, 'q.denominator': self.pairs}
-        return dtypes, counts
-
-    def column_bytes(self):
-        dtypes, counts = self._plan()
-        return sum(np.dtype(dtypes[name]).itemsize*counts[name] for name in dtypes)
+        total = sum(np.dtype(dtypes[name]).itemsize*counts[name] for name in dtypes)
+        return dtypes, counts, total
 
     def _release_maps(self):
         for table in (self.token_index, self.integer_index, self.float_index, self.id_index,
@@ -1761,13 +1767,12 @@ class _Builder:
         for blocks in self.node_of.values():
             blocks.close()
 
-    def _materialise(self):
+    def _materialise(self, dtypes):
         """Stream every spilled table once into one immutable bytes object per column.
 
         The caller has already funded the final columns; this books only the
         bounded block transients and the per-field output buffers.
         """
-        dtypes, counts = self._plan()
         # One spilled block read, one converted field block and the joined
         # node-kind column (twice: join then trim), plus interpreter headroom.
         work = self._row(3*CHUNK+4096+2*(_BYTES_OBJECT+self.n))
@@ -1843,9 +1848,9 @@ class _Builder:
         """Compatibility finish: columns are funded by this builder's own ledger."""
         self._check_reachable(root, appended)
         self._release_maps()
-        total = self.column_bytes()
+        dtypes, _, total = self._plan()
         self.live.take(total+65536)
-        arrays = self._materialise()
+        arrays = self._materialise(dtypes)
         return self._metadata(root, record_schema, arrays), arrays
 
     def finish_record(self, root, record_schema, appended=()):
@@ -1854,15 +1859,14 @@ class _Builder:
         from atlas_tectonics.integration.resources import MemoryLimitError
         self._check_reachable(root, appended)
         self._release_maps()
-        total = self.column_bytes()
+        dtypes, counts, total = self._plan()
 
         def build():
-            arrays = self._materialise()
+            arrays = self._materialise(dtypes)
             raw_metadata = self._metadata(root, record_schema, arrays)
             return raw_metadata, arrays
         # The metadata length is known exactly before any column exists: only
         # the fixed-width column digests are unknown.
-        dtypes, counts = self._plan()
         placeholder = {name: dict(dtype=np.dtype(dtypes[name]).str, shape=[counts[name]], sha256='0'*64)
                        for name in dtypes}
         identity = LogicalIdentity(record_schema, self.digest.hexdigest(), self.length)
@@ -1870,8 +1874,10 @@ class _Builder:
                                    identity=identity.to_wire(), arrays=placeholder)))
         del placeholder
         if self.live.id_spill is not None:
+            from atlas_tectonics._private.codecs.content_cache import OWNER_BYTES
             from atlas_tectonics._private.codecs.record_views import _record_charge
-            self.id_bytes.make_room(_record_charge(total, bound, len(dtypes)))
+            self.id_bytes.make_room(_record_charge(total, bound, len(dtypes)) + OWNER_BYTES,
+                                    shared_budget=self.scope.run_budget)
         try:
             return CompactRecord._from_columns(build, total, scope=self.scope, check=self.check,
                                                metadata_bound=bound)

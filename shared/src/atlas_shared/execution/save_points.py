@@ -106,12 +106,32 @@ def legacy_runtime_digest(prior_execution_identity, runtime, seed):
         'execution_runtime': runtime, 'interpreter_seed': seed})).hexdigest()
 
 
-def producer_save_key(*, schema, contract, runtime_sha256, ledger_ancestry, request, inputs=None):
-    """(binding bytes, key) of a result its producer saves: no package version and no build identity."""
+def _producer_header(schema, contract, runtime_sha256):
     if type(schema) is not str or not schema or type(contract) is not str or not contract:
         raise SavePointRefused('a save key needs a schema and a contract')
+    return _sha256(runtime_sha256, 'runtime digest')
+
+
+def prepare_producer_key(*, schema, contract, runtime_sha256):
+    """Bind the fixed fields once for a session. Return canonical bytes and the binary digest."""
+    runtime = _producer_header(schema, contract, runtime_sha256)
+    # In canonical key order the three changing fields are contiguous.
+    prefix = canonical({'contract': contract})[:-1] + b','
+    suffix = b',' + canonical({'runtime_sha256': runtime, 'schema': schema})[1:]
+
+    def bind(*, ledger_ancestry, request, inputs=None):
+        middle = canonical({'inputs': inputs, 'ledger_ancestry': ledger_ancestry, 'request': request})
+        binding = b''.join((prefix, memoryview(middle)[1:-1], suffix))
+        return binding, hashlib.sha256(binding).digest()
+
+    return bind
+
+
+def producer_save_key(*, schema, contract, runtime_sha256, ledger_ancestry, request, inputs=None):
+    """(binding bytes, key) of a result its producer saves: no package version and no build identity."""
+    runtime_sha256 = _producer_header(schema, contract, runtime_sha256)
     binding = canonical({'schema': schema, 'contract': contract,
-                         'runtime_sha256': _sha256(runtime_sha256, 'runtime digest'),
+                         'runtime_sha256': runtime_sha256,
                          'ledger_ancestry': ledger_ancestry, 'request': request, 'inputs': inputs})
     return binding, hashlib.sha256(binding).hexdigest()
 

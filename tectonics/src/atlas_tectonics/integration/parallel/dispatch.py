@@ -225,6 +225,7 @@ def _exact_counts_since(before):
 
 
 _PHASES = frozenset(('binding', 'inputs', 'support', 'body', 'completion', 'write', 'collect'))
+_SORTED_PHASES = tuple(sorted(_PHASES))
 
 
 def _resource_report(directory, process, body_seconds=None, ledger_peak=None, *, batch=None, leaf_route=None,
@@ -328,7 +329,7 @@ def worker_main(directory):
     if type(record) is dict and record.get('schema') == BATCH_SCHEMA:
         # This entry is the private owned file/launch relationship. Raw byte APIs
         # do not obtain it by presenting a schema or a seconds field.
-        if 'batch_seconds' in record:
+        if _owned_measure_batch(record):
             return _owned_batch_worker(directory, process, binding_bytes, record)
         return _batch_worker(directory, process, binding_bytes, _record=record)
     binding = JobBinding._read(binding_bytes, record)
@@ -381,6 +382,14 @@ def _batch_worker(directory, process, binding_bytes, *, _record=None):
     """
     binding, record = BatchBinding._read(binding_bytes, _record)
     return _batch_body(directory, process, binding, record)
+
+
+def _owned_measure_batch(record):
+    """Only the session's mapped worker files use this route. Pressure keeps its own admission."""
+    if 'batch_seconds' in record:
+        return True
+    first = record['requests'][0]
+    return first.get('schema') == VOLUME_SCHEMA or first.get('kind') == WALL_KIND
 
 
 def _owned_requests(record):
@@ -524,7 +533,7 @@ def _kept_worker(home, process):
             gc.collect()
             binding_bytes = _mapped_read(directory/'binding.json', MAX_RECEIPT)
             record = json.loads(binding_bytes)
-            if type(record) is dict and 'batch_seconds' in record:
+            if type(record) is dict and _owned_measure_batch(record):
                 requests = _owned_requests(record)
                 binding = BatchBinding._owned_bytes(binding_bytes)
             else:
@@ -586,7 +595,7 @@ class _Child:
         self._owned = {}
         self._signals = {}    # a kept worker's batch path -> the Event its completion line sets
         self._worker_identity = self._worker_verified = None
-        self._resource_raw = self._resource_record = None
+        self._resource_raw = self._resource_record = self._resource_applied = None
         self._launched_at = None
         self._pose_memo_version = None
         # A Windows venv executable can only be the small redirector. Its
@@ -638,9 +647,14 @@ class _Child:
                 return  # Startup writing may still be in progress; this proves nothing.
             if type(record) is not dict:
                 return
-            self._resource_raw, self._resource_record = raw, record
+            self._resource_raw, self._resource_record, self._resource_applied = raw, record, None
         else:
             record = self._resource_record
+            applied = self._resource_applied
+            # The same bytes, for the same batch, from the worker already verified and owned: nothing to apply again.
+            if (applied is not None and applied[0] == self._served_batch and applied[1] == self._worker_verified
+                    and applied[1] in self._owned):
+                return
         pid, created = record.get('pid'), record.get('create_time')
         if (type(pid) is not int or pid <= 0 or type(created) not in (int, float)
                 or not math.isfinite(created) or created <= 0
@@ -689,15 +703,16 @@ class _Child:
                 and current_batch):
             self.worker_cpu_seconds = float(cpu)
         phases = record.get('phase_seconds')
-        if (current_batch and type(phases) is dict and set(phases) == _PHASES
+        if (current_batch and type(phases) is dict and phases.keys() == _PHASES
                 and all(type(spent) in (int, float) and 0 <= spent <= 1e9 for spent in phases.values())):
-            self.phase_seconds = {name: float(phases[name]) for name in sorted(_PHASES)}
+            self.phase_seconds = {name: float(phases[name]) for name in _SORTED_PHASES}
         counted = record.get('exact_counts')
         # Two shapes only: [] (that module never loaded there) or every named counter. A partial
         # vector is no report, so it cannot pass as coverage.
         if (current_batch and type(counted) is list and (not counted or len(counted) == _exact_count_names())
                 and all(type(count) is int and 0 <= count < 1 << 62 for count in counted)):
             self.exact_counts = counted
+        self._resource_applied = self._served_batch, identity
 
     def _discover(self):
         import psutil
@@ -859,6 +874,7 @@ class _Child:
         """
         path = Path(path)
         self._served_batch = path.name
+        self._resource_applied = None    # the figures are cleared below: the next read applies the report afresh
         started, launched = time.monotonic(), time.perf_counter()
         self.peak_rss, self.rss = 0, None
         self.body_seconds = self.ledger_peak = self.leaf_route = self.exact_counts = self.worker_cpu_seconds = None
@@ -907,6 +923,8 @@ class _Child:
         # report was being replaced), and a missing figure costs a worker restart: look a few times.
         for look in range(looks):
             with self.lock:
+                if self.kept and self.rss is not None:
+                    return    # a survey already read this batch's report: every figure of it came from that one read
                 self._worker_record()
             if not self.kept or self.rss is not None or look+1 == looks:
                 return
@@ -1180,14 +1198,12 @@ class InterfaceParallelSession:
                 if owner.state != 'ACTIVE':
                     plan['funding'] = 'owner revoked'
                     break
-                started = self.stats['started']
-                self._dispatch(*ready[index])
-                if self.stats['started'] == started:
+                job = self._dispatch(*ready[index])
+                if job is None:
                     # _dispatch declines silently when the worker envelope,
                     # its baseline or its result slot is refused.
                     plan.setdefault('refused', []).append(index)
                     continue
-                job = self.jobs[canonical(ready[index][2])]
                 job['index'] = index
                 self._events.append(job['child'].done)
                 plan.setdefault('started', []).append(index)
@@ -1220,10 +1236,10 @@ class InterfaceParallelSession:
         begun = time.perf_counter()    # the parent's seconds for this request, part of its hand-over
         with self.owner.condition:
             if self.owner.state != 'ACTIVE':
-                return
+                return None
             fit = FitWitness.attempt(R, self.budget, self.child_bytes, self.units)
             if fit is None:
-                return
+                return None
             baseline = slot = None
             try:
                 baseline = SlotLease.attempt(R, self.budget, CHILD_BASELINE)
@@ -1237,7 +1253,7 @@ class InterfaceParallelSession:
                         baseline.close()
                     if slot is not None:
                         slot.close()
-                    return
+                    return None
                 inputs = InputMap(MAX_INPUT, PARENT_STORAGE)
                 inputs.add('support', support)
                 input_digests = {'support': support.support_id}
@@ -1248,7 +1264,7 @@ class InterfaceParallelSession:
                 binding = JobBinding.create(request=request, context=self.context,
                     child_bytes=self.child_bytes, predicate_units=self.units)
                 hint = MeasureHint(slot, max_payload=MAX_RESULT, request=request,
-                    binding=binding.record(), fit=fit)
+                    binding=None, fit=fit, _binding_bytes=binding.encoded)
                 path = Path(self.directory.name)/str(len(self.jobs))
                 path.mkdir()
                 # One physical encoded file per distinct input in this session.
@@ -1262,7 +1278,7 @@ class InterfaceParallelSession:
                     stream.write(binding.encoded)
                 child = _Child(path, self.timeout, CHILD_BASELINE+self.child_bytes, leaf_cache=self._leaf_cache)
                 dispatch = OwnedDispatch(binding)
-                token = canonical(request)
+                token = hint.request
                 if token in self.jobs:
                     raise ValueError('duplicate optional interface request')
                 job = dict(fit=fit, baseline=baseline, hint=hint, dispatch=dispatch,
@@ -1274,6 +1290,7 @@ class InterfaceParallelSession:
                 dispatch._future.add_done_callback(lambda _future, event=child.done: event.set())
                 self.stats['started'] += 1
                 job['dispatch_seconds'] = time.perf_counter()-begun
+                return job
             except BaseException:
                 # If ownership reached self.jobs, _stop confirms child exit.
                 if not any(j['fit'] is fit for j in self.jobs.values()):
@@ -1361,8 +1378,8 @@ class InterfaceParallelSession:
                 raise ValueError('actual result-buffer size exceeds optional capacity')
             if not hint.receive_under(self.owner, raw, hashlib.sha256(raw).hexdigest()):
                 raise ValueError('optional result slot declined')
-            result = hint.claim_measure(self.owner, cls=G.DifferentialMeasure, budget=budget,
-                request=request, binding=binding.record(), fit=job['fit'])
+            result = hint._claim_measure(self.owner, cls=G.DifferentialMeasure, budget=budget,
+                request=request, binding=None, fit=job['fit'], _binding_bytes=binding.encoded)
             if result is None:
                 raise ValueError('optional result verification declined')
             self.stats['adopted'] += 1
@@ -1966,13 +1983,17 @@ class BatchParallelSession(InterfaceParallelSession):
 
     def _fit_charge_totals(self):
         """(bytes, units) of the distinct envelopes the held batches have on self.budget."""
-        seen = {}
+        seen, held_bytes, held_units = set(), 0, 0
         for batch in tuple(self.batches):
             fit = batch.get('fit')
             if fit is not None:
-                for owner, max_bytes, max_units in fit._live_charge_entries():
-                    seen.setdefault(id(owner), (max_bytes, 0 if max_units is None else max_units))
-        return sum(pair[0] for pair in seen.values()), sum(pair[1] for pair in seen.values())
+                # An envelope already counted is not asked again: one answer serves every batch sharing it.
+                for owner, max_bytes, max_units in fit._live_charge_entries(seen):
+                    if id(owner) not in seen:
+                        seen.add(id(owner))
+                        held_bytes += max_bytes
+                        held_units += 0 if max_units is None else max_units
+        return held_bytes, held_units
 
     def _timed_answer_bytes(self):
         """Raw answer bytes the held timed batches retain, with the most each unreceived one may return."""
@@ -2144,7 +2165,8 @@ class BatchParallelSession(InterfaceParallelSession):
 
     def busy(self):
         """Scheduling hint: is a batch worker still running?"""
-        return any(not batch['child'].done.is_set() for batch in self.batches)
+        # Newest first: the batches held longest are the finished ones.
+        return any(not batch['child'].done.is_set() for batch in reversed(self.batches))
 
     def active(self):
         return self.owner is not None and not self.closed and self.owner.state == 'ACTIVE'
@@ -2264,9 +2286,10 @@ class BatchParallelSession(InterfaceParallelSession):
         launched = None
         try:
             with owner.condition:
-                if owner.state != 'ACTIVE' or self.running() >= self.workers:
+                running = self.running()
+                if owner.state != 'ACTIVE' or running >= self.workers:
                     return None
-                free = self.workers-self.running()    # before this batch takes one
+                free = self.workers-running    # before this batch takes one
                 try:
                     requests, tokens, inputs = self._bind_jobs(jobs, kind=kind, width_text=width_text)
                 except ValueError as error:
@@ -2465,10 +2488,12 @@ class BatchParallelSession(InterfaceParallelSession):
                 worker.deadline = timeout
                 child = _Served(worker, path)
             memo_version = self._sync_pose_memo(path, requests, worker)
+            digest = hashlib.sha256(binding.encoded).hexdigest()
             batch = dict(index=self.stats['started'], fit=fit, baseline=baseline, child=child,
                 dispatch=OwnedBatchDispatch(binding), inputs=inputs, input_ids=tuple(inputs),
                 requests=requests, tokens=tokens,
-                binding=binding, digest=hashlib.sha256(binding.encoded).hexdigest(), path=str(path),
+                binding=binding, digest=digest, member_prefix=b'{"batch":"' + digest.encode('ascii') + b'","index":',
+                path=str(path),
                 timeout=timeout, kind=kind, width_text=width_text,
                 batch_seconds=batch_seconds if kind == 'interface' else None, pass_key=pass_key,
                 answers=None, left=len(requests), failed=False, results=0, decided=0,
@@ -2746,7 +2771,6 @@ class BatchParallelSession(InterfaceParallelSession):
         pass_key = batch.get('pass_key')
         hint = None
         try:
-            member = dict(schema='private.parallel-batch-member.v1', batch=batch['digest'], index=index)
             # Funded at its own serial position, then exactly the one-job receive and claim.
             slot = SlotLease.attempt(R, self.budget, raw_capacity(len(answer)))
             if slot is None:
@@ -2755,8 +2779,11 @@ class BatchParallelSession(InterfaceParallelSession):
                 member_bytes = None
                 if receipt_request is not None:
                     # _start issued the SHA-256 hex string, and the membership table supplied the integer index.
-                    member_bytes = (b'{"batch":"' + batch['digest'].encode('ascii') + b'","index":'
-                                    + str(index).encode('ascii') + b',"schema":"private.parallel-batch-member.v1"}')
+                    member = (index, batch['digest'])
+                    member_bytes = (batch['member_prefix'] + str(index).encode('ascii')
+                                    + b',"schema":"private.parallel-batch-member.v1"}')
+                else:
+                    member = dict(schema='private.parallel-batch-member.v1', batch=batch['digest'], index=index)
                 hint = MeasureHint(slot, max_payload=MAX_RESULT, request=request, binding=member, fit=batch['fit'],
                     _request_bytes=receipt_request, _binding_bytes=member_bytes)
             except BaseException:

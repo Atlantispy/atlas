@@ -227,8 +227,13 @@ def bind_owner_call(owner, step, mesh, *, boundary, absolute_residual_target,
         # One complete decode at a time. The graph and the transported state
         # are read through compact owned copies of exactly the fields used
         # below; the mesh decode lives only until its metric exists.
-        g = scope.stack.enter_context(LIVE_SPATIAL.record_access(step.graph,
-            scope=HEAT_LEDGER.required_scope((owner,), owner._budget)))
+        # The cells and the two interval times are all that is read of the graph. With the times the transport
+        # kept, a graph held as bytes is read for its cells alone; without them it is opened as before.
+        times = getattr(step, '_graph_times', None)
+        g = scope.stack.enter_context(
+            LIVE_SPATIAL.cells_access(step.graph, scope=HEAT_LEDGER.required_scope((owner,), owner._budget), times=times)
+            if times is not None else
+            LIVE_SPATIAL.record_access(step.graph, scope=HEAT_LEDGER.required_scope((owner,), owner._budget)))
         t = scope.stack.enter_context(LIVE_SPATIAL.transport_access(step.result,
             scope=HEAT_LEDGER.required_scope((owner,), owner._budget)))
         if mesh.is_compact:
@@ -369,6 +374,8 @@ def _reverify_borrowed_call(call, meta, metadata_binding, cancel):
     snapshot, metadata = metadata_binding
     if not (call._snapshot is snapshot and snapshot._metadata is metadata):
         _verify_call(call, cancel)
+    else:
+        _check(cancel)
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
@@ -416,8 +423,18 @@ def advance(call, *, cancel=None):
                 return _advance_verified(call, meta, plan, cancel, metadata_binding)
 
 
+def _result_arrays(projected, inputs):
+    # Retain the original immutable float64 views for the three input fields.
+    arrays = projected['arrays']
+    return {'enthalpy_j': np.asarray(arrays['enthalpy_j'], dtype=np.float64),
+            'temperature_k': np.asarray(arrays['temperature_k'], dtype=np.float64),
+            'input_enthalpy_j': inputs['enthalpy_j'], 'input_capacity_j_k': inputs['capacity_j_k'],
+            'input_source_w': inputs['source_w']}
+
+
 def _advance_verified(call, meta, plan, cancel, metadata_binding):
-    values = {name: call._snapshot.array(name).tolist() for name in call._snapshot.array_names}
+    inputs = {name: call._snapshot.array(name) for name in call._snapshot.array_names}
+    values = {name: array.tolist() for name, array in inputs.items()}
     conductivity = plan['conductivity_w_m_k']
     issued_inputs = F._IssuedInputs((call._geometry, values['enthalpy_j'], values['capacity_j_k'],
         meta['duration_s'], values['source_w'], plan['boundary'], conductivity[0],
@@ -451,17 +468,6 @@ def _advance_verified(call, meta, plan, cancel, metadata_binding):
         numerical_owner.close()
         with projection_owner:
             projected, private = projection_owner.value
-            fixed, powers = {}, {}
-            for f, linked in enumerate(call._geometry._incidence):
-                if len(linked) != 1:
-                    continue
-                kind, value = plan['boundary'].get(call._geometry._face_ids[f], ('power', 0.))
-                if kind == 'temperature':
-                    fixed[str(f)] = N._q(value)
-                else:
-                    powers[str(f)] = N._q(meta['duration_s'])*N._q(value)
-            actual_fixed = {str(f): v for f, v in projected['boundary_exact']['boundary_temperature'].items()}
-            actual_power = {str(f): v for f, v in projected['boundary_exact']['prescribed_boundary_energy'].items()}
             record = projected['metadata']
             record.pop('unverified_advance_context')
             record.update(schema=SCHEMA, method_id=METHOD, private_correction_method_id=private['method_id'],
@@ -487,12 +493,11 @@ def _advance_verified(call, meta, plan, cancel, metadata_binding):
             except BaseException:
                 lease.__exit__(None, None, None)
                 raise
-            snapshot = HEAT_LEDGER.package_result(record, {key: np.asarray(value, dtype=np.float64)
-                          for key, value in projected['arrays'].items()}, call, cancel=cancel)
+            snapshot = HEAT_LEDGER.package_result(record, _result_arrays(projected, inputs), call, cancel=cancel)
             object.__setattr__(result, '_snapshot', snapshot)
-            _verify_call(call, cancel)
+            _reverify_borrowed_call(call, meta, metadata_binding, cancel)
             # All borrowed numerical records die before their owning workspace.
-            del projected, private, record, fixed, powers, actual_fixed, actual_power
+            del projected, private, record
     return result
 
 
@@ -513,7 +518,8 @@ def advance_legacy_packaging(call, *, cancel=None):
                 return _advance_legacy_packaging_verified(call, meta, plan, cancel, metadata_binding)
 
 def _advance_legacy_packaging_verified(call, meta, plan, cancel, metadata_binding):
-    values = {name: call._snapshot.array(name).tolist() for name in call._snapshot.array_names}
+    inputs = {name: call._snapshot.array(name) for name in call._snapshot.array_names}
+    values = {name: array.tolist() for name, array in inputs.items()}
     conductivity = plan['conductivity_w_m_k']
     # The fixed issuer supplies the exact bytes created by the owned sealer.
     sealed_output = []
@@ -535,17 +541,6 @@ def _advance_legacy_packaging_verified(call, meta, plan, cancel, metadata_bindin
             _clear_sealed_output(sealed_output)
         with projection_owner:
             projected, private = projection_owner.value
-            fixed, powers = {}, {}
-            for f, linked in enumerate(call._geometry._incidence):
-                if len(linked) != 1:
-                    continue
-                kind, value = plan['boundary'].get(call._geometry._face_ids[f], ('power', 0.))
-                if kind == 'temperature':
-                    fixed[str(f)] = N._q(value)
-                else:
-                    powers[str(f)] = N._q(meta['duration_s'])*N._q(value)
-            actual_fixed = {str(f): v for f, v in projected['boundary_exact']['boundary_temperature'].items()}
-            actual_power = {str(f): v for f, v in projected['boundary_exact']['prescribed_boundary_energy'].items()}
             record = projected['metadata']
             record.pop('unverified_advance_context')
             record.update(schema=SCHEMA, method_id=METHOD, private_correction_method_id=private['method_id'],
@@ -571,10 +566,9 @@ def _advance_legacy_packaging_verified(call, meta, plan, cancel, metadata_bindin
             except BaseException:
                 lease.__exit__(None, None, None)
                 raise
-            _new_snapshot(record, {key: np.asarray(value, dtype=np.float64)
-                          for key, value in projected['arrays'].items()}, call._budget, result, '_snapshot')
-            _verify_call(call, cancel)
+            _new_snapshot(record, _result_arrays(projected, inputs), call._budget, result, '_snapshot')
+            _reverify_borrowed_call(call, meta, metadata_binding, cancel)
             # All borrowed numerical records die before their owning workspace.
-            del produced, diagnostics, projected, private, record, fixed, powers, actual_fixed, actual_power
+            del produced, diagnostics, projected, private, record
     return result
 
