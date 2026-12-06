@@ -481,7 +481,7 @@ class PreparedSpatialOwner:
 
     def transport(self, state, source, graph, *, finite_exchanges=None, cancel=None):
         """One joint solve from actual native donor fields and spatial history."""
-        with LIVE_SPATIAL.record_access(graph, scope=getattr(self, '_record_scope', None)) as g:
+        with LIVE_SPATIAL.input_stack() as inputs, LIVE_SPATIAL.record_access(graph, scope=getattr(self, '_record_scope', None)) as g:
             r = self._bound(state)
             previous = _carried_start_cells(r, g)
             donor = {k: source.inventory.array(k) for k in source.inventory.array_names}
@@ -504,8 +504,8 @@ class PreparedSpatialOwner:
             transport_graph = g
             if self._finite is not None:
                 retained = self._finite.restore(r['finite_stock_state'])
-                finite_proposal = self._finite._prepare_joined(retained, g, stocks, finite_exchanges,
-                    source_stage_id=source.result_id, transport_parent_id=state.state_id)
+                finite_proposal, transport_graph, stocks = self._finite._prepare_joined(retained, g, stocks, finite_exchanges,
+                    source_stage_id=source.result_id, transport_parent_id=state.state_id, inputs=inputs)
             from atlas_tectonics.integration.coupling.spatial_ale import _stock_physical_key
             stock_rows = () if self._finite is None else r['finite_stock_state']['stocks']
             with LIVE_SPATIAL.workspace(self._budget, 65536 + 8 * _width(stock_rows)) as key_workspace:
@@ -514,20 +514,20 @@ class PreparedSpatialOwner:
                 def construct(geometry):
                     return PreparedSpatialTransport(geometry, budget=self._budget, stock_keys=stock_keys,
                                                     physical_surfaces=getattr(graph, '_physical_surfaces', None))
-                if finite_proposal is None:
-                    # ``g`` is the decode of this holder's own bytes, so the holder's identifier is the
-                    # operator's: the graph is not put in content form, encoded and hashed again to reach it.
-                    known = graph.geometry_id if type(graph._json) is bytes else None
+                if transport_graph is not None:
+                    if finite_proposal is None:
+                        known = graph.geometry_id if type(graph._json) is bytes else None
+                    else:
+                        known = getattr(finite_proposal, '_graph_content_id', None)
                     with LIVE_SPATIAL.issued_identity(transport_graph, known):
                         prepared = construct(transport_graph)
                 else:
-                    # The proposal's graph is decoded and its operator made in one step (its identifier is the
-                    # proposal's own); the graph handed back for the audit below is an ordinary one.
+                    # Compact proposal fields stay borrowed from their owning record.
                     transport_graph, stocks, prepared = cast(tuple, finite_proposal._transport_operator(construct))
                 with prepared as operator:
                     result = operator.advance(stocks, state_id=state.state_id, source_stage_id=source.result_id,
                         max_projection_errors=self._errors, nonnegative_fields=self._nonnegative, cancel=cancel)
-                del stock_keys, construct, prepared
+                del stock_keys, construct, prepared, stocks
             del key_workspace
             measure_audit = None
             if self._measure_policy is not None:
@@ -541,6 +541,7 @@ class PreparedSpatialOwner:
                         _q(row['start_volume_m3']) if row['kind'] == 'collar' else Q(0))
                 measure_audit = _json(transport_audit(transport_graph, result.record(), prior, self._measure_policy,
                                                     budget=self._budget))
+            del transport_graph
             step = object.__new__(SpatialOwnerTransport)
             for k, v in dict(parent=state, source=source, graph=graph, result=result,
                              finite_proposal=finite_proposal, measure_audit=measure_audit, _owner=self).items():

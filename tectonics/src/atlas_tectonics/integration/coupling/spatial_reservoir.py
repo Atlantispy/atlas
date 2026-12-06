@@ -300,14 +300,16 @@ class PreparedFiniteStocks:
                 source_stage_id=source_stage_id, transport_parent_id=transport_parent_id)
 
     def _prepare_joined(self, state, physical_graph, physical_stocks, exchanges, *, source_stage_id,
-                        transport_parent_id):
+                        transport_parent_id, inputs):
+        if inputs is None:
+            raise TypeError('joined handoff requires inputs stack')
         with LIVE_FINITE.graph_input(physical_graph, budget=self._budget) as graph:
             return self._prepare_live(state, graph, physical_stocks, exchanges,
-                source_stage_id=source_stage_id, transport_parent_id=transport_parent_id, borrow_exact=True)
+                source_stage_id=source_stage_id, transport_parent_id=transport_parent_id, borrow_exact=True, inputs=inputs)
 
     @inclusive_timing('finite-prepare')
     def _prepare_live(self, state, physical_graph, physical_stocks, exchanges, *, source_stage_id,
-                transport_parent_id=None, borrow_exact=False):
+                transport_parent_id=None, borrow_exact=False, inputs=None):
         """Attach certified positive physical exchange volumes before transport.
 
         Each exchange has one stock_id, physical_cell_id, direction ('supply'
@@ -371,11 +373,19 @@ class PreparedFiniteStocks:
                 raise TectonicsError('physical plus finite-stock graph violates exact GCL')
             graph['finite_inventory'] = dict(owner_id=self.owner_id, state_id=state.state_id,
                 registry_id=self._definition['registry_id'], exchanges=exchanges)
-            return _issue(FiniteStockProposal, dict(schema='atlas.finite-spatial-stock-proposal.v1',
+            proposal = _issue(FiniteStockProposal, dict(schema='atlas.finite-spatial-stock-proposal.v1',
                 owner_id=self.owner_id, parent=old, source_stage_id=source_stage_id,
                 transport_parent_id=transport_parent_id,
                 graph=graph, physical_cell_ids=ids, active_stock_ids=active,
                 stocks={k: list(map(_enc, v)) for k, v in stocks.items()}), self)
+            if inputs is None:
+                return proposal
+            if type(proposal._encoded) is bytes:
+                # The caller holds the physical graph open through the measure audit.
+                # Carry the existing leases for its augmented lists, rows and exact stocks.
+                inputs.enter_context(owned.pop_all())
+                return proposal, graph, {key: tuple(stocks[key]) for key in sorted(stocks)}
+            return proposal, None, None
 
     def finish_record(self, proposal, result, *, _result_record=None):
         """Read actual joined face transfers; return the uncommitted successor's record.
