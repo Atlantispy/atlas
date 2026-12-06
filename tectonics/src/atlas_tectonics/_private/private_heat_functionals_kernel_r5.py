@@ -304,7 +304,7 @@ retained rows/proofs. Observers may borrow completed rows only while owner lives
         # Zero is the unchanged loop. An observer is promised its faces in order, one at a time.
         # A face with a prescribed power needs no reconstruction and is not counted.
         wanted = None
-        if observe is None and len(selected) >= PARALLEL.MIN_FACES and cast(int, PARALLEL.configure()) >= 2:
+        if observe is None and len(selected) >= PARALLEL.MIN_FACES and cast(int, PARALLEL.starting()) >= 2:
             wanted = len(selected-prepared['neumann']-set(prepared['two_point']))
             shared = cast(int, PARALLEL.workers(budget, wanted))
         else:

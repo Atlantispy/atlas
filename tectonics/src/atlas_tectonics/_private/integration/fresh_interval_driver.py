@@ -113,15 +113,30 @@ def initial_admission_workers(load=None):
     return _width('admission', D.CHILD_BASELINE+I.CHILD_BYTES, load)
 
 
-def heat_workers(load=None, *, opens_launch=False):
+def heat_workers(load=None, *, opens_launch=False, at_start=False):
     """The heat pool by the resources gate's launch rule; its per-call bound still applies.
 
-    ``opens_launch``: a restart sizes no admission pool, so its heat width opens the launch's record."""
+    ``opens_launch``: a restart sizes no admission pool, so its heat width opens the launch's record.
+    ``at_start``: the choice made again as the heat stage begins, from a sample taken then. The launch's own
+    decision stays in the record as 'heat-launch'; 'heat' is the one the stage ran at."""
     from atlas_tectonics._private.integration.heat.process_meter import CHILD_START
     if opens_launch:
         global LAUNCH_DECISIONS
         LAUNCH_DECISIONS = {}
+    if at_start and 'heat' in LAUNCH_DECISIONS:
+        LAUNCH_DECISIONS['heat-launch'] = LAUNCH_DECISIONS['heat']
     return _width('heat', CHILD_START, load)
+
+
+def note_heat_width(record, configured):
+    """Record the heat pool's limit as it is set (a pass may use fewer). Return whether this is the second choice,
+    made at the heat stage's start: the launch's own then stays beside it as ``heat_launch``."""
+    widths = record['pool_widths']['widths']
+    again = 'heat' in widths
+    if again:
+        widths['heat_launch'] = widths['heat']
+    widths['heat'] = configured
+    return again
 
 
 def pool_widths(load, admission):
@@ -221,10 +236,18 @@ def _admission(m, *, budget, artifacts, phase, measurements=None, initial_worker
     _require(type(initial_workers) is int and (initial_workers == 0 or 1 <= initial_workers <= initial_ceiling()),
              'initial admission requires the serial reader or a producer pool within the host ceiling')
     phase('begin-fresh-native-admission')
+    # The launch's sample is taken long before an interval's heat stage: the width is chosen again when that begins.
+    def again():    # the driver's own requirement of the width is asked of the second choice too
+        width = heat_workers(at_start=True)
+        if observe_heat_width is not None:
+            observe_heat_width(width)
+        return width
+
     heat_width = m.J.I.F.FUNCTIONS.PARALLEL.configure(workers=heat_workers(launch_load))
     if observe_heat_width is not None:
         observe_heat_width(heat_width)
-    with m.ExecutionContext('reference') as reference_execution, \
+    with m.J.I.F.FUNCTIONS.PARALLEL.chosen_again(again), \
+            m.ExecutionContext('reference') as reference_execution, \
             m.ExecutionContext('scipy') as heat_execution, \
             m.radial_differential_fixture(budget=budget, **FIXTURE) as case:
         if not start_state:
@@ -349,10 +372,10 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
     record['pool_widths'] = pool_widths(load, width)    # effective width per stage and its source
 
     def observe_heat_width(configured):
-        record['pool_widths']['widths']['heat'] = configured
+        again = note_heat_width(record, configured)
         if require_heat_pool:
             _require(configured >= 2, f'Matched ordinary interval deferred: configured heat workers {configured}; '
-                                     'required minimum 2 before geometry')
+                                     'required minimum 2 ' + ('at the heat stage' if again else 'before geometry'))
 
     with samples_saved(), guard.check3.forward(budget, [name for _, name in _stages(m)
                                       if name != 'actual-differential-geometry']), \
@@ -465,14 +488,15 @@ def advance_successor_interval(m, *, store, expected_root, lineage, budget, arti
     record['pool_widths'] = pool_widths(load, width)    # effective width per stage and its source
     restore_owner = _has_saved_spatial_owner(store, expected_root)
     admission_context = (
-        admission(m, budget=budget, artifacts=artifacts, phase=phase, launch_load=load, start_state=False)
+        admission(m, budget=budget, artifacts=artifacts, phase=phase, launch_load=load, start_state=False,
+                  observe_heat_width=functools.partial(note_heat_width, record))
         if restore_owner else
         admission(m, budget=budget, artifacts=artifacts, phase=phase, measurements=measurements,
-                  initial_workers=width, launch_load=load, start_state=True))
+                  initial_workers=width, launch_load=load, start_state=True,
+                  observe_heat_width=functools.partial(note_heat_width, record)))
     with samples_saved(), guard.check3.forward(budget, [name for _, name in _stages(m)
                                       if name != 'actual-differential-geometry']), \
             admission_context as a:
-        record['pool_widths']['widths']['heat'] = m.J.I.F.FUNCTIONS.PARALLEL.configure()    # as configured
         if worker_selection is not None:
             from atlas_tectonics._private.integration.parallel.interface_worker_selection import policy_from_selection
             pressure_workers = policy_from_selection(worker_selection, stage='pressure', keep_workers=False)['workers']

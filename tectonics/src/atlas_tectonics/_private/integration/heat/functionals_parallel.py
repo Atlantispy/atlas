@@ -194,7 +194,7 @@ _MMAP_ENABLED = True
 
 # The ONE mutable object of this module. It is lower-case, not callable and
 # never rebound; a driver or tool sets the count through configure().
-_state = dict(workers=6, hold=None, calls=[], fallbacks=[], problems=0, events=[],
+_state = dict(workers=6, again=None, hold=None, calls=[], fallbacks=[], problems=0, events=[],
               totals=dict(calls=0, faces=0, collected=0, in_caller=0, fallbacks=0, restarts=0),
               mmap_seq=0)
 
@@ -202,7 +202,31 @@ _state = dict(workers=6, hold=None, calls=[], fallbacks=[], problems=0, events=[
 def configure(*, workers=None):
     """Set how many worker processes a metered reconstruction call may use; return the setting."""
     if workers is not None:
-        _state['workers'] = workers
+        _state['workers'], _state['again'] = workers, None    # a count set here stays as set
+    return _state['workers']
+
+
+@contextmanager
+def chosen_again(again):
+    """Within this, the first pass that could use workers calls ``again`` once for the count to use from then on.
+
+    A driver that set the count long before its heat stage chooses it here from the machine as it then is. A
+    choice not taken when the driver's launch ends is withdrawn with it.
+    """
+    _state['again'] = again
+    try:
+        yield
+    finally:
+        if _state['again'] is again:
+            _state['again'] = None
+
+
+def starting():
+    """The setting for a pass that is about to choose its workers: a count awaiting its second choice takes it now."""
+    again = _state['again']
+    if again is not None:
+        _state['again'] = None
+        _state['workers'] = again()
     return _state['workers']
 
 

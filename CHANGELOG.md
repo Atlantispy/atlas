@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev191 - 2026-12-06
+
+- Re-sample the heat worker pool width once when the heat stage starts via a scoped `chosen_again` context manager (`heat/functionals_parallel.py`, `private_heat_functionals_kernel_r5.py`, `fresh_interval_driver.py`), keeping both launch (`heat-launch` / `heat_launch`) and heat-start (`heat`) decisions and widths synchronised through `note_heat_width`, preserving the existing launch-time refusal rule for strict first-interval diagnostics and serial fallback for ordinary intervals, and clearing any pending callback on admission exit.
+
 ## 0.1.0.dev190 - 2026-12-06
 
 - Add bytes-only `cells_access` / `cells_only` spatial graph reads for collar adoption and heat inputs (`live_spatial_patch.py`, `spatial_owner.py`, `native_issuer.py`, `live_collar_patch.py`, `collar3d.py`) and complete redundant-work cleanups across scheduling/dispatch/results/selection (`atlas-shared` `0.1.13`: `schedule.py`, `save_points.py`), compact record building & proof entry (`record_tables.py`, `width_gate.py`), spatial exchange/proposal encoding & finish (`exchange_record_patch.py`, `spatial_reservoir.py`), checkpoint/session adoption (`endpoint_checkpoints.py`, `binding.py`, `dispatch.py`, `results.py`, `initial_parallel.py`, `component_volume_parallel.py`), and heat projection/issuance (`native_issuer.py`, `native_projection.py`, `projection_numerics.py`).
