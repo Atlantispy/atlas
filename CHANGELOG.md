@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev202 - 2026-12-06
+
+- Synchronise `atlas_tectonics.__version__`, `README.md`, and `tectonics/README.md` with `tectonics/pyproject.toml` (`0.1.0.dev202`, `atlas-shared` `0.1.17`) after `0.1.0.dev196`–`0.1.0.dev201` bumped `pyproject.toml` only.
+
 ## 0.1.0.dev201 - 2026-12-06
 
 - Share moving-interface leaf line sequences across both flow signs and share partial-shell radial plane projections (`wall_measures.py`, `differential_geometry.py`): extract `wall_measures._radial_clip_pair` for partial-shell projections, fold dual-side evaluation into `differential_geometry._quadratic_radial_planes(..., inner=None)` with deferred centre/residual and lazy first radial use, and precompute leaf-local literal/voxel line sequences across both flow signs in `_moving_interface_chain_leaf` when `W._line` is unwrapped (preserving original `W._line` calls and offsets when wrapped).
