@@ -256,12 +256,20 @@ def _resource_report(directory, process, body_seconds=None, ledger_peak=None, *,
     _replace(directory/'resource-next.json', directory/'resource.json')
 
 
-def _select_leaf_cache_once():
+def _installed_leaf_cache():
+    """The configured or already installed leaf cache: never warms one, never loads the leaf module for it."""
+    return _select_leaf_cache_once(warm=False)
+
+
+def _select_leaf_cache_once(warm=True):
     """Select immutable ``(numba_cache_dir, cache_key)`` once per moving-interface session."""
     raw = os.environ.get('ATLAS_J3_COMPILED_CACHE')
     if raw is not None and raw.strip().lower() in ('off', '0', 'disabled'):
         return None, None
     try:
+        name = 'atlas_tectonics._private.integration.geometry.compiled_leaf_jets'
+        if not raw and not warm and name not in sys.modules:
+            return None, None
         from atlas_tectonics._private.integration.geometry import compiled_leaf_jets as J3
         if raw:
             resolved = Path(raw).resolve()
@@ -274,6 +282,8 @@ def _select_leaf_cache_once():
         info = J3.installed_info()
         if info:
             return info['cache_dir'], info['generation']
+        if not warm:
+            return None, None
         source_identity = os.environ.get('ATLAS_J3_SOURCE_IDENTITY') or None
         cache_dir, cache_key = J3.ensure_warm_cache(J3.default_cache_root(), source_identity=source_identity)
         return cache_dir, cache_key
@@ -1843,13 +1853,20 @@ class BatchParallelSession(InterfaceParallelSession):
 
     def __init__(self, *, budget, max_width_m3, max_leaves, wall, workers=2, child_bytes=128 << 20,
                  predicate_units=1 << 34, timeout_seconds=1800, budget_fraction=1.0, keep_workers=False,
-                 batch_seconds=None, kind=None):
+                 batch_seconds=None, kind=None, forward_installed_leaf_cache=False):
         if kind is None:
             kind = 'wall' if wall else 'interface'
         elif kind not in BATCH_KINDS:
             raise ValueError('batch kind must be volume, wall or interface')
-        self._leaf_cache_selected = (not wall and kind == 'interface')
-        self._leaf_cache = _select_leaf_cache_once() if self._leaf_cache_selected else (None, None)
+        if not wall and kind == 'interface':
+            self._leaf_cache_selected, self._leaf_cache = True, _select_leaf_cache_once()
+        elif forward_installed_leaf_cache and keep_workers and not wall:
+            # A kept worker keeps the environment it started with: one started for a volume or wall
+            # batch needs the cache then, to use the compiled leaf route on a later interface batch.
+            self._leaf_cache = _installed_leaf_cache()
+            self._leaf_cache_selected = self._leaf_cache[0] is not None
+        else:
+            self._leaf_cache_selected, self._leaf_cache = False, (None, None)
         super().__init__(budget=budget, context=None, max_width_m3=max_width_m3, max_leaves=max_leaves,
                          child_bytes=child_bytes, predicate_units=predicate_units,
                          timeout_seconds=timeout_seconds)
@@ -1876,7 +1893,7 @@ class BatchParallelSession(InterfaceParallelSession):
         self._pass_callbacks, self._pass_data = {}, {}
         self.cause = None       # why the session revoked itself, if it did
         self.stats.update(jobs=0, results=0, decided=0, refused=0, retired=0, peak_child_ledger=0,
-                          leaf_route_fallback=0)
+                          leaf_route_fallback=0, leaf_route_missing_adopted=0)
         if batch_seconds is not None:
             self.stats['returned'] = 0
         # Parent seconds spent on the optional route, for the scheduler's own accounting.
@@ -1896,7 +1913,8 @@ class BatchParallelSession(InterfaceParallelSession):
         if bucket is None:
             stats = dict(scanned=0, cheap=0, started=0, adopted=0, declined=0,
                          peak_child_rss=0, jobs=0, results=0, decided=0, refused=0,
-                         retired=0, peak_child_ledger=0, leaf_route_fallback=0)
+                         retired=0, peak_child_ledger=0, leaf_route_fallback=0,
+                         leaf_route_missing_adopted=0)
             if self.keep:
                 stats['recycled'] = 0
             bucket = self._pass_data[pass_key] = dict(
@@ -2873,6 +2891,9 @@ class BatchParallelSession(InterfaceParallelSession):
             **({'leaf_route': leaf_route} if leaf_route is not None else {}))
         if leaf_route is not None and leaf_route.startswith('unavailable:'):
             self._record_stat(pass_key, 'leaf_route_fallback')
+        if batch['kind'] == 'interface' and batch['adopted'] and (
+                leaf_route is None or leaf_route.startswith('unavailable:')):
+            self._record_stat(pass_key, 'leaf_route_missing_adopted', batch['adopted'])
         counted = getattr(child, 'exact_counts', None)
         bucket = None if pass_key is None else self._pass_data[pass_key]
         total = self.worker_exact if bucket is None else bucket['worker_exact']

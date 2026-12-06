@@ -1513,7 +1513,8 @@ class _Rolling:
                 max_leaves=parent.leaves, wall=False, workers=self.workers,
                 child_bytes=policy.child_bytes, predicate_units=policy.predicate_units,
                 timeout_seconds=policy.timeout_seconds, budget_fraction=policy.budget_fraction,
-                keep_workers=policy.keep_workers, batch_seconds=None, kind=kind)
+                keep_workers=policy.keep_workers, batch_seconds=None, kind=kind,
+                forward_installed_leaf_cache=policy.keep_workers and policy.batch_seconds is not None)
             if not shared.open(parent.context):
                 self.session = None
                 self.notes.append('session: %s' % (shared.plan.get('funding') or _public(shared.last_error or 'not opened')))
@@ -1634,7 +1635,8 @@ class _Rolling:
                 recycled=stats.get('recycled', 0), recycle_seconds=session.seconds['recycle'],
                 claim_wait_process_cpu_seconds=session.wait_cpu, peak_child_ledger=stats['peak_child_ledger'])
             if session.batch_seconds is not None:
-                report.update(returned=stats['returned'], extra_batches=schedule.totals.get('extra_batches', 0))
+                report.update(returned=stats['returned'], extra_batches=schedule.totals.get('extra_batches', 0),
+                              leaf_route_missing_adopted=stats['leaf_route_missing_adopted'])
             if session.plan.get('cleanup'):
                 report['notes'].append('session directory not removed: %s' % _public(session.plan['cleanup']))
         return report

@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev193 - 2026-12-06
+
+- Forward the producer's already-installed compiled leaf cache to kept workers opened for mixed volume/wall/interface rolling sessions (`dispatch.py`, `selection.py`), keeping worker J-3 installation lazy until interface work, leaving wall-only, one-shot, and `batch_seconds=None` sessions unchanged without triggering warm compilation, and adding `leaf_route_missing_adopted` telemetry to interface batch summaries.
+
 ## 0.1.0.dev192 - 2026-12-06
 
 - Add the pure-Rust `#![no_std]` moving-interface leaf-arena exact-arithmetic kernel (`tools/native/rust_mi_kernel/`, deterministic `/NOENTRY /NODEFAULTLIB /DEBUG:NONE /BREPRO` binary at `tectonics/src/atlas_tectonics/_private/native/atlas_mi_kernel.dll` with zero external DLL imports) and its pinned `ctypes` coroutine bridge (`mi_native_loader.py`, `compiled_leaf_jets.py`, `moving_interface_moments.py`, `dispatch.py`, `run_fresh_interval.py`, `reuse.py`).
