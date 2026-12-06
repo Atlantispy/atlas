@@ -592,7 +592,11 @@ class PreparedSpatialOwner:
             return J.finish(self, step, mesh, heat, collar_advance, cancel=cancel)
         from atlas_tectonics.integration.heat.mimetic_heat import MimeticHeatResult
         from atlas_tectonics.regional.collar3d import RegionalCollarAdvance
-        with LIVE_SPATIAL.input_stack() as _live_inputs, LIVE_SPATIAL.record_access(step.graph, scope=getattr(self, '_record_scope', None)) as graph:
+        scope = _EXCHANGE_RECORD.required_scope(self)
+        with LIVE_SPATIAL.input_stack() as _live_inputs, LIVE_SPATIAL.input_stack() as graph_stack:
+            graph = graph_stack.enter_context(LIVE_SPATIAL.record_access(step.graph, scope=scope))
+            if scope is None:
+                scope = LIVE_SPATIAL.active_scope(self._budget)
             old = self._bound(step.parent)
             transported = _live_inputs.enter_context(LIVE_SPATIAL.transport_access(step.result, scope=getattr(self, '_record_scope', None)))
             metric, heat_meta = LIVE_SPATIAL.mesh_input(mesh), heat.descriptor()
@@ -646,6 +650,9 @@ class PreparedSpatialOwner:
                 trajectory=graph['trajectory'], grid_id=graph['grid_id'], thermal_mesh_id=mesh.geometry_id,
                 thermal_mesh=LIVE_SPATIAL.mesh_value(mesh, metric), cells=LIVE_SPATIAL.state_cells(cells),
                 projection_accounts={k: _enc(v) for k, v in projection.items()})
+            spatial_graph = _EXCHANGE_RECORD.finish_graph(graph, scope=scope, check=lambda: LIVE_SPATIAL.check_cancel(cancel),
+                graph_stack=graph_stack, inputs=_live_inputs)
+            del graph
             if self._finite is not None:
                 record['finite_stock_state'] = self._finite.finish_record(step.finite_proposal, step.result,
                                                                            _result_record=transported)
@@ -657,23 +664,23 @@ class PreparedSpatialOwner:
             exchange = dict(schema='atlas.spatial-exterior-advance.v1', owner_id=self.owner_id,
                 parent_state_id=step.parent.state_id, collar_state_id=collar_advance.state.result_id,
                 source_flow_stage_id=step.source.result_id, source_audit_id=step.source.source_stage.source_audit.result_id,
-                spatial_graph_id=step.graph.geometry_id, spatial_graph=LIVE_SPATIAL.reference(graph),
+                spatial_graph_id=step.graph.geometry_id, spatial_graph=spatial_graph,
                 global_transport_id=step.result.result_id, transport=LIVE_SPATIAL.reference(transported),
                 joined_heat_id=heat.result_id, joined_heat=heat_meta, joined_heat_plan=heat_plan,
                 heat_boundary_account='outward boundary energy remains an actual external heat transfer',
                 physical_geometry='true volumes; thermal surrogate errors remain separately declared')
             if step.finite_proposal is not None:
-                exchange['finite_proposal'] = step.finite_proposal.record()
+                exchange['finite_proposal'] = _EXCHANGE_RECORD.finish_proposal(step.finite_proposal, self._budget, _live_inputs)
             if step.measure_audit is not None:
                 exchange['dual_measure_audit'] = json.loads(step.measure_audit)
-            if LIVE_SPATIAL.active_scope(self._budget) is not None:
+            if scope is not None:
                 result = _EXCHANGE_RECORD.build_advance(SpatialExteriorAdvance, state, exchange,
-                    step.result, heat, scope=_EXCHANGE_RECORD.required_scope(self), check=lambda: LIVE_SPATIAL.check_cancel(cancel))
+                    step.result, heat, scope=scope, check=lambda: LIVE_SPATIAL.check_cancel(cancel))
             else:
                 with self._budget.reserve(65536+3*_width(exchange), category='spatial-exchange-encoding'):
                     result = SpatialExteriorAdvance(state, _json(exchange), step.result, heat)
                     _retain(result, 8192+len(result._record), self._budget)
-            del exchange, graph, transported
+            del exchange, spatial_graph, transported
             return result
 
     def restore_compact(self, envelope, arrays, *, compact_mesh, expected_mesh_reference):

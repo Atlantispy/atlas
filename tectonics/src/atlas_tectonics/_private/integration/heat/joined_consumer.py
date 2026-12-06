@@ -209,7 +209,11 @@ It accepts ONLY an actual native endpoint adopting the SAME live heat wrapper.
 The heat result remains private; this is not whole-method resource admission.
 """
     from atlas_tectonics.integration.coupling import spatial_owner as O
-    with LIVE_SPATIAL.input_stack() as _live_inputs, LIVE_SPATIAL.record_access(step.graph, scope=EXCHANGE_RECORD.required_scope(owner)) as graph:
+    scope = EXCHANGE_RECORD.required_scope(owner)
+    with LIVE_SPATIAL.input_stack() as _live_inputs, LIVE_SPATIAL.input_stack() as graph_stack:
+        graph = graph_stack.enter_context(LIVE_SPATIAL.record_access(step.graph, scope=scope))
+        if scope is None:
+            scope = LIVE_SPATIAL.active_scope(owner._budget)
         old = owner._bound(step.parent)
         transported = _live_inputs.enter_context(LIVE_SPATIAL.transport_access(step.result, scope=EXCHANGE_RECORD.required_scope(owner)))
         metric = INDEXED.mesh_rows(mesh)
@@ -291,6 +295,9 @@ The heat result remains private; this is not whole-method resource admission.
                 support_id=graph['end_support_id'], trajectory_id=graph['trajectory_id'],
                 trajectory=graph['trajectory'], grid_id=graph['grid_id'], thermal_mesh_id=mesh.geometry_id,
                 thermal_mesh=INDEXED.stored_mesh(mesh), cells=LIVE_SPATIAL.state_cells(cells), projection_accounts=accounts)
+            spatial_graph = EXCHANGE_RECORD.finish_graph(graph, scope=scope, check=lambda: R.check(cancel),
+                graph_stack=graph_stack, inputs=_live_inputs)
+            del graph
             if owner._finite is not None:
                 record['finite_stock_state'] = owner._finite.finish_record(step.finite_proposal, step.result,
                                                                             _result_record=transported)
@@ -302,20 +309,20 @@ The heat result remains private; this is not whole-method resource admission.
             exchange = dict(schema=EXCHANGE_SCHEMA, owner_id=owner.owner_id,
                 parent_state_id=step.parent.state_id, collar_state_id=collar_advance.state.result_id,
                 source_flow_stage_id=step.source.result_id, source_audit_id=step.source.source_stage.source_audit.result_id,
-                spatial_graph_id=step.graph.geometry_id, spatial_graph=LIVE_SPATIAL.reference(graph),
+                spatial_graph_id=step.graph.geometry_id, spatial_graph=spatial_graph,
                 global_transport_id=step.result.result_id, transport=LIVE_SPATIAL.reference(transported),
                 joined_heat_id=heat.result_id, joined_heat=heat.reference(), joined_heat_plan=heat.plan_descriptor(),
                 heat_boundary_account='outward boundary energy remains an actual external heat transfer',
                 heat_projection_rule=grouped.value['proof']['rule'],
                 physical_geometry='true volumes; thermal surrogate errors remain separately declared')
             if step.finite_proposal is not None:
-                exchange['finite_proposal'] = step.finite_proposal.record()
+                exchange['finite_proposal'] = EXCHANGE_RECORD.finish_proposal(step.finite_proposal, owner._budget, _live_inputs)
             if step.measure_audit is not None:
                 exchange['dual_measure_audit'] = json.loads(step.measure_audit)
             result = EXCHANGE_RECORD.build_advance(O.SpatialExteriorAdvance, state, exchange,
-                step.result, heat, scope=EXCHANGE_RECORD.required_scope(owner),
+                step.result, heat, scope=scope,
                 check=lambda: R.check(cancel))
-            del exchange, graph, transported
+            del exchange, spatial_graph, transported
             return result
 
 

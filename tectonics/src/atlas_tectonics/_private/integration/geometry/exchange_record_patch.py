@@ -10,7 +10,7 @@ from weakref import ref
 
 from atlas_tectonics._private.integration import live_composite as LIVE_COMPOSITE, width_gate as WG
 from atlas_tectonics._private.codecs.record_tables import RecordCodec, canonical
-from atlas_tectonics._private.codecs.record_views import CompactRecord, LogicalExchange
+from atlas_tectonics._private.codecs.record_views import CompactRecord, LogicalExchange, RecordRef
 
 
 BODY_SCHEMA = 'atlas.spatial-exchange-body.v1'
@@ -25,6 +25,43 @@ def required_scope(owner):
     """No creation, ancestry guessing, alternate epoch or duplicate cache."""
     scope = getattr(owner, '_record_scope', None)
     return scope
+
+
+class _PackWidthScan(WG.OptionalScan):
+    update = WG.OptionalScan.feed
+
+
+def finish_graph(graph, *, scope, check, graph_stack, inputs):
+    """Release the funded native decode after packing. Compact reads own their construction context."""
+    if type(graph) is not dict or scope is None or not LIVE_COMPOSITE.ENABLED:
+        from atlas_tectonics._private.integration.geometry import live_spatial_patch
+        return live_spatial_patch.reference(graph)
+    scan = _PackWidthScan() if WG.collecting() else None
+    packed = RecordCodec().pack_record(graph, record_schema='atlas.spatial-working-record.v1',
+                                       scope=scope, check=check, also=scan)
+    root = inputs.enter_context(packed.root())
+    if scan is not None:
+        root._live_seal = (packed.identity(), scan.result())
+    packed._owner._retire()
+    graph_stack.close()
+    return root
+
+
+def finish_proposal(proposal, budget, inputs):
+    """Keep decoded storage funded until the exchange has consumed it."""
+    encoded = proposal._encoded
+    if type(encoded) is bytes:
+        from atlas_tectonics._private.codecs.mesh_tables import _decode_charge_funded
+        from atlas_tectonics.integration.coupling.routing_views import _decode_workspace
+        from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+        inputs.enter_context(budget.reserve(_decode_charge_funded(encoded, budget),
+                                            category='spatial-exchange-finite-proposal'))
+        with _workspace(budget, _decode_workspace(encoded), 'spatial-exchange-finite-proposal-decode'):
+            return proposal.record()
+    result = proposal.record()
+    if isinstance(result, RecordRef):
+        inputs.enter_context(result)
+    return result
 
 
 def build_advance(advance_type, state, exchange, transport, heat, *, scope, check):
