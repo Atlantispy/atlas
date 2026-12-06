@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev183 - 2026-12-06
+
+- Reuse `live_spatial_patch.may_have_code_fields(body)` (`_CODE_KEYS.search`) on the already-encoded canonical JSON bytes inside `spatial_reservoir._proposal_bytes` to skip the recursive `content_record(graph)` tree walk whenever no code-identity key is present, preserving exact canonical bytes, `_graph_span`, and full `content_record` fallback whenever any candidate key matches.
+
 ## 0.1.0.dev182 - 2026-12-06
 
 - Pack and release the native `spatial_graph` decode early in `joined_consumer.finish` and `spatial_owner.finish` (via `exchange_record_patch.finish_graph` and funded `finish_proposal`) before `finish_record`, `_issue`, finite-proposal decoding, and `build_advance`, preserving compact `_record_scope` resolution in `spatial_owner.finish`, deterministic `CompactRecord` lifetime, and `_live_seal` width-proof propagation through `publish_records`.

@@ -155,6 +155,10 @@ def _code_keys():
 _CODE_KEYS = _code_keys()
 
 
+def may_have_code_fields(payload):
+    return _CODE_KEYS.search(payload) is not None
+
+
 def holder_content_identity(holder):
     """E-22: bounds_id / geometry_id, the digest of the record's content form, made once per holder. A packed record
     is streamed. Canonical bytes need decoding only when they may contain a code-field key.
@@ -165,7 +169,7 @@ def holder_content_identity(holder):
         if LIVE_COMPOSITE.is_compact(payload):
             with payload.root() as root:
                 known = VALIDATION.content_identity(root, None)
-        elif _CODE_KEYS.search(payload) is None:
+        elif not may_have_code_fields(payload):
             # Canonical bytes that name no code field anywhere are their own content form: nothing is decoded.
             # (A string that happens to hold such a key only sends the record to the decode below.)
             known = sha256(payload).hexdigest()

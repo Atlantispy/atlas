@@ -147,7 +147,8 @@ def _proposal_bytes(record):
     from atlas_tectonics.integration.reuse import content_record
     graph = record['graph']
     body = _json(graph)
-    graph_id = hashlib.sha256(body).hexdigest() if content_record(graph) is graph else None
+    unchanged = not LIVE_SPATIAL.may_have_code_fields(body) or content_record(graph) is graph
+    graph_id = hashlib.sha256(body).hexdigest() if unchanged else None
     before = _json({key: value for key, value in record.items() if key < 'graph'})
     after = _json({key: value for key, value in record.items() if key > 'graph'})
     start = len(before)-1+(len(before) > 2)+len(b'"graph":')
