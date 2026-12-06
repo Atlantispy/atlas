@@ -289,13 +289,16 @@ class FramedLog:
                 raise OSError('short save write')
             view = view[count:]
 
-    def append(self, binding, payload):
+    def append(self, binding, payload, *, binding_digest=None, payload_digest=None):
         """Hold one result for the next flush."""
         if self._file is None:
             raise SavePointRefused('this log is closed or a write to it failed')
         if not 0 < len(binding) <= self.max_binding or not 0 < len(payload) <= self.max_payload:
             raise SavePointRefused('a framed entry outside its size bounds')
-        key, mark = hashlib.sha256(binding).digest(), hashlib.sha256(payload).digest()
+        key = hashlib.sha256(binding).digest() if binding_digest is None else binding_digest
+        mark = hashlib.sha256(payload).digest() if payload_digest is None else payload_digest
+        if type(key) is not bytes or len(key) != 32 or type(mark) is not bytes or len(mark) != 32:
+            raise SavePointRefused('frame digests must contain 32 bytes')
         self._pending.append((key, mark, FRAME.pack(self.magic, len(binding), len(payload), key, mark), binding, payload))
         self.pending_digests.add(key)
         self.pending_bytes += self.frame_bytes(binding, payload)

@@ -30,7 +30,6 @@ from . import dispatch as P
 from atlas_shared.machine import resources_monitor as MON
 from atlas_shared.machine import resources_gate as RG
 from atlas_tectonics.integration.geometry.component_volume_parallel import ComponentParallelSession, request_for
-from atlas_tectonics.integration.resources import canonical_json
 
 # Worker bound for this family: the host's cores less one (was eight, one per core on the
 # eight-core PC, R1). The session bypasses ComponentParallelSession's own bound of two.
@@ -59,7 +58,7 @@ def validated_initial_volume(record, request, fit):
     """
     from atlas_tectonics.integration.parallel.binding import INITIAL_VOLUME_REQUEST_FIELDS
     from atlas_tectonics.integration.parallel.results import (VOLUME_POSES, VOLUME_RESULT_FIELDS, VOLUME_WITNESS_FIELDS,
-        VOLUME_WITNESS_RULE, _wall_scalar, request_fields)
+        VOLUME_WITNESS_RULE, _same_request, _wall_scalar, request_fields)
     fields = INITIAL_VOLUME_REQUEST_FIELDS | VOLUME_RESULT_FIELDS | {'relative_error_bound'}
     extra = record.keys()-fields
     if (not fields <= record.keys()
@@ -68,10 +67,10 @@ def validated_initial_volume(record, request, fit):
         return False
     carried = {key: record[key] for key in INITIAL_VOLUME_REQUEST_FIELDS}
     request_fields(carried)
-    if canonical_json(carried) != request:
+    if not _same_request(carried, request):
         return False
     work, leaves = record['work_units'], record['leaves']
-    if (type(work) is not int or work < 0 or not fit.admits_work(work)
+    if (type(work) is not int or work < 0 or fit is not None and not fit.admits_work(work)
             or type(leaves) is not int or not 1 <= leaves <= record['max_leaves']
             or type(record['met']) is not bool):
         return False
@@ -310,7 +309,7 @@ class InitialParallel:
                 self.report['retired'] += 1
         self.held = keep
 
-    def claim(self, support, logical_cell_id, record, *, max_width_m3, max_leaves, relative_error, budget):
+    def claim(self, support, logical_cell_id, record, *, max_width_m3, max_leaves, relative_error, budget, _return_record=False):
         """The adopted measure of exactly this query at its serial position, or None."""
         session = self.session
         if session is None or self.closed or self.closing or budget is not self.budget:
@@ -331,7 +330,8 @@ class InitialParallel:
         # As the endpoint issuer: the validated token becomes the measure, taking over its charge.
         from atlas_tectonics.integration.parallel.results import adopt
         measure, funded = adopt(G.DifferentialMeasure, funded, budget), None
-        if not self._certified(measure.record(), max_width_m3, max_leaves, relative_error):
+        query = measure.record()
+        if not self._certified(query, max_width_m3, max_leaves, relative_error):
             # An unmet (or otherwise uncertified) answer: the serial call reports it; the rest stays serial.
             self.report['refused'] += 1
             self.report['note'] = 'adopted answer unmet or not a certified hit at %s; rest serial' % logical_cell_id
@@ -339,7 +339,7 @@ class InitialParallel:
             self.close()
             return None
         self.report['adopted'] += 1
-        return measure
+        return (measure, query) if _return_record else measure
 
     @staticmethod
     def _certified(query, width, max_leaves, relative_error):
@@ -348,7 +348,7 @@ class InitialParallel:
         The seven request fields (support_id, logical_cell_id, endpoint, time_s,
         relative_error, max_width_m3, max_leaves) are already bound by
         initial_request(...) -> session.claim(request, budget) -> MeasureHint.claim_measure
-        -> _validated -> validated_initial_volume (canonical_json(carried) == request) -> adopt().
+        -> _validated -> validated_initial_volume (exact carried request) -> adopt().
         """
         W = G.W
         try:

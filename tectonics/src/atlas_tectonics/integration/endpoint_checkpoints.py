@@ -340,6 +340,7 @@ class EndpointCheckpoints:
                        self._compact.read(binding, key, arena))
             if payload is None:
                 payload = self._read_file(binding, key, arena)
+            current_payload = payload
             if payload is None and 'query' in self._legacy_families:
                 # The named earlier build's save of this request, under the key that build wrote. Read only.
                 for digest in self._legacy_digests:
@@ -363,7 +364,7 @@ class EndpointCheckpoints:
                 arena.stack.enter_context(budget.reserve_predicate_work(
                     work, category='endpoint-checkpoint-work-envelope'))
             self._check()
-            result = G._issue(G.DifferentialMeasure, record, budget)
+            result = G._issue(G.DifferentialMeasure, record, budget, _encoded=current_payload)
         self._pending = (binding, key, True)
         self.hits += 1
         self._split_hit(key)
@@ -560,7 +561,7 @@ class EndpointCheckpoints:
                     'other_input_sha256': None if other_support is None else other_support.support_id})
         if len(binding) > MAX_BINDING:
             raise CheckpointRefused('interface request exceeds checkpoint binding bound')
-        digest, log = hashlib.sha256(binding).digest(), self._interface_log
+        digest, log = bytes.fromhex(key), self._interface_log
         if log is not None and digest in log.pending_digests:
             self.flush()
         self._interface_pending = (binding, key, False)
@@ -585,7 +586,7 @@ class EndpointCheckpoints:
                 arena.stack.enter_context(budget.reserve_predicate_work(
                     work, category='interface-checkpoint-work-envelope'))
             self._check()
-            result = G._issue(G.DifferentialMeasure, record, budget)
+            result = G._issue(G.DifferentialMeasure, record, budget, _encoded=payload)
         self._interface_pending = (binding, key, True)
         self.last_interface_completed = (key, True)
         self.interface_hits += 1
@@ -613,7 +614,9 @@ class EndpointCheckpoints:
         if log is None:     # after the quota: a refused first save creates no file
             log = self._interface_log = SP.FramedLog(self._interface_path, **INTERFACE_LOG).open()
             self._stack.callback(log.close)
-        log.append(binding, payload)
+        mark = getattr(measure, '_payload_sha256', None)
+        log.append(binding, payload, binding_digest=bytes.fromhex(key),
+                   payload_digest=bytes.fromhex(mark) if mark is not None else None)
         self._entries += 1
         self._used += size
         self._held_work += work_units
@@ -637,8 +640,12 @@ class EndpointCheckpoints:
         with _QueryArena(budget) as arena:
             arena.stack.enter_context(budget.reserve(
                 raw_capacity(len(payload)), category='endpoint-checkpoint-write'))
-            record = _decoded(payload, arena)
-            if record.get('met') is not True:
+            work = getattr(result, '_work_units', None)
+            met = getattr(result, '_met', None)
+            if work is None or met is None:
+                record = _decoded(payload, arena)
+                met, work = record.get('met'), record.get('work_units')
+            if met is not True:
                 self.incomplete += 1
                 self._last_completed = (key, False)
                 self._pending = None
@@ -653,8 +660,9 @@ class EndpointCheckpoints:
             size = HEADER.size+len(binding)+len(payload)
             if self._entries+1 > self.max_entries or self._used+size > self.max_store_bytes:
                 raise CheckpointRefused('checkpoint disk quota exhausted')
-            header = HEADER.pack(MAGIC, len(binding), len(payload),
-                hashlib.sha256(binding).digest(), hashlib.sha256(payload).digest())
+            mark = getattr(result, '_payload_sha256', None)
+            header = HEADER.pack(MAGIC, len(binding), len(payload), bytes.fromhex(key),
+                bytes.fromhex(mark) if mark is not None else hashlib.sha256(payload).digest())
             path = self.directory / (key+'.query')
             partial = self.directory / (key+'.partial-'+uuid.uuid4().hex)
             # A stopped process can leave this incomplete file, but the read
@@ -670,7 +678,7 @@ class EndpointCheckpoints:
                 os.fsync(target.fileno())
             # Held, not visible: flush() checks once, then publishes the group.
             self._held[key] = (partial, path)
-            self._held_work += record['work_units']
+            self._held_work += work
             # File fsync + same-directory atomic replace guarantee no accepted
             # half-entry. Power loss may lose a completed entry; that is a miss,
             # never proof of whole-filesystem durability.

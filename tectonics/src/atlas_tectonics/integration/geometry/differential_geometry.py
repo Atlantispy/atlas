@@ -93,15 +93,20 @@ def _scale_ray(value):
     return tuple(v/scale for v in value)
 
 
-def _effort_hash(record, listed, encoded):
+def _effort_hash(record, listed, encoded, budget=None):
     filtered = _without(record, listed)
     if LIVE_SPATIAL._CODE_KEYS.search(encoded) is not None:
         filtered = content_record(filtered)
+    if budget is not None and len(encoded) <= 262144:
+        # The encoder briefly holds a string and bytes. A tight ledger keeps the streaming path.
+        with budget.try_reserve(65536 + 6*len(encoded), category='differential-effort-encoding') as funded:
+            if funded:
+                return hashlib.sha256(canonical_json(filtered)).hexdigest()
     return _record_hash(filtered)
 
 
-def _issue(cls, record, budget, endpoint=None):
-    encoded = canonical_json(record)
+def _issue(cls, record, budget, endpoint=None, *, _encoded=None):
+    encoded = canonical_json(record) if _encoded is None else _encoded
     # The issued object retains ONE immutable byte buffer, not four decoded
     # copies. Codec/input work belongs to the issuing operation; fixed capacity
     # covers the small handle, byte header, finalizer and reservation metadata.
@@ -113,7 +118,10 @@ def _issue(cls, record, budget, endpoint=None):
         object.__setattr__(result, '_resource', budget)
         effort = getattr(cls, '_EFFORT', None)
         if effort is not None:
-            object.__setattr__(result, effort[0], _effort_hash(record, effort[1], encoded))
+            object.__setattr__(result, effort[0], _effort_hash(record, effort[1], encoded, budget))
+        if cls is DifferentialMeasure and type(record.get('work_units')) is int and type(record.get('met')) is bool:
+            object.__setattr__(result, '_work_units', record['work_units'])
+            object.__setattr__(result, '_met', record['met'])
         if cls is DifferentialInterval:
             object.__setattr__(result, '_endpoint', endpoint)
         weakref.finalize(result, lease.__exit__, None, None, None)
@@ -133,7 +141,7 @@ def _effort_id(obj, decoded=None):
         with obj._resource.reserve(65536+4*len(obj._json), category='differential-effort-id'):
             if decoded is None:
                 decoded = json.loads(obj._json)
-            value = _effort_hash(decoded, listed, obj._json)
+            value = _effort_hash(decoded, listed, obj._json, obj._resource)
         object.__setattr__(obj, slot, value)
         return value
 
@@ -201,6 +209,9 @@ class DifferentialMeasure:
     _resource: object = field(repr=False, compare=False)
     _received_decode_size: int = field(repr=False, compare=False)
     _measure_id: str = field(repr=False, compare=False)
+    _work_units: int = field(repr=False, compare=False)
+    _met: bool = field(repr=False, compare=False)
+    _payload_sha256: str = field(repr=False, compare=False)
     _EFFORT = ('_measure_id', _paths('work_units', 'leaves', 'segments.*.leaves', 'moving_interface_moments.attempt_leaves'))
 
     def __init__(self, *args, **kwargs):

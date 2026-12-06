@@ -144,9 +144,11 @@ class Hint:
     existing diagnostic RevocableOwner. Its condition serialises claim versus
     revoke; validation performs NO mandatory budget calls while holding it.
     """
-    def __init__(self, slot, *, max_payload, request, binding, fit):
+    def __init__(self, slot, *, max_payload, request, binding, fit, _request_bytes=None, _binding_bytes=None):
         self.slot, self.max_payload = slot, max_payload
-        self.request, self.binding, self.fit = canonical_json(request), canonical_json(binding), fit
+        self.request = canonical_json(request) if _request_bytes is None else _request_bytes
+        self.binding = canonical_json(binding) if _binding_bytes is None else _binding_bytes
+        self.fit = fit
         self.payload = self.digest = self._size_source = None
         self.consumed = False
 
@@ -497,7 +499,7 @@ class FundedMeasure:
     charge R of its bytes until adopt() moves that same lease to the measure;
     an unadopted token returns the charge when it dies.
     """
-    __slots__ = ('cls', 'budget', 'encoded', '_decoded_size', '_lease', '_finalizer', '__weakref__')
+    __slots__ = ('cls', 'budget', 'encoded', '_decoded_size', '_work_units', '_met', '_payload_sha256', '_lease', '_finalizer', '__weakref__')
 
     def __init__(self, *args, **kwargs):
         raise TypeError('FundedMeasure is minted by a validated live-worker claim')
@@ -534,23 +536,42 @@ def _wall_scalar(value):
     return True
 
 
+def _same_value(value, expected):
+    if type(value) is not type(expected):
+        return False
+    if type(value) is list:
+        return len(value) == len(expected) and all(_same_value(a, b) for a, b in zip(value, expected, strict=True))
+    if type(value) is dict:
+        return value.keys() == expected.keys() and all(_same_value(v, expected[k]) for k, v in value.items())
+    if type(value) is float:
+        return value.hex() == expected.hex()
+    return value == expected
+
+
+def _same_request(carried, request):
+    if type(request) is dict:
+        return _same_value(carried, request)
+    return canonical_json(carried) == request
+
+
 def _validated_wall(record, request, fit):
     fields = WALL_REQUEST_FIELDS | WALL_RESULT_FIELDS
     extra = record.keys()-fields
     if not fields <= record.keys() or extra not in (set(), {WALL_ZERO}, {WALL_ZERO_MEASURE}, {WALL_TEMPORAL}):
         return False
-    request_fields({key: record[key] for key in WALL_REQUEST_FIELDS})
-    if canonical_json({key: record[key] for key in WALL_REQUEST_FIELDS}) != request:
+    carried = {key: record[key] for key in WALL_REQUEST_FIELDS}
+    request_fields(carried)
+    if not _same_request(carried, request):
         return False
     work, leaves, met = record['work_units'], record['leaves'], record['met']
-    if (type(work) is not int or work < 0 or not fit.admits_work(work)
+    if (type(work) is not int or work < 0 or fit is not None and not fit.admits_work(work)
             or type(record['max_leaves']) is not int or record['max_leaves'] < 1
             or type(leaves) is not int or not 1 <= leaves <= record['max_leaves'] or type(met) is not bool):
         return False
     if (record['moment_polynomials'] != [] or record['moment_bounds'] != []
             or record['moment_time_measure'] != 'integrated over the complete physical interval'
             or not _wall_scalar(record['max_width_m3'])
-            or canonical_json(record['max_widths']) != canonical_json([record['max_width_m3']]*2)):
+            or record['max_widths'] != [record['max_width_m3']]*2):
         return False
     physical = record['physical_cell_id']
     if type(physical) is not str or len(physical) != 64 or any(c not in '0123456789abcdef' for c in physical):
@@ -604,7 +625,7 @@ def _wall_zero_certificate(certificate, face):
     if method != 'whole-interval-ray-cone-zero-area' or certificate.keys() != WALL_CONE_FIELDS:
         return False
     if (certificate['scope'] != 'fixed-face intersection lies in at most one ray throughout the complete time interval'
-            or canonical_json(certificate['face_normal']) != canonical_json(face['outward_normal'])):
+            or certificate['face_normal'] != face['outward_normal']):
         return False
     literals = certificate['triangle_literals']
     if (type(literals) is not list or len(literals) != 3
@@ -629,10 +650,10 @@ def _validated_volume(record, request, fit):
         return False
     carried = {key: record[key] for key in VOLUME_REQUEST_FIELDS}
     request_fields(carried)
-    if canonical_json(carried) != request:
+    if not _same_request(carried, request):
         return False
     work, leaves = record['work_units'], record['leaves']
-    if (type(work) is not int or work < 0 or not fit.admits_work(work)
+    if (type(work) is not int or work < 0 or fit is not None and not fit.admits_work(work)
             or type(leaves) is not int or not 1 <= leaves <= record['max_leaves']
             or type(record['met']) is not bool):
         return False
@@ -682,6 +703,15 @@ def _admits_interface(facts, fit):
     return facts is not None and fit.admits_work(facts[0])
 
 
+def _measure_structure(record, request, fit):
+    if record.get('schema') == VOLUME_SCHEMA:
+        if 'relative_error' in record:
+            from atlas_tectonics.integration.parallel.initial_parallel import validated_initial_volume
+            return validated_initial_volume(record, request, fit)
+        return _validated_volume(record, request, fit)
+    return record.get('kind') == WALL_KIND and _validated_wall(record, request, fit)
+
+
 def _validated(encoded, digest, request, fit, owner, *, _owned_interface=False):
     """Structural admission of one worker record; no decoded object escapes.
 
@@ -696,14 +726,8 @@ def _validated(encoded, digest, request, fit, owner, *, _owned_interface=False):
         record = json.loads(encoded)
         if type(record) is not dict or (not _owned_interface and canonical_json(record) != encoded):
             return False
-        if record.get('schema') == VOLUME_SCHEMA and 'relative_error' in record:
-            # initpar r1 (T/ck/transforms/initpar_r1.py)
-            from atlas_tectonics.integration.parallel.initial_parallel import validated_initial_volume
-            return validated_initial_volume(record, request, fit)
-        if record.get('schema') == VOLUME_SCHEMA:
-            return _validated_volume(record, request, fit)
-        if record.get('kind') == WALL_KIND:
-            return _validated_wall(record, request, fit)
+        if record.get('schema') == VOLUME_SCHEMA or record.get('kind') == WALL_KIND:
+            return _measure_structure(record, request, fit)
         facts = _interface_facts(record)
         return (facts is not None and (_owned_interface or canonical_json(
             {key: record[key] for key in REQUEST_FIELDS}) == request)
@@ -714,9 +738,11 @@ def _validated(encoded, digest, request, fit, owner, *, _owned_interface=False):
 
 class MeasureHint(Hint):
     """One funded worker result for one exact request and one envelope."""
-    def __init__(self, slot, *, max_payload, request, binding, fit):
-        _complete_request(request)
-        super().__init__(slot, max_payload=max_payload, request=request, binding=binding, fit=fit)
+    def __init__(self, slot, *, max_payload, request, binding, fit, _request_bytes=None, _binding_bytes=None):
+        if _request_bytes is None:
+            _complete_request(request)
+        super().__init__(slot, max_payload=max_payload, request=request, binding=binding, fit=fit,
+                         _request_bytes=_request_bytes, _binding_bytes=_binding_bytes)
 
     def claim(self, *args, **kwargs):
         raise TypeError('a measure hint is claimed only through claim_measure')
@@ -736,10 +762,12 @@ class MeasureHint(Hint):
         return self._claim_measure(room, cls=cls, budget=budget, request=request, binding=binding, fit=fit)
 
     def _claim_measure(self, room, *, cls, budget, request, binding, fit, receipt_request=None,
-                       receipt_dispatch=None):
-        _complete_request(request)
-        # Caller-owned snapshots; built before any lock is taken.
-        wanted, bound = canonical_json(request), canonical_json(binding)
+                       receipt_dispatch=None, _binding_bytes=None):
+        if receipt_request is None or _binding_bytes is None:
+            _complete_request(request)
+            wanted, bound = canonical_json(request), canonical_json(binding)
+        else:
+            wanted, bound = receipt_request, _binding_bytes
         with room.condition:
             if (room.state != 'ACTIVE' or self.consumed or self.slot is None or self.payload is None
                     or self.slot.budget is not budget or fit is not self.fit
@@ -759,11 +787,19 @@ class MeasureHint(Hint):
                         if type(receipt_dispatch) is OwnedBatchDispatch:
                             entry = receipt_dispatch._receipt_for(binding['index'], self.payload,
                                                                   self.request, binding['batch'])
+                            if entry is None:
+                                entry = receipt_dispatch._measure_receipt_for(binding['index'], self.payload)
                     if entry is None:
                         valid = _validated(self.payload, self.digest, self.request, fit, token,
                                            _owned_interface=receipt_dispatch is None and receipt_request == self.request)
+                    elif len(entry) == 4:
+                        valid = self.digest == entry[1] and fit.admits_work(entry[2])
+                        if valid:
+                            token._work_units, token._met, token._payload_sha256 = entry[2], entry[3], entry[1]
                     else:
                         valid = self.digest == entry[2] and _admits_interface(entry[3], fit)
+                        if valid:
+                            token._work_units, token._met, token._payload_sha256 = entry[3][0], entry[3][2], entry[2]
                     if not valid:
                         token._finalizer.detach()  # the hint keeps the whole slot
                         return None
@@ -796,6 +832,9 @@ def adopt(cls, funded, budget):
     object.__setattr__(result, '_resource', budget)
     if hasattr(cls, '_received_decode_size') and hasattr(funded, '_decoded_size'):
         object.__setattr__(result, '_received_decode_size', funded._decoded_size)
+    if hasattr(funded, '_payload_sha256') and hasattr(cls, '_payload_sha256'):
+        for name in ('_work_units', '_met', '_payload_sha256'):
+            object.__setattr__(result, name, getattr(funded, name))
     weakref.finalize(result, lease.close)
     # Both finalizers briefly name the same lease; close() is idempotent.
     funded._finalizer.detach()

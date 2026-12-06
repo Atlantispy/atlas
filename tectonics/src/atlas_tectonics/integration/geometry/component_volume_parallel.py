@@ -13,10 +13,10 @@ from atlas_tectonics.integration.geometry.component_volume_batch import Componen
 from atlas_tectonics.integration.parallel.binding import VOLUME_SCHEMA
 
 
-def request_for(support, logical_cell_id, endpoint, time_s, width, leaves):
+def request_for(support, logical_cell_id, endpoint, time_s, width, leaves, *, _width_text=None):
     return dict(schema=VOLUME_SCHEMA, support_id=support.support_id,
         logical_cell_id=logical_cell_id, endpoint=endpoint, time_s=time_s,
-        max_width_m3=G._qtext(width), max_leaves=leaves)
+        max_width_m3=G._qtext(width) if _width_text is None else list(_width_text), max_leaves=leaves)
 
 
 def component_answers(requests, inputs, new_ledger, room, observed):

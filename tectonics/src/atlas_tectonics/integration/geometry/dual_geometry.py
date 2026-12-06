@@ -699,10 +699,10 @@ def measure_initial_component(support, cell_id, *, relative_error, absolute_widt
             # initpar r1 (T/ck/transforms/initpar_r1.py): a worker's measure of exactly this call, adopted at
             # this serial position by an opened pass, else the unchanged call.
             adopted = None if _volume is None else _volume.claim(support, cell_id, raw,
-                max_width_m3=target, max_leaves=max_leaves_per_query, relative_error=r, budget=budget)
+                max_width_m3=target, max_leaves=max_leaves_per_query, relative_error=r, budget=budget, _return_record=True)
             result = (G.component_volume_bounds(support, cell_id, endpoint='start',
                 max_width_m3=target, max_leaves=max_leaves_per_query,
-                positive_witness=True, budget=budget, relative_error=r) if adopted is None else adopted).record()
+                positive_witness=True, budget=budget, relative_error=r).record() if adopted is None else adopted[1])
             adopted = None
             queries.append(result)
             return W._decode(result['lower_m3']), W._decode(result['upper_m3'])

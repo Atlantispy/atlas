@@ -436,7 +436,7 @@ def _complete(directory, binding_bytes, requests, inputs, context, observed, *, 
         return answer(new_ledger)
 
     def answer(new_ledger):
-        # The completion repeats the binding; each result is carried as one JSON string.
+        # Keep the existing conservative wire allowance on both receipt routes.
         answers, held, room = [], None, MAX_RECEIPT-2*len(binding_bytes)-65536
         if requests[0].get('schema') == VOLUME_SCHEMA:
             from atlas_tectonics.integration.geometry.component_volume_parallel import component_answers
@@ -498,7 +498,7 @@ def _complete(directory, binding_bytes, requests, inputs, context, observed, *, 
             requests=requests, run=run)
     else:
         receipt = _bound_batch_complete(_binding, _record, context=context,
-            requests=requests, run=run)
+            requests=requests, run=run, _echo_binding=False)
     begun = time.perf_counter()
     with (directory/'result.json').open('xb') as stream:
         stream.write(receipt)
@@ -2090,8 +2090,10 @@ class BatchParallelSession(InterfaceParallelSession):
             if name not in ('start', 'end'):
                 raise ValueError('a volume endpoint must be start or end')
             from atlas_tectonics.integration.geometry.component_volume_parallel import request_for
-            return request_for(support, key, name, start if name == 'start' else end,
-                               G.W._decode(width_text), self.leaves)
+            time_s = start if name == 'start' else end
+            if width_text == self._width_text:
+                return request_for(support, key, name, time_s, self.width, self.leaves, _width_text=width_text)
+            return request_for(support, key, name, time_s, G.W._decode(width_text), self.leaves)
         if kind == 'wall':
             return dict(schema=G.MEASURE_SCHEMA, kind=WALL_KIND, support_id=identity, interval_id=interval,
                 logical_cell_id=key, axis=name, end=pair['end'], start_time_s=start, end_time_s=end,
@@ -2430,8 +2432,9 @@ class BatchParallelSession(InterfaceParallelSession):
                     return None
             if interface:
                 self.stats.setdefault('returned', 0)
-            factory = BatchBinding._create_owned if interface else BatchBinding.create
-            binding = factory(requests=requests,
+            factory = BatchBinding._create_owned if interface else BatchBinding._create_validated
+            reuse_tokens = type(self)._bind_jobs is BatchParallelSession._bind_jobs and type(self)._adopt is BatchParallelSession._adopt
+            binding = factory(requests=requests, _tokens=tokens if reuse_tokens else None,
                 context=self.context, child_bytes=self.child_bytes, predicate_units=self.units,
                 batch_seconds=batch_seconds if kind == 'interface' else None)
             path = Path(self.directory.name)/('batch-%d' % self.stats['started'])
@@ -2624,7 +2627,7 @@ class BatchParallelSession(InterfaceParallelSession):
             batch['answer_bytes'] = max(0, batch.get('answer_bytes', 0)-len(answer))
             adopt_begun = time.perf_counter()
             try:
-                if type(self) is BatchParallelSession and batch['kind'] == 'interface' and batch['batch_seconds'] is not None:
+                if type(batch['dispatch']) is OwnedBatchDispatch and type(self)._adopt is BatchParallelSession._adopt:
                     try:
                         result = self._adopt(batch, index, request, budget, answer, receipt_request=batch['tokens'][index])
                     finally:
@@ -2711,7 +2714,7 @@ class BatchParallelSession(InterfaceParallelSession):
                 self.handbacks.append((held, rows[cut-1][1], rows[cut:]))
             self._record_stat(pass_key, 'results', batch['results'])
             self._record_stat(pass_key, 'decided', batch['decided'])
-            if interface:
+            if interface or type(dispatch) is OwnedBatchDispatch and type(self)._adopt is BatchParallelSession._adopt:
                 dispatch._consumed = batch['requests']
             # The tally first: an unlocked reader that finds the answers finds their size with them.
             batch['answer_bytes'] = sum(len(answer) for answer in answers if type(answer) is bytes)
@@ -2749,7 +2752,13 @@ class BatchParallelSession(InterfaceParallelSession):
             if slot is None:
                 raise ValueError('optional result slot refused')
             try:
-                hint = MeasureHint(slot, max_payload=MAX_RESULT, request=request, binding=member, fit=batch['fit'])
+                member_bytes = None
+                if receipt_request is not None:
+                    # _start issued the SHA-256 hex string, and the membership table supplied the integer index.
+                    member_bytes = (b'{"batch":"' + batch['digest'].encode('ascii') + b'","index":'
+                                    + str(index).encode('ascii') + b',"schema":"private.parallel-batch-member.v1"}')
+                hint = MeasureHint(slot, max_payload=MAX_RESULT, request=request, binding=member, fit=batch['fit'],
+                    _request_bytes=receipt_request, _binding_bytes=member_bytes)
             except BaseException:
                 slot.close()
                 raise
@@ -2757,8 +2766,10 @@ class BatchParallelSession(InterfaceParallelSession):
             # The hint checks this candidate digest against actual dispatch custody
             # under the live fit. An independently supplied payload uses its own hash.
             entry = batch['requests'][index] if type(dispatch) is OwnedBatchDispatch else None
-            if entry is not None:
-                digest = entry[2]
+            if type(entry) is tuple:
+                digest = entry[2] if len(entry) == 5 else entry[1]
+            elif type(entry) is str:
+                digest = entry
             elif receipt_request is None and type(batch['requests'][index]) is str:
                 digest = batch['requests'][index]
             else:
@@ -2771,7 +2782,7 @@ class BatchParallelSession(InterfaceParallelSession):
             else:
                 result = hint._claim_measure(self.owner, cls=G.DifferentialMeasure, budget=budget,
                     request=request, binding=member, fit=batch['fit'],
-                    receipt_request=receipt_request, receipt_dispatch=dispatch)
+                    receipt_request=receipt_request, receipt_dispatch=dispatch, _binding_bytes=member_bytes)
             if result is None:
                 raise ValueError('optional result verification declined')
             self._record_stat(pass_key, 'adopted')

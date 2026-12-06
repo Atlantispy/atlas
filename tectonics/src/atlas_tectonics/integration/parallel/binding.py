@@ -67,6 +67,10 @@ _FACT_BYTES = (sum((sys.getsizeof(value)+15) & ~15 for value in
                if sys.implementation.name == 'cpython' else 0)
 
 
+_MEASURE_FACT_BYTES = (sum((sys.getsizeof(value)+15) & ~15 for value in
+                           ((None,)*4, '0'*64, sys.maxsize)) if sys.implementation.name == 'cpython' else 0)
+
+
 def request_fields(request):
     """Exactly one supported request shape; walls are full-interval rigid flux."""
     if type(request) is dict and request.get('schema') == 'atlas.private.pressure-wall.r1':
@@ -261,16 +265,38 @@ class OwnedDispatch:
         return _carries(raw, receipt['binding']['request'])
 
 
+def _encode_batch(record, tokens):
+    if tokens is None:
+        return canonical(record)
+    # Tokens were issued from these exact session-owned request dictionaries by _bind_jobs.
+    parts = [b'{']
+    for key in sorted(record):
+        parts.extend((canonical(key), b':'))
+        if key == 'requests':
+            parts.append(b'[')
+            for index, token in enumerate(tokens):
+                if index:
+                    parts.append(b',')
+                parts.append(token)
+            parts.append(b']')
+        else:
+            parts.append(canonical(record[key]))
+        parts.append(b',')
+    parts[-1] = b'}'
+    return b''.join(parts)
+
+
 @dataclass(frozen=True, slots=True)
 class BatchBinding:
     """JobBinding for an ordered list of requests run by one one-shot worker."""
     encoded: bytes
+    _session_owned: bool = field(default=False, init=False, repr=False, compare=False)
 
     def __post_init__(self):
         _validate_batch(_decode(self.encoded))
 
     @classmethod
-    def _owned_bytes(cls, encoded):
+    def _owned_bytes(cls, encoded, *, session_owned=False):
         """Freeze an owned encoder's bytes, or this private worker's already mapped binding.
 
         No decoded cache: raw outsiders use the normal validating constructor.
@@ -278,6 +304,7 @@ class BatchBinding:
         """
         result = object.__new__(cls)
         object.__setattr__(result, 'encoded', encoded)
+        object.__setattr__(result, '_session_owned', session_owned)
         return result
 
     @classmethod
@@ -291,20 +318,26 @@ class BatchBinding:
 
     @classmethod
     def _create_owned(cls, *, requests, context, child_bytes, predicate_units,
-                      dispatch_token=None, batch_seconds=None):
+                      dispatch_token=None, batch_seconds=None, _tokens=None):
         """Concrete interface producer only: member_request and _bind_jobs establish its requests.
 
         Reuse their ordered tokens/collision, count and transport decisions.
         Runtime/limits/seed/token still enter the normal canonical envelope.
         """
         _child_limits(child_bytes, predicate_units)
-        return cls._owned_bytes(canonical(_batch_record(requests=requests,
+        return cls._owned_bytes(_encode_batch(_batch_record(requests=requests,
             context=context, child_bytes=child_bytes, predicate_units=predicate_units,
-            dispatch_token=dispatch_token, batch_seconds=batch_seconds)))
+            dispatch_token=dispatch_token, batch_seconds=batch_seconds), _tokens), session_owned=_tokens is not None)
 
     @classmethod
     def create(cls, *, requests, context, child_bytes, predicate_units,
                dispatch_token=None, batch_seconds=None):
+        return cls._create_validated(requests=requests, context=context, child_bytes=child_bytes,
+            predicate_units=predicate_units, dispatch_token=dispatch_token, batch_seconds=batch_seconds)
+
+    @classmethod
+    def _create_validated(cls, *, requests, context, child_bytes, predicate_units,
+                          dispatch_token=None, batch_seconds=None, _tokens=None):
         record = _batch_record(requests=requests, context=context, child_bytes=child_bytes,
             predicate_units=predicate_units, dispatch_token=dispatch_token, batch_seconds=batch_seconds)
         # Snapshot each ordinary request's fields before validating and encoding the
@@ -326,7 +359,9 @@ class BatchBinding:
                     # JSON normalisation can make e.g. an integer subclass a valid axis.
                     pass
                 else:
-                    return cls._owned_bytes(canonical(record))
+                    if _tokens is not None and any(r.get('schema') == 'atlas.private.pressure-wall.r1' for r in snapshots):
+                        _tokens = None
+                    return cls._owned_bytes(_encode_batch(record, _tokens), session_owned=_tokens is not None)
         return cls(canonical(record))
 
     def record(self):
@@ -367,7 +402,7 @@ def batch_worker_complete(binding_bytes, *, context, requests, run):
                                   requests=requests, run=run)
 
 
-def _batch_worker_complete(binding, record, *, context, requests, run):
+def _batch_worker_complete(binding, record, *, context, requests, run, _echo_binding=True):
     """Invocation-local binding/record, already validated or issued by the owned private route."""
     limits, seconds = record['child_budget'], record.get('batch_seconds')
     def new_ledger():
@@ -385,7 +420,10 @@ def _batch_worker_complete(binding, record, *, context, requests, run):
             results.append({'outcome': answer})
         else:
             raise ValueError('a batch answer is measure bytes, decided or declined')
-    return canonical({'schema': _BATCH_RECEIPT, 'binding': record, 'results': results})
+    receipt = {'schema': _BATCH_RECEIPT, 'results': results}
+    if _echo_binding:
+        receipt['binding'] = record
+    return canonical(receipt)
 
 
 class OwnedBatchDispatch:
@@ -420,7 +458,15 @@ class OwnedBatchDispatch:
         receipts = self._consumed
         if type(receipts) is list and 0 <= index < len(receipts):
             entry = receipts[index]
-            if entry is not None and entry[0] is payload and entry[1] == token and entry[4] == batch_digest:
+            if type(entry) is tuple and len(entry) == 5 and entry[0] is payload and entry[1] == token and entry[4] == batch_digest:
+                return entry
+        return None
+
+    def _measure_receipt_for(self, index, payload):
+        rows = self._consumed
+        if type(rows) is list and 0 <= index < len(rows):
+            entry = rows[index]
+            if type(entry) is tuple and len(entry) == 4 and entry[0] is payload:
                 return entry
         return None
 
@@ -428,10 +474,16 @@ class OwnedBatchDispatch:
         with self._guard:
             self._consumed = True
             future = cast('Future', self._future)
-        record = self.binding.record()
-        self.binding._verify_record(record, **live)
+        owned = ((tokens is not None or carry_digest) and type(self.binding) is BatchBinding
+                 and getattr(self.binding, '_session_owned', False))
+        if owned:
+            requests, returned = live['requests'], live.get('batch_seconds') is not None
+            capture_runtime(live['context'])
+        else:
+            record = self.binding.record()
+            self.binding._verify_record(record, **live)
+            requests, returned = record['requests'], record.get('batch_seconds') is not None
         receipt = _decode(future.result(timeout=timeout))
-        requests, returned = record['requests'], record.get('batch_seconds') is not None
         answers, _ = [], False
         for index, (row, request) in enumerate(zip(receipt['results'], requests, strict=True)):
             if (row['outcome'] in UNANSWERED or returned and row['outcome'] == 'returned') and row.keys() == {'outcome'}:
@@ -440,19 +492,31 @@ class OwnedBatchDispatch:
                 answers.append(row['outcome'])
                 continue
             raw = row.pop('canonical_json').encode('utf8')
+            if carry_digest or tokens is not None:
+                digest = row['record_sha256']
+                if not _digest(digest):
+                    raise ValueError('worker result digest must be a SHA-256 hex string')
             if carry_digest:
                 # Preserve whole-batch JSON admission before any member can be claimed.
                 # The worker already supplied the digest used by the later funded check.
-                _decode(raw)
-                digest = row['record_sha256']
-                if type(digest) is not str:
-                    raise ValueError('worker result digest must be a string')
-                answers.append((raw, digest))
+                member = _decode(raw)
+                evidence = digest
+                if (owned and sys.implementation.name == 'cpython'
+                        and len(raw) >= _MEASURE_FACT_BYTES
+                        and type(request) is dict and sys.getsizeof(request) >= _MEASURE_FACT_BYTES):
+                    from atlas_tectonics.integration.parallel.results import _measure_structure
+                    if (type(member) is dict and _measure_structure(member, request, None)
+                            and member['work_units'] <= sys.maxsize):
+                        evidence = (raw, digest, member['work_units'], member['met'])
+                del member
+                answers.append((raw, evidence))
                 continue
             member, expected = _carried_record(raw, request, request.keys(), None if tokens is None else tokens[index])
             answer = raw
             if tokens is not None and tokens[index] == expected:
-                from atlas_tectonics.integration.parallel.results import _interface_facts
+                from atlas_tectonics.integration.parallel.results import (
+                    _interface_facts,
+                )
                 # On CPython the two tuples, two ASCII digests and bounded work int
                 # take at most these rounded allocation sizes. The discarded receipt
                 # string funds staging. The spent request dict funds the retained facts.
@@ -460,13 +524,18 @@ class OwnedBatchDispatch:
                         and type(live['requests'][index]) is dict
                         and sys.getsizeof(live['requests'][index]) >= _FACT_BYTES):
                     facts = _interface_facts(member)
+                    if facts is not None:
+                        facts = (*facts, member['met'])
                     if facts is None or facts[0] <= sys.maxsize:
-                        answer = (raw, tokens[index], row['record_sha256'], facts, batch_digest)
+                        answer = (raw, tokens[index], digest, facts, batch_digest)
                     del facts
             del member, expected
             answers.append(answer)
-        self.binding._verify_record(record, **live)
-        if tokens is not None:
+        if owned:
+            capture_runtime(live['context'])
+        else:
+            self.binding._verify_record(record, **live)
+        if tokens is not None or owned and carry_digest:
             # The second binding check has consumed these private per-member dicts.
             # Keep the list's extent for accounting. Staging remains local on a failed stop.
             for index in range(len(answers)):
