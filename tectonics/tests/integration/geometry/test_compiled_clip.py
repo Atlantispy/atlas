@@ -11,6 +11,7 @@ import threading
 from types import SimpleNamespace
 import unittest
 
+from atlas_tectonics._exact_runtime import BACKEND
 from atlas_tectonics.integration.geometry import volume as V, wall_measures as W
 from atlas_tectonics.integration.resources import WorkBudget
 
@@ -296,11 +297,14 @@ print(json.dumps([W._compiled_clip is None, "%s" in sys.modules, str(r)]))''' % 
 from atlas_tectonics._private.integration import run_fresh_interval as RFI
 from atlas_tectonics.integration.geometry import wall_measures as W
 s = RFI._compiled_clip_route()
-from atlas_tectonics._private.integration.geometry import compiled_clip as CLIP
-print(json.dumps([s, W._compiled_clip is CLIP.compiled_clip]))''')
-        self.assertEqual(got[0], {'route': 'compiled:numba-gmp'})
-        self.assertTrue(got[1])
+kernel = sys.modules.get("%s")
+print(json.dumps([s, kernel is not None, W._compiled_clip is (kernel.compiled_clip if kernel else None)]))''' % KERNEL)
+        if BACKEND == 'python':
+            self.assertEqual(got, [{'route': 'unavailable: Python exact arithmetic selected'}, False, True])
+        else:
+            self.assertEqual(got, [{'route': 'compiled:numba-gmp'}, True, True])
 
+    @unittest.skipUnless(BACKEND == 'gmpy2', 'Only the native route attempts to load the compiled kernel')
     def test_route_unavailable(self):
         """Refused versions, a failed self-test and an unloadable module all leave the switch None (never a stop)."""
         got = child(PRELUDE + '''

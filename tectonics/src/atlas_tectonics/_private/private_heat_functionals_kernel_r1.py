@@ -8,6 +8,7 @@ admission; this standalone staged numerical core is NOT a native heat plan.
 """
 from concurrent.futures import CancelledError
 from fractions import Fraction as Q
+from atlas_shared.exact.exact_arithmetic import reduced_fraction
 from heapq import nsmallest
 from math import inf, isfinite, nextafter
 import math
@@ -342,7 +343,7 @@ class ScreenedSupport:
         return ordered
 
     def _rows(self, indices):
-        return tuple(((Q(int(d.numerator), int(d.denominator)) if type(d) is not Q else d), *self._points[i])
+        return tuple(((reduced_fraction(d) if type(d) is not Q else d), *self._points[i])
                      for i in indices for d in (self._distances[i],))
 
     def _ordered(self, indices):

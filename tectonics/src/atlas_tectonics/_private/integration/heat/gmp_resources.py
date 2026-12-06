@@ -20,6 +20,7 @@ import functools
 from pathlib import Path
 import sys
 
+from atlas_shared.exact.accounting import work_bytes
 import gmpy2 as G
 
 HERE = Path(__file__).resolve().parent
@@ -160,7 +161,7 @@ def native_workspace_allowance(bits, count, *, pairs=0):
     _installed_policy()
     if bits > 1 << 27:
         raise ValueError('exact operands exceed the existing GMP route ceiling')
-    return 65536+128*bits+256*count+256*pairs
+    return work_bytes(bits, count, pairs=pairs)
 
 
 def hex_pair_char_bound(shape):

@@ -15,6 +15,8 @@ constitutive field, source reservoir or native velocity is changed here.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from atlas_shared.errors import AtlasError
+from atlas_shared.exact.accounting import work_bytes as _wp23_work_bytes
+from atlas_shared.exact.exact_arithmetic import reduced_fraction as _wp23_fraction
 from atlas_shared.execution.memo import BoundedLRUMemo
 from atlas_shared.formulas import counting as _counting
 from atlas_shared.formulas import geometry_pose as _geometry_pose
@@ -28,6 +30,7 @@ import math
 import threading
 import weakref
 from typing import Any, cast
+from atlas_tectonics._exact_runtime import selected as _exact_backend
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
 from atlas_tectonics._private.integration.geometry import live_finite_patch as LIVE_FINITE
 from itertools import product
@@ -1155,11 +1158,6 @@ def _rotation_boxes_fraction(vector, omega, a, b, level, arena):
             (((Q(0), Q(0)) if inactive[j] else (-tail, tail)),), a, b) for j in range(3))
 
 
-try:
-    import gmpy2 as _wp23_gmp
-    _wp23_mpq = _wp23_gmp.mpq
-except ImportError:          # the original Fraction route remains complete
-    _wp23_gmp = _wp23_mpq = None
 _WP23_MEMO_LIMIT = 4096
 # 256 MiB shared LRU pool (None or <= 0 disables): one multi-leaf interface contact stores 105-128 MiB and reuse is
 # between neighbouring contacts, so a smaller pool evicts entries before they are met again. A worker's share is in
@@ -1173,20 +1171,6 @@ _ROTATION_TABLE = BoundedLRUMemo(
 
 def _wp23_bits(value):
     return max(1, int(value.numerator).bit_length()+int(value.denominator).bit_length())
-
-
-def _wp23_work_bytes(values):
-    bits = sum(_wp23_bits(v) for v in values)
-    return 65536+128*bits+256*len(values)
-
-
-def _wp23_work(values, budget):
-    """The exact V._work reservation size and category, for mpq operands."""
-    return V.select_budget(budget).reserve(_wp23_work_bytes(values), category='i03-physical-volume')
-
-
-def _wp23_fraction(value):
-    return Q(int(value.numerator), int(value.denominator))
 
 
 def _wp23_scale(interval, factor):
@@ -1207,7 +1191,7 @@ def _wp23_cross_fixed(fixed, box):
 
 def _wp23_basis(degree, a, b):
     """_wp23_bernstein's weights for one degree and interval (mpq)."""
-    mpq = _wp23_mpq
+    mpq = type(a)
     if a == b:
         return tuple(a**k for k in range(degree+1))
     width = b-a
@@ -1228,12 +1212,11 @@ def _wp23_basis(degree, a, b):
 
 def _wp23_bernstein(coefficients, a, b, basis=None):
     """_bernstein_range_fraction's exact arithmetic on mpq values (mpq in, mpq out)."""
-    mpq = _wp23_mpq
     degree = len(coefficients)-1
     if basis is None:
         basis = _wp23_basis(degree, a, b)
     if a == b:
-        low = high = mpq(0)
+        low = high = type(a)(0)
         for k in range(degree+1):
             p = _wp23_scale(coefficients[k], basis[k])
             low += p[0]; high += p[1]
@@ -1265,18 +1248,18 @@ def _wp23_bernstein(coefficients, a, b, basis=None):
 
 def _bernstein_range(coefficients, a, b):
     """Enclose a power polynomial on [a,b] (WP23: exact mpq route, identical values)."""
-    if (_wp23_mpq is None or type(a) is not Q or type(b) is not Q or type(coefficients) is not tuple
+    library = _exact_backend.library()
+    if (library is None or type(a) is not Q or type(b) is not Q or type(coefficients) is not tuple
             or not coefficients or not all(type(pair) is tuple and len(pair) == 2 and
                                            all(type(q) is Q for q in pair) for pair in coefficients)):
         return _bernstein_range_fraction(coefficients, a, b)
-    mpq = _wp23_mpq
+    mpq = library.mpq
     low, high = _wp23_bernstein(tuple((mpq(lo), mpq(hi)) for lo, hi in coefficients), mpq(a), mpq(b))
     return _wp23_fraction(low), _wp23_fraction(high)
 
 
-def _wp23_rotation_compute(vector, omega, a, b, level, arena, charges, reserves=None):
+def _wp23_rotation_compute(vector, omega, a, b, level, arena, charges, mpq, reserves=None):
     """_rotation_boxes_fraction on mpq values; records each arena.work charge."""
-    mpq = _wp23_mpq
     if not any(omega) or a == b == 0:
         return vector
     w = tuple(mpq(q) for q in omega)
@@ -1293,6 +1276,9 @@ def _wp23_rotation_compute(vector, omega, a, b, level, arena, charges, reserves=
     target = norm/mpq(2**(32+2*level))
     terms, term, major, order = [box], box, norm, 0
     budget = V.select_budget(arena.resource)
+    # The bits of the fixed operands and of earlier terms are kept between reservations.
+    fixed_bits = sum(_wp23_bits(q) for q in (*w, qa, qb))
+    term_bits = 0
     while True:
         following = major*matrix_norm/(order+1)
         ratio = time*matrix_norm/(order+2)
@@ -1301,8 +1287,9 @@ def _wp23_rotation_compute(vector, omega, a, b, level, arena, charges, reserves=
             break
         charges.append(128+32*order)
         arena.work(128+32*order)
-        values = (*w, qa, qb, major, *(q for pair in term for q in pair))
-        reserve_size = _wp23_work_bytes(values)
+        latest = sum(_wp23_bits(q) for pair in term for q in pair)
+        term_bits += latest
+        reserve_size = _wp23_work_bytes(fixed_bits+_wp23_bits(major)+latest, 12)
         if reserves is not None:
             reserves.append(reserve_size)
         with budget.reserve(reserve_size, category='i03-physical-volume'):
@@ -1315,14 +1302,17 @@ def _wp23_rotation_compute(vector, omega, a, b, level, arena, charges, reserves=
     charges.append(128*len(terms)**2)
     arena.work(128*len(terms)**2)
     zero = mpq(0)
-    final_values = (*w, qa, qb, tail, *(q for t in terms for pair in t for q in pair))
-    reserve_size = _wp23_work_bytes(final_values)
+    term_bits += sum(_wp23_bits(q) for pair in term for q in pair)
+    reserve_size = _wp23_work_bytes(fixed_bits+_wp23_bits(tail)+term_bits, 6+6*len(terms))
     if reserves is not None:
         reserves.append(reserve_size)
     with budget.reserve(reserve_size, category='i03-physical-volume'):
         out = []
         basis = _wp23_basis(len(terms), qa, qb)
         for j in range(3):
+            if inactive[j] and all(t[j][0] == t[j][1] == 0 for t in terms[3:]):
+                out.append(vector[j])    # every term past the box is zero: the polynomial is the box itself
+                continue
             coefficients = tuple(t[j] for t in terms)+(((zero, zero) if inactive[j] else (-tail, tail)),)
             low, high = _wp23_bernstein(coefficients, qa, qb, basis)
             out.append((_wp23_fraction(low), _wp23_fraction(high)))
@@ -1337,7 +1327,8 @@ def _rotation_boxes(vector, omega, a, b, level, arena):
     """
     # Fractions only: with ints the original arithmetic could return ints, and
     # downstream code distinguishes types. Anything else takes the original route.
-    if (_wp23_mpq is None or type(level) is not int or type(a) is not Q or type(b) is not Q
+    library = _exact_backend.library()
+    if (library is None or type(level) is not int or type(a) is not Q or type(b) is not Q
             or type(vector) is not tuple or type(omega) is not tuple or len(vector) != 3 or len(omega) != 3
             or not all(type(q) is Q for q in omega)
             or not all(type(pair) is tuple and len(pair) == 2 and all(type(q) is Q for q in pair)
@@ -1354,7 +1345,7 @@ def _rotation_boxes(vector, omega, a, b, level, arena):
     entry = _ROTATION_TABLE.get('a', key)
     if entry is None:
         charges, reserves = [], []
-        result = _wp23_rotation_compute(vector, omega, a, b, level, arena, charges, reserves)
+        result = _wp23_rotation_compute(vector, omega, a, b, level, arena, charges, library.mpq, reserves)
         entry = (result, tuple(charges), tuple(reserves))
         _ROTATION_TABLE.put('a', key, entry)
     else:

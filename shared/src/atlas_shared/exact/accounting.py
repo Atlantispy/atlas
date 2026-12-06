@@ -22,6 +22,11 @@ def rational_bits(value):
     return None
 
 
+def work_bytes(bits, count, *, pairs=0):
+    """Workspace for count exact operands of summed bit width bits and optional pair work."""
+    return 65536 + 128 * bits + 256 * count + 256 * pairs
+
+
 def keep_bytes(values, objects=0, *, bits=rational_bits):
     """Conservative retained-scratch byte estimate for exact rational sequences."""
     return 1024 + 128 * len(values) + 128 * objects + 4 * sum((bits(v) + 7) // 8 for v in values)

@@ -15,6 +15,7 @@ exact sum of sign x its faces' final weights. Every cell's hold is then at least
 from dataclasses import replace
 from decimal import Decimal, localcontext
 from fractions import Fraction
+from atlas_shared.exact.exact_arithmetic import reduced_fraction
 import json
 
 RANGE_LOW = 100
@@ -32,7 +33,7 @@ def _q(value):
     """Exact rational of an mpq, Fraction, int, float or finite Decimal."""
     if isinstance(value, (float, Decimal, int)):
         return Fraction(value)
-    return Fraction(int(value.numerator), int(value.denominator))
+    return reduced_fraction(value)
 
 
 def shares(prepared, capacity, dt, *, cancel=None):

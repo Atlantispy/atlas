@@ -12,6 +12,8 @@ native result origin or WorkBudget admission is imported or claimed.
 
 from concurrent.futures import CancelledError
 from fractions import Fraction as Q
+# The r1/r2 kernels' stock conversion is the one the later finish kernels use.
+from atlas_tectonics._private.integration.heat.public_float import public_float  # noqa: F401
 
 
 
@@ -31,9 +33,6 @@ def rational(value):
     value = Q(value)
     return G.mpq(value.numerator, value.denominator)
 
-def public_float(value):
-    # Match r2's Python Fraction -> float stock conversion explicitly.
-    return float(Q(int(value.numerator), int(value.denominator)))
 
 def feasible_scalar(predicate):
     G = exact_library()

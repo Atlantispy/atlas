@@ -93,7 +93,7 @@ def tree_mark():
             except psutil.NoSuchProcess:    # it ended while the tree was read
                 continue
             own += times.user+times.system
-    except psutil.Error:
+    except (psutil.Error, OSError):    # psutil lets some platform failures through unwrapped
         busy = own = None
     return perf_counter(), busy, own
 

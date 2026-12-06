@@ -138,6 +138,22 @@ def _minimum_cost(nodes, edges, arena):
     """
     from atlas_tectonics.integration.coupling import spatial_ale as A
     from . import volume as V
+    from atlas_tectonics._exact_runtime import selected
+    from . import exact_gmp as X
+    native = selected.library() is not None and hasattr(Q, '_from_coprime_ints')
+
+    def shift(value, num, den):
+        # Both inputs are reduced. Only the common denominator factor
+        # can divide the combined numerator (as in Fraction addition).
+        a, b = X.mpz(value.numerator), X.mpz(value.denominator)
+        g = X._gcd(b, den)
+        if g == 1:
+            return Q._from_coprime_ints(int(a*den + b*num), int(b*den))
+        scale = b//g
+        top = a*(den//g) + num*scale
+        common = X._gcd(top, g)
+        return Q._from_coprime_ints(int(top//common), int(scale*(den//common)))
+
     labels = {key: i for i, key in enumerate(nodes)}
     n = len(nodes); source, sink = n, n+1
     adjacency = [[] for _ in range(n+2)]
@@ -194,17 +210,33 @@ def _minimum_cost(nodes, edges, arena):
             i, ei = previous[at]; path.append((i, ei)); at = i
         amount = min(adjacency[i][ei][2] for i, ei in path)
         arena.work(4*len(path))
-        with V._work((amount, sent, *(adjacency[i][ei][2] for i, ei in path)), arena.resource, convert_values=False):
-            for i, ei in path:
-                j, reverse, capacity, _ = adjacency[i][ei]
-                adjacency[i][ei][2] = capacity-amount
-                adjacency[j][reverse][2] += amount
-            sent += amount
+        operands = (amount, sent, *(adjacency[i][ei][2] for i, ei in path))
+        bits = sum(map(V._bits, operands)) if native else 0
+        if native and bits <= X.CEILING_BITS:
+            # Same charge as V._work, using the widths already counted.
+            with X._work(bits, len(operands), arena.resource):
+                num, den = X.mpz(amount.numerator), X.mpz(amount.denominator)
+                for i, ei in path:
+                    j, reverse, capacity, _ = adjacency[i][ei]
+                    adjacency[i][ei][2] = shift(capacity, -num, den)
+                    back = adjacency[j][reverse]
+                    # Reverse capacity is not among the lease's operands.
+                    if V._bits(back[2]) <= min(bits, X.CEILING_BITS-bits):
+                        back[2] = shift(back[2], num, den)
+                    else:
+                        back[2] += amount
+                sent = shift(sent, num, den)
+                del num, den
+        else:
+            with V._work(operands, arena.resource, convert_values=False):
+                for i, ei in path:
+                    j, reverse, capacity, _ = adjacency[i][ei]
+                    adjacency[i][ei][2] = capacity-amount
+                    adjacency[j][reverse][2] += amount
+                sent += amount
+        del operands
         augmentations += 1
     values = tuple(edge[3]-arc[2] for edge, arc in zip(edges, saved))
-    balances = dict.fromkeys(nodes, Q(0))
-    for (a, b, low, high, _), value in zip(edges, values):
-        balances[a] -= value; balances[b] += value
     return values, augmentations
 
 
@@ -527,8 +559,6 @@ def select_geometry(record, *, budget, preferred_starts=None, physical_surfaces=
         edges.extend((f['donor'], f['receiver'], *map(_pair, f['volume_bounds_m3'])) for f in faces)
         optimum = None
         with B._Arena(budget) as arena:
-            if preferred_starts is not None:
-                pass
             arena.work(64 * len(rows) + 32 * len(faces))
             resolved_ports = {}
             problem = _physical_problem(record, edges, preferred_starts, surface_cache, arena, resolved_ports)
@@ -574,13 +604,6 @@ def select_geometry(record, *, budget, preferred_starts=None, physical_surfaces=
                     category='private-geometric-objective'))
                 objective = sum((abs(chosen[2*i]-Q(preferred_starts.get(key, 0)))
                                  for i, key in enumerate(keys)), Q(0))
-                # Start arcs precede face arcs in the reduced representation.
-                offset = sum((abs(solver_edges[i][2] - Q(targets.get(solver_edges[i][1], 0)))
-                              for i in range(0, 2 * solver_rows, 2)), Q(0))
-                if problem is not None:
-                    offset += sum((abs(value - Q(preferred_starts.get(row['cell_id'], 0)))
-                                   for row, (index, value) in zip(rows, lift[:2*len(rows):2], strict=True)
-                                   if index is None), Q(0))
                 optimum = dict(method='exact-rational minimum-L1 geometric rebase',
                     optimality='all primal balances/bounds and all residual reduced costs verified exactly',
                     augmentations=augmentations,

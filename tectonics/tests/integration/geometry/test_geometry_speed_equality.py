@@ -6,6 +6,7 @@ import math
 import unittest
 from unittest import mock
 
+from atlas_tectonics._exact_runtime import BACKEND
 from atlas_tectonics.integration.geometry import cone_zero as CZ
 from atlas_tectonics.integration.geometry import differential_geometry as DG
 from atlas_tectonics.integration.geometry import exact_gmp as EG
@@ -344,7 +345,7 @@ class IntervalTables(unittest.TestCase):
         self.assertEqual(off_sizes, (0, 0))
         for order in (['interval', 'rational', 'interval'], ['rational', 'interval', 'rational']):
             on, sizes = self._jobs(1 << 30, order)
-            self.assertEqual(sizes, (1, 2))
+            self.assertEqual(sizes, (1 if BACKEND == 'gmpy2' else 0, 2))
             for name, got, want in zip(order, on, self._jobs(None, order)[0], strict=True):
                 self.assertEqual(got, want, name)
         self.assertGreater(off[0][2], 0)
@@ -378,7 +379,8 @@ class IntervalTables(unittest.TestCase):
         # Also exercise partial LRU eviction through DG._ROTATION_TABLE with real rotated calls.
         omegas = (self.OMEGA, (Q(1, 5), Q(0), Q(1, 3)), (Q(1, 9), Q(0), Q(1, 3)))
         jets = MFM._Jets(MFM._RationalIntervals())
-        expected_entries = 4 if DG._wp23_mpq is not None else 2
+        native = BACKEND == 'gmpy2'
+        expected_entries = 4 if native else 2
         with mock.patch.object(DG, 'ROTATION_TABLE_CAP_BYTES', 1 << 30):
             DG._ROTATION_TABLE.clear()
             for omega in omegas[:2]:
@@ -400,7 +402,7 @@ class IntervalTables(unittest.TestCase):
             self.assertLessEqual(table.bytes, two_cap)
             self.assertEqual(table.entries, sum(len(t) for t in table.tables.values()))
             self.assertGreaterEqual(table.entries, 2)  # partial eviction, never full wipe
-            if DG._wp23_mpq is not None:
+            if native:
                 self.assertGreater(table.entries, 2)
                 # omega[2] (newest) and omega[0] (refreshed) remain cached while omega[1] was evicted.
                 self.assertIn((self.VECTOR, omegas[0], *self.BOUNDS, MFM.POSE_LEVEL), table.tables['a'])

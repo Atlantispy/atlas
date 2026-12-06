@@ -1359,6 +1359,9 @@ def _compiled_clip_route():
     """Interval producers only: wall_measures._clip2 then calls the
     compiled kernel for the calls it was proved on. Function-local import: the module is not a pressure-startup module.
     A kernel that cannot load leaves wall_measures._compiled_clip None, and every clip runs today's statements."""
+    from atlas_tectonics._exact_runtime import selected
+    if selected.library() is None:
+        return {'route': 'unavailable: Python exact arithmetic selected'}
     try:
         from atlas_tectonics._private.integration.geometry import compiled_clip as CLIP
         route = CLIP.install()

@@ -12,6 +12,7 @@ versions, the DLL, the object layout and the self-test all hold. Module-level ru
 """
 import ctypes
 from fractions import Fraction
+from atlas_shared.exact.exact_arithmetic import reduced_fraction
 import os
 from pathlib import Path
 import threading
@@ -153,10 +154,6 @@ def clip(poly, line):
     return tuple(poly[e] if e >= 0 else (made[-2*e-2], made[-2*e-1]) for e in entries)
 
 
-def _fraction(q):
-    return Fraction(int(q.numerator), int(q.denominator))
-
-
 def _eligible(poly, line):
     """Exactly what the kernel was proved on, by exact type on every call: it reads its operands' memory by address."""
     if type(poly) is not tuple or not poly or type(line) is not tuple or len(line) != 3:
@@ -182,7 +179,8 @@ def compiled_clip(poly, line):
     entries, made = _kernel(tuple((mpq(p[0]), mpq(p[1])) for p in poly), (mpq(line[0]), mpq(line[1]), mpq(line[2])))
     if entries is None:
         return poly
-    return tuple(poly[e] if e >= 0 else (_fraction(made[-2*e-2]), _fraction(made[-2*e-1])) for e in entries)
+    return tuple(poly[e] if e >= 0 else (reduced_fraction(made[-2*e-2]), reduced_fraction(made[-2*e-1]))
+                 for e in entries)
 
 
 def _kernel(poly, line):

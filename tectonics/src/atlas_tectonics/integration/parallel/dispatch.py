@@ -229,8 +229,8 @@ _SORTED_PHASES = tuple(sorted(_PHASES))
 
 
 def _resource_report(directory, process, body_seconds=None, ledger_peak=None, *, batch=None, leaf_route=None,
-                     exact_counts=None, worker_cpu_seconds=None, phase_seconds=None):
-    memory = process.memory_info()
+                     exact_counts=None, worker_cpu_seconds=None, phase_seconds=None, memory=None):
+    memory = process.memory_info() if memory is None else memory    # a caller's own sample is the one reported
     report = dict(pid=process.pid, create_time=process.create_time(),
         rss=memory.rss, peak_rss=getattr(memory, 'peak_wset', memory.rss))
     if batch is not None:
@@ -563,9 +563,18 @@ def _kept_worker(home, process):
             _complete(directory, binding_bytes, requests, inputs, context, observed,
                       batch_seconds=record.get('batch_seconds'), _binding=binding, _record=record)
             marks.append(time.perf_counter())
-            # V-1: the figure the recycle rule reads is taken after the batch is dropped and collected.
+            # V-1: the figure the recycle rule reads is taken after the batch is dropped and collected. A young
+            # collection drops the batch; the full one, which walks every long-lived object, is taken only where
+            # the figure would recycle the worker, so the rule never acts on what a full collection frees.
             del binding_bytes, requests, inputs, record, binding
-            gc.collect()
+            gc.collect(1)
+            try:
+                memory = process.memory_info()
+            except Exception:
+                memory = None
+            if memory is None or memory.rss > RECYCLE_RSS_BYTES:
+                gc.collect()
+                memory = None    # the report takes the figure after the full collection, under its own guard
             collected = True
             marks.append(time.perf_counter())
             support, write = observed.get('support', 0.0), observed.get('write', 0.0)
@@ -577,7 +586,8 @@ def _kept_worker(home, process):
             try:
                 _resource_report(home, process, observed['body'], observed['peak'], batch=directory.name,
                                  leaf_route=_j3_route_result, exact_counts=_exact_counts_since(counted),
-                                 worker_cpu_seconds=time.process_time()-cpu_start, phase_seconds=phases)
+                                 worker_cpu_seconds=time.process_time()-cpu_start, phase_seconds=phases,
+                                 memory=memory)
             except Exception:
                 pass    # the completion is already verified
             with (directory/'done').open('xb'):

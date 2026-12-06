@@ -61,6 +61,12 @@ CHOICES = ('auto', 'python', 'gmpy2')
 TESTED_GMPY2 = (('2.3.2', 'GMP 6.3.0'),)
 
 
+def reduced_fraction(value):
+    """A Fraction of Python ints from a value already in lowest terms with a positive denominator: a gmpy2 mpq or
+    mpz, or a Fraction. The constructor's gcd is skipped, so never hand it an unreduced pair."""
+    return Fraction._from_coprime_ints(int(value.numerator), int(value.denominator))
+
+
 def _canary(native, refusal_type):
     """Cheap exactness contract of the loaded library; not a test suite.
 

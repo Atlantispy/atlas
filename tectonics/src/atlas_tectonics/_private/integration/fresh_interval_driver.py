@@ -113,6 +113,9 @@ def initial_admission_workers(load=None):
     return _width('admission', D.CHILD_BASELINE+I.CHILD_BYTES, load)
 
 
+HEAT_START_SECONDS = 0.25    # the stretch the heat stage's own width choice measures other processes over
+
+
 def heat_workers(load=None, *, opens_launch=False, at_start=False):
     """The heat pool by the resources gate's launch rule; its per-call bound still applies.
 
@@ -125,6 +128,15 @@ def heat_workers(load=None, *, opens_launch=False, at_start=False):
         LAUNCH_DECISIONS = {}
     if at_start and 'heat' in LAUNCH_DECISIONS:
         LAUNCH_DECISIONS['heat-launch'] = LAUNCH_DECISIONS['heat']
+    if at_start and load is None:
+        # The stage's own predictor thread is already running beside this choice: count other processes only,
+        # over a stretch long enough for the process clocks to resolve. Unreadable: the plain sample, as before.
+        from time import sleep
+        from atlas_shared.machine import resources_monitor as MON
+        before = MON.tree_mark()
+        if before[2] is not None:
+            sleep(HEAT_START_SECONDS)
+            load = MON.others_load(before, MON.tree_mark())
     return _width('heat', CHILD_START, load)
 
 

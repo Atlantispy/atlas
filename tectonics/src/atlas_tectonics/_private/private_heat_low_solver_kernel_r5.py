@@ -38,6 +38,7 @@ numerical/runtime dependencies are loaded only at invocation.
 from concurrent.futures import CancelledError
 from decimal import Context, Decimal as D, localcontext, ROUND_HALF_EVEN
 from fractions import Fraction as Q
+from atlas_shared.exact.exact_arithmetic import reduced_fraction
 import math
 import sys
 
@@ -169,7 +170,7 @@ def _residual(energy, faces, load):
                 value = q(value)
             values[k] = value+native if sign > 0 else value-native
     # Pick 1b: mpq is in lowest terms with a positive denominator, so no second reduction.
-    return [v if type(v) is Q else Q._from_coprime_ints(int(v.numerator), int(v.denominator)) for v in values]
+    return [v if type(v) is Q else reduced_fraction(v) for v in values]
 
 
 def singleton_rows(prepared, *, cancel=None):

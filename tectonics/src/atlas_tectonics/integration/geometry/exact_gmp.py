@@ -47,6 +47,8 @@ from __future__ import annotations
 
 from contextlib import contextmanager, ExitStack
 from fractions import Fraction
+from atlas_shared.exact.accounting import work_bytes
+from atlas_shared.exact.exact_arithmetic import reduced_fraction
 from itertools import product
 import sys
 
@@ -198,7 +200,7 @@ def _exact(value):
         if type(value.numerator) is int and type(value.denominator) is int:
             return value
         return Fraction(int(value.numerator), int(value.denominator))
-    return Fraction(int(_numer(value)), int(_denom(value)))
+    return reduced_fraction(value)
 
 
 def _bits(value):
@@ -355,7 +357,7 @@ def _volume_exact(poly, arena):
 def _work(bits, count, budget, *, pairs=0):
     # integration_volume._work's allowance for the same operands. Its name and
     # the bits/pairs locals are what a failure report reads from the traceback.
-    with budget.reserve(65536+128*bits+256*count+256*pairs, category='i03-physical-volume'):
+    with budget.reserve(work_bytes(bits, count, pairs=pairs), category='i03-physical-volume'):
         if bits > CEILING_BITS:
             raise V.VolumeError('exact operands exceed the GMP route ceiling of 2**27 bits in one step; '
                                 'use ATLAS_EXACT_ARITHMETIC=python')
