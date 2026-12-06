@@ -289,13 +289,7 @@ class CartesianCell:
 
     def record(self):
         with _work(self._geometry(), self._resource, convert_values=False):
-            legacy = all(v in (-1, 0, 1) for row in self.basis for v in row)
-            return dict(schema='atlas.exact-cartesian-cell.v1' if legacy else 'atlas.exact-cartesian-cell.v2',
-                        lower_m=list(map(_encoded, self.lower_m)),
-                        upper_m=list(map(_encoded, self.upper_m)), origin_m=list(map(_encoded, self.origin_m)),
-                        basis=[[(int(v) if legacy else _encoded(v)) for v in row] for row in self.basis],
-                        number_encoding='rational-hex-v1',
-                        frame_rule='basis columns are local axes in sphere-centred Cartesian XYZ')
+            return _cartesian_cell_record(self)
 
     @classmethod
     def from_record(cls, record, *, budget=None):
@@ -327,6 +321,16 @@ class CartesianCell:
     @property
     def cell_id(self):
         return _identity(self.record())
+
+
+def _cartesian_cell_record(cell):
+    legacy = all(v in (-1, 0, 1) for row in cell.basis for v in row)
+    return dict(schema='atlas.exact-cartesian-cell.v1' if legacy else 'atlas.exact-cartesian-cell.v2',
+                lower_m=list(map(_encoded, cell.lower_m)),
+                upper_m=list(map(_encoded, cell.upper_m)), origin_m=list(map(_encoded, cell.origin_m)),
+                basis=[[(int(v) if legacy else _encoded(v)) for v in row] for row in cell.basis],
+                number_encoding='rational-hex-v1',
+                frame_rule='basis columns are local axes in sphere-centred Cartesian XYZ')
 
 
 def _dot(a, b):

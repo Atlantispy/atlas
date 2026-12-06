@@ -79,6 +79,17 @@ def _first(row):
     return row[0]
 
 
+DEFAULT_BATCH_SECONDS = 20.0
+KEPT_INTERFACE_BATCH_SECONDS = 10.0
+
+
+def _batch_target(policy, family):
+    # shortcut: explicit 20 also selects 10 on kept interfaces. Add an override field if a caller needs 20.
+    if family == 'interface' and policy.keep_workers and policy.batch_seconds == DEFAULT_BATCH_SECONDS:
+        return KEPT_INTERFACE_BATCH_SECONDS
+    return policy.batch_seconds
+
+
 @dataclass(frozen=True, slots=True)
 class InterfaceParallelPolicy:
     """Execution only: no field changes an equation, tolerance, record or result.
@@ -108,7 +119,9 @@ class InterfaceParallelPolicy:
 
     batch_seconds is the expected integrator seconds one worker batch of the
     rolling schedule is cut at; None leaves both passes to the single-contact
-    rule alone. batch_jobs bounds the requests of one batch and horizon the
+    rule alone. Kept interface workers use 10 seconds for the standard
+    20-second setting, including an explicit 20. Other targets pass through.
+    batch_jobs bounds the requests of one batch and horizon the
     requests a pass may read ahead of its parent. The rolling schedule applies
     minimum_seconds to the eligible work it expects in the whole pass, and
     rates the parent's own stretches beside its workers. keep_workers keeps each batch worker for the session's
@@ -130,7 +143,7 @@ class InterfaceParallelPolicy:
     screen_units: int = 65536
     profile_path: object = None
     use_exact: bool = True
-    batch_seconds: object = 20.0
+    batch_seconds: object = DEFAULT_BATCH_SECONDS
     batch_jobs: int = 512
     horizon: int = 4096
     keep_workers: bool = False
@@ -625,9 +638,10 @@ class _Automatic:
         # A per-contact floor (minimum_job_seconds) is a single-contact rule the rolling schedule
         # does not apply, so a policy that sets one keeps RC1's route.
         ceiling = _structural_ceiling(policy, budget, machine, chosen)
-        if not self._gate('interface-route', dict(workers=ceiling, batch_seconds=policy.batch_seconds,
+        target = _batch_target(policy, self.family)
+        if not self._gate('interface-route', dict(workers=ceiling, batch_seconds=target,
                                                   minimum_job_seconds=policy.minimum_job_seconds),
-                          ceiling <= 2 or policy.batch_seconds is None
+                          ceiling <= 2 or target is None
                           or policy.minimum_job_seconds is not None):
             return self._serial('rolling interface batches',
                 'more than two workers: the single-contact planner is not opened, so the rolling '
@@ -1310,6 +1324,7 @@ class _Rolling:
 
     def __init__(self, parent):
         policy = self.policy = parent.policy
+        self.batch_target = _batch_target(policy, self.family)
         self.parent, self.session, self.schedule = parent, None, None
         self.pass_key = self.family
         self.components = self.boxes = None
@@ -1342,10 +1357,10 @@ class _Rolling:
                 gate=self._current, shippable=self._shippable, weigh=self._weigh,
                 capacity=D.MAX_BATCH_INPUT, adoption=self.adoption,
                 share=self._share,
-                cutoff_seconds=policy.batch_seconds if self.family == 'interface' else None,
+                cutoff_seconds=self.batch_target if self.family == 'interface' else None,
                 reversible_pause=self.family == 'endpoint-volume',
                 fill=getattr(self, '_fill', None),
-                workers=self.workers, batch_seconds=policy.batch_seconds, batch_jobs=policy.batch_jobs,
+                workers=self.workers, batch_seconds=self.batch_target, batch_jobs=policy.batch_jobs,
                 horizon=policy.horizon, minimum_seconds=policy.minimum_seconds,
                 family=self.family, benefit_ratio=policy.benefit_ratio,
                 timeout_seconds=policy.timeout_seconds)
@@ -1353,7 +1368,7 @@ class _Rolling:
     def _admission(self):
         """Why this pass may not schedule at all, or None. The profile-free gates of the enclosure."""
         parent = self.parent
-        if self.policy.batch_seconds is None:
+        if self.batch_target is None:
             return 'batches off', 'policy batch_seconds is None: the single-contact rule alone'
         if not parent.admitted:
             return 'enclosure gate', 'the enclosure decided %s before any profile was read' % (
@@ -1487,7 +1502,7 @@ class _Rolling:
     def _batch_spec(self):
         return (('wall' if self.family == 'wall' else 'interface'),
                 self.parent.width_text,
-                self.policy.batch_seconds if self.family == 'interface' else None)
+                self.batch_target if self.family == 'interface' else None)
 
     def _refused(self, refusal):
         """A machine-gate refusal of the first open: RB.LATER to look again, or None if it can never pass.
@@ -1523,7 +1538,7 @@ class _Rolling:
                 child_bytes=policy.child_bytes, predicate_units=policy.predicate_units,
                 timeout_seconds=policy.timeout_seconds, budget_fraction=policy.budget_fraction,
                 keep_workers=policy.keep_workers, batch_seconds=None, kind=kind,
-                forward_installed_leaf_cache=policy.keep_workers and policy.batch_seconds is not None)
+                forward_installed_leaf_cache=policy.keep_workers and self.batch_target is not None)
             if not shared.open(parent.context):
                 self.session = None
                 self.notes.append('session: %s' % (shared.plan.get('funding') or _public(shared.last_error or 'not opened')))
@@ -1679,7 +1694,7 @@ class _Rolling:
                 recycled=stats.get('recycled', 0), recycle_seconds=session.seconds['recycle'],
                 claim_wait_process_cpu_seconds=session.wait_cpu, peak_child_ledger=stats['peak_child_ledger'])
             if session.batch_seconds is not None:
-                report.update(returned=stats['returned'], extra_batches=schedule.totals.get('extra_batches', 0),
+                report.update(batch_seconds=session.batch_seconds, returned=stats['returned'], extra_batches=schedule.totals.get('extra_batches', 0),
                               leaf_route_missing_adopted=stats['leaf_route_missing_adopted'])
             if session.plan.get('cleanup'):
                 report['notes'].append('session directory not removed: %s' % _public(session.plan['cleanup']))

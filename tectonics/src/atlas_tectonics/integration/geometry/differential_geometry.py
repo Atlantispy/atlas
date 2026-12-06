@@ -587,7 +587,11 @@ class _ComponentRayCache:
         return True
 
     def pose(self, name, constraint, time, level, arena):
-        key = name, time, level
+        fixed_plane = (_constraint_pose is _ORIGINAL_CONSTRAINT_POSE
+                       and type(constraint) is dict
+                       and constraint.get('kind') == 'fixed-plane'
+                       and type(name) is str)
+        key = name if fixed_plane else (name, time, level)
         hit = self.poses.get(key)
         if hit is not None:
             answer, charges = hit
@@ -599,7 +603,7 @@ class _ComponentRayCache:
         recorded._component_ray_cache = self
         answer = _constraint_pose(constraint, time, time, level, recorded)
         normal, error, offset = answer
-        values = (time, level, *normal, error, offset)
+        values = (*normal, error, offset) if fixed_plane else (time, level, *normal, error, offset)
         size = B._keep_bytes(values, len(recorded.counts)+4)+4*len(name)
         if size <= self.MAX_BYTES-self.pose_bytes:
             with ExitStack() as admission:
@@ -1387,25 +1391,58 @@ def _constraint_boxes(constraint, a, b, level, arena):
     raise V.VolumeError('unknown physical constraint kind')
 
 
-def _boxed_constraint_line(face, bounds, box, offset, sign, inner):
-    """Affine lower/upper bound using the rectangle's actual coordinate signs."""
+def _face_coordinate_extrema(face, bounds):
+    """Coordinate extrema pairs along the three world axes over ``bounds``."""
     origin, eu, ev = face[:3]
     (u0, u1), (v0, v1) = bounds
-    normal, uncertainty = [], Q(0)
-    for j, pair in enumerate(box):
-        lo, hi = pair if sign > 0 else (-pair[1], -pair[0])
+    extrema = []
+    for j in range(3):
         u_first, u_last = eu[j]*u0, eu[j]*u1
         v_first, v_last = ev[j]*v0, ev[j]*v1
-        minimum = origin[j]+min(u_first, u_last)+min(v_first, v_last)
-        maximum = origin[j]+max(u_first, u_last)+max(v_first, v_last)
+        extrema.append((origin[j]+min(u_first, u_last)+min(v_first, v_last),
+                        origin[j]+max(u_first, u_last)+max(v_first, v_last)))
+    return tuple(extrema)
+
+
+def _boxed_constraint_lines(face, extrema, box, offset, sign, inner=None):
+    """Affine lower/upper bounds sharing one coordinate-extrema loop."""
+    normal_in = [] if inner is None or inner else None
+    normal_out = [] if inner is None or not inner else None
+    uncertainty = Q(0)
+    for j, pair in enumerate(box):
+        minimum, maximum = extrema[j]
+        lo, hi = pair if sign > 0 else (-pair[1], -pair[0])
         if minimum >= 0:
-            normal.append(lo if inner else hi)
+            in_v, out_v = lo, hi
         elif maximum <= 0:
-            normal.append(hi if inner else lo)
+            in_v, out_v = hi, lo
         else:
-            normal.append((lo+hi)/2)
+            in_v = out_v = (lo+hi)/2
             uncertainty += (hi-lo)*max(-minimum, maximum)/2
-    return W._line(face, tuple(normal), sign*offset+(uncertainty if inner else -uncertainty))
+        if normal_in is not None:
+            normal_in.append(in_v)
+        if normal_out is not None:
+            normal_out.append(out_v)
+    if inner is not None:
+        normal = normal_in if inner else normal_out
+        return W._line(face, tuple(normal), sign*offset+(uncertainty if inner else -uncertainty))
+    if normal_in == normal_out:
+        if uncertainty:
+            u, v, c = W._line(face, tuple(normal_in), sign*offset)
+            return (u, v, c-uncertainty), (u, v, c+uncertainty)
+        line = W._line(face, tuple(normal_in), sign*offset+uncertainty)
+        return line, line
+    return (W._line(face, tuple(normal_in), sign*offset+uncertainty),
+            W._line(face, tuple(normal_out), sign*offset-uncertainty))
+
+
+def _boxed_constraint_line(face, bounds, box, offset, sign, inner):
+    """Affine lower/upper bound using the rectangle's actual coordinate signs."""
+    return _boxed_constraint_lines(face, _face_coordinate_extrema(face, bounds), box, offset, sign, inner)
+
+
+_ORIGINAL_RADIAL_PLANES = W._radial_planes
+_ORIGINAL_BOXED_CONSTRAINT_LINE = _boxed_constraint_line
 
 
 def _wall_leaf(layer, face, bounds, omega, rays, fans, cones, polynomials, a, b, level, arena,
@@ -1787,17 +1824,17 @@ def enclose_differential_face_at(interval, plate_id, layer, cell, axis, end, *, 
         max_leaves=max_leaves, budget=budget, endpoint=endpoint, moments_only=max_rate_width_m3_s is None)
 
 
-def _quadratic_radial_planes(face, bounds, layer, inner, padding=Q(0)):
+def _quadratic_radial_planes(face, bounds, layer, inner=None, padding=Q(0), *, vertices=None):
     """Shell bounds in a non-orthogonal radial-wall parameter rectangle.
+
+    Omit inner for both sides. Request each side separately for wrapped projections.
 
     q(y)=|y|²=L(y)+|y-centre|². The latter convex quadratic has its maximum
     at a rectangle corner. Its exact minimum is checked at corners and at
     the constrained stationary point on every edge (and the origin).
     """
-    vertices = tuple(W._point(face, p) for p in W._rectangle(bounds))
-    centre = W._point(face, tuple((a+b)/2 for a, b in bounds))
-    deltas = (O._minus(p, centre) for p in vertices)
-    residual = max(O._dot(delta, delta) for delta in deltas)
+    if vertices is None:
+        vertices = tuple(W._point(face, p) for p in W._rectangle(bounds))
     corner_norms = (O._dot(p, p) for p in vertices)
     minimum = maximum = next(corner_norms)
     for squared_norm in corner_norms:
@@ -1819,9 +1856,16 @@ def _quadratic_radial_planes(face, bounds, layer, inner, padding=Q(0)):
                 break
     lo2, hi2 = layer.bottom_radius_m**2, layer.top_radius_m**2
     if minimum-padding >= hi2 or maximum+padding <= lo2:
-        return ((Q(0), Q(0), Q(-1)),)
+        outside = ((Q(0), Q(0), Q(-1)),)
+        return (outside, outside) if inner is None else outside
     if minimum-padding >= lo2 and maximum+padding <= hi2:
-        return ()
+        return ((), ()) if inner is None else ()
+    centre = W._point(face, tuple((a+b)/2 for a, b in bounds))
+    deltas = (O._minus(p, centre) for p in vertices)
+    residual = max(O._dot(delta, delta) for delta in deltas)
+    if inner is None:
+        return W._radial_clip_pair(face, centre, residual, lo2, hi2, padding)
+    # A wrapped projection must see the original two offsets on every side.
     squared, gradient = O._dot(centre, centre), tuple(2*q for q in centre)
     pad = padding if inner else -padding
     return (W._line(face, gradient, lo2+squared-(0 if inner else residual)+pad),
@@ -1843,6 +1887,8 @@ def _boundary_leaf(layer, face, bounds, voxel, boundary_omega, relative_omega,
             normal, error = W._pose_vector(tuple(-q for q in plane[:3]), boundary_omega,
                                           a, b, level, arena, inverse=True, prior=boundary_prior)
             fixed.append((normal, error, -plane[3]))
+    fast = W._line is W._CHAIN_REFERENCE[1]
+    radial = None
     values = []
     for sign in (-1, 1):
         velocity = tuple(sign*q for q in linear)
@@ -1857,7 +1903,13 @@ def _boundary_leaf(layer, face, bounds, voxel, boundary_omega, relative_omega,
                     poly = W._clip2(poly, W._line(face, normal, (1 if inner else -1)*error*absolute), arena)
                 for normal, error, offset in fixed:
                     poly = W._clip2(poly, W._line(face, normal, offset+(1 if inner else -1)*error*absolute), arena)
-                for plane in _quadratic_radial_planes(face, bounds, layer, inner):
+                if fast:
+                    if radial is None:
+                        radial = _quadratic_radial_planes(face, bounds, layer, vertices=vertices)
+                    planes = radial[0 if inner else 1]
+                else:
+                    planes = _quadratic_radial_planes(face, bounds, layer, inner, vertices=vertices)
+                for plane in planes:
                     poly = W._clip2(poly, plane, arena)
                 total += W._integral(poly, velocity, arena)
             pair.append(min(whole, total)*(b-a))
@@ -2064,6 +2116,9 @@ def _constraint_pose(constraint, a, b, level, arena, *, _validate_only=False):
             return len(normal) == 3
         return normal, error, offset
     raise V.VolumeError('unknown physical differential constraint')
+
+
+_ORIGINAL_CONSTRAINT_POSE = _constraint_pose
 
 
 def _voxel_absolute_scale(cell):
@@ -2571,7 +2626,7 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                                _start_fans=None, _owner_fan_indices=None, _pose_cache=None,
                                _angular_cache=None, _interval_record=None, _owned_result=False, _points=None,
                                _plane_identities=None, _rays=None, _vertices=None, _plate=None, _fan_poses=None,
-                               _chart_poses=None, _component_ids=True, _identity_owner=None):
+                               _chart_poses=None, _component_ids=True, _identity_owner=None, _cone_cache=None):
     """Conforming convex angular pieces valid over the WHOLE interval.
 
     A birth domain is current ownership minus the actual advected start owner.
@@ -2592,7 +2647,12 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
     identity_id = interval.geometry_id if static else interval.interval_id
     if type(layer) is not V.RadialLayer or layer.radius_m != W._decode(record['radius_m']) or type(voxel) is not V.CartesianCell:
         raise V.VolumeError('physical radial layer and actual fixed voxel required')
-    cones = (None,) if source_cones is None else tuple(V.convex_cone_union((cone,), budget=budget) for cone in source_cones)
+    cone_hit = _cone_cache is not None and source_cones is not None and _cone_cache[0] is not None
+    if cone_hit:
+        cones, cone_normals = _cone_cache[0]
+    else:
+        cones = (None,) if source_cones is None else tuple(V.convex_cone_union((cone,), budget=budget) for cone in source_cones)
+        cone_normals = None
     constraints, initial, subtract = {}, [], []
     known = {}      # constraints the assembly has already posed: the cache entry its own lookup would return
     def fan_names(fan, prefix, advected_start=False):
@@ -2623,6 +2683,8 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
             other_fans = tuple(tuple(row['ray_ids']) for row in record['ownership_fans'] if row['plate_id'] != plate_id)
             start_groups = _merged_start_fans(record, other_fans, rays, budget)
         outside_groups = tuple(fan_names(fan, 'birth-outside-owner', True) for fan, _ in start_groups)
+    computed_normals = [] if (not cone_hit and source_cones is not None
+                              and _cone_cache is not None and _identity_owner is not None) else None
     for j, cone in enumerate(cones):
         names, carried = [], ()
         if _source_chart is not None:
@@ -2632,7 +2694,10 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                     known['carried:'+name] = _chart_poses[name]
             carried = tuple(('carried:'+name, sign) for name, sign in _source_chart['literals'])
         if cone is not None:
-            for k, normal in enumerate(V._cone_normals(cone)):
+            normals = cone_normals[j] if cone_hit else V._cone_normals(cone)
+            if computed_normals is not None:
+                computed_normals.append(normals)
+            for k, normal in enumerate(normals):
                 name = 'source:%d:%d' % (j, k)
                 constraints[name] = dict(kind='rotated-normal', normal=_store_vec(normal), angular_velocity_rad_s=_store_vec(omega))
                 names.append(name)
@@ -2807,8 +2872,18 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                 physical_velocity='not supplied, not inferred')
         if _owned_result:
             from atlas_tectonics._private.integration.geometry.live_partition_patch import owned_support
-            return owned_support(result, budget)
-    return _issue(DifferentialSupport, result, budget)
+            out = owned_support(result, budget)
+        else:
+            out = None
+    if out is None:
+        out = _issue(DifferentialSupport, result, budget)
+    if computed_normals is not None and _cone_cache is not None and _identity_owner is not None:
+        cone_normals = tuple(computed_normals)
+        values = tuple(q for group in (cones, cone_normals) for ring in group for vec in ring for q in vec)
+        objects = 3+len(cones)+len(cone_normals)+sum(map(len, cones))+sum(map(len, cone_normals))
+        if _optional_keep(_identity_owner, B._keep_bytes(values, objects), 'differential-source-cone-cache'):
+            _cone_cache[0] = (cones, cone_normals)
+    return out
 
 
 def _cached_constraint_pose(value, duration, arena, cache, *, _with_whole=False, _optional_key=None):
@@ -3099,7 +3174,9 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
         layer = V.RadialLayer(*(W._decode(g[k]) for k in ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
         cone = None if 'original_cone' not in region else tuple(_load_vec(p) for p in region['original_cone'])
         squares = layer_squares.setdefault(layer._geometry(), [None, None])
-        prepared_regions.append((region, layer, cone, squares, None if cone is None else V._cone_normals(cone)))
+        cone_cache = None if cone is None else [None]
+        prepared_regions.append((region, layer, cone, squares, None if cone is None else V._cone_normals(cone), cone_cache))
+    cone_cache = None
     del layer_squares
     supports = [] if compact_scope is None else SupportBatch(compact_scope)
     from atlas_tectonics._private.integration.geometry.live_partition_patch import native_projection
@@ -3154,7 +3231,7 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                 carried_whole[region['source_chart_id']] = tuple(item[4] for item in posed_carried)
         # V-2: every normal written once as whole numbers for the whole grid.
         region_whole = [None if normals is None else tuple(map(_v2_scaled, normals))
-                        for *_, normals in prepared_regions]
+                        for *_, normals, _ in prepared_regions]
         stream_counter = _counting.PairQueryCounter(contiguous=True)
         for at in product(*(range(n) for n in shape)):
             box = V.CartesianCell(tuple(lines[j][at[j]] for j in range(3)),
@@ -3180,7 +3257,7 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                 for (normal, error, offset), whole in zip(planes, owner_whole[plate][i], strict=True)))
                 for plate, groups in owner_planes.items()}
             pending_supports = []
-            for (region, layer, cone, squares, normals), wholes in zip(prepared_regions, region_whole, strict=True):
+            for (region, layer, cone, squares, normals, cone_cache), wholes in zip(prepared_regions, region_whole, strict=True):
                 # Preserve the short circuit, including the first bottom-radius admission.
                 top2, bottom2 = squares
                 if top2 is None:
@@ -3220,7 +3297,7 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                     _owned_result=True, _points=points, _vertices=(vertices, absolute),
                     _plate=plate_parts.get(region['plate_id']), _fan_poses=fan_poses,
                     _chart_poses=chart_poses.get(id(region.get('source_constraint_chart'))),
-                    _component_ids=False)
+                    _component_ids=False, _cone_cache=cone_cache)
                 row_owner = support
                 row = support.value
                 if not row['components']:
@@ -3318,7 +3395,7 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
         del stream_counter, owner_whole, carried_whole
         del by_voxel, cells, native_voxels, excluded_voxels, prepared_regions
         del pose_cache, angular_cache, owner_planes, carried_planes, start_fans
-        squares = top2 = bottom2 = None
+        cone_cache = squares = top2 = bottom2 = None
         del plate_parts, fan_poses, chart_poses, plane_identities
         del current, native, excluded, contacts, native_components
         if _final_fields is not None:
@@ -3383,7 +3460,8 @@ def _growth_chart_empty(region, old_time, grid, arena, budget, *, _radial_cache=
             detail = {}
             bounds, _, _, _ = _component_volume_certificate(layer, box, literals, inner, old_time, level,
                                                             arena, detail=detail, _radial=radial,
-                                                            _bounds_memo=_bounds_memo)
+                                                            _bounds_memo=_bounds_memo,
+                                                            _layer_squares=(lower2, upper2))
             if bounds[1] == 0:
                 zero = True
                 break
@@ -4072,6 +4150,7 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
                 from atlas_tectonics.integration.parallel.results import adopt
                 return adopt(DifferentialMeasure, funded, budget)
         pose_cache, pose = None, [False]
+        wall_cache = [None]
         def _chain_leaf(bounds, a, b, level, chain):
             weight = b-a
             if endpoint is not None:
@@ -4083,16 +4162,47 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
                       for name, _ in component['constraints']}
             if endpoint is not None:
                 pose[0] = any(lo != hi for box, _ in posed.values() for lo, hi in box)
+            fast = (W._radial_planes, _boxed_constraint_line, W._line) == (
+                _ORIGINAL_RADIAL_PLANES, _ORIGINAL_BOXED_CONSTRAINT_LINE, W._CHAIN_REFERENCE[1])
+            if fast:
+                extrema = _face_coordinate_extrema(face, bounds)
+                radial_pair = None
+                outer_lines = []
             shapes = []
             for inner in (True, False):
                 poly = original
-                for name, sign in component['constraints']:
-                    normal_box, offset = posed[name]
-                    line = _boxed_constraint_line(face, bounds, normal_box, offset, sign, inner)
+                for i, (name, sign) in enumerate(component['constraints']):
+                    if not fast:
+                        normal_box, offset = posed[name]
+                        line = _boxed_constraint_line(face, bounds, normal_box, offset, sign, inner)
+                    elif inner:
+                        normal_box, offset = posed[name]
+                        line, out_line = _boxed_constraint_lines(face, extrema, normal_box, offset, sign)
+                        outer_lines.append(out_line)
+                    elif i < len(outer_lines):
+                        line = outer_lines[i]
+                    else:
+                        normal_box, offset = posed[name]
+                        line = _boxed_constraint_lines(face, extrema, normal_box, offset, sign, False)
                     poly = chain.clip(poly, line)
                     if not poly:
                         break
-                for line in W._radial_planes(face, bounds, layer, inner):
+                if fast:
+                    if radial_pair is None:
+                        cached = wall_cache[0]
+                        if cached is None:
+                            dots = W._face_dots(face)
+                            squares = (layer.bottom_radius_m**2, layer.top_radius_m**2)
+                            cached = (dots, squares)
+                            if _optional_keep(arena, B._keep_bytes((*dots, *squares), 3),
+                                              'differential-wall-radial-cache'):
+                                wall_cache[0] = cached
+                        dots, squares = cached
+                        radial_pair = W._radial_planes_pair(face, bounds, layer, dots, squares)
+                    radial = radial_pair[0 if inner else 1]
+                else:
+                    radial = W._radial_planes(face, bounds, layer, inner)
+                for line in radial:
                     poly = chain.clip(poly, line)
                 shapes.append(poly)
             result = []
@@ -4338,30 +4448,53 @@ def _moving_interface_chain_leaf(layer, voxel, first, second, outward_sign, omeg
         coefficients.append(tuple(outward_sign*q for q in pair) if outward_sign > 0 else tuple(outward_sign*q for q in reversed(pair)))
     face = ((Q(0),)*3, a, b, O._cross(a, b), bounds)
     original = W._rectangle(bounds)
-    absolute = sum(max(abs(a[j]*u+b[j]*v) for u, v in original) for j in range(3))
+    vertices = tuple(W._point(face, p) for p in original)
+    absolute = sum(max(abs(p[j]) for p in vertices) for j in range(3))
     position_error = bounds[0][1]*ea+bounds[1][1]*eb
     radial_error = 2*absolute*position_error+position_error**2
     posed = {name: _constraint_pose(constraints[name], t0, t1, level, arena) for name, _ in literals}
-    fixed = tuple((tuple(-q for q in p[:3]), -p[3]) for p in O._box_planes(voxel))
+    # Both flow signs use the same ordered halfspaces. Only the initial velocity cut changes.
+    fast = W._line is W._CHAIN_REFERENCE[1]
+    lines = ([], []) if fast else ([],)
+
+    def add_line(normal, offset, error):
+        if not fast:
+            lines[0].append((normal, offset, error))
+            return
+        line = W._line(face, normal, offset)
+        u, v, c = line
+        lines[0].append((u, v, c-error) if error else line)
+        lines[1].append((u, v, c+error) if error else line)
+
+    for name, sign in literals:
+        normal, error, offset = posed[name]
+        total_error = error*absolute+position_error*sum(map(abs, normal))+error*position_error
+        add_line(tuple(sign*q for q in normal), sign*offset, total_error)
+    for plane in O._box_planes(voxel):
+        normal = tuple(-q for q in plane[:3])
+        add_line(normal, -plane[3], position_error*sum(map(abs, normal)))
+    radial = None
     result = []
     # Only the private starting rectangle repeats across all four clips.
     original_widths = []
     for flow_sign in (-1, 1):
         values = []
         pair = coefficients if flow_sign > 0 else tuple((-hi, -lo) for lo, hi in coefficients)
-        for inner in (True, False):
-            index = 0 if inner else 1
+        for index in (0, 1):
             linear = (pair[0][index], pair[1][index], Q(0))
             poly = chain.clip(original, linear, width_cache=original_widths)
-            for name, sign in literals:
-                normal, error, offset = posed[name]
-                total_error = error*absolute+position_error*sum(map(abs, normal))+error*position_error
-                poly = chain.clip(poly, W._line(face, tuple(sign*q for q in normal),
-                    sign*offset+(1 if inner else -1)*total_error))
-            for normal, offset in fixed:
-                error = position_error*sum(map(abs, normal))
-                poly = chain.clip(poly, W._line(face, normal, offset+(1 if inner else -1)*error))
-            for line in _quadratic_radial_planes(face, bounds, layer, inner, radial_error):
+            if fast:
+                for line in lines[index]:
+                    poly = chain.clip(poly, line)
+                if radial is None:
+                    radial = _quadratic_radial_planes(face, bounds, layer, padding=radial_error, vertices=vertices)
+                planes = radial[index]
+            else:
+                side = 1 if index == 0 else -1
+                for normal, offset, error in lines[0]:
+                    poly = chain.clip(poly, W._line(face, normal, offset+side*error))
+                planes = _quadratic_radial_planes(face, bounds, layer, index == 0, radial_error, vertices=vertices)
+            for line in planes:
                 poly = chain.clip(poly, line)
             values.append(chain.integral(poly, linear)*(t1-t0))
         result.append(tuple(values))
@@ -5586,12 +5719,22 @@ def _component_interior_cube(layer, cell, literals, posed, mask, arena, centre):
             radius = margin = squared = absolute = slack = coefficient = volume = upper = dyadic = None
 
 
+def _layer_square(layer, index, arena, layer_squares=None):
+    if layer_squares is not None and layer_squares[index] is not None:
+        return layer_squares[index]
+    value = (layer.bottom_radius_m if index == 0 else layer.top_radius_m)**2
+    if type(layer_squares) is list and _optional_keep(arena, B._keep_bytes((value,), 1), 'component-volume-layer-squares'):
+        layer_squares[index] = value
+    return value
+
+
 def _component_volume_leaf(layer, cell, literals, constraints, time, level, arena, *, witness_point=False,
                            detail=None, _clip_arena=None, _posed=None, _mask=0, _radial=None, _cone_query=None,
-                           _loose_witness=False, _bounds_memo=None):
+                           _loose_witness=False, _bounds_memo=None, _layer_squares=None):
     clipping = arena if _clip_arena is None else _clip_arena
     minimum, maximum = cell._radial_bounds() if _radial is None else _radial
-    lower2, upper2 = layer.bottom_radius_m**2, layer.top_radius_m**2
+    lower2 = _layer_square(layer, 0, arena, _layer_squares)
+    upper2 = _layer_square(layer, 1, arena, _layer_squares)
     if minimum >= upper2 or maximum <= lower2:
         return ((Q(0), Q(0)), None) if witness_point else (Q(0), Q(0))
     # One sufficient proof at the endpoint root only. It does not certify
@@ -5775,7 +5918,7 @@ def _padded_box_contained(cell, normal, error, offset, sign, arena):
 
 def _component_volume_certificate(layer, cell, literals, constraints, time, level, arena, *,
                                   detail=None, _clip_arena=None, mask=0, _cone_query=None,
-                                  _loose_witness=False, _radial=None, _bounds_memo=None):
+                                  _loose_witness=False, _radial=None, _bounds_memo=None, _layer_squares=None):
     """Volume enclosure, explicit point, inherited mask and independent witness.
 
     Bits prove whole-box containment in the TRUE angular halfspace. Descendant
@@ -5788,12 +5931,17 @@ def _component_volume_certificate(layer, cell, literals, constraints, time, leve
         bounds, point = _component_volume_leaf(layer, cell, literals, constraints, time, level,
             arena, witness_point=True, detail=detail, _clip_arena=clipping,
             _cone_query=_cone_query, _loose_witness=_loose_witness, _radial=_radial,
-            _bounds_memo=_bounds_memo)
+            _bounds_memo=_bounds_memo, _layer_squares=_layer_squares)
         return bounds, point, mask, bounds[0]
     radial_bounds = cell._radial_bounds() if _radial is None else _radial
     minimum, maximum = radial_bounds
-    if minimum >= layer.top_radius_m**2 or maximum <= layer.bottom_radius_m**2:
+    upper2 = _layer_square(layer, 1, arena, _layer_squares)
+    if minimum >= upper2:
         return (Q(0), Q(0)), None, mask, Q(0)
+    lower2 = _layer_square(layer, 0, arena, _layer_squares)
+    if maximum <= lower2:
+        return (Q(0), Q(0)), None, mask, Q(0)
+    pair_squares = (lower2, upper2)
     zero_volume = False
     posed = {}
     geometry = cell._geometry()
@@ -5839,11 +5987,11 @@ def _component_volume_certificate(layer, cell, literals, constraints, time, leve
                 # Try the old witness once; if still absent the driver must
                 # keep subdividing or return an unmet result.
                 old, point = _component_volume_leaf(layer, cell, literals, constraints, time, level,
-                    arena, witness_point=True, _clip_arena=clipping, _posed=posed, _mask=mask, _radial=radial_bounds, _cone_query=_cone_query, _loose_witness=_loose_witness)
+                    arena, witness_point=True, _clip_arena=clipping, _posed=posed, _mask=mask, _radial=radial_bounds, _cone_query=_cone_query, _loose_witness=_loose_witness, _layer_squares=pair_squares)
                 witness = old[0]
             return bounds, point, mask, witness
     bounds, point = _component_volume_leaf(layer, cell, literals, constraints, time, level,
-        arena, witness_point=True, _clip_arena=clipping, _posed=posed, _mask=mask, _radial=radial_bounds, _cone_query=_cone_query, _loose_witness=_loose_witness)
+        arena, witness_point=True, _clip_arena=clipping, _posed=posed, _mask=mask, _radial=radial_bounds, _cone_query=_cone_query, _loose_witness=_loose_witness, _layer_squares=pair_squares)
     return bounds, point, mask, bounds[0]
 
 
@@ -6293,16 +6441,15 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
         fine = min(W._quantum(pair[1], 1 << 50),
                    W._quantum(relative_error*pair[1], max_leaves))
         return _volume_outward(pair, min(quantum, fine))
+    layer_squares = [None, None]
     def measure_leaf(current_cell, level, arena, detail=None, mask=0):
-        # Materialise the small replay descriptor before the operation; do not
-        # request another geometry workspace after its admission has failed.
-        replay_cell = current_cell.record()
         try:
             storage.workspace('cell', (*current_cell._geometry(), level, 2*max_leaves), 12)
             with B._ChildArena(arena) as scratch:
                 answer = _component_volume_certificate(layer, current_cell, component['constraints'],
                     record['constraints'], time, level, arena, detail=detail,
-                    _clip_arena=scratch, mask=mask, _cone_query=arena._component_ray_cache, _loose_witness=loose_witness)
+                    _clip_arena=scratch, mask=mask, _cone_query=arena._component_ray_cache, _loose_witness=loose_witness,
+                    _layer_squares=layer_squares)
                 bounds, at, mask, witness_volume = answer
                 packed = outward(bounds)
                 # The leaf frame/polygons have returned. Admit every exact
@@ -6315,29 +6462,33 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
         except Exception as error:
             # No result is issued. Retain bounded original operands so resource
             # failures can be replayed without rebuilding the accepted parent.
-            requests, arithmetic, tb = [], [], error.__traceback__
-            while tb is not None:
-                frame = tb.tb_frame
-                if frame.f_code.co_name == '_admit_budgets':
-                    requests.append(dict(requested_bytes=frame.f_locals.get('count'),
-                                         category=frame.f_locals.get('category')))
-                if frame.f_code.co_name == '_work' and 'bits' in frame.f_locals:
-                    arithmetic.append(dict(input_bits=frame.f_locals['bits'],
-                                           pairs=frame.f_locals.get('pairs')))
-                tb = tb.tb_next
-            # The deepest frame leads back to this handler. Holding it made a
-            # cycle that kept the failed leaf's polyhedra alive after the
-            # error itself had been dropped, until a cyclic collection.
-            frame = None
-            error.component_volume_failure = dict(support=record,
-                query=dict(logical_cell_id=logical_cell_id, endpoint=endpoint,
-                    max_width_m3=_qtext(width), max_leaves=max_leaves, positive_witness=positive_witness),
-                failed_leaf=dict(cell=replay_cell, level=level),
-                exception_type=type(error).__name__, requested_reservations=requests,
-                arithmetic_requests=arithmetic, budget_at_leaf_unwind=budget.statistics(),
-                budget_scope='outer operation arena is still live; failed inner scratch has unwound')
-            if relative_error is not None:
-                error.component_volume_failure['query']['relative_error'] = _qtext(Q(relative_error))
+            try:
+                requests, arithmetic, tb = [], [], error.__traceback__
+                while tb is not None:
+                    frame = tb.tb_frame
+                    if frame.f_code.co_name == '_admit_budgets':
+                        requests.append(dict(requested_bytes=frame.f_locals.get('count'),
+                                             category=frame.f_locals.get('category')))
+                    if frame.f_code.co_name == '_work' and 'bits' in frame.f_locals:
+                        arithmetic.append(dict(input_bits=frame.f_locals['bits'],
+                                               pairs=frame.f_locals.get('pairs')))
+                    tb = tb.tb_next
+                # The deepest frame leads back to this handler. Holding it made a
+                # cycle that kept the failed leaf's polyhedra alive after the
+                # error itself had been dropped, until a cyclic collection.
+                frame = None
+                error.component_volume_failure = dict(support=record,
+                    query=dict(logical_cell_id=logical_cell_id, endpoint=endpoint,
+                        max_width_m3=_qtext(width), max_leaves=max_leaves, positive_witness=positive_witness),
+                    failed_leaf=dict(cell=V._cartesian_cell_record(current_cell), level=level),
+                    exception_type=type(error).__name__, requested_reservations=requests,
+                    arithmetic_requests=arithmetic, budget_at_leaf_unwind=budget.statistics(),
+                    budget_scope='outer operation arena is still live; failed inner scratch has unwound')
+                if relative_error is not None:
+                    error.component_volume_failure['query']['relative_error'] = _qtext(Q(relative_error))
+            except Exception as capture_error:
+                tb = frame = None
+                error.add_note('component_volume_failure capture failed: '+repr(capture_error))
             raise
     # Public wrapper owns decoded input, queue, output admission and failure
     # payload under ONE arena. Exiting this helper does not release it early.

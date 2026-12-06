@@ -449,27 +449,53 @@ def _chain(arena):
     return K._Chain2(arena)
 
 
+def _radial_clip_pair(face, centre, residual, lo2, hi2, padding=Q(0)):
+    """Project the two shell cuts once. Both outer offsets relax by the same amount."""
+    squared = O._dot(centre, centre)
+    u, v, g0 = _line(face, tuple(2*q for q in centre))
+    c1 = g0-(lo2+squared+padding)
+    c2 = -g0+(hi2+squared-residual-padding)
+    inner = ((u, v, c1), (-u, -v, c2))
+    shift = residual+2*padding
+    return inner, ((u, v, c1+shift), (-u, -v, c2+shift)) if shift else inner
+
+
+def _face_dots(face):
+    d1, d2 = O._dot(face[0], face[1]), O._dot(face[0], face[2])
+    return d1, d2, O._dot(face[0], face[0])-d1*d1-d2*d2
+
+
+def _radial_planes_pair(face, bounds, layer, face_dots=None, radius_squares=None, *, _inner=None):
+    """Rigorous shell halfplane bounds on the actual two-dimensional face."""
+    lo2, hi2 = ((layer.bottom_radius_m**2, layer.top_radius_m**2)
+                if radius_squares is None else radius_squares)
+    d1, d2, constant = _face_dots(face) if face_dots is None else face_dots
+    (u0, u1), (v0, v1) = bounds
+    a1, b1, a2, b2 = u0+d1, u1+d1, v0+d2, v1+d2
+    a12, b12, a22, b22 = a1*a1, b1*b1, a2*a2, b2*b2
+    minimum = constant+(0 if a1 <= 0 <= b1 else min(a12, b12))+(0 if a2 <= 0 <= b2 else min(a22, b22))
+    maximum = constant+max(a12, b12)+max(a22, b22)
+    if minimum >= lo2 and maximum <= hi2:
+        return ((), ()) if _inner is None else ()
+    if minimum >= hi2 or maximum <= lo2:
+        outside = ((Q(0), Q(0), Q(-1)),)
+        return (outside, outside) if _inner is None else outside
+    midpoint = ((u0+u1)/2, (v0+v1)/2)
+    centre = _point(face, midpoint)
+    residual = ((u1-u0)/2)**2+((v1-v0)/2)**2
+    if _inner is None or _line is _CHAIN_REFERENCE[1]:
+        pair = _radial_clip_pair(face, centre, residual, lo2, hi2)
+        return pair if _inner is None else pair[0 if _inner else 1]
+    # A wrapped projection must see the original two offsets on every side.
+    squared, gradient = O._dot(centre, centre), tuple(2*q for q in centre)
+    lower = lo2+squared-(0 if _inner else residual)
+    upper = hi2+squared-(residual if _inner else 0)
+    return (_line(face, gradient, lower), _line(face, tuple(-v for v in gradient), -upper))
+
+
 def _radial_planes(face, bounds, layer, inner):
     """Rigorous shell halfplane bounds on the actual two-dimensional face."""
-    midpoint = tuple((a+b)/2 for a, b in bounds)
-    centre = _point(face, midpoint)
-    residual = sum(((b-a)/2)**2 for a, b in bounds)
-    squared = O._dot(centre, centre)
-    gradient = tuple(2*v for v in centre)
-    lo2, hi2 = layer.bottom_radius_m**2, layer.top_radius_m**2
-    # Direct min/max includes the closest point within the plane rectangle.
-    coords = tuple((a+O._dot(face[0], e), b+O._dot(face[0], e))
-                   for (a, b), e in zip(bounds, face[1:3]))
-    constant = O._dot(face[0], face[0])-sum(O._dot(face[0], e)**2 for e in face[1:3])
-    minimum = constant+sum(0 if a <= 0 <= b else min(a*a, b*b) for a, b in coords)
-    maximum = constant+sum(max(a*a, b*b) for a, b in coords)
-    if minimum >= lo2 and maximum <= hi2:
-        return ()
-    if minimum >= hi2 or maximum <= lo2:
-        return ((Q(0), Q(0), Q(-1)),)
-    lower = lo2+squared-(0 if inner else residual)
-    upper = hi2+squared-(residual if inner else 0)
-    return (_line(face, gradient, lower), _line(face, tuple(-v for v in gradient), -upper))
+    return _radial_planes_pair(face, bounds, layer, _inner=inner)
 
 
 def _wall_leaf(layer, cone_normals, face, bounds, omega, t0, t1, level, arena, prior=()):

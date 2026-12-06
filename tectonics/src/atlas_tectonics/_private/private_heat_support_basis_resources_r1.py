@@ -42,6 +42,56 @@ def _observations(observations, cancelled):
     return largest, text
 
 
+def _add(a, b, ay, c, d, cy):
+    """RationalGrowth.op('add' or 'subtract') on (numerator, denominator, dyadic) widths; adds its expression bits."""
+    ad = 0 if a == 0 or d == 0 else a+d
+    cb = 0 if c == 0 or b == 0 else c+b
+    numerator = max(ad, cb)+(1 if ad and cb else 0)
+    total = (a+b)+(c+d)+(ad+cb+numerator+b+d)+(numerator+b+d)
+    if ay and cy:    # I.add_shape
+        e = max(b, d)
+        return max(a+e-b, c+e-d)+1, e, True, total
+    return max(a+d, c+b)+1, b+d, False, total
+
+
+def _multiply(a, b, ay, c, d, cy):
+    """RationalGrowth.op('multiply') on widths; the shape is I.multiply_shape."""
+    numerator = 0 if a == 0 or c == 0 else a+c
+    total = (a+b)+(c+d)+2*(numerator+b+d)
+    dyadic = ay and cy
+    return a+c, b+d-int(dyadic), dyadic, total
+
+
+def _pooled_plan(pool, c, bits, R):
+    """support's pooled, uncancellable plan: RationalGrowth's subtract, multiply, total, slot and choice for every
+    observation, on plain widths. Returns (cached bytes, expression bits), equal to the RationalGrowth route's."""
+    centre = tuple((s.numerator, s.denominator, s.dyadic) for s in c)
+    policy, python_int, cached, slot_base = R._installed_policy, L._py_int, 0, L._FRACTION_ZERO_SIZE+160
+    # ar.choice's inputs, gathered in the same pass: every width here is at least 1 (RationalGrowth.q gives >=1).
+    top = numerator = wide = total = 0
+    difference, dyadic = None, True    # n-d can be negative: no neutral start
+    for coordinates in pool.shapes:
+        n, d, y = 1, 1, True    # L.ZERO, where ar.total starts
+        for shape, (cn, cd, cy) in zip(coordinates, centre, strict=True):
+            sn, sd, sy, t = _add(shape.numerator, shape.denominator, shape.dyadic, cn, cd, cy)
+            bits = max(bits, t)
+            mn, md, my, t = _multiply(sn, sd, sy, sn, sd, sy)
+            bits = max(bits, t)
+            n, d, y, t = _add(n, d, y, mn, md, my)
+            bits = max(bits, t)
+        policy()    # ar.slot's policy read, once per observation as before
+        cached += (slot_base+python_int(n)+python_int(d)+8*(max(64, (n+63)//64+2)+max(64, (d+63)//64+2)))
+        top, numerator = max(top, d), max(numerator, n)
+        difference = n-d if difference is None else max(difference, n-d)
+        wide, total, dyadic = max(wide, n+3*d), max(total, n+d), dyadic and y
+    # ar.choice selects (N, D), then compares it with every distance (n, d). With all widths >= 1 that subtract's
+    # expression width is 2*max(2N+2D+1+n+3d, N+3D+1+2(n+d)), so only the two maxima over the distances matter.
+    if difference is None:    # ar.choice([]) refuses an empty pool the same way
+        raise ValueError('max() iterable argument is empty')
+    chosen = difference+top if dyadic else numerator
+    return cached, max(bits, 2*(2*chosen+2*top+1+wide), 2*(chosen+3*top+1+2*total))
+
+
 class ObservationPool:
     """Centre-independent support inputs of one observation pool. Never changed after it is built.
     It holds no lease: its holder keeps it exactly as long as the observations it was built from."""
@@ -93,7 +143,11 @@ def support(observations, centre, *, budget, minimum=40, cancelled=None, resourc
         ar = L.RationalGrowth(G, R, cancelled)
         c = [ar.q(value) for value in centre]
         cached, shapes = 0, []
-        if pool is not None:
+        fused = False
+        if pool is not None and cancelled is None:    # a callback keeps RationalGrowth's per-operation checks
+            fused = True
+            cached, ar.expression_bits = _pooled_plan(pool, c, max(ar.expression_bits, pool.binary64_bits), R)
+        elif pool is not None:
             for coordinates in pool.shapes:
                 difference = [ar.op('subtract', a, b) for a, b in zip(coordinates, c, strict=True)]
                 distance = ar.total(ar.op('multiply', d, d) for d in difference)
@@ -111,7 +165,8 @@ def support(observations, centre, *, budget, minimum=40, cancelled=None, resourc
                     ar.op('subtract', ar.q(value), L.PUBLIC_BINARY64)
         for value in c:
             ar.op('subtract', value, L.PUBLIC_BINARY64)
-        ar.choice(shapes)  # bound all exact distance comparison products
+        if not fused:
+            ar.choice(shapes)  # bound all exact distance comparison products
         # Original points/ties/cache/full+shell/ordered/seed/retained/lower,
         # list and tuple generations, sort keys/scratch all counted together.
         containers = L.CONTAINER_UNIT*(48*m+128)+text
