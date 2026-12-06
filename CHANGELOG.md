@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev185 - 2026-12-06
+
+- Absorb up to `PARENT_CORE_ABSORBS = 0.5` cores of ambient background CPU load into the reserved parent core budget and apply the `under_guard` memory-floor cap in `atlas_shared.machine.resources_gate` (`atlas-shared` `0.1.10`), book the `816 MiB` ALE stage allowance in `select_composed` / `interface_worker_selection`, tighten kept-worker `current_batch` report gating and `_final_record` retry polling in `dispatch.py`, and recycle kept workers above `CHILD_BASELINE + 32 MiB`, updating the corresponding threshold in `test_schedule_parent_reasons.py`.
+
 ## 0.1.0.dev184 - 2026-12-06
 
 - Release the temporary `spatial_owner` finish-proposal decode before `spatial_reservoir.finish_record` by passing a compact transport handoff directly from `spatial_owner.finish` (`PreparedSpatialOwner.transport()`), keeping sorted immutable stock state and deterministic scope cleanup without changing the finite-finish or proposal bytes.

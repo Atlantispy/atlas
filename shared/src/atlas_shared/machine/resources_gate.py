@@ -94,23 +94,40 @@ def step_down(ceiling, fits, floor=1):
     return max(ceiling, floor-1)
 
 
+# Every pool keeps one core for its parent, which slept through the load sample. That core takes this much
+# ambient load before a worker is given up: without it any load above zero refuses the last worker.
+PARENT_CORE_ABSORBS = 0.5
+
+
 def free_cores(machine, cores):
-    """The cores counted less those the reading keeps busy (the monitor's rule), never below none."""
-    return max(0.0, cores-machine['busy_cores'])
+    """The cores counted less those the reading keeps busy (the monitor's rule) beyond what the parent's own core
+    absorbs, never below none."""
+    return max(0.0, cores-max(0.0, machine['busy_cores']-PARENT_CORE_ABSORBS))
+
+
+LAUNCHER_BYTES = 2 << 20    # a worker's launcher and console host, beside the worker itself
+
+
+def under_guard(workers, worker_bytes, free_bytes):
+    """Whether that many workers stay a floor under the run's resident-memory cap (limits(): free memory less the
+    reserve). free_bytes is the free memory left once the parent's further growth is taken off."""
+    return workers*(worker_bytes+LAUNCHER_BYTES) <= free_bytes-RESERVE_BYTES-FLOOR_BYTES
 
 
 def launch_width(machine, chosen, booking_bytes, reserve_bytes=0, stage=None):
     """A pool's width where it is launched. Manual: the stage's set width, else the set cores less one, not stepped
     down. Adaptive: the run's cores less one, stepped down until the free cores hold the workers and the parent and
     free memory (at most a memory ceiling and the reserve) holds each worker's booking beside the reserve; at least
-    one. A pool's own dispatch gate steps it down again in either mode."""
+    one, and the workers a floor under the run's memory cap. A pool's own dispatch gate steps it down again in
+    either mode."""
     cores, _ = run_cores(machine, chosen)
     if chosen['mode'] == 'manual':
         return chosen['widths'].get(stage) or max(1, cores-1)
     free, memory = free_cores(machine, cores), machine['available_bytes']
     if chosen['memory_bytes'] is not None:
         memory = min(memory, chosen['memory_bytes']+RESERVE_BYTES)
-    return max(1, step_down(cores-1, lambda n: free >= n+1 and memory >= n*booking_bytes+reserve_bytes))
+    return max(1, step_down(cores-1, lambda n: free >= n+1 and memory >= n*booking_bytes+reserve_bytes
+                            and under_guard(n, booking_bytes, memory)))
 
 
 def start_need(peak):

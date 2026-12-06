@@ -34,7 +34,8 @@ import re
 from time import perf_counter, process_time
 
 from atlas_tectonics.integration.geometry import differential_geometry as G
-from atlas_tectonics._private.integration.parallel.interface_worker_selection import ALE_CHILD_BYTES
+from atlas_tectonics._private.integration.parallel.interface_worker_selection import (
+    ALE_CHILD_BYTES, PARENT_FIXED_EXTRA)
 from . import dispatch as D
 from . import profile as PF
 from atlas_shared.execution import schedule as RB
@@ -781,7 +782,7 @@ class _Automatic:
             one = policy.child_bytes+D.CHILD_BASELINE
             # Free memory counts a worker at its pool's largest measured peak, at the allowance before one.
             peak = self._times.peak((self.family, 'worker', 'peak')) or one
-            fixed = D.PARENT_STORAGE+8192+256*len(nodes_for((budget,)))
+            fixed = D.PARENT_STORAGE+PARENT_FIXED_EXTRA+256*len(nodes_for((budget,)))
             free_bytes, free_units = budget.available_bytes, budget._predicate_work.available_bytes
             shared = self.shared_session
             if shared is not None and shared.active() and shared.budget is budget:
@@ -800,7 +801,8 @@ class _Automatic:
                              free_cores=round(free, 2), idle_cores=round(cores*(1-load/100), 2)),
                  lambda n: free >= n+1, 'fewer free cores than the parent and its workers need'),
                 ('memory', dict(available_bytes=memory, per_worker_bytes=peak, reserve_bytes=policy.ram_reserve_bytes),
-                 lambda n: memory >= n*peak+policy.ram_reserve_bytes, 'not enough free physical memory beside the reserve'),
+                 lambda n: memory >= n*peak+policy.ram_reserve_bytes and RG.under_guard(n, peak, memory),
+                 'not enough free physical memory beside the reserve'),
                 ('budget', dict(available_bytes=free_bytes, fixed_bytes=fixed, per_worker_bytes=one+raw_capacity(0)),
                  lambda n: fixed+n*(one+raw_capacity(0)) <= policy.budget_fraction*free_bytes,
                  'the optional envelope exceeds the allowed fraction of the available budget'),

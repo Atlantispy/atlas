@@ -589,7 +589,7 @@ class EndpointVolumeScheduleTests(unittest.TestCase):
             self.assertEqual(w1.stopped, 0)
             self.assertIn(w1, sess.kept)
 
-            batch2, w2, _ = self._attach_batch(sess, index=2, kind='volume', rss=D.CHILD_BASELINE + 1)
+            batch2, w2, _ = self._attach_batch(sess, index=2, kind='volume', rss=D.RECYCLE_RSS_BYTES + 1)
             avail_before = budget.available_bytes
             with patch.object(OwnedBatchDispatch, '_measure_result', return_value=[(b'ans2', 'c' * 64)]):
                 self.assertTrue(sess.check())

@@ -38,14 +38,15 @@ def first_interval_workers(policy, load=None, stage=None):
 
 def _fits(workers, *, booking, raw, fixed, policy, parent, machine, logical_budget_bytes,
           cores=None, available_bytes=None):
-    from atlas_shared.machine.resources_gate import free_cores as cores_free
+    from atlas_shared.machine.resources_gate import free_cores as cores_free, under_guard
     cores = machine['physical_cores'] if cores is None else cores
     available = machine['available_bytes'] if available_bytes is None else available_bytes
     free_cores = cores_free(machine, cores)
     free_memory = available-parent['real_peak_bytes']
     free_budget = logical_budget_bytes-parent['logical_peak_bytes']
     checks = {'cores': free_cores >= workers+1,
-              'memory': free_memory >= workers*booking+policy.ram_reserve_bytes,
+              'memory': (free_memory >= workers*booking+policy.ram_reserve_bytes
+                         and under_guard(workers, booking, free_memory)),
               'budget': fixed+workers*(booking+raw) <= policy.budget_fraction*free_budget}
     return checks, {'free_cores': round(free_cores, 2), 'free_memory_bytes': free_memory,
                     'free_budget_bytes': free_budget}
@@ -108,7 +109,7 @@ def select_composed(*, parent, logical_budget_bytes):
     from atlas_shared.machine import resources_gate as RG
     from atlas_tectonics.integration.parallel.results import raw_capacity
     from atlas_tectonics.integration.parallel.selection import (
-        InterfaceParallelPolicy,
+        ALE_DEFAULT_POLICY,
         effective_available_memory,
         stage_worker_ceiling,
     )
@@ -119,7 +120,8 @@ def select_composed(*, parent, logical_budget_bytes):
     host, source = RG.run_cores(machine, chosen_setting)
     ceiling = stage_worker_ceiling(chosen_setting, host, 'ale')
     effective_available = effective_available_memory(machine, chosen_setting)
-    result = select(policy_type=InterfaceParallelPolicy, child_baseline_bytes=dispatch.CHILD_BASELINE,
+    # The ALE stage's own booking, as policy_from_selection(stage='ale') and the runtime gate apply it.
+    result = select(policy_type=lambda: ALE_DEFAULT_POLICY, child_baseline_bytes=dispatch.CHILD_BASELINE,
                     parent_storage_bytes=dispatch.PARENT_STORAGE, raw_result_bytes=raw_capacity(0), parent=parent,
                     machine=machine, logical_budget_bytes=logical_budget_bytes, ceiling=ceiling, cores=host,
                     available_bytes=effective_available)

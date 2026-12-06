@@ -61,6 +61,8 @@ MAX_RESULT = 1 << 20
 MAX_RECEIPT = 4 << 20
 PARENT_STORAGE = 64 << 20
 CHILD_BASELINE = 496 << 20    # 256 MiB of process and 240 MiB for a full rotation table above the 16 MiB it had
+# A kept worker idling a little over its baseline is not restarted for it; its batch allowance is the hard stop.
+RECYCLE_RSS_BYTES = CHILD_BASELINE+(32 << 20)
 SCAN_LIMIT = 64
 MAX_BATCH_INPUT = 64 << 20    # encoded supports one batch may ship
 BATCH_LOG = 32                # finished batches named in a session's report
@@ -633,10 +635,11 @@ class _Child:
             except psutil.NoSuchProcess:
                 pass
         self._worker_identity = identity
-        reported = record.get('peak_rss')
-        if type(reported) is int and reported >= 0:
-            self.peak_rss = max(self.peak_rss, reported)
+        # A kept worker's file is its previous batch's until this one ends: nothing of that is this batch's.
         current_batch = not self.kept or record.get('batch') == self._served_batch
+        reported = record.get('peak_rss')
+        if type(reported) is int and reported >= 0 and current_batch:
+            self.peak_rss = max(self.peak_rss, reported)
         rss = record.get('rss')
         if (type(rss) is int and rss >= 0
                 and current_batch):
@@ -644,10 +647,10 @@ class _Child:
         body = record.get('body_seconds')
         # The range alone refuses NaN and infinity, and compares an integer
         # beyond float range exactly where math.isfinite would raise on it.
-        if type(body) in (int, float) and 0 <= body <= 1e9:
+        if type(body) in (int, float) and 0 <= body <= 1e9 and current_batch:
             self.body_seconds = float(body)
         peak = record.get('ledger_peak')
-        if type(peak) is int and 0 <= peak < 1 << 62:
+        if type(peak) is int and 0 <= peak < 1 << 62 and current_batch:
             self.ledger_peak = peak
         leaf_route = record.get('leaf_route')
         if (type(leaf_route) is str and len(leaf_route) <= 256
@@ -856,8 +859,7 @@ class _Child:
                 if self.peak_rss > self.rss_limit or time.monotonic()-started > self.deadline:
                     raise RuntimeError('optional child resource guard reached')
                 signalled.wait(0.05)
-            with self.lock:
-                self._worker_record()
+            self._final_record()
             W.load_pose_memo(path/W.pose_memo_added_file)
             return _mapped_read(path/'result.json', MAX_RECEIPT)
         except BaseException:
@@ -866,6 +868,16 @@ class _Child:
         finally:
             self._signals.pop(str(path.absolute()), None)
             self.elapsed = time.perf_counter()-launched
+
+    def _final_record(self, looks=5, pause=0.01):
+        # The worker wrote its report before done. One read can still miss it (a sharing violation while the
+        # report was being replaced), and a missing figure costs a worker restart: look a few times.
+        for look in range(looks):
+            with self.lock:
+                self._worker_record()
+            if not self.kept or self.rss is not None or look+1 == looks:
+                return
+            time.sleep(pause)
 
     def stop(self):
         begun = time.perf_counter()
@@ -2808,7 +2820,7 @@ class BatchParallelSession(InterfaceParallelSession):
             raise RuntimeError('kept worker ended with exit %s: %s' % (exit_code, worker._stderr()))
         if getattr(worker, '_retire', False) or len(self.kept) > self.workers:
             self._end_worker(worker)
-        elif (worker.rss is None or worker.rss > CHILD_BASELINE
+        elif (worker.rss is None or worker.rss > RECYCLE_RSS_BYTES
               or exit_code is not None):
             pass_key = worker.batch.get('pass_key') if worker.batch is not None else None
             self._recycle_worker(worker, pass_key)
