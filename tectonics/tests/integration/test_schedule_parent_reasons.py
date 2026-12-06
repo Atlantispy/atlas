@@ -175,7 +175,7 @@ class HandbackScheduleTests(unittest.TestCase):
         schedule.advance()
         self.assertEqual(schedule.scale, 32.0)
 
-        # Calibrated pending frontier trims startup + transfer + target ahead and clears _again.
+        # The parent keeps only the owed rows no worker could return first; the next goes out alone.
         session2 = _HandbackSession(workers=2, batch_seconds=20.0)
         schedule2 = Schedule(
             session=lambda: session2, estimate=lambda label: (1.0, 1.25),
@@ -200,9 +200,10 @@ class HandbackScheduleTests(unittest.TestCase):
         schedule2._retire_passed(session2)
         schedule2._later(session2, False, 0)
         self.assertIsNotNone(schedule2._again)
-        self.assertTrue(schedule2._dispatch_pending(session2))
-        self.assertIsNone(schedule2._again)
-        self.assertEqual(len(schedule2.pending), 0)
+        owed = len(schedule2.pending)
+        self.assertFalse(schedule2._dispatch_pending(session2))    # both workers are busy again
+        self.assertEqual(len(session2.launched[-1]['jobs']), 1)
+        self.assertLess(len(schedule2.pending), owed)
 
     def test_post_stop_negative_settlement_preserves_stop_reason_and_detail(self):
         now = [0.0]

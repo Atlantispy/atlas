@@ -53,8 +53,9 @@ session keeps its failures to itself except a worker that could not be
 confirmed stopped, and that one must reach the caller.
 
 Bounds: at most ``horizon`` requests ahead, ``workers`` running batches,
-twice as many held batches (four times for timed hand-backs and for a kept
-endpoint session, while it can fund one more), ``batch_jobs`` requests and ``capacity`` encoded
+twice as many held batches (four times for a kept endpoint session, and for
+timed hand-backs a quarter of the horizon if that is more, while it can fund
+one more), ``batch_jobs`` requests and ``capacity`` encoded
 bytes in one batch, and a fixed number of rows in its report. Estimates,
 seconds and decisions never enter an issued record, a receipt row, a measure
 or any identity.
@@ -751,7 +752,10 @@ class Schedule:
                 return self.limit if held < 4*self.workers and (not held or session.can_hold_batch()) else 0
             return self.limit if held < 2*self.workers else 0
         available = 2*self.workers*self.limit-sum(batch['left'] for batch in session.batches)
-        if available <= 0 or held >= 4*self.workers or (held and not session.can_hold_batch()):
+        # Finished timed batches wait for the parent with their workers free and one envelope between them:
+        # the session's funding and the answers still owed bound them long before this count does.
+        if (available <= 0 or held >= max(4*self.workers, self.horizon//4)
+                or (held and not session.can_hold_batch())):
             return 0
         return min(self.limit, available)
 
@@ -779,15 +783,20 @@ class Schedule:
             self._release_row(session, permanent)
 
     def _trim_frontier(self, session):
+        """Leave to the parent the owed rows it reaches before a worker could return each of them alone.
+
+        Returns the seconds until the parent reaches the first owed row that is kept, or None.
+        """
         lead = ((self.startup or self._figure('new', 'start') or 0.0)
                 + (self.transfer or self._figure('new', 'hand') or 0.0))
-        if self._times.figure((self.family, 'worker', 'slowdown')) is not None:
-            lead += self.target
         now = arrival = self.clock()
         for position, entry in enumerate(self.ahead, self.position):
-            if not self.pending or (position > self.position and arrival-now >= lead):
+            if not self.pending:
                 break
             if position == self.pending[0][1]:
+                price = self._price_member(entry, self.pending[0][2])
+                if position > self.position and arrival-now >= lead+entry[1]+(price[4] if price else 0.0):
+                    return arrival-now
                 self._release_row(session, 'lead-time frontier')
                 self._again = None
             held = entry[2]
@@ -833,9 +842,12 @@ class Schedule:
                 if refusal is not None:
                     return self._recover(session, *refusal)
             self._price(session)
-            self._trim_frontier(session)
+            reach = self._trim_frontier(session)
             if not self.pending:
                 break
+            # A batch of owed rows is back before the parent reaches its first row, or is that row alone.
+            lead = ((self.startup or self._figure('new', 'start') or 0.0)
+                    + (self.transfer or self._figure('new', 'hand') or 0.0))
             chosen, contributions, shared, size, cost, prefix_sum = [], [], set(), 0, 0.0, 0.0
             try:
                 for row in self.pending:
@@ -844,6 +856,8 @@ class Schedule:
                     added = sum(amount for identity, amount in sizes if identity not in shared)
                     plain, exact, pref, high, expected, avoided, _, _ = self._price_member(entry, row[2])
                     if not self._batch_fits(len(chosen), size, added, cost, prefix_sum, expected, pref, job_limit):
+                        break
+                    if chosen and reach is not None and lead+cost+prefix_sum+expected+pref > reach:
                         break
                     chosen.append(row)
                     contributions.append((plain, exact, pref, high, expected, avoided))

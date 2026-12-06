@@ -51,7 +51,7 @@ from atlas_tectonics.integration.parallel.binding import (_BATCH_SCHEMA as BATCH
     _batch_worker_complete as _bound_batch_complete, _worker_complete)
 from atlas_tectonics.integration.parallel.owner import RevocableOwner
 from atlas_tectonics.integration.parallel.results import (FitWitness, MeasureHint, SlotLease,
-    _owner_price, raw_capacity)
+    _CompletedEnvelopePool, _owner_price, raw_capacity)
 from atlas_tectonics.integration.geometry.volume_bounds import _Arena
 
 MAX_INPUT = 2 << 20
@@ -60,6 +60,7 @@ SCREEN_READ_WORKSPACE = 1 << 20     # above the store's streaming workspace for 
 MAX_RESULT = 1 << 20
 MAX_RECEIPT = 4 << 20
 PARENT_STORAGE = 64 << 20
+_MAX_BATCH_ANSWERS = (MAX_RECEIPT-65536)//2    # the most raw answer bytes one timed batch's receipt can carry
 CHILD_BASELINE = 496 << 20    # 256 MiB of process and 240 MiB for a full rotation table above the 16 MiB it had
 # A kept worker idling a little over its baseline is not restarted for it; its batch allowance is the hard stop.
 RECYCLE_RSS_BYTES = CHILD_BASELINE+(32 << 20)
@@ -1719,7 +1720,7 @@ class _SharedPassSession:
         return self._shared.take_timings(self.pass_key)
 
     def can_hold_batch(self):
-        return self._shared.can_hold_batch()
+        return self._shared.can_hold_batch(kind=self.kind, batch_seconds=self.batch_seconds)
 
     def discard_returned(self, token):
         self._shared.discard_returned(token)
@@ -1797,6 +1798,7 @@ class BatchParallelSession(InterfaceParallelSession):
         self.wall, self.kind, self.workers, self.fraction = wall, kind, workers, budget_fraction
         self._width_text = G._qtext(G.W._q(max_width_m3))
         self.batches, self.members, self._facts = [], {}, {}
+        self._completed_pool = _CompletedEnvelopePool()    # used by timed interface batches only
         self._retained_inputs, self._retained_input_bytes, self._input_refs, self._input_seq = {}, 0, {}, 0
         # Only the rolling interface owner supplies this private execution limit.
         self.batch_seconds, self.handbacks, self.returned = batch_seconds, deque(), set()
@@ -1916,17 +1918,31 @@ class BatchParallelSession(InterfaceParallelSession):
         if self.owner is not None:
             total += self._owner_bytes
         total += sum(w.baseline.count for w in self.kept if w.baseline is not None)
-        for batch in self.batches:
-            if batch.get('fit') is not None:
-                total += batch['fit'].max_bytes
-            if batch.get('baseline') is not None:
-                total += batch['baseline'].count
-        return total
+        total += sum(batch['baseline'].count for batch in tuple(self.batches) if batch.get('baseline') is not None)
+        return total+self._fit_charge_totals()[0]
 
     def held_units(self):
         """Optional predicate units currently held on self.budget by this session."""
-        return sum(batch['fit'].max_units for batch in self.batches
-                   if batch.get('fit') is not None and batch['fit'].max_units is not None)
+        return self._fit_charge_totals()[1]
+
+    def _fit_charge_totals(self):
+        """(bytes, units) of the distinct envelopes the held batches have on self.budget."""
+        seen = {}
+        for batch in tuple(self.batches):
+            fit = batch.get('fit')
+            if fit is not None:
+                for owner, max_bytes, max_units in fit._live_charge_entries():
+                    seen.setdefault(id(owner), (max_bytes, 0 if max_units is None else max_units))
+        return sum(pair[0] for pair in seen.values()), sum(pair[1] for pair in seen.values())
+
+    def _timed_answer_bytes(self):
+        """Raw answer bytes the held timed batches retain, with the most each unreceived one may return."""
+        total = 0
+        for batch in tuple(self.batches):
+            if batch.get('kind') == 'interface' and batch.get('batch_seconds') is not None:
+                total += (batch.get('answer_cap', _MAX_BATCH_ANSWERS) if batch.get('answers') is None
+                          else batch.get('answer_bytes', 0))
+        return total
 
     def _resize_pool(self, workers):
         busy = any(batch['dispatch']._future is not None and not batch['dispatch']._future.done()
@@ -1986,6 +2002,7 @@ class BatchParallelSession(InterfaceParallelSession):
         for batch in tuple(self.batches):
             if batch.get('pass_key') == pass_key:
                 self.retire(batch)
+        self._completed_pool.retry_releases()
         with owner.condition:
             for token in [key for key, owner_key in self._returned_pass.items() if owner_key == pass_key]:
                 self._returned_pass.pop(token, None)
@@ -2147,18 +2164,26 @@ class BatchParallelSession(InterfaceParallelSession):
         self._returned_pass.pop(token, None)
 
     def _next_booking_need(self):
+        fit_bytes = self._fit_charge_totals()[0]
         if self.keep and not self._immediate_reuse:
             worker = next((kept for kept in self.kept if kept.batch is None), None)
-            held = PARENT_STORAGE+self.child_bytes*len(self.batches)+CHILD_BASELINE*len(self.kept)
+            held = PARENT_STORAGE+fit_bytes+CHILD_BASELINE*len(self.kept)
             return worker, held, self.child_bytes+(0 if worker is not None else CHILD_BASELINE)
-        held = PARENT_STORAGE+sum(self.child_bytes+batch['baseline'].count for batch in self.batches)
+        held = PARENT_STORAGE+fit_bytes+sum(
+            batch['baseline'].count for batch in tuple(self.batches) if batch.get('baseline') is not None)
         return None, held, self.child_bytes+CHILD_BASELINE
 
-    def can_hold_batch(self):
+    def can_hold_batch(self, *, kind=None, batch_seconds=_UNSET):
+        """The scheduler's forecast of the funding and answer checks that _start makes under the owner lock."""
         if self.owner is None or self.closed or self.budget is None or self.owner.state != 'ACTIVE':
             return False
         worker, held, need = self._next_booking_need()
         if self.keep and not self._immediate_reuse and worker is None and len(self.kept) >= self.workers:
+            return False
+        kind = self.kind if kind is None else kind
+        batch_seconds = self.batch_seconds if batch_seconds is _UNSET else batch_seconds
+        if (type(self) is BatchParallelSession and kind == 'interface' and batch_seconds is not None
+                and self._timed_answer_bytes()+_MAX_BATCH_ANSWERS > PARENT_STORAGE):
             return False
         ledger = self.budget._predicate_work
         units = None if ledger is None else ledger.available_bytes
@@ -2343,7 +2368,16 @@ class BatchParallelSession(InterfaceParallelSession):
         if held+need > self.fraction*(self.budget.available_bytes+held):
             self._record_stat(pass_key, 'refused')
             return None
-        fit = FitWitness.attempt(R, self.budget, self.child_bytes, self.units)
+        # Only this concrete producer establishes the fixed moving-interface shape.
+        # Volume/initial/pressure subclasses and walls retain the raw validating factory and their own envelopes.
+        interface = type(self) is BatchParallelSession and kind == 'interface' and batch_seconds is not None
+        if interface and self._timed_answer_bytes()+_MAX_BATCH_ANSWERS > PARENT_STORAGE:
+            # Under the owner lock: finished timed batches hold one envelope between them, so the raw
+            # answers they retain are bounded here and not by their number.
+            self._record_stat(pass_key, 'refused')
+            return None
+        fit = FitWitness.attempt(R, self.budget, self.child_bytes, self.units,
+                                 pool=self._completed_pool if interface else None)
         if fit is None:
             self._record_stat(pass_key, 'refused')
             return None
@@ -2355,9 +2389,6 @@ class BatchParallelSession(InterfaceParallelSession):
                     fit.release()
                     self._record_stat(pass_key, 'refused')
                     return None
-            # Only this concrete producer establishes the fixed moving-interface shape.
-            # Volume/initial/pressure subclasses and walls retain the raw validating factory.
-            interface = type(self) is BatchParallelSession and kind == 'interface' and batch_seconds is not None
             if interface:
                 self.stats.setdefault('returned', 0)
             factory = BatchBinding._create_owned if interface else BatchBinding.create
@@ -2399,6 +2430,8 @@ class BatchParallelSession(InterfaceParallelSession):
                 timeout=timeout, kind=kind, width_text=width_text,
                 batch_seconds=batch_seconds if kind == 'interface' else None, pass_key=pass_key,
                 answers=None, left=len(requests), failed=False, results=0, decided=0,
+                answer_bytes=0,
+                answer_cap=max(0, (MAX_RECEIPT-2*len(binding.encoded)-65536)//2) if interface else 0,
                 adopted=0, declined=0, avoided_seconds=0.0, avoided_estimates=None,
                 # waited seconds, first wait, parent CPU while waiting, worker's return: all a waiter
                 # or the pool's thread may hold of this batch.
@@ -2549,6 +2582,7 @@ class BatchParallelSession(InterfaceParallelSession):
         batch['left'] -= 1
         result, failed = None, False
         if type(answer) is bytes:
+            batch['answer_bytes'] = max(0, batch.get('answer_bytes', 0)-len(answer))
             adopt_begun = time.perf_counter()
             try:
                 if type(self) is BatchParallelSession and batch['kind'] == 'interface' and batch['batch_seconds'] is not None:
@@ -2640,6 +2674,8 @@ class BatchParallelSession(InterfaceParallelSession):
             self._record_stat(pass_key, 'decided', batch['decided'])
             if interface:
                 dispatch._consumed = batch['requests']
+            # The tally first: an unlocked reader that finds the answers finds their size with them.
+            batch['answer_bytes'] = sum(len(answer) for answer in answers if type(answer) is bytes)
             batch['answers'] = answers
             # result() consumed this Future once. Its raw receipt need not outlive acceptance.
             batch['dispatch']._future = None
@@ -2729,6 +2765,7 @@ class BatchParallelSession(InterfaceParallelSession):
         batch['fit'].release()
         if batch['baseline'] is not None:    # never a kept worker's baseline
             batch['baseline'].close()
+        batch['answer_bytes'] = 0
         self.batches = [held for held in self.batches if held is not batch]
         for token in batch['tokens']:
             if self.members.get(token, (None,))[0] is batch:
@@ -2898,6 +2935,7 @@ class BatchParallelSession(InterfaceParallelSession):
             self._retired_pools.pop().shutdown(wait=True, cancel_futures=True)
         for batch in tuple(self.batches):
             self._finish(batch)
+        self._completed_pool.retry_releases()
         for worker in self.kept:
             if worker.baseline is not None:
                 worker.baseline.close()

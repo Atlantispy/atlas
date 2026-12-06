@@ -224,6 +224,149 @@ def _complete_request(request):
     return request_fields(request)
 
 
+def _return_envelope(resources, charges, tickets, max_bytes, max_units):
+    """Return one envelope's unit and byte charges. The tickets make a retry after an interruption exact."""
+    byte_charge, unit_charge = charges
+    if unit_charge is not None:
+        resources._release(unit_charge, max_units, _ticket=tickets[1])
+        with resources._BudgetLocks([node for node, _ in unit_charge]):
+            for node, _ in unit_charge:
+                node._settle()
+    resources._release(byte_charge, max_bytes, _ticket=tickets[0])
+
+
+class _CompletedEnvelope:
+    """One full (max_bytes, max_units) charge shared by the finished batches that hold it.
+
+    A finished batch's worker allocates nothing more, and the parent claims
+    one answer at a time, so one live envelope funds every such claim. Holders
+    are per-witness tokens: dropping one twice is the same as dropping it once.
+    """
+    __slots__ = ('resources', 'budget', 'max_bytes', 'max_units', '_charges', '_tickets',
+                 '_lock', '_release_lock', '_holders', '_cleaned')
+
+    def __init__(self, resources, budget, max_bytes, max_units, charges, tickets, holder_token):
+        self.resources, self.budget = resources, budget
+        self.max_bytes, self.max_units = max_bytes, max_units
+        self._charges, self._tickets = charges, tickets
+        self._lock, self._release_lock = threading.Lock(), threading.Lock()
+        self._holders, self._cleaned = {holder_token}, False
+
+    def _acquire_for(self, witness):
+        """Add the witness as a holder and bind it, or False if this envelope has no holder left."""
+        token = witness._shared_token
+        with self._lock:
+            if not self._holders or self._cleaned:
+                return False
+            try:
+                self._holders.add(token)
+                witness._shared = self
+                witness.completed = True    # last: never completed without its envelope
+            except BaseException:
+                witness.completed = False
+                witness._shared = None
+                self._holders.discard(token)
+                raise
+            return True
+
+    def holds(self, holder_token):
+        with self._lock:
+            return holder_token in self._holders and not self._cleaned
+
+    def is_live(self):
+        with self._lock:
+            return bool(self._holders) and not self._cleaned
+
+    def is_cleaned(self):
+        with self._lock:
+            return self._cleaned
+
+    def drop_holder(self, holder_token):
+        with self._lock:
+            self._holders.discard(holder_token)
+            release_now = not self._holders and not self._cleaned
+        if release_now:
+            self._release_charges()
+
+    def retry_release(self):
+        """Finish a release that was interrupted after the last holder left."""
+        with self._lock:
+            release_now = not self._holders and not self._cleaned
+        if release_now:
+            self._release_charges()
+
+    def _release_charges(self):
+        with self._release_lock:
+            with self._lock:
+                if self._holders or self._cleaned:
+                    return
+            _return_envelope(self.resources, self._charges, self._tickets, self.max_bytes, self.max_units)
+            with self._lock:
+                if not self._holders:
+                    self._cleaned = True
+
+
+class _CompletedEnvelopePool:
+    """A session's finished-batch envelopes, one per (budget, max_bytes, max_units)."""
+    __slots__ = ('_lock', '_active', '_retired')
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._active = {}
+        self._retired = []    # no holder left, release interrupted
+
+    def complete_witness(self, witness):
+        """Join the live envelope or make the witness's own charge that envelope; the caller holds its guard.
+
+        True when the witness joined and must now return its own duplicate
+        charge. No admission is made, and no holder exists that its witness
+        does not know of.
+        """
+        key = (id(witness.budget), witness.max_bytes, witness.max_units)
+        with self._lock:
+            if witness._shared is not None:
+                witness.completed = True    # a retry after the transfer was committed
+                return witness._own_held
+            current = self._active.get(key)
+            if current is not None and current._acquire_for(witness):
+                return True
+            candidate = _CompletedEnvelope(witness.resources, witness.budget, witness.max_bytes, witness.max_units,
+                                           witness._charges, witness._tickets, witness._shared_token)
+            retired = False
+            try:
+                if current is not None and not current.is_cleaned():
+                    self._retired.append(current)
+                    retired = True
+                self._active[key] = candidate
+                witness._shared = candidate
+                witness._own_held = False
+                witness.completed = True    # last: never completed without its envelope
+            except BaseException:
+                witness.completed = False
+                witness._own_held = True
+                witness._shared = None
+                if current is None:
+                    self._active.pop(key, None)
+                else:
+                    self._active[key] = current
+                if retired and self._retired and self._retired[-1] is current:
+                    self._retired.pop()
+                raise
+            return False
+
+    def retry_releases(self):
+        """Finish any release that was interrupted after its last holder left."""
+        with self._lock:
+            candidates = list(self._active.values())+list(self._retired)
+        for envelope in candidates:
+            envelope.retry_release()
+        with self._lock:
+            self._retired = [envelope for envelope in self._retired if not envelope.is_cleaned()]
+            for key, envelope in list(self._active.items()):
+                if envelope.is_cleaned():
+                    del self._active[key]
+
+
 class FitWitness:
     """Optional envelope of E bytes (and U predicate units) on every ancestor.
 
@@ -237,7 +380,7 @@ class FitWitness:
     predicate returns are settled before the callback may drop its prepaid
     parent storage, which funds these byte/unit return receipts.
     """
-    def __init__(self, resources, budget, max_bytes, max_units, byte_charge, unit_charge):
+    def __init__(self, resources, budget, max_bytes, max_units, byte_charge, unit_charge, *, pool=None):
         self.resources, self.budget = resources, budget
         self.max_bytes, self.max_units = max_bytes, max_units
         self._charges = byte_charge, unit_charge
@@ -245,9 +388,12 @@ class FitWitness:
                          None if unit_charge is None else resources._ReturnTicket(unit_charge))
         self.guard = threading.Lock()
         self._live, self.completed = True, False
+        # With a pool, a completed witness is backed by the pool's one envelope and not by its own charge.
+        self._pool, self._own_held, self._shared = pool, True, None
+        self._shared_token = None if pool is None else object()
 
     @classmethod
-    def attempt(cls, resources, budget, max_bytes, max_units=None):
+    def attempt(cls, resources, budget, max_bytes, max_units=None, *, pool=None):
         """None means no worker for this request; never a refusal or an error."""
         # A1: an overridden or subclassed ledger changes how _Arena admits
         # (cumulative lease versus stacked reservations); no witness for it.
@@ -278,7 +424,7 @@ class FitWitness:
                 resources._release(charged, max_bytes)
                 return None
         try:
-            return cls(resources, budget, max_bytes, max_units, charged, units)
+            return cls(resources, budget, max_bytes, max_units, charged, units, pool=pool)
         except BaseException:
             # No witness owns either admission until construction succeeds.
             resources._release(charged, max_bytes)
@@ -289,34 +435,59 @@ class FitWitness:
     def complete(self):
         """The child body returned successfully under this envelope."""
         with self.guard:
-            self.completed = self._live
-            return self.completed
+            if not self._live:
+                self.completed = False
+                return False
+            if self._pool is None:
+                self.completed = True
+                return True
+            if self._shared is None and self.completed:
+                return True
+            if self._pool.complete_witness(self):
+                self._release_own()
+            return True
 
     @property
     def live(self):
-        return self._live and self.completed
+        shared = self._shared
+        return self._live and self.completed and (shared is None or shared.holds(self._shared_token))
 
     def covers(self, budget):
         # Call with guard held: release() flips _live under the same guard
-        # BEFORE it returns the charges, so True means E is still charged.
-        return self._live and self.completed and budget is self.budget
+        # BEFORE it returns the charges, so True means E is still charged,
+        # by this witness or by the envelope it holds.
+        return self._live and self.completed and budget is self.budget and (
+            self._shared is None or self._shared.holds(self._shared_token))
 
     def admits_work(self, units):
         """A result reporting more work than the envelope cannot be its child's."""
         return units <= self.max_units if self.max_units is not None else 32*units <= self.max_bytes
+
+    def _release_own(self):
+        # Guard held. An interrupted return leaves _own_held set, and the tickets make the retry exact.
+        if not self._own_held:
+            return
+        _return_envelope(self.resources, self._charges, self._tickets, self.max_bytes, self.max_units)
+        self._own_held = False
 
     def release(self):
         with self.guard:
             # Disable adoption immediately, but retain both cumulative return
             # receipts until cleanup has been completed or explicitly retried.
             self._live = False
-            byte_charge, unit_charge = self._charges
-            if unit_charge is not None:
-                self.resources._release(unit_charge, self.max_units, _ticket=self._tickets[1])
-                with self.resources._BudgetLocks([node for node, _ in unit_charge]):
-                    for node, _ in unit_charge:
-                        node._settle()
-            self.resources._release(byte_charge, self.max_bytes, _ticket=self._tickets[0])
+            self._release_own()
+            if self._shared is not None:
+                self._shared.drop_holder(self._shared_token)
+
+    def _live_charge_entries(self):
+        """(owner, max_bytes, max_units) of each charge this witness still has on the budget."""
+        with self.guard:
+            entries = []
+            if self._own_held:
+                entries.append((self, self.max_bytes, self.max_units))
+            if self._shared is not None and self._shared.holds(self._shared_token):
+                entries.append((self._shared, self.max_bytes, self.max_units))
+            return entries
 
 
 class FundedMeasure:
