@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev188 - 2026-12-06
+
+- Record seven always-on telemetry-only kept-worker batch phase timings (`binding`, `inputs`, `support`, `body`, `completion`, `write`, `collect`) in worker `resource.json` and per-pass `summary()['worker_phase_seconds']` across `dispatch.py`, `component_volume_parallel.py`, and `selection.py`, clamping `completion` at `0.0`, rejecting negative phase reports on the parent, booking volume-batch setup and refused-call time without altering scheduling `body_seconds`, and keeping per-batch decision rows flat scalars.
+
 ## 0.1.0.dev187 - 2026-12-06
 
 - Borrow unchanged graph fields (including `physical_measure_receipts`) directly from the packed `spatial_graph` `RecordRef` in `exchange_record_patch.finish_proposal` whenever the weakref-matched originating `SpatialALEGraph` and `_graph_span`/`_delta_spans` match, recording exact `('cells', 'transfers', 'finite_inventory')` byte spans in `spatial_reservoir._proposal_bytes` (reusing the `cells` span in `finish_record`) and falling back cleanly to `proposal.record()` on differing origins, missing spans, or empty graphs.

@@ -1611,7 +1611,7 @@ class _Rolling:
             detail=None if self.reason is None else self.reason[1], schedule=None,
             started=0, jobs=0, results=0, decided=0, adopted=0, declined=0, refused=0, waits=0,
             peak_child_rss=0, peak_child_ledger=0, last_error=None, batches=[],
-            worker_batches_reporting=0, worker_batches_total=0, worker_filters=None)
+            worker_batches_reporting=0, worker_batches_total=0, worker_filters=None, worker_phase_seconds=None)
         if schedule is not None:
             planned = schedule.report()
             if planned['stopped'] == 'session not opened' and self.notes:
@@ -1623,6 +1623,7 @@ class _Rolling:
             stats = session.stats
             finished, reporting, sums = session.worker_exact
             names = _Automatic._counter_names()
+            report.update(worker_phase_seconds=dict(getattr(session, 'worker_phases', None) or {}) or None)
             report.update(worker_batches_reporting=reporting, worker_batches_total=finished,
                           worker_filters=dict(zip(names, sums or [0]*len(names))) if reporting else None)
             report.update(started=stats['started'], jobs=stats['jobs'], results=stats['results'],

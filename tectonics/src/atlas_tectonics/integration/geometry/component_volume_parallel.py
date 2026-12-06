@@ -49,19 +49,28 @@ def component_answers(requests, inputs, new_ledger, room, observed):
                     answers.extend(['declined'] * (len(requests)-len(answers)))
                     return answers
                 if identity != request['support_id']:
-                    finish()
-                    ledger = new_ledger()
-                    support = P._support(inputs[request['support_id']], request['support_id'], ledger)
-                    baseline = ledger.reserved_bytes + 4096 + support.decoded_capacity
-                    queries = ComponentVolumeQueries(support, budget=ledger)
-                    queries.__enter__()
-                    identity = support.support_id
+                    begun = time.perf_counter()
+                    try:
+                        finish()
+                        ledger = new_ledger()
+                        support = P._support(inputs[request['support_id']], request['support_id'], ledger)
+                        baseline = ledger.reserved_bytes + 4096 + support.decoded_capacity
+                        queries = ComponentVolumeQueries(support, budget=ledger)
+                        queries.__enter__()
+                        identity = support.support_id
+                    finally:
+                        observed['support'] = observed.get('support', 0.0)+time.perf_counter()-begun
                 begun = time.perf_counter()
-                # initpar r1 (T/ck/transforms/initpar_r1.py): the initial family carries its relative error.
-                relative = G.W._decode(request['relative_error']) if 'relative_error' in request else None
-                raw = queries.measure(request['logical_cell_id'], endpoint=request['endpoint'],
-                    max_width_m3=G.W._decode(request['max_width_m3']), max_leaves=request['max_leaves'],
-                    positive_witness=True, relative_error=relative)._json
+                try:
+                    # initpar r1 (T/ck/transforms/initpar_r1.py): the initial family carries its relative error.
+                    relative = G.W._decode(request['relative_error']) if 'relative_error' in request else None
+                    raw = queries.measure(request['logical_cell_id'], endpoint=request['endpoint'],
+                        max_width_m3=G.W._decode(request['max_width_m3']), max_leaves=request['max_leaves'],
+                        positive_witness=True, relative_error=relative)._json
+                except ValueError:
+                    # body_seconds stays the answered calls' time; the refused call is still not completion time.
+                    observed['refused'] = observed.get('refused', 0.0)+time.perf_counter()-begun
+                    raise
                 observed['body'] += time.perf_counter()-begun
                 if len(raw) > P.MAX_RESULT or 2*len(raw)+256 > room:
                     answers.append('declined')

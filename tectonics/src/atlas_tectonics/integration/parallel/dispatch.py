@@ -224,8 +224,11 @@ def _exact_counts_since(before):
     return [new-old for new, old in zip(after, before or [0]*len(after))]
 
 
+_PHASES = frozenset(('binding', 'inputs', 'support', 'body', 'completion', 'write', 'collect'))
+
+
 def _resource_report(directory, process, body_seconds=None, ledger_peak=None, *, batch=None, leaf_route=None,
-                     exact_counts=None, worker_cpu_seconds=None):
+                     exact_counts=None, worker_cpu_seconds=None, phase_seconds=None):
     memory = process.memory_info()
     report = dict(pid=process.pid, create_time=process.create_time(),
         rss=memory.rss, peak_rss=getattr(memory, 'peak_wset', memory.rss))
@@ -237,6 +240,8 @@ def _resource_report(directory, process, body_seconds=None, ledger_peak=None, *,
         report['body_seconds'] = body_seconds
     if worker_cpu_seconds is not None:
         report['worker_cpu_seconds'] = worker_cpu_seconds
+    if phase_seconds is not None:
+        report['phase_seconds'] = phase_seconds    # where the batch's wall time went, for the report only
     if ledger_peak is not None:
         # The largest accounted peak of a batch's child ledgers: for the report only.
         report['ledger_peak'] = ledger_peak
@@ -453,17 +458,25 @@ def _complete(directory, binding_bytes, requests, inputs, context, observed, *, 
                     if held is not None:
                         observed['peak'] = max(observed['peak'], held[1].statistics()['peak_reserved_bytes'])
                     held = None
-                    ledger = new_ledger()
-                    # Reissued support retention is inside E too, as for a one-job worker.
-                    support = _support(inputs[pair[0]], pair[0], ledger)
-                    other = None if pair[1] is None else _support(inputs[pair[1]], pair[1], ledger)
-                    held = pair, ledger, support, other, ledger.reserved_bytes
+                    begun = time.perf_counter()
+                    try:
+                        ledger = new_ledger()
+                        # Reissued support retention is inside E too, as for a one-job worker.
+                        support = _support(inputs[pair[0]], pair[0], ledger)
+                        other = None if pair[1] is None else _support(inputs[pair[1]], pair[1], ledger)
+                        held = pair, ledger, support, other, ledger.reserved_bytes
+                    finally:
+                        observed['support'] = observed.get('support', 0.0)+time.perf_counter()-begun
                 begun = time.perf_counter()
                 try:
                     raw = _call(held[2], held[3], request, held[1])._json
                 except ValueError:
+                    spent = time.perf_counter()-begun
                     if not wall and batch_seconds is not None:
-                        observed['body'] += time.perf_counter()-begun
+                        observed['body'] += spent
+                    else:
+                        # The scheduling figure keeps its meaning; the refused call is still not completion time.
+                        observed['refused'] = observed.get('refused', 0.0)+spent
                     raise
                 observed['body'] += time.perf_counter()-begun
                 if wall and (b'"exact_zero_normal_flux":' in raw or b'"exact_zero_wall_measure":' in raw):
@@ -486,9 +499,11 @@ def _complete(directory, binding_bytes, requests, inputs, context, observed, *, 
     else:
         receipt = _bound_batch_complete(_binding, _record, context=context,
             requests=requests, run=run)
+    begun = time.perf_counter()
     with (directory/'result.json').open('xb') as stream:
         stream.write(receipt)
     W.save_pose_memo(directory/W.pose_memo_added_file, held)
+    observed['write'] = time.perf_counter()-begun
 
 
 def _kept_worker(home, process):
@@ -504,6 +519,7 @@ def _kept_worker(home, process):
     from atlas_tectonics.integration.reuse import ExecutionContext
     with ExecutionContext('reference') as context:
         for line in sys.stdin.buffer:          # end of input: the parent has finished with this worker, or is gone
+            marks = [time.perf_counter()]
             directory = Path(line.rstrip(b'\r\n').decode('utf8')).resolve()
             gc.collect()
             binding_bytes = _mapped_read(directory/'binding.json', MAX_RECEIPT)
@@ -515,16 +531,27 @@ def _kept_worker(home, process):
                 binding, record = BatchBinding._read(binding_bytes, record)
                 requests = record['requests']
             cpu_start = time.process_time()
+            marks.append(time.perf_counter())
             inputs = _read_inputs(directory, requests)
+            marks.append(time.perf_counter())
             observed, counted = dict(body=0.0, peak=0), _exact_counts()
             _complete(directory, binding_bytes, requests, inputs, context, observed,
                       batch_seconds=record.get('batch_seconds'), _binding=binding, _record=record)
+            marks.append(time.perf_counter())
             # V-1: the figure the recycle rule reads is taken after the batch is dropped and collected.
             del binding_bytes, requests, inputs, record, binding
             gc.collect()
+            marks.append(time.perf_counter())
+            support, write = observed.get('support', 0.0), observed.get('write', 0.0)
+            body = observed['body']+observed.get('refused', 0.0)
+            # binding: collect, read and check the request; completion: the issuer's checks and receipt encoding.
+            phases = {'binding': marks[1]-marks[0], 'inputs': marks[2]-marks[1], 'support': support, 'body': body,
+                      'completion': max(0.0, marks[3]-marks[2]-support-body-write), 'write': write,
+                      'collect': marks[4]-marks[3]}
             try:
                 _resource_report(home, process, observed['body'], observed['peak'], batch=directory.name,
-                                 leaf_route=_j3_route_result, exact_counts=_exact_counts_since(counted), worker_cpu_seconds=time.process_time()-cpu_start)
+                                 leaf_route=_j3_route_result, exact_counts=_exact_counts_since(counted),
+                                 worker_cpu_seconds=time.process_time()-cpu_start, phase_seconds=phases)
             except Exception:
                 pass    # the completion is already verified
             with (directory/'done').open('xb'):
@@ -542,7 +569,7 @@ class _Child:
         self.kept, self.batch, self.baseline, self.rss, self.bad_end = kept, None, None, None, None
         self._served_batch = None
         self._leaf_cache = leaf_cache
-        self.leaf_route = self.exact_counts = self.worker_cpu_seconds = None
+        self.leaf_route = self.exact_counts = self.worker_cpu_seconds = self.phase_seconds = None
         self._retire = False
         self.stop_seconds = 0.0
         # None surveys the whole system in every round, as the one-job routes always did.
@@ -661,6 +688,10 @@ class _Child:
         if (type(cpu) in (int, float) and 0 <= cpu < 1 << 62
                 and current_batch):
             self.worker_cpu_seconds = float(cpu)
+        phases = record.get('phase_seconds')
+        if (current_batch and type(phases) is dict and set(phases) == _PHASES
+                and all(type(spent) in (int, float) and 0 <= spent <= 1e9 for spent in phases.values())):
+            self.phase_seconds = {name: float(phases[name]) for name in sorted(_PHASES)}
         counted = record.get('exact_counts')
         # Two shapes only: [] (that module never loaded there) or every named counter. A partial
         # vector is no report, so it cannot pass as coverage.
@@ -831,6 +862,7 @@ class _Child:
         started, launched = time.monotonic(), time.perf_counter()
         self.peak_rss, self.rss = 0, None
         self.body_seconds = self.ledger_peak = self.leaf_route = self.exact_counts = self.worker_cpu_seconds = None
+        self.phase_seconds = None
         try:
             if self.process is None:
                 numba_cache_dir, j3_cache_key = self._leaf_cache
@@ -1533,6 +1565,7 @@ class _Served:
         self.worker, self.path = worker, path
         self.done = threading.Event()
         self.elapsed = self.body_seconds = self.ledger_peak = self.leaf_route = self.exact_counts = self.worker_cpu_seconds = None
+        self.phase_seconds = None
         self.peak_rss, self.stop_seconds = 0, 0.0
 
     def run(self, binding_bytes):
@@ -1544,7 +1577,7 @@ class _Served:
         finally:
             self.elapsed, self.body_seconds, self.peak_rss = worker.elapsed, worker.body_seconds, worker.peak_rss
             self.ledger_peak = worker.ledger_peak
-            self.worker_cpu_seconds = worker.worker_cpu_seconds
+            self.worker_cpu_seconds, self.phase_seconds = worker.worker_cpu_seconds, worker.phase_seconds
             self.leaf_route, self.exact_counts = worker.leaf_route, worker.exact_counts
 
     def stop(self):
@@ -1593,6 +1626,10 @@ class _SharedPassSession:
     @property
     def worker_exact(self):
         return self._bucket['worker_exact']
+
+    @property
+    def worker_phases(self):
+        return self._bucket['worker_phases']
 
     @property
     def wait_cpu(self):
@@ -1813,6 +1850,7 @@ class BatchParallelSession(InterfaceParallelSession):
         # [batches finished, batches that reported, their sums]. A batch that did not report is
         # missing from the sums, never a zero in them.
         self.worker_exact = [0, 0, []]
+        self.worker_phases = {}    # the reporting workers' phase seconds, summed; 'batches' counts those reports
         self.on_wait = self.on_finish = None
         self._pass_callbacks, self._pass_data = {}, {}
         self.cause = None       # why the session revoked itself, if it did
@@ -1844,6 +1882,7 @@ class BatchParallelSession(InterfaceParallelSession):
                 stats=stats,
                 seconds=dict(launch=0.0, receive=0.0, adopt=0.0, waited=0.0, recycle=0.0),
                 waits=0, rows=deque(maxlen=BATCH_ROWS), wait_cpu=0.0, worker_exact=[0, 0, []],
+                worker_phases={},
                 refused_launch_seconds=0.0, last_error=None)
         if batch_seconds is not None:
             bucket['stats'].setdefault('returned', 0)
@@ -2801,6 +2840,11 @@ class BatchParallelSession(InterfaceParallelSession):
             total[2].extend([0]*(len(counted)-len(total[2])))
             for at, count in enumerate(counted):
                 total[2][at] += count
+        phases = getattr(child, 'phase_seconds', None)
+        if phases is not None:
+            spent = self.worker_phases if bucket is None else bucket['worker_phases']
+            for name, seconds in (*phases.items(), ('batches', 1)):
+                spent[name] = spent.get(name, 0)+seconds
         self.rows.append(row)
         if bucket is not None:
             bucket['rows'].append(row)
