@@ -1,7 +1,7 @@
 # Release policy: reviewed source integration, qualification pending
 
-Plan39 is partly implemented. Release is **not the default** and issue #67 remains
-open. This source selection connects the policy changes to the existing store,
+Plan39 is partly implemented. This folder records the state at that hand-over. Issue #67 has since been closed:
+`dev90` removed the separate execution modes. This source selection connects the policy changes to the existing store,
 publication, parent/worker and checkpoint consumers. It is not a qualified release
 package, an installed application update or permission to run an interval.
 

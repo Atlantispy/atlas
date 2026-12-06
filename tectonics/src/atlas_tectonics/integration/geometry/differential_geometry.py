@@ -1190,8 +1190,10 @@ def _wp23_fraction(value):
 
 
 def _wp23_scale(interval, factor):
-    values = (interval[0]*factor, interval[1]*factor)
-    return min(values), max(values)
+    # interval is ordered (lo <= hi), so the factor's sign orders the products.
+    if factor >= 0:
+        return interval[0]*factor, interval[1]*factor
+    return interval[1]*factor, interval[0]*factor
 
 
 def _wp23_cross_fixed(fixed, box):
@@ -1209,10 +1211,18 @@ def _wp23_basis(degree, a, b):
     if a == b:
         return tuple(a**k for k in range(degree+1))
     width = b-a
-    power = tuple(tuple(mpq(math.comb(k, j))*a**(k-j)*width**j for k in range(j, degree+1))
-                  for j in range(degree+1))
-    bernstein = tuple(tuple(mpq(1) if j == degree else mpq(math.comb(j, k), math.comb(degree, k))
-                            for k in range(j+1)) for j in range(degree+1))
+    widths = tuple(width**j for j in range(degree+1))
+    if a == 0:
+        # a**(k-j) is zero for k > j, so each row keeps only its k == j weight.
+        power = tuple((w,) for w in widths)
+    else:
+        powers = tuple(a**i for i in range(degree+1))
+        power = tuple(tuple(mpq(math.comb(k, j))*powers[k-j]*widths[j] for k in range(j, degree+1))
+                      for j in range(degree+1))
+    # Rows 0..degree-1, weights k = 1..j: the k == 0 weight and all of row `degree` are 1.
+    choose = (None, *(math.comb(degree, k) for k in range(1, degree)))   # only k = 1..degree-1 is read
+    bernstein = tuple(tuple(mpq(math.comb(j, k), choose[k]) for k in range(1, j+1))
+                      for j in range(degree))
     return power, bernstein
 
 
@@ -1231,17 +1241,24 @@ def _wp23_bernstein(coefficients, a, b, basis=None):
     weights, bernstein = basis
     power = []
     for j in range(degree+1):
-        low = high = mpq(0)
-        for k, factor in enumerate(weights[j], j):
-            p = _wp23_scale(coefficients[k], factor)
+        row = weights[j]            # weights for k = j..degree (only k == j when a == 0)
+        low, high = _wp23_scale(coefficients[j], row[0])
+        for i in range(1, len(row)):
+            p = _wp23_scale(coefficients[j+i], row[i])
             low += p[0]; high += p[1]
         power.append((low, high))
     lows, highs = [], []
     for j in range(degree+1):
-        low = high = mpq(0)
-        for k, factor in enumerate(bernstein[j]):
-            p = _wp23_scale(power[k], factor)
-            low += p[0]; high += p[1]
+        # Every weight is positive (no reordering); unit weights are not stored (see _wp23_basis).
+        low, high = power[0]
+        if j == degree:
+            for k in range(1, j+1):
+                low += power[k][0]; high += power[k][1]
+        else:
+            row = bernstein[j]
+            for k in range(1, j+1):
+                factor = row[k-1]
+                low += power[k][0]*factor; high += power[k][1]*factor
         lows.append(low); highs.append(high)
     return min(lows), max(highs)
 
@@ -1289,7 +1306,9 @@ def _wp23_rotation_compute(vector, omega, a, b, level, arena, charges, reserves=
         if reserves is not None:
             reserves.append(reserve_size)
         with budget.reserve(reserve_size, category='i03-physical-volume'):
-            term = tuple((lo/(order+1), hi/(order+1)) for lo, hi in _wp23_cross_fixed(w, term))
+            # Orders 0 and 1 are the cross products already taken for the inactive test.
+            term = tuple((lo/(order+1), hi/(order+1)) for lo, hi in (
+                first if order == 0 else second if order == 1 else _wp23_cross_fixed(w, term)))
             terms.append(term)
             major = following
             order += 1

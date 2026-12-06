@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev196 - 2026-12-06
+
+- Speed up exact `gmpy2.mpq` rational rotation and Bernstein enclosures in `differential_geometry.py` (`_wp23_scale`, `_wp23_basis`, `_wp23_bernstein`, `_wp23_rotation_compute`): order scaled interval endpoints by factor sign instead of `min`/`max` comparisons, reuse the already-computed `first` and `second` cross products at Taylor orders 0 and 1 inside the existing reservation, compute `a == 0` power weights in `O(degree)` with precomputed `width**j` / `a**i` / `comb(degree, k)` tables, and omit unit Bernstein weights and slice copies in the second loop while keeping exact values, types, work charges, and reservations unchanged (40/40 exact parity on the retained IV2 contact batch; ~30% faster `_wp23_rotation_compute`, ~40% faster `_wp23_bernstein`).
+- Update `tectonics/optimisation/workbench/plan39/README.md` to reflect that issue #67 has been closed since `dev90` removed separate execution modes.
+
 ## 0.1.0.dev195 - 2026-12-06
 
 - Eliminate redundant work and unused exports in the pure-Rust moving-interface leaf-arena kernel (`tools/native/rust_mi_kernel/`, `mi_native_loader.py`, `atlas_mi_kernel.dll`, ABI v3): share unrounded limb multiply/divide/sqrt across both rounding directions with raw-equal corner collapse and single-pass inline max accumulation (`limbs.rs`); remove duplicate zero scans and guards in `arena.rs` step wrappers and redundant `outer`/`inner`/`flux` pre-clears; cache per-edge line zero flags, avoid cache-hit rehash/rewrite, and apply exact-safe zero-jet short-circuits in `clip.rs`; reuse cached `dx`/`dy`, `B*B`, `2A`, `-B`, per-disk `dot - r2`, per-disk projected arc vertices, and clamp classes in `annular.rs`; remove 7 uncalled DLL exports and unused `INVERSE_LIMBS`/`rotated_jets` code; consolidate duplicate constants and bitset helpers (`-D warnings -D unused`).
