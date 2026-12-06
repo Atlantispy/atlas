@@ -2,7 +2,7 @@
 
 use core::mem::{align_of, size_of};
 
-pub const ATLAS_MI_ABI_VERSION: u32 = 2;
+pub const ATLAS_MI_ABI_VERSION: u32 = 3;
 pub const ATLAS_MI_LIMB_BASE: i64 = 1_000_000_000;
 pub const ATLAS_MI_NLIMBS: usize = 9;
 pub const ATLAS_MI_REC_LEN: usize = 11;
@@ -61,6 +61,7 @@ pub const ATLAS_EDGE_RECT_END_MASK: u32 = 0x3 << 10;
 pub const ATLAS_GUARD_ZERO_START: u32 = 1 << 0;
 pub const ATLAS_GUARD_PLAIN: u32 = 1 << 1;
 pub const ATLAS_GUARD_ALREADY_IN_SIGNS: u32 = 1 << 2;
+pub const ATLAS_GUARD_SIGN_VAL: u32 = 1 << 3;
 
 // AtlasYieldReply.status codes and flags bits.
 pub const ATLAS_REPLY_OK: i32 = 0;
@@ -97,12 +98,6 @@ pub const ATLAS_MI_CONTRACT_DIGEST: [u8; 32] = [
     0x28, 0xf4, 0x51, 0x9b, 0x0d, 0xc6, 0x77, 0xe2,
 ];
 
-/// Return the locked 32-byte contract digest.
-#[inline]
-pub const fn contract_digest() -> [u8; 32] {
-    ATLAS_MI_CONTRACT_DIGEST
-}
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AtlasDec80Rec {
@@ -114,21 +109,8 @@ impl AtlasDec80Rec {
     pub const NEG_ZERO: Self = Self { v: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
     pub const ONE: Self = Self { v: [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0] };
     pub const TWO: Self = Self { v: [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0] };
-
-    #[inline]
-    pub const fn from_raw(v: [i64; ATLAS_MI_REC_LEN]) -> Self {
-        Self { v }
-    }
-
-    #[inline]
-    pub const fn sign(&self) -> i64 {
-        self.v[0]
-    }
-
-    #[inline]
-    pub const fn exp(&self) -> i64 {
-        self.v[1]
-    }
+    pub const FOUR: Self = Self { v: [0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0] };
+    pub const NEG_ONE: Self = Self { v: [1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0] };
 }
 
 #[repr(C)]
@@ -143,6 +125,10 @@ impl AtlasDecIv80 {
         lo: AtlasDec80Rec::ZERO,
         hi: AtlasDec80Rec::ZERO,
     };
+    pub const NEG_ZERO: Self = Self {
+        lo: AtlasDec80Rec::NEG_ZERO,
+        hi: AtlasDec80Rec::NEG_ZERO,
+    };
     pub const ONE: Self = Self {
         lo: AtlasDec80Rec::ONE,
         hi: AtlasDec80Rec::ONE,
@@ -151,11 +137,14 @@ impl AtlasDecIv80 {
         lo: AtlasDec80Rec::TWO,
         hi: AtlasDec80Rec::TWO,
     };
-
-    #[inline]
-    pub const fn from_pair(lo: AtlasDec80Rec, hi: AtlasDec80Rec) -> Self {
-        Self { lo, hi }
-    }
+    pub const FOUR: Self = Self {
+        lo: AtlasDec80Rec::FOUR,
+        hi: AtlasDec80Rec::FOUR,
+    };
+    pub const NEG_ONE: Self = Self {
+        lo: AtlasDec80Rec::NEG_ONE,
+        hi: AtlasDec80Rec::NEG_ONE,
+    };
 }
 
 #[repr(C)]
@@ -167,6 +156,10 @@ pub struct AtlasJet80 {
 impl AtlasJet80 {
     pub const ZERO: Self = Self {
         c: [AtlasDecIv80::ZERO; ATLAS_MI_N1],
+    };
+
+    pub const NEG_ZERO: Self = Self {
+        c: [AtlasDecIv80::NEG_ZERO; ATLAS_MI_N1],
     };
 
     pub const ONE: Self = Self {
@@ -232,27 +225,6 @@ impl AtlasEdgeBitset {
                 self.w[3] & other.w[3],
             ],
         }
-    }
-
-    #[inline]
-    pub const fn bit_or(&self, other: &Self) -> Self {
-        Self {
-            w: [
-                self.w[0] | other.w[0],
-                self.w[1] | other.w[1],
-                self.w[2] | other.w[2],
-                self.w[3] | other.w[3],
-            ],
-        }
-    }
-
-    #[inline]
-    pub const fn with_bit(mut self, bit: u32) -> Self {
-        if (bit as usize) < ATLAS_MI_MAX_EDGES {
-            let idx = (bit >> 6) as usize;
-            self.w[idx] |= 1u64 << (bit & 63);
-        }
-        self
     }
 
     #[inline]

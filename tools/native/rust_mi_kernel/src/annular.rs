@@ -46,6 +46,10 @@ const ARC_CALLER_POST_ARC: u8 = 2;
 const WORK_DISK_EDGE: u32 = 128 * 13 * 13;
 const WORK_DISK_BRANCH: u32 = 32 * 13 * 13;
 
+const CLAMP_ZERO: u8 = 0;
+const CLAMP_ONE: u8 = 1;
+const CLAMP_INTERIOR: u8 = 2;
+
 pub fn init_annular(hdr: &mut AtlasArenaHeader, poly_buf: u8, n_poly: u32) {
     let a = &mut hdr.ann;
     a.phase = PHASE_ENTRY;
@@ -55,10 +59,6 @@ pub fn init_annular(hdr: &mut AtlasArenaHeader, poly_buf: u8, n_poly: u32) {
     a.ran = 0;
     a.disk_idx = 0;
     a.rect_tag_count = 0;
-    jets::jet_zero(&mut a.outer0);
-    jets::jet_zero(&mut a.outer1);
-    jets::jet_zero(&mut a.inner0);
-    jets::jet_zero(&mut a.inner1);
 }
 
 #[inline]
@@ -81,23 +81,44 @@ fn load_vertex_into(
     ATLAS_OK
 }
 
-fn clamp_root_into(root: &AtlasJet80, out: &mut AtlasJet80, out_circle: &mut u8) -> i32 {
+fn clamp_root_into(
+    root: &AtlasJet80,
+    out: &mut AtlasJet80,
+    out_circle: &mut u8,
+    out_cls: &mut u8,
+) -> i32 {
     if jets::jet_is_zero(root) || limbs::iv_is_neg(&root.c[0]) {
         jets::jet_zero(out);
         *out_circle = 0;
+        *out_cls = CLAMP_ZERO;
         return ATLAS_OK;
     }
-    if jets::jet_equal(root, &ONE_JET) || limbs::rec_cmp(&root.c[0].lo, &ONE_IV.lo) > 0 {
-        *out = ONE_JET;
+    if jets::jet_equal(root, &AtlasJet80::ONE)
+        || limbs::rec_cmp(&root.c[0].lo, &AtlasDec80Rec::ONE) > 0
+    {
+        *out = AtlasJet80::ONE;
         *out_circle = 0;
+        *out_cls = CLAMP_ONE;
         return ATLAS_OK;
     }
-    if limbs::iv_is_pos(&root.c[0]) && limbs::rec_cmp(&root.c[0].hi, &ONE_IV.lo) < 0 {
+    if limbs::iv_is_pos(&root.c[0]) && limbs::rec_cmp(&root.c[0].hi, &AtlasDec80Rec::ONE) < 0 {
         *out = *root;
         *out_circle = 1;
+        *out_cls = CLAMP_INTERIOR;
         return ATLAS_OK;
     }
     ATLAS_BRANCH
+}
+
+#[inline]
+fn classify_clamped_jet(j: &AtlasJet80) -> u8 {
+    if jets::jet_is_zero(j) {
+        CLAMP_ZERO
+    } else if jets::jet_equal(j, &AtlasJet80::ONE) {
+        CLAMP_ONE
+    } else {
+        CLAMP_INTERIOR
+    }
 }
 
 fn start_arc_whole_edge(a: &mut AnnularFrame) {
@@ -178,7 +199,7 @@ fn step_sq_norm_coord(
     if *step == 2 {
         let (s0, s1) = limbs::iv_sgn_pair(coord_iv);
         if s0 <= 0 && s1 >= 0 {
-            tmp.lo = ZERO_REC;
+            tmp.lo = AtlasDec80Rec::ZERO;
         } else {
             limbs::rec_min(&left.lo, &right.lo, &mut tmp.lo);
         }
@@ -202,8 +223,8 @@ pub fn step_annular(
     loop {
         match hdr.ann.phase {
             PHASE_ENTRY => {
-                let top_pos = (hdr.cfg.flags & CFG_FLAG_TOP_R2_POS) != 0;
-                let bot_pos = (hdr.cfg.flags & CFG_FLAG_BOT_R2_POS) != 0;
+                let top_pos = (hdr.cfg.flags & ATLAS_CFG_TOP_R2_POS) != 0;
+                let bot_pos = (hdr.cfg.flags & ATLAS_CFG_BOT_R2_POS) != 0;
                 if hdr.ann.n_poly < 3 || (!top_pos && !bot_pos) {
                     jets::jet_zero(&mut hdr.ann.outer0);
                     jets::jet_zero(&mut hdr.ann.outer1);
@@ -216,7 +237,7 @@ pub fn step_annular(
                     return ATLAS_ERR_INVALID;
                 };
                 let mut tag_cnt: u32 = 0;
-                if (hdr.cfg.flags & CFG_FLAG_HAS_FIXED_RECT_COORDS) != 0 {
+                if (hdr.cfg.flags & ATLAS_CFG_HAS_FIXED_RECT_COORDS) != 0 {
                     for i in 0..n {
                         let act = verts[i].active;
                         for word in 0..4 {
@@ -226,9 +247,11 @@ pub fn step_annular(
                                 w &= w - 1;
                                 if k < hdr.cfg.num_edges {
                                     let f = hdr.cfg.edge_flags[k as usize];
-                                    if (f & EDGE_FLAG_RECT) != 0 {
-                                        let axis = (f >> 8) & 3;
-                                        let end = (f >> 10) & 3;
+                                    if (f & ATLAS_EDGE_IS_RECT) != 0 {
+                                        let axis = (f & ATLAS_EDGE_RECT_AXIS_MASK)
+                                            >> ATLAS_EDGE_RECT_AXIS_SHIFT;
+                                        let end = (f & ATLAS_EDGE_RECT_END_MASK)
+                                            >> ATLAS_EDGE_RECT_END_SHIFT;
                                         if axis < 2 && end < 2 {
                                             tag_cnt += 1;
                                         }
@@ -244,21 +267,21 @@ pub fn step_annular(
                 }
                 hdr.ann.rect_tag_count = tag_cnt;
                 clear_yield_req(out_req);
-                out_req.yield_code = YIELD_CIRCULAR_ENTER;
+                out_req.yield_code = ATLAS_YIELD_CIRCULAR_ENTER;
                 out_req.poly_count = hdr.ann.n_poly;
                 out_req.aux_u32 = tag_cnt;
                 hdr.ann.phase = PHASE_WAIT_ENTER;
-                return YIELD_CIRCULAR_ENTER;
+                return ATLAS_YIELD_CIRCULAR_ENTER;
             }
 
             PHASE_WAIT_ENTER => {
                 let Some(rep) = reply.take() else {
                     return ATLAS_ERR_INVALID;
                 };
-                if rep.status != REPLY_OK {
+                if rep.status != ATLAS_REPLY_OK {
                     return ATLAS_ERR_INVALID;
                 }
-                if (hdr.cfg.flags & CFG_FLAG_HAS_FIXED_RECT_COORDS) != 0
+                if (hdr.cfg.flags & ATLAS_CFG_HAS_FIXED_RECT_COORDS) != 0
                     && hdr.ann.rect_tag_count > 0
                 {
                     let n = hdr.ann.n_poly as usize;
@@ -274,9 +297,13 @@ pub fn step_annular(
                                 w &= w - 1;
                                 if k < hdr.cfg.num_edges {
                                     let f = hdr.cfg.edge_flags[k as usize];
-                                    if (f & EDGE_FLAG_RECT) != 0 {
-                                        let axis = ((f >> 8) & 3) as usize;
-                                        let end = ((f >> 10) & 3) as usize;
+                                    if (f & ATLAS_EDGE_IS_RECT) != 0 {
+                                        let axis = ((f & ATLAS_EDGE_RECT_AXIS_MASK)
+                                            >> ATLAS_EDGE_RECT_AXIS_SHIFT)
+                                            as usize;
+                                        let end = ((f & ATLAS_EDGE_RECT_END_MASK)
+                                            >> ATLAS_EDGE_RECT_END_SHIFT)
+                                            as usize;
                                         if axis < 2 && end < 2 {
                                             let old_slot = {
                                                 let Some(verts_r) = mem.poly_buf(hdr.ann.poly_buf)
@@ -336,14 +363,14 @@ pub fn step_annular(
             PHASE_DISK_START => {
                 if hdr.ann.disk_idx >= 2 {
                     clear_yield_req(out_req);
-                    out_req.yield_code = YIELD_CIRCULAR_EXIT;
+                    out_req.yield_code = ATLAS_YIELD_CIRCULAR_EXIT;
                     hdr.ann.phase = PHASE_WAIT_EXIT;
-                    return YIELD_CIRCULAR_EXIT;
+                    return ATLAS_YIELD_CIRCULAR_EXIT;
                 }
                 let r2_pos = if hdr.ann.disk_idx == 0 {
-                    (hdr.cfg.flags & CFG_FLAG_TOP_R2_POS) != 0
+                    (hdr.cfg.flags & ATLAS_CFG_TOP_R2_POS) != 0
                 } else {
-                    (hdr.cfg.flags & CFG_FLAG_BOT_R2_POS) != 0
+                    (hdr.cfg.flags & ATLAS_CFG_BOT_R2_POS) != 0
                 };
                 if !r2_pos {
                     if hdr.ann.disk_idx == 0 {
@@ -358,11 +385,11 @@ pub fn step_annular(
                 }
                 if hdr.ann.ran != 0 && hdr.ann.rect_tag_count > 0 {
                     clear_yield_req(out_req);
-                    out_req.yield_code = YIELD_DISK_TIGHTEN_WORK;
+                    out_req.yield_code = ATLAS_YIELD_DISK_TIGHTEN_WORK;
                     out_req.aux_u32 = hdr.ann.rect_tag_count * (2 * ATLAS_MI_N1 as u32);
                     out_req.aux_u32_b = hdr.ann.rect_tag_count;
                     hdr.ann.phase = PHASE_WAIT_TIGHTEN_WORK;
-                    return YIELD_DISK_TIGHTEN_WORK;
+                    return ATLAS_YIELD_DISK_TIGHTEN_WORK;
                 }
                 hdr.ann.phase = PHASE_DISK_BEGIN;
             }
@@ -371,7 +398,7 @@ pub fn step_annular(
                 let Some(rep) = reply.take() else {
                     return ATLAS_ERR_INVALID;
                 };
-                if rep.status != REPLY_OK {
+                if rep.status != ATLAS_REPLY_OK {
                     return ATLAS_ERR_INVALID;
                 }
                 hdr.ann.phase = PHASE_DISK_BEGIN;
@@ -379,6 +406,13 @@ pub fn step_annular(
 
             PHASE_DISK_BEGIN => {
                 let a = &mut hdr.ann;
+                if a.ran != 0 {
+                    let n = a.n_poly as usize;
+                    let flags = mem.ann_flags_mut();
+                    for i in 0..n {
+                        flags[i] &= !ANN_PER_DISK_MASK;
+                    }
+                }
                 a.ran = 1;
                 if a.disk_idx == 0 {
                     a.r2_iv = hdr.cfg.top_r2_iv;
@@ -389,6 +423,8 @@ pub fn step_annular(
                     a.r2_third_iv = hdr.cfg.bot_r2_third_iv;
                     a.radius_jet = hdr.cfg.bot_radius_jet;
                 }
+                make_constant_iv_jet(&a.r2_iv, &mut a.r2_jet);
+                a.r2_third_is_one = u8::from(limbs::iv_equal(&a.r2_third_iv, &AtlasDecIv80::ONE));
                 jets::jet_zero(&mut a.total0);
                 jets::jet_zero(&mut a.total1);
                 a.edge_idx = 0;
@@ -423,7 +459,7 @@ pub fn step_annular(
                 let Some(rep) = reply.take() else {
                     return ATLAS_ERR_INVALID;
                 };
-                if rep.status != REPLY_OK {
+                if rep.status != ATLAS_REPLY_OK {
                     return ATLAS_ERR_INVALID;
                 }
                 let a = &mut hdr.ann;
@@ -529,9 +565,9 @@ pub fn step_annular(
                     return ATLAS_ERR_INVALID;
                 };
                 let a = &mut hdr.ann;
-                if rep.status == REPLY_BOOL_TRUE {
+                if rep.status == ATLAS_REPLY_BOOL_TRUE {
                     start_arc_whole_edge(a);
-                } else if rep.status == REPLY_OK {
+                } else if rep.status == ATLAS_REPLY_OK {
                     a.sub_step = 0;
                     a.phase = PHASE_ROOTS;
                 } else {
@@ -548,9 +584,9 @@ pub fn step_annular(
 
             PHASE_CLAMP_ROOTS => {
                 let a = &mut hdr.ann;
-                let st0 = clamp_root_into(&a.root0, &mut a.lo, &mut a.lo_c);
+                let st0 = clamp_root_into(&a.root0, &mut a.lo, &mut a.lo_c, &mut a.lo_cls);
                 let st1 = if st0 == ATLAS_OK {
-                    clamp_root_into(&a.root1, &mut a.hi, &mut a.hi_c)
+                    clamp_root_into(&a.root1, &mut a.hi, &mut a.hi_c, &mut a.hi_cls)
                 } else {
                     st0
                 };
@@ -571,15 +607,16 @@ pub fn step_annular(
                 let Some(rep) = reply.take() else {
                     return ATLAS_ERR_INVALID;
                 };
-                if rep.status != REPLY_OK {
+                if rep.status != ATLAS_REPLY_OK {
                     return ATLAS_ERR_INVALID;
                 }
-                hdr.ann.sub_step = 0;
+                hdr.ann.iv_t0 = AtlasDecIv80::ZERO;
+                hdr.ann.sub_step = 2;
                 hdr.ann.phase = PHASE_ENDPOINT_POS;
             }
 
             PHASE_ENDPOINT_POS => {
-                let st = step_endpoint_positions(hdr, reply.take(), out_req);
+                let st = step_endpoint_positions(hdr, mem, reply.take(), out_req);
                 if st != ATLAS_OK {
                     return st;
                 }
@@ -587,7 +624,9 @@ pub fn step_annular(
 
             PHASE_AFTER_CLAMP => {
                 let a = &mut hdr.ann;
-                if jets::jet_equal(&a.lo, &a.hi) {
+                let equal = a.lo_cls == a.hi_cls
+                    && (a.lo_cls != CLAMP_INTERIOR || jets::jet_equal(&a.lo, &a.hi));
+                if equal {
                     start_arc_whole_edge(a);
                 } else {
                     a.sub_step = 0;
@@ -601,12 +640,12 @@ pub fn step_annular(
                 let dx = &mem.ann_jet_slice(mem.layout.ann_edge_dx_off)[idx];
                 let dy = &mem.ann_jet_slice(mem.layout.ann_edge_dy_off)[idx];
                 if a.sub_step == 0 {
-                    if jets::jet_is_zero(&a.lo) {
+                    if a.lo_cls == CLAMP_ZERO {
                         a.start_x = a.ax;
                         a.start_y = a.ay;
                         a.i_start = a.edge_idx;
                         a.sub_step = 4;
-                    } else if jets::jet_equal(&a.lo, &ONE_JET) {
+                    } else if a.lo_cls == CLAMP_ONE {
                         a.start_x = a.bx;
                         a.start_y = a.by;
                         a.i_start = a.j_idx;
@@ -670,12 +709,12 @@ pub fn step_annular(
                     a.sub_step = 4;
                 }
                 if a.sub_step == 4 {
-                    if jets::jet_is_zero(&a.hi) {
+                    if a.hi_cls == CLAMP_ZERO {
                         a.end_x = a.ax;
                         a.end_y = a.ay;
                         a.i_end = a.edge_idx;
                         a.sub_step = 8;
-                    } else if jets::jet_equal(&a.hi, &ONE_JET) {
+                    } else if a.hi_cls == CLAMP_ONE {
                         a.end_x = a.bx;
                         a.end_y = a.by;
                         a.i_end = a.j_idx;
@@ -739,7 +778,7 @@ pub fn step_annular(
                     a.sub_step = 8;
                 }
                 if a.sub_step == 8 {
-                    if !jets::jet_is_zero(&a.lo) {
+                    if a.lo_cls != CLAMP_ZERO {
                         start_arc_pre(a);
                     } else {
                         a.sub_step = 0;
@@ -755,7 +794,7 @@ pub fn step_annular(
                     return st;
                 }
                 let a = &mut hdr.ann;
-                if is_edge || jets::jet_equal(&a.hi, &ONE_JET) {
+                if is_edge || a.hi_cls == CLAMP_ONE {
                     a.edge_idx += 1;
                     a.phase = PHASE_EDGE_START;
                 } else {
@@ -801,7 +840,7 @@ pub fn step_annular(
                 let Some(rep) = reply.take() else {
                     return ATLAS_ERR_INVALID;
                 };
-                if rep.status != REPLY_OK {
+                if rep.status != ATLAS_REPLY_OK {
                     return ATLAS_ERR_INVALID;
                 }
                 return ATLAS_OK;
@@ -999,7 +1038,7 @@ fn step_roots(
         let st = step_jet_scale_iv(
             &mut hdr.fb,
             &a.t2,
-            &TWO_IV,
+            &AtlasDecIv80::TWO,
             &mut a.t3,
             reply.take(),
             out_req,
@@ -1014,34 +1053,51 @@ fn step_roots(
     }
 
     if a.sub_step == 10 {
-        let dot_i = &mem.ann_jet_slice(mem.layout.ann_dots_off)[idx];
-        make_constant_iv_jet(&a.r2_iv, &mut a.t0);
-        let st = step_jet_sub(&mut hdr.fb, dot_i, &a.t0, &mut a.t4, reply.take(), out_req);
-        if st != ATLAS_OK {
-            return st;
+        if (mem.ann_flags()[idx] & ANN_FLAG_DOT_MINUS_R2_READY) == 0 {
+            let dot_i = &mem.ann_jet_slice(mem.layout.ann_dots_off)[idx];
+            let st = step_jet_sub(
+                &mut hdr.fb,
+                dot_i,
+                &a.r2_jet,
+                &mut a.t4,
+                reply.take(),
+                out_req,
+            );
+            if st != ATLAS_OK {
+                return st;
+            }
+            mem.ann_jet_slice_mut(mem.layout.ann_dot_minus_r2_off)[idx] = a.t4;
+            let mut bits = ANN_FLAG_DOT_MINUS_R2_READY;
+            if jets::jet_is_zero(&a.t4) {
+                bits |= ANN_FLAG_DOT_EQ_R2;
+            }
+            mem.ann_flags_mut()[idx] |= bits;
         }
-        // `a.t4` holds `C_val`.
         a.sub_step = 11;
     }
     if a.sub_step == 11 {
-        let edge_b = &mem.ann_jet_slice(mem.layout.ann_edge_b_off)[idx];
-        let st = step_jet_mul(
-            &mut hdr.fb,
-            edge_b,
-            edge_b,
-            &mut a.t3,
-            reply.take(),
-            out_req,
-        );
-        if st != ATLAS_OK {
-            return st;
+        if (mem.ann_flags()[idx] & ANN_FLAG_BB_READY) == 0 {
+            let edge_b = &mem.ann_jet_slice(mem.layout.ann_edge_b_off)[idx];
+            let st = step_jet_mul(
+                &mut hdr.fb,
+                edge_b,
+                edge_b,
+                &mut a.t3,
+                reply.take(),
+                out_req,
+            );
+            if st != ATLAS_OK {
+                return st;
+            }
+            mem.ann_jet_slice_mut(mem.layout.ann_edge_bb_off)[idx] = a.t3;
+            mem.ann_flags_mut()[idx] |= ANN_FLAG_BB_READY;
         }
-        // `a.t3` holds `B * B`.
         a.sub_step = 12;
     }
     if a.sub_step == 12 {
         let edge_a = &mem.ann_jet_slice(mem.layout.ann_edge_a_off)[idx];
-        let st = step_jet_mul(&mut hdr.fb, edge_a, &a.t4, &mut a.t0, reply.take(), out_req);
+        let c_val = &mem.ann_jet_slice(mem.layout.ann_dot_minus_r2_off)[idx];
+        let st = step_jet_mul(&mut hdr.fb, edge_a, c_val, &mut a.t0, reply.take(), out_req);
         if st != ATLAS_OK {
             return st;
         }
@@ -1051,7 +1107,7 @@ fn step_roots(
         let st = step_jet_scale_iv(
             &mut hdr.fb,
             &a.t0,
-            &FOUR_IV,
+            &AtlasDecIv80::FOUR,
             &mut a.t1,
             reply.take(),
             out_req,
@@ -1062,7 +1118,8 @@ fn step_roots(
         a.sub_step = 14;
     }
     if a.sub_step == 14 {
-        let st = step_jet_sub(&mut hdr.fb, &a.t3, &a.t1, &mut a.t5, reply.take(), out_req);
+        let bb = &mem.ann_jet_slice(mem.layout.ann_edge_bb_off)[idx];
+        let st = step_jet_sub(&mut hdr.fb, bb, &a.t1, &mut a.t5, reply.take(), out_req);
         if st != ATLAS_OK {
             return st;
         }
@@ -1077,7 +1134,7 @@ fn step_roots(
         if !limbs::iv_is_pos(&a.t5.c[0]) {
             return ATLAS_BRANCH;
         }
-        if jets::jet_is_zero(&a.t4) {
+        if (mem.ann_flags()[idx] & ANN_FLAG_DOT_EQ_R2) != 0 {
             a.sub_step = 16;
         } else {
             a.sub_step = 19;
@@ -1086,16 +1143,21 @@ fn step_roots(
 
     // `C_val == 0` branch
     if a.sub_step == 16 {
-        let edge_b = &mem.ann_jet_slice(mem.layout.ann_edge_b_off)[idx];
-        let st = jets::jet_neg(edge_b, &mut a.t0);
-        if st != ATLAS_OK {
-            return st;
+        if (mem.ann_flags()[idx] & ANN_FLAG_NEG_B_READY) == 0 {
+            let edge_b = &mem.ann_jet_slice(mem.layout.ann_edge_b_off)[idx];
+            let neg_b_dst = &mut mem.ann_jet_slice_mut(mem.layout.ann_edge_neg_b_off)[idx];
+            let st = jets::jet_neg(edge_b, neg_b_dst);
+            if st != ATLAS_OK {
+                return st;
+            }
+            mem.ann_flags_mut()[idx] |= ANN_FLAG_NEG_B_READY;
         }
         a.sub_step = 17;
     }
     if a.sub_step == 17 {
+        let neg_b = &mem.ann_jet_slice(mem.layout.ann_edge_neg_b_off)[idx];
         let edge_a = &mem.ann_jet_slice(mem.layout.ann_edge_a_off)[idx];
-        let st = step_jet_div(&mut hdr.fb, &a.t0, edge_a, &mut a.t1, reply.take(), out_req);
+        let st = step_jet_div(&mut hdr.fb, neg_b, edge_a, &mut a.t1, reply.take(), out_req);
         if st != ATLAS_OK {
             return st;
         }
@@ -1117,31 +1179,47 @@ fn step_roots(
 
     // Check `dot(j) - r2 == 0`
     if a.sub_step == 19 {
-        if (mem.ann_flags()[a.j_idx as usize] & ANN_FLAG_DOT_READY) == 0 {
+        let j = a.j_idx as usize;
+        let jf = mem.ann_flags()[j];
+        if (jf & ANN_FLAG_DOT_MINUS_R2_READY) != 0 {
+            a.sub_step = if (jf & ANN_FLAG_DOT_EQ_R2) != 0 { 21 } else { 24 };
+        } else if (jf & ANN_FLAG_DOT_READY) == 0 {
             a.dot_target = a.j_idx;
             a.dot_caller = DOT_CALLER_ROOTS;
             a.sub_step = 0;
             a.phase = PHASE_COMPUTE_DOT;
             return ATLAS_OK;
+        } else {
+            a.sub_step = 20;
         }
-        a.sub_step = 20;
     }
     if a.sub_step == 20 {
-        let dot_j = &mem.ann_jet_slice(mem.layout.ann_dots_off)[a.j_idx as usize];
-        make_constant_iv_jet(&a.r2_iv, &mut a.t0);
-        let st = step_jet_sub(&mut hdr.fb, dot_j, &a.t0, &mut a.t1, reply.take(), out_req);
+        let j = a.j_idx as usize;
+        let dot_j = &mem.ann_jet_slice(mem.layout.ann_dots_off)[j];
+        let st = step_jet_sub(
+            &mut hdr.fb,
+            dot_j,
+            &a.r2_jet,
+            &mut a.t1,
+            reply.take(),
+            out_req,
+        );
         if st != ATLAS_OK {
             return st;
         }
-        if jets::jet_is_zero(&a.t1) {
-            a.sub_step = 21;
-        } else {
-            a.sub_step = 24;
+        mem.ann_jet_slice_mut(mem.layout.ann_dot_minus_r2_off)[j] = a.t1;
+        let is_eq = jets::jet_is_zero(&a.t1);
+        let mut bits = ANN_FLAG_DOT_MINUS_R2_READY;
+        if is_eq {
+            bits |= ANN_FLAG_DOT_EQ_R2;
         }
+        mem.ann_flags_mut()[j] |= bits;
+        a.sub_step = if is_eq { 21 } else { 24 };
     }
     if a.sub_step == 21 {
+        let c_val = &mem.ann_jet_slice(mem.layout.ann_dot_minus_r2_off)[idx];
         let edge_a = &mem.ann_jet_slice(mem.layout.ann_edge_a_off)[idx];
-        let st = step_jet_div(&mut hdr.fb, &a.t4, edge_a, &mut a.t1, reply.take(), out_req);
+        let st = step_jet_div(&mut hdr.fb, c_val, edge_a, &mut a.t1, reply.take(), out_req);
         if st != ATLAS_OK {
             return st;
         }
@@ -1151,7 +1229,7 @@ fn step_roots(
         let st = step_jet_sub(
             &mut hdr.fb,
             &a.t1,
-            &ONE_JET,
+            &AtlasJet80::ONE,
             &mut a.t0,
             reply.take(),
             out_req,
@@ -1160,11 +1238,11 @@ fn step_roots(
             return st;
         }
         if jets::jet_is_zero(&a.t0) || limbs::iv_is_pos(&a.t0.c[0]) {
-            a.root0 = ONE_JET;
+            a.root0 = AtlasJet80::ONE;
             a.root1 = a.t1;
         } else if limbs::iv_is_neg(&a.t0.c[0]) {
             a.root0 = a.t1;
-            a.root1 = ONE_JET;
+            a.root1 = AtlasJet80::ONE;
         } else {
             return ATLAS_BRANCH;
         }
@@ -1181,51 +1259,63 @@ fn step_roots(
         a.sub_step = 25;
     }
     if a.sub_step == 25 {
-        let edge_a = &mem.ann_jet_slice(mem.layout.ann_edge_a_off)[idx];
-        let st = step_jet_scale_iv(
-            &mut hdr.fb,
-            edge_a,
-            &TWO_IV,
-            &mut a.t4,
-            reply.take(),
-            out_req,
-        );
-        if st != ATLAS_OK {
-            return st;
+        if (mem.ann_flags()[idx] & ANN_FLAG_TWO_A_READY) == 0 {
+            let edge_a = &mem.ann_jet_slice(mem.layout.ann_edge_a_off)[idx];
+            let st = step_jet_scale_iv(
+                &mut hdr.fb,
+                edge_a,
+                &AtlasDecIv80::TWO,
+                &mut a.t4,
+                reply.take(),
+                out_req,
+            );
+            if st != ATLAS_OK {
+                return st;
+            }
+            mem.ann_jet_slice_mut(mem.layout.ann_edge_two_a_off)[idx] = a.t4;
+            mem.ann_flags_mut()[idx] |= ANN_FLAG_TWO_A_READY;
         }
         a.sub_step = 26;
     }
     if a.sub_step == 26 {
-        let edge_b = &mem.ann_jet_slice(mem.layout.ann_edge_b_off)[idx];
-        let st = jets::jet_neg(edge_b, &mut a.t5);
-        if st != ATLAS_OK {
-            return st;
+        if (mem.ann_flags()[idx] & ANN_FLAG_NEG_B_READY) == 0 {
+            let edge_b = &mem.ann_jet_slice(mem.layout.ann_edge_b_off)[idx];
+            let neg_b_dst = &mut mem.ann_jet_slice_mut(mem.layout.ann_edge_neg_b_off)[idx];
+            let st = jets::jet_neg(edge_b, neg_b_dst);
+            if st != ATLAS_OK {
+                return st;
+            }
+            mem.ann_flags_mut()[idx] |= ANN_FLAG_NEG_B_READY;
         }
         a.sub_step = 27;
     }
     if a.sub_step == 27 {
-        let st = step_jet_sub(&mut hdr.fb, &a.t5, &a.t3, &mut a.t0, reply.take(), out_req);
+        let neg_b = &mem.ann_jet_slice(mem.layout.ann_edge_neg_b_off)[idx];
+        let st = step_jet_sub(&mut hdr.fb, neg_b, &a.t3, &mut a.t0, reply.take(), out_req);
         if st != ATLAS_OK {
             return st;
         }
         a.sub_step = 28;
     }
     if a.sub_step == 28 {
-        let st = step_jet_div(&mut hdr.fb, &a.t0, &a.t4, &mut a.root0, reply.take(), out_req);
+        let two_a = &mem.ann_jet_slice(mem.layout.ann_edge_two_a_off)[idx];
+        let st = step_jet_div(&mut hdr.fb, &a.t0, two_a, &mut a.root0, reply.take(), out_req);
         if st != ATLAS_OK {
             return st;
         }
         a.sub_step = 29;
     }
     if a.sub_step == 29 {
-        let st = step_jet_add(&mut hdr.fb, &a.t5, &a.t3, &mut a.t0, reply.take(), out_req);
+        let neg_b = &mem.ann_jet_slice(mem.layout.ann_edge_neg_b_off)[idx];
+        let st = step_jet_add(&mut hdr.fb, neg_b, &a.t3, &mut a.t0, reply.take(), out_req);
         if st != ATLAS_OK {
             return st;
         }
         a.sub_step = 30;
     }
     if a.sub_step == 30 {
-        let st = step_jet_div(&mut hdr.fb, &a.t0, &a.t4, &mut a.root1, reply.take(), out_req);
+        let two_a = &mem.ann_jet_slice(mem.layout.ann_edge_two_a_off)[idx];
+        let st = step_jet_div(&mut hdr.fb, &a.t0, two_a, &mut a.root1, reply.take(), out_req);
         if st != ATLAS_OK {
             return st;
         }
@@ -1236,28 +1326,15 @@ fn step_roots(
 
 fn step_endpoint_positions(
     hdr: &mut AtlasArenaHeader,
+    mem: ArenaMem,
     mut reply: Option<&AtlasYieldReply>,
     out_req: &mut AtlasYieldReq,
 ) -> i32 {
     let a = &mut hdr.ann;
-    if a.sub_step == 0 {
-        let st = step_jet_sub(&mut hdr.fb, &a.bx, &a.ax, &mut a.t0, reply.take(), out_req);
-        if st != ATLAS_OK {
-            return st;
-        }
-        a.sub_step = 1;
-    }
-    if a.sub_step == 1 {
-        let st = step_jet_sub(&mut hdr.fb, &a.by, &a.ay, &mut a.t1, reply.take(), out_req);
-        if st != ATLAS_OK {
-            return st;
-        }
-        a.iv_t0 = ZERO_IV;
-        a.sub_step = 2;
-    }
+    let idx = a.edge_idx as usize;
     if (2..=4).contains(&a.sub_step) {
         let mut s = a.sub_step - 2;
-        let coord = a.t0.c[0];
+        let coord = mem.ann_jet_slice(mem.layout.ann_edge_dx_off)[idx].c[0];
         let st = step_sq_norm_coord(
             &mut hdr.fb,
             &coord,
@@ -1276,7 +1353,7 @@ fn step_endpoint_positions(
     }
     if (5..=7).contains(&a.sub_step) {
         let mut s = a.sub_step - 5;
-        let coord = a.t1.c[0];
+        let coord = mem.ann_jet_slice(mem.layout.ann_edge_dy_off)[idx].c[0];
         let st = step_sq_norm_coord(
             &mut hdr.fb,
             &coord,
@@ -1297,7 +1374,7 @@ fn step_endpoint_positions(
         if !limbs::iv_is_pos(&a.iv_t0) {
             return ATLAS_BRANCH;
         }
-        a.iv_t0 = ZERO_IV;
+        a.iv_t0 = AtlasDecIv80::ZERO;
         a.sub_step = 9;
     }
     if (9..=11).contains(&a.sub_step) {
@@ -1351,7 +1428,7 @@ fn step_endpoint_positions(
             return st;
         }
         // `a.iv_t4` holds `start`; reset `a.iv_t0` for norm(b).
-        a.iv_t0 = ZERO_IV;
+        a.iv_t0 = AtlasDecIv80::ZERO;
         a.sub_step = 16;
     }
     if (16..=18).contains(&a.sub_step) {
@@ -1415,25 +1492,29 @@ fn step_endpoint_positions(
         if interior == 1 {
             jets::jet_zero(&mut a.lo);
             a.lo_c = 0;
+            a.lo_cls = CLAMP_ZERO;
             a.hi = a.root1;
-            let mut max_lo = ZERO_REC;
-            let mut min_hi = ZERO_REC;
-            limbs::rec_max(&a.hi.c[0].lo, &ZERO_REC, &mut max_lo);
-            limbs::rec_min(&a.hi.c[0].hi, &ONE_REC, &mut min_hi);
+            let mut max_lo = AtlasDec80Rec::ZERO;
+            let mut min_hi = AtlasDec80Rec::ZERO;
+            limbs::rec_max(&a.hi.c[0].lo, &AtlasDec80Rec::ZERO, &mut max_lo);
+            limbs::rec_min(&a.hi.c[0].hi, &AtlasDec80Rec::ONE, &mut min_hi);
             a.hi.c[0].lo = max_lo;
             a.hi.c[0].hi = min_hi;
             a.hi_c = 1;
+            a.hi_cls = classify_clamped_jet(&a.hi);
         } else {
             a.lo = a.root0;
-            let mut max_lo = ZERO_REC;
-            let mut min_hi = ZERO_REC;
-            limbs::rec_max(&a.lo.c[0].lo, &ZERO_REC, &mut max_lo);
-            limbs::rec_min(&a.lo.c[0].hi, &ONE_REC, &mut min_hi);
+            let mut max_lo = AtlasDec80Rec::ZERO;
+            let mut min_hi = AtlasDec80Rec::ZERO;
+            limbs::rec_max(&a.lo.c[0].lo, &AtlasDec80Rec::ZERO, &mut max_lo);
+            limbs::rec_min(&a.lo.c[0].hi, &AtlasDec80Rec::ONE, &mut min_hi);
             a.lo.c[0].lo = max_lo;
             a.lo.c[0].hi = min_hi;
             a.lo_c = 1;
-            a.hi = ONE_JET;
+            a.lo_cls = classify_clamped_jet(&a.lo);
+            a.hi = AtlasJet80::ONE;
             a.hi_c = 0;
+            a.hi_cls = CLAMP_ONE;
         }
         a.phase = PHASE_AFTER_CLAMP;
     }
@@ -1597,7 +1678,13 @@ fn step_arc(
         if a.arc_a_circle != 0 {
             a.sub_step = 4;
         } else if a.arc_ia != u32::MAX {
-            if (mem.ann_flags()[a.arc_ia as usize] & ANN_FLAG_NORM_READY) != 0 {
+            let ia = a.arc_ia as usize;
+            let flags = mem.ann_flags()[ia];
+            if (flags & ANN_FLAG_PROJ_READY) != 0 {
+                a.arc_ax = mem.ann_jet_slice(mem.layout.ann_proj_x_off)[ia];
+                a.arc_ay = mem.ann_jet_slice(mem.layout.ann_proj_y_off)[ia];
+                a.sub_step = 4;
+            } else if (flags & ANN_FLAG_NORM_READY) != 0 {
                 a.sub_step = 2;
             } else {
                 a.norm_target = a.arc_ia;
@@ -1696,6 +1783,12 @@ fn step_arc(
             return st;
         }
         a.arc_ay = a.t0;
+        if a.arc_ia != u32::MAX {
+            let ia = a.arc_ia as usize;
+            mem.ann_jet_slice_mut(mem.layout.ann_proj_x_off)[ia] = a.arc_ax;
+            mem.ann_jet_slice_mut(mem.layout.ann_proj_y_off)[ia] = a.arc_ay;
+            mem.ann_flags_mut()[ia] |= ANN_FLAG_PROJ_READY;
+        }
         a.sub_step = 4;
     }
 
@@ -1704,7 +1797,13 @@ fn step_arc(
         if a.arc_b_circle != 0 {
             a.sub_step = 8;
         } else if a.arc_ib != u32::MAX {
-            if (mem.ann_flags()[a.arc_ib as usize] & ANN_FLAG_NORM_READY) != 0 {
+            let ib = a.arc_ib as usize;
+            let flags = mem.ann_flags()[ib];
+            if (flags & ANN_FLAG_PROJ_READY) != 0 {
+                a.arc_bx = mem.ann_jet_slice(mem.layout.ann_proj_x_off)[ib];
+                a.arc_by = mem.ann_jet_slice(mem.layout.ann_proj_y_off)[ib];
+                a.sub_step = 8;
+            } else if (flags & ANN_FLAG_NORM_READY) != 0 {
                 a.sub_step = 6;
             } else {
                 a.norm_target = a.arc_ib;
@@ -1803,6 +1902,12 @@ fn step_arc(
             return st;
         }
         a.arc_by = a.t0;
+        if a.arc_ib != u32::MAX {
+            let ib = a.arc_ib as usize;
+            mem.ann_jet_slice_mut(mem.layout.ann_proj_x_off)[ib] = a.arc_bx;
+            mem.ann_jet_slice_mut(mem.layout.ann_proj_y_off)[ib] = a.arc_by;
+            mem.ann_flags_mut()[ib] |= ANN_FLAG_PROJ_READY;
+        }
         a.sub_step = 8;
     }
 
@@ -1822,7 +1927,7 @@ fn step_arc(
         a.sub_step = 9;
     }
     if a.sub_step == 9 {
-        if limbs::iv_equal(&a.r2_third_iv, &ONE_IV) {
+        if a.r2_third_is_one != 0 {
             a.t1 = a.t0;
         } else {
             let st = step_jet_scale_iv(
@@ -1869,7 +1974,7 @@ fn step_arc(
         a.sub_step = 12;
     }
     if a.sub_step == 12 {
-        if limbs::iv_equal(&a.r2_third_iv, &ONE_IV) {
+        if a.r2_third_is_one != 0 {
             a.t1 = a.t0;
         } else {
             let st = step_jet_scale_iv(

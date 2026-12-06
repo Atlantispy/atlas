@@ -44,7 +44,7 @@ fn is_cut_edge(cfg: &AtlasLeafConfig, id: u32) -> bool {
     if id >= cfg.num_edges || id == cfg.origin_bit {
         return false;
     }
-    if (cfg.edge_flags[id as usize] & (EDGE_FLAG_VOXEL | EDGE_FLAG_RECT)) != 0 {
+    if (cfg.edge_flags[id as usize] & (ATLAS_EDGE_IS_VOXEL | ATLAS_EDGE_IS_RECT)) != 0 {
         return false;
     }
     if id == cfg.flow_neg_edge || id == cfg.flow_pos_edge {
@@ -98,7 +98,7 @@ fn ensure_line(
     caller: u8,
     out_req: &mut AtlasYieldReq,
 ) -> Option<i32> {
-    if bitset_contains(&hdr.counts.line_ready, edge_id) {
+    if hdr.counts.line_ready.get(edge_id) {
         return None;
     }
     if edge_id == hdr.cfg.flow_pos_edge {
@@ -106,7 +106,7 @@ fn ensure_line(
             dst[0] = hdr.pass_in.velocity[0];
             dst[1] = hdr.pass_in.velocity[1];
             jets::jet_zero(&mut dst[2]);
-            bitset_set(&mut hdr.counts.line_ready, edge_id);
+            record_line_ready(&mut hdr.counts, edge_id, dst, true);
             return None;
         }
         return Some(ATLAS_ERR_INVALID);
@@ -153,7 +153,7 @@ pub fn step_clip(
                 let Some(rep) = reply.take() else {
                     return ATLAS_ERR_INVALID;
                 };
-                if rep.status != REPLY_OK || (rep.flags & REPLY_HAS_LINE_OUT) == 0 {
+                if rep.status != ATLAS_REPLY_OK || (rep.flags & ATLAS_REPLY_HAS_LINE_OUT) == 0 {
                     return ATLAS_ERR_INVALID;
                 }
                 let eid = hdr.clip.need_line_edge;
@@ -163,9 +163,9 @@ pub fn step_clip(
                 dst[0] = rep.line_out[0];
                 dst[1] = rep.line_out[1];
                 dst[2] = rep.line_out[2];
-                bitset_set(&mut hdr.counts.line_ready, eid);
-                if (rep.flags & REPLY_COINCIDENT_START) != 0 {
-                    bitset_set(&mut hdr.counts.coincident_start_mask, eid);
+                record_line_ready(&mut hdr.counts, eid, dst, false);
+                if (rep.flags & ATLAS_REPLY_COINCIDENT_START) != 0 {
+                    hdr.counts.coincident_start_mask.set(eid);
                 }
                 hdr.clip.phase = line_caller_return_phase(hdr.clip.need_line_caller);
             }
@@ -176,7 +176,7 @@ pub fn step_clip(
                     let st = step_jet_scale_iv(
                         &mut hdr.fb,
                         &hdr.pass_in.velocity[0],
-                        &NEG_ONE_IV,
+                        &AtlasDecIv80::NEG_ONE,
                         &mut c.t0,
                         reply.take(),
                         out_req,
@@ -190,7 +190,7 @@ pub fn step_clip(
                     let st = step_jet_scale_iv(
                         &mut hdr.fb,
                         &hdr.pass_in.velocity[1],
-                        &NEG_ONE_IV,
+                        &AtlasDecIv80::NEG_ONE,
                         &mut c.t1,
                         reply.take(),
                         out_req,
@@ -205,7 +205,7 @@ pub fn step_clip(
                     dst[0] = c.t0;
                     dst[1] = c.t1;
                     jets::jet_zero(&mut dst[2]);
-                    bitset_set(&mut hdr.counts.line_ready, eid);
+                    record_line_ready(&mut hdr.counts, eid, dst, true);
                     c.eval_step = 0;
                     c.phase = line_caller_return_phase(c.need_line_caller);
                 }
@@ -213,12 +213,10 @@ pub fn step_clip(
 
             PHASE_INIT_LOOP => {
                 let c = &mut hdr.clip;
-                let Some(line) = mem.line_slice(c.edge_id) else {
-                    return ATLAS_ERR_INVALID;
-                };
-                c.l0_z = if jets::jet_is_zero(&line[0]) { 1 } else { 0 };
-                c.l1_z = if jets::jet_is_zero(&line[1]) { 1 } else { 0 };
-                c.l2_z = if jets::jet_is_zero(&line[2]) { 1 } else { 0 };
+                let z = hdr.counts.line_zero_mask[c.edge_id as usize];
+                c.l0_z = z & 1;
+                c.l1_z = (z >> 1) & 1;
+                c.l2_z = (z >> 2) & 1;
 
                 let n = c.in_len;
                 let Some(in_verts) = mem.poly_buf(c.in_buf) else {
@@ -239,7 +237,7 @@ pub fn step_clip(
             PHASE_VALUE_START => {
                 let c = &mut hdr.clip;
                 let p2 = c.cur_pt.active;
-                if bitset_contains(&p2, c.edge_id) {
+                if p2.get(c.edge_id) {
                     jets::jet_zero(&mut c.cur_jet);
                     c.cur_is_z = 1;
                     c.proved = PROVED_NONE;
@@ -438,9 +436,10 @@ pub fn step_clip(
                 let c = &mut hdr.clip;
                 let skip_coincident =
                     (hdr.pass_in.bounds0_zero != 0
-                        && (hdr.cfg.edge_flags[c.edge_id as usize] & EDGE_FLAG_COINCIDENT_START)
+                        && (hdr.cfg.edge_flags[c.edge_id as usize]
+                            & ATLAS_EDGE_HAS_COINCIDENT_START)
                             != 0)
-                        || bitset_contains(&hdr.counts.coincident_start_mask, c.edge_id);
+                        || hdr.counts.coincident_start_mask.get(c.edge_id);
                 if is_cut_edge(&hdr.cfg, c.edge_id)
                     && !skip_coincident
                     && limbs::iv_straddles_zero(&c.cur_jet.c[0])
@@ -462,10 +461,10 @@ pub fn step_clip(
                 let Some(rep) = reply.take() else {
                     return ATLAS_ERR_INVALID;
                 };
-                if rep.status != REPLY_OK && rep.status != REPLY_NONE {
+                if rep.status != ATLAS_REPLY_OK && rep.status != ATLAS_REPLY_NONE {
                     return ATLAS_ERR_INVALID;
                 }
-                if (rep.flags & REPLY_HAS_JET_OUT) != 0 {
+                if (rep.flags & ATLAS_REPLY_HAS_JET_OUT) != 0 {
                     hdr.clip.cur_jet = rep.jet_out;
                     hdr.clip.cur_is_z = 2;
                 }
@@ -523,21 +522,23 @@ pub fn step_clip(
                     poly_index: c.v_idx,
                     poly_count: c.in_len,
                 };
-                if rep.status == REPLY_SIGN_TRUE
-                    || ((rep.flags & REPLY_SET_SIGN) != 0 && (rep.flags & REPLY_SIGN_VAL) != 0)
+                if rep.status == ATLAS_REPLY_SIGN_TRUE
+                    || ((rep.flags & ATLAS_REPLY_SET_SIGN) != 0
+                        && (rep.flags & ATLAS_REPLY_SIGN_VAL) != 0)
                 {
                     let st = mem.sign_insert(&mut hdr.counts, key, true);
                     if st != ATLAS_OK {
                         return st;
                     }
-                } else if rep.status == REPLY_SIGN_FALSE
-                    || ((rep.flags & REPLY_SET_SIGN) != 0 && (rep.flags & REPLY_SIGN_VAL) == 0)
+                } else if rep.status == ATLAS_REPLY_SIGN_FALSE
+                    || ((rep.flags & ATLAS_REPLY_SET_SIGN) != 0
+                        && (rep.flags & ATLAS_REPLY_SIGN_VAL) == 0)
                 {
                     let st = mem.sign_insert(&mut hdr.counts, key, false);
                     if st != ATLAS_OK {
                         return st;
                     }
-                } else if rep.status != REPLY_NONE && rep.status != REPLY_OK {
+                } else if rep.status != ATLAS_REPLY_NONE && rep.status != ATLAS_REPLY_OK {
                     return ATLAS_ERR_INVALID;
                 }
                 c.phase = PHASE_INSIDE;
@@ -592,9 +593,9 @@ pub fn step_clip(
                         c.guard_step = 4;
                     } else {
                         let is_coincident_start = ((hdr.cfg.edge_flags[c.edge_id as usize]
-                            & EDGE_FLAG_COINCIDENT_START)
+                            & ATLAS_EDGE_HAS_COINCIDENT_START)
                             != 0)
-                            || bitset_contains(&hdr.counts.coincident_start_mask, c.edge_id);
+                            || hdr.counts.coincident_start_mask.get(c.edge_id);
                         let plain = !is_coincident_start;
                         c.guard_plain = if plain { 1 } else { 0 };
                         if plain {
@@ -671,14 +672,23 @@ pub fn step_clip(
                         out_req.poly_index = c.v_idx;
                         out_req.poly_count = c.in_len;
                         out_req.active = c.cur_pt.active;
-                        out_req.aux_u32 = (c.zero_start as u32)
-                            | ((c.guard_plain as u32) << 1)
-                            | ((c.guard_in_signs as u32) << 2)
-                            | (if c.guard_in_signs != 0 && c.guard_sign_val != 0 {
-                                1u32 << 3
-                            } else {
-                                0
-                            });
+                        out_req.aux_u32 = (if c.zero_start != 0 {
+                            ATLAS_GUARD_ZERO_START
+                        } else {
+                            0
+                        }) | (if c.guard_plain != 0 {
+                            ATLAS_GUARD_PLAIN
+                        } else {
+                            0
+                        }) | (if c.guard_in_signs != 0 {
+                            ATLAS_GUARD_ALREADY_IN_SIGNS
+                        } else {
+                            0
+                        }) | (if c.guard_in_signs != 0 && c.guard_sign_val != 0 {
+                            ATLAS_GUARD_SIGN_VAL
+                        } else {
+                            0
+                        });
                         out_req.jet_a = c.cur_jet;
                         out_req.jet_b = c.ref_jet;
                         out_req.jet_c = *vx;
@@ -694,10 +704,10 @@ pub fn step_clip(
                 let Some(rep) = reply.take() else {
                     return ATLAS_ERR_INVALID;
                 };
-                if rep.status != REPLY_OK && rep.status != REPLY_BOOL_TRUE {
+                if rep.status != ATLAS_REPLY_OK && rep.status != ATLAS_REPLY_BOOL_TRUE {
                     return ATLAS_ERR_INVALID;
                 }
-                hdr.clip.zero_start = if rep.status == REPLY_BOOL_TRUE { 1 } else { 0 };
+                hdr.clip.zero_start = if rep.status == ATLAS_REPLY_BOOL_TRUE { 1 } else { 0 };
                 hdr.clip.guard_step = 4;
                 hdr.clip.phase = PHASE_GUARD_PASS2;
             }
@@ -706,13 +716,13 @@ pub fn step_clip(
                 let Some(rep) = reply.take() else {
                     return ATLAS_ERR_INVALID;
                 };
-                if (rep.flags & REPLY_HAS_JET_OUT) == 0 {
+                if (rep.flags & ATLAS_REPLY_HAS_JET_OUT) == 0 {
                     return ATLAS_ERR_INVALID;
                 }
                 let c = &mut hdr.clip;
                 c.cur_jet = rep.jet_out;
                 c.cur_is_z = 2;
-                if (rep.flags & REPLY_SET_SIGN) != 0 {
+                if (rep.flags & ATLAS_REPLY_SET_SIGN) != 0 {
                     let key = GuardKey {
                         edge_id: c.edge_id,
                         poly_index: c.v_idx,
@@ -721,7 +731,7 @@ pub fn step_clip(
                     let st = mem.sign_insert(
                         &mut hdr.counts,
                         key,
-                        (rep.flags & REPLY_SIGN_VAL) != 0,
+                        (rep.flags & ATLAS_REPLY_SIGN_VAL) != 0,
                     );
                     if st != ATLAS_OK {
                         return st;
@@ -813,7 +823,7 @@ pub fn step_clip(
                         let Some(out_verts) = mem.poly_buf_mut(c.out_buf) else {
                             return ATLAS_ERR_INVALID;
                         };
-                        bitset_set(&mut out_verts[idx].active, c.edge_id);
+                        out_verts[idx].active.set(c.edge_id);
                     } else {
                         c.tag_last = 1;
                     }
@@ -824,9 +834,9 @@ pub fn step_clip(
                     ON_CUT_PREV => c.prev_pt.active,
                     ON_CUT_CURR => c.cur_pt.active,
                     _ => {
-                        let mut a = bitset_and(&c.prev_pt.active, &c.cur_pt.active);
+                        let mut a = c.prev_pt.active.bit_and(&c.cur_pt.active);
                         if hdr.cfg.origin_bit < ATLAS_MI_MAX_EDGES as u32 {
-                            bitset_clear(&mut a, hdr.cfg.origin_bit);
+                            a.clear(hdr.cfg.origin_bit);
                         }
                         a
                     }
@@ -847,9 +857,9 @@ pub fn step_clip(
                     c.cross_y = *cy;
                     c.phase = PHASE_PUSH_CROSSING;
                 } else {
-                    if (hdr.cfg.edge_flags[c.edge_id as usize] & EDGE_FLAG_VOXEL) != 0 {
+                    if (hdr.cfg.edge_flags[c.edge_id as usize] & ATLAS_EDGE_IS_VOXEL) != 0 {
                         let other_voxels =
-                            bitset_and(&active, &hdr.counts.voxel_mask).without_bit(c.edge_id);
+                            active.bit_and(&hdr.counts.voxel_mask).without_bit(c.edge_id);
                         if !other_voxels.is_empty() {
                             clear_yield_req(out_req);
                             out_req.yield_code = ATLAS_YIELD_WORLD_CROSSING;
@@ -871,7 +881,7 @@ pub fn step_clip(
                     return ATLAS_ERR_INVALID;
                 };
                 let c = &mut hdr.clip;
-                if (rep.flags & REPLY_HAS_CROSSING_OUT) != 0 {
+                if (rep.flags & ATLAS_REPLY_HAS_CROSSING_OUT) != 0 {
                     c.cross_x = rep.crossing_x;
                     c.cross_y = rep.crossing_y;
                     c.phase = PHASE_PUSH_CROSSING;
@@ -926,9 +936,10 @@ pub fn step_clip(
                 let Some(edge) = mem.line_slice(c.ix_edge) else {
                     return ATLAS_ERR_INVALID;
                 };
-                let e0_z = jets::jet_is_zero(&edge[0]);
-                let e1_z = jets::jet_is_zero(&edge[1]);
-                let e2_z = jets::jet_is_zero(&edge[2]);
+                let ez = hdr.counts.line_zero_mask[c.ix_edge as usize];
+                let e0_z = (ez & 1) != 0;
+                let e1_z = (ez & 2) != 0;
+                let e2_z = (ez & 4) != 0;
 
                 if c.ix_step == 1 {
                     if c.l0_z != 0 || e1_z {
@@ -1045,7 +1056,7 @@ pub fn step_clip(
                 if c.ix_step == 6 {
                     if c.ix_px_jz != 0 {
                         if c.ix_qx_jz != 0 {
-                            c.t3 = NEG_ZERO_JET;
+                            c.t3 = AtlasJet80::NEG_ZERO;
                         } else {
                             let st = jets::jet_neg(&c.t1, &mut c.t3);
                             if st != ATLAS_OK {
@@ -1054,7 +1065,7 @@ pub fn step_clip(
                         }
                     } else if c.ix_qx_jz != 0 {
                         if jets::jet_is_zero(&c.t0) {
-                            c.t3 = NEG_ZERO_JET;
+                            c.t3 = AtlasJet80::NEG_ZERO;
                         } else {
                             c.t3 = c.t0;
                         }
@@ -1130,7 +1141,7 @@ pub fn step_clip(
                 if c.ix_step == 10 {
                     if c.ix_px_jz != 0 {
                         if c.ix_qx_jz != 0 {
-                            c.t3 = NEG_ZERO_JET;
+                            c.t3 = AtlasJet80::NEG_ZERO;
                         } else {
                             let st = jets::jet_neg(&c.t1, &mut c.t3);
                             if st != ATLAS_OK {
@@ -1139,7 +1150,7 @@ pub fn step_clip(
                         }
                     } else if c.ix_qx_jz != 0 {
                         if jets::jet_is_zero(&c.t0) {
-                            c.t3 = NEG_ZERO_JET;
+                            c.t3 = AtlasJet80::NEG_ZERO;
                         } else {
                             c.t3 = c.t0;
                         }
@@ -1297,7 +1308,7 @@ pub fn step_clip(
                     Err(e) => return e,
                 };
                 let mut a = c.cross_active;
-                bitset_set(&mut a, c.edge_id);
+                a.set(c.edge_id);
                 let Some(out_verts) = mem.poly_buf_mut(c.out_buf) else {
                     return ATLAS_ERR_INVALID;
                 };
@@ -1334,7 +1345,7 @@ pub fn step_clip(
                     || c.skip_on_cut != 0
                     || (c.v_idx + 1 == c.in_len && c.tag_last != 0)
                 {
-                    bitset_set(&mut a, c.edge_id);
+                    a.set(c.edge_id);
                 }
                 let Some(out_verts) = mem.poly_buf_mut(c.out_buf) else {
                     return ATLAS_ERR_INVALID;
@@ -1370,7 +1381,7 @@ pub fn step_clip(
                         };
                         let mut all_ident = true;
                         for i in 0..(c.out_len as usize) {
-                            if !bitset_contains(&out_verts[i].active, c.edge_id) {
+                            if !out_verts[i].active.get(c.edge_id) {
                                 all_ident = false;
                                 break;
                             }
@@ -1412,10 +1423,9 @@ pub fn step_clip(
 }
 
 #[inline]
-fn finish_contains(hdr: &mut AtlasArenaHeader, res: bool) -> i32 {
+fn resume_after_contains(hdr: &mut AtlasArenaHeader, res: bool) -> i32 {
     let c = &mut hdr.clip;
     c.contains_res = if res { 1 } else { 0 };
-    contains_cache_put(&mut hdr.contains_cache, c.edge_id, &c.contains_active, res);
     if c.contains_caller == CONTAINS_CALLER_VALUE {
         c.phase = PHASE_VALUE_AFTER_CONTAINS;
     } else {
@@ -1423,6 +1433,17 @@ fn finish_contains(hdr: &mut AtlasArenaHeader, res: bool) -> i32 {
         c.phase = PHASE_POST_CONTAINS_PUSH;
     }
     ATLAS_OK
+}
+
+#[inline]
+fn finish_contains(hdr: &mut AtlasArenaHeader, res: bool) -> i32 {
+    contains_cache_put(
+        &mut hdr.contains_cache,
+        hdr.clip.edge_id,
+        &hdr.clip.contains_active,
+        res,
+    );
+    resume_after_contains(hdr, res)
 }
 
 fn step_contains(
@@ -1439,7 +1460,7 @@ fn step_contains(
                     hdr.clip.edge_id,
                     &hdr.clip.contains_active,
                 ) {
-                    return finish_contains(hdr, cached);
+                    return resume_after_contains(hdr, cached);
                 }
                 let ec = hdr.cfg.equiv_class[hdr.clip.edge_id as usize];
                 if ec != 0 {
@@ -1463,11 +1484,9 @@ fn step_contains(
             }
 
             1 => {
-                let compat = bitset_and(
-                    &hdr.cfg.ray_compat[hdr.clip.edge_id as usize],
-                    &hdr.clip.contains_active,
-                )
-                .without_bit(hdr.cfg.origin_bit);
+                let compat = hdr.cfg.ray_compat[hdr.clip.edge_id as usize]
+                    .bit_and(&hdr.clip.contains_active)
+                    .without_bit(hdr.cfg.origin_bit);
                 let found = compat
                     .next_set_from(hdr.clip.contains_edge)
                     .filter(|&e| e < hdr.cfg.num_edges);
@@ -1500,11 +1519,8 @@ fn step_contains(
             }
 
             3 => {
-                let Some(target_line) = mem.line_slice(hdr.clip.edge_id) else {
-                    return ATLAS_ERR_INVALID;
-                };
-                if !jets::jet_is_zero(&target_line[2])
-                    || bitset_popcount(&hdr.clip.contains_active) < 2
+                if (hdr.counts.line_zero_mask[hdr.clip.edge_id as usize] & 4) == 0
+                    || hdr.clip.contains_active.count_ones() < 2
                 {
                     return finish_contains(hdr, false);
                 }
@@ -1539,10 +1555,7 @@ fn step_contains(
 
             5 => {
                 let e = hdr.clip.contains_edge;
-                let Some(le) = mem.line_slice(e) else {
-                    return ATLAS_ERR_INVALID;
-                };
-                if jets::jet_is_zero(&le[2]) {
+                if (hdr.counts.line_zero_mask[e as usize] & 4) != 0 {
                     let hlen = hdr.clip.contains_homog_len as usize;
                     if hlen < ATLAS_MI_MAX_EDGES {
                         hdr.clip.contains_homog[hlen] = e;
@@ -1634,19 +1647,26 @@ fn step_contains(
                 let c = &mut hdr.clip;
                 let one = c.contains_homog[c.contains_i as usize];
                 let two = c.contains_homog[c.contains_j as usize];
-                let (Some(a), Some(b)) = (mem.line_slice(one), mem.line_slice(two)) else {
-                    return ATLAS_ERR_INVALID;
-                };
-                let st = step_jet_mul(
-                    &mut hdr.fb,
-                    &a[0],
-                    &b[1],
-                    &mut c.t0,
-                    reply.take(),
-                    out_req,
-                );
-                if st != ATLAS_OK {
-                    return st;
+                let z_one = hdr.counts.line_zero_mask[one as usize];
+                let z_two = hdr.counts.line_zero_mask[two as usize];
+                if (z_one & 1) != 0 || (z_two & 2) != 0 {
+                    c.contains_t0_z = 1;
+                } else {
+                    c.contains_t0_z = 0;
+                    let (Some(a), Some(b)) = (mem.line_slice(one), mem.line_slice(two)) else {
+                        return ATLAS_ERR_INVALID;
+                    };
+                    let st = step_jet_mul(
+                        &mut hdr.fb,
+                        &a[0],
+                        &b[1],
+                        &mut c.t0,
+                        reply.take(),
+                        out_req,
+                    );
+                    if st != ATLAS_OK {
+                        return st;
+                    }
                 }
                 c.contains_step = 11;
             }
@@ -1655,37 +1675,58 @@ fn step_contains(
                 let c = &mut hdr.clip;
                 let one = c.contains_homog[c.contains_i as usize];
                 let two = c.contains_homog[c.contains_j as usize];
-                let (Some(a), Some(b)) = (mem.line_slice(one), mem.line_slice(two)) else {
-                    return ATLAS_ERR_INVALID;
-                };
-                let st = step_jet_mul(
-                    &mut hdr.fb,
-                    &a[1],
-                    &b[0],
-                    &mut c.t1,
-                    reply.take(),
-                    out_req,
-                );
-                if st != ATLAS_OK {
-                    return st;
+                let z_one = hdr.counts.line_zero_mask[one as usize];
+                let z_two = hdr.counts.line_zero_mask[two as usize];
+                if (z_one & 2) != 0 || (z_two & 1) != 0 {
+                    c.contains_t1_z = 1;
+                } else {
+                    c.contains_t1_z = 0;
+                    let (Some(a), Some(b)) = (mem.line_slice(one), mem.line_slice(two)) else {
+                        return ATLAS_ERR_INVALID;
+                    };
+                    let st = step_jet_mul(
+                        &mut hdr.fb,
+                        &a[1],
+                        &b[0],
+                        &mut c.t1,
+                        reply.take(),
+                        out_req,
+                    );
+                    if st != ATLAS_OK {
+                        return st;
+                    }
                 }
                 c.contains_step = 12;
             }
 
             12 => {
                 let c = &mut hdr.clip;
-                let st = step_jet_sub(
-                    &mut hdr.fb,
-                    &c.t0,
-                    &c.t1,
-                    &mut c.t2,
-                    reply.take(),
-                    out_req,
-                );
-                if st != ATLAS_OK {
-                    return st;
+                if c.contains_t0_z != 0 {
+                    if c.contains_t1_z != 0 {
+                        c.g_pair = AtlasDecIv80::NEG_ZERO;
+                    } else {
+                        limbs::iv_neg(&c.t1.c[0], &mut c.g_pair);
+                    }
+                } else if c.contains_t1_z != 0 {
+                    if jets::jet_is_zero(&c.t0) {
+                        c.g_pair = AtlasDecIv80::NEG_ZERO;
+                    } else {
+                        c.g_pair = c.t0.c[0];
+                    }
+                } else {
+                    let st = step_jet_sub(
+                        &mut hdr.fb,
+                        &c.t0,
+                        &c.t1,
+                        &mut c.t2,
+                        reply.take(),
+                        out_req,
+                    );
+                    if st != ATLAS_OK {
+                        return st;
+                    }
+                    c.g_pair = c.t2.c[0];
                 }
-                c.g_pair = c.t2.c[0];
                 c.contains_step = 13;
             }
 

@@ -23,49 +23,18 @@ pub const STAGE_FLOW_ANNULAR: u32 = 3;
 pub const STAGE_FLOW_COMBINE: u32 = 4;
 pub const STAGE_DONE: u32 = 5;
 
-pub const EDGE_FLAG_VOXEL: u32 = 1 << 0;
-pub const EDGE_FLAG_COINCIDENT_START: u32 = 1 << 1;
-pub const EDGE_FLAG_RECT: u32 = 1 << 2;
-
-pub const CFG_FLAG_HAS_FIXED_RECT_COORDS: u32 = 1 << 0;
-pub const CFG_FLAG_TOP_R2_POS: u32 = 1 << 1;
-pub const CFG_FLAG_BOT_R2_POS: u32 = 1 << 2;
-
-pub const REPLY_OK: i32 = 0;
-pub const REPLY_BOOL_TRUE: i32 = 1;
-pub const REPLY_SIGN_TRUE: i32 = 2;
-pub const REPLY_SIGN_FALSE: i32 = 3;
-pub const REPLY_NONE: i32 = 4;
-
-pub const REPLY_HAS_JET_OUT: u32 = 1 << 0;
-pub const REPLY_HAS_LINE_OUT: u32 = 1 << 1;
-pub const REPLY_SET_SIGN: u32 = 1 << 2;
-pub const REPLY_SIGN_VAL: u32 = 1 << 3;
-pub const REPLY_HAS_CROSSING_OUT: u32 = 1 << 4;
-pub const REPLY_COINCIDENT_START: u32 = 1 << 5;
-
-// Circular lease & disk tighten yield codes (`r3` §2)
-pub const YIELD_CIRCULAR_ENTER: i32 = 17;
-pub const YIELD_CIRCULAR_EXIT: i32 = 21;
-pub const YIELD_DISK_TIGHTEN_WORK: i32 = 22;
-
-// Fallback sub-operation IDs for ATLAS_YIELD_DECIMAL_FALLBACK (aux_u32)
-pub const FB_OP_IV_ADD: u32 = 1;
-pub const FB_OP_IV_SUB: u32 = 2;
-pub const FB_OP_IV_MUL: u32 = 3;
-pub const FB_OP_IV_DIV: u32 = 4;
-pub const FB_OP_JET_ADD: u32 = 5;
-pub const FB_OP_JET_SUB: u32 = 6;
-pub const FB_OP_JET_MUL: u32 = 7;
-pub const FB_OP_JET_DIV: u32 = 8;
-pub const FB_OP_JET_SQRT: u32 = 9;
-pub const FB_OP_JET_SCALE_IV: u32 = 10;
-pub const FB_OP_REC_LE_R2: u32 = 11;
-
 pub const ANN_FLAG_DOT_READY: u32 = 1 << 0;
 pub const ANN_FLAG_NORM_READY: u32 = 1 << 1;
 pub const ANN_FLAG_EDGE_STAGE_SHIFT: u32 = 2;
 pub const ANN_FLAG_EDGE_STAGE_MASK: u32 = 3 << 2;
+pub const ANN_FLAG_BB_READY: u32 = 1 << 4;
+pub const ANN_FLAG_TWO_A_READY: u32 = 1 << 5;
+pub const ANN_FLAG_NEG_B_READY: u32 = 1 << 6;
+pub const ANN_FLAG_PROJ_READY: u32 = 1 << 7;
+pub const ANN_FLAG_DOT_MINUS_R2_READY: u32 = 1 << 8;
+pub const ANN_FLAG_DOT_EQ_R2: u32 = 1 << 9;
+pub const ANN_PER_DISK_MASK: u32 =
+    ANN_FLAG_PROJ_READY | ANN_FLAG_DOT_MINUS_R2_READY | ANN_FLAG_DOT_EQ_R2;
 
 pub const PROVED_FALSE: u8 = 0;
 pub const PROVED_TRUE: u8 = 1;
@@ -77,58 +46,6 @@ pub const ON_CUT_CURR: u8 = 2;
 
 pub const CONTAINS_CACHE_LEN: usize = 64;
 
-pub const ZERO_REC: AtlasDec80Rec = AtlasDec80Rec { v: [0; 11] };
-pub const ONE_REC: AtlasDec80Rec = AtlasDec80Rec {
-    v: [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
-};
-pub const TWO_REC: AtlasDec80Rec = AtlasDec80Rec {
-    v: [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0],
-};
-pub const FOUR_REC: AtlasDec80Rec = AtlasDec80Rec {
-    v: [0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0],
-};
-pub const NEG_ONE_REC: AtlasDec80Rec = AtlasDec80Rec {
-    v: [1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
-};
-
-pub const NEG_ZERO_REC: AtlasDec80Rec = AtlasDec80Rec::NEG_ZERO;
-
-pub const ZERO_IV: AtlasDecIv80 = AtlasDecIv80 {
-    lo: ZERO_REC,
-    hi: ZERO_REC,
-};
-pub const NEG_ZERO_IV: AtlasDecIv80 = AtlasDecIv80 {
-    lo: NEG_ZERO_REC,
-    hi: NEG_ZERO_REC,
-};
-pub const ONE_IV: AtlasDecIv80 = AtlasDecIv80 {
-    lo: ONE_REC,
-    hi: ONE_REC,
-};
-pub const TWO_IV: AtlasDecIv80 = AtlasDecIv80 {
-    lo: TWO_REC,
-    hi: TWO_REC,
-};
-pub const FOUR_IV: AtlasDecIv80 = AtlasDecIv80 {
-    lo: FOUR_REC,
-    hi: FOUR_REC,
-};
-pub const NEG_ONE_IV: AtlasDecIv80 = AtlasDecIv80 {
-    lo: NEG_ONE_REC,
-    hi: NEG_ONE_REC,
-};
-
-pub const ZERO_JET: AtlasJet80 = AtlasJet80 { c: [ZERO_IV; 13] };
-pub const NEG_ZERO_JET: AtlasJet80 = AtlasJet80 {
-    c: [NEG_ZERO_IV; 13],
-};
-pub const ONE_JET: AtlasJet80 = AtlasJet80 {
-    c: [
-        ONE_IV, ZERO_IV, ZERO_IV, ZERO_IV, ZERO_IV, ZERO_IV, ZERO_IV, ZERO_IV, ZERO_IV, ZERO_IV,
-        ZERO_IV, ZERO_IV, ZERO_IV,
-    ],
-};
-
 #[inline]
 pub fn make_constant_iv_jet(iv: &AtlasDecIv80, out: &mut AtlasJet80) {
     jets::jet_zero(out);
@@ -136,53 +53,24 @@ pub fn make_constant_iv_jet(iv: &AtlasDecIv80, out: &mut AtlasJet80) {
 }
 
 #[inline]
-pub fn bitset_empty() -> AtlasEdgeBitset {
-    AtlasEdgeBitset { w: [0; 4] }
-}
-
-#[inline]
-pub fn bitset_contains(b: &AtlasEdgeBitset, id: u32) -> bool {
-    if id >= ATLAS_MI_MAX_EDGES as u32 {
-        return false;
+pub fn record_line_ready(
+    counts: &mut ArenaCounts,
+    edge_id: u32,
+    line: &[AtlasJet80; 3],
+    l2_known_zero: bool,
+) {
+    let mut z = 0u8;
+    if jets::jet_is_zero(&line[0]) {
+        z |= 1;
     }
-    let idx = (id >> 6) as usize;
-    let bit = id & 63;
-    ((b.w[idx] >> bit) & 1) != 0
-}
-
-#[inline]
-pub fn bitset_set(b: &mut AtlasEdgeBitset, id: u32) {
-    if id < ATLAS_MI_MAX_EDGES as u32 {
-        let idx = (id >> 6) as usize;
-        let bit = id & 63;
-        b.w[idx] |= 1u64 << bit;
+    if jets::jet_is_zero(&line[1]) {
+        z |= 2;
     }
-}
-
-#[inline]
-pub fn bitset_clear(b: &mut AtlasEdgeBitset, id: u32) {
-    if id < ATLAS_MI_MAX_EDGES as u32 {
-        let idx = (id >> 6) as usize;
-        let bit = id & 63;
-        b.w[idx] &= !(1u64 << bit);
+    if l2_known_zero || jets::jet_is_zero(&line[2]) {
+        z |= 4;
     }
-}
-
-#[inline]
-pub fn bitset_and(a: &AtlasEdgeBitset, b: &AtlasEdgeBitset) -> AtlasEdgeBitset {
-    AtlasEdgeBitset {
-        w: [a.w[0] & b.w[0], a.w[1] & b.w[1], a.w[2] & b.w[2], a.w[3] & b.w[3]],
-    }
-}
-
-#[inline]
-pub fn bitset_eq(a: &AtlasEdgeBitset, b: &AtlasEdgeBitset) -> bool {
-    a.w[0] == b.w[0] && a.w[1] == b.w[1] && a.w[2] == b.w[2] && a.w[3] == b.w[3]
-}
-
-#[inline]
-pub fn bitset_popcount(b: &AtlasEdgeBitset) -> u32 {
-    b.w[0].count_ones() + b.w[1].count_ones() + b.w[2].count_ones() + b.w[3].count_ones()
+    counts.line_zero_mask[edge_id as usize] = z;
+    counts.line_ready.set(edge_id);
 }
 
 #[repr(C)]
@@ -237,6 +125,12 @@ pub struct ArenaLayout {
     pub ann_edge_dy_off: usize,
     pub ann_edge_a_off: usize,
     pub ann_edge_b_off: usize,
+    pub ann_edge_bb_off: usize,
+    pub ann_edge_two_a_off: usize,
+    pub ann_edge_neg_b_off: usize,
+    pub ann_proj_x_off: usize,
+    pub ann_proj_y_off: usize,
+    pub ann_dot_minus_r2_off: usize,
     pub ann_flags_off: usize,
     pub total_bytes: usize,
     pub num_edges: u32,
@@ -341,6 +235,18 @@ pub fn compute_layout(
     off = align_up_8(off.checked_add(pv_jets)?)?;
     let ann_edge_b_off = off;
     off = align_up_8(off.checked_add(pv_jets)?)?;
+    let ann_edge_bb_off = off;
+    off = align_up_8(off.checked_add(pv_jets)?)?;
+    let ann_edge_two_a_off = off;
+    off = align_up_8(off.checked_add(pv_jets)?)?;
+    let ann_edge_neg_b_off = off;
+    off = align_up_8(off.checked_add(pv_jets)?)?;
+    let ann_proj_x_off = off;
+    off = align_up_8(off.checked_add(pv_jets)?)?;
+    let ann_proj_y_off = off;
+    off = align_up_8(off.checked_add(pv_jets)?)?;
+    let ann_dot_minus_r2_off = off;
+    off = align_up_8(off.checked_add(pv_jets)?)?;
 
     let ann_flags_off = off;
     off = align_up_8(off.checked_add(pv.checked_mul(size_of::<u32>())?)?)?;
@@ -361,6 +267,12 @@ pub fn compute_layout(
         ann_edge_dy_off,
         ann_edge_a_off,
         ann_edge_b_off,
+        ann_edge_bb_off,
+        ann_edge_two_a_off,
+        ann_edge_neg_b_off,
+        ann_proj_x_off,
+        ann_proj_y_off,
+        ann_dot_minus_r2_off,
         ann_flags_off,
         total_bytes: off,
         num_edges,
@@ -379,6 +291,7 @@ pub struct ArenaCounts {
     pub line_ready: AtlasEdgeBitset,
     pub coincident_start_mask: AtlasEdgeBitset,
     pub voxel_mask: AtlasEdgeBitset,
+    pub line_zero_mask: [u8; ATLAS_MI_MAX_EDGES],
     pub jet_pool_used: u32,
     pub ref_count: u32,
     pub sign_count: u32,
@@ -425,7 +338,9 @@ pub struct ClipFrame {
     pub ix_q0_jz: u8,
     pub ix_px_jz: u8,
     pub ix_qx_jz: u8,
-    pub _pad0: [u8; 1],
+    pub contains_t0_z: u8,
+    pub contains_t1_z: u8,
+    pub _pad0: [u8; 3],
     pub edge_id: u32,
     pub need_line_edge: u32,
     pub in_len: u32,
@@ -472,15 +387,15 @@ pub struct AnnularFrame {
     pub poly_buf: u8,
     pub lo_c: u8,
     pub hi_c: u8,
+    pub lo_cls: u8,
+    pub hi_cls: u8,
+    pub r2_third_is_one: u8,
     pub arc_a_circle: u8,
     pub arc_b_circle: u8,
     pub arc_caller: u8,
     pub dot_caller: u8,
     pub norm_caller: u8,
-    pub clamp_branch: u8,
-    pub interior: u8,
-    pub dot_i_le: u8,
-    pub _pad0: u8,
+    pub _pad0: [u8; 1],
     pub n_poly: u32,
     pub rect_tag_count: u32,
     pub edge_idx: u32,
@@ -493,6 +408,7 @@ pub struct AnnularFrame {
     pub arc_ib: u32,
     pub r2_iv: AtlasDecIv80,
     pub r2_third_iv: AtlasDecIv80,
+    pub r2_jet: AtlasJet80,
     pub radius_jet: AtlasJet80,
     pub total0: AtlasJet80,
     pub total1: AtlasJet80,
@@ -1017,7 +933,7 @@ pub fn contains_cache_get(
 ) -> Option<bool> {
     let slot = contains_cache_hash(edge_id, active);
     let e = &cc[slot];
-    if e.valid != 0 && e.edge_id == edge_id && bitset_eq(&e.active, active) {
+    if e.valid != 0 && e.edge_id == edge_id && e.active == *active {
         Some(e.res != 0)
     } else {
         None
@@ -1052,7 +968,10 @@ fn consume_fallback_jet(
     let Some(rep) = reply else {
         return ATLAS_ERR_INVALID;
     };
-    if fb.op as u32 != expected_op || (rep.flags & REPLY_HAS_JET_OUT) == 0 || rep.status != REPLY_OK {
+    if fb.op as u32 != expected_op
+        || (rep.flags & ATLAS_REPLY_HAS_JET_OUT) == 0
+        || rep.status != ATLAS_REPLY_OK
+    {
         return ATLAS_ERR_INVALID;
     }
     *out = rep.jet_out;
@@ -1070,7 +989,10 @@ fn consume_fallback_iv(
     let Some(rep) = reply else {
         return ATLAS_ERR_INVALID;
     };
-    if fb.op as u32 != expected_op || (rep.flags & REPLY_HAS_JET_OUT) == 0 || rep.status != REPLY_OK {
+    if fb.op as u32 != expected_op
+        || (rep.flags & ATLAS_REPLY_HAS_JET_OUT) == 0
+        || rep.status != ATLAS_REPLY_OK
+    {
         return ATLAS_ERR_INVALID;
     }
     *out = rep.jet_out.c[0];
@@ -1128,19 +1050,11 @@ pub fn step_jet_add(
     out_req: &mut AtlasYieldReq,
 ) -> i32 {
     if fb.active != 0 {
-        return consume_fallback_jet(fb, FB_OP_JET_ADD, out, reply);
-    }
-    if jets::jet_is_zero(a) {
-        *out = *b;
-        return ATLAS_OK;
-    }
-    if jets::jet_is_zero(b) {
-        *out = *a;
-        return ATLAS_OK;
+        return consume_fallback_jet(fb, ATLAS_FB_JET_ADD, out, reply);
     }
     let st = jets::jet_add(a, b, out);
     if st == ATLAS_FALLBACK {
-        return emit_fallback_jet(fb, FB_OP_JET_ADD, a, Some(b), None, out_req);
+        return emit_fallback_jet(fb, ATLAS_FB_JET_ADD, a, Some(b), None, out_req);
     }
     st
 }
@@ -1154,18 +1068,11 @@ pub fn step_jet_sub(
     out_req: &mut AtlasYieldReq,
 ) -> i32 {
     if fb.active != 0 {
-        return consume_fallback_jet(fb, FB_OP_JET_SUB, out, reply);
-    }
-    if jets::jet_is_zero(a) {
-        return jets::jet_neg(b, out);
-    }
-    if jets::jet_is_zero(b) {
-        *out = *a;
-        return ATLAS_OK;
+        return consume_fallback_jet(fb, ATLAS_FB_JET_SUB, out, reply);
     }
     let st = jets::jet_sub(a, b, out);
     if st == ATLAS_FALLBACK {
-        return emit_fallback_jet(fb, FB_OP_JET_SUB, a, Some(b), None, out_req);
+        return emit_fallback_jet(fb, ATLAS_FB_JET_SUB, a, Some(b), None, out_req);
     }
     st
 }
@@ -1179,15 +1086,11 @@ pub fn step_jet_mul(
     out_req: &mut AtlasYieldReq,
 ) -> i32 {
     if fb.active != 0 {
-        return consume_fallback_jet(fb, FB_OP_JET_MUL, out, reply);
-    }
-    if jets::jet_is_zero(a) || jets::jet_is_zero(b) {
-        jets::jet_zero(out);
-        return ATLAS_OK;
+        return consume_fallback_jet(fb, ATLAS_FB_JET_MUL, out, reply);
     }
     let st = jets::jet_mul(a, b, out);
     if st == ATLAS_FALLBACK {
-        return emit_fallback_jet(fb, FB_OP_JET_MUL, a, Some(b), None, out_req);
+        return emit_fallback_jet(fb, ATLAS_FB_JET_MUL, a, Some(b), None, out_req);
     }
     st
 }
@@ -1201,14 +1104,11 @@ pub fn step_jet_div(
     out_req: &mut AtlasYieldReq,
 ) -> i32 {
     if fb.active != 0 {
-        return consume_fallback_jet(fb, FB_OP_JET_DIV, out, reply);
-    }
-    if limbs::iv_straddles_zero(&b.c[0]) {
-        return ATLAS_BRANCH;
+        return consume_fallback_jet(fb, ATLAS_FB_JET_DIV, out, reply);
     }
     let st = jets::jet_div(a, b, out);
     if st == ATLAS_FALLBACK {
-        return emit_fallback_jet(fb, FB_OP_JET_DIV, a, Some(b), None, out_req);
+        return emit_fallback_jet(fb, ATLAS_FB_JET_DIV, a, Some(b), None, out_req);
     }
     st
 }
@@ -1221,18 +1121,11 @@ pub fn step_jet_sqrt(
     out_req: &mut AtlasYieldReq,
 ) -> i32 {
     if fb.active != 0 {
-        return consume_fallback_jet(fb, FB_OP_JET_SQRT, out, reply);
-    }
-    if jets::jet_is_zero(a) {
-        jets::jet_zero(out);
-        return ATLAS_OK;
-    }
-    if !limbs::iv_is_pos(&a.c[0]) {
-        return ATLAS_BRANCH;
+        return consume_fallback_jet(fb, ATLAS_FB_JET_SQRT, out, reply);
     }
     let st = jets::jet_sqrt(a, out);
     if st == ATLAS_FALLBACK {
-        return emit_fallback_jet(fb, FB_OP_JET_SQRT, a, None, None, out_req);
+        return emit_fallback_jet(fb, ATLAS_FB_JET_SQRT, a, None, None, out_req);
     }
     st
 }
@@ -1246,11 +1139,11 @@ pub fn step_jet_scale_iv(
     out_req: &mut AtlasYieldReq,
 ) -> i32 {
     if fb.active != 0 {
-        return consume_fallback_jet(fb, FB_OP_JET_SCALE_IV, out, reply);
+        return consume_fallback_jet(fb, ATLAS_FB_JET_SCALE_IV, out, reply);
     }
     let st = jets::jet_scale_iv(a, factor, out);
     if st == ATLAS_FALLBACK {
-        return emit_fallback_jet(fb, FB_OP_JET_SCALE_IV, a, None, Some(factor), out_req);
+        return emit_fallback_jet(fb, ATLAS_FB_JET_SCALE_IV, a, None, Some(factor), out_req);
     }
     st
 }
@@ -1264,11 +1157,11 @@ pub fn step_iv_add(
     out_req: &mut AtlasYieldReq,
 ) -> i32 {
     if fb.active != 0 {
-        return consume_fallback_iv(fb, FB_OP_IV_ADD, out, reply);
+        return consume_fallback_iv(fb, ATLAS_FB_IV_ADD, out, reply);
     }
     let st = limbs::iv_add(a, b, out);
     if st == ATLAS_FALLBACK {
-        return emit_fallback_iv(fb, FB_OP_IV_ADD, a, b, out_req);
+        return emit_fallback_iv(fb, ATLAS_FB_IV_ADD, a, b, out_req);
     }
     st
 }
@@ -1282,11 +1175,11 @@ pub fn step_iv_sub(
     out_req: &mut AtlasYieldReq,
 ) -> i32 {
     if fb.active != 0 {
-        return consume_fallback_iv(fb, FB_OP_IV_SUB, out, reply);
+        return consume_fallback_iv(fb, ATLAS_FB_IV_SUB, out, reply);
     }
     let st = limbs::iv_sub(a, b, out);
     if st == ATLAS_FALLBACK {
-        return emit_fallback_iv(fb, FB_OP_IV_SUB, a, b, out_req);
+        return emit_fallback_iv(fb, ATLAS_FB_IV_SUB, a, b, out_req);
     }
     st
 }
@@ -1300,11 +1193,11 @@ pub fn step_iv_mul(
     out_req: &mut AtlasYieldReq,
 ) -> i32 {
     if fb.active != 0 {
-        return consume_fallback_iv(fb, FB_OP_IV_MUL, out, reply);
+        return consume_fallback_iv(fb, ATLAS_FB_IV_MUL, out, reply);
     }
     let st = limbs::iv_mul(a, b, out);
     if st == ATLAS_FALLBACK {
-        return emit_fallback_iv(fb, FB_OP_IV_MUL, a, b, out_req);
+        return emit_fallback_iv(fb, ATLAS_FB_IV_MUL, a, b, out_req);
     }
     st
 }
@@ -1322,12 +1215,12 @@ pub fn step_rec_le_r2(
         let Some(rep) = reply else {
             return ATLAS_ERR_INVALID;
         };
-        if fb.op as u32 != FB_OP_REC_LE_R2 {
+        if fb.op as u32 != ATLAS_FB_REC_LE_Q {
             return ATLAS_ERR_INVALID;
         }
-        if rep.status == REPLY_BOOL_TRUE {
+        if rep.status == ATLAS_REPLY_BOOL_TRUE {
             *out_le = true;
-        } else if rep.status == REPLY_OK {
+        } else if rep.status == ATLAS_REPLY_OK {
             *out_le = false;
         } else {
             return ATLAS_ERR_INVALID;
@@ -1347,11 +1240,11 @@ pub fn step_rec_le_r2(
     // 1-ULP ambiguity between floor_80(r2) and ceil_80(r2): delegate exact Fraction check.
     clear_yield_req(out_req);
     out_req.yield_code = ATLAS_YIELD_DECIMAL_FALLBACK;
-    out_req.aux_u32 = FB_OP_REC_LE_R2;
+    out_req.aux_u32 = ATLAS_FB_REC_LE_Q;
     out_req.aux_u32_b = disk_idx;
     out_req.iv_a.lo = *rec;
     fb.active = 1;
-    fb.op = FB_OP_REC_LE_R2 as u8;
+    fb.op = ATLAS_FB_REC_LE_Q as u8;
     ATLAS_YIELD_DECIMAL_FALLBACK
 }
 
@@ -1445,10 +1338,10 @@ pub fn arena_init(raw_buf: *mut u8, raw_bytes: usize, cfg: *const AtlasLeafConfi
         return ATLAS_ERR_INVALID;
     }
 
-    let mut voxel_mask = bitset_empty();
+    let mut voxel_mask = AtlasEdgeBitset::EMPTY;
     for id in 0..cfg_ref.num_edges {
-        if (cfg_ref.edge_flags[id as usize] & EDGE_FLAG_VOXEL) != 0 {
-            bitset_set(&mut voxel_mask, id);
+        if (cfg_ref.edge_flags[id as usize] & ATLAS_EDGE_IS_VOXEL) != 0 {
+            voxel_mask.set(id);
         }
     }
 
@@ -1468,9 +1361,10 @@ pub fn arena_init(raw_buf: *mut u8, raw_bytes: usize, cfg: *const AtlasLeafConfi
         ptr::addr_of_mut!((*hdr_ptr)._pad_u8).write([0; 3]);
         ptr::addr_of_mut!((*hdr_ptr).saved_poly_len).write(0);
         ptr::addr_of_mut!((*hdr_ptr).counts).write(ArenaCounts {
-            line_ready: bitset_empty(),
-            coincident_start_mask: bitset_empty(),
+            line_ready: AtlasEdgeBitset::EMPTY,
+            coincident_start_mask: AtlasEdgeBitset::EMPTY,
             voxel_mask,
+            line_zero_mask: [0; ATLAS_MI_MAX_EDGES],
             jet_pool_used: 0,
             ref_count: 0,
             sign_count: 0,
@@ -1510,7 +1404,7 @@ pub fn arena_set_line(raw_buf: *mut u8, edge_id: u32, line: *const AtlasJet80) -
     unsafe {
         ptr::copy_nonoverlapping(line, dst.as_mut_ptr(), 3);
     }
-    bitset_set(&mut hdr.counts.line_ready, edge_id);
+    record_line_ready(&mut hdr.counts, edge_id, dst, false);
     ATLAS_OK
 }
 
@@ -1558,24 +1452,22 @@ pub fn leaf_begin(raw_buf: *mut u8, pass_in: *const AtlasLeafPassInput) -> i32 {
     }
     // Always clear pass-local signs, coincident_start_mask, and all non-preloaded lines.
     mem.clear_signs(&mut hdr.counts);
-    hdr.counts.coincident_start_mask = bitset_empty();
+    hdr.counts.coincident_start_mask = AtlasEdgeBitset::EMPTY;
     hdr.counts.line_ready = hdr.pass_in.preloaded_mask;
 
     // Populate ('flow', +1) directly from pass_in.velocity when not preloaded.
     let flow_pos = hdr.cfg.flow_pos_edge;
-    if !bitset_contains(&hdr.counts.line_ready, flow_pos) {
+    if !hdr.counts.line_ready.get(flow_pos) {
         if let Some(dst) = mem.line_slice_mut(flow_pos) {
             dst[0] = hdr.pass_in.velocity[0];
             dst[1] = hdr.pass_in.velocity[1];
             jets::jet_zero(&mut dst[2]);
-            bitset_set(&mut hdr.counts.line_ready, flow_pos);
+            record_line_ready(&mut hdr.counts, flow_pos, dst, true);
         }
     }
 
     hdr.fb.active = 0;
     hdr.fb.op = 0;
-    jets::jet_zero(&mut hdr.flux0);
-    jets::jet_zero(&mut hdr.flux1);
     for entry in hdr.contains_cache.iter_mut() {
         entry.valid = 0;
     }

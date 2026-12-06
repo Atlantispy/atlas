@@ -157,44 +157,6 @@ pub extern "C" fn atlas_mi_arena_set_sign(
 }
 
 #[no_mangle]
-pub extern "C" fn atlas_mi_iv_add(
-    a: *const AtlasDecIv80,
-    b: *const AtlasDecIv80,
-    out: *mut AtlasDecIv80,
-) -> i32 {
-    if a.is_null() || b.is_null() || out.is_null() {
-        return ATLAS_ERR_INVALID;
-    }
-    let out_c: *const AtlasDecIv80 = out;
-    if ptr::eq(a, out_c) || ptr::eq(b, out_c) {
-        let av = unsafe { *a };
-        let bv = unsafe { *b };
-        unsafe { limbs::iv_add(&av, &bv, &mut *out) }
-    } else {
-        unsafe { limbs::iv_add(&*a, &*b, &mut *out) }
-    }
-}
-
-#[no_mangle]
-pub extern "C" fn atlas_mi_iv_sub(
-    a: *const AtlasDecIv80,
-    b: *const AtlasDecIv80,
-    out: *mut AtlasDecIv80,
-) -> i32 {
-    if a.is_null() || b.is_null() || out.is_null() {
-        return ATLAS_ERR_INVALID;
-    }
-    let out_c: *const AtlasDecIv80 = out;
-    if ptr::eq(a, out_c) || ptr::eq(b, out_c) {
-        let av = unsafe { *a };
-        let bv = unsafe { *b };
-        unsafe { limbs::iv_sub(&av, &bv, &mut *out) }
-    } else {
-        unsafe { limbs::iv_sub(&*a, &*b, &mut *out) }
-    }
-}
-
-#[no_mangle]
 pub extern "C" fn atlas_mi_iv_mul(
     a: *const AtlasDecIv80,
     b: *const AtlasDecIv80,
@@ -211,120 +173,6 @@ pub extern "C" fn atlas_mi_iv_mul(
     } else {
         unsafe { limbs::iv_mul(&*a, &*b, &mut *out) }
     }
-}
-
-#[no_mangle]
-pub extern "C" fn atlas_mi_iv_div(
-    a: *const AtlasDecIv80,
-    b: *const AtlasDecIv80,
-    out: *mut AtlasDecIv80,
-) -> i32 {
-    if a.is_null() || b.is_null() || out.is_null() {
-        return ATLAS_ERR_INVALID;
-    }
-    let out_c: *const AtlasDecIv80 = out;
-    if ptr::eq(a, out_c) || ptr::eq(b, out_c) {
-        let av = unsafe { *a };
-        let bv = unsafe { *b };
-        unsafe { limbs::iv_div(&av, &bv, &mut *out) }
-    } else {
-        unsafe { limbs::iv_div(&*a, &*b, &mut *out) }
-    }
-}
-
-#[no_mangle]
-pub extern "C" fn atlas_mi_jet_add(
-    a: *const AtlasJet80,
-    b: *const AtlasJet80,
-    out: *mut AtlasJet80,
-) -> i32 {
-    if a.is_null() || b.is_null() || out.is_null() {
-        return ATLAS_ERR_INVALID;
-    }
-    let out_c: *const AtlasJet80 = out;
-    if !ptr::eq(a, out_c) && !ptr::eq(b, out_c) {
-        return unsafe { jets::jet_add(&*a, &*b, &mut *out) };
-    }
-    if unsafe { jets::jet_is_zero(&*a) } {
-        if !ptr::eq(b, out_c) {
-            unsafe {
-                ptr::copy_nonoverlapping(b, out, 1);
-            }
-        }
-        return ATLAS_OK;
-    }
-    if unsafe { jets::jet_is_zero(&*b) } {
-        if !ptr::eq(a, out_c) {
-            unsafe {
-                ptr::copy_nonoverlapping(a, out, 1);
-            }
-        }
-        return ATLAS_OK;
-    }
-    let mut iv = AtlasDecIv80::ZERO;
-    for k in 0..ATLAS_MI_N1 {
-        let s = unsafe {
-            let ak = (*a).c[k];
-            let bk = (*b).c[k];
-            limbs::iv_add(&ak, &bk, &mut iv)
-        };
-        if s != ATLAS_OK {
-            return s;
-        }
-        unsafe {
-            ptr::addr_of_mut!((*out).c[k]).write(iv);
-        }
-    }
-    ATLAS_OK
-}
-
-#[no_mangle]
-pub extern "C" fn atlas_mi_jet_sub(
-    a: *const AtlasJet80,
-    b: *const AtlasJet80,
-    out: *mut AtlasJet80,
-) -> i32 {
-    if a.is_null() || b.is_null() || out.is_null() {
-        return ATLAS_ERR_INVALID;
-    }
-    let out_c: *const AtlasJet80 = out;
-    if !ptr::eq(a, out_c) && !ptr::eq(b, out_c) {
-        return unsafe { jets::jet_sub(&*a, &*b, &mut *out) };
-    }
-    if unsafe { jets::jet_is_zero(&*a) } {
-        let mut iv = AtlasDecIv80::ZERO;
-        for k in 0..ATLAS_MI_N1 {
-            unsafe {
-                let bk = (*b).c[k];
-                limbs::iv_neg(&bk, &mut iv);
-                ptr::addr_of_mut!((*out).c[k]).write(iv);
-            }
-        }
-        return ATLAS_OK;
-    }
-    if unsafe { jets::jet_is_zero(&*b) } {
-        if !ptr::eq(a, out_c) {
-            unsafe {
-                ptr::copy_nonoverlapping(a, out, 1);
-            }
-        }
-        return ATLAS_OK;
-    }
-    let mut iv = AtlasDecIv80::ZERO;
-    for k in 0..ATLAS_MI_N1 {
-        let s = unsafe {
-            let ak = (*a).c[k];
-            let bk = (*b).c[k];
-            limbs::iv_sub(&ak, &bk, &mut iv)
-        };
-        if s != ATLAS_OK {
-            return s;
-        }
-        unsafe {
-            ptr::addr_of_mut!((*out).c[k]).write(iv);
-        }
-    }
-    ATLAS_OK
 }
 
 #[no_mangle]
@@ -394,56 +242,6 @@ pub extern "C" fn atlas_mi_jet_sqrt(a: *const AtlasJet80, out: *mut AtlasJet80) 
         let saved = &*scratch.as_ptr();
         jets::jet_sqrt(saved, &mut *out)
     }
-}
-
-#[no_mangle]
-pub extern "C" fn atlas_mi_jet_scale_iv(
-    a: *const AtlasJet80,
-    scale: *const AtlasDecIv80,
-    out: *mut AtlasJet80,
-) -> i32 {
-    if a.is_null() || scale.is_null() || out.is_null() {
-        return ATLAS_ERR_INVALID;
-    }
-    let sv = unsafe { *scale };
-    let out_c: *const AtlasJet80 = out;
-    if !ptr::eq(a, out_c) {
-        return unsafe { jets::jet_scale_iv(&*a, &sv, &mut *out) };
-    }
-    let (_, pf, cf) = limbs::classify_ends(&sv.lo, &sv.hi);
-    let mut p0 = AtlasDec80Rec::ZERO;
-    let mut p1 = AtlasDec80Rec::ZERO;
-    for k in 0..ATLAS_MI_N1 {
-        let ak = unsafe { (*a).c[k] };
-        let (_, pa, ca) = limbs::classify_ends(&ak.lo, &ak.hi);
-        let s = limbs::product_ends(
-            &ak.lo, &ak.hi, pa, ca, &sv.lo, &sv.hi, pf, cf, &mut p0, &mut p1,
-        );
-        if s != ATLAS_OK {
-            return s;
-        }
-        unsafe {
-            let dst = ptr::addr_of_mut!((*out).c[k]);
-            ptr::addr_of_mut!((*dst).lo).write(p0);
-            ptr::addr_of_mut!((*dst).hi).write(p1);
-        }
-    }
-    ATLAS_OK
-}
-
-#[no_mangle]
-pub extern "C" fn atlas_mi_rotated_jets(
-    posed: *const AtlasDecIv80,
-    rates: *const AtlasDecIv80,
-    out_cols: *mut AtlasJet80,
-) -> i32 {
-    if posed.is_null() || rates.is_null() || out_cols.is_null() {
-        return ATLAS_ERR_INVALID;
-    }
-    let posed_ref = unsafe { &*(posed as *const [AtlasDecIv80; 3]) };
-    let rates_ref = unsafe { &*(rates as *const [AtlasDecIv80; 3]) };
-    let out_ref = unsafe { &mut *(out_cols as *mut [AtlasJet80; 3]) };
-    jets::rotated_jets(posed_ref, rates_ref, out_ref)
 }
 
 #[no_mangle]
@@ -540,7 +338,7 @@ fn step_flow_combine(
             let st = step_jet_scale_iv(
                 &mut hdr.fb,
                 &a.t3,
-                &NEG_ONE_IV,
+                &AtlasDecIv80::NEG_ONE,
                 &mut hdr.flux0,
                 reply.take(),
                 out_req,

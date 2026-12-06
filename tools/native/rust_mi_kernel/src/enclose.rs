@@ -1,7 +1,6 @@
 //! Leaf Taylor-remainder enclosure (`enclose_leaf`) matching `compiled_leaf_jets.py`.
 
 use crate::abi::*;
-use crate::arena::ZERO_IV;
 use crate::limbs;
 
 /// Enclose both flux streams over `[-time_radius, +time_radius]`.
@@ -33,11 +32,11 @@ pub fn enclose_leaf(
     let last_w = unsafe { &*last_weight };
     let out_s = unsafe { core::slice::from_raw_parts_mut(out_pairs, 2) };
 
-    let mut term_iv = ZERO_IV;
-    let mut next_iv = ZERO_IV;
+    let mut term_iv = AtlasDecIv80::ZERO;
+    let mut next_iv = AtlasDecIv80::ZERO;
 
     for stream in 0..2 {
-        let mut val_iv = ZERO_IV;
+        let mut val_iv = AtlasDecIv80::ZERO;
         for idx in 0..6 {
             let k = idx * 2;
             let st = limbs::iv_mul(&coeffs_s[stream].c[k], &weights_s[idx], &mut term_iv);

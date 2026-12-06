@@ -9,8 +9,8 @@ from functools import lru_cache
 from atlas_tectonics._validation import TectonicsError
 
 MI_KERNEL_KEY = 'atlas_tectonics/_private/native/atlas_mi_kernel.dll'
-MI_KERNEL_SHA256 = '2ba01a75b54b5b38e2edabc51861a5667a0968efae5e6c87ad0d3efcd4e70535'
-ABI_VERSION = 2
+MI_KERNEL_SHA256 = 'cde7ce0ffcd8e74f5d0c309bde67269aa68ba2b96cc7a05031e23a1178e1313e'
+ABI_VERSION = 3
 CONTRACT = bytes.fromhex('6b914f2c83d71a559e0472c83b61af104d82e5197c33a06e28f4519b0dc677e2')
 MAX_EDGES = 256
 STACK_ALLOWANCE = 512 * 1024
@@ -94,12 +94,10 @@ def _bind(dll):
     bind('arena_init', Buf, C.c_size_t, P(AtlasLeafConfig))
     bind('arena_set_line', Buf, U, jet)
     bind('arena_set_sign', Buf, U, U, U, U)
-    for op in ('add', 'sub', 'mul', 'div'):
-        bind('iv_' + op, iv, iv, iv)
-        bind('jet_' + op, jet, jet, jet)
+    bind('iv_mul', iv, iv, iv)
+    bind('jet_mul', jet, jet, jet)
+    bind('jet_div', jet, jet, jet)
     bind('jet_sqrt', jet, jet)
-    bind('jet_scale_iv', jet, iv, jet)
-    bind('rotated_jets', iv, iv, jet)
     bind('leaf_begin', Buf, P(AtlasLeafPassInput))
     bind('leaf_step', Buf, P(AtlasYieldReply), P(AtlasYieldReq))
     bind('leaf_outputs', Buf, jet, jet, P(U))

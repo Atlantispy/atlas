@@ -288,32 +288,121 @@ fn finish_sticky_n(
     ATLAS_OK
 }
 
-pub fn rec_mul(a: &AtlasDec80Rec, b: &AtlasDec80Rec, floor: bool, out: &mut AtlasDec80Rec) -> i32 {
-    let la = limbs_count(a);
-    let lb = limbs_count(b);
-    if la == 0 || lb == 0 {
-        let exp = a.v[1] + b.v[1];
-        if exp < ATLAS_MI_ETINY || exp > ATLAS_MI_EMAX {
-            return ATLAS_FALLBACK;
-        }
-        out.v[0] = a.v[0] ^ b.v[0];
-        out.v[1] = exp;
-        let mut i = 0;
-        while i < NL {
-            out.v[2 + i] = 0;
-            i += 1;
-        }
-        return ATLAS_OK;
+#[inline]
+fn pack_rec(c: &[i64], nl: usize, sign: i64, exp: i64, out: &mut AtlasDec80Rec) {
+    out.v[0] = sign;
+    out.v[1] = exp;
+    let lim = if nl < NL { nl } else { NL };
+    let mut k = 0;
+    while k < lim {
+        out.v[2 + k] = c[k];
+        k += 1;
     }
-    let mut c = [0i64; W];
+    while k < NL {
+        out.v[2 + k] = 0;
+        k += 1;
+    }
+}
+
+/// Round and pack `c[0..nc]` in both directed modes (`floor=true` -> `out_lo`,
+/// `floor=false` -> `out_hi`) after computing the unrounded limbs once.
+fn finish_sticky_both(
+    c: &mut [i64],
+    nc: usize,
+    sign: i64,
+    exp: i64,
+    sticky_in: bool,
+    out_lo: &mut AtlasDec80Rec,
+    out_hi: &mut AtlasDec80Rec,
+) -> (i32, i32) {
+    let mut i = nc;
+    while i > 0 && c[i - 1] == 0 {
+        i -= 1;
+    }
+    let nl = i;
+    if nl == 0 {
+        if exp < ATLAS_MI_ETINY || exp > ATLAS_MI_EMAX {
+            return (ATLAS_FALLBACK, ATLAS_FALLBACK);
+        }
+        pack_rec(c, 0, sign, exp, out_lo);
+        *out_hi = *out_lo;
+        return (ATLAS_OK, ATLAS_OK);
+    }
+    let nd = nd_from_top(nl, c[nl - 1]);
+    if exp + (nd as i64) - 1 > ATLAS_MI_EMAX {
+        return (ATLAS_OVERFLOW, ATLAS_OVERFLOW);
+    }
+    if exp + (nd as i64) - 1 < ATLAS_MI_EMIN {
+        return (ATLAS_FALLBACK, ATLAS_FALLBACK);
+    }
+    if nd <= PREC {
+        pack_rec(c, nl, sign, exp, out_lo);
+        *out_hi = *out_lo;
+        return (ATLAS_OK, ATLAS_OK);
+    }
+    let d = nd - PREC;
+    let sticky = shr10(c, nl, d) || sticky_in;
+    let exp_s = exp + (d as i64);
+    if !sticky {
+        pack_rec(c, NL, sign, exp_s, out_lo);
+        *out_hi = *out_lo;
+        return (ATLAS_OK, ATLAS_OK);
+    }
+
+    let mut c_inc = [0i64; NL];
+    let mut k = 0;
+    while k < NL {
+        c_inc[k] = c[k];
+        k += 1;
+    }
+    let mut carry = 1i64;
+    k = 0;
+    while carry != 0 && k < NL {
+        let t = c_inc[k] + 1;
+        c_inc[k] = t % B;
+        carry = t / B;
+        k += 1;
+    }
+    let mut exp_inc = exp_s;
+    if c_inc[NL - 1] >= 100_000_000 {
+        shr10(&mut c_inc, NL, 1);
+        exp_inc += 1;
+    }
+    let s_inc = if exp_inc + (PREC as i64) - 1 > ATLAS_MI_EMAX {
+        ATLAS_OVERFLOW
+    } else {
+        ATLAS_OK
+    };
+
+    if sign == 1 {
+        if s_inc == ATLAS_OK {
+            pack_rec(&c_inc, NL, sign, exp_inc, out_lo);
+        }
+        pack_rec(c, NL, sign, exp_s, out_hi);
+        (s_inc, ATLAS_OK)
+    } else {
+        pack_rec(c, NL, sign, exp_s, out_lo);
+        if s_inc == ATLAS_OK {
+            pack_rec(&c_inc, NL, sign, exp_inc, out_hi);
+        }
+        (ATLAS_OK, s_inc)
+    }
+}
+
+#[inline]
+fn mul_limbs_raw(
+    a: &AtlasDec80Rec,
+    la: usize,
+    b: &AtlasDec80Rec,
+    lb: usize,
+    c: &mut [i64; W],
+) -> usize {
     if la == 1 && lb == 1 {
         let p = a.v[2] * b.v[2];
         c[0] = p % B;
         c[1] = p / B;
-        let nc = if c[1] > 0 { 2 } else { 1 };
-        return finish_sticky_n(&mut c, nc, a.v[0] ^ b.v[0], a.v[1] + b.v[1], floor, false, out);
+        return if c[1] > 0 { 2 } else { 1 };
     }
-    let nc = la + lb;
     let mut i = 0;
     while i < la {
         let ai = a.v[2 + i];
@@ -336,6 +425,52 @@ pub fn rec_mul(a: &AtlasDec80Rec, b: &AtlasDec80Rec, floor: bool, out: &mut Atla
         }
         i += 1;
     }
+    la + lb
+}
+
+pub fn rec_mul_both(
+    a: &AtlasDec80Rec,
+    b: &AtlasDec80Rec,
+    out_lo: &mut AtlasDec80Rec,
+    out_hi: &mut AtlasDec80Rec,
+) -> (i32, i32) {
+    let la = limbs_count(a);
+    let lb = limbs_count(b);
+    if la == 0 || lb == 0 {
+        let exp = a.v[1] + b.v[1];
+        if exp < ATLAS_MI_ETINY || exp > ATLAS_MI_EMAX {
+            return (ATLAS_FALLBACK, ATLAS_FALLBACK);
+        }
+        pack_rec(&[], 0, a.v[0] ^ b.v[0], exp, out_lo);
+        *out_hi = *out_lo;
+        return (ATLAS_OK, ATLAS_OK);
+    }
+    let mut c = [0i64; W];
+    let nc = mul_limbs_raw(a, la, b, lb, &mut c);
+    finish_sticky_both(
+        &mut c,
+        nc,
+        a.v[0] ^ b.v[0],
+        a.v[1] + b.v[1],
+        false,
+        out_lo,
+        out_hi,
+    )
+}
+
+pub fn rec_mul(a: &AtlasDec80Rec, b: &AtlasDec80Rec, floor: bool, out: &mut AtlasDec80Rec) -> i32 {
+    let la = limbs_count(a);
+    let lb = limbs_count(b);
+    if la == 0 || lb == 0 {
+        let exp = a.v[1] + b.v[1];
+        if exp < ATLAS_MI_ETINY || exp > ATLAS_MI_EMAX {
+            return ATLAS_FALLBACK;
+        }
+        pack_rec(&[], 0, a.v[0] ^ b.v[0], exp, out);
+        return ATLAS_OK;
+    }
+    let mut c = [0i64; W];
+    let nc = mul_limbs_raw(a, la, b, lb, &mut c);
     finish_sticky_n(&mut c, nc, a.v[0] ^ b.v[0], a.v[1] + b.v[1], floor, false, out)
 }
 
@@ -652,27 +787,27 @@ fn knuth_d_div(
     false
 }
 
-/// Exact 80-digit directed-rounding scalar division `a / b`.
-pub fn rec_div(a: &AtlasDec80Rec, b: &AtlasDec80Rec, floor: bool, out: &mut AtlasDec80Rec) -> i32 {
+/// Exact 80-digit directed-rounding scalar division `a / b` in both rounding modes.
+pub fn rec_div_both(
+    a: &AtlasDec80Rec,
+    b: &AtlasDec80Rec,
+    out_lo: &mut AtlasDec80Rec,
+    out_hi: &mut AtlasDec80Rec,
+) -> (i32, i32) {
     let la = limbs_count(a);
     let lb = limbs_count(b);
     if lb == 0 {
-        return ATLAS_BRANCH;
+        return (ATLAS_BRANCH, ATLAS_BRANCH);
     }
     let sign = a.v[0] ^ b.v[0];
     let ideal_exp = a.v[1] - b.v[1];
     if la == 0 {
         if ideal_exp < ATLAS_MI_ETINY || ideal_exp > ATLAS_MI_EMAX {
-            return ATLAS_FALLBACK;
+            return (ATLAS_FALLBACK, ATLAS_FALLBACK);
         }
-        out.v[0] = sign;
-        out.v[1] = ideal_exp;
-        let mut i = 0;
-        while i < NL {
-            out.v[2 + i] = 0;
-            i += 1;
-        }
-        return ATLAS_OK;
+        pack_rec(&[], 0, sign, ideal_exp, out_lo);
+        *out_hi = *out_lo;
+        return (ATLAS_OK, ATLAS_OK);
     }
     let na = nd_from_limbs(a, la);
     let nb = nd_from_limbs(b, lb);
@@ -707,7 +842,7 @@ pub fn rec_div(a: &AtlasDec80Rec, b: &AtlasDec80Rec, floor: bool, out: &mut Atla
         nc = nu;
     } else {
         if nu < lb {
-            return ATLAS_FALLBACK;
+            return (ATLAS_FALLBACK, ATLAS_FALLBACK);
         }
         rem_nonzero = knuth_d_div(&mut u, nu, &b.v[2..2 + lb], lb, &mut c);
         nc = nu - lb + 1;
@@ -751,7 +886,7 @@ pub fn rec_div(a: &AtlasDec80Rec, b: &AtlasDec80Rec, floor: bool, out: &mut Atla
             }
         }
     }
-    finish_sticky_n(&mut c, nc, sign, exp, floor, rem_nonzero, out)
+    finish_sticky_both(&mut c, nc, sign, exp, rem_nonzero, out_lo, out_hi)
 }
 
 /// Exact result of `Decimal(0) + p` for a valid OK record `p`.
@@ -878,19 +1013,17 @@ fn dec_9(x: &mut [i64; NL]) {
     }
 }
 
-/// Exact 80-digit integer `isqrt` producing `next_minus(round_half_even(sqrt(r)))` when
-/// `floor == true` and `next_plus(round_half_even(sqrt(r)))` when `floor == false`,
-/// matching `DecimalIntervals.sqrt` and `compiled_leaf_limbs.jet_sqrt` bit-for-bit.
-fn isqrt_rec(r: &AtlasDec80Rec, floor: bool, out: &mut AtlasDec80Rec) -> i32 {
+/// Compute the 80-digit round-half-even integer root `(q_rne, exp_rne, is_pow10_79, is_all_9_80)`.
+fn isqrt_rne(r: &AtlasDec80Rec) -> Result<([i64; NL], i64, bool, bool), i32> {
     if rec_is_zero(r) || r.v[0] != 0 {
-        return ATLAS_BRANCH;
+        return Err(ATLAS_BRANCH);
     }
     let nl = limbs_count(r);
     let nd = nd_from_limbs(r, nl);
     let e = r.v[1];
     let adj_c = e + (nd as i64) - 1;
     if e < ATLAS_MI_ETINY || adj_c > ATLAS_MI_EMAX {
-        return ATLAS_FALLBACK;
+        return Err(ATLAS_FALLBACK);
     }
     let adj_r = adj_c.div_euclid(2);
     let exp_80 = adj_r - ((PREC as i64) - 1);
@@ -1034,9 +1167,20 @@ fn isqrt_rec(r: &AtlasDec80Rec, floor: bool, out: &mut AtlasDec80Rec) -> i32 {
         i += 1;
     }
 
+    Ok((q_rne, exp_rne, is_pow10_79, is_all_9_80))
+}
+
+fn finish_isqrt_dir(
+    mut q_rne: [i64; NL],
+    mut exp_rne: i64,
+    is_pow10_79: bool,
+    is_all_9_80: bool,
+    floor: bool,
+    out: &mut AtlasDec80Rec,
+) -> i32 {
     if floor {
         if is_pow10_79 {
-            i = 0;
+            let mut i = 0;
             while i < NL - 1 {
                 q_rne[i] = B - 1;
                 i += 1;
@@ -1047,7 +1191,7 @@ fn isqrt_rec(r: &AtlasDec80Rec, floor: bool, out: &mut AtlasDec80Rec) -> i32 {
             dec_9(&mut q_rne);
         }
     } else if is_all_9_80 {
-        i = 0;
+        let mut i = 0;
         while i < NL - 1 {
             q_rne[i] = 0;
             i += 1;
@@ -1065,14 +1209,19 @@ fn isqrt_rec(r: &AtlasDec80Rec, floor: bool, out: &mut AtlasDec80Rec) -> i32 {
     if exp_rne < ATLAS_MI_ETINY || out_adj < ATLAS_MI_EMIN {
         return ATLAS_FALLBACK;
     }
-    out.v[0] = 0;
-    out.v[1] = exp_rne;
-    i = 0;
-    while i < NL {
-        out.v[2 + i] = q_rne[i];
-        i += 1;
-    }
+    pack_rec(&q_rne, NL, 0, exp_rne, out);
     ATLAS_OK
+}
+
+/// Exact 80-digit integer `isqrt` producing `next_minus(round_half_even(sqrt(r)))` when
+/// `floor == true` and `next_plus(round_half_even(sqrt(r)))` when `floor == false`,
+/// matching `DecimalIntervals.sqrt` and `compiled_leaf_limbs.jet_sqrt` bit-for-bit.
+fn isqrt_rec(r: &AtlasDec80Rec, floor: bool, out: &mut AtlasDec80Rec) -> i32 {
+    let (q_rne, exp_rne, is_pow10_79, is_all_9_80) = match isqrt_rne(r) {
+        Ok(v) => v,
+        Err(st) => return st,
+    };
+    finish_isqrt_dir(q_rne, exp_rne, is_pow10_79, is_all_9_80, floor, out)
 }
 
 // ---- Interval operations ----
@@ -1109,66 +1258,46 @@ pub fn product_ends(
     p1: &mut AtlasDec80Rec,
 ) -> i32 {
     if kx_pt && ky_pt {
-        let s = rec_mul(x0, y0, true, p0);
-        if s != ATLAS_OK {
-            return s;
+        let (s_lo, s_hi) = rec_mul_both(x0, y0, p0, p1);
+        if s_lo != ATLAS_OK {
+            return s_lo;
         }
-        return rec_mul(x0, y0, false, p1);
+        return s_hi;
     }
     let mut tmp = AtlasDec80Rec::ZERO;
     if cx == 0 || cy == 0 {
-        let mut s = rec_mul(x0, y0, true, p0);
-        if s != ATLAS_OK {
-            return s;
+        let xs_arr = [x0, x1];
+        let ys_arr = [y0, y1];
+        let nx = if rec_eq_raw(x0, x1) { 1usize } else { 2usize };
+        let ny = if rec_eq_raw(y0, y1) { 1usize } else { 2usize };
+        let mut first_hi_err = ATLAS_OK;
+        let mut first = true;
+        let mut i = 0;
+        while i < nx {
+            let mut j = 0;
+            while j < ny {
+                let mut lo_c = AtlasDec80Rec::ZERO;
+                let mut hi_c = AtlasDec80Rec::ZERO;
+                let (s_lo, s_hi) = rec_mul_both(xs_arr[i], ys_arr[j], &mut lo_c, &mut hi_c);
+                if s_lo != ATLAS_OK {
+                    return s_lo;
+                }
+                if first || rec_cmp(&lo_c, p0) < 0 {
+                    *p0 = lo_c;
+                }
+                if first_hi_err == ATLAS_OK {
+                    if s_hi != ATLAS_OK {
+                        first_hi_err = s_hi;
+                    } else if first || rec_cmp(&hi_c, p1) > 0 {
+                        *p1 = hi_c;
+                    }
+                }
+                first = false;
+                j += 1;
+            }
+            i += 1;
         }
-        s = rec_mul(x0, y1, true, &mut tmp);
-        if s != ATLAS_OK {
-            return s;
-        }
-        if rec_cmp(&tmp, p0) < 0 {
-            *p0 = tmp;
-        }
-        s = rec_mul(x1, y0, true, &mut tmp);
-        if s != ATLAS_OK {
-            return s;
-        }
-        if rec_cmp(&tmp, p0) < 0 {
-            *p0 = tmp;
-        }
-        s = rec_mul(x1, y1, true, &mut tmp);
-        if s != ATLAS_OK {
-            return s;
-        }
-        if rec_cmp(&tmp, p0) < 0 {
-            *p0 = tmp;
-        }
-
-        s = rec_mul(x0, y0, false, p1);
-        if s != ATLAS_OK {
-            return s;
-        }
-        s = rec_mul(x0, y1, false, &mut tmp);
-        if s != ATLAS_OK {
-            return s;
-        }
-        if rec_cmp(&tmp, p1) > 0 {
-            *p1 = tmp;
-        }
-        s = rec_mul(x1, y0, false, &mut tmp);
-        if s != ATLAS_OK {
-            return s;
-        }
-        if rec_cmp(&tmp, p1) > 0 {
-            *p1 = tmp;
-        }
-        s = rec_mul(x1, y1, false, &mut tmp);
-        if s != ATLAS_OK {
-            return s;
-        }
-        if rec_cmp(&tmp, p1) > 0 {
-            *p1 = tmp;
-        }
-        return ATLAS_OK;
+        return first_hi_err;
     }
     if cx == 3 && cy == 3 {
         let mut s = rec_mul(x0, y1, true, p0);
@@ -1223,81 +1352,47 @@ pub fn div_ends(
     if (rec_is_zero(b0) || b0.v[0] == 1) && (rec_is_zero(b1) || b1.v[0] == 0) {
         return ATLAS_BRANCH;
     }
-    if rec_eq_raw(a0, a1) && rec_eq_raw(b0, b1) {
-        let s = rec_div(a0, b0, true, p0);
-        if s == ATLAS_OVERFLOW {
-            return ATLAS_OVERFLOW;
-        }
-        let s2 = rec_div(a0, b0, false, p1);
-        if s2 == ATLAS_OVERFLOW {
-            return ATLAS_OVERFLOW;
-        }
-        if s != ATLAS_OK {
-            return s;
-        }
-        if s2 != ATLAS_OK {
-            return s2;
-        }
-        return ATLAS_OK;
-    }
-    let mut tmp = AtlasDec80Rec::ZERO;
-    let mut fallback = false;
-    let mut s = rec_div(a0, b0, true, p0);
-    if s == ATLAS_OVERFLOW {
-        return ATLAS_OVERFLOW;
-    }
-    if s == ATLAS_FALLBACK {
-        fallback = true;
-    }
     let corners_a = [a0, a1];
     let corners_b = [b0, b1];
+    let na = if rec_eq_raw(a0, a1) { 1usize } else { 2usize };
+    let nb = if rec_eq_raw(b0, b1) { 1usize } else { 2usize };
+    let mut fallback = false;
+    let mut hi_overflow = false;
+    let mut first = true;
     let mut i = 0;
-    while i < 2 {
+    while i < na {
         let mut j = 0;
-        while j < 2 {
-            if !(i == 0 && j == 0) {
-                s = rec_div(corners_a[i], corners_b[j], true, &mut tmp);
-                if s == ATLAS_OVERFLOW {
-                    return ATLAS_OVERFLOW;
-                }
-                if s == ATLAS_FALLBACK {
-                    fallback = true;
-                } else if !fallback && rec_cmp(&tmp, p0) < 0 {
-                    *p0 = tmp;
-                }
+        while j < nb {
+            let mut lo_c = AtlasDec80Rec::ZERO;
+            let mut hi_c = AtlasDec80Rec::ZERO;
+            let (s_lo, s_hi) = rec_div_both(corners_a[i], corners_b[j], &mut lo_c, &mut hi_c);
+            if s_lo == ATLAS_OVERFLOW {
+                return ATLAS_OVERFLOW;
             }
+            if s_lo == ATLAS_FALLBACK {
+                fallback = true;
+            } else if !fallback && (first || rec_cmp(&lo_c, p0) < 0) {
+                *p0 = lo_c;
+            }
+            if s_hi == ATLAS_OVERFLOW {
+                hi_overflow = true;
+            } else if s_hi == ATLAS_FALLBACK {
+                fallback = true;
+            } else if !fallback && !hi_overflow && (first || rec_cmp(&hi_c, p1) > 0) {
+                *p1 = hi_c;
+            }
+            first = false;
             j += 1;
         }
         i += 1;
     }
-
-    s = rec_div(a0, b0, false, p1);
-    if s == ATLAS_OVERFLOW {
-        return ATLAS_OVERFLOW;
+    if hi_overflow {
+        ATLAS_OVERFLOW
+    } else if fallback {
+        ATLAS_FALLBACK
+    } else {
+        ATLAS_OK
     }
-    if s == ATLAS_FALLBACK {
-        fallback = true;
-    }
-    i = 0;
-    while i < 2 {
-        let mut j = 0;
-        while j < 2 {
-            if !(i == 0 && j == 0) {
-                s = rec_div(corners_a[i], corners_b[j], false, &mut tmp);
-                if s == ATLAS_OVERFLOW {
-                    return ATLAS_OVERFLOW;
-                }
-                if s == ATLAS_FALLBACK {
-                    fallback = true;
-                } else if !fallback && rec_cmp(&tmp, p1) > 0 {
-                    *p1 = tmp;
-                }
-            }
-            j += 1;
-        }
-        i += 1;
-    }
-    if fallback { ATLAS_FALLBACK } else { ATLAS_OK }
 }
 
 #[inline]
@@ -1395,29 +1490,31 @@ pub fn iv_mul(a: &AtlasDecIv80, b: &AtlasDecIv80, out: &mut AtlasDecIv80) -> i32
     ATLAS_OK
 }
 
-pub fn iv_div(a: &AtlasDecIv80, b: &AtlasDecIv80, out: &mut AtlasDecIv80) -> i32 {
-    let mut p0 = AtlasDec80Rec::ZERO;
-    let mut p1 = AtlasDec80Rec::ZERO;
-    let s = div_ends(&a.lo, &a.hi, &b.lo, &b.hi, &mut p0, &mut p1);
-    if s != ATLAS_OK {
-        return s;
-    }
-    out.lo = p0;
-    out.hi = p1;
-    ATLAS_OK
-}
-
 pub fn iv_sqrt(a: &AtlasDecIv80, out: &mut AtlasDecIv80) -> i32 {
     if rec_is_zero(&a.lo) || a.lo.v[0] == 1 {
         return ATLAS_BRANCH;
     }
     let mut p0 = AtlasDec80Rec::ZERO;
     let mut p1 = AtlasDec80Rec::ZERO;
-    let s = isqrt_rec(&a.lo, true, &mut p0);
-    if s == ATLAS_OVERFLOW {
-        return ATLAS_OVERFLOW;
-    }
-    let s2 = isqrt_rec(&a.hi, false, &mut p1);
+    let (s, s2) = if rec_eq_raw(&a.lo, &a.hi) {
+        let (q_rne, exp_rne, is_pow10_79, is_all_9_80) = match isqrt_rne(&a.lo) {
+            Ok(v) => v,
+            Err(st) => return st,
+        };
+        let s_lo = finish_isqrt_dir(q_rne, exp_rne, is_pow10_79, is_all_9_80, true, &mut p0);
+        if s_lo == ATLAS_OVERFLOW {
+            return ATLAS_OVERFLOW;
+        }
+        let s_hi = finish_isqrt_dir(q_rne, exp_rne, is_pow10_79, is_all_9_80, false, &mut p1);
+        (s_lo, s_hi)
+    } else {
+        let s_lo = isqrt_rec(&a.lo, true, &mut p0);
+        if s_lo == ATLAS_OVERFLOW {
+            return ATLAS_OVERFLOW;
+        }
+        let s_hi = isqrt_rec(&a.hi, false, &mut p1);
+        (s_lo, s_hi)
+    };
     if s2 == ATLAS_OVERFLOW {
         return ATLAS_OVERFLOW;
     }
