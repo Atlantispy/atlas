@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev194 - 2026-12-06
+
+- Decouple reversible probation pause from timed handbacks in `atlas_shared.execution.schedule.Schedule` (`atlas-shared` `0.1.14`, `reversible_pause=False` default) and enable it for `endpoint-volume` rolling passes (`selection.py`), settling in-flight batches while paused without launching new work, recalibrating worker slowdown via parent stretches before resuming with exponential cooldown, reporting `paused`/`pauses` without requiring `returned`, and leaving `wall` and direct `Schedule` permanent-stop paths unchanged.
+
 ## 0.1.0.dev193 - 2026-12-06
 
 - Forward the producer's already-installed compiled leaf cache to kept workers opened for mixed volume/wall/interface rolling sessions (`dispatch.py`, `selection.py`), keeping worker J-3 installation lazy until interface work, leaving wall-only, one-shot, and `batch_seconds=None` sessions unchanged without triggering warm compilation, and adding `leaf_route_missing_adopted` telemetry to interface batch summaries.

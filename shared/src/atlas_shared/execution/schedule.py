@@ -263,13 +263,15 @@ class Schedule:
     def __init__(self, *, session, estimate, beyond, workers, batch_seconds, batch_jobs, horizon,
                  minimum_seconds, benefit_ratio,
                  timeout_seconds, family=None, gate=None, shippable=None, weigh=None, capacity=None, adoption=1.0,
-                 share=None, cutoff_seconds=None, fill=None, replan=REPLAN, clock=perf_counter):
+                 share=None, cutoff_seconds=None, fill=None, replan=REPLAN, clock=perf_counter,
+                 reversible_pause=False):
         self._open, self._estimate, self._beyond, self._gate = session, estimate, beyond, gate
         self._shippable = (lambda job: True) if shippable is None else shippable
         self._weigh = (lambda job: ()) if weigh is None else weigh
         self._share = (lambda label: None) if share is None else share
         self._fill = fill
         self.capacity, self.cutoff = capacity, cutoff_seconds
+        self.reversible_pause = bool(reversible_pause)    # pause, not stop, without timed handbacks
         self.workers, self.target, self.limit, self.horizon = workers, batch_seconds, batch_jobs, horizon
         self.minimum, self.family = minimum_seconds, family
         self.timeout = timeout_seconds
@@ -480,6 +482,9 @@ class Schedule:
     def _cutoff(self):
         return self.cutoff if self.cutoff is not None else getattr(self.session, 'batch_seconds', None)
 
+    def _pausable(self):
+        return self._cutoff() is not None or self.reversible_pause
+
     def _price_member(self, entry, base=None):
         """(plain, exact, pref, high, expected, avoided, adopted_pref, shortcut_pref) for one entry."""
         given = entry[4] is not None
@@ -563,15 +568,20 @@ class Schedule:
             return      # the machine gates refused the first session: nothing can start before the retry
         # A kept endpoint session's check may receive a finished batch, which frees its worker: it is made
         # before the count of running workers. Every other family keeps the count's early return first.
-        early = (session is not None and not handback and self.family == 'endpoint-volume'
-                 and getattr(session, 'keep', False))
+        # A paused schedule without handbacks still settles what it launched, and starts nothing new.
+        early = (session is not None and not handback and (
+            self._paused or self.family == 'endpoint-volume' and getattr(session, 'keep', False)))
         if early and not self._checked(session):
+            return
+        if self._paused:
             return
         running = 0 if session is None else session.running()
         if self._sleeping(session, running):
             return
         if session is not None and not handback and not early and not self._checked(session):
             return
+        if self._paused:
+            return      # that check may itself have paused the schedule
         while running < self.workers:
             if handback and settled:
                 settled = False     # the first turn only: every figure above is still the session's
@@ -1124,7 +1134,7 @@ class Schedule:
             self._probation_spent += waited+overhead
         if settled:
             self._rescale()
-            if self._cutoff() is not None:
+            if self._pausable():
                 if (self.stopped is None and not self._paused and self._probation_judged >= PROBATION
                         and self._probation_avoided < self._probation_spent):
                     self._paused = True
@@ -1132,7 +1142,8 @@ class Schedule:
                     self._pause_realized = self._pause_stretches = 0
                     self._again = None
                     self._note('batches are not paying', 'pausing new dispatch until a profitable parent stretch')
-                    self._release_pending(self.session, permanent=False)
+                    if self.pending:
+                        self._release_pending(self.session, permanent=False)
             elif self.totals['judged'] >= PROBATION and self._probation_avoided < self._probation_spent:
                 self._stop('batches are not paying', '%d finished batch(es) took %.3f s off the parent and cost it %.3f s'
                            % (self.totals['judged'], self._probation_avoided, self._probation_spent))
@@ -1264,4 +1275,5 @@ class Schedule:
                     recent=list(self.recent),
                     **(dict(paused=self._paused, pauses=self._pauses, logical_offered=self.offered, returned=session.stats['returned'],
                             extra_batches=self.totals.get('extra_batches', 0))
-                       if session is not None and getattr(session, 'batch_seconds', None) is not None else {}))
+                       if session is not None and getattr(session, 'batch_seconds', None) is not None
+                       else {'paused': self._paused, 'pauses': self._pauses} if self.reversible_pause else {}))

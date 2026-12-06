@@ -1336,6 +1336,7 @@ class _Rolling:
                 capacity=D.MAX_BATCH_INPUT, adoption=self.adoption,
                 share=self._share,
                 cutoff_seconds=policy.batch_seconds if self.family == 'interface' else None,
+                reversible_pause=self.family == 'endpoint-volume',
                 fill=getattr(self, '_fill', None),
                 workers=self.workers, batch_seconds=policy.batch_seconds, batch_jobs=policy.batch_jobs,
                 horizon=policy.horizon, minimum_seconds=policy.minimum_seconds,
