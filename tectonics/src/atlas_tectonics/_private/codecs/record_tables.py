@@ -718,11 +718,38 @@ class _Spill:
 
 
 _ID_RESIDENT_BYTES = 4 << 20
+_PAGE_CHARGE = CHUNK + _BYTES_OBJECT + 2048
+# Keep the entire existing ID allowance available, including lease overhead.
+_ROW_PAGES = (16 << 20) // _PAGE_CHARGE - _ID_RESIDENT_BYTES // CHUNK
+
+
+class _ResidentPeekSpill(_Spill):
+    """Keep a paid prefix for confirmations only. Sequential reads retain their own cache."""
+    __slots__ = ('pool', 'pages')
+
+    def __init__(self, live, pool, head=b''):
+        self.pool = pool
+        self.pages = []
+        pool.row_lists.append(self.pages)
+        super().__init__(live, head)
+
+    def _flush(self):
+        full = self.used == CHUNK
+        super()._flush()
+        if full:
+            self.pool.keep_row_page(self.pages, self.buffer)
+
+    def peek(self, position, size):
+        block, offset = divmod(position, CHUNK)
+        if size and block < len(self.pages) and offset + size <= CHUNK:
+            return self.pages[block][offset:offset+size]
+        return super().peek(position, size)
 
 
 class _IdSpill(_Spill):
-    """Keep an optionally funded prefix of full ID blocks for exact lookup."""
-    __slots__ = ('budget', 'pages', 'leases', 'admitting', '__weakref__')
+    """Own the optional ID and row prefixes at the existing eviction points."""
+    __slots__ = ('budget', 'pages', 'leases', 'admitting', 'row_lists', 'row_leases',
+                 'remaining', 'node_pages', '__weakref__')
 
     def __init__(self, live, budget):
         super().__init__(live)
@@ -730,15 +757,50 @@ class _IdSpill(_Spill):
         self.pages = []
         self.leases = ExitStack()
         self.admitting = True
+        self.remaining = _ROW_PAGES
+        self.node_pages = None  # Bound to the node prefix when the builder attaches its row spills.
+        self.row_lists = []  # Lists of bytes only, never references back to the spills.
+        self.row_leases = ExitStack()
+
+    def keep_row_page(self, pages, buffer):
+        if self.remaining:
+            lease = self.budget.try_reserve(_PAGE_CHARGE, category='record-workspace')
+            if lease.__enter__():
+                self.row_leases.push(lease)
+                self.remaining -= 1
+                pages.append(bytes(buffer))
+                if self.live.id_spill is None:
+                    self.live.id_spill = weakref.ref(self)
+                return
+            lease.__exit__(None, None, None)
+            self.remaining = 0
+        if pages is not self.node_pages and self.node_pages:
+            # Reuse a paid node slot. Removing only the tail keeps both prefixes contiguous.
+            self.node_pages.pop()
+            pages.append(bytes(buffer))
+
+    def _drop_rows(self):
+        self.remaining = 0
+        for pages in self.row_lists:
+            pages.clear()
+        self.row_leases.close()
+        if not self.pages:
+            self.live.id_spill = None
 
     def make_room(self, size, *, shared_budget=None):
         # Retained columns compete with pages only on shared run ledgers.
         # Builder allocations also compete on the builder's own child ledger.
         budget = self.budget if shared_budget is None else shared_budget
         if any(size > b.max_bytes - b.reserved_bytes for b in budget._ordered):
-            self._drop_pages()
+            self._drop_rows()
+            if self.pages and any(size > b.max_bytes - b.reserved_bytes for b in budget._ordered):
+                self._drop_ids()
 
     def _drop_pages(self):
+        self._drop_rows()
+        self._drop_ids()
+
+    def _drop_ids(self):
         self.live.id_spill = None
         self.admitting = False
         self.pages.clear()
@@ -749,8 +811,10 @@ class _IdSpill(_Spill):
         super()._flush()
         if full and self.admitting:
             # Each charge covers the immutable block, its reservation and list entry.
-            lease = self.budget.try_reserve(CHUNK + _BYTES_OBJECT + 2048,
-                                            category='record-workspace')
+            # Optional rows must yield before they can displace an ID page.
+            if any(_PAGE_CHARGE > b.max_bytes - b.reserved_bytes for b in self.budget._ordered):
+                self._drop_rows()
+            lease = self.budget.try_reserve(_PAGE_CHARGE, category='record-workspace')
             if lease.__enter__():
                 self.leases.push(lease)
                 self.pages.append(bytes(self.buffer))
@@ -843,11 +907,12 @@ class _Builder:
                         (INTEGER, FLOAT, TEXT, IDENT, HEX, RATIONAL)}
         self.fixed_nodes = {}
         # Spilled bodies and rows. Offset spills start with their leading zero.
-        self.node_rows, self.edges = _Spill(live), _Spill(live)
-        self.token_bytes, self.token_ends = _Spill(live), _Spill(live, _U64.pack(0))
-        self.int_bytes, self.int_rows = _Spill(live), _Spill(live)
         self.float_values, self.id_bytes = _Spill(live), _IdSpill(live, self.work_budget)
-        self.shape_keys, self.shape_ends = _Spill(live), _Spill(live, _U64.pack(0))
+        self.node_rows, self.edges = _ResidentPeekSpill(live, self.id_bytes), _Spill(live)
+        self.id_bytes.node_pages = self.node_rows.pages
+        self.token_bytes, self.token_ends = _Spill(live), _ResidentPeekSpill(live, self.id_bytes, _U64.pack(0))
+        self.int_bytes, self.int_rows = _Spill(live), _ResidentPeekSpill(live, self.id_bytes)
+        self.shape_keys, self.shape_ends = _Spill(live), _ResidentPeekSpill(live, self.id_bytes, _U64.pack(0))
         self.pair_rows = _Spill(live)
         self.n = self.e = self.tokens = self.integers = self.floats = 0
         self.ids = self.shapes = self.pairs = self.shape_key_count = 0
@@ -1240,7 +1305,8 @@ class _Builder:
             # nested field and scalar access. Use the authoritative spill for
             # the remaining build once these reservations can compete.
             spill = self.id_bytes
-            if (spill.admitting or spill.pages) and self._shares_reader_budget(value):
+            # A shared reader competes with both prefixes and any later admissions.
+            if (spill.admitting or spill.remaining or self.live.id_spill is not None) and self._shares_reader_budget(value):
                 spill._drop_pages()
             with value._view._read_batch():
                 return self._add(value, depth)

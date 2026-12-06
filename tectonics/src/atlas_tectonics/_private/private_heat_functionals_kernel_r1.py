@@ -202,8 +202,27 @@ def _upper_cutoff(value):
     return upper
 
 
+_MPQ = type(G.mpq(0)) if G is not None else None
+
+
+def _coerce_q(value):
+    return Q(*_parts(value))
+
+
+def _coerce_mpq(value):
+    return value if type(value) is _MPQ else G.mpq(*_parts(value))
+
+
+def _squared_distance(point, centre, coerce, zero):
+    total = zero
+    for a, cb in zip(point, centre, strict=True):
+        diff = coerce(a) - cb
+        total += diff * diff
+    return total
+
+
 def _exact_distance(point, centre):
-    return sum((Q(*_parts(a))-Q(*_parts(b)))**2 for a, b in zip(point, centre, strict=True))
+    return _squared_distance(point, tuple(_coerce_q(b) for b in centre), _coerce_q, Q(0))
 
 
 def screen_inputs(observations, cancelled=None):
@@ -251,6 +270,11 @@ class ScreenedSupport:
             bounds, uncertain = _enclosure(value)
             centre_intervals.append(bounds)
             self.diagnostics['uncertain_coordinate_enclosures'] += uncertain
+        if G is not None:
+            self._coerce, self._zero = _coerce_mpq, G.mpq(0)
+        else:
+            self._coerce, self._zero = _coerce_q, Q(0)
+        self._centre_vals = tuple(self._coerce(c) for c in self._centre)
         binary64 = sys.float_info.radix == 2 and sys.float_info.mant_dig == 53
         lower = []
         if inputs is not None:
@@ -272,15 +296,22 @@ class ScreenedSupport:
         cutoff = max(self._distance(i) for i in seeds)
         outward_cutoff = _upper_cutoff(cutoff) if binary64 else inf
         retained = [i for i, bound in enumerate(lower) if not bound > outward_cutoff]
-        ordered = self._ordered(retained)
-        shell_cutoff = ordered[wanted-1][0]
-        self.shell = tuple(row for row in ordered if row[0] <= shell_cutoff)
+        ranked = self._rank(retained)
+        shell_cutoff = self._distances[ranked[wanted-1]]
+        end = wanted
+        while end < len(ranked) and self._distances[ranked[end]] == shell_cutoff:
+            end += 1
+        if len(retained) == len(self._points):
+            self._full = self._rows(ranked)
+            self.shell = self._full[:end]
+            self._shell_indices = None
+        else:
+            self.shell = self._rows(ranked[:end])
+            self._shell_indices = frozenset(ranked[:end])
         self.diagnostics.update(float_interval_candidates=len(retained),
             certified_discards=len(self._points)-len(retained), seed_exact_distances=len(seeds),
             initial_shell_samples=len(self.shell), upper_cutoff_finite=isfinite(outward_cutoff),
             binary64_screen_enabled=binary64, initial_complete_exact_ranking=len(retained) == len(self._points))
-        if len(retained) == len(self._points):
-            self._full = ordered
 
     def _check(self):
         if self._cancelled is not None and self._cancelled():
@@ -289,12 +320,13 @@ class ScreenedSupport:
     def _distance(self, index):
         if index not in self._distances:
             self._check()
-            self._distances[index] = _exact_distance(self._points[index][1], self._centre)
+            self._distances[index] = _squared_distance(
+                self._points[index][1], self._centre_vals, self._coerce, self._zero)
             self.diagnostics['exact_distance_evaluations'] += 1
         return self._distances[index]
 
-    def _ordered(self, indices):
-        # Ties order by the point, x then y then z, each an exact Fraction (floats and encoded rationals
+    def _rank(self, indices):
+        # Ties order by the point, x then y then z, each an exact rational (floats and encoded rationals
         # decoded by _parts, so every coordinate compares exactly); equal points fall to their position.
         ordered = sorted(indices, key=self._distance)
         start = 0
@@ -303,16 +335,26 @@ class ScreenedSupport:
             while end < len(ordered) and self._distances[ordered[end]] == distance:
                 end += 1
             if end - start > 1:         # only a tied run decodes its points: (point, position), as one key would
+                coerce = self._coerce
                 ordered[start:end] = sorted(ordered[start:end], key=lambda i: (
-                    tuple(Q(*_parts(a)) for a in self._points[i][1]), i))
+                    tuple(coerce(a) for a in self._points[i][1]), i))
             start = end
-        return tuple((self._distances[i], *self._points[i]) for i in ordered)
+        return ordered
+
+    def _rows(self, indices):
+        return tuple(((Q(int(d.numerator), int(d.denominator)) if type(d) is not Q else d), *self._points[i])
+                     for i in indices for d in (self._distances[i],))
+
+    def _ordered(self, indices):
+        return self._rows(self._rank(indices))
 
     def full_ranking(self):
         self._check()
         self.diagnostics['full_ranking_requested'] = True
         if self._full is None:
-            self._full = self._ordered(range(len(self._points)))
+            rest = [i for i in range(len(self._points)) if i not in self._shell_indices]
+            self._full = self.shell + self._ordered(rest)
+            self._shell_indices = None
         return self._full
 
 

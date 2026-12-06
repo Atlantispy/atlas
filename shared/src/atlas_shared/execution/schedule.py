@@ -476,8 +476,10 @@ class Schedule:
         """2b: this plan's overhead and worth, by whether a kept worker is idle."""
         self._kind = 'kept' if self._idle(session) else 'new'
         # Nothing is charged for a start or a hand-over until one is measured.
-        self.startup, self.transfer = (self._figure(self._kind, name) or 0.0 for name in ('start', 'hand'))
+        start, hand = (self._figure(self._kind, name) for name in ('start', 'hand'))
+        self.startup, self.transfer = start or 0.0, hand or 0.0
         self.worth = self.ratio*(self.startup+self.transfer)
+        return start, hand
 
     def _cutoff(self):
         return self.cutoff if self.cutoff is not None else getattr(self.session, 'batch_seconds', None)
@@ -865,9 +867,12 @@ class Schedule:
                     return self._recover(session, 'hand-back gate failed', self.detail)
                 if refusal is not None:
                     return self._recover(session, *refusal)
-            self._price(session)
-            lead = ((self.startup or self._figure('new', 'start') or 0.0)
-                    + (self.transfer or self._figure('new', 'hand') or 0.0))
+            start, hand = self._price(session)
+            if start is None:
+                start = 0.0 if self._kind == 'new' else (self._figure('new', 'start') or 0.0)
+            if hand is None:
+                hand = 0.0 if self._kind == 'new' else (self._figure('new', 'hand') or 0.0)
+            lead = start+hand
             reach = self._trim_frontier(session, lead)
             if not self.pending:
                 break
@@ -950,7 +955,8 @@ class Schedule:
         pays and brings at least half of what the best candidate would.
         Otherwise the candidate that brings the parent furthest forward is,
         if that pays; while the router still has more to show for a window
-        that is too small to judge, that second choice waits for it.
+        that is too small to judge, that second choice waits for it except
+        for wall spans that cannot grow any further.
         """
         session = self.session
         self._price(session)
@@ -1004,6 +1010,10 @@ class Schedule:
             while window.count:
                 spans.append(window.span())
                 window.drop()
+        elif self.family == 'wall' and window.count == job_limit:
+            # The full span is closed even without a following request. Its shorter
+            # suffixes can still grow, so leave them for the next router window.
+            spans.append(window.span())
         behind = max((gate[0] for gate in gates), default=-1)
         best = short = None
         rated = []
@@ -1034,7 +1044,8 @@ class Schedule:
             # A small batch that nobody waits for must not take the worker a far better one needs.
             enough = PREFERRED*min(best[0], self.target)
             chosen = next((found[1:] for found in rated if found[0] >= enough), None)
-            if chosen is None and not starved:
+            # A growing wall tail cannot extend any of the spans already scored.
+            if chosen is None and (not starved or self.family == 'wall'):
                 chosen = best[1:]
         if chosen is not None:
             (start, count, cost, prefix, _, _, high, _), finish, last = chosen
