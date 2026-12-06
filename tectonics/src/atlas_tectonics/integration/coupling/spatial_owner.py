@@ -505,7 +505,8 @@ class PreparedSpatialOwner:
             if self._finite is not None:
                 retained = self._finite.restore(r['finite_stock_state'])
                 finite_proposal, transport_graph, stocks = self._finite._prepare_joined(retained, g, stocks, finite_exchanges,
-                    source_stage_id=source.result_id, transport_parent_id=state.state_id, inputs=inputs)
+                    source_stage_id=source.result_id, transport_parent_id=state.state_id, inputs=inputs,
+                    base_graph=graph if isinstance(graph, SpatialALEGraph) and type(graph._json) is bytes else None)
             from atlas_tectonics.integration.coupling.spatial_ale import _stock_physical_key
             stock_rows = () if self._finite is None else r['finite_stock_state']['stocks']
             with LIVE_SPATIAL.workspace(self._budget, 65536 + 8 * _width(stock_rows)) as key_workspace:
@@ -671,7 +672,8 @@ class PreparedSpatialOwner:
                 heat_boundary_account='outward boundary energy remains an actual external heat transfer',
                 physical_geometry='true volumes; thermal surrogate errors remain separately declared')
             if step.finite_proposal is not None:
-                exchange['finite_proposal'] = _EXCHANGE_RECORD.finish_proposal(step.finite_proposal, self._budget, _live_inputs)
+                exchange['finite_proposal'] = _EXCHANGE_RECORD.finish_proposal(step.finite_proposal, self._budget, _live_inputs,
+                    spatial_graph=spatial_graph, origin=step.graph)
             if step.measure_audit is not None:
                 exchange['dual_measure_audit'] = json.loads(step.measure_audit)
             if scope is not None:

@@ -47,13 +47,38 @@ def finish_graph(graph, *, scope, check, graph_stack, inputs):
     return root
 
 
-def finish_proposal(proposal, budget, inputs):
+def finish_proposal(proposal, budget, inputs, *, spatial_graph=None, origin=None):
     """Keep decoded storage funded until the exchange has consumed it."""
     encoded = proposal._encoded
     if type(encoded) is bytes:
         from atlas_tectonics._private.codecs.mesh_tables import _decode_charge_funded
         from atlas_tectonics.integration.coupling.routing_views import _decode_workspace
         from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+        source = getattr(proposal, '_graph_origin', None)
+        span = getattr(proposal, '_graph_span', None)
+        spans = getattr(proposal, '_delta_spans', None)
+        if (isinstance(spatial_graph, RecordRef) and origin is not None and source is not None
+                and source() is origin and span is not None and spans is not None):
+            from atlas_tectonics._private.integration.geometry import live_spatial_patch
+            start, end = span
+            # Issued proposals have fields on both sides of "graph". Keep the following comma.
+            prefix = start - len(b',"graph":')
+            size = prefix + len(encoded) - end + sum(b-a for a, b in spans.values())
+            with _workspace(budget, size, 'spatial-exchange-proposal-slices'):
+                view = memoryview(encoded)
+                outer = b''.join((view[:prefix], view[end:]))
+                pieces = {key: encoded[start+a:start+b] for key, (a, b) in spans.items()}
+                parts = (outer, *pieces.values())
+                charge = sum(_decode_charge_funded(part, budget) for part in parts)
+                inputs.enter_context(budget.reserve(charge, category='spatial-exchange-finite-proposal'))
+                with _workspace(budget, max(map(_decode_workspace, parts)), 'spatial-exchange-finite-proposal-decode'):
+                    result = json.loads(outer)
+                    overlay = live_spatial_patch.remaining(spatial_graph, spans)
+                    for child in overlay.values():
+                        inputs.enter_context(child)
+                    overlay.update((key, json.loads(part)) for key, part in pieces.items())
+                    result.update(graph=overlay, proposal_id=proposal.proposal_id)
+                    return result
         inputs.enter_context(budget.reserve(_decode_charge_funded(encoded, budget),
                                             category='spatial-exchange-finite-proposal'))
         with _workspace(budget, _decode_workspace(encoded), 'spatial-exchange-finite-proposal-decode'):

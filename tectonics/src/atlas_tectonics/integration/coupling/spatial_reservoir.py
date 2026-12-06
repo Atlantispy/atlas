@@ -92,7 +92,11 @@ def _proposal_work(physical_graph, physical_stocks, exchanges, state):
     return 131072+12*size+_decode_workspace(state._encoded)
 
 
-def _issue(cls, record, owner):
+def _issue(cls, record, owner, *, base_graph=None):
+    if base_graph is not None:
+        def issue_joined(cls, record, owner):
+            return _legacy_issue(cls, record, owner, base_graph=base_graph)
+        return LIVE_FINITE.issue(cls, record, owner, issue_joined)
     return LIVE_FINITE.issue(cls, record, owner, _legacy_issue)
 
 
@@ -100,7 +104,7 @@ def _issue(cls, record, owner):
 _proposal_capacity = inclusive_timing('finite-prepare>proposal-sizing')(_json_encoding_capacity)
 
 
-def _legacy_issue(cls, record, owner):
+def _legacy_issue(cls, record, owner, *, base_graph=None):
     capacity, scratch = (_proposal_capacity if cls is FiniteStockProposal else _json_encoding_capacity)(
         record, owner._budget)
     # One immutable byte buffer lives with the issued result. Admission occurs
@@ -112,7 +116,8 @@ def _legacy_issue(cls, record, owner):
     try:
         with _workspace(owner._budget, scratch, 'finite-stock-issue-encode'):
             if cls is FiniteStockProposal:
-                encoded, graph_id, graph_span = _proposal_bytes(record)
+                delta_spans = {} if base_graph is not None else None
+                encoded, graph_id, graph_span = _proposal_bytes(record, delta_spans)
             else:
                 encoded, graph_id, graph_span = _json(record), None, None
             live.resize(8192+len(encoded))
@@ -123,6 +128,9 @@ def _legacy_issue(cls, record, owner):
                 object.__setattr__(obj, '_graph_content_id', graph_id)
             if graph_span is not None:
                 object.__setattr__(obj, '_graph_span', graph_span)
+                if base_graph is not None:
+                    object.__setattr__(obj, '_graph_origin', weakref.ref(base_graph))
+                    object.__setattr__(obj, '_delta_spans', delta_spans)
             weakref.finalize(obj, retained.close)
             committed = True
             return obj
@@ -135,7 +143,7 @@ def _legacy_issue(cls, record, owner):
 
 
 @inclusive_timing('finite-prepare>proposal-encode')
-def _proposal_bytes(record):
+def _proposal_bytes(record, delta_spans=None):
     """_json(record) of a proposal, the content identifier of its graph taken as those bytes are made, and where
     the graph lies in them (start, end).
 
@@ -146,7 +154,22 @@ def _proposal_bytes(record):
     """
     from atlas_tectonics.integration.reuse import content_record
     graph = record['graph']
-    body = _json(graph)
+    if delta_spans is None or not graph:
+        body = _json(graph)
+    else:
+        parts = [b'{']
+        offset = 1
+        for key in sorted(graph):
+            label = _json(key) + b':'
+            value = _json(graph[key])
+            offset += len(label)
+            if key in ('cells', 'transfers', 'finite_inventory'):
+                delta_spans[key] = (offset, offset + len(value))
+            parts.extend((label, value, b','))
+            offset += len(value) + 1
+        parts[-1] = b'}'
+        body = b''.join(parts)
+        del parts, value
     unchanged = not LIVE_SPATIAL.may_have_code_fields(body) or content_record(graph) is graph
     graph_id = hashlib.sha256(body).hexdigest() if unchanged else None
     before = _json({key: value for key, value in record.items() if key < 'graph'})
@@ -180,6 +203,9 @@ class FiniteStockProposal:
     _graph_content_id: object = field(default=None, repr=False, compare=False)
     # Where the graph lies in the bytes as issuance joined them (unset otherwise).
     _graph_span: object = field(default=None, repr=False, compare=False)
+
+    _graph_origin: object = field(default=None, repr=False, compare=False)
+    _delta_spans: object = field(default=None, repr=False, compare=False)
 
     def __init__(self, *args, **kwargs):
         raise TypeError('finite proposals are issued from retained stock')
@@ -300,16 +326,17 @@ class PreparedFiniteStocks:
                 source_stage_id=source_stage_id, transport_parent_id=transport_parent_id)
 
     def _prepare_joined(self, state, physical_graph, physical_stocks, exchanges, *, source_stage_id,
-                        transport_parent_id, inputs):
+                        transport_parent_id, inputs, base_graph=None):
         if inputs is None:
             raise TypeError('joined handoff requires inputs stack')
         with LIVE_FINITE.graph_input(physical_graph, budget=self._budget) as graph:
             return self._prepare_live(state, graph, physical_stocks, exchanges,
-                source_stage_id=source_stage_id, transport_parent_id=transport_parent_id, borrow_exact=True, inputs=inputs)
+                source_stage_id=source_stage_id, transport_parent_id=transport_parent_id, borrow_exact=True, inputs=inputs,
+                base_graph=base_graph if type(graph) is dict else None)
 
     @inclusive_timing('finite-prepare')
     def _prepare_live(self, state, physical_graph, physical_stocks, exchanges, *, source_stage_id,
-                transport_parent_id=None, borrow_exact=False, inputs=None):
+                transport_parent_id=None, borrow_exact=False, inputs=None, base_graph=None):
         """Attach certified positive physical exchange volumes before transport.
 
         Each exchange has one stock_id, physical_cell_id, direction ('supply'
@@ -377,7 +404,7 @@ class PreparedFiniteStocks:
                 owner_id=self.owner_id, parent=old, source_stage_id=source_stage_id,
                 transport_parent_id=transport_parent_id,
                 graph=graph, physical_cell_ids=ids, active_stock_ids=active,
-                stocks={k: list(map(_enc, v)) for k, v in stocks.items()}), self)
+                stocks={k: list(map(_enc, v)) for k, v in stocks.items()}), self, base_graph=base_graph)
             if inputs is None:
                 return proposal
             if type(proposal._encoded) is bytes:
@@ -401,7 +428,12 @@ class PreparedFiniteStocks:
             if span is not None:
                 # Finishing reads the parent and the cells' end volumes only: decode the fields after the graph and
                 # the graph's cells, and leave the rest of the graph as the bytes it is.
-                cells = member_span(encoded, 'cells', start=span[0])
+                deltas = getattr(proposal, '_delta_spans', None)
+                if deltas is None:
+                    cells = member_span(encoded, 'cells', start=span[0])
+                else:
+                    first, last = deltas['cells']
+                    cells = (span[0] + first, span[0] + last)
                 # Admitted from the offsets before either slice exists; the tail is briefly held twice.
                 with _workspace(budget, 2*(len(encoded)-span[1])+cells[1]-cells[0],
                                 'finite-spatial-stock-finish-slices'):

@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev187 - 2026-12-06
+
+- Borrow unchanged graph fields (including `physical_measure_receipts`) directly from the packed `spatial_graph` `RecordRef` in `exchange_record_patch.finish_proposal` whenever the weakref-matched originating `SpatialALEGraph` and `_graph_span`/`_delta_spans` match, recording exact `('cells', 'transfers', 'finite_inventory')` byte spans in `spatial_reservoir._proposal_bytes` (reusing the `cells` span in `finish_record`) and falling back cleanly to `proposal.record()` on differing origins, missing spans, or empty graphs.
+
 ## 0.1.0.dev186 - 2026-12-06
 
 - Pool completed kept-worker `FitWitness` handles onto a single shared `_CompletedEnvelope` (`_CompletedEnvelopePool` and `_return_envelope` in `results.py`), account for distinct charges and bound timed-interface raw answers against `PARENT_STORAGE` in `dispatch.py`, lift the `handback=True` held-batch limit to `max(4 * workers, horizon // 4)` and replace fixed `+20 s` frontier trimming with frontier-shaped `_trim_frontier` / `_dispatch_pending` in `atlas_shared.execution.schedule` (`atlas-shared` `0.1.11`), updating frontier assertions in `test_schedule_parent_reasons.py`.

@@ -316,7 +316,8 @@ The heat result remains private; this is not whole-method resource admission.
                 heat_projection_rule=grouped.value['proof']['rule'],
                 physical_geometry='true volumes; thermal surrogate errors remain separately declared')
             if step.finite_proposal is not None:
-                exchange['finite_proposal'] = EXCHANGE_RECORD.finish_proposal(step.finite_proposal, owner._budget, _live_inputs)
+                exchange['finite_proposal'] = EXCHANGE_RECORD.finish_proposal(step.finite_proposal, owner._budget, _live_inputs,
+                    spatial_graph=spatial_graph, origin=step.graph)
             if step.measure_audit is not None:
                 exchange['dual_measure_audit'] = json.loads(step.measure_audit)
             result = EXCHANGE_RECORD.build_advance(O.SpatialExteriorAdvance, state, exchange,
