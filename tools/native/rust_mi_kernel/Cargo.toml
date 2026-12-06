@@ -1,0 +1,18 @@
+[package]
+name = "atlas_mi_kernel"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "atlas_mi_kernel"
+crate-type = ["cdylib"]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"

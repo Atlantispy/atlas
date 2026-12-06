@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev192 - 2026-12-06
+
+- Add the pure-Rust `#![no_std]` moving-interface leaf-arena exact-arithmetic kernel (`tools/native/rust_mi_kernel/`, deterministic `/NOENTRY /NODEFAULTLIB /DEBUG:NONE /BREPRO` binary at `tectonics/src/atlas_tectonics/_private/native/atlas_mi_kernel.dll` with zero external DLL imports) and its pinned `ctypes` coroutine bridge (`mi_native_loader.py`, `compiled_leaf_jets.py`, `moving_interface_moments.py`, `dispatch.py`, `run_fresh_interval.py`, `reuse.py`).
+- Enforce fail-closed SHA-256, ABI version (`2`), contract digest, mapped-path, and arithmetic canary validation in `mi_native_loader.py` (`ATLAS_MI_NATIVE` defaults to `auto`, with `required` and `off` controls), charge per-contact native arena slabs atomically against `WorkBudget` with an `available_bytes` headroom guard, preserve exact `Decimal80` / Taylor jet / `arena.work_units` / `_ROTATION_TABLE` contracts, and pin `ATLAS_MI_NATIVE=off` in `test_compiled_leaf_jets.py` so its Numba-vs-Python tests stay isolated from the native route.
+
 ## 0.1.0.dev191 - 2026-12-06
 
 - Re-sample the heat worker pool width once when the heat stage starts via a scoped `chosen_again` context manager (`heat/functionals_parallel.py`, `private_heat_functionals_kernel_r5.py`, `fresh_interval_driver.py`), keeping both launch (`heat-launch` / `heat_launch`) and heat-start (`heat`) decisions and widths synchronised through `note_heat_width`, preserving the existing launch-time refusal rule for strict first-interval diagnostics and serial fallback for ordinary intervals, and clearing any pending callback on admission exit.

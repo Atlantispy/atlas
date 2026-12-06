@@ -121,7 +121,10 @@ def _runtime_record(backend):
                         llvm=list(binding.llvm_version_info), cpu_name=numba.config.CPU_NAME,
                         cpu_features=numba.config.CPU_FEATURES, disable_jit=numba.config.DISABLE_JIT,
                         fastmath=False, disk_jit_cache=False)
+    from atlas_tectonics._private.integration.geometry import mi_native_loader as native
     versions.update(selected.runtime()['versions'])
+    if native.mode() != 'off':
+        versions['mi_native_kernel'] = native.runtime()
     return {"versions": versions, "binaries": {}}
 
 

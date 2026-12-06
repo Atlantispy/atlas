@@ -746,7 +746,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
     # predicates and queue containers; scalar arithmetic also charges work.
     encoded_width = R._width((first, second, constraints, literals))
     scratch = 131072+32*encoded_width+8192*(planes+8)*(ORDER+1)+512*(planes+4)**2
-    with arena.resource.reserve(scratch, category='moving-interface-Taylor-scratch'):
+    with arena.resource.reserve(scratch, category='moving-interface-Taylor-scratch'), ExitStack() as contact:
         arena.work(128+64*(planes+4)**2)
         # Equal actual literals are one physical cut. Do not infer equality
         # from parallelism, close coefficients or matching sampled normals.
@@ -1086,6 +1086,9 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             J=J,
             arena=arena,
         )
+
+        scope = getattr(leaf_pair[0], '_native_contact_scope', None) if leaf_pair is not None else None
+        native_reference = contact.enter_context(scope(arena.resource)) if scope is not None else None
 
         def evaluate(bounds, reference, time_radius=None, known=None, event=None, start=False):
             # ``start``: this evaluation belongs to a leaf beginning at t=0,
@@ -1606,7 +1609,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             event = [None]
             try:
                 middle, time_radius = (a+b)/2, (b-a)/2
-                reference = {}
+                reference = {} if native_reference is None else native_reference
                 if leaf_pair is not None:
                     eval_leaf, enclose_leaf = leaf_pair
                     coefficients = eval_leaf((middle, middle), reference, known=known, start=a==0)

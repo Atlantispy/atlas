@@ -1329,6 +1329,11 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
     held = frozenset() if lineage is None else wall_measures.load_pose_memo(memo_path)
     record['compiled_clip'] = _compiled_clip_route()
     record['compiled_leaf_jets'] = _compiled_leaf_jets_route(source_identity=identities['producer_identity'])
+    from atlas_tectonics._private.integration.geometry import mi_native_loader as native
+    leaf_route = record['compiled_leaf_jets']['route'] == 'compiled:numba-leaf-limbs'
+    native.require_factory(leaf_route)
+    if leaf_route and native.mode() != 'off':      # the kernel runs only inside the compiled leaf route
+        record['mi_native_kernel'] = native.runtime()
     guard.phase('advance-exactly-one-fresh-interval')
     # Unit A: the publications inside the advance enter their proofs for finish's width pass.
     from atlas_tectonics._private.integration import width_gate as WG       # function-local: not a pressure-startup module

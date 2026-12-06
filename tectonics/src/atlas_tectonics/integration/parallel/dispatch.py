@@ -290,10 +290,12 @@ def _compiled_leaf_jets_route():
     global _j3_route_attempted, _j3_route_result
     if _j3_route_attempted:
         return _j3_route_result
-    _j3_route_attempted = True
+    from atlas_tectonics._private.integration.geometry import mi_native_loader as native
     configured = os.environ.get('ATLAS_J3_COMPILED_CACHE')
     if not configured or configured.strip().lower() in ('off', '0', 'disabled'):
+        native.require_factory(False)
         _j3_route_result = None
+        _j3_route_attempted = True
         return None
     j3_mod = None
     try:
@@ -308,6 +310,8 @@ def _compiled_leaf_jets_route():
             if j3_mod is None
             else j3_mod.fallback_route_reason(error)
         )
+    native.require_factory(_j3_route_result == 'compiled:numba-leaf-limbs')
+    _j3_route_attempted = True
     return _j3_route_result
 
 

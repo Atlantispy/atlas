@@ -62,6 +62,10 @@ class CompiledLeafJetsTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        # These tests compare the Numba route with the Python one; the native kernel has its own file.
+        pin = mock.patch.dict(os.environ, ATLAS_MI_NATIVE='off')
+        pin.start()
+        cls.addClassCleanup(pin.stop)
         cls._tmp = tempfile.TemporaryDirectory(prefix='atlas-j3-test-')
         cache_dir, cache_key = J3.ensure_warm_cache(cls._tmp.name)
         cls._cache_dir = cache_dir

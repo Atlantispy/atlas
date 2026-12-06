@@ -25,7 +25,8 @@ numerical self-tests.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+import ctypes
 from decimal import Decimal
 import functools
 from fractions import Fraction as Q
@@ -55,6 +56,7 @@ from atlas_tectonics.integration.geometry import (
     wall_measures as W,
 )
 from atlas_tectonics._private.integration.geometry import compiled_leaf_limbs as _LIMBS
+from atlas_tectonics._private.integration.geometry import mi_native_loader as MI
 
 ORDER = T.ORDER  # 12
 N1 = ORDER + 1   # 13
@@ -1548,13 +1550,21 @@ def _fast_clip(
     return tuple(out)
 
 
+def _rectangle_lease_size(bits, count):
+    return 4096 + 128 * bits + 512 * (4 + 2 * count) * N1
+
+
+def _moment_lease(arena):
+    return arena.resource.reserve(65536 + 384 * N1 ** 2, category='circular-first-moment-jets')
+
+
 @contextmanager
 def _fast_rectangle_coordinate_jets(backend: FastLimbBackend, polygon, coordinates, arena):
     if coordinates is None:
         yield polygon
         return
     bits = sum(V._bits(q) for pair in coordinates for q in pair)
-    size = 4096 + 128 * bits + 512 * (4 + 2 * len(polygon)) * N1
+    size = _rectangle_lease_size(bits, len(polygon))
     with arena.resource.reserve(size, category='circular-fixed-coordinate-jets'):
         authority = tuple(tuple(backend.constant_q(q) for q in pair) for pair in coordinates)
         work_count = 2 * N1
@@ -1676,7 +1686,7 @@ def fast_limb_annular_first_moments(
     ran = False
     before = arena.work_units
     with _fast_rectangle_coordinate_jets(backend, polygon, fixed_axis_coordinates, arena) as poly, \
-            arena.resource.reserve(65536 + 384 * N1 ** 2, category='circular-first-moment-jets'):
+            _moment_lease(arena):
         tightening = arena.work_units - before
         points = tuple(raw[:2] for raw in poly)
         dots = [None] * len(points)
@@ -1702,6 +1712,194 @@ def fast_limb_annular_first_moments(
             ran = True
             results.append(_fast_disk_first_moments(backend, points, r2, arena, dot, norm, edges))
     return tuple(results)
+
+
+def _native_view(value, shape=LIMB_SHAPE):
+    """Borrow a ctypes field only until the next step overwrites the request."""
+    return np.frombuffer(value, dtype=np.int64).reshape(shape)
+
+
+def _native_status(status):
+    if not status:
+        return
+    if status == OVERFLOW:
+        raise OverflowError('MI kernel overflow')
+    if status == BRANCH:
+        raise _Branch()
+    if status == 4:
+        raise V.VolumeError('moving-interface predicate enclosures contradict')
+    raise RuntimeError(f'MI kernel stopped with status {status}')
+
+
+def _native_bits(mask, indices):
+    for index in indices:
+        mask.w[index >> 6] |= 1 << (index & 63)
+
+
+def _native_active(mask, edges):
+    for block, word in enumerate(mask.w):
+        while word:
+            bit = word & -word
+            yield edges[64 * block + bit.bit_length() - 1]
+            word ^= bit
+
+
+def _native_decimal(req, reply, be, radii):
+    op = req.aux_u32
+    iv = (2, R)
+    if op == 11:
+        reply.status = int(be.rec_le_q(_native_view(req.iv_a, iv)[0], radii[req.aux_u32_b]))
+        return
+    target = _native_view(reply.jet_out)
+    if 1 <= op <= 4:
+        operation = (be.iv_add, be.iv_sub, be.iv_mul, be.iv_div)[op - 1]
+        operation(_native_view(req.iv_a, iv), _native_view(req.iv_b, iv), target[0])
+    elif 5 <= op <= 8:
+        operation = (be.jet_add, be.jet_sub, be.jet_mul, be.jet_div)[op - 5]
+        operation(_native_view(req.jet_a), _native_view(req.jet_b), target)
+    elif op == 9:
+        be.jet_sqrt(_native_view(req.jet_a), target)
+    elif op == 10:
+        be.jet_scale_iv(_native_view(req.jet_a), _native_view(req.iv_a, iv), target)
+    else:
+        raise RuntimeError(f'unknown MI decimal operation {op}')
+    reply.flags = 1
+
+
+class _NativeLeaf:
+    """One charged arena for all leaf pairs of a contact."""
+
+    def __init__(self, dll, edges, rank, clip_edges, polygon, rectangle, radii,
+                 plane_keys, iface_paths, ray_paths, backend, constant_lines):
+        self.dll, self.edges, self.rank = dll, edges, rank
+        self.radii, self.backend = radii, backend
+        self.slab = None
+        self.constant_lines = constant_lines
+        self.inputs = clip_edges, polygon, rectangle, plane_keys, iface_paths, ray_paths
+        vertices = len(polygon) + len(clip_edges) + 2
+        # Each clip retains at most two coordinate jets per input vertex
+        # and allocates two per crossing emitted. Compaction drops old slots,
+        # and the second flow starts again at the saved polygon's pool end.
+        self.layout = len(edges), vertices, (len(clip_edges) + 2) * vertices, 4 * vertices
+        self.size = dll.atlas_mi_arena_required_bytes(*self.layout)
+        self.extra = sum(map(ctypes.sizeof, (MI.AtlasLeafConfig, MI.AtlasLeafPassInput, MI.AtlasYieldReq,
+                                            MI.AtlasYieldReply, MI.U, MI.AtlasJet80 * 4,
+                                            MI.AtlasDecIv80 * (ORDER // 2 + 3))))
+
+    def _configure(self):
+        clip_edges, polygon, rectangle, plane_keys, iface_paths, ray_paths = self.inputs
+        rank, radii, backend = self.rank, self.radii, self.backend
+        self.rect_bits = sum(V._bits(q) for pair in rectangle for q in pair)
+        cfg = MI.AtlasLeafConfig()
+        cfg.num_edges, cfg.max_poly_verts, cfg.ref_cap, cfg.jet_pool_cap = self.layout
+        cfg.origin_bit = cfg.num_edges - 1
+        cfg.num_clip_edges = len(clip_edges)
+        cfg.clip_edge_ids[:len(clip_edges)] = [rank[name] for name in clip_edges]
+        cfg.flow_neg_edge, cfg.flow_pos_edge = rank[('flow', -1)], rank[('flow', 1)]
+        cfg.flags = 1 | (int(radii[0] > 0) << 1) | (int(radii[1] > 0) << 2)
+        classes = {}
+        for name, index in rank.items():
+            if isinstance(name, tuple) and name[0] == 'voxel':
+                cfg.edge_flags[index] = 1
+            elif isinstance(name, tuple) and name[0] == 'rectangle':
+                cfg.edge_flags[index] = 4 | (name[1] << 8) | (name[2] << 10)
+            key = plane_keys.get(name)
+            if key is not None:
+                cfg.equiv_class[index] = classes.setdefault(key, len(classes) + 1)
+            paths = iface_paths.get(name)
+            if paths:
+                _native_bits(cfg.ray_compat[index], (rank[e] for e, ep in ray_paths.items() if e in rank and paths & ep))
+        cfg.init_poly_n = len(polygon)
+        for i, (x, y, active) in enumerate(polygon):
+            np.copyto(_native_view(cfg.init_poly_x[i]), x)
+            np.copyto(_native_view(cfg.init_poly_y[i]), y)
+            _native_bits(cfg.init_poly_active[i], map(rank.__getitem__, active))
+        for axis, pair in enumerate(rectangle):
+            for end, q in enumerate(pair):
+                backend.constant_q(q, _native_view(cfg.rect_authority[axis][end]))
+        for side, r2 in zip(('top', 'bot'), radii, strict=True):
+            if r2 > 0:
+                iv = _native_view(getattr(cfg, side + '_r2_iv'), (2, R))
+                backend.point_q(r2, iv)
+                backend.point_q(r2 / Q(3), _native_view(getattr(cfg, side + '_r2_third_iv'), (2, R)))
+                backend.jet_sqrt(backend.jet_constant_iv(iv), _native_view(getattr(cfg, side + '_radius_jet')))
+        backend.point_q(Q(1, 6), _native_view(cfg.one_sixth_iv, (2, R)))
+        return cfg
+
+    def __len__(self):
+        return self.count.value
+
+    def _scratch(self):
+        self.data = MI.AtlasLeafPassInput()
+        self.req, self.answer = MI.AtlasYieldReq(), MI.AtlasYieldReply()
+        self.count = MI.U()
+        self.coeff, self.deriv = (MI.AtlasJet80 * 2)(), (MI.AtlasJet80 * 2)()
+        self.weights = (MI.AtlasDecIv80 * (ORDER // 2 + 1))()
+        self._last_radius = None
+        self.pairs = (MI.AtlasDecIv80 * 2)()
+
+    @contextmanager
+    def scope(self, resource):
+        optional = getattr(resource, 'try_reserve', None)
+        if optional is None or not self.size:
+            yield
+            return
+        charge = self.size + MI.STACK_ALLOWANCE + self.extra
+        # Headroom is a scheduling hint. Only the actual arena is admitted
+        # atomically and included in the ledger peak.
+        if getattr(resource, 'available_bytes', 0) < charge + (8 << 20):
+            yield
+            return
+        with optional(charge, category='moving-interface-native-arena') as admitted:
+            if not admitted:
+                yield
+                return
+            try:
+                self.slab = ctypes.create_string_buffer(self.size)
+                _native_status(self.dll.atlas_mi_arena_init(self.slab, self.size, self._configure()))
+                self._scratch()
+                for name, line in self.constant_lines.items():
+                    index = self.rank[name]
+                    for dst, src in zip(self.answer.line_out, line, strict=True):
+                        np.copyto(_native_view(dst), src)
+                    _native_status(self.dll.atlas_mi_arena_set_line(self.slab, index, self.answer.line_out))
+                    _native_bits(self.data.preloaded_mask, (index,))
+                yield self
+            finally:
+                self.slab = self.data = self.req = self.answer = self.count = None
+                self.coeff = self.deriv = self.weights = self.pairs = None
+
+    def begin(self, interval, bounds, velocity, signs):
+        data = self.data
+        data.pass_kind = int(interval)
+        data.bounds0_zero, data.bounds_point = bounds[0] == 0, bounds[0] >= bounds[1]
+        data.has_known = bool(signs)
+        for dst, src in zip(data.velocity, velocity, strict=True):
+            np.copyto(_native_view(dst), src)
+        _native_status(self.dll.atlas_mi_leaf_begin(self.slab, data))
+        for (edge, index, count), sign in signs.items():
+            _native_status(self.dll.atlas_mi_arena_set_sign(self.slab, self.rank[edge], index, count, int(sign)))
+
+    def outputs(self, midpoint):
+        jets = self.coeff if midpoint else self.deriv
+        _native_status(self.dll.atlas_mi_leaf_outputs(self.slab, jets[0], jets[1], self.count))
+        return _native_view(jets[0]), _native_view(jets[1])
+
+    def enclose(self, original, radius):
+        coeff, deriv = self.coeff, self.deriv
+        weights, pairs = self.weights, self.pairs
+        if radius != self._last_radius:
+            self._last_radius = None
+            for k, weight in zip(range(0, N1, 2), weights, strict=True):
+                self.backend.point_q(2 * radius ** (k + 1) / Q(k + 1), _native_view(weight, (2, R)))
+            self._last_radius = radius
+        status = self.dll.atlas_mi_enclose_leaf(coeff, deriv, weights, weights[-1], pairs)
+        if status == FALLBACK:
+            return None
+        _native_status(status)
+        as_q = self.backend.rec_to_q
+        return tuple((max(old[0], as_q(iv[0])), min(old[1], as_q(iv[1])))
+                     for old, iv in zip(original, _native_view(pairs, (2, 2, R)), strict=True))
 
 
 def make_leaf_evaluator(
@@ -1773,6 +1971,13 @@ def make_leaf_evaluator(
         )
         for u, v in W._rectangle(rectangle)
     )
+    native = None
+    # Explicit backends belong to the J-3 cache self-test, which compares peak bytes.
+    dll = MI.selected() if backend is None else None
+    if dll is not None and len(ordered_all) < MI.MAX_EDGES and len(clip_edges) <= MI.MAX_EDGES:
+        native = _NativeLeaf(dll, (*ordered_all, T._PHYSICAL_ORIGIN), ordered_rank, clip_edges,
+                             initial_polygon, rectangle, (top_r2, bottom_r2), physical_plane_keys,
+                             iface_ray_paths, ray_paths, be, {('cone', 0): cone_zero_line, **rectangle_lines})
     backend = be  # keep internal helpers referencing ``backend`` unchanged
 
     def _limb_reduced_normal(found, normal, face, rates, bounds, cache):
@@ -1811,14 +2016,23 @@ def make_leaf_evaluator(
     _g_pair = np.zeros((2, R), dtype=np.int64)
 
     def eval_leaf(bounds, reference, time_radius=None, known=None, event=None, start=False):
-        face_jets, rate_cache = {}, {}
         e1, e2, cone, velocity, scales = _limb_chart(
             backend, first, second, omega, outward_sign, bounds, J, arena, preposed=ray_prefix, ikey=limb_ikey
         )
+        # The native zero-velocity stage also resets the prior midpoint's references.
+        use_native = native is not None and native.slab is not None
         if backend.jet_is_zero(velocity[0]) and backend.jet_is_zero(velocity[1]):
+            if use_native:
+                # STAGE_CHECK_ZERO_VEL consumes neither displacement nor signs.
+                native.begin(time_radius is not None, bounds, velocity, {})
+                _native_status(native.dll.atlas_mi_leaf_step(native.slab, None, native.req))
+                return native.outputs(time_radius is None)
             return backend._zero_jet, backend._zero_jet
 
-        lines = {('cone', 0): cone_zero_line, ('cone', 1): cone, **rectangle_lines}
+        face_jets, rate_cache = {}, {}
+        lines = {('cone', 0): cone_zero_line, ('cone', 1): cone}
+        if not use_native:
+            lines.update(rectangle_lines)
 
         def pull(normal, offset):
             c_off = backend.constant_q(-offset) if offset else backend._zero_jet
@@ -1873,14 +2087,13 @@ def make_leaf_evaluator(
         bounds0_zero = (bounds[0] == 0)
         bounds_point = (bounds[0] >= bounds[1])
         if time_radius is not None:
-            disp_iv = np.zeros((2, R), dtype=np.int64)
+            disp_iv = _native_view(native.data.disp_iv, (2, R)) if use_native else np.empty((2, R), dtype=np.int64)
             np.copyto(disp_iv[0], backend.point_q(-time_radius)[0])
             np.copyto(disp_iv[1], backend.point_q(time_radius)[1])
         else:
             disp_iv = None
 
         rearrange_active_cache = {}
-        contains_cache = {}
         predicate_factors = {}
         world_intersections = {}
         face_normal = world_rays = None
@@ -1999,45 +2212,6 @@ def make_leaf_evaluator(
                 if world_intersections[key] is not None:
                     return world_intersections[key]
             return None
-
-        def contains(name, active):
-            ckey = (name, active)
-            cached = contains_cache.get(ckey)
-            if cached is not None:
-                return cached
-            res = False
-            key = physical_plane_keys.get(name)
-            if key is not None:
-                for edge in active:
-                    if physical_plane_keys.get(edge) == key:
-                        res = True
-                        break
-            if not res:
-                paths = iface_ray_paths.get(name)
-                if paths:
-                    for edge in active:
-                        ep = ray_paths.get(edge)
-                        if ep and (paths & ep):
-                            le = line_for(edge)
-                            if not backend.iv_straddles_zero(le[0][0]) or not backend.iv_straddles_zero(le[1][0]):
-                                res = True
-                                break
-            if not res and backend.jet_is_zero(line_for(name)[2]) and len(active) >= 2:
-                homog_cnt = 0
-                for edge in active:
-                    if backend.jet_is_zero(line_for(edge)[2]):
-                        homog_cnt += 1
-                        if homog_cnt >= 2:
-                            break
-                if homog_cnt >= 2:
-                    homogeneous = [edge for edge in ordered_all if edge in active and backend.jet_is_zero(line_for(edge)[2])]
-                    for one, two in combinations(homogeneous, 2):
-                        det0 = _limb_incidence_constant(backend, line_for(one), line_for(two))
-                        if not backend.iv_straddles_zero(det0):
-                            res = True
-                            break
-            contains_cache[ckey] = res
-            return res
 
         wide = {}
 
@@ -2160,53 +2334,9 @@ def make_leaf_evaluator(
         def face_ray_sign(identity, index, active):
             return True if identity == ('cone', 1) and cone_corner(index, active) else ray_line_sign(identity, index, active)
 
-        def guard(identity, index, count, value, active):
-            value = rearrange(identity, active, value)
-            key = identity, index, count
-            if disp_iv is None:
-                reference[key] = value
-                s0, s1 = backend.iv_sgn_pair(value[0])
-                if s0 < 0 <= s1 and key not in signs:
-                    held = face_ray_sign(identity, index, active)
-                    if held is not None:
-                        signs[key] = held
-                return value
-
-            backend.iv_mul(disp_iv, value[1], _g_prod)
-            backend.iv_add(reference[key][0], _g_prod, _g_mean)
-            backend.iv_intersect(_g_mean, value[0], _g_pair)
-
-            if not bounds0_zero:
-                plain = True
-                zero_start = False
-            else:
-                plain = coincident_start(identity) is None
-                if plain:
-                    zero_start = exact_start_zero(identity, active)
-                else:
-                    zero_start = (
-                        backend.iv_straddles_zero(_g_pair)
-                        and backend.rec_sgn(_g_pair[0]) < 0
-                        and key not in signs
-                        and IM._reduced_zero_start(exact_coefficients(identity, active))
-                    )
-
-            p_s0, p_s1 = backend.iv_sgn_pair(_g_pair)
-            need_dec_branch = zero_start or (p_s0 < 0 <= p_s1 and (bounds0_zero or key not in signs))
-            if not need_dec_branch:
-                if backend.rec_cmp(_g_pair[0], _g_pair[1]) > 0:
-                    raise V.VolumeError('moving-interface predicate enclosures contradict')
-                out = clone_owning_jet(value)
-                np.copyto(out[0], _g_pair)
-                if not bounds_point and not backend.iv_straddles_zero(out[1]):
-                    if p_s0 >= 0:
-                        signs[key] = True
-                    elif p_s1 <= 0:
-                        signs[key] = False
-                return out
-
+        def decimal_guard(identity, index, active, key, value, midpoint, enclosure, zero_start, plain):
             d_val = backend.arr_to_jet(value)
-            pair = (backend.from_rec(_g_pair[0]), backend.from_rec(_g_pair[1]))
+            pair = (backend.from_rec(enclosure[0]), backend.from_rec(enclosure[1]))
             d_scales = dec_scales()
 
             def exact_prefix():
@@ -2253,7 +2383,7 @@ def make_leaf_evaluator(
                     elif found is not None and found[0] == 'event':
                         located = (found[1], found[2], key, found[3], found[4])
                 if pair[0] < 0 <= pair[1] and key not in signs and located is None:
-                    model = backend.arr_to_jet(reference[key])
+                    model = backend.arr_to_jet(midpoint)
                     slope = IM._taylor_slope(model, d_val, -time_radius, time_radius, J)
                     slope = max(slope[0], d_val[1][0]), min(slope[1], d_val[1][1])
                     d_val = (d_val[0], slope, *d_val[2:])
@@ -2317,6 +2447,168 @@ def make_leaf_evaluator(
                 raise OverflowError('Decimal guard output exceeds 80-digit limb capacity')
             return out
 
+        if use_native:
+            native.begin(time_radius is not None, bounds, velocity, signs)
+            req, answer = native.req, native.answer
+            reply = None
+            with ExitStack() as circular:
+                while True:
+                    code = native.dll.atlas_mi_leaf_step(native.slab, reply, req)
+                    if code < 10:
+                        _native_status(code)
+                        return native.outputs(disp_iv is None)
+                    reply = answer
+                    reply.flags = reply.status = 0
+                    aux = req.aux_u32
+                    if code <= 16:
+                        name = native.edges[req.edge_id]
+                        if code != 10:
+                            active = frozenset(_native_active(req.active, native.edges))
+                    if code == 10:
+                        for dst, jet in zip(reply.line_out, line_for(name), strict=True):
+                            np.copyto(_native_view(dst), jet)
+                        reply.flags = 2 | (32 if start and coincident_start(name) is not None else 0)
+                    elif code == 11:
+                        value = rearrange(name, active, _native_view(req.jet_a))
+                        np.copyto(_native_view(reply.jet_out), value)
+                        reply.flags = 1
+                    elif code == 12:
+                        reply.status = int(exact_start_zero(name, active))
+                    elif code == 13:
+                        reply.status = int(IM._reduced_zero_start(exact_coefficients(name, active)))
+                    elif code in (14, 15):
+                        index = req.poly_index
+                        clipping[0] = {index: (_native_view(req.jet_c), _native_view(req.jet_d), active)}
+                        if code == 14:
+                            held = face_ray_sign(name, index, active)
+                            reply.status = 4 if held is None else (2 if held else 3)
+                        else:
+                            key = name, index, req.poly_count
+                            if aux & 4:
+                                # A fast native guard may have settled this key on an earlier visit.
+                                signs[key] = bool(aux & 8)
+                            else:
+                                signs.pop(key, None)
+                            out = decimal_guard(name, index, active, key, _native_view(req.jet_a),
+                                                _native_view(req.jet_b), _native_view(req.iv_a, (2, R)),
+                                                bool(aux & 1), bool(aux & 2))
+                            np.copyto(_native_view(reply.jet_out), out)
+                            reply.flags = 1
+                            if signs.get(key) is not None:
+                                reply.flags |= 4 | (8 if signs[key] else 0)
+                    elif code == 16:
+                        point = removable_world_crossing(name, active)
+                        if point is not None:
+                            np.copyto(_native_view(reply.crossing_x), point[0])
+                            np.copyto(_native_view(reply.crossing_y), point[1])
+                            reply.flags = 16
+                    elif code == 17:
+                        size = _rectangle_lease_size(native.rect_bits, req.poly_count)
+                        circular.enter_context(arena.resource.reserve(size, category='circular-fixed-coordinate-jets'))
+                        for _ in range(aux):
+                            arena.work(2 * N1)
+                        circular.enter_context(_moment_lease(arena))
+                    elif code in (18, 22):
+                        arena.work(aux)
+                    elif code == 19:
+                        a = _native_view(req.jet_a), _native_view(req.jet_b)
+                        b = _native_view(req.jet_c), _native_view(req.jet_d)
+                        reply.status = int(_limb_segment_box_outside(backend, a, b, native.radii[aux], arena))
+                    elif code == 20:
+                        _native_decimal(req, reply, backend, native.radii)
+                    elif code == 21:
+                        circular.close()
+                    else:
+                        raise RuntimeError(f'unknown MI kernel yield {code}')
+
+        contains_cache = {}
+
+        def contains(name, active):
+            ckey = (name, active)
+            cached = contains_cache.get(ckey)
+            if cached is not None:
+                return cached
+            res = False
+            key = physical_plane_keys.get(name)
+            if key is not None:
+                for edge in active:
+                    if physical_plane_keys.get(edge) == key:
+                        res = True
+                        break
+            if not res:
+                paths = iface_ray_paths.get(name)
+                if paths:
+                    for edge in active:
+                        ep = ray_paths.get(edge)
+                        if ep and (paths & ep):
+                            le = line_for(edge)
+                            if not backend.iv_straddles_zero(le[0][0]) or not backend.iv_straddles_zero(le[1][0]):
+                                res = True
+                                break
+            if not res and backend.jet_is_zero(line_for(name)[2]) and len(active) >= 2:
+                homog_cnt = 0
+                for edge in active:
+                    if backend.jet_is_zero(line_for(edge)[2]):
+                        homog_cnt += 1
+                        if homog_cnt >= 2:
+                            break
+                if homog_cnt >= 2:
+                    homogeneous = [edge for edge in ordered_all if edge in active and backend.jet_is_zero(line_for(edge)[2])]
+                    for one, two in combinations(homogeneous, 2):
+                        det0 = _limb_incidence_constant(backend, line_for(one), line_for(two))
+                        if not backend.iv_straddles_zero(det0):
+                            res = True
+                            break
+            contains_cache[ckey] = res
+            return res
+
+        def guard(identity, index, count, value, active):
+            value = rearrange(identity, active, value)
+            key = identity, index, count
+            if disp_iv is None:
+                reference[key] = value
+                s0, s1 = backend.iv_sgn_pair(value[0])
+                if s0 < 0 <= s1 and key not in signs:
+                    held = face_ray_sign(identity, index, active)
+                    if held is not None:
+                        signs[key] = held
+                return value
+
+            backend.iv_mul(disp_iv, value[1], _g_prod)
+            backend.iv_add(reference[key][0], _g_prod, _g_mean)
+            backend.iv_intersect(_g_mean, value[0], _g_pair)
+
+            if not bounds0_zero:
+                plain = True
+                zero_start = False
+            else:
+                plain = coincident_start(identity) is None
+                if plain:
+                    zero_start = exact_start_zero(identity, active)
+                else:
+                    zero_start = (
+                        backend.iv_straddles_zero(_g_pair)
+                        and backend.rec_sgn(_g_pair[0]) < 0
+                        and key not in signs
+                        and IM._reduced_zero_start(exact_coefficients(identity, active))
+                    )
+
+            p_s0, p_s1 = backend.iv_sgn_pair(_g_pair)
+            need_dec_branch = zero_start or (p_s0 < 0 <= p_s1 and (bounds0_zero or key not in signs))
+            if not need_dec_branch:
+                if backend.rec_cmp(_g_pair[0], _g_pair[1]) > 0:
+                    raise V.VolumeError('moving-interface predicate enclosures contradict')
+                out = clone_owning_jet(value)
+                np.copyto(out[0], _g_pair)
+                if not bounds_point and not backend.iv_straddles_zero(out[1]):
+                    if p_s0 >= 0:
+                        signs[key] = True
+                    elif p_s1 <= 0:
+                        signs[key] = False
+                return out
+
+            return decimal_guard(identity, index, active, key, value, reference[key], _g_pair, zero_start, plain)
+
         def classify(identity, index, count):
             return signs.get((identity, index, count))
 
@@ -2361,6 +2653,10 @@ def make_leaf_evaluator(
         return tuple(result)
 
     def enclose_leaf(original, coefficients, derivatives, time_radius):
+        if native is not None and native.slab is not None:
+            enclosed = native.enclose(original, time_radius)
+            if enclosed is not None:
+                return enclosed
         result = []
         val_iv = np.zeros((2, R), dtype=np.int64)
         term_iv = np.zeros((2, R), dtype=np.int64)
@@ -2377,6 +2673,8 @@ def make_leaf_evaluator(
             result.append(pair)
         return tuple(result)
 
+    if native is not None:
+        eval_leaf._native_contact_scope = native.scope
     return eval_leaf, enclose_leaf
 
 
@@ -2572,6 +2870,36 @@ def _assert_equal_jets(got: tuple, want: tuple, label: str) -> None:
                 raise AssertionError(f'{label}[{k}][{e}] sign metadata mismatch: {g_d!r} vs {w_d!r}')
 
 
+def _leaf_test_case():
+    from types import SimpleNamespace
+
+    def _dvec(v):
+        return D._store_vec(tuple(Q(x) for x in v))
+
+    layer = SimpleNamespace(top_radius_m=Q(10), bottom_radius_m=Q(8))
+    cell = SimpleNamespace(
+        basis=((1, 0, 0), (0, 1, 0), (0, 0, 1)),
+        origin_m=(Q(0), Q(0), Q(0)),
+        lower_m=(Q(-3), Q(-3), Q(7)),
+        upper_m=(Q(3), Q(3), Q(11)),
+    )
+    first = {'direction': _dvec((1, 0, 3)), 'angular_velocity_rad_s': _dvec((0, 0, Q(1, 20))), 'prior_rotations': ()}
+    second = {'direction': _dvec((0, 1, 3)), 'angular_velocity_rad_s': _dvec((0, Q(1, 30), 0)), 'prior_rotations': ()}
+    constraints = {
+        'c0': {'kind': 'rotated-normal', 'normal': _dvec((1, 0, 0)), 'angular_velocity_rad_s': _dvec((0, 0, Q(1, 25)))},
+    }
+    literals = (('c0', 1),)
+    omega_i = (Q(1, 15), Q(0), Q(1, 20))
+    widths = (Q(1, 10000), Q(1, 10000))
+
+    def fallback(t0, t1, level):
+        return ((Q(-10), Q(10)), (Q(-10), Q(10)))
+
+    return {'layer': layer, 'cell': cell, 'first': first, 'second': second, 'outward_sign': 1,
+            'omega': omega_i, 'constraints': constraints, 'literals': literals, 'duration': Q(1, 100),
+            'widths': widths, 'max_leaves': 4, 'fallback': fallback}
+
+
 def _self_test(backend: FastLimbBackend | None = None) -> None:
     """Exercise every @njit entrypoint and verify Decimal / _Jets / integrate() parity."""
     be = _get_backend() if backend is None else backend
@@ -2675,7 +3003,6 @@ def _self_test(backend: FastLimbBackend | None = None) -> None:
     assert is_owning_jet(ja_arr) and is_owning_jet(clone_owning_jet(ja_arr))
 
     from atlas_tectonics.integration.resources import WorkBudget
-    from types import SimpleNamespace
 
     vec = ((Q(1), Q(1)), (Q(0), Q(0)), (Q(0), Q(0)))
     omega = (Q(1, 10), Q(-1, 12), Q(1, 15))
@@ -2688,25 +3015,7 @@ def _self_test(backend: FastLimbBackend | None = None) -> None:
         for j in range(3):
             _assert_equal_jets(be.arr_to_jet(got_rot[j]), want_rot[j], f'rot[{j}]')
 
-    def _dvec(v):
-        return D._store_vec(tuple(Q(x) for x in v))
-
-    layer = SimpleNamespace(top_radius_m=Q(10), bottom_radius_m=Q(8))
-    cell = SimpleNamespace(
-        basis=((1, 0, 0), (0, 1, 0), (0, 0, 1)),
-        origin_m=(Q(0), Q(0), Q(0)),
-        lower_m=(Q(-3), Q(-3), Q(7)),
-        upper_m=(Q(3), Q(3), Q(11)),
-    )
-    first = {'direction': _dvec((1, 0, 3)), 'angular_velocity_rad_s': _dvec((0, 0, Q(1, 20))), 'prior_rotations': ()}
-    second = {'direction': _dvec((0, 1, 3)), 'angular_velocity_rad_s': _dvec((0, Q(1, 30), 0)), 'prior_rotations': ()}
-    constraints = {
-        'c0': {'kind': 'rotated-normal', 'normal': _dvec((1, 0, 0)), 'angular_velocity_rad_s': _dvec((0, 0, Q(1, 25)))},
-    }
-    literals = (('c0', 1),)
-    omega_i = (Q(1, 15), Q(0), Q(1, 20))
-    widths = (Q(1, 10000), Q(1, 10000))
-    _fb = lambda t0, t1, level: ((Q(-10), Q(10)), (Q(-10), Q(10)))
+    case = _leaf_test_case()
 
     def _run_ref():
         saved = IM._compiled_leaf_factory
@@ -2714,12 +3023,7 @@ def _self_test(backend: FastLimbBackend | None = None) -> None:
         budget = WorkBudget(16 << 20, max_predicate_work_units=1 << 28)
         try:
             with B._Arena(budget) as arena:
-                res = IM.integrate(
-                    layer=layer, cell=cell, first=first, second=second, outward_sign=1,
-                    omega=omega_i, constraints=constraints, literals=literals,
-                    duration=Q(1, 100), widths=widths, max_leaves=4,
-                    fallback=_fb, arena=arena,
-                )
+                res = IM.integrate(**case, arena=arena)
                 return res, arena.work_units, budget.peak_reserved_bytes
         finally:
             IM._compiled_leaf_factory = saved
@@ -2730,12 +3034,7 @@ def _self_test(backend: FastLimbBackend | None = None) -> None:
     IM._compiled_leaf_factory = lambda **kw: make_leaf_evaluator(**kw, backend=be)
     try:
         with B._Arena(budget_got) as arena_got:
-            got_res = IM.integrate(
-                layer=layer, cell=cell, first=first, second=second, outward_sign=1,
-                omega=omega_i, constraints=constraints, literals=literals,
-                duration=Q(1, 100), widths=widths, max_leaves=4,
-                fallback=_fb, arena=arena_got,
-            )
+            got_res = IM.integrate(**case, arena=arena_got)
             got_bytes, got_units = arena_got.work_units, budget_got.peak_reserved_bytes
     finally:
         IM._compiled_leaf_factory = saved_got
