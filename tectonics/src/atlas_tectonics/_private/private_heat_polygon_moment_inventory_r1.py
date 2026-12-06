@@ -80,28 +80,18 @@ def _plan(face, metadata_bytes, ar):
     def dot(a, b):
         return ar.total(ar.op('multiply', x, y) for x, y in zip(a, b, strict=True))
 
-    two, three, twelve = (ar.q(value) for value in (2, 3, 12))
+    two, twelve = (ar.q(value) for value in (2, 12))
     points = [vector(p) for p in face['vertices_m']]
     centre, normal = vector(face['centroid_m']), vector(face['area_vector_m2'])
     count = len(points)
-    dot(normal, normal)
+    square = dot(normal, normal)
     shifted = [sub(p, centre) for p in points]
-    for p in shifted:
-        dot(p, normal)
     fan = [(shifted[0], a, b) for a, b in zip(shifted[1:-1], shifted[2:], strict=True)]
     areas = [tuple(ar.op('divide', v, two) for v in cross(sub(b, a), sub(c, a))) for a, b, c in fan]
     for j in range(3):
         ar.total(v[j] for v in areas)
-    # Both possible orientations are magnitude-one multipliers; neither can
-    # enlarge value bits. Charge their exact products as in the original code.
-    for a, b in zip(shifted, shifted[1:]+shifted[:1], strict=True):
-        for p in shifted:
-            ar.op('multiply', ONE, dot(cross(sub(b, a), sub(p, a)), normal))
-    weights = [ar.op('divide', ar.op('multiply', ONE, dot(a, normal)), dot(normal, normal)) for a in areas]
-    ar.total(weights)
-    for j in range(3):
-        ar.total(ar.op('divide', ar.op('multiply', w, ar.total(v[j] for v in triangle)), three)
-                 for w, triangle in zip(weights, fan, strict=True))
+    # Either orientation is a magnitude-one multiplier: it cannot enlarge value bits.
+    weights = [ar.op('divide', ar.op('multiply', ONE, dot(a, normal)), square) for a in areas]
     output = []
     for i in range(3):
         row = []

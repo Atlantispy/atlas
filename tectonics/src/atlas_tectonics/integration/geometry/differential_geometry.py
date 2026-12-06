@@ -33,7 +33,7 @@ from typing import Any, cast
 from atlas_tectonics._exact_runtime import selected as _exact_backend
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
 from atlas_tectonics._private.integration.geometry import live_finite_patch as LIVE_FINITE
-from itertools import product
+from itertools import chain, product
 from contextlib import ExitStack, closing, nullcontext
 
 import numpy as np
@@ -2180,7 +2180,7 @@ def _plane_path_identity(path):
     return (tuple(q/first for q in normal), theta, omega), (1 if first > 0 else -1)
 
 
-def _ordered_plane_identities(constraints, owned_groups, fans, raw_rays, rays, memo=None):
+def _ordered_plane_identities(constraints, owned_groups, fans, raw_rays, rays, memo=None, owner=None):
     # memo: one dict per partition; a fan edge's identity depends only on its two ray records.
     identities = {}
     entries = iter(constraints.items())
@@ -2210,7 +2210,20 @@ def _ordered_plane_identities(constraints, owned_groups, fans, raw_rays, rays, m
             if memo is not None:
                 memo[(first, second)] = (pair[0], pair[1], identities[name])
     for name, constraint in entries:
-        identities[name] = _plane_identity(constraint)
+        if memo is None or owner is None or not name.startswith('carried:'):
+            identities[name] = _plane_identity(constraint)
+            continue
+        # Assembly-local integer keys are disjoint from fan edge tuples. Keep
+        # the whole wrapped constraint alive, including for a cached None.
+        key = id(constraint)
+        hit = memo.get(key)
+        if hit is not None and hit[0] is constraint:
+            identities[name] = hit[1]
+            continue
+        identity = identities[name] = _plane_identity(constraint)
+        values = () if identity is None else tuple(q for vector in identity[0] for q in vector)
+        if _optional_keep(owner, 256+B._keep_bytes(values, 5), 'differential-carried-identities'):
+            memo[key] = (constraint, identity)
     return identities
 
 
@@ -2558,7 +2571,7 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                                _start_fans=None, _owner_fan_indices=None, _pose_cache=None,
                                _angular_cache=None, _interval_record=None, _owned_result=False, _points=None,
                                _plane_identities=None, _rays=None, _vertices=None, _plate=None, _fan_poses=None,
-                               _chart_poses=None, _component_ids=True):
+                               _chart_poses=None, _component_ids=True, _identity_owner=None):
     """Conforming convex angular pieces valid over the WHOLE interval.
 
     A birth domain is current ownership minus the actual advected start owner.
@@ -2605,8 +2618,10 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
     owned_groups = {i: fan_names(fans[i], 'owner') for i in selected_fans}
     start_groups, outside_groups = (), ()
     if kind == 'birth':
-        other_fans = tuple(tuple(row['ray_ids']) for row in record['ownership_fans'] if row['plate_id'] != plate_id)
-        start_groups = _merged_start_fans(record, other_fans, rays, budget) if _start_fans is None else _start_fans
+        start_groups = _start_fans
+        if start_groups is None:
+            other_fans = tuple(tuple(row['ray_ids']) for row in record['ownership_fans'] if row['plate_id'] != plate_id)
+            start_groups = _merged_start_fans(record, other_fans, rays, budget)
         outside_groups = tuple(fan_names(fan, 'birth-outside-owner', True) for fan, _ in start_groups)
     for j, cone in enumerate(cones):
         names, carried = [], ()
@@ -2644,7 +2659,7 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
     duration = W._decode(record['duration_s'])
     with B._Arena(budget) as arena:
         identities = _ordered_plane_identities(constraints, owned_groups, fans, record['rays'], rays,
-                                               _plane_identities)
+                                               _plane_identities, _identity_owner)
         arena.keep(tuple(q for item in identities.values() if item is not None
                          for vector in item[0] for q in vector), objects=2*len(identities))
         posed = {name: known[name] if name in known else
@@ -3078,11 +3093,14 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
             del ordered_regions
         del order_key, points, ray_keys
     prepared_regions = []
+    layer_squares = {}
     for region in regions:
         g = region['radial_layer']
         layer = V.RadialLayer(*(W._decode(g[k]) for k in ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
         cone = None if 'original_cone' not in region else tuple(_load_vec(p) for p in region['original_cone'])
-        prepared_regions.append((region, layer, cone, None if cone is None else V._cone_normals(cone)))
+        squares = layer_squares.setdefault(layer._geometry(), [None, None])
+        prepared_regions.append((region, layer, cone, squares, None if cone is None else V._cone_normals(cone)))
+    del layer_squares
     supports = [] if compact_scope is None else SupportBatch(compact_scope)
     from atlas_tectonics._private.integration.geometry.live_partition_patch import native_projection
     native_components = {}
@@ -3162,8 +3180,20 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                 for (normal, error, offset), whole in zip(planes, owner_whole[plate][i], strict=True)))
                 for plate, groups in owner_planes.items()}
             pending_supports = []
-            for (region, layer, cone, normals), wholes in zip(prepared_regions, region_whole, strict=True):
-                if radial_min >= layer.top_radius_m**2 or radial_max <= layer.bottom_radius_m**2:
+            for (region, layer, cone, squares, normals), wholes in zip(prepared_regions, region_whole, strict=True):
+                # Preserve the short circuit, including the first bottom-radius admission.
+                top2, bottom2 = squares
+                if top2 is None:
+                    top2 = layer.top_radius_m**2
+                    if _optional_keep(arena, B._keep_bytes((top2,), 1), 'differential-layer-squares'):
+                        squares[0] = top2
+                if radial_min >= top2:
+                    continue
+                if bottom2 is None:
+                    bottom2 = layer.bottom_radius_m**2
+                    if _optional_keep(arena, B._keep_bytes((bottom2,), 1), 'differential-layer-squares'):
+                        squares[1] = bottom2
+                if radial_max <= bottom2:
                     continue
                 # Convex linear predicates: an entire box outside one source
                 # halfspace has exactly zero source volume. No angular sliver
@@ -3184,7 +3214,7 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                     _owner_fan_indices=None if static else fan_candidates[region['plate_id']],
                     _pose_cache=pose_cache,
                     _angular_cache=angular_cache,
-                    _plane_identities=plane_identities,
+                    _plane_identities=plane_identities, _identity_owner=arena,
                     _interval_record=current, _rays=ray_pair,
                     _owner_face_ids=(region['source_face_id'],) if static else None,
                     _owned_result=True, _points=points, _vertices=(vertices, absolute),
@@ -3288,7 +3318,8 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
         del stream_counter, owner_whole, carried_whole
         del by_voxel, cells, native_voxels, excluded_voxels, prepared_regions
         del pose_cache, angular_cache, owner_planes, carried_planes, start_fans
-        del plate_parts, fan_poses, chart_poses
+        squares = top2 = bottom2 = None
+        del plate_parts, fan_poses, chart_poses, plane_identities
         del current, native, excluded, contacts, native_components
         if _final_fields is not None:
             result.update(_final_fields)
@@ -3331,9 +3362,11 @@ def _growth_chart_empty(region, old_time, grid, arena, budget, *, _radial_cache=
     layer = V.RadialLayer(*(W._decode(g[k]) for k in ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
     lower2, upper2 = layer.bottom_radius_m**2, layer.top_radius_m**2
     # Voxels holding parent pieces first: a positive chart fails fast there.
-    first = set(region.get('parent_cells', {}))
-    ordered = sorted(grid, key=lambda item: (','.join(map(str, item[0])) not in first, item[0]))
-    for at, box in ordered:
+    first = region.get('parent_cells', {})
+    parents, rest = [], []
+    for item in grid:  # product already visits numeric indices in lexicographic order
+        (parents if item[2] in first else rest).append(item)
+    for at, box, _ in chain(parents, rest):
         if _radial_cache is None:
             radial = box._radial_bounds()
         else:
@@ -3374,8 +3407,8 @@ def _growth_drop_empty_charts(regions, step, old_time, grid_lines, collar, budge
     if any(line[0] > -radius-t or line[-1] < radius-t for line, t in zip(lines, translation)):
         return regions, None   # coverage not proved here: drop nothing/order later
     grid = [(at, V.CartesianCell(tuple(lines[j][at[j]] for j in range(3)),
-                                 tuple(lines[j][at[j]+1] for j in range(3)), origin, basis, budget=budget))
-            for at in product(*(range(len(a)-1) for a in lines))]
+                                 tuple(lines[j][at[j]+1] for j in range(3)), origin, basis, budget=budget),
+             ','.join(map(str, at))) for at in product(*(range(len(a)-1) for a in lines))]
     kept = {}
     prefixes = []
     radial_cache = {}

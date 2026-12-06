@@ -31,10 +31,6 @@ def decode(pair):
     return Q(int(pair[0], 16), int(pair[1], 16))
 
 
-def vector(raw):
-    return tuple(map(decode, raw))
-
-
 def dot(a, b):
     return sum(x*y for x, y in zip(a, b, strict=True))
 
@@ -48,12 +44,17 @@ def cross(a, b):
 
 
 def face_second_moment(face):
-    """Return area-average (x-centroid)(x-centroid)^T; reject missing geometry.
+    """Return area-average (x-centroid)(x-centroid)^T as Fractions; reject missing geometry.
 
-    The declared centroid and normal are independently checked against polygon
-    integrals. Either ring orientation is accepted. Convex half-plane checks
-    reject self-crossing/nonconvex rings; no simplification or vertex snapping.
+    The declared area vector is checked against the polygon's fan integral; either ring orientation is
+    accepted. The ring is taken as issued: no convexity or centroid check, simplification or vertex snapping.
+    The arithmetic runs on the selected backend's rationals; the values are those of Fraction arithmetic.
     """
+    number = Q if G is None else G.mpq
+
+    def vector(raw):
+        return tuple(number(int(pair[0], 16), int(pair[1], 16)) for pair in raw)
+
     points = [vector(p) for p in face['vertices_m']]
     centre, normal = vector(face['centroid_m']), vector(face['area_vector_m2'])
     shifted = [sub(p, centre) for p in points]
@@ -66,12 +67,18 @@ def face_second_moment(face):
         orientation = -1
     else:
         raise ValueError('Polygon area does not match declared face area')
-    weights = [orientation*dot(a, normal)/dot(normal, normal) for a in area_vectors]
+    square = dot(normal, normal)
+    weights = [orientation*dot(a, normal)/square for a in area_vectors]
+    sums = [tuple(sum(v[i] for v in tri) for i in range(3)) for tri in fan]
     # Triangle barycentric integrals: E[lambda_i^2]=1/6 and
     # E[lambda_i lambda_j]=1/12. Stable exact shifted coordinates avoid large
     # origin cancellation even for a nanometre face far from the origin.
-    return [[sum(w*(sum(v[i]*v[j] for v in tri)+sum(v[i] for v in tri)*sum(v[j] for v in tri))/12
-                 for w, tri in zip(weights, fan, strict=True)) for j in range(3)] for i in range(3)]
+    moment = [[None]*3 for _ in range(3)]
+    for i in range(3):
+        for j in range(i, 3):      # symmetric: each entry is computed once
+            moment[i][j] = moment[j][i] = reduced_fraction(sum(
+                w*(sum(v[i]*v[j] for v in tri)+s[i]*s[j])/12 for w, tri, s in zip(weights, fan, sums, strict=True)))
+    return moment
 
 
 def point_basis(point, centre, scale):

@@ -347,8 +347,8 @@ def reopen_root(m, *, store, expected_root, budget, artifacts, phase, measuremen
         phase('reopen-adopted-fresh-root')
         with m.Workflow.open(store, expected_root['workflow_id'], a.case['collar'], a.case['owner'],
                              a.case['funding'], budget=budget, exterior_owner=a.owner) as workflow:
-            before = workflow.inspect()
             found = published_root(workflow, store, a)
+            before = found.pop('inspect')
             _root_differences(found, expected_root)
             return {**{name: found[name] for name in ROOT_IDENTITY}, 'inspect': before}
 
@@ -422,8 +422,8 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                 batch.enter_context(store.store_set.read_batch())
                 workflow = opened.enter_context(m.Workflow.open(store, expected_root['workflow_id'],
                     a.case['collar'], a.case['owner'], a.case['funding'], budget=budget, exterior_owner=a.owner))
-                before = workflow.inspect()
                 found = published_root(workflow, store, a)
+                before = found.pop('inspect')
                 _root_differences(found, expected_root)
                 record['root_reproduced'] = {name: found[name] for name in ROOT_IDENTITY}
                 parent, root_bytes = dict(workflow._head), workflow._root
@@ -531,8 +531,8 @@ def advance_successor_interval(m, *, store, expected_root, lineage, budget, arti
                 workflow = opened.enter_context(m.Workflow.open(store, expected_root['workflow_id'],
                     a.case['collar'], a.case['owner'], a.case['funding'], budget=budget, exterior_owner=a.owner))
                 record['start_owner'] = 'rebuilt-from-admission'
-            before = workflow.inspect()
             found = published_root(workflow, store, a)
+            before = found.pop('inspect')
             _root_differences(found,expected_root)
             record['root_reproduced'] = {name: found[name] for name in ROOT_IDENTITY}
             head = workflow._head

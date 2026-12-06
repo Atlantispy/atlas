@@ -472,13 +472,13 @@ def _radial_planes(face, bounds, layer, inner):
     return (_line(face, gradient, lower), _line(face, tuple(-v for v in gradient), -upper))
 
 
-def _wall_leaf(layer, cones, face, bounds, omega, t0, t1, level, arena, prior=()):
+def _wall_leaf(layer, cone_normals, face, bounds, omega, t0, t1, level, arena, prior=()):
     original = _rectangle(bounds)
     velocities = tuple(O._dot(face[3], O._cross(omega, direction)) for direction in (face[1], face[2], face[0]))
     globals_ = tuple(_point(face, p) for p in original)
     absolute = sum(max(abs(p[j]) for p in globals_) for j in range(3))
     normals = tuple(tuple(_pose_vector(n, omega, t0, t1, level, arena, prior)
-                          for n in V._cone_normals(cone)) for cone in cones)
+                          for n in cone) for cone in cone_normals)
     result = []
     for sign in (-1, 1):  # inward, outward relative to the complete native grid
         linear = tuple(sign*v for v in velocities)
@@ -518,10 +518,11 @@ def enclose_rotating_wall(layer, cones, cell, axis, end, *, angular_velocity_rad
     resource = select_budget(budget)
     quantum = _quantum(width, max_leaves)
     cones = tuple(V.convex_cone_union((cone,), budget=resource) for cone in cones)
+    cone_normals = tuple(V._cone_normals(cone) for cone in cones)
     face = _face(cell, axis, end)
     with B._Arena(resource) as arena:
         with V._work((*omega, t0, t1, *cell._geometry()), resource, convert_values=False):
-            first = _wall_leaf(layer, cones, face, face[4], omega, t0, t1, 0, arena, prior)
+            first = _wall_leaf(layer, cone_normals, face, face[4], omega, t0, t1, 0, arena, prior)
             first = tuple(_outward(pair, quantum) for pair in first)
         sums = [list(pair) for pair in first]
         queue, serial, leaves = [], 0, 1
@@ -555,7 +556,7 @@ def enclose_rotating_wall(layer, cones, cell, axis, end, *, angular_velocity_rad
             new = []
             for box, ca, cb in children:
                 with V._work((*omega, ca, cb, *(q for pair in box for q in pair)), resource, convert_values=False):
-                    value = _wall_leaf(layer, cones, face, box, omega, ca, cb, level+1, arena, prior)
+                    value = _wall_leaf(layer, cone_normals, face, box, omega, ca, cb, level+1, arena, prior)
                     value = tuple(_outward(pair, quantum) for pair in value)
                 push(box, ca, cb, level+1, value)
                 new.append(value)
@@ -576,21 +577,24 @@ def _whole_face(cell, axis, end, omega, dt):
                  for sign in (-1, 1)), min(values)*max(values) >= 0
 
 
-def _pose_planes(cones, omega, t0, t1, level, cell, arena, inner, prior=()):
+def _pose_planes(cone_normals, omega, t0, t1, level, cell, arena, prior=()):
     vertices = cell._vertices()
     absolute = sum(max(abs(p[j]) for p in vertices) for j in range(3))
     del vertices
-    groups = []
-    for cone in cones:
-        planes = []
-        for normal in V._cone_normals(cone):
+    inner_groups, outer_groups = [], []
+    for normals in cone_normals:
+        inner_planes, outer_planes = [], []
+        for normal in normals:
             vector, error = _pose_vector(normal, omega, t0, t1, level, arena, prior)
-            planes.append((*(-v for v in vector), -error*absolute*(1 if inner else -1)))
-        groups.append(tuple(planes))
-    return tuple(groups)
+            neg, margin = tuple(-v for v in vector), error*absolute
+            inner_planes.append((*neg, -margin))
+            outer_planes.append((*neg, margin))
+        inner_groups.append(tuple(inner_planes))
+        outer_groups.append(tuple(outer_planes))
+    return tuple(inner_groups), tuple(outer_groups)
 
 
-def _volume_leaf(layer, cones, cell, omega, time, level, arena, prior=()):
+def _volume_leaf(layer, cones, cell, omega, time, level, arena, cone_normals, prior=()):
     """Endpoint volume bounds independent of accumulated wall flux."""
     minimum, maximum = cell._radial_bounds()
     inner2, outer2 = layer.bottom_radius_m**2, layer.top_radius_m**2
@@ -600,10 +604,13 @@ def _volume_leaf(layer, cones, cell, omega, time, level, arena, prior=()):
                    for j in range(3)) for i in range(3))
     residual = sum(((b-a)/2)**2 for a, b in zip(cell.lower_m, cell.upper_m))
     squared, gradient = O._dot(centre, centre), tuple(2*v for v in centre)
+    if cone_normals[0] is None:
+        cone_normals[0] = tuple(V._cone_normals(cone) for cone in cones)
+    inner_groups, outer_groups = _pose_planes(cone_normals[0], omega, time, time, level, cell, arena, prior)
     result = []
-    for inner in (True, False):
+    for inner, groups in ((True, inner_groups), (False, outer_groups)):
         total = Q(0)
-        for planes in _pose_planes(cones, omega, time, time, level, cell, arena, inner, prior):
+        for planes in groups:
             poly = B._box(cell)
             if not (minimum >= inner2 and maximum <= outer2):
                 planes += ((*gradient, outer2+squared-(residual if inner else 0)),
@@ -629,8 +636,9 @@ def _endpoint_volume(layer, cones, grid, omega, time, width, max_leaves, resourc
     No thermal surrogate, epsilon floor or changed upper bound is used.
     """
     quantum = _quantum(width, max_leaves)
+    cone_normals = [None]
     with B._Arena(resource) as arena:
-        initial = _volume_leaf(layer, cones, grid, omega, time, 0, arena, prior)
+        initial = _volume_leaf(layer, cones, grid, omega, time, 0, arena, cone_normals, prior)
         witness = initial[0] if positive_witness else Q(0)
         low, high = _outward(initial, quantum)
         queue, serial, leaves = [(low-high, 0, grid, 0, low, high)], 0, 1
@@ -643,7 +651,7 @@ def _endpoint_volume(layer, cones, grid, omega, time, width, max_leaves, resourc
                 lower, upper = list(parent.lower_m), list(parent.upper_m)
                 (lower if right else upper)[axis] = middle
                 child = V.CartesianCell(tuple(lower), tuple(upper), parent.origin_m, parent.basis, budget=resource)
-                exact = _volume_leaf(layer, cones, child, omega, time, level+1, arena, prior)
+                exact = _volume_leaf(layer, cones, child, omega, time, level+1, arena, cone_normals, prior)
                 if positive_witness:
                     witness = max(witness, exact[0])
                 lo, hi = _outward(exact, quantum)
@@ -762,7 +770,6 @@ def _measure_walls(funding, sphere, collar, *, parent_state_id, start_time_s, en
     # Coverage must be established from the actual conforming union, not by
     # normalising a deficient sum of positive row measures.
     union_planes = tuple(G._cone_planes(c) for p in sorted(cones) for c in cones[p])
-    minimum, maximum = grid._radial_bounds()
     with B._Arena(budget) as arena:
         pending, leaves = [(Q(0), end-start, 0)], 0
         while pending:

@@ -265,9 +265,6 @@ def _project_native(nodes, faces, boundary_outflow, *, speed_scale, absolute_lim
                 result.append(dict(positive=positive, negative=negative, original_positive=before[0], original_negative=before[1],
                     normal_increment_m_s=du, old_normal_correction_m_s=old, total_normal_correction_bound_m_s=total,
                     signed_net_volume_correction_m3=dv))
-        check = {key: Q(boundary_outflow.get(key, 0)) for key in nodes}
-        for row, value in zip(faces, result):
-            q = value['positive']-value['negative']; check[row['donor']] += q; check[row['receiver']] -= q
         return result, dict(method='exact-interior-spanning-tree-FV-residual-v1',
             absolute_limit_m_s=E._enc(absolute_limit), relative_limit=E._enc(relative_limit),
             original_native_speed_scale_m_s=E._enc(speed_scale), total_normal_correction_bound_m_s=E._enc(maximum),
@@ -795,7 +792,6 @@ def _close_record(record, start_volumes_m3, budget, *, _selected_fixed=False,
     for row in rows:
         key = row['cell_id']
         value = Q(start_volumes_m3.get(key, 0))
-        lo, hi = map(W._decode, row['start_volume_bounds_m3'])
         starts[key] = value
         edges.append((reservoir, key, value, value))
         lo, hi = map(W._decode, row['end_volume_bounds_m3'])
@@ -841,12 +837,6 @@ def _close_record(record, start_volumes_m3, budget, *, _selected_fixed=False,
                 physical_surfaces=surface_cache, arena=order_arena, _validated_transfers=True)
             ordered = _physical_order(record, physical, surface_cache, order_arena, edges)
             if ordered is not None:
-                for row in rows:
-                    kind = row['kind']
-                    if kind in ('collar', 'exterior'):
-                        digest = row.get('physical_cell_id') if kind == 'collar' else row['source_key'][0]
-                    if kind == 'algebraic-port':
-                        parent = row.get('collar_cell_id')
                 node_order, edge_order = ordered
                 with B._Arena(budget) as arena:
                     values = _circulation([reservoir] + node_order, [edges[i] for i in edge_order], arena)
@@ -975,9 +965,6 @@ def _close_record(record, start_volumes_m3, budget, *, _selected_fixed=False,
             inactive.append(cell)
         else:
             cells.append(cell)
-    balance = {r['cell_id']: starts[r['cell_id']]-ends[r['cell_id']] for r in cells}
-    for row in positive:
-        v = W._decode(row['volume_m3']); balance[row['donor']] -= v; balance[row['receiver']] += v
     result = LIVE_SPATIAL.remaining(record, ('cells', 'face_intervals', 'schema'))
     result.update(schema='atlas.source-bound-spatial-ale-graph.v1', cells=cells, transfers=positive,
         inactive_zero_measure_cells=inactive, original_face_intervals=LIVE_SPATIAL.reference(transfers),
