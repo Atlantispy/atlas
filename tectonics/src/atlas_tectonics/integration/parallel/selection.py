@@ -747,8 +747,10 @@ class _Automatic:
                          % (len(mine), self.policy.minimum_samples))
         return '; '.join(parts) or 'nothing is recorded under the current binding'
 
-    def _resources(self, *, first_sample=False, retry_sample=False):
-        """Machine and ledger hints for the policy's workers, cut down until all fit; nothing is reserved."""
+    def _resources(self, *, first_sample=False, retry_sample=False, load=None):
+        """Machine and ledger hints for the policy's workers, cut down until all fit; nothing is reserved.
+
+        ``load``: a load already measured (percent), used in place of a sample taken here."""
         begun = perf_counter()
         policy, budget = self.policy, self.budget
         try:
@@ -758,7 +760,7 @@ class _Automatic:
                 self._gate('psutil', False, False)
                 self._serial('psutil', 'psutil is required to watch and stop a worker')
                 return False
-            machine = MON.reading()
+            machine = MON.reading(load)
             if first_sample:
                 self.load_series = MON.load_series(machine['load_percent'])
                 machine = MON.reading(load=self.load_series['median_percent'])
@@ -1288,6 +1290,9 @@ class _WallBatches:
         self.components = self.boxes = self.parent = None
 
 
+WIDTH_RECHECK_SECONDS = 30.0    # between a pass's looks at whether its worker limit can rise
+
+
 class _Rolling:
     """One pass's rolling batch schedule: its estimates, gates, session and report.
 
@@ -1317,7 +1322,8 @@ class _Rolling:
         # Two supports for each request in sight: a plan never empties the cache under its own feet.
         self.cached = 2*policy.horizon+64
         self.workers, self.gates, self.notes = policy.workers, [], []
-        self.first_machine_check, self.machine_checks = None, 0
+        self.first_machine_check, self.machine_checks, self._width_mark = None, 0, None
+        self._ceiling = self.workers
         self.exact = policy.use_exact and bool(PF.exact_rows(parent.store, self.digest))
         self.prefix = [0, 0.0]    # exact-prefix count and seconds: the parent's own shortcuts
         self._mark = None
@@ -1331,6 +1337,7 @@ class _Rolling:
                 machine = MON.reading(load=0)
                 chosen = RG.setting(machine)
                 self.workers = _structural_ceiling(policy, parent.budget, machine, chosen)
+            self._ceiling = self.workers
             self.schedule = RB.Schedule(session=self._open, estimate=self._expect, beyond=self._beyond,
                 gate=self._current, shippable=self._shippable, weigh=self._weigh,
                 capacity=D.MAX_BATCH_INPUT, adoption=self.adoption,
@@ -1457,7 +1464,7 @@ class _Rolling:
             return 'timing binding changed', 'runtime or instrumentation changed during the pass'
         return None
 
-    def _machine(self):
+    def _machine(self, load=None):
         """The unfunded machine and ledger gates of the single-contact planner, for this pass."""
         probe = _Automatic()
         probe.family = self.family    # its memory gate reads this pass's measured peaks
@@ -1465,7 +1472,8 @@ class _Rolling:
         probe.shared_session = getattr(self.parent, 'shared_session', None)
         probe.workers = self.policy.workers
         first = self.first_machine_check is None
-        admitted = probe._resources(first_sample=first, retry_sample=not first)
+        admitted = probe._resources(first_sample=first and load is None, retry_sample=not first and load is None,
+                                    load=load)
         self.gates = probe.decision['gates']
         # Keep the first admission and its sample together; retries report their current gates separately.
         self.machine_checks += 1
@@ -1538,10 +1546,45 @@ class _Rolling:
         # Known to this pass before it launches anything: its close retires unreached batches.
         self.session = session
         self._attached(shared)
+        if self.workers < self._ceiling:    # a pass opened at its ceiling never surveys
+            self._width_mark = MON.tree_mark()
         return session
 
     def _attached(self, session):
         pass
+
+    def _widen(self):
+        """Mid-pass: raise the worker limit when the load that cut it at the open has gone; never lower it.
+
+        The open reads one short sample. This reads what other processes used over the whole stretch since the
+        last look, with this pass's own workers taken out, through the same gates. Called beside advance(), so
+        its seconds are the schedule's and not a contact's."""
+        mark, schedule = self._width_mark, self.schedule
+        if (mark is None or self.session is None or self.closed or schedule is None or schedule.stopped is not None
+                or perf_counter()-mark[0] < WIDTH_RECHECK_SECONDS):
+            return
+        held, gates = self.workers, self.gates
+        try:
+            if not self.session.active():    # ended: nothing to raise, and no more looks
+                self._width_mark = None
+                return
+            now = self._width_mark = MON.tree_mark()
+            load = MON.others_load(mark, now)
+            if load is None:    # not read whole: keep the limit and start from this mark
+                return
+            # shortcut: free memory is read with the running workers already taken out and every worker is still
+            # counted at its peak, so a raise can be refused early; credit their resident pages if that is seen.
+            if self._machine(load) is None and self.workers > held:
+                self.session.admit_workers(self.workers)
+                schedule.widen(self.workers)
+                self.notes.append('width: raised from %d to %d workers' % (held, self.workers))
+                if self.workers >= self._ceiling:
+                    self._width_mark = None
+                return
+        except Exception as error:    # a look that cannot be made is given up for the pass, never the pass itself
+            self._width_mark = None
+            self.notes.append('width: '+_text(error))
+        self.workers, self.gates = held, gates
 
     def _begin(self):
         session = self.session
@@ -1815,6 +1858,7 @@ class _RollingWalls(_Rolling):
         schedule = self.schedule
         if schedule is not None:
             schedule.reached()
+            self._widen()
             schedule.advance()
         self._begin()
         if self.window is not None:
@@ -2055,6 +2099,7 @@ class _RollingInterfaces(_Rolling):
                     schedule.reached()
             else:
                 schedule.unlisted()
+            self._widen()
             self._fill()
             schedule.advance()
             # This seam lies inside the contact's timing: a plan, a launch or the opening of the

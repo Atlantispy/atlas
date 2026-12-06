@@ -780,6 +780,11 @@ class Schedule:
             return 0
         return min(self.limit, available)
 
+    def widen(self, workers):
+        """A higher worker limit mid-pass: a plan that found every worker busy is worth making again."""
+        if workers > self.workers:
+            self.workers, self._again = workers, None
+
     def _sleeping(self, session, running):
         if self._again is None:
             return False

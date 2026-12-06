@@ -74,6 +74,43 @@ def reading(load=None, seconds=0.05):
             'busy_cores': logical*load/100, 'available_bytes': memory.available, 'total_bytes': memory.total}
 
 
+def tree_mark():
+    """The clock with the machine's busy CPU-seconds and this process tree's own, for others_load().
+
+    The tree's seconds are None where a live member could not be read: a figure from that mark would count the
+    member's whole life as one stretch's work."""
+    import psutil
+    from time import perf_counter
+    own = 0.0
+    try:
+        machine = psutil.cpu_times()
+        # Linux counts guest time inside user time, and waiting on a disk is not a busy core.
+        busy = sum(machine)-machine.idle-sum(getattr(machine, name, 0.0) for name in ('iowait', 'guest', 'guest_nice'))
+        me = psutil.Process()
+        for process in (me, *me.children(recursive=True)):
+            try:
+                times = process.cpu_times()
+            except psutil.NoSuchProcess:    # it ended while the tree was read
+                continue
+            own += times.user+times.system
+    except psutil.Error:
+        busy = own = None
+    return perf_counter(), busy, own
+
+
+def others_load(before, after):
+    """Percent of the logical CPUs that other processes kept busy between two tree_mark()s; None where either
+    mark could not be read whole or no time lies between them.
+
+    A child that ended in between takes its seconds out of the later mark, so its work reads as others': the
+    figure errs high, which only withholds a worker."""
+    import psutil
+    if before[2] is None or after[2] is None or not after[0] > before[0]:
+        return None
+    busy = (after[1]-before[1])-(after[2]-before[2])
+    return min(100.0, max(0.0, 100*busy/((after[0]-before[0])*(psutil.cpu_count() or 1))))
+
+
 def median(values):
     ordered = sorted(values)
     return (ordered[(len(ordered)-1)//2]+ordered[len(ordered)//2])/2

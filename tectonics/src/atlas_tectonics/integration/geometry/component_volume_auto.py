@@ -215,6 +215,7 @@ class AutomaticEndpoints(S._Rolling):
                 schedule.reached()
             else:
                 schedule.unlisted()
+            self._widen()
             self._fill()
             schedule.advance()
         self._begin()

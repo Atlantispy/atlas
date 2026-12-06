@@ -541,10 +541,12 @@ def _kept_worker(home, process):
     """
     from atlas_tectonics.integration.reuse import ExecutionContext
     with ExecutionContext('reference') as context:
+        collected = False
         for line in sys.stdin.buffer:          # end of input: the parent has finished with this worker, or is gone
             marks = [time.perf_counter()]
             directory = Path(line.rstrip(b'\r\n').decode('utf8')).resolve()
-            gc.collect()
+            if not collected:                  # later batches start on the prior batch's closing collection
+                gc.collect()
             binding_bytes = _mapped_read(directory/'binding.json', MAX_RECEIPT)
             record = json.loads(binding_bytes)
             if type(record) is dict and _owned_measure_batch(record):
@@ -564,6 +566,7 @@ def _kept_worker(home, process):
             # V-1: the figure the recycle rule reads is taken after the batch is dropped and collected.
             del binding_bytes, requests, inputs, record, binding
             gc.collect()
+            collected = True
             marks.append(time.perf_counter())
             support, write = observed.get('support', 0.0), observed.get('write', 0.0)
             body = observed['body']+observed.get('refused', 0.0)

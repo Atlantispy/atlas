@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev198 - 2026-12-06
+
+- Allow rolling parallel passes (`moving-interfaces`, `fixed-walls`, `endpoint-volume`) that opened below their structural worker ceiling due to transient external CPU load to widen mid-pass (raise-only, every 30 s) once other processes' CPU load subsides (`atlas-shared` `0.1.16`: `resources_monitor.tree_mark()` / `others_load()` subtracting this process tree's CPU-seconds, raise-only `Schedule.widen(workers)` clearing `_again`, and `_Rolling._widen()` checking `self.session.active()` after the 30 s deadline and re-evaluating through the same resource gates before `_fill()`/`advance()`).
+- Remove the redundant opening `gc.collect()` on kept-worker batches 2..N in `dispatch.py._kept_worker` (`collected` flag set after the closing `gc.collect()` before the RSS recycle check, preserving the first-batch opening collection, the closing collection, the unsettled-ledger path, and the RSS recycle figure).
+
 ## 0.1.0.dev197 - 2026-12-06
 
 - Add a `peek`-only resident page prefix for fixed-width record row and range spills (`int_rows`, `node_rows`, `token_ends`, `shape_ends`) sharing the evictable 16 MiB pool owned by `_IdSpill` in `record_tables.py`, protecting all 64 ID pages, reclaiming tail node pages for integer/range tables once full, leaving normal `read`/`readall` and crossing/empty spans untouched, and evicting at all four pressure points (synthetic codec ABBA on `r3`: `+16.1%` to `+21.6%` faster, `-50%` file reads, identical record identities; `r4` adds `self.node_pages = None` initialisation).
