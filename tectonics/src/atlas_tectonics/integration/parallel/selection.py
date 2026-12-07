@@ -84,7 +84,6 @@ DEFAULT_BATCH_JOBS = 512
 DEFAULT_MINIMUM_SECONDS = 120.0
 KEPT_INTERFACE_BATCH_SECONDS = 10.0
 KEPT_WALL_BATCH_SECONDS = 2.0
-KEPT_WALL_BATCH_JOBS = 64
 KEPT_INTERFACE_BATCH_JOBS = 128
 KEPT_WALL_MINIMUM_SECONDS = 20.0
 
@@ -100,13 +99,11 @@ def _batch_target(policy, family):
 
 
 def _batch_jobs(policy, family):
-    # shortcut: explicit 512 also selects 64 on kept walls and, at the standard seconds, 128 on kept
-    # interfaces. Add an override field if needed.
-    if policy.keep_workers and policy.batch_jobs == DEFAULT_BATCH_JOBS:
-        if family == 'wall':
-            return KEPT_WALL_BATCH_JOBS
-        if family == 'interface' and policy.batch_seconds == DEFAULT_BATCH_SECONDS:
-            return KEPT_INTERFACE_BATCH_JOBS
+    # shortcut: at the standard batch duration an explicit 512 also selects 128 for kept interfaces.
+    # Add an override field if needed.
+    if (family == 'interface' and policy.keep_workers and policy.batch_jobs == DEFAULT_BATCH_JOBS
+            and policy.batch_seconds == DEFAULT_BATCH_SECONDS):
+        return KEPT_INTERFACE_BATCH_JOBS
     return policy.batch_jobs
 
 
@@ -147,8 +144,8 @@ class InterfaceParallelPolicy:
     batch_seconds is the expected integrator seconds one worker batch of the
     rolling schedule is cut at; None leaves both passes to the single-contact
     rule alone. Kept interface workers use 10 seconds and 128 jobs for the
-    standard 20-second, 512-job settings, including explicit defaults. Kept wall workers use
-    2 seconds, 64 jobs and 20 minimum seconds for those standard settings,
+    standard 20-second, 512-job settings. Kept wall workers use
+    2 seconds and 20 minimum seconds for their standard settings,
     including explicit defaults. Other values pass through independently.
     batch_jobs bounds the requests of one batch and horizon the
     requests a pass may read ahead of its parent. The rolling schedule applies
@@ -1391,6 +1388,8 @@ class _Rolling:
                 cutoff_seconds=self.batch_target if self.family == 'interface' else None,
                 reversible_pause=self.family == 'endpoint-volume',
                 fill=getattr(self, '_fill', None),
+                kept_session=getattr(self, '_wall_kept_session', None),
+                window_stride=getattr(self, 'limit', 0) if self.family == 'wall' else 0,
                 workers=self.workers, batch_seconds=self.batch_target, batch_jobs=self.batch_jobs,
                 horizon=policy.horizon, minimum_seconds=self.batch_minimum,
                 family=self.family, benefit_ratio=policy.benefit_ratio,
@@ -1761,12 +1760,9 @@ class _RollingWalls(_Rolling):
     family = 'wall'
 
     def __init__(self, parent):
-        super().__init__(parent)
         self.limit = min(parent.policy.lookahead, parent.policy.horizon)
-        # Router windows the pass may be shown ahead of the one being walked: as many as its
-        # horizon would hold if every wall were a query. A window without queries counts too.
-        # A partial extra window would exceed the declared query horizon.
-        # Keep whole windows within it; the normal 4096/64 policy is unchanged.
+        super().__init__(parent)
+        # Dense windows set the query horizon and the maximum buffered raw-event budget.
         self.ahead = parent.policy.horizon//self.limit
         self.store = parent.store
         self.pending = PF.fork_store(self.store, self.digest, empty=True)
@@ -1798,8 +1794,14 @@ class _RollingWalls(_Rolling):
         left = len(self.components)-components
         return left*queries/components if components and left > 0 else 0
 
+    def _wall_kept_session(self):
+        shared = getattr(self.parent, 'shared_session', None)
+        return shared if shared is not None and shared.active() else None
+
     def hungry(self):
-        return not self.closed and self.schedule is not None and self.schedule.hungry()
+        schedule = self.schedule
+        return (not self.closed and schedule is not None
+                and len(schedule.ahead)+self.limit <= schedule.horizon and schedule.hungry())
 
     def offer(self, events):
         """One later router window, metadata only: its queries join the lookahead in order."""

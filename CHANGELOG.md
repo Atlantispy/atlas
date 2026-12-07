@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev205 - 2026-12-07
+
+- Bump `atlas-shared` to `0.1.20` and `atlas-tectonics` to `0.1.0.dev205` (`shared/pyproject.toml`, `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Resolve the `fixed-walls` parallel scheduling deadlock (`dispatch.py`, `selection.py`, `differential_ale.py`, `atlas_shared.execution.schedule.py`): eagerly receive finished kept `'wall'` batches in `check()` and receive any finished rolling kept batch before retiring workers in `retire()`, remove the `64`-job kept-wall cap so wall batches respect `policy.batch_jobs` (`512` default) while keeping the `128`-job kept-interface default, price the pre-open wall batch using live idle kept workers (`kept_session`), bound `_wall_windows` by `WALL_WINDOW_EVENTS_PER_QUERY * limit * ahead` alongside the query horizon, and clear stale lookahead `_wanted` latches when not starved so `BACKOFF` resumes cleanly.
+
 ## 0.1.0.dev204 - 2026-12-07
 
 - Bump `atlas-shared` to `0.1.19` and `atlas-tectonics` to `0.1.0.dev204` (`shared/pyproject.toml`, `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).

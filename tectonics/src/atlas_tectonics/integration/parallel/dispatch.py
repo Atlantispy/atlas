@@ -2218,10 +2218,9 @@ class BatchParallelSession(InterfaceParallelSession):
         Without this a failed worker would be noticed only when the parent
         reaches one of its members, and further batches could be started
         meanwhile. Nothing is consumed: the completion of a worker that
-        finished well is still verified at its first claim. Two kinds of
-        finished batch are also received here, which frees their worker: a
-        timed interface hand-back, and an endpoint batch of a kept worker
-        (not the initial session's, whose workers are reused at the claim).
+        finished well is still verified at its first claim. Receiving a timed
+        interface hand-back or a kept endpoint or wall batch here frees its
+        worker. The initial session reuses its workers at the claim.
         """
         owner = self.owner
         if not self.active():
@@ -2243,9 +2242,9 @@ class BatchParallelSession(InterfaceParallelSession):
                         self._set_pass_error(batch.get('pass_key'), str(error)[:4096])
                         batch['failed'] = failed = True
                     elif (batch['kind'] == 'interface' and batch['batch_seconds'] is not None
-                          or self.keep and not self._immediate_reuse and batch['kind'] == 'volume'):
+                          or self.keep and not self._immediate_reuse and batch['kind'] in ('volume', 'wall')):
                         # A completed hand-back frees its worker before any fresh selection, and so does a
-                        # completed endpoint batch of a kept worker: until received, that worker counts as
+                        # completed endpoint or wall batch of a kept worker: until received, that worker counts as
                         # running and takes no batch while the parent works towards the claim.
                         self._receive(batch)
                         failed = failed or batch['failed']
@@ -2965,9 +2964,16 @@ class BatchParallelSession(InterfaceParallelSession):
                     if not self.keep:
                         batch['child'].stop()
                     elif batch['answers'] is None:
-                        # Its worker is still on it: stopped, as a one-shot worker is.
-                        self._end_worker(batch['child'].worker)
-                    self._finish(batch)
+                        future = batch['dispatch']._future
+                        if not self._immediate_reuse and future is not None and future.done():
+                            self._receive(batch)
+                            failed = batch['failed']
+                            if not failed and not batch['left']:
+                                return  # _receive finished the batch.
+                        else:
+                            self._end_worker(batch['child'].worker)
+                    if not failed:
+                        self._finish(batch)
         if failed:
             owner.revoke()
 

@@ -600,11 +600,11 @@ class EndpointVolumeScheduleTests(unittest.TestCase):
             sess.retire(batch2)
 
             batch_w, w_wall, disp_w = self._attach_batch(sess, index=3, kind='wall', rss=64 << 20)
-            with patch.object(OwnedBatchDispatch, '_measure_result', side_effect=AssertionError('wall must not be eagerly received')):
+            with patch.object(OwnedBatchDispatch, '_measure_result', return_value=['decided']):
                 self.assertTrue(sess.check())
-            self.assertIsNone(batch_w['answers'])
-            self.assertIs(w_wall.batch, batch_w)
-            self.assertIsNotNone(disp_w._future)
+            self.assertNotIn(batch_w, sess.batches)
+            self.assertIsNone(w_wall.batch)
+            self.assertIsNone(disp_w._future)
 
             batch_err, _, _ = self._attach_batch(sess, index=4, kind='volume', rss=64 << 20)
             with patch.object(OwnedBatchDispatch, '_measure_result', side_effect=ValueError('bad receipt')):

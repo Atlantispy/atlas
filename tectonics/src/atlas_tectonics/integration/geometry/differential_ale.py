@@ -420,14 +420,16 @@ class _Advancing:
             self.seconds += perf_counter()-begun
 
 
+# A usual component has six faces. Bound raw events even in sparse native-only spans.
+WALL_WINDOW_EVENTS_PER_QUERY = 6
+
+
 def _wall_event_batch(events, controller):
     """Bound both useful queries and metadata, retaining physical visit order."""
     if controller is None:
         return list(islice(events, 1))
     batch, queries = [], 0
-    # A usual component has six faces. Sparse native-only spans still flush
-    # after this cap rather than accumulating a world-sized routing history.
-    for event in islice(events, 6*controller.limit):
+    for event in islice(events, WALL_WINDOW_EVENTS_PER_QUERY*controller.limit):
         batch.append(event)
         if 'error' in event:
             break
@@ -442,26 +444,31 @@ def _wall_windows(events, controller):
 
     A rolling controller is shown a bounded number of later windows before
     the router reaches them: metadata only, in order, each window once. The
-    bound is in windows, whatever they hold: a window without a query makes
-    no schedule less hungry. A deferred metadata error ends that lookahead
+    bound is in raw events, so sparse windows can share the same capacity.
+    A deferred metadata error ends that lookahead
     like the end of the walls and is raised only when the real router
     reaches it.
     """
     offer = getattr(controller, 'offer', None)
-    ahead = getattr(controller, 'ahead', 1)
+    max_window = WALL_WINDOW_EVENTS_PER_QUERY*getattr(controller, 'limit', 1)
+    capacity = max_window*getattr(controller, 'ahead', 1)
+    buffered = 0
     waiting = deque()
     while True:
         # Always the window the router needs next; more only while the controller asks.
-        while not waiting or offer is not None and len(waiting) < ahead and controller.hungry():
+        while not waiting or offer is not None and buffered+max_window <= capacity and controller.hungry():
             batch = _wall_event_batch(events, controller)
             if not batch:
                 break
             waiting.append(batch)
+            buffered += len(batch)
             if offer is not None:
                 offer(batch)
         if not waiting:
             return
-        yield waiting.popleft()
+        batch = waiting.popleft()
+        buffered -= len(batch)
+        yield batch
 
 
 def _route_exterior_surfaces(components, component_keys, boxes, native_at, excluded_at, boundaries,

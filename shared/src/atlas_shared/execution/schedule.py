@@ -265,12 +265,14 @@ class Schedule:
                  minimum_seconds, benefit_ratio,
                  timeout_seconds, family=None, gate=None, shippable=None, weigh=None, capacity=None, adoption=1.0,
                  share=None, cutoff_seconds=None, fill=None, replan=REPLAN, clock=perf_counter,
-                 reversible_pause=False):
+                 reversible_pause=False, kept_session=None, window_stride=0):
         self._open, self._estimate, self._beyond, self._gate = session, estimate, beyond, gate
         self._shippable = (lambda job: True) if shippable is None else shippable
         self._weigh = (lambda job: ()) if weigh is None else weigh
         self._share = (lambda label: None) if share is None else share
         self._fill = fill
+        self._kept_session = kept_session
+        self._full_window = horizon-min(window_stride, horizon//4)
         self.capacity, self.cutoff = capacity, cutoff_seconds
         self.reversible_pause = bool(reversible_pause)    # pause, not stop, without timed handbacks
         self.workers, self.target, self.limit, self.horizon = workers, batch_seconds, batch_jobs, horizon
@@ -470,6 +472,8 @@ class Schedule:
 
     def _idle(self, session):
         """Whether a kept worker is idle: the condition for the kept price."""
+        if session is None and self._kept_session is not None:
+            session = self._kept_session()
         return session is not None and getattr(session, 'keep', False) and any(
             worker.batch is None for worker in getattr(session, 'kept', ()))
 
@@ -1019,8 +1023,10 @@ class Schedule:
                 'expected %.3f s of eligible work in this pass (%.3f s in a lookahead of %d); threshold %.3f s'
                 % (projected, sight, len(self.ahead), self.minimum))
         starved = (window.count and window.cost < PARTIAL*self.target
-                   and len(self.ahead) < self.horizon and self._beyond() > 0)
+                   and len(self.ahead) < self._full_window and self._beyond() > 0)
         if not starved:
+            if self.family == 'wall':
+                self._wanted = 0
             # Nothing more will be offered behind this window, or it is worth cutting as it stands.
             while window.count:
                 spans.append(window.span())
