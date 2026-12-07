@@ -1334,6 +1334,7 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
     record['compiled_clip'] = _compiled_clip_route()
     record['compiled_leaf_jets'] = _compiled_leaf_jets_route(source_identity=identities['producer_identity'])
     record['compiled_record_codec'] = _compiled_record_codec_route(source_identity=identities['producer_identity'])
+    record['compiled_record_emitter'] = _compiled_record_emitter_route(source_identity=identities['producer_identity'])
     from atlas_tectonics._private.integration.geometry import mi_native_loader as native
     leaf_route = record['compiled_leaf_jets']['route'] == 'compiled:numba-leaf-limbs'
     native.require_factory(leaf_route)
@@ -1358,6 +1359,22 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
         # Only this process's entries: the loaded, older histories can no longer be a prefix.
         wall_measures.save_pose_memo(memo_path, held)    # not in a finally: a failed advance saves nothing
         return sealed
+
+
+def _compiled_record_emitter_route(*, cache_root=None, enable=True, source_identity=None):
+    from atlas_tectonics._private.codecs import record_views
+
+    configured = os.environ.get('ATLAS_RECORD_EMITTER_CACHE', '').strip()
+    if not enable or configured.lower() in ('off', '0', 'disabled') or os.environ.get('NUMBA_DISABLE_JIT') == '1':
+        record_views._compiled_memory_emitter = None
+        return {'route': 'disabled'}
+    try:
+        from atlas_tectonics._private.codecs import compiled_record_emitter
+
+        return compiled_record_emitter.install(configured or None, cache_root=cache_root, source_identity=source_identity)
+    except Exception as exc:  # noqa: BLE001 - optional producer acceleration
+        record_views._compiled_memory_emitter = None
+        return {'route': 'unavailable:' + getattr(exc, 'reason_code', type(exc).__name__), 'generation': None}
 
 
 def _compiled_clip_route():

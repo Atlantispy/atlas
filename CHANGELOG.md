@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev219 - 2026-12-07
+
+- Stream canonical JSON from packed in-memory records through the shared Numba cache. On saved interval inputs with width scanning enabled, composite and row seals matched exactly. Sealing took 1.16 s versus 12.89 s for IV1 and 2.65 s versus 42.48 s for IV2.
+
 ## 0.1.0.dev218 - 2026-12-07
 
 - Bump `atlas-tectonics` to `0.1.0.dev218` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).

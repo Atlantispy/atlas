@@ -22,6 +22,8 @@ from atlas_tectonics._private.codecs.compact_contracts import ContractError, Log
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec, OwnedStream, VerifiedCacheKey, get_content_cache
 from atlas_tectonics._private.codecs import record_tables as T
 
+_compiled_memory_emitter = None
+
 _NAMES = frozenset(('node.kind', 'node.payload', 'node.shape', 'node.length',
     'node.charge', 'node.offset', 'edge.child', 'shape.offset', 'shape.key',
     'token.offset', 'token.bytes', 'int.offset', 'int.bytes', 'int.sign',
@@ -2216,6 +2218,9 @@ def _feed_ref_json(ref, out, write, check, *, limit=T.CHUNK):
     if type(ref) in _ORDINARY_REFS and ref._fields is None:
         ref._live()
         view = cast(CompactRecord, ref._view)
+        if _compiled_memory_emitter is not None and _compiled_memory_emitter(
+                view, ref.index, out, limit, write, check):
+            return
         with view._read_batch():
             view._renderer(view._access())(ref.index, 0, out, limit, write=write, check_also=check)
         return
