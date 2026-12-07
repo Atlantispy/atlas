@@ -84,7 +84,6 @@ DEFAULT_BATCH_JOBS = 512
 DEFAULT_MINIMUM_SECONDS = 120.0
 KEPT_INTERFACE_BATCH_SECONDS = 10.0
 KEPT_WALL_BATCH_SECONDS = 2.0
-KEPT_INTERFACE_BATCH_JOBS = 128
 KEPT_WALL_MINIMUM_SECONDS = 20.0
 
 
@@ -96,15 +95,6 @@ def _batch_target(policy, family):
         if family == 'wall':
             return KEPT_WALL_BATCH_SECONDS
     return policy.batch_seconds
-
-
-def _batch_jobs(policy, family):
-    # shortcut: at the standard batch duration an explicit 512 also selects 128 for kept interfaces.
-    # Add an override field if needed.
-    if (family == 'interface' and policy.keep_workers and policy.batch_jobs == DEFAULT_BATCH_JOBS
-            and policy.batch_seconds == DEFAULT_BATCH_SECONDS):
-        return KEPT_INTERFACE_BATCH_JOBS
-    return policy.batch_jobs
 
 
 def _batch_minimum(policy, family):
@@ -143,8 +133,8 @@ class InterfaceParallelPolicy:
 
     batch_seconds is the expected integrator seconds one worker batch of the
     rolling schedule is cut at; None leaves both passes to the single-contact
-    rule alone. Kept interface workers use 10 seconds and 128 jobs for the
-    standard 20-second, 512-job settings. Kept wall workers use
+    rule alone. Kept interface workers use 10 seconds for the standard
+    20-second setting, including an explicit 20. Kept wall workers use
     2 seconds and 20 minimum seconds for their standard settings,
     including explicit defaults. Other values pass through independently.
     batch_jobs bounds the requests of one batch and horizon the
@@ -1351,7 +1341,7 @@ class _Rolling:
     def __init__(self, parent):
         policy = self.policy = parent.policy
         self.batch_target = _batch_target(policy, self.family)
-        self.batch_jobs = _batch_jobs(policy, self.family)
+        self.batch_jobs = policy.batch_jobs
         self.batch_minimum = _batch_minimum(policy, self.family)
         self.parent, self.session, self.schedule = parent, None, None
         self.pass_key = self.family

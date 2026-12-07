@@ -197,7 +197,11 @@ class _Window:
         return self.rows[self.start][7]
 
     def added(self, sizes):
-        return sum(amount for identity, amount in sizes if identity not in self.shared)
+        shared, total = self.shared, 0
+        for identity, amount in sizes:
+            if identity not in shared:
+                total += amount
+        return total
 
     def add(self):
         """Take the newest row."""
@@ -444,6 +448,11 @@ class Schedule:
                     self._probation_avoided = self._probation_spent = 0.0
                     self._standing = self._again = None
                 self._pause_realized = 0.0
+        again = self._again
+        if again is not None and entry is not None and again[5] is not None:
+            # A declined plan sleeps through cheap shortcuts, but a rated stretch of real work wakes it.
+            spent = again[5]+max(0.0, seconds-entry[1])
+            self._again = None if spent >= RATED*self.target else (*again[:5], spent)
         if entry is None or self.closed or entry[4] is not None:
             return      # nothing reached, or a request remembered one by one: it says nothing of its class
         found = self._estimate(entry[3])
@@ -777,12 +786,15 @@ class Schedule:
                 # may be held as elsewhere, while the session can fund one more.
                 return self.limit if held < 4*self.workers and (not held or session.can_hold_batch()) else 0
             return self.limit if held < 2*self.workers else 0
-        available = 2*self.workers*self.limit-sum(batch['left'] for batch in session.batches)
+        total_left = sum(batch['left'] for batch in session.batches)
+        available = max(2*self.workers*self.limit, self.horizon)-total_left
         # Finished timed batches wait for the parent with their workers free and one envelope between them:
         # the session's funding and the answers still owed bound them long before this count does.
         if (available <= 0 or held >= max(4*self.workers, self.horizon//4)
                 or (held and not session.can_hold_batch())):
             return 0
+        if total_left and available < min(self.limit, max(1, self.limit//8)):
+            return 0    # a sliver beside held answers: wait for a batch's worth to drain
         return min(self.limit, available)
 
     def widen(self, workers):
@@ -793,7 +805,7 @@ class Schedule:
     def _sleeping(self, session, running):
         if self._again is None:
             return False
-        position, offered, ran, kept, answers = self._again
+        position, offered, ran, kept, answers, _ = self._again
         if self.position < position and self.offered < offered and running >= ran:
             batches = session.batches if session is not None else ()
             if len(batches) >= kept and (not answers or sum(b['left'] for b in batches) >= answers):
@@ -820,14 +832,12 @@ class Schedule:
         Returns the seconds until the parent reaches the first owed row that is kept, or None.
         """
         now = arrival = self.clock()
-        # Keep at least a rated batch's worth of reach, or each returned row goes back alone.
-        floor = RATED*self.target if self._cutoff() is not None else 0.0
         for position, entry in enumerate(self.ahead, self.position):
             if not self.pending:
                 break
             if position == self.pending[0][1]:
                 price = self._price_member(entry, self.pending[0][2])
-                if position > self.position and arrival-now >= max(floor, lead+entry[1]+(price[4] if price else 0.0)):
+                if position > self.position and arrival-now >= lead+entry[1]+(price[4] if price else 0.0):
                     return arrival-now
                 self._release_row(session, 'lead-time frontier')
                 self._again = None
@@ -1240,8 +1250,14 @@ class Schedule:
             step *= min(BACKOFF, self._declined)
             offered = self.offered+step
         batches = session.batches if session is not None else ()
-        answers = sum(b['left'] for b in batches) if self._cutoff() is not None else 0
-        self._again = self.position+step, offered, running, len(batches), answers
+        answers, timed = 0, self._cutoff() is not None
+        if timed and not declined and running < self.workers:
+            # Blocked on held answers: look again once a batch's worth of them has drained.
+            total_left = sum(b['left'] for b in batches)
+            drain = min(self.limit, max(1, self.limit//8), max(1, total_left//4))
+            answers = max(1, total_left-drain+1) if total_left else 0
+        # Only a declined timed hand-back plan wakes on the parent's own costly work.
+        self._again = self.position+step, offered, running, len(batches), answers, 0.0 if timed and declined else None
 
     def _stop(self, reason, detail):
         if self.stopped is None:

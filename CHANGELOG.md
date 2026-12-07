@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev213 - 2026-12-07
+
+- Bump `atlas-shared` to `0.1.21` and `atlas-tectonics` to `0.1.0.dev213` (`shared/pyproject.toml`, `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Fix the moving-interface parallel scheduler stall (`selection.py`, `atlas_shared.execution.schedule.py`): remove `KEPT_INTERFACE_BATCH_JOBS = 128` and `_batch_jobs()` so kept interface passes use `policy.batch_jobs` (`512`), replace `_Window.added`'s generator with an explicit loop, raise `_has_room`'s timed-handback answer ceiling to `max(2*workers*limit, horizon)` with `min(limit, max(1, limit//8))` drain hysteresis (leaving `not handback`, held-batch count, and `can_hold_batch()` unchanged), remove `_trim_frontier`'s `RATED*target` floor while preserving `HANDBACK_MIN_SCALE = 0.5` and `short` release, and scope `_later`/`_sleeping`/`ran()` answer-drain and `spent` wake tracking strictly to timed-handback schedules (leaving untimed wall/endpoint wake behaviour unchanged).
+
 ## 0.1.0.dev212 - 2026-12-07
 
 - Bump `atlas-tectonics` to `0.1.0.dev212` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
