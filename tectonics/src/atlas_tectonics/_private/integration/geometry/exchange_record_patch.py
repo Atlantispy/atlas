@@ -7,6 +7,7 @@ runtime. WP8 attaches owner._record_scope.
 import json
 from contextlib import nullcontext
 from hashlib import sha256
+from typing import Any
 from weakref import ref
 
 from atlas_tectonics._private.codecs import record_tables as T
@@ -50,19 +51,53 @@ class _PackWidthScan(WG.OptionalScan):
     update = WG.OptionalScan.feed
 
 
+_compiled_pack_bytes: Any = None
+
+
+def _pack_graph_bytes(graph, *, scope, check):
+    """Pack canonical bytes without reserving any inputs borrow."""
+    pack_bytes = _compiled_pack_bytes
+    if (pack_bytes is not None and type(getattr(graph, '_json', None)) is bytes
+            and scope is not None and LIVE_COMPOSITE.ENABLED):
+        return pack_bytes(
+            graph._json, record_schema='atlas.spatial-working-record.v1',
+            scope=scope, check=check, scan_widths=WG.collecting())
+    return None
+
+
+def _bind_packed_graph(packed, widths, *, graph_stack, inputs):
+    """Attach a pre-packed CompactRecord root borrow onto inputs and retire the initial owner."""
+    try:
+        root = packed.root()
+    except BaseException:
+        packed.close()
+        raise
+    try:
+        root = inputs.enter_context(root)
+    except BaseException:
+        root.close()
+        packed._owner._retire()
+        raise
+    packed._owner._retire()
+    root._live_seal = (packed.identity(), widths)
+    graph_stack.close()
+    return root
+
+
 def finish_graph(graph, *, scope, check, graph_stack, inputs):
     """Release the funded native decode after packing. Compact reads own their construction context."""
+    prepacked = _pack_graph_bytes(graph, scope=scope, check=check)
+    if prepacked is not None:
+        packed, widths, _, _ = prepacked
+        return _bind_packed_graph(packed, widths, graph_stack=graph_stack, inputs=inputs)
     if type(graph) is not dict or scope is None or not LIVE_COMPOSITE.ENABLED:
         from atlas_tectonics._private.integration.geometry import live_spatial_patch
         return live_spatial_patch.reference(graph)
     scan = _PackWidthScan() if WG.collecting() else None
     packed = RecordCodec().pack_record(graph, record_schema='atlas.spatial-working-record.v1',
                                        scope=scope, check=check, also=scan)
-    root = inputs.enter_context(packed.root())
-    root._live_seal = (packed.identity(), None if scan is None else scan.result())
-    packed._owner._retire()
-    graph_stack.close()
-    return root
+    return _bind_packed_graph(packed, None if scan is None else scan.result(),
+                              graph_stack=graph_stack, inputs=inputs)
 
 
 def finish_proposal(proposal, budget, inputs, *, spatial_graph=None, origin=None):

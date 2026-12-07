@@ -48,6 +48,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from pathlib import Path
+from typing import Any
 
 # Launched as a script (-s -P): the package folder is not on sys.path yet.
 if __name__ == '__main__':
@@ -1332,6 +1333,7 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
     held = frozenset() if lineage is None else wall_measures.load_pose_memo(memo_path)
     record['compiled_clip'] = _compiled_clip_route()
     record['compiled_leaf_jets'] = _compiled_leaf_jets_route(source_identity=identities['producer_identity'])
+    record['compiled_record_codec'] = _compiled_record_codec_route(source_identity=identities['producer_identity'])
     from atlas_tectonics._private.integration.geometry import mi_native_loader as native
     leaf_route = record['compiled_leaf_jets']['route'] == 'compiled:numba-leaf-limbs'
     native.require_factory(leaf_route)
@@ -1405,6 +1407,41 @@ def _compiled_leaf_jets_route(*, cache_root=None, enable=True, source_identity=N
         if im is not None:
             im._compiled_leaf_factory = None
         reason = ('unavailable:' + type(error).__name__) if j3_mod is None else j3_mod.fallback_route_reason(error)
+        return {'route': reason, 'generation': None}
+
+
+def _compiled_record_codec_route(*, cache_root=None, enable=True, source_identity=None):
+    """Interval producers only: exchange_record_patch._compiled_pack_bytes compiled record codec route.
+
+    On by default using a shared keyed cache under ``compiled_record_codec.default_cache_root()``
+    (outside pinned/hashed package trees), or an explicit ``ATLAS_RECORD_CODEC_CACHE`` directory.
+    When ``source_identity`` is provided (e.g. ``identities['producer_identity']``), cache key
+    selection avoids reading or hashing kernel ``.py`` files on warm starts. Set
+    ``ATLAS_RECORD_CODEC_CACHE=off`` (or ``0`` / ``disabled``, or ``enable=False``) to opt out
+    without importing Numba. Stores only path-free route and generation identifiers.
+    """
+    configured = os.environ.get('ATLAS_RECORD_CODEC_CACHE')
+    if not enable or (configured is not None and configured.strip().lower() in ('off', '0', 'disabled')):
+        xp: Any = sys.modules.get('atlas_tectonics._private.integration.geometry.exchange_record_patch')
+        if xp is not None:
+            xp._compiled_pack_bytes = None
+        return {'route': 'disabled'}
+    codec_mod = None
+    try:
+        from atlas_tectonics._private.codecs import compiled_record_codec as CODEC
+        codec_mod = CODEC
+        if configured:
+            route = CODEC.install()
+        else:
+            root = CODEC.default_cache_root() if cache_root is None else cache_root
+            cache_dir, _ = CODEC.ensure_warm_cache(root, source_identity=source_identity)
+            route = CODEC.install(cache_dir)
+        return {'route': route, 'generation': CODEC.installed_generation()}
+    except Exception as error:  # noqa: BLE001 - optional compiled route fallback recorded cleanly
+        xp: Any = sys.modules.get('atlas_tectonics._private.integration.geometry.exchange_record_patch')
+        if xp is not None:
+            xp._compiled_pack_bytes = None
+        reason = ('unavailable:' + type(error).__name__) if codec_mod is None else codec_mod.fallback_route_reason(error)
         return {'route': reason, 'generation': None}
 
 

@@ -17,7 +17,7 @@ from it, is dropped before its view is released.
 from dataclasses import dataclass
 from hashlib import sha256
 import json
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 import weakref
 
 if TYPE_CHECKING:
@@ -31,6 +31,7 @@ from atlas_tectonics._private.integration.heat import heat_ledger_issuer_patch a
 from atlas_tectonics._private.integration.heat import heat_cold_patch as HEAT_COLD
 from atlas_tectonics._private.integration.geometry import exchange_record_patch as EXCHANGE_RECORD
 from atlas_tectonics._private.integration.heat import indexed_runtime as INDEXED
+from atlas_tectonics.integration.resources import MemoryLimitError
 
 R = I.RESOURCES
 METHOD = 'private-uniform-k-composed'
@@ -209,11 +210,38 @@ It accepts ONLY an actual native endpoint adopting the SAME live heat wrapper.
 The heat result remains private; this is not whole-method resource admission.
 """
     from atlas_tectonics.integration.coupling import spatial_owner as O
-    scope = EXCHANGE_RECORD.required_scope(owner)
+    req_scope = EXCHANGE_RECORD.required_scope(owner)
     with LIVE_SPATIAL.input_stack() as _live_inputs, LIVE_SPATIAL.input_stack() as graph_stack:
-        graph = graph_stack.enter_context(LIVE_SPATIAL.record_access(step.graph, scope=scope))
-        if scope is None:
-            scope = LIVE_SPATIAL.active_scope(owner._budget)
+        pack_scope: Any = None
+        prepacked: Any = None
+        if (EXCHANGE_RECORD._compiled_pack_bytes is not None
+                and type(getattr(step.graph, '_json', None)) is bytes
+                and EXCHANGE_RECORD.LIVE_COMPOSITE.ENABLED):
+            pack_scope = req_scope if req_scope is not None else LIVE_SPATIAL.active_scope(owner._budget)
+            if pack_scope is not None:
+                # Narrow fallback catch strictly before _bind_packed_graph touches _live_inputs.
+                try:
+                    prepacked = EXCHANGE_RECORD._pack_graph_bytes(
+                        step.graph, scope=pack_scope, check=lambda: R.check(cancel))
+                except MemoryLimitError as exc:
+                    cur: BaseException | None = exc
+                    while cur is not None:
+                        cur.__traceback__ = None
+                        cur = cur.__cause__ or cur.__context__
+                    del exc
+                    prepacked = None
+        if prepacked is None:
+            spatial_graph: Any = None
+            graph: Any = graph_stack.enter_context(LIVE_SPATIAL.record_access(step.graph, scope=req_scope))
+            scope = LIVE_SPATIAL.active_scope(owner._budget) if req_scope is None else req_scope
+        else:
+            packed, widths, _, _ = prepacked
+            del prepacked
+            spatial_graph = EXCHANGE_RECORD._bind_packed_graph(
+                packed, widths, graph_stack=graph_stack, inputs=_live_inputs)
+            del packed, widths
+            scope = pack_scope
+            graph = LIVE_SPATIAL._Object(spatial_graph, graph_stack)
         old = owner._bound(step.parent)
         transported = _live_inputs.enter_context(LIVE_SPATIAL.transport_access(step.result, scope=EXCHANGE_RECORD.required_scope(owner)))
         metric = INDEXED.mesh_rows(mesh)
@@ -295,8 +323,12 @@ The heat result remains private; this is not whole-method resource admission.
                 support_id=graph['end_support_id'], trajectory_id=graph['trajectory_id'],
                 trajectory=graph['trajectory'], grid_id=graph['grid_id'], thermal_mesh_id=mesh.geometry_id,
                 thermal_mesh=INDEXED.stored_mesh(mesh), cells=LIVE_SPATIAL.state_cells(cells), projection_accounts=accounts)
-            spatial_graph = EXCHANGE_RECORD.finish_graph(graph, scope=scope, check=lambda: R.check(cancel),
-                graph_stack=graph_stack, inputs=_live_inputs)
+            if spatial_graph is None:
+                spatial_graph = EXCHANGE_RECORD.finish_graph(graph, scope=scope, check=lambda: R.check(cancel),
+                    graph_stack=graph_stack, inputs=_live_inputs)
+            else:
+                graph.cache.clear()
+                graph_stack.close()
             del graph
             if owner._finite is not None:
                 record['finite_stock_state'] = owner._finite.finish_record(step.finite_proposal, step.result,

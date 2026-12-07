@@ -56,6 +56,7 @@ from atlas_tectonics.integration.geometry import (
     volume_overlap as O,
     wall_measures as W,
 )
+from atlas_tectonics._private import numba_cache as _NUMBA_CACHE
 from atlas_tectonics._private.integration.geometry import compiled_leaf_limbs as _LIMBS
 from atlas_tectonics._private.integration.geometry import mi_native_loader as MI
 
@@ -214,19 +215,8 @@ def _fast_cross3(
     return backend.cross3((a[0], a[1], a[2]), (b[0], b[1], b[2]))
 
 
-class _J3RouteError(RuntimeError):
-    """Internal marker carrying a stable, path-free fallback reason code."""
-
-    def __init__(self, reason_code: str, detail: str = '') -> None:
-        self.reason_code = reason_code
-        super().__init__(detail or reason_code)
-
-
-def fallback_route_reason(error: BaseException) -> str:
-    """Return a stable, path-free ``unavailable:<code|Type>`` string for diagnostics."""
-    if isinstance(error, _J3RouteError):
-        return f'unavailable:{error.reason_code}'
-    return f'unavailable:{type(error).__name__}'
+_J3RouteError = _NUMBA_CACHE.RouteError
+fallback_route_reason = _NUMBA_CACHE.fallback_route_reason
 
 
 def _limb_interval_key(J: Any) -> tuple | None:
@@ -3607,46 +3597,23 @@ def make_leaf_evaluator(
 # ---------------------------------------------------------------------------
 
 _PROVENANCE_SCHEMA = 'atlas.j3.numba-cache-provenance.v1'
-_PROVENANCE_FILENAME = 'cache-provenance.json'
+_PROVENANCE_FILENAME = _NUMBA_CACHE.PROVENANCE_FILENAME
 _LIMBS_PATH = Path(__file__).resolve().with_name('compiled_leaf_limbs.py')
 _JETS_PATH = Path(__file__).resolve()
-_ROUTE_LOCK = threading.Lock()
+_ROUTE_LOCK = _NUMBA_CACHE.CACHE_LOCK
 _THREAD_LOCAL = threading.local()
 _INSTALLED_INFO: dict[str, Any] | None = None
 
 
-def _protected_package_roots() -> tuple[Path, ...]:
-    """Package and source roots where Numba disk caches must never be written."""
-    here = _JETS_PATH
-    roots = [here.parents[3], here.parents[4]]  # atlas_tectonics, tectonics/src
-    shared_src = here.parents[6] / 'shared' / 'src'
-    if shared_src.exists():
-        roots.append(shared_src)
-    return tuple(p.resolve() for p in roots)
+_protected_package_roots = _NUMBA_CACHE.protected_package_roots
 
 
 def default_cache_root() -> Path:
     """User-owned shared cache root outside pinned/hashed package trees."""
-    override = os.environ.get('ATLAS_J3_CACHE_ROOT')
-    if override:
-        return Path(override).resolve()
-    base = os.environ.get('LOCALAPPDATA') or os.environ.get('XDG_CACHE_HOME')
-    root = Path(base) if base else (Path.home() / '.cache')
-    return (root / 'atlas' / 'j3-numba-cache').resolve()
+    return _NUMBA_CACHE.default_cache_root('j3-numba-cache', env_var='ATLAS_J3_CACHE_ROOT')
 
 
-def is_safe_cache_dir(cache_dir: str | os.PathLike[str]) -> bool:
-    """True when ``cache_dir`` is an explicit directory outside pinned/hashed package trees."""
-    try:
-        resolved = Path(cache_dir).resolve()
-    except (OSError, ValueError):
-        return False
-    if '__pycache__' in resolved.parts:
-        return False
-    for root in _protected_package_roots():
-        if resolved == root or resolved.is_relative_to(root):
-            return False
-    return True
+is_safe_cache_dir = _NUMBA_CACHE.is_safe_cache_dir
 
 
 @functools.lru_cache(maxsize=1)
@@ -3992,40 +3959,41 @@ def prewarm_cache(
     root_path.mkdir(parents=True, exist_ok=True)
     staging_dir = root_path / f'.j3-{os.getpid()}-{uuid.uuid4().hex[:8]}'
     staging_dir.mkdir(parents=True, exist_ok=False)
-    try:
-        _LIMBS.rebind_cache_dir(staging_dir)
-        backend = _get_backend()
-        _self_test(backend)
-        artifact_sha256 = {
-            p.relative_to(staging_dir).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in sorted(staging_dir.rglob('*'))
-            if p.is_file() and p.name != _PROVENANCE_FILENAME and not p.name.startswith(f'{_PROVENANCE_FILENAME}.tmp.')
-        }
-        _validate_artifact_inventory(artifact_sha256)
-        prov = dict(meta)
-        prov.update({
-            'cache_key': cache_key,
-            'self_test_passed': True,
-            'entrypoints': [fn.__name__ for fn in _LIMBS._ENTRYPOINTS],
-            'artifact_sha256': artifact_sha256,
-        })
-        (staging_dir / _PROVENANCE_FILENAME).write_text(
-            json.dumps(prov, indent=2, sort_keys=True),
-            encoding='utf-8',
-        )
+    with _ROUTE_LOCK:
         try:
-            os.replace(staging_dir, cache_dir)
-        except OSError:
-            winner_prov = cache_dir / _PROVENANCE_FILENAME
-            if not winner_prov.is_file():
-                raise
-            prov = json.loads(winner_prov.read_text(encoding='utf-8'))
-    finally:
-        if staging_dir.exists():
-            shutil.rmtree(staging_dir, ignore_errors=True)
-    _LIMBS.rebind_cache_dir(cache_dir)
-    if lock:
-        _LIMBS.disable_compile(require_entrypoints=True)
+            _LIMBS.rebind_cache_dir(staging_dir)
+            backend = _get_backend()
+            _self_test(backend)
+            artifact_sha256 = {
+                p.relative_to(staging_dir).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in sorted(staging_dir.rglob('*'))
+                if p.is_file() and p.name != _PROVENANCE_FILENAME and not p.name.startswith(f'{_PROVENANCE_FILENAME}.tmp.')
+            }
+            _validate_artifact_inventory(artifact_sha256)
+            prov = dict(meta)
+            prov.update({
+                'cache_key': cache_key,
+                'self_test_passed': True,
+                'entrypoints': [fn.__name__ for fn in _LIMBS._ENTRYPOINTS],
+                'artifact_sha256': artifact_sha256,
+            })
+            (staging_dir / _PROVENANCE_FILENAME).write_text(
+                json.dumps(prov, indent=2, sort_keys=True),
+                encoding='utf-8',
+            )
+            try:
+                os.replace(staging_dir, cache_dir)
+            except OSError:
+                winner_prov = cache_dir / _PROVENANCE_FILENAME
+                if not winner_prov.is_file():
+                    raise
+                prov = json.loads(winner_prov.read_text(encoding='utf-8'))
+        finally:
+            if staging_dir.exists():
+                shutil.rmtree(staging_dir, ignore_errors=True)
+        _LIMBS.rebind_cache_dir(cache_dir)
+        if lock:
+            _LIMBS.disable_compile(require_entrypoints=True)
     return str(cache_dir), prov
 
 

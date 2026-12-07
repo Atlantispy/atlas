@@ -9,16 +9,15 @@ Optional external compiled route for J-3 leaf evaluation under moving_interface_
 """
 from __future__ import annotations
 
-import contextlib
 from decimal import Clamped, Context, Decimal, Overflow, ROUND_CEILING, ROUND_FLOOR, Subnormal
 from fractions import Fraction
 import math
 import os
-import numba
 import numpy as np
 from numba import njit
 
 from atlas_tectonics._exact_runtime import selected as _EXACT_RUNTIME
+from atlas_tectonics._private import numba_cache as _NUMBA_CACHE
 
 B = 1000000000
 NL = 9
@@ -1956,47 +1955,20 @@ _ENTRYPOINTS = (
 
 def rebind_cache_dir(cache_dir: str | os.PathLike[str]) -> str:
     """Bind NUMBA_CACHE_DIR and re-attach caching locators for every @njit dispatcher."""
-    target = os.fspath(cache_dir)
-    os.environ['NUMBA_CACHE_DIR'] = target
-    numba.config.CACHE_DIR = target
-    for fn in _ALL_NJITS:
-        fn.enable_caching()
-    return target
+    return _NUMBA_CACHE.rebind_cache_dir(_ALL_NJITS, cache_dir)
 
 
-class _CacheOnlyCompilerProxy:
-    """Compiler proxy that refuses JIT compilation so cache misses fail fast without writes."""
-
-    def __init__(self, name: str) -> None:
-        self._name = name
-
-    def compile(self, *args, **kwargs):
-        raise FileNotFoundError(f'compiled_leaf_limbs cache miss for {self._name}')
-
-
-@contextlib.contextmanager
 def cache_load_only():
     """Force every @njit dispatcher to load from disk cache only, blocking fallback compile."""
-    saved = [(fn, fn._compiler) for fn in _ALL_NJITS]
-    for fn, _ in saved:
-        fn._compiler = _CacheOnlyCompilerProxy(fn.__name__)
-    try:
-        yield
-    finally:
-        for fn, orig in saved:
-            fn._compiler = orig
+    return _NUMBA_CACHE.cache_load_only(_ALL_NJITS, label='compiled_leaf_limbs')
 
 
 def disable_compile(*, require_entrypoints: bool = True) -> list[str]:
     """Lock compilation on every populated dispatcher after warmup/self-test."""
-    if require_entrypoints:
-        missing = [fn.__name__ for fn in _ENTRYPOINTS if not fn.signatures]
-        if missing:
-            raise RuntimeError(f'compiled_leaf_limbs entrypoints not warmed: {missing}')
-    locked: list[str] = []
-    for fn in _ALL_NJITS:
-        if fn.signatures:
-            fn.disable_compile()
-            locked.append(fn.__name__)
-    return locked
+    return _NUMBA_CACHE.disable_compile(
+        _ALL_NJITS,
+        _ENTRYPOINTS,
+        label='compiled_leaf_limbs',
+        require_entrypoints=require_entrypoints,
+    )
 

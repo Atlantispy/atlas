@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev218 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev218` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Add a shared process-wide Numba disk-cache lock and lifecycle module (`atlas_tectonics._private.numba_cache`, shared by `compiled_leaf_limbs`, `compiled_leaf_jets`, and compiled record codecs) and a single-pass compiled canonical-JSON-bytes packer (`atlas_tectonics._private.codecs.compiled_record_codec.pack_canonical_bytes`) wired pack-first in `joined_consumer.finish` with pre-bind `MemoryLimitError` fallback and matched working-buffer lifetimes. On saved dev213 graphs, end-to-end `joined_consumer.finish` runs in 31.6 s instead of 72.3 s (IV1, 2.29x) and 75.9 s instead of 205.7 s (IV2, 2.71x) with exact seals and `reserved_bytes == 0`.
+
 ## 0.1.0.dev217 - 2026-12-07
 
 - Bump `atlas-tectonics` to `0.1.0.dev217` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
