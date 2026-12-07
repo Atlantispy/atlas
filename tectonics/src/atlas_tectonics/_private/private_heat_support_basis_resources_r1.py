@@ -8,8 +8,10 @@ values must not outlive their owners. This is an accounted policy, not an
 allocator/RSS bound or admission of decoded geometry, CERT or complete rows.
 """
 
+from array import array
 from fractions import Fraction
 from hashlib import sha256
+import os
 import sys
 
 from atlas_tectonics._private import private_heat_functionals_kernel_r1 as F
@@ -19,6 +21,36 @@ from atlas_tectonics._private.integration.heat import exact_growth as E
 from atlas_tectonics._private.integration.heat import low_ledger_inventory as L
 
 G = F.G
+# compiled_heat_support.plan_and_lower once installed; loaded on a worker's first support call, after it is ready.
+_compiled_plan = None
+LOWER_BYTES = 8    # per observation: the compiled lower bound, a binary64 array, before it becomes the screen's list
+_route_tried = False
+_route_failure = None    # why a worker kept the Python plan, for diagnosis
+
+
+def _route_wanted():
+    """The parent handed this process a warmed compiled-plan cache and nothing opts out. Reads only the environment."""
+    return (os.environ.get('ATLAS_HEAT_SUPPORT_CACHE', '').strip().lower() not in ('', 'off', '0', 'disabled')
+            and os.environ.get('NUMBA_DISABLE_JIT') != '1')
+
+
+def clear_compiled_plan():
+    """An interval that opts out after an earlier one installed the compiled plan keeps the Python plan."""
+    global _compiled_plan
+    _compiled_plan = None
+
+
+def _plan_route():
+    global _route_tried, _route_failure
+    if not _route_tried:
+        _route_tried = True
+        if _route_wanted():
+            try:
+                from atlas_tectonics._private import compiled_heat_support
+                compiled_heat_support.install()
+            except Exception as exc:  # noqa: BLE001 - optional acceleration: the Python plan stays
+                _route_failure = getattr(exc, 'reason_code', type(exc).__name__)
+    return _compiled_plan
 
 
 def _verify(cancelled):
@@ -92,10 +124,29 @@ def _pooled_plan(pool, c, bits, R):
     return cached, max(bits, 2*(2*chosen+2*top+1+wide), 2*(chosen+3*top+1+2*total))
 
 
+def _fast_rows(shapes, intervals):
+    """The compiled plan's pool inputs, built with the pool: (int64 widths, 9 per observation; binary64
+    enclosures, 6 per observation; the widest width), in stdlib arrays so no numpy loads before a worker is
+    ready. None when a width reaches 2**50, past the compiled plan's int64 bound."""
+    widths, bounds, widest = array('q'), array('d'), 0
+    for row in shapes:
+        for shape in row:
+            widest = max(widest, shape.numerator, shape.denominator)
+            if widest >= 1 << 50:
+                return None
+            widths.extend((shape.numerator, shape.denominator, shape.dyadic))
+    for row in intervals:
+        for bound in row:
+            bounds.extend(bound)
+    return widths, bounds, widest
+
+
 class ObservationPool:
     """Centre-independent support inputs of one observation pool. Never changed after it is built.
-    It holds no lease: its holder keeps it exactly as long as the observations it was built from."""
-    __slots__ = ('screen', 'largest', 'text', 'shapes', 'binary64_bits')
+    It holds no lease: its holder keeps it exactly as long as the observations it was built from.
+    A heat worker builds it before reporting ready, so all of it, the compiled plan's rows included,
+    is inside the start-up footprint the worker reports."""
+    __slots__ = ('screen', 'largest', 'text', 'shapes', 'binary64_bits', '_fast')
 
 
 def observation_pool(observations, *, cancelled=None):
@@ -117,6 +168,7 @@ def observation_pool(observations, *, cancelled=None):
         shapes.append(row)
     pool.shapes, pool.binary64_bits = tuple(shapes), ar.expression_bits
     pool.screen = F.screen_inputs(observations, cancelled)
+    pool._fast = _fast_rows(pool.shapes, pool.screen[1]) if _route_wanted() else None
     return pool
 
 
@@ -143,10 +195,18 @@ def support(observations, centre, *, budget, minimum=40, cancelled=None, resourc
         ar = L.RationalGrowth(G, R, cancelled)
         c = [ar.q(value) for value in centre]
         cached, shapes = 0, []
-        fused = False
+        fused, lower = False, None
         if pool is not None and cancelled is None:    # a callback keeps RationalGrowth's per-operation checks
             fused = True
-            cached, ar.expression_bits = _pooled_plan(pool, c, max(ar.expression_bits, pool.binary64_bits), R)
+            bits, plan = max(ar.expression_bits, pool.binary64_bits), _plan_route()
+            compiled = None
+            if plan is not None and pool._fast is not None:    # admit its lower-bound array before it is built
+                work.resize_before_allocation_or_after_drop(metadata+LOWER_BYTES*m+4096)
+                compiled = plan(pool, c, bits, centre)
+            if compiled is None:
+                cached, ar.expression_bits = _pooled_plan(pool, c, bits, R)
+            else:
+                cached, ar.expression_bits, lower = compiled
         elif pool is not None:
             for coordinates in pool.shapes:
                 difference = [ar.op('subtract', a, b) for a, b in zip(coordinates, c, strict=True)]
@@ -169,11 +229,13 @@ def support(observations, centre, *, budget, minimum=40, cancelled=None, resourc
             ar.choice(shapes)  # bound all exact distance comparison products
         # Original points/ties/cache/full+shell/ordered/seed/retained/lower,
         # list and tuple generations, sort keys/scratch all counted together.
-        containers = L.CONTAINER_UNIT*(48*m+128)+text
+        containers = L.CONTAINER_UNIT*(48*m+128)+text+(0 if lower is None else LOWER_BYTES*m+4096)
         total = (metadata+cached+containers+ar.scalar_work(rational_slots=48))
         work.resize_before_allocation_or_after_drop(total)
+        if lower is not None:    # the screen's list, admitted in containers just above
+            lower = lower.tolist()
         result = F.nearest_complete_shell(observations, centre, minimum=minimum, cancelled=cancelled,
-                                          inputs=None if pool is None else pool.screen)
+                                          inputs=None if pool is None else pool.screen, lower=lower)
         if resource_evidence is not None:
             resource_evidence.update(observations=m, admitted_bytes=total,
                 maximum_expression_bits=ar.expression_bits, deferred_full_ranking_admitted=True,

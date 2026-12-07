@@ -1335,6 +1335,7 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
     record['compiled_leaf_jets'] = _compiled_leaf_jets_route(source_identity=identities['producer_identity'])
     record['compiled_record_codec'] = _compiled_record_codec_route(source_identity=identities['producer_identity'])
     record['compiled_record_emitter'] = _compiled_record_emitter_route(source_identity=identities['producer_identity'])
+    record['compiled_heat_support'] = _compiled_heat_support_route(source_identity=identities['producer_identity'])
     from atlas_tectonics._private.integration.geometry import mi_native_loader as native
     leaf_route = record['compiled_leaf_jets']['route'] == 'compiled:numba-leaf-limbs'
     native.require_factory(leaf_route)
@@ -1390,6 +1391,29 @@ def _compiled_clip_route():
     except Exception as error:  # the optional compiled route could not load
         route = 'unavailable: %s: %s' % (type(error).__name__, error)
     return {'route': route}
+
+
+def _compiled_heat_support_route(*, source_identity=None):
+    """Heat workers load the compiled B.support plan on their first face. Warm its shared cache
+    once here and pass its generation to the workers through the environment they inherit.
+    ``ATLAS_HEAT_SUPPORT_CACHE=off`` (or ``0``/``disabled``) or ``NUMBA_DISABLE_JIT=1`` keeps the Python plan."""
+    configured = os.environ.get('ATLAS_HEAT_SUPPORT_CACHE', '').strip()
+    if configured.lower() in ('off', '0', 'disabled') or os.environ.get('NUMBA_DISABLE_JIT') == '1':
+        support = sys.modules.get('atlas_tectonics._private.private_heat_support_basis_resources_r1')
+        if support is not None:
+            support.clear_compiled_plan()
+        return {'route': 'disabled'}
+    try:
+        from atlas_tectonics._private import compiled_heat_support
+        if not configured:
+            cache_dir, key = compiled_heat_support.ensure_warm_cache(source_identity=source_identity)
+            os.environ['ATLAS_HEAT_SUPPORT_CACHE'], os.environ['ATLAS_HEAT_SUPPORT_CACHE_KEY'] = cache_dir, key
+        return compiled_heat_support.install()
+    except Exception as exc:  # noqa: BLE001 - optional acceleration
+        if not configured:
+            os.environ.pop('ATLAS_HEAT_SUPPORT_CACHE', None)
+            os.environ.pop('ATLAS_HEAT_SUPPORT_CACHE_KEY', None)
+        return {'route': 'unavailable:' + getattr(exc, 'reason_code', type(exc).__name__), 'generation': None}
 
 
 def _compiled_leaf_jets_route(*, cache_root=None, enable=True, source_identity=None):

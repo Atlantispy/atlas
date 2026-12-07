@@ -260,7 +260,7 @@ class ScreenedSupport:
     it includes every original observation and retains original stable tie order.
     Diagnostics count the actual distance evaluations, including reused seeds.
     """
-    def __init__(self, observations, centre, minimum, cancelled, inputs=None):
+    def __init__(self, observations, centre, minimum, cancelled, inputs=None, lower=None):
         self._points = inputs[0] if inputs is not None else tuple((key, tuple(point)) for key, point in observations)
         self._centre = tuple(centre)
         self._cancelled = cancelled
@@ -284,13 +284,17 @@ class ScreenedSupport:
             self._coerce, self._zero = _coerce_q, Q(0)
         self._centre_vals = tuple(self._coerce(c) for c in self._centre)
         binary64 = sys.float_info.radix == 2 and sys.float_info.mant_dig == 53
-        lower = []
         if inputs is not None:
             self.diagnostics['uncertain_coordinate_enclosures'] += inputs[2]
+        if inputs is not None and lower is not None and binary64:
+            pass    # the compiled plan's _distance_lower of every inputs[1] row, the same floats
+        elif inputs is not None:
+            lower = []
             for intervals in inputs[1]:
                 self._check()
                 lower.append(_distance_lower(intervals, centre_intervals) if binary64 else 0.)
         else:
+            lower = []
             for _, point in self._points:
                 self._check()
                 intervals = []
@@ -366,9 +370,9 @@ class ScreenedSupport:
         return self._full
 
 
-def nearest_complete_shell(observations, centre, *, minimum=40, cancelled=None, inputs=None):
+def nearest_complete_shell(observations, centre, *, minimum=40, cancelled=None, inputs=None, lower=None):
     """Return ScreenedSupport; use .shell first, .full_ranking() on rank expansion."""
-    return ScreenedSupport(observations, centre, minimum, cancelled, inputs)
+    return ScreenedSupport(observations, centre, minimum, cancelled, inputs, lower)
 
 
 class ExactIncompatibility(ValueError):

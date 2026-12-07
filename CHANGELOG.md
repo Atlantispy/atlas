@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev220 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev220` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Compile the heat support plan and screen, with identical results: new `_private/compiled_heat_support.py` computes `_pooled_plan`'s width plan and every binary64 distance lower bound of a face in one Numba pass, entered only when a closed-form width bound proves int64 safe. The observation pool keeps its compiled inputs in stdlib arrays built before a heat worker reports ready; each face admits its lower-bound array before building it and its list only after the face total is admitted. `run_fresh_interval` warms the shared `numba_cache` once and heat workers load it locked on their first face; `ATLAS_HEAT_SUPPORT_CACHE=off` or `NUMBA_DISABLE_JIT=1` keeps the Python plan without importing Numba. Saved dev213 inputs: the plan and screen take 3.7 s instead of 277.7 s over IV1's 7,663 faces and 5.2 s instead of 429.4 s over IV2's 9,491, with no mismatch.
+
 ## 0.1.0.dev219 - 2026-12-07
 
 - Stream canonical JSON from packed in-memory records through the shared Numba cache. On saved interval inputs with width scanning enabled, composite and row seals matched exactly. Sealing took 1.16 s versus 12.89 s for IV1 and 2.65 s versus 42.48 s for IV2.
@@ -220,7 +225,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 ## 0.1.0.dev216 - 2026-12-07
 
 - Bump `atlas-tectonics` to `0.1.0.dev216` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
-- Speed up the LOW heat predictor's exact arithmetic (W5-4a), with identical results: `finish_arithmetic.tree_sum` adds exact rationals in halves, depth first; `endpoint_assembly._assemble` sums each operator and wall entry's exact terms once and rounds with `rational_decimal_kernel.dec`; `low_geometry_kernel.ledger` computes conducted transfers in the selected backend's rationals (Fractions on the Python route); `private_heat_low_solver_kernel_r5` builds each cell's net face transfer once for both residuals and tests the residual target cell by cell; `paired_global_balance` sums exterior transfers with `tree_sum`. On the saved dev213 inputs `LOW.solve` takes 11.3 s instead of 29.2 s (IV1) and 23.6 s instead of 77.6 s (IV2).
+- Speed up the LOW heat predictor's exact arithmetic, with identical results: `finish_arithmetic.tree_sum` adds exact rationals in halves, depth first; `endpoint_assembly._assemble` sums each operator and wall entry's exact terms once and rounds with `rational_decimal_kernel.dec`; `low_geometry_kernel.ledger` computes conducted transfers in the selected backend's rationals (Fractions on the Python route); `private_heat_low_solver_kernel_r5` builds each cell's net face transfer once for both residuals and tests the residual target cell by cell; `paired_global_balance` sums exterior transfers with `tree_sum`. On the saved dev213 inputs `LOW.solve` takes 11.3 s instead of 29.2 s (IV1) and 23.6 s instead of 77.6 s (IV2).
 
 ## 0.1.0.dev215 - 2026-12-07
 
@@ -229,7 +234,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 ## 0.1.0.dev214 - 2026-12-07
 
 - Bump `atlas-tectonics` to `0.1.0.dev214` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
-- Share exterior-wall constraint facts across supports (`differential_ale.py`, W5-3a): `_literal` reuses error-free facts by constraint DAG node and plate rotation, resolving each constraint field once; facts that hold an error stay per literal. The `field` and `node` tables are funded in 256 KiB chunks (cap 32 MiB) on the pass budget, a declined chunk only stops further sharing, and the funding is released on normal, error and failed-cleanup exits. On the saved dev213 partitions, wall events plus interface groups take 0.73 s instead of 8.11 s (IV1) and 2.97 s instead of 36.80 s (IV2), with identical events and groups.
+- Share exterior-wall constraint facts across supports (`differential_ale.py`): `_literal` reuses error-free facts by constraint DAG node and plate rotation, resolving each constraint field once; facts that hold an error stay per literal. The `field` and `node` tables are funded in 256 KiB chunks (cap 32 MiB) on the pass budget, a declined chunk only stops further sharing, and the funding is released on normal, error and failed-cleanup exits. On the saved dev213 partitions, wall events plus interface groups take 0.73 s instead of 8.11 s (IV1) and 2.97 s instead of 36.80 s (IV2), with identical events and groups.
 
 ## 0.1.0.dev213 - 2026-12-07
 
