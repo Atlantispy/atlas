@@ -88,8 +88,10 @@ def _face_normal(ring):
     order as three separate passes over the ring would take, so the vector is
     unchanged for every numeric type.
     """
-    edges = [O._cross(a, b) for a, b in zip(ring, ring[1:]+ring[:1])]
-    return tuple(sum(edge[j] for edge in edges)/2 for j in range(3))
+    nx = ny = nz = 0
+    for (ax, ay, az), (bx, by, bz) in zip(ring, ring[1:]+ring[:1]):
+        nx += ay*bz-az*by; ny += az*bx-ax*bz; nz += ax*by-ay*bx
+    return nx/2, ny/2, nz/2
 
 
 def _face_metrics(ring):
@@ -97,14 +99,16 @@ def _face_metrics(ring):
     if not any(normal):
         return None
     axis = max(range(3), key=lambda j: abs(normal[j]))
-    moment, weight = [Q(0)]*3, Q(0)
+    u, v = (axis+1) % 3, (axis+2) % 3
+    # Twice each fan triangle's signed area: the /2 and /3 cancel into one exact division at the end.
+    mx = my = mz = weight2 = Q(0)
     a = ring[0]
     for b, c in zip(ring[1:-1], ring[2:]):
-        signed = O._cross(O._minus(b, a), O._minus(c, a))[axis]/2
-        weight += signed
-        for j in range(3):
-            moment[j] += signed*(a[j]+b[j]+c[j])/3
-    return normal, tuple(q/weight for q in moment)
+        signed2 = (b[u]-a[u])*(c[v]-a[v])-(b[v]-a[v])*(c[u]-a[u])
+        weight2 += signed2
+        mx += signed2*(a[0]+b[0]+c[0]); my += signed2*(a[1]+b[1]+c[1]); mz += signed2*(a[2]+b[2]+c[2])
+    denominator = 3*weight2
+    return normal, (mx/denominator, my/denominator, mz/denominator)
 
 
 def _cell_metrics(poly, arena, kernel=None):
@@ -112,15 +116,21 @@ def _cell_metrics(poly, arena, kernel=None):
     if not points:
         return Q(0), None
     with (kernel or B)._arithmetic(tuple(q for p in points for q in p), arena.resource):
-        origin, volume, moment = points[0], Q(0), [Q(0)]*3
+        ox, oy, oz = points[0]
+        # Six times each tetrahedron's volume: the /6 and /4 cancel into one exact division at the end.
+        mx = my = mz = volume6 = Q(0)
         for ring in poly:
-            a = ring[0]
-            for b, c in zip(ring[1:-1], ring[2:]):
-                part = O._dot(O._minus(a, origin), O._cross(O._minus(b, origin), O._minus(c, origin)))/6
-                volume += part
-                for j in range(3):
-                    moment[j] += part*(origin[j]+a[j]+b[j]+c[j])/4
-        return volume, None if volume == 0 else tuple(q/volume for q in moment)
+            ax, ay, az = ring[0]
+            dax, day, daz = ax-ox, ay-oy, az-oz
+            for (bx, by, bz), (cx, cy, cz) in zip(ring[1:-1], ring[2:]):
+                dbx, dby, dbz, dcx, dcy, dcz = bx-ox, by-oy, bz-oz, cx-ox, cy-oy, cz-oz
+                part6 = dax*(dby*dcz-dbz*dcy)+day*(dbz*dcx-dbx*dcz)+daz*(dbx*dcy-dby*dcx)
+                volume6 += part6
+                mx += part6*(ox+ax+bx+cx); my += part6*(oy+ay+by+cy); mz += part6*(oz+az+bz+cz)
+        if volume6 == 0:
+            return volume6/6, None
+        denominator = 4*volume6
+        return volume6/6, (mx/denominator, my/denominator, mz/denominator)
 
 
 def _normalised_face(ring, gmp=None):

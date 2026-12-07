@@ -200,19 +200,25 @@ def _kernel(poly, line):
     pool = getattr(_local, 'pool', None)
     if pool is None:
         pool = _local.pool = {}
+        _local.spares = {}
     _, buf, view = pool.get(n) or _room(pool, n)
+    spares = _local.spares
     view[0], view[1], view[2] = id(line[0])+MPQ_OFFSET, id(line[1])+MPQ_OFFSET, id(line[2])+MPQ_OFFSET
     at = 6+n
     for p in poly:
         view[at], view[at+1] = id(p[0])+MPQ_OFFSET, id(p[1])+MPQ_OFFSET
         at += 2
     for room in (min(USUAL_NEW, n), n):
-        made = [_one*1 for _ in range(2*room)]       # outputs made beforehand (gmpy2 arithmetic returns a new,
-        at = 6+3*n                                   # unhashed object); unused ones are dropped
+        # Outputs made beforehand (gmpy2 arithmetic returns a new, unhashed object). A set this thread never
+        # handed out is written again rather than made again: only a clip returning vertices gives its set away.
+        made = spares.pop(room, None) or [_one*1 for _ in range(2*room)]
+        at = 6+3*n
         for q in made:
             view[at] = id(q)+MPQ_OFFSET
             at += 1
         count = _clip(buf, n, room)
+        if count <= 0:
+            spares[room] = made
         if count != RETRY:
             break
     if count == UNCHANGED:

@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev207 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev207` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Reuse unreturned per-thread output buffers in `compiled_clip._kernel` (`_local.spares` on `count <= 0`, never aliasing returned buffers) and defer exact divisions in `exterior_mesh` metrics (`_face_normal`, `_face_metrics`, `_cell_metrics`, accumulating `2*area` and `6*volume` with one final division) while preserving exact canonical outputs, leases, `work_units`, and zero new retained memory.
+
 ## 0.1.0.dev206 - 2026-12-07
 
 - Bump `atlas-tectonics` to `0.1.0.dev206` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
