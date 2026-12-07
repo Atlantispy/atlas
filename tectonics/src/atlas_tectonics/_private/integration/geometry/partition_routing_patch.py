@@ -112,8 +112,9 @@ def retain_support(support):
     ref = _bound_ref(support)
     if ref is None:
         return support
+    size = getattr(support, 'encoded_size', None)    # a support decoded from columns has no canonical bytes
     return retain_compact_ref(ref, support.support_id, support._resource,
-                              encoded_size=len(support._json),
+                              encoded_size=len(support._json) if size is None else size,
                               decoded_capacity=support.decoded_capacity)
 
 

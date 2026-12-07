@@ -64,9 +64,11 @@ class ComponentVolumeQueries:
     reused after a query fails (its caller may still retain that failed query).
     """
 
-    def __init__(self, support, *, budget, _record=None):
+    def __init__(self, support, *, budget, _record=None, _charge=None):
         self._support, self._budget = support, budget
         self._given = _record       # the caller's decoded record of this support: charged as ours, not decoded again
+        # With _record, a callable handing over the caller's live charge of it: adopted, not reserved twice.
+        self._charge = _charge
         self._record = self._owner = None
         self._active = self._closed = False
 
@@ -80,7 +82,7 @@ class ComponentVolumeQueries:
         # Do not forcibly release the owner: a failed query can still own its
         # decoded input after the caller catches it and exits normally here.
         # The finalizer closes its stack as soon as the last owner reference dies.
-        self._record = self._given = None
+        self._record = self._given = self._charge = None
         self._owner = None
         self._support = None
         self._budget = None
@@ -107,8 +109,14 @@ class ComponentVolumeQueries:
             # error, complete payload or retained frame keeps this link alive.
             arena._failure_owner._component_volume_input_owner = self._owner
             if self._record is None:
-                stack.enter_context(budget.reserve(
-                    4096 + support.decoded_capacity,
+                charge, self._charge = (None if self._charge is None else self._charge(budget)), None
+                # The failure owner holds the adopted charge before the top-up can refuse, so a retained
+                # failed query keeps its decoded row funded.
+                held = stack.enter_context(ExitStack())
+                if charge is not None:
+                    held.push(charge)
+                held.enter_context(budget.reserve(
+                    4096 + (0 if charge is not None else support.decoded_capacity),
                     category='component-volume-decoded-input'))
                 if self._given is not None:
                     self._record, self._given = self._given, None

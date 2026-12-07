@@ -7,7 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from fractions import Fraction as Q
 from bisect import bisect_right
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from itertools import product
 from io import BytesIO
 import json
@@ -331,7 +331,8 @@ def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, 
         k: (r[0], r[2]) if type(r) is tuple else (tuple(map(W._decode, r['normal'])), W._decode(r['offset']))
         for k, r in posed['constraints'].items()}
     result = []
-    with ComponentVolumeQueries(support, budget=budget, _record=row) as volumes:
+    with ComponentVolumeQueries(support, budget=budget, _record=row,
+                                _charge=getattr(support, 'take_charge', None)) as volumes:
         for component in row['components']:
             logical = component['logical_cell_id']
             if _unbooked(booked, logical):
@@ -458,7 +459,8 @@ def _witness_grid(supports, lines, *, endpoint, integration_width, max_leaves,
         box = V.CartesianCell.from_record(row['voxel'], budget=budget)
         layer = V.RadialLayer(*(W._decode(row['radial_layer'][k]) for k in
             ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
-        with ComponentVolumeQueries(support, budget=budget, _record=row) as volumes:
+        with ComponentVolumeQueries(support, budget=budget, _record=row,
+                                    _charge=getattr(support, 'take_charge', None)) as volumes:
             for component in row['components']:
                 logical = component['logical_cell_id']
                 if _unbooked(booked, logical):
@@ -621,6 +623,22 @@ def _validate_mesh_supports(supports, foreign, fields=None):
     return component_ids
 
 
+def _passing(supports, endpoints):
+    """The supports for one pass over them: an in-memory PartitionV2 is decoded straight from its columns.
+
+    Each row equals the issued support's decoded canonical bytes. Any other source is passed through.
+    """
+    from atlas_tectonics._private.codecs import record_views as RV
+    from atlas_tectonics._private.integration.geometry import (
+        partition_native_patch as P,
+    )
+    view = getattr(supports, 'view', None)
+    if (type(supports) is P._Supports and view is not None and P._is_v2(view)
+            and type(view._record._columns) is RV._Memory):
+        return closing(P.direct_supports(view, refs=endpoints is not None))
+    return nullcontext(supports)
+
+
 @contextmanager
 def _endpoint_pass(supports, *, endpoint, booked, local_width, max_leaves, budget, parallel, measures=None):
     """Scope optional endpoint workers strictly to one active CVB pass."""
@@ -757,8 +775,8 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
             if end_geometry_provider is None:
                 with _endpoint_pass(supports, endpoint=endpoint, booked=booked, local_width=local_width,
                                     max_leaves=max_leaves, budget=budget, parallel=parallel,
-                                    measures=measures) as endpoints:
-                    shared, measures, refinements = _witness_grid(supports, lines, endpoint=endpoint,
+                                    measures=measures) as endpoints, _passing(supports, endpoints) as passing:
+                    shared, measures, refinements = _witness_grid(passing, lines, endpoint=endpoint,
                         integration_width=local_width, max_leaves=max_leaves,
                         max_refinements=max_witness_refinements, budget=budget, arena=arena, measures=measures,
                         booked=booked, pose_memo=pose_memo, endpoints=endpoints)
@@ -790,9 +808,10 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
         support_cells = _support_cells if end_geometry_provider is None else (lambda support, **options: _Q297_AUTHORITY.support_cells(end_geometry_provider, support, **options))
         with (_endpoint_pass(supports, endpoint=endpoint, booked=booked, local_width=local_width,
                              max_leaves=max_leaves, budget=budget, parallel=parallel)
-              if end_geometry_provider is None and measures is None else nullcontext(None)) as endpoints:
+              if end_geometry_provider is None and measures is None else nullcontext(None)) as endpoints, \
+                (_passing(supports, endpoints) if end_geometry_provider is None else nullcontext(supports)) as passing:
             extra = dict(pose_memo=pose_memo, endpoints=endpoints) if end_geometry_provider is None else {}
-            for support in supports:
+            for support in passing:
                 for piece, (logical, poly, metadata, box, radial, error) in enumerate(support_cells(support,
                         endpoint=endpoint, integration_width=local_width, max_leaves=max_leaves,
                         budget=budget, arena=arena, subdivisions=thermal_subdivisions,
@@ -969,8 +988,8 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
             if end_geometry_provider is None:
                 with _endpoint_pass(supports, endpoint=endpoint, booked=booked, local_width=local_width,
                                     max_leaves=max_leaves, budget=budget, parallel=parallel,
-                                    measures=measures) as endpoints:
-                    shared, measures, refinements = _witness_grid(supports, lines, endpoint=endpoint,
+                                    measures=measures) as endpoints, _passing(supports, endpoints) as passing:
+                    shared, measures, refinements = _witness_grid(passing, lines, endpoint=endpoint,
                         integration_width=local_width, max_leaves=max_leaves,
                         max_refinements=max_witness_refinements, budget=budget, arena=arena, measures=measures,
                         booked=booked, pose_memo=pose_memo, endpoints=endpoints)
@@ -1002,9 +1021,10 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
         support_cells = _support_cells if end_geometry_provider is None else (lambda support, **options: _Q297_AUTHORITY.support_cells(end_geometry_provider, support, **options))
         with (_endpoint_pass(supports, endpoint=endpoint, booked=booked, local_width=local_width,
                              max_leaves=max_leaves, budget=budget, parallel=parallel)
-              if end_geometry_provider is None and measures is None else nullcontext(None)) as endpoints:
+              if end_geometry_provider is None and measures is None else nullcontext(None)) as endpoints, \
+                (_passing(supports, endpoints) if end_geometry_provider is None else nullcontext(supports)) as passing:
             extra = dict(pose_memo=pose_memo, endpoints=endpoints) if end_geometry_provider is None else {}
-            for support in supports:
+            for support in passing:
                 for piece, (logical, poly, metadata, box, radial, error) in enumerate(support_cells(support,
                         endpoint=endpoint, integration_width=local_width, max_leaves=max_leaves,
                         budget=budget, arena=arena, subdivisions=thermal_subdivisions,

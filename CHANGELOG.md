@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev222 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev222` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Decode in-memory partition supports once, straight from their columns, with identical meshes: `partition_native_patch.MemoryDecoder` builds each support's row and its exact decoded capacity without rendering canonical bytes to parse them again, admitting every token, shape and integer before building it. `differential_mesh` feeds these supports to the witness-grid and support-cell passes. `ComponentVolumeQueries` adopts the row's live charge in place of a second decoded-input reservation only when that charge also binds its budget, and keeps it on the query's failure owner. `v2_mesh_inventory` reads in-memory partitions in place, with the same header bounds and errors. Parallel endpoint lookahead retains the same compact handles. On the saved IV2 partition the support inventory takes 0.07 s instead of 8.4 s; on a shared host the witness grid took 54.7 s instead of 69.2 s and support cells 20.9 s instead of 29.8 s. Geometry id, bytes and peak funding are unchanged, and nothing is left reserved.
+
 ## 0.1.0.dev221 - 2026-12-07
 
 - Bump `atlas-tectonics` to `0.1.0.dev221` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
