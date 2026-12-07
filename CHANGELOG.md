@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev217 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev217` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Resolve start-touching moving-interface ray coincidences under rotated poses (`moving_interface_moments.py`, `tectonics/docs/how-it-works/06-physical-integration.md`): canonical `SO(3)` ray-turn reduction, certified nondegenerate face-basis checks, explicit basis pairing for coincident cuts, and negative-lookup caching restore exact `t = 0` sign resolution across rotated poses without touching `compiled_leaf_jets.py` or the native Rust ABI. On saved dev213 contacts, all 620 IV1 Taylor attempts are bit-for-bit identical (666 -> 666 leaves), and all 1,864 IV2 multi-leaf attempts drop from 49,039 to 2,244 leaves (-95.4%) and 82.89e9 to 2.96e9 work units (-96.4%) with 0 refusals and 0 bounds outside baseline (22 exact, 1,842 strictly tighter within 1.195e-24 m^3).
+
 ## 0.1.0.dev216 - 2026-12-07
 
 - Bump `atlas-tectonics` to `0.1.0.dev216` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).

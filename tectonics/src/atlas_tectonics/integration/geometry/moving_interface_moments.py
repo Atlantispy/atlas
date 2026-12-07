@@ -20,6 +20,7 @@ from contextlib import ExitStack
 from fractions import Fraction as Q
 import heapq
 from itertools import combinations
+from typing import Any, cast
 
 from . import volume as V, volume_overlap as O
 from . import volume_bounds as B
@@ -517,27 +518,190 @@ def _cone_corner_inside(first, second, u, v, arena):
         return (L>=0 and 4*B*B*K<=L*L) if B>=0 else (L>=0 or 4*B*B*K>=L*L)
 
 
-def _coincident_start(constraint, face, arena):
+def _coincident_start(constraint, face, arena, *, face_rays=None):
     """(scale,n0,rate) with n(0)=scale*N(0) EXACTLY, or None.
 
     Such a homogeneous plane meets the moving face in the line d(t).x=0,
     d=n-scale*N, d(0)=0. For t>0 that is the line of D=d/t, a positive
     rescaling with the regular limit D(0)=d'(0): the same half-plane without
-    the 0/0 chart line. Only an exact point pose turning at one rate
-    qualifies; offsets, prior poses, deforming edges and a merely nearly
-    parallel start keep their own (possibly tiny, nonzero) line.
+    the 0/0 chart line. Exact point poses use rational plane parallelism;
+    prior-pose or snapshot-rotated moving-ray cuts matching two noncollinear
+    face rays at t=0 determine the exact rational scale without approximating
+    trig poses.
     """
     from . import differential_geometry as D
-    if face is None:
+    if face is not None:
+        path = D._rigid_plane_path(constraint)
+        if path is not None and not any(path[1]):
+            if not _same_initial_plane((path[0], Q(0)), face, arena):
+                return None
+            with V._work((*path[0], *path[2], *face[0]),
+                         arena.resource, convert_values=False):
+                arena.work(64)
+                dot_nn = O._dot(face[0], face[0])
+                result = O._dot(path[0], face[0]) / dot_nn, path[0], path[2]
+            arena.keep((result[0], *result[1], *result[2]), 1)
+            return result
+    rate = _coincident_cut_rate(constraint)
+    if rate is None:
         return None
-    path=D._rigid_plane_path(constraint)
-    if path is None or any(path[1]) or not _same_initial_plane((path[0],Q(0)),face,arena):
+    cut_rays = _rays_at_zero(constraint, Q(0), arena)
+    if cut_rays is None or len(cut_rays) != 2:
         return None
-    with V._work((*path[0],*path[2],*face[0]),arena.resource, convert_values=False):
-        arena.work(64)
-        result=O._dot(path[0],face[0])/O._dot(face[0],face[0]),path[0],path[2]
-    arena.keep((result[0],*result[1],*result[2]),1)
+    frays = face_rays() if callable(face_rays) else face_rays
+    if frays is None:
+        return None
+    scale = _coincident_cut_scale(cut_rays, frays, arena)
+    if scale is None:
+        return None
+    arena.keep((scale, *rate), 1)
+    return scale, None, rate
+
+
+_UNCOMPUTED = object()
+
+
+def _is_homogeneous_constraint(constraint):
+    """True when ``constraint`` represents a plane through the physical origin."""
+    from . import wall_measures as W
+    kind = constraint['kind']
+    if kind in ('moving-ray-edge', 'rotated-normal'):
+        return True
+    if kind == 'fixed-plane':
+        return W._decode(constraint['offset']) == 0
+    if kind == 'snapshot-rotated':
+        return _is_homogeneous_constraint(constraint['constraint'])
+    return False
+
+
+def _coincident_cut_rate(constraint):
+    """Single interval angular velocity omega on [0, duration], or None."""
+    from . import differential_geometry as D
+    kind = constraint['kind']
+    if kind in ('snapshot-rotated', 'rotated-normal'):
+        return D._load_vec(constraint['angular_velocity_rad_s'])
+    if kind == 'fixed-plane':
+        return (Q(0), Q(0), Q(0))
+    if kind == 'moving-ray-edge':
+        rates = tuple(
+            D._load_vec(ray['angular_velocity_rad_s'])
+            for ray in constraint['rays']
+        )
+        return rates[0] if len(rates) == 2 and rates[0] == rates[1] else None
+    return None
+
+
+def _canonical_ray_turns(direction, turns, arena):
+    """Exact SO(3) reduction of ordered rotations acting on ``direction``.
+
+    Drops zero turns, merges consecutive collinear turns (which commute), and
+    strips leading turns collinear with ``direction``. Noncommuting histories
+    are never reordered or summed.
+    """
+    values = (*direction, *(q for vector in turns for q in vector))
+    arena.work(16 * (len(turns) + 1))
+    with V._work(values, arena.resource, convert_values=False):
+        simplified = []
+        for vector in turns:
+            if not any(vector):
+                continue
+            if simplified and not any(O._cross(simplified[-1], vector)):
+                combined = tuple(
+                    a + b for a, b in zip(simplified[-1], vector, strict=True)
+                )
+                if any(combined):
+                    simplified[-1] = combined
+                else:
+                    simplified.pop()
+            else:
+                simplified.append(vector)
+        index = 0
+        while (index < len(simplified)
+               and not any(O._cross(direction, simplified[index]))):
+            index += 1
+        result = tuple(simplified[index:])
+    arena.keep(tuple(q for vector in result for q in vector), len(result) + 1)
     return result
+
+
+def _rays_at_zero(constraint, at_time, arena):
+    """Exact authored ((direction, canon_turns), ...) at ``at_time``, or None."""
+    from . import differential_geometry as D
+    from . import wall_measures as W
+    kind = constraint['kind']
+    if kind == 'moving-ray-edge':
+        rays = constraint['rays']
+        if len(rays) != 2:
+            return None
+        result = []
+        for ray in rays:
+            direction = D._load_vec(ray['direction'])
+            if not any(direction):
+                return None
+            history = (
+                *D._history(ray.get('prior_rotations', ())),
+                (D._load_vec(ray['angular_velocity_rad_s']), at_time),
+            )
+            values = (*direction, *(q for omega, dt in history for q in (*omega, dt)))
+            arena.work(32 * (len(history) + 1))
+            with V._work(values, arena.resource, convert_values=False):
+                turns = tuple(
+                    tuple(q * dt for q in omega)
+                    for omega, dt in history
+                    if dt and any(omega)
+                )
+            result.append((direction, _canonical_ray_turns(direction, turns, arena)))
+            arena.keep(direction, 1)
+        return tuple(result)
+    if kind == 'snapshot-rotated':
+        inner_time = W._decode(constraint['snapshot_offset_s'])
+        sub = _rays_at_zero(constraint['constraint'], inner_time, arena)
+        if sub is None:
+            return None
+        omega = D._load_vec(constraint['angular_velocity_rad_s'])
+        if at_time and any(omega):
+            arena.work(32)
+            with V._work((*omega, at_time), arena.resource, convert_values=False):
+                turn = tuple(q * at_time for q in omega)
+            return tuple(
+                (direction, _canonical_ray_turns(direction, (*turns, turn), arena))
+                for direction, turns in sub
+            )
+        return sub
+    return None
+
+
+def _coincident_cut_scale(cut_rays, face_rays, arena):
+    """Exact nonzero scale with n(0) == scale * N(0) if cut rays pair with face rays."""
+    fa, fb = face_rays
+    r0, r1 = cut_rays
+    for sign, pair_a, pair_b in ((1, fa, fb), (-1, fb, fa)):
+        k0 = _ray_pose_ratio(r0, pair_a, arena)
+        if k0 is None:
+            continue
+        k1 = _ray_pose_ratio(r1, pair_b, arena)
+        if k1 is not None:
+            with V._work((k0, k1), arena.resource, convert_values=False):
+                scale = sign * k0 * k1
+            arena.keep((scale,), 1)
+            return scale
+    return None
+
+
+def _ray_pose_ratio(first_ray, second_ray, arena):
+    """Exact nonzero ratio s for R(ta) da == s * R(tb) db at t=0, else None."""
+    da, ta = first_ray
+    db, tb = second_ray
+    if ta != tb:
+        return None
+    arena.work(32)
+    with V._work((*da, *db), arena.resource, convert_values=False):
+        if not any(da) or not any(db) or any(O._cross(da, db)):
+            return None
+        pivot = next(i for i, q in enumerate(db) if q)
+        ratio = da[pivot] / db[pivot]
+    arena.keep((ratio,), 1)
+    return ratio
 
 
 def _reduced_normal(found, normal, face, rates, bounds, cache, J, arena):
@@ -968,11 +1132,90 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                     break
             numerator_cache[key]=result
             return result
+        face_rays_t0: list[Any] = [_UNCOMPUTED]
+        face_box_t0: list[Any] = [_UNCOMPUTED]
+        cut_rays_t0 = {}
+        edge_face_ray_masks = {}
+
+        def _face_box0():
+            if face_box_t0[0] is _UNCOMPUTED:
+                box, _ = D._constraint_boxes(
+                    interface_record, Q(0), Q(0), T.POSE_LEVEL, arena)
+                face_box_t0[0] = cast('tuple[tuple[Q, Q], ...]', box)
+            return cast('tuple[tuple[Q, Q], ...]', face_box_t0[0])
+
+        def _face_rays():
+            if face_rays_t0[0] is _UNCOMPUTED:
+                rays = _rays_at_zero(interface_record, Q(0), arena)
+                # Cross bounds certify nondegenerate rays at t=0; _ray_pose_ratio
+                # returning None alone is inconclusive when turn histories differ.
+                if (rays is not None and len(rays) == 2
+                        and any(lo > 0 or hi < 0 for lo, hi in _face_box0())):
+                    face_rays_t0[0] = rays
+                else:
+                    face_rays_t0[0] = None
+            return face_rays_t0[0]
+
+        def _cut_rays(name):
+            if name not in cut_rays_t0:
+                constraint = path_record['constraints'].get(name)
+                cut_rays_t0[name] = (
+                    None if constraint is None
+                    else _rays_at_zero(constraint, Q(0), arena)
+                )
+            return cut_rays_t0[name]
+
+        def _face_ray_mask(rays, frays):
+            mask = 0
+            for i in (0, 1):
+                if (_ray_pose_ratio(rays[0], frays[i], arena) is not None
+                        or _ray_pose_ratio(rays[1], frays[i], arena) is not None):
+                    mask |= 1 << i
+            return mask
+
+        def _edge_face_ray_mask(edge):
+            cached = edge_face_ray_masks.get(edge)
+            if cached is not None:
+                return cached
+            mask = 0
+            if isinstance(edge, tuple):
+                if edge == ('cone', 0):
+                    mask = 1
+                elif edge == ('cone', 1):
+                    mask = 2
+                edge_face_ray_masks[edge] = mask
+                return mask
+            constraint = path_record['constraints'].get(edge)
+            if constraint is not None and _is_homogeneous_constraint(constraint):
+                crays = _cut_rays(edge)
+                frays = _face_rays() if crays is not None else None
+                if crays is not None and frays is not None:
+                    candidate = _face_ray_mask(crays, frays)
+                    if candidate:
+                        ebox = cast(
+                            'tuple[tuple[Q, Q], ...]',
+                            D._constraint_boxes(
+                                constraint, Q(0), Q(0), T.POSE_LEVEL, arena)[0],
+                        )
+                        fbox = _face_box0()
+                        qvals = tuple(q for b in (ebox, fbox) for p in b for q in p)
+                        with V._work(qvals, arena.resource, convert_values=False):
+                            cross = D._cross_bounds(ebox, fbox)
+                            if any(lo > 0 or hi < 0 for lo, hi in cross):
+                                mask = candidate
+            edge_face_ray_masks[edge] = mask
+            return mask
+
         def coincident_start(name):
             if name not in reduced_cache:
-                constraint=path_record['constraints'].get(name)
-                reduced_cache[name]=None if constraint is None or isinstance(name,tuple) and name[0]=='cone' \
-                    else _coincident_start(constraint,start_plane(('interface',)),arena)
+                constraint = path_record['constraints'].get(name)
+                if (constraint is None
+                        or (isinstance(name, tuple) and name[0] == 'cone')):
+                    reduced_cache[name] = None
+                else:
+                    reduced_cache[name] = _coincident_start(
+                        constraint, start_plane(('interface',)),
+                        arena, face_rays=_face_rays)
             return reduced_cache[name]
         def start_plane(name):
             if name in start_planes:
@@ -1045,6 +1288,30 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                         numerator=tuple(a[1]*x+b[1]*y for x,y in zip(bn,na))
                         result=O._dot(new[0],numerator)==new[1]*determinant
                         break
+            if not result and not (isinstance(name, tuple) and name[0] == 'cone'):
+                need_rays = new is None or face is None or any(
+                    start_plane(e) is None for e in active if e in ordered_rank)
+                constraint = (
+                    path_record['constraints'].get(name) if need_rays else None
+                )
+                if constraint is not None and _is_homogeneous_constraint(constraint):
+                    crays = _cut_rays(name)
+                    frays = _face_rays() if crays is not None else None
+                    if crays is not None and frays is not None:
+                        if (len(crays) == 2
+                                and _coincident_cut_scale(
+                                    crays, frays, arena) is not None):
+                            result = True
+                        else:
+                            target_mask = _face_ray_mask(crays, frays)
+                            if target_mask:
+                                ordered_active = sorted(
+                                    (e for e in active if e in ordered_rank),
+                                    key=ordered_rank.__getitem__)
+                                for edge in ordered_active:
+                                    if target_mask & _edge_face_ray_mask(edge):
+                                        result = True
+                                        break
             arena.keep((),2)
             start_cache[key]=result
             return result

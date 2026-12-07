@@ -2115,6 +2115,28 @@ tighten rectangle-tagged coordinates in place without list churn and accumulate
 line and arc moments directly. Each result, enclosure and refusal is the same
 as before.
 
+For leaves starting at $t = 0$, carried or snapshot-rotated constraints whose
+initial pose returns an irrational trigonometric enclosure instead of exact
+rationals inspect their exact authored `SO(3)` ray-pose histories through
+`_rays_at_zero` and `_canonical_ray_turns`. Canonicalisation drops zero turns,
+merges adjacent collinear turns (cancelling exact inverses) and strips only a
+leading prefix collinear with the unrotated ray direction without reordering
+noncommuting rotations. Using `_face_box0()` cross-bound certification to prove
+the two interface rays span a nonzero face normal at $t = 0$ (`_face_rays`, with
+failed lookups cached via `_UNCOMPUTED`), `_coincident_start` admits
+homogeneous single-rate cuts whose two rays pair 1-to-1 with both face rays
+(`_coincident_cut_scale`, `_ray_pose_ratio`) into the regularised
+$(n - \text{scale}\cdot N)/t$ chart line without approximating trigonometric
+poses, and `exact_start_zero` certifies exact $f(0) = 0$ coincidence or shared
+boundary-ray incidence (with `_cross_bounds` verifying nondegeneracy) in
+deterministic `ordered_rank` active-edge order. Once $f(0) = 0$ is proved, the
+existing $[0, w]$ derivative enclosure and intersected midpoint Taylor slope
+decide strictly monotone departure signs and return unresolved or tiny
+near-parallel perturbations cleanly to bisection; focused unit checks,
+three-engine parity comparisons across the native, compiled-limb and `Decimal`
+routes, and contact replays establish exact rational enclosure containment,
+deterministic ordering and clean `WorkBudget` release.
+
 An external compiled leaf route in `_private/integration/geometry/`
 (`compiled_leaf_limbs.py` and `compiled_leaf_jets.py`) accelerates moving-interface
 leaf arithmetic behind the single `moving_interface_moments.integrate` driver via
