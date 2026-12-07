@@ -113,13 +113,22 @@ class BoundsMemo:
                 return True
         return False
 
-    def axes(self, cell):
+    def _cell_entry(self, cell):
         held = self.cells.get(id(cell))
-        return held[1] if held is not None and held[0] is cell else None
+        return held if held is not None and held[0] is cell else None
 
-    def keep_axes(self, cell, axes):
-        if self._keep(self.owner.stack, tuple(x for u, maximum in axes for x in (*u, maximum)), 2+2*len(axes)):
-            self.cells[id(cell)] = cell, axes
+    def axes(self, cell):
+        held = self._cell_entry(cell)
+        return None if held is None else held[1]
+
+    def vertices(self, cell):
+        held = self._cell_entry(cell)
+        return None if held is None else held[2]
+
+    def keep_axes(self, cell, axes, vertices):
+        values = (*(x for u, maximum in axes for x in (*u, maximum)), *(x for v in vertices for x in v))
+        if self._keep(self.owner.stack, values, 3+2*len(axes)+len(vertices)):
+            self.cells[id(cell)] = cell, axes, vertices
 
     def groups(self, literals, constraints, time):
         """The held chart's groups and triples; any other chart first drops the held one and its bookings."""
@@ -131,18 +140,19 @@ class BoundsMemo:
             self.chart_lease.close()
         return None, None
 
-    def keep_groups(self, literals, constraints, time, groups):
-        values = (time, *(x for theta, entries in groups.items() for x in (*theta, *(q for row in entries for q in row[2]))))
+    def keep_groups(self, literals, constraints, time, groups, planes):
+        values = (time, *(x for theta, entries in groups.items() for x in (*theta, *(q for row in entries for q in row[2]))),
+                  *(q for _, _, _, endpoint in planes for q in endpoint))
         triples = {}
-        if self._keep(self.chart_lease, values, 4+len(groups)+2*sum(map(len, groups.values()))):
-            self.chart = literals, constraints, time, groups, triples
+        if self._keep(self.chart_lease, values, 5+len(planes)*2+len(groups)+2*sum(map(len, groups.values()))):
+            self.chart = literals, constraints, time, groups, triples, planes
             return triples
         return None
 
     def keep_triple(self, triples, attempt, entry):
-        normals, delta, generators, identity = entry
+        normals, delta, generators, identity, _ = entry
         values = (delta, *(x for rows in (generators or (), identity or ()) for row in rows for x in row))
-        if self._keep(self.chart_lease, values, 10):
+        if self._keep(self.chart_lease, values, 13):
             triples[attempt] = entry
 
     def bounds(self, u, theta, g, arena, order, carry):
@@ -194,7 +204,7 @@ def _prepare_literals(literals, constraints):
     return sorted(literals, key=lambda literal: (decoded[literal[0]][0], literal[1])), decoded
 
 
-def plane_certificate(cell, literals, constraints, time, arena, *, detail=None):
+def plane_certificate(cell, literals, constraints, time, arena, *, detail=None, bounds_memo=None):
     """Prove true rigid halfspace/voxel contact has zero endpoint volume.
 
     The signed nonzero normal n requires n.x >= 0. If all exact world-space
@@ -207,30 +217,27 @@ def plane_certificate(cell, literals, constraints, time, arena, *, detail=None):
         return None
     if any(type(sign) is not int or sign not in (-1, 1) for _, sign in literals):
         return None
-    values = (*cell.origin_m, *cell.lower_m, *cell.upper_m,
-              *(q for row in cell.basis for q in row))
-    with G.V._work(values, arena.resource, convert_values=False):
-        arena.work(128)
-        vertices = cell._vertices()
-    literals, decoded = _prepare_literals(literals, constraints)
-    for name, sign in literals:
-        key, scalars = decoded[name]
-        raw = constraints[name]
-        with G.V._work((*scalars, time), arena.resource, convert_values=False):
-            arena.work(64)
-            path = G._rigid_plane_path(raw, decoded_key=key)
-            if path is None:
-                continue
-            normal, theta, omega = path
-            endpoint = tuple(a+time*b for a, b in zip(theta, omega))
-            signed = tuple(sign*x for x in normal)
-            if not any(signed) or _dot(endpoint, endpoint) > 1:
-                continue
+    vertices = None if bounds_memo is None else bounds_memo.vertices(cell)
+    if vertices is None:
+        values = (*cell.origin_m, *cell.lower_m, *cell.upper_m,
+                  *(q for row in cell.basis for q in row))
+        with G.V._work(values, arena.resource, convert_values=False):
+            arena.work(128)
+            vertices = cell._vertices()
+    chart = None if bounds_memo is None else bounds_memo.chart
+    if chart is not None and chart[0] is literals and chart[1] is constraints and chart[2] == time:
+        planes = chart[5]
+    else:
+        planes = _plane_candidates(literals, constraints, time, arena)
+    for name, sign, signed, endpoint in planes:
+        if not any(signed):
+            continue
         bounds, orders = [], []
         for vertex in vertices:
             pair, carry = None, {}
             for order in ORDERS:
-                pair = projection_bounds(vertex, endpoint, signed, arena, order=order, carry=carry)
+                pair = (projection_bounds(vertex, endpoint, signed, arena, order=order, carry=carry)
+                        if bounds_memo is None else bounds_memo.bounds(vertex, endpoint, signed, arena, order, carry))
                 if pair is None or pair[1] <= 0 or pair[0] > 0:
                     break
             if pair is None or pair[1] > 0:
@@ -251,6 +258,23 @@ def plane_certificate(cell, literals, constraints, time, arena, *, detail=None):
             detail['plane_voxel_zero_volume'] = result
         return result
     return None
+
+
+def _plane_candidates(literals, constraints, time, arena):
+    literals, decoded = _prepare_literals(literals, constraints)
+    for name, sign in literals:
+        key, scalars = decoded[name]
+        with G.V._work((*scalars, time), arena.resource, convert_values=False):
+            arena.work(64)
+            path = G._rigid_plane_path(constraints[name], decoded_key=key)
+            if path is None:
+                continue
+            normal, theta, omega = path
+            endpoint = tuple(a+time*b for a, b in zip(theta, omega))
+            if _dot(endpoint, endpoint) > 1:
+                continue
+            signed = tuple(sign*x for x in normal)
+        yield name, sign, signed, endpoint
 
 
 def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds_memo=None):
@@ -280,31 +304,20 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
                     if any(u) and maximum <= 0:
                         axes.append((u, maximum))
         if bounds_memo is not None:
-            bounds_memo.keep_axes(cell, axes)
+            bounds_memo.keep_axes(cell, axes, vertices)
     if not axes:
         return None
     if any(type(sign) is not int or sign not in (-1, 1) for _, sign in literals):
         return None
     if groups is None:
-        given = literals
-        literals, decoded = _prepare_literals(literals, constraints)
         groups = {}
-        for name, sign in literals:
-            key, scalars = decoded[name]
-            raw = constraints[name]
-            with G.V._work((*scalars, time), arena.resource, convert_values=False):
-                arena.work(64)
-                path = G._rigid_plane_path(raw, decoded_key=key)
-                if path is None:
-                    continue
-                normal, theta, omega = path
-                endpoint = tuple(a+time*b for a, b in zip(theta, omega))
-                if _dot(endpoint, endpoint) > 1:
-                    continue
-                signed = tuple(sign*x for x in normal)
+        planes = []
+        for name, sign, signed, endpoint in _plane_candidates(literals, constraints, time, arena):
             groups.setdefault(endpoint, []).append((name, sign, signed))
+            if bounds_memo is not None and any(signed):
+                planes.append((name, sign, signed, endpoint))
         if bounds_memo is not None:
-            triples = bounds_memo.keep_groups(given, constraints, time, groups)
+            triples = bounds_memo.keep_groups(literals, constraints, time, groups, planes)
     attempts = 0
     for theta, entries in groups.items():
         for triple in combinations(entries, 3):
@@ -326,13 +339,15 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
                     with G.V._work((delta, *(x for row in (*normals, *generators) for x in row)), arena.resource, convert_values=False):
                         arena.work(128)
                         identity = tuple(tuple(_dot(m, g) for g in generators) for m in normals)
-                entry = normals, delta, generators, identity
+                entry = normals, delta, generators, identity, set()
                 if triples is not None:
                     bounds_memo.keep_triple(triples, attempts, entry)
-            normals, delta, generators, identity = entry
+            normals, delta, generators, identity, declined_axes = entry
             if not delta:
                 continue
             for u, maximum in axes:
+                if u in declined_axes:
+                    continue
                 carries = tuple({} for _ in generators)   # one per (u, g): sABD depends on both
                 for order in ORDERS:
                     bounds = tuple(projection_bounds(u, theta, g, arena, order=order, carry=c)
@@ -359,4 +374,8 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
                         return result
                     if any(high < 0 for low, high in bounds):
                         break
+                # The projection depends on the axis and chart triple, independently of the voxel maximum.
+                if (bounds_memo is not None and triples is not None and attempts in triples and len(declined_axes) < 6
+                        and bounds_memo._keep(bounds_memo.chart_lease, u, 3)):
+                    declined_axes.add(u)
     return None

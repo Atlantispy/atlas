@@ -3439,6 +3439,15 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
     return issued
 
 
+class _ChartDeclines:
+    """Cell-independent proof declines for one chart at one instant."""
+    __slots__ = ('declined_cone_levels', 'impossible_pair_families')
+
+    def __init__(self):
+        self.declined_cone_levels = 0
+        self.impossible_pair_families = 0
+
+
 def _growth_chart_empty(region, old_time, grid, arena, budget, *, _radial_cache=None, _bounds_memo=None):
     """Exact proof that a carried chart's cone has zero volume at the parent end instant.
 
@@ -3458,9 +3467,11 @@ def _growth_chart_empty(region, old_time, grid, arena, budget, *, _radial_cache=
     identities = {name: _plane_identity(wrapped[name]) for name, _ in literals}
     if _consistent_literals(literals, identities) is None:
         return 'C1-opposite-duplicate-rigid-plane'
+    declines = _ChartDeclines()
     for level in (0, 24):
         if _common_ray_cone_zero_volume(literals, inner, old_time, old_time, level, arena) is not None:
             return 'C4-instant-common-ray-cone'
+        declines.declined_cone_levels |= 1 << level
     g = region['radial_layer']
     layer = V.RadialLayer(*(W._decode(g[k]) for k in ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
     lower2, upper2 = layer.bottom_radius_m**2, layer.top_radius_m**2
@@ -3486,7 +3497,7 @@ def _growth_chart_empty(region, old_time, grid, arena, budget, *, _radial_cache=
             detail = {}
             bounds, _, _, _ = _component_volume_certificate(layer, box, literals, inner, old_time, level,
                                                             arena, detail=detail, _radial=radial,
-                                                            _bounds_memo=_bounds_memo,
+                                                            _bounds_memo=_bounds_memo, _cone_query=declines,
                                                             _layer_squares=(lower2, upper2))
             if bounds[1] == 0:
                 zero = True
@@ -5948,7 +5959,8 @@ def _component_volume_leaf(layer, cell, literals, constraints, time, level, aren
     # A decline changes neither the padded geometry nor subsequent refinement.
     if detail is not None and level == 0 and not contained:
         from atlas_tectonics.integration.geometry.cone_zero import plane_certificate
-        if plane_certificate(cell, literals, constraints, time, arena, detail=detail) is not None:
+        if plane_certificate(cell, literals, constraints, time, arena, detail=detail,
+                             bounds_memo=_bounds_memo) is not None:
             return ((Q(0), Q(0)), None) if witness_point else (Q(0), Q(0))
     posed = _posed if _posed is not None else {
         name: _component_point_pose(name, constraints[name], time, level, arena) for name, _ in literals}

@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev209 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev209` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Reuse chart-wide empty-chart certificate declines, ordered plane candidates, voxel vertices, exact projection bounds, and declined triple/axis pairs during growth pruning (`cone_zero.py`, `differential_geometry.py`): add `_ChartDeclines`, shared `_plane_candidates`, `BoundsMemo._cell_entry` / `BoundsMemo.vertices(cell)` identity-guarded accessors, and budget-booked `chart_lease` entries while preserving late level-0 cell/edge fallbacks and exact region pruning results.
+
 ## 0.1.0.dev208 - 2026-12-07
 
 - Bump `atlas-tectonics` to `0.1.0.dev208` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
