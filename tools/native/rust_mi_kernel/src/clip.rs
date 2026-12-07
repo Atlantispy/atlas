@@ -87,9 +87,38 @@ pub fn init_clip(
     c.contains_step = 0;
     c.ix_step = 0;
     c.interp_step = 0;
+    c.pull_neg = 0;
+    c.pull_has_off = 0;
+    c.pull_step = 0;
+    c.pull_save_wn = 0;
     c.guard_sign_val = 0;
     c.old_is_z = 2;
     c.cur_is_z = 2;
+}
+
+#[inline]
+fn publish_world_normal(
+    counts: &mut ArenaCounts,
+    cfg: &AtlasLeafConfig,
+    mem: ArenaMem,
+    eid: u32,
+    pull_n: &[AtlasJet80; 3],
+    pull_save_wn: u8,
+) -> i32 {
+    if pull_save_wn != 0 && (cfg.edge_flags[eid as usize] & ATLAS_EDGE_HAS_MOVING_CUT) != 0 {
+        let slot = cfg.moving_cut_slot[eid as usize];
+        let Some(wn_dst) = mem.world_normal_slice_mut(slot) else {
+            return ATLAS_ERR_INVALID;
+        };
+        *wn_dst = *pull_n;
+        counts.world_normal_ready.set(eid);
+    }
+    ATLAS_OK
+}
+
+#[inline]
+fn sp_invalid(spec: &AtlasMovingCutSpec) -> bool {
+    spec.mode > 1 || spec.has_offset > 1
 }
 
 fn ensure_line(
@@ -139,14 +168,17 @@ fn ensure_line(
         c.pull_off = spec.neg_offset;
         c.pull_has_off = if spec.has_offset != 0 { 1 } else { 0 };
         c.pull_neg = if spec.sign < 0 { 1 } else { 0 };
+        c.pull_save_wn = 0;
         c.need_line_edge = edge_id;
         c.need_line_caller = caller;
         c.pull_step = 0;
         c.phase = PHASE_PULL_NORMAL;
         return None;
     }
+    hdr.counts.world_normal_ready.clear(edge_id);
     hdr.clip.need_line_edge = edge_id;
     hdr.clip.need_line_caller = caller;
+    hdr.clip.pull_save_wn = 0;
     hdr.clip.phase = PHASE_WAIT_LINE_REPLY;
     clear_yield_req(out_req);
     out_req.yield_code = ATLAS_YIELD_NEED_LINE;
@@ -184,7 +216,101 @@ pub fn step_clip(
                     return ATLAS_ERR_INVALID;
                 }
                 let eid = hdr.clip.need_line_edge;
-                if (rep.flags & ATLAS_REPLY_WORLD_NORMAL_ONLY) != 0 {
+                let pose_flags = rep.flags & (ATLAS_REPLY_POSED_NORMAL | ATLAS_REPLY_POSED_RAYS);
+                if pose_flags != 0 {
+                    let invalid_flags = ATLAS_REPLY_HAS_LINE_OUT
+                        | ATLAS_REPLY_WORLD_NORMAL_ONLY
+                        | ATLAS_REPLY_HAS_JET_OUT
+                        | ATLAS_REPLY_HAS_CROSSING_OUT
+                        | ATLAS_REPLY_COINCIDENT_START;
+                    if pose_flags == (ATLAS_REPLY_POSED_NORMAL | ATLAS_REPLY_POSED_RAYS)
+                        || (rep.flags & invalid_flags) != 0
+                        || (hdr.pass_in.pass_flags & ATLAS_PASS_HAS_E1_E2) == 0
+                        || (hdr.cfg.edge_flags[eid as usize] & ATLAS_EDGE_HAS_MOVING_CUT) == 0
+                    {
+                        return ATLAS_ERR_INVALID;
+                    }
+                    let slot = hdr.cfg.moving_cut_slot[eid as usize];
+                    let Some(spec) = mem.moving_cut_spec(slot) else {
+                        return ATLAS_ERR_INVALID;
+                    };
+                    if (spec.sign != 1 && spec.sign != -1) || sp_invalid(spec) {
+                        return ATLAS_ERR_INVALID;
+                    }
+                    let is_two_ray = (rep.flags & ATLAS_REPLY_POSED_RAYS) != 0;
+                    if (spec.mode == 1) != is_two_ray {
+                        return ATLAS_ERR_INVALID;
+                    }
+                    let c = &mut hdr.clip;
+                    let st = if !is_two_ray {
+                        let (n0, n12) = c.pull_n.split_at_mut(1);
+                        let (n1, n2) = n12.split_at_mut(1);
+                        jets::rotated_jets_cols(
+                            &rep.posed_a,
+                            &spec.rates_a,
+                            &mut n0[0],
+                            &mut n1[0],
+                            &mut n2[0],
+                        )
+                    } else {
+                        let (ra0, ra12) = c.pull_res.split_at_mut(1);
+                        let (ra1, ra2) = ra12.split_at_mut(1);
+                        let st_a = jets::rotated_jets_cols(
+                            &rep.posed_a,
+                            &spec.rates_a,
+                            &mut ra0[0],
+                            &mut ra1[0],
+                            &mut ra2[0],
+                        );
+                        if st_a != ATLAS_OK {
+                            st_a
+                        } else {
+                            let st_b = jets::rotated_jets_cols(
+                                &rep.posed_b,
+                                &spec.rates_b,
+                                &mut c.t0,
+                                &mut c.t1,
+                                &mut c.t2,
+                            );
+                            if st_b != ATLAS_OK {
+                                st_b
+                            } else {
+                                jets::cross3_with_scratch(
+                                    &c.pull_res[0],
+                                    &c.pull_res[1],
+                                    &c.pull_res[2],
+                                    &c.t0,
+                                    &c.t1,
+                                    &c.t2,
+                                    &mut c.pull_n,
+                                    &mut c.t3,
+                                    &mut c.t4,
+                                )
+                            }
+                        }
+                    };
+                    if st == ATLAS_FALLBACK {
+                        clear_yield_req(out_req);
+                        out_req.yield_code = ATLAS_YIELD_NEED_LINE;
+                        out_req.edge_id = eid;
+                        out_req.aux_u32 = ATLAS_NEED_LINE_FALLBACK;
+                        return ATLAS_YIELD_NEED_LINE;
+                    }
+                    if st != ATLAS_OK {
+                        return st;
+                    }
+                    if (rep.flags & ATLAS_REPLY_HAS_OFFSET) != 0 {
+                        c.pull_has_off = 1;
+                        c.pull_off = rep.offset_iv;
+                    } else {
+                        c.pull_has_off = if spec.has_offset != 0 { 1 } else { 0 };
+                        c.pull_off = spec.neg_offset;
+                    }
+                    c.pull_neg = if spec.sign < 0 { 1 } else { 0 };
+                    c.pull_save_wn = 1;
+                    c.pull_step = 0;
+                    c.phase = PHASE_PULL_NORMAL;
+                } else if (rep.flags & ATLAS_REPLY_WORLD_NORMAL_ONLY) != 0 {
                     if (rep.flags & ATLAS_REPLY_HAS_LINE_OUT) != 0
                         || (hdr.pass_in.pass_flags & ATLAS_PASS_HAS_E1_E2) == 0
                     {
@@ -197,6 +323,7 @@ pub fn step_clip(
                     c.pull_has_off = if (rep.flags & ATLAS_REPLY_HAS_OFFSET) != 0 { 1 } else { 0 };
                     c.pull_off = rep.offset_iv;
                     c.pull_neg = if (rep.flags & ATLAS_REPLY_NEG_SIGN) != 0 { 1 } else { 0 };
+                    c.pull_save_wn = 0;
                     c.pull_step = 0;
                     c.phase = PHASE_PULL_NORMAL;
                 } else {
@@ -374,6 +501,18 @@ pub fn step_clip(
                         dst[1] = c.pull_res[1];
                         dst[2] = c.pull_res[2];
                         record_line_ready(&mut hdr.counts, eid, dst, c.pull_has_off == 0);
+                        let pub_st = publish_world_normal(
+                            &mut hdr.counts,
+                            &hdr.cfg,
+                            mem,
+                            eid,
+                            &c.pull_n,
+                            c.pull_save_wn,
+                        );
+                        if pub_st != ATLAS_OK {
+                            return pub_st;
+                        }
+                        c.pull_save_wn = 0;
                         c.pull_step = 0;
                         c.phase = line_caller_return_phase(c.need_line_caller);
                         continue;
@@ -428,6 +567,18 @@ pub fn step_clip(
                     dst[1] = c.t1;
                     dst[2] = c.t2;
                     record_line_ready(&mut hdr.counts, eid, dst, c.pull_has_off == 0);
+                    let pub_st = publish_world_normal(
+                        &mut hdr.counts,
+                        &hdr.cfg,
+                        mem,
+                        eid,
+                        &c.pull_n,
+                        c.pull_save_wn,
+                    );
+                    if pub_st != ATLAS_OK {
+                        return pub_st;
+                    }
+                    c.pull_save_wn = 0;
                     c.pull_step = 0;
                     c.phase = line_caller_return_phase(c.need_line_caller);
                 }

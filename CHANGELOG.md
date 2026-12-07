@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev211 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev211` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Extend the Rust moving-interface kernel to `ABI_VERSION = 5` (`tools/native/rust_mi_kernel`, `mi_native_loader.py`, `compiled_leaf_jets.py`, `compiled_leaf_limbs.py`, deterministic `/BREPRO` zero-import PE32+ `atlas_mi_kernel.dll` SHA-256 `4cf7f1a7...`, zero `__chkstk`): move moving-cut rotated-jet/cross-product/pull evaluation into Rust via a minimal lazy pose-box oracle (`AtlasMovingCutSpec`, `ATLAS_REPLY_POSED_NORMAL`/`RAYS`, per-edge `world_normal_ready`, scoped `ATLAS_NEED_LINE_FALLBACK`), fuse `_limb_chart` ray evaluation with `atlas_mi_leaf_begin_from_chart` (shared `_prepare_pass`/`_finish_begin` ordering), bypass `_ROTATION_TABLE['b'/'normal'/'chart']` on active v5, reuse funded `WP23` memo entries directly via `ckey` operands and fund distinct snapshot entries via contact-scoped `try_reserve(..., category='moving-interface-snapshot-cache')`, and add an exact `gmpy2.t_divmod` fast path for `q_to_limb_point_into` with directed rounding, 80-nines carry, and `EMIN`/`EMAX`/subnormal delegation to `Decimal`.
+
 ## 0.1.0.dev210 - 2026-12-07
 
 - Bump `atlas-tectonics` to `0.1.0.dev210` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).

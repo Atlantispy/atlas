@@ -12,10 +12,13 @@ from __future__ import annotations
 import contextlib
 from decimal import Clamped, Context, Decimal, Overflow, ROUND_CEILING, ROUND_FLOOR, Subnormal
 from fractions import Fraction
+import math
 import os
 import numba
 import numpy as np
 from numba import njit
+
+from atlas_tectonics._exact_runtime import selected as _EXACT_RUNTIME
 
 B = 1000000000
 NL = 9
@@ -47,6 +50,15 @@ TWO_LIMB[2] = 2
 _LOG2_10_LO = 33219280
 _LOG2_10_HI = 33219281
 _LOG2_10_SCALE = 10000000
+
+_GMP = _EXACT_RUNTIME.library()
+_MPZ = _GMP.mpz if _GMP is not None else None
+_T_DIVMOD = _GMP.t_divmod if _GMP is not None else None
+_MPZ_10 = _MPZ(10) if _MPZ is not None else None
+_POW10_MPZ = tuple(_MPZ(10 ** k) for k in range(513)) if _MPZ is not None else ()
+_TEN79 = 10 ** 79
+_TEN80 = 10 ** 80
+_LOG10_2 = 0.3010299956639812
 
 
 # ---- low-level digit/limb primitives ----
@@ -1306,6 +1318,108 @@ def limb_to_q_pair(pair):
     return (_rec_to_q(pair[0]), _rec_to_q(pair[1]))
 
 
+def _pack_limbs(m, sign, exp, out):
+    out[0] = sign
+    out[1] = exp
+    m, out[2] = divmod(m, B)
+    m, out[3] = divmod(m, B)
+    m, out[4] = divmod(m, B)
+    m, out[5] = divmod(m, B)
+    m, out[6] = divmod(m, B)
+    m, out[7] = divmod(m, B)
+    m, out[8] = divmod(m, B)
+    m, out[9] = divmod(m, B)
+    out[10] = m
+
+
+def _norm_80_mpz(an, d):
+    """Return (qv, adj) for inexact normal abs_r = an / d, or None to delegate to Decimal."""
+    dbits = an.bit_length() - d.bit_length()
+    if dbits > 65000 or dbits < -65000:
+        return None
+    mpz, t_divmod, mpz_10 = _MPZ, _T_DIVMOD, _MPZ_10
+    assert mpz is not None and t_divmod is not None and mpz_10 is not None
+    est = math.floor(dbits * _LOG10_2)
+    shift = 79 - est
+    if shift >= 0:
+        p10 = _POW10_MPZ[shift] if shift <= 512 else (mpz_10 ** shift)
+        md = mpz(d)
+        qv, rem = t_divmod(mpz(an) * p10, md)
+    else:
+        nshift = -shift
+        p10 = _POW10_MPZ[nshift] if nshift <= 512 else (mpz_10 ** nshift)
+        md = mpz(d) * p10
+        qv, rem = t_divmod(mpz(an), md)
+    adj = est
+    if qv >= _TEN80:
+        qv_i = int(qv)
+        while qv_i >= _TEN80:
+            qv_i, r2 = divmod(qv_i, 10)
+            if r2:
+                rem = 1
+            adj += 1
+        qv = qv_i
+    elif qv < _TEN79:
+        qv_i = int(qv)
+        while qv_i < _TEN79:
+            eq, rem = t_divmod(rem * mpz_10, md)
+            qv_i = qv_i * 10 + int(eq)
+            adj -= 1
+        qv = qv_i
+    else:
+        qv = int(qv)
+    if not rem or adj < EMIN or adj > EMAX:
+        return None
+    return qv, adj
+
+
+def _fast_q_to_iv(num, den, out):
+    neg = num < 0
+    an = -num if neg else num
+    norm = _norm_80_mpz(an, den)
+    if norm is None:
+        return None
+    qv, adj = norm
+    trunc_exp = adj - 79
+    away_m = qv + 1
+    if away_m == _TEN80:
+        away_m = _TEN79
+        away_exp = trunc_exp + 1
+        if adj + 1 > EMAX:
+            return None
+    else:
+        away_exp = trunc_exp
+    if neg:
+        _pack_limbs(away_m, 1, away_exp, out[0])
+        _pack_limbs(qv, 1, trunc_exp, out[1])
+    else:
+        _pack_limbs(qv, 0, trunc_exp, out[0])
+        _pack_limbs(away_m, 0, away_exp, out[1])
+    return OK
+
+
+def _fast_q_endpoint_to_rec(num, den, floor, out):
+    neg = num < 0
+    an = -num if neg else num
+    norm = _norm_80_mpz(an, den)
+    if norm is None:
+        return None
+    qv, adj = norm
+    exp = adj - 79
+    sign = 1 if neg else 0
+    if neg == floor:
+        m = qv + 1
+        if m == _TEN80:
+            if adj + 1 > EMAX:
+                return None
+            m = _TEN79
+            exp += 1
+        _pack_limbs(m, sign, exp, out)
+    else:
+        _pack_limbs(qv, sign, exp, out)
+    return OK
+
+
 def _q_endpoint_to_rec(num, den, floor, out):
     ctx = _LO_CTX if floor else _HI_CTX
     ctx.clear_flags()
@@ -1320,13 +1434,33 @@ def _q_endpoint_to_rec(num, den, floor, out):
     return OK
 
 
-def q_to_limb_point_into(q, out):
-    """Convert rational q to (2, R) limb point interval [lo(q), hi(q)]; returns status."""
-    q = Fraction(q)
+def q_endpoint_to_rec(q, floor, out):
+    """Convert rational q to a single directed-rounded 80-digit scalar limb record in out (R,)."""
+    if type(q) is not Fraction:
+        q = Fraction(q)
     num, den = q.numerator, q.denominator
     if num == 0:
         out.fill(0)
         return OK
+    if _GMP is not None and den != 1:
+        st = _fast_q_endpoint_to_rec(num, den, bool(floor), out)
+        if st is not None:
+            return st
+    return _q_endpoint_to_rec(num, den, floor, out)
+
+
+def q_to_limb_point_into(q, out):
+    """Convert rational q to (2, R) limb point interval [lo(q), hi(q)]; returns status."""
+    if type(q) is not Fraction:
+        q = Fraction(q)
+    num, den = q.numerator, q.denominator
+    if num == 0:
+        out.fill(0)
+        return OK
+    if _GMP is not None and den != 1:
+        st = _fast_q_to_iv(num, den, out)
+        if st is not None:
+            return st
     d_num = Decimal(num)
     d_den = Decimal(den)
     _LO_CTX.clear_flags()
@@ -1354,14 +1488,16 @@ def q_to_limb_point(q, out=None):
 
 def q_pair_to_limb_into(lo_q, hi_q, out):
     """Convert (lo_q, hi_q) rational pair to (lo(lo_q), hi(hi_q)) in out (2, R)."""
-    lo_q = Fraction(lo_q)
-    hi_q = Fraction(hi_q)
+    if type(lo_q) is not Fraction:
+        lo_q = Fraction(lo_q)
+    if type(hi_q) is not Fraction:
+        hi_q = Fraction(hi_q)
     if lo_q == hi_q:
         return q_to_limb_point_into(lo_q, out)
-    s1 = _q_endpoint_to_rec(lo_q.numerator, lo_q.denominator, True, out[0])
+    s1 = q_endpoint_to_rec(lo_q, True, out[0])
     if s1 == OVERFLOW:
         return OVERFLOW
-    s2 = _q_endpoint_to_rec(hi_q.numerator, hi_q.denominator, False, out[1])
+    s2 = q_endpoint_to_rec(hi_q, False, out[1])
     if s2 == OVERFLOW:
         return OVERFLOW
     if s1 or s2:

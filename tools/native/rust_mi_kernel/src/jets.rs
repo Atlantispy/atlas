@@ -1052,6 +1052,22 @@ fn const_cross3(
 }
 
 pub fn limb_chart_pre(cin: &AtlasChartIn, cout: &mut AtlasChartOut) -> i32 {
+    {
+        let (r0, r12) = cout.ray_a.split_at_mut(1);
+        let (r1, r2) = r12.split_at_mut(1);
+        let s = rotated_jets_cols(&cin.posed_a, &cin.rates_a, &mut r0[0], &mut r1[0], &mut r2[0]);
+        if s != ATLAS_OK {
+            return s;
+        }
+    }
+    {
+        let (r0, r12) = cout.ray_b.split_at_mut(1);
+        let (r1, r2) = r12.split_at_mut(1);
+        let s = rotated_jets_cols(&cin.posed_b, &cin.rates_b, &mut r0[0], &mut r1[0], &mut r2[0]);
+        if s != ATLAS_OK {
+            return s;
+        }
+    }
     if (cin.flags & ATLAS_CHART_HAS_A_CONST) != 0 {
         cout.scales[0] = cin.a_const_in;
     } else {
@@ -1065,12 +1081,12 @@ pub fn limb_chart_pre(cin: &AtlasChartIn, cout: &mut AtlasChartOut) -> i32 {
     }
     let (s0_slice, rest) = cout._scratch.split_at_mut(1);
     cross3_with_scratch(
-        &cin.a[0],
-        &cin.a[1],
-        &cin.a[2],
-        &cin.b[0],
-        &cin.b[1],
-        &cin.b[2],
+        &cout.ray_a[0],
+        &cout.ray_a[1],
+        &cout.ray_a[2],
+        &cout.ray_b[0],
+        &cout.ray_b[1],
+        &cout.ray_b[2],
         &mut cout.normal,
         &mut s0_slice[0],
         &mut rest[0],
@@ -1117,7 +1133,7 @@ pub fn limb_chart_post(cin: &AtlasChartIn, cout: &mut AtlasChartOut) -> i32 {
     // 2. e1 = a / A, e3 = normal / Jc, e2 = cross3(e3, e1)
     let mut j = 0usize;
     while j < 3 {
-        let s = jet_div(&cin.a[j], &cout.scales[0], &mut cout.e1[j]);
+        let s = jet_div(&cout.ray_a[j], &cout.scales[0], &mut cout.e1[j]);
         if s != ATLAS_OK {
             return s;
         }
@@ -1166,7 +1182,7 @@ pub fn limb_chart_post(cin: &AtlasChartIn, cout: &mut AtlasChartOut) -> i32 {
         } else {
             let (s0_s, rest) = cout._scratch.split_at_mut(1);
             let (s1_s, s2_s) = rest.split_at_mut(1);
-            let s = dot3(&cin.b, &cout.e1, &mut cout.b1, &mut s0_s[0], &mut s1_s[0], &mut s2_s[0]);
+            let s = dot3(&cout.ray_b, &cout.e1, &mut cout.b1, &mut s0_s[0], &mut s1_s[0], &mut s2_s[0]);
             if s != ATLAS_OK {
                 return s;
             }
@@ -1193,7 +1209,7 @@ pub fn limb_chart_post(cin: &AtlasChartIn, cout: &mut AtlasChartOut) -> i32 {
 
         let mut s = const_cross3(
             &cin.rel_a,
-            &cin.a,
+            &cout.ray_a,
             cross_arr,
             &mut s0_s[0],
             &mut s1_s[0],
@@ -1216,7 +1232,7 @@ pub fn limb_chart_post(cin: &AtlasChartIn, cout: &mut AtlasChartOut) -> i32 {
 
         s = const_cross3(
             &cin.rel_b,
-            &cin.b,
+            &cout.ray_b,
             cross_arr,
             &mut s0_s[0],
             &mut s1_s[0],
@@ -1278,7 +1294,7 @@ pub fn limb_chart_post(cin: &AtlasChartIn, cout: &mut AtlasChartOut) -> i32 {
     }
 
     // 6. scaled_vel
-    match cin.outward_mode {
+    let st = match cin.outward_mode {
         ATLAS_CHART_OUTWARD_ZERO => {
             jet_zero(&mut cout.scaled_vel[0]);
             jet_zero(&mut cout.scaled_vel[1]);
@@ -1292,17 +1308,25 @@ pub fn limb_chart_post(cin: &AtlasChartIn, cout: &mut AtlasChartOut) -> i32 {
         ATLAS_CHART_OUTWARD_NEG_ONE => {
             let s0 = jet_scale_iv(&cout.vel[0], &AtlasDecIv80::NEG_ONE, &mut cout.scaled_vel[0]);
             if s0 != ATLAS_OK {
-                return s0;
+                s0
+            } else {
+                jet_scale_iv(&cout.vel[1], &AtlasDecIv80::NEG_ONE, &mut cout.scaled_vel[1])
             }
-            jet_scale_iv(&cout.vel[1], &AtlasDecIv80::NEG_ONE, &mut cout.scaled_vel[1])
         }
         ATLAS_CHART_OUTWARD_IV => {
             let s0 = jet_scale_iv(&cout.vel[0], &cin.outward_sign_iv, &mut cout.scaled_vel[0]);
             if s0 != ATLAS_OK {
-                return s0;
+                s0
+            } else {
+                jet_scale_iv(&cout.vel[1], &cin.outward_sign_iv, &mut cout.scaled_vel[1])
             }
-            jet_scale_iv(&cout.vel[1], &cin.outward_sign_iv, &mut cout.scaled_vel[1])
         }
         _ => ATLAS_ERR_INVALID,
+    };
+    if st != ATLAS_OK {
+        return st;
     }
+    cout.vel_is_zero =
+        (jet_is_zero(&cout.scaled_vel[0]) && jet_is_zero(&cout.scaled_vel[1])) as u32;
+    ATLAS_OK
 }

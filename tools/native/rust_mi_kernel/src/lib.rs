@@ -129,8 +129,16 @@ pub extern "C" fn atlas_mi_arena_required_bytes(
     ref_cap: u32,
     jet_pool_cap: u32,
     fixed_pull_cap: u32,
+    moving_cut_cap: u32,
 ) -> usize {
-    arena::required_bytes(num_edges, max_poly_verts, ref_cap, jet_pool_cap, fixed_pull_cap)
+    arena::required_bytes(
+        num_edges,
+        max_poly_verts,
+        ref_cap,
+        jet_pool_cap,
+        fixed_pull_cap,
+        moving_cut_cap,
+    )
 }
 
 #[no_mangle]
@@ -140,6 +148,24 @@ pub extern "C" fn atlas_mi_arena_set_fixed_pull(
     spec: *const AtlasFixedPullSpec,
 ) -> i32 {
     arena::arena_set_fixed_pull(arena_ptr, slot, spec)
+}
+
+#[no_mangle]
+pub extern "C" fn atlas_mi_arena_set_moving_cut(
+    arena_ptr: *mut u8,
+    slot: u32,
+    spec: *const AtlasMovingCutSpec,
+) -> i32 {
+    arena::arena_set_moving_cut(arena_ptr, slot, spec)
+}
+
+#[no_mangle]
+pub extern "C" fn atlas_mi_arena_get_world_normal(
+    arena_ptr: *const u8,
+    edge_id: u32,
+    out_norm3: *mut AtlasJet80,
+) -> i32 {
+    arena::arena_get_world_normal(arena_ptr, edge_id, out_norm3)
 }
 
 #[no_mangle]
@@ -414,6 +440,15 @@ pub extern "C" fn atlas_mi_leaf_begin(
     pass_in: *const AtlasLeafPassInput,
 ) -> i32 {
     arena::leaf_begin(arena_ptr, pass_in)
+}
+
+#[no_mangle]
+pub extern "C" fn atlas_mi_leaf_begin_from_chart(
+    arena_ptr: *mut u8,
+    pass_in: *const AtlasLeafPassInput,
+    chart_out: *const AtlasChartOut,
+) -> i32 {
+    arena::leaf_begin_from_chart(arena_ptr, pass_in, chart_out)
 }
 
 #[inline]
