@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev212 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev212` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Speed up partition physical-support assembly (`differential_geometry.py`): add budget-booked `_AngularCache.fans` per `(chart, plate, owner fan rays)` with exact chart identity check and per-voxel `impossible` filtering, early-exit non-coaxial owner rays in `_angular_possible`, pre-clip shared `>= 2`-literal carried prefixes once per voxel inside the `differential partition` diagnostic handler with arena-scoped `ExitStack` cleanup and exact work replay, and cache `_plane_identity` via strongly anchored `_identity_anchor` keys booked with `_retained_key_bytes((key, anchors))`.
+
 ## 0.1.0.dev211 - 2026-12-07
 
 - Bump `atlas-tectonics` to `0.1.0.dev211` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).

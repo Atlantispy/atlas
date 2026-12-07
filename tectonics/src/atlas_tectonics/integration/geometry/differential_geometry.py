@@ -27,6 +27,7 @@ import hashlib
 import heapq
 import json
 import math
+import sys
 import threading
 import weakref
 from typing import Any, cast
@@ -2291,25 +2292,73 @@ def _ordered_plane_identities(constraints, owned_groups, fans, raw_rays, rays, m
             if memo is not None:
                 memo[(first, second)] = (pair[0], pair[1], identities[name])
     for name, constraint in entries:
-        if memo is None or owner is None or not name.startswith('carried:'):
-            identities[name] = _plane_identity(constraint)
-            continue
-        # Assembly-local integer keys are disjoint from fan edge tuples. Keep
-        # the whole wrapped constraint alive, including for a cached None.
-        key = id(constraint)
-        hit = memo.get(key)
-        if hit is not None and hit[0] is constraint:
-            identities[name] = hit[1]
-            continue
-        identity = identities[name] = _plane_identity(constraint)
-        values = () if identity is None else tuple(q for vector in identity[0] for q in vector)
-        if _optional_keep(owner, 256+B._keep_bytes(values, 5), 'differential-carried-identities'):
-            memo[key] = (constraint, identity)
+        # Anchor keys (ints and id/encoded tuples) are disjoint from the fan-edge ray-id string pairs above.
+        identities[name] = (_plane_identity(constraint) if memo is None or owner is None else
+                            _cached_plane_identity(name, constraint, memo, owner))
     return identities
 
 
-def _interface_identity(constraint):
+def _frozen_text(value):
+    """An encoded value (strings in nested lists) as nested tuples, or None for anything else."""
+    if type(value) is str:
+        return value
+    if type(value) is not list:
+        return None
+    items = tuple(map(_frozen_text, value))
+    return None if None in items else items
+
+
+def _identity_anchor(constraint, persistent):
+    """A key fixing _plane_identity(constraint) within one assembly, with the objects it reads; or None.
+
+    Ray records and a carried chart's constraints are the assembly's own objects (held and compared by
+    identity); encoded strings are compared by value. A constraint built afresh for one call has no key.
+    """
+    kind = constraint.get('kind')
+    if kind == 'moving-ray-edge' and len(constraint) == 2:
+        rays = constraint['rays']
+        if type(rays) is list and len(rays) == 2:
+            return (id(rays[0]), id(rays[1])), (rays[0], rays[1])
+        return None
+    if kind == 'snapshot-rotated' and len(constraint) == 4:
+        inner = _identity_anchor(constraint['constraint'], persistent)
+        offset, omega = _frozen_text(constraint['snapshot_offset_s']), _frozen_text(constraint['angular_velocity_rad_s'])
+        if inner is None or offset is None or omega is None:
+            return None
+        return ('snapshot', inner[0], offset, omega), inner[1]
+    if kind == 'rotated-normal' and len(constraint) == 3:
+        normal, omega = _frozen_text(constraint['normal']), _frozen_text(constraint['angular_velocity_rad_s'])
+        return None if normal is None or omega is None else (('rotated', normal, omega), ())
+    return (id(constraint), (constraint,)) if persistent else None
+
+
+def _cached_plane_identity(name, constraint, memo, owner):
+    """_plane_identity(constraint), kept in the assembly's identity memo when its anchor and booking allow."""
+    anchor = _identity_anchor(constraint, name.startswith('carried:'))
+    if anchor is None:
+        return _plane_identity(constraint)
+    key, anchors = anchor
+    hit = memo.get(key)
+    if hit is not None and len(hit[0]) == len(anchors) and all(a is b for a, b in zip(hit[0], anchors)):
+        return hit[1]
     identity = _plane_identity(constraint)
+    values = () if identity is None else tuple(q for vector in identity[0] for q in vector)
+    # The key's own tuples and encoded strings are retained with the entry, however deep the snapshot chain.
+    if _optional_keep(owner, 256+B._keep_bytes(values, 5)+_retained_key_bytes((key, anchors)),
+                      'differential-carried-identities'):
+        memo[key] = (anchors, identity)
+    return identity
+
+
+def _retained_key_bytes(value):
+    """Bytes of a memo key's tuples, strings and integers; other referenced objects are owned elsewhere."""
+    if type(value) is tuple:
+        return sys.getsizeof(value)+sum(map(_retained_key_bytes, value))
+    return sys.getsizeof(value) if type(value) in (str, int) else 0
+
+
+def _interface_identity(constraint, *, _plane=None, _memo=None):
+    identity = _plane_identity(constraint) if _memo is None else _cached_plane_identity(_plane, constraint, *_memo)
     if identity is not None:
         return ('rigid', identity[0]), identity[1]
     if constraint['kind'] == 'moving-ray-edge':
@@ -2321,11 +2370,13 @@ def _interface_identity(constraint):
 
 class _AngularCache:
     """Proof cache for one partition assembly."""
-    __slots__ = ('entries', 'owner')
+    __slots__ = ('entries', 'fans', 'owner')
 
     def __init__(self, owner):
         self.entries = {}
         self.owner = owner
+        # (id(chart), plate, owner fan) -> [chart, consistent literals, angular outcome or None]
+        self.fans = {}
 
 
 class _PoseCache:
@@ -2337,8 +2388,9 @@ class _PoseCache:
         self.owner = owner
 
 
-def _constraint_identity_key(name, constraint):
-    identity = _interface_identity(constraint)
+def _constraint_identity_key(name, constraint, memo=None, owner=None):
+    identity = (_interface_identity(constraint) if memo is None else
+                _interface_identity(constraint, _plane=name, _memo=(memo, owner)))
     return identity[0] if identity is not None else name
 
 
@@ -2473,6 +2525,10 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
     and in ``cache`` each owner fan's ray boxes, are kept for the pass if they
     can be booked; otherwise they serve this proof from scratch as before.
     """
+    # A non-coaxial owner ray is possible before any key is made; such a key is never stored.
+    if owner_rays is None and decoded_rays is not None and any(
+            any(O._cross(decoded_rays[name][1], omega)) for name in owner_ray_ids):
+        return True
     if type(cache) is _AngularCache:
         entries, owner = cache.entries, cache.owner
     else:
@@ -2778,23 +2834,72 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
         base_poly = K._owned_box(voxel, arena)
         parts = []
         angular_frames = {}   # this support's constraints, omega and duration are fixed from here
+        # An inherited chart's fan literals are its constraints and the plate's owner rays, whatever the voxel.
+        fan_cache = (_angular_cache if type(_angular_cache) is _AngularCache and kind == 'inherited'
+                     and source_cones is None and _source_chart is not None else None)
+        # Every fan of an inherited chart starts with the same carried literals: clip the box through them
+        # once, and charge each later fan the same units its own clips through them would have cost.
+        carried_ok, carried_live = fan_cache is not None and not subtract, ExitStack()
+        carried_prefix, carried_poly, carried_units = None, (), 0
+        arena.stack.enter_context(carried_live)
         for path, literals in initial:
-            literals = _consistent_literals(literals, identities)
+            owner_ray_ids = fans[path[1]]
+            entry = None
+            if fan_cache is not None:
+                memo_key = id(_source_chart), plate_id, owner_ray_ids
+                entry = fan_cache.fans.get(memo_key)
+                if entry is None or entry[0] is not _source_chart:
+                    entry = [_source_chart, _consistent_literals(literals, identities), None]
+                    if _optional_keep(fan_cache.owner, 256+64*len(literals), 'differential-angular-fan-memo'):
+                        fan_cache.fans[memo_key] = entry
+                literals = entry[1]
+            else:
+                literals = _consistent_literals(literals, identities)
             if literals is None:
                 continue
             if any(literal in impossible for literal in literals):
                 continue
-            owner_ray_ids = fans[path[1]]
-            if not _angular_possible(literals, constraints, omega, duration, arena, _angular_cache,
-                                     None, owner_ray_ids=owner_ray_ids, decoded_rays=rays,
-                                     _record_rays=record['rays'], _frames=angular_frames,
-                                     _poses=_pose_cache):
+            possible = None if entry is None else entry[2]
+            if possible is None:
+                possible = _angular_possible(literals, constraints, omega, duration, arena, _angular_cache,
+                                             None, owner_ray_ids=owner_ray_ids, decoded_rays=rays,
+                                             _record_rays=record['rays'], _frames=angular_frames,
+                                             _poses=_pose_cache)
+                if entry is not None:
+                    entry[2] = possible
+            if not possible:
                 continue
             live = ExitStack()
             try:
+                # Inside the protected region: a refused prefix clip reports this voxel like any other clip.
+                poly = base_poly
+                start, rest, replay = base_poly, literals, 0
+                if carried_ok and carried_prefix is None:
+                    count = next((k for k, (name, _) in enumerate(literals) if not name.startswith('carried:')),
+                                 len(literals))
+                    carried_ok = count >= 2
+                    if carried_ok:
+                        with B._ChildArena(arena) as clipped:
+                            for literal in literals[:count]:
+                                poly = K._clip(poly, K._plane(outer_planes[literal]), clipped)
+                                if not poly:
+                                    break
+                            if poly:
+                                carried_live.enter_context(clipped.stack.pop_all())
+                            carried_prefix, carried_poly, carried_units = literals[:count], poly, clipped.work_units
+                            replay = -carried_units   # this fan has just paid them
+                if carried_prefix is not None and literals[:len(carried_prefix)] == carried_prefix:
+                    replay += carried_units
+                    if not carried_poly:
+                        if replay:
+                            arena.work(replay)
+                        continue
+                    start, rest = carried_poly, literals[len(carried_prefix):]
                 with B._ChildArena(arena) as scratch:
-                    poly = base_poly
-                    for literal in literals:
+                    poly = start   # first, so a refused replay reports this fan's polyhedron
+                    if replay:
+                        scratch.work(replay)
+                    for literal in rest:
                         poly = K._clip(poly, K._plane(outer_planes[literal]), scratch)
                         if not poly:
                             break
@@ -2862,6 +2967,8 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                     live_reserved_bytes=budget.reserved_bytes))) from exc
             finally:
                 live.close()
+        carried_live.close()
+        carried_poly = ()
         components = []
         for path, literals, _ in parts:
             if _owned_result and not _component_ids:
@@ -3360,8 +3467,8 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                     native_components[support.support_id] = native_projection(row, budget)
                 stream_counter.add_owned_components(
                     row['components'],
-                    lambda name, sc=row['source_chart_id'], c=row['constraints']: (
-                        sc, _constraint_identity_key(name, c[name]),
+                    lambda name, sc=row['source_chart_id'], c=row['constraints'], memo=plane_identities: (
+                        sc, _constraint_identity_key(name, c[name], memo, arena),
                     ),
                 )
                 supports.append(support)
