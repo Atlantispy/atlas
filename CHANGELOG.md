@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev210 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev210` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Stream `PartitionV2` supports directly through `partition_routing_patch._stream_native_support` in `partition_native_patch.materialise_support`, feeding `RecordRef` instances via `ref._feed_json(write, raw=True)` into the preallocated `4096+size` funded buffer with bounds-before-copy checks, deterministic `resource.reserve` and `raw.release()` cleanup in `finally:`, and `RecordRef.__exit__` borrow retirement on failure.
+
 ## 0.1.0.dev209 - 2026-12-07
 
 - Bump `atlas-tectonics` to `0.1.0.dev209` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).

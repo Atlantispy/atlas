@@ -249,13 +249,25 @@ def materialise_support(view, index):
     """Actual native exact-query handle; caller must not retain all JSON handles."""
     D = _native()
     ref = view.support(index)
-    _size(view, ref, MAX_NATIVE_SUPPORT_BYTES)
-    owned = (view.legacy_record(ref, max_logical_bytes=MAX_NATIVE_SUPPORT_BYTES)
-             if _is_v2(view) else view.legacy_record(ref))
-    result = D._issue(D.DifferentialSupport, owned.value, view.budget)
-    object.__setattr__(result, '_compact_ref', ref)
-    # The index holds this support's id (the digest of these same bytes): the handle need not hash them again.
-    object.__setattr__(result, '_support_id', view.support_id(index))
+    try:
+        size = _size(view, ref, MAX_NATIVE_SUPPORT_BYTES)
+        if _is_v2(view):
+            # Its canonical bytes, streamed: decoding them only to encode the same bytes again is skipped.
+            from atlas_tectonics._private.integration.geometry.partition_routing_patch import (
+                _stream_native_support,
+            )
+            return _stream_native_support(ref, view.support_id(index), size, None, view.budget)
+        owned = view.legacy_record(ref)
+        result = D._issue(D.DifferentialSupport, owned.value, view.budget)
+        object.__setattr__(result, '_compact_ref', ref)
+        # The index holds this support's id (the digest of these same bytes): the handle need not hash them again.
+        object.__setattr__(result, '_support_id', view.support_id(index))
+    except BaseException:
+        # As issue_compact_operand: a failed issue retires its borrow, so the view can close.
+        from atlas_tectonics._private.codecs.record_views import RecordRef
+        if isinstance(ref, RecordRef):
+            ref.__exit__(*sys.exc_info())
+        raise
     return result
 
 

@@ -424,22 +424,35 @@ def _stream_native_support(ref, identity, size, capacity, resource, *, proven=No
     try:
         # Both stream implementations own their walk stack and chunk. The retained
         # lease funds the final bytes. Only the fixed writable buffer overlaps them.
-        _scratch = M._Allocation(resource, 4096+size)
-        raw, position = memoryview(bytearray(size)), 0
-        parts = _iter_ref(ref)
-        try:
-            for piece in parts:
+        # Released on every exit, before the handle is issued or while a failure's traceback is live.
+        with resource.reserve(4096+size, category='compact-mesh-owned'):
+            raw, position = memoryview(bytearray(size)), 0
+            def write(piece, raw=raw):
+                nonlocal position
                 end = position+len(piece)
                 if end > size:
                     raise ValueError('materialised native support length differs')
                 raw[position:end] = piece
                 position = end
-        finally:
-            parts.close()
-        if position != size:
-            raise ValueError('materialised native support length differs')
-        encoded = bytes(raw)
-        del raw, _scratch
+            try:
+                from atlas_tectonics._private.codecs.record_views import RecordRef
+                if isinstance(ref, RecordRef):
+                    # The funded column renderer, not the per-chunk iter_json stream; same bound-before-copy.
+                    ref._feed_json(write, raw=True)
+                else:
+                    parts = _iter_ref(ref)
+                    try:
+                        for piece in parts:
+                            write(piece)
+                    finally:
+                        parts.close()
+                if position != size:
+                    raise ValueError('materialised native support length differs')
+                encoded = bytes(raw)
+            finally:
+                # A failing renderer's traceback can still hold write(); its default view must not reach the buffer.
+                raw.release()
+                del raw, write
         if proven is not None:
             proven[index] = 1
         result = object.__new__(D.DifferentialSupport)
