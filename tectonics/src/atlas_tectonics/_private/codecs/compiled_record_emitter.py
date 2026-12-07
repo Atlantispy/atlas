@@ -1,6 +1,8 @@
 """Stream canonical JSON from immutable in-memory Atlas columns in bounded chunks."""
 
+from hashlib import sha256
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 from numba import njit
@@ -8,7 +10,6 @@ from numba import njit
 from atlas_tectonics._private import numba_cache
 from atlas_tectonics._private.codecs import record_tables as T
 from atlas_tectonics._private.codecs import record_views as V
-from atlas_tectonics.integration.resources import MemoryLimitError
 
 HEX_LUT = np.frombuffer(b"0123456789abcdef", dtype=np.uint8)
 DYADIC_LUT = np.frombuffer(b"1248", dtype=np.uint8)
@@ -675,6 +676,232 @@ def _ro(arr):
     return arr
 
 
+class _ArraysEmitter:
+    """Reusable chunked Numba emitter/hasher holding one bounded scratch and buffer."""
+
+    __slots__ = (
+        "_raw_payloads",
+        "_scratch",
+        "buf",
+        "buf_mv",
+        "cursor",
+        "denominators",
+        "edges",
+        "float_values",
+        "id_bytes",
+        "int_bytes",
+        "int_exponents",
+        "int_fn",
+        "int_modes",
+        "int_offsets",
+        "int_signs",
+        "kinds",
+        "limit",
+        "node_offsets",
+        "numerators",
+        "payloads",
+        "shape_keys",
+        "shape_offsets",
+        "shapes",
+        "st_edge",
+        "st_key",
+        "st_kind",
+        "st_payload",
+        "st_pos",
+        "st_size",
+        "token_bytes",
+        "token_offsets",
+    )
+    _CLEAR_SLOTS = (
+        "buf_mv",
+        "buf",
+        "cursor",
+        "st_kind",
+        "st_payload",
+        "st_size",
+        "st_edge",
+        "st_key",
+        "st_pos",
+        "kinds",
+        "payloads",
+        "shapes",
+        "node_offsets",
+        "edges",
+        "shape_offsets",
+        "shape_keys",
+        "token_offsets",
+        "token_bytes",
+        "int_offsets",
+        "int_signs",
+        "int_modes",
+        "int_exponents",
+        "int_bytes",
+        "id_bytes",
+        "numerators",
+        "denominators",
+        "float_values",
+        "int_fn",
+        "_raw_payloads",
+    )
+
+    def __init__(self, arrays, int_fn, scratch, limit):
+        self.limit = limit
+        self._scratch = scratch
+        try:
+            self.kinds = _ro(arrays["node.kind"])
+            self.payloads = _index_bytes(arrays["node.payload"])
+            self.shapes = _index_bytes(arrays["node.shape"])
+            self.node_offsets = _ro(arrays["node.offset"])
+            self.edges = _index_bytes(arrays["edge.child"])
+            self.shape_offsets = _ro(arrays["shape.offset"])
+            self.shape_keys = _index_bytes(arrays["shape.key"])
+            self.token_offsets = _ro(arrays["token.offset"])
+            self.token_bytes = _ro(arrays["token.bytes"])
+            self.int_offsets = _ro(arrays["int.offset"])
+            self.int_signs = _ro(arrays["int.sign"])
+            self.int_modes = _ro(arrays["int.mode"])
+            self.int_exponents = _ro(arrays["int.exponent"])
+            self.int_bytes = _ro(arrays["int.bytes"])
+            self.id_bytes = _ro(arrays["id.bytes"])
+            self.numerators = _index_bytes(arrays["q.numerator"])
+            self.denominators = _index_bytes(arrays["q.denominator"])
+            self.float_values = arrays["float.value"]
+            self.int_fn = int_fn
+            self._raw_payloads = _ro(arrays["node.payload"])
+
+            depth_slots = T.MAX_DEPTH + 1
+            self.buf = np.empty(limit, dtype=np.uint8)
+            self.buf_mv = memoryview(self.buf)
+            self.cursor = np.zeros(8, dtype=np.int64)
+            self.st_kind = np.empty(depth_slots, dtype=np.int64)
+            self.st_payload = np.empty(depth_slots, dtype=np.int64)
+            self.st_size = np.empty(depth_slots, dtype=np.int64)
+            self.st_edge = np.empty(depth_slots, dtype=np.int64)
+            self.st_key = np.empty(depth_slots, dtype=np.int64)
+            self.st_pos = np.empty(depth_slots, dtype=np.int64)
+        except BaseException:
+            self.close()
+            raise
+
+    @classmethod
+    def try_open(cls, arrays, int_fn, budget, limit=T.CHUNK):
+        if limit < 256:
+            return None
+        for name in _INDEX_COLUMNS:
+            arr = arrays[name]
+            if arr.itemsize > 4 or not arr.flags.c_contiguous:
+                return None
+        lim = min(limit, T.CHUNK)
+        scratch = V._OptionalScratch(budget, lim + 16384, "record-workspace")
+        if not scratch.admitted:
+            return None
+        return cls(arrays, int_fn, scratch, lim)
+
+    def close(self):
+        try:
+            buf_mv = getattr(self, "buf_mv", None)
+            if buf_mv is not None:
+                buf_mv.release()
+                del buf_mv
+        finally:
+            for slot in self._CLEAR_SLOTS:
+                setattr(self, slot, None)
+            self._scratch = None
+
+    def emit(self, node_index, write, check, extra_check=None):
+        node_index = int(node_index)
+        limit = self.limit
+        self.cursor.fill(0)
+        try:
+            while True:
+                pos, rc, extra = _emit_chunk(
+                    node_index,
+                    self.buf,
+                    self.cursor,
+                    self.st_kind,
+                    self.st_payload,
+                    self.st_size,
+                    self.st_edge,
+                    self.st_key,
+                    self.st_pos,
+                    self.kinds,
+                    self.payloads,
+                    self.shapes,
+                    self.node_offsets,
+                    self.edges,
+                    self.shape_offsets,
+                    self.shape_keys,
+                    self.token_offsets,
+                    self.token_bytes,
+                    self.int_offsets,
+                    self.int_signs,
+                    self.int_modes,
+                    self.int_exponents,
+                    self.int_bytes,
+                    self.id_bytes,
+                    self.numerators,
+                    self.denominators,
+                    HEX_LUT,
+                    DYADIC_LUT,
+                    T.NULL,
+                    T.BOOL,
+                    T.INTEGER,
+                    T.FLOAT,
+                    T.TEXT,
+                    T.IDENT,
+                    T.HEX,
+                    T.ARRAY,
+                    T.OBJECT,
+                    T.RATIONAL,
+                    NODE_CHECK_INTERVAL,
+                )
+                if extra_check is not None:
+                    extra_check()
+                check()
+                if pos > 0:
+                    with self.buf_mv[:pos] as chunk:
+                        write(chunk)
+                if rc == RC_DONE:
+                    break
+                elif rc in (RC_FLUSH, RC_YIELD_CHECK):
+                    continue
+                elif rc == RC_BIGINT:
+                    val = self.int_fn(int(self._raw_payloads[extra]))
+                    raw = T.canonical(val)
+                    if len(raw) <= limit:
+                        write(raw)
+                    else:
+                        with memoryview(raw) as mv:
+                            for at in range(0, len(raw), limit):
+                                if extra_check is not None:
+                                    extra_check()
+                                check()
+                                with mv[at : at + limit] as chunk:
+                                    write(chunk)
+                    del raw
+                elif rc == RC_FLOAT:
+                    raw = T.canonical(float(self.float_values[extra]))
+                    write(raw)
+                    del raw
+                else:
+                    raise RuntimeError(f"unexpected record emitter result {rc}")
+        except BaseException:
+            self.close()
+            raise
+
+    def hash_node(self, node_index, check, extra_check=None):
+        digest = sha256()
+        total = 0
+
+        def feed(chunk):
+            nonlocal total
+            digest.update(chunk)
+            total += len(chunk)
+
+        self.emit(node_index, feed, check, extra_check=extra_check)
+        return digest.hexdigest(), total
+
+
 def emit_memory_record_to_sink(view, node_index, out, limit, write, check):
     """Pre-first-byte admission, then stream via compiled emitter.
 
@@ -690,119 +917,25 @@ def emit_memory_record_to_sink(view, node_index, out, limit, write, check):
     # not allocate a full output chunk per field.
     if node_index != view._root and int(arrays["node.length"][node_index]) < limit:
         return False
-    if any(arrays[name].itemsize > 4 or not arrays[name].flags.c_contiguous for name in _INDEX_COLUMNS):
-        return False
     # Admission must finish before the sink sees the pending prefix.
-    scratches = []
-    try:
-        scratches.append(T.Scratch(view.scope.run_budget, limit + 16384))
-        kinds = _ro(arrays["node.kind"])
-        payloads = _index_bytes(arrays["node.payload"])
-        shapes = _index_bytes(arrays["node.shape"])
-        node_offsets = _ro(arrays["node.offset"])
-        edges = _index_bytes(arrays["edge.child"])
-        shape_offsets = _ro(arrays["shape.offset"])
-        shape_keys = _index_bytes(arrays["shape.key"])
-        token_offsets = _ro(arrays["token.offset"])
-        token_bytes = _ro(arrays["token.bytes"])
-        int_offsets = _ro(arrays["int.offset"])
-        int_signs = _ro(arrays["int.sign"])
-        int_modes = _ro(arrays["int.mode"])
-        int_exponents = _ro(arrays["int.exponent"])
-        int_bytes = _ro(arrays["int.bytes"])
-        id_bytes = _ro(arrays["id.bytes"])
-        numerators = _index_bytes(arrays["q.numerator"])
-        denominators = _index_bytes(arrays["q.denominator"])
-        float_values = arrays["float.value"]
-
-        depth_slots = T.MAX_DEPTH + 1
-        buf = np.empty(limit, dtype=np.uint8)
-        buf_mv = memoryview(buf)
-        cursor = np.zeros(8, dtype=np.int64)
-        st_kind = np.empty(depth_slots, dtype=np.int64)
-        st_payload = np.empty(depth_slots, dtype=np.int64)
-        st_size = np.empty(depth_slots, dtype=np.int64)
-        st_edge = np.empty(depth_slots, dtype=np.int64)
-        st_key = np.empty(depth_slots, dtype=np.int64)
-        st_pos = np.empty(depth_slots, dtype=np.int64)
-    except MemoryLimitError:
-        del scratches
+    emitter = _ArraysEmitter.try_open(
+        arrays, view._int, view.scope.run_budget, limit
+    )
+    if emitter is None:
         return False
+    try:
+        if out:
+            view._check()
+            check()
+            write(out)
+            out.clear()
+        emitter.emit(node_index, write, check, extra_check=view._check)
+        return True
+    finally:
+        emitter.close()
 
-    if out:
-        view._check()
-        check()
-        write(out)
-        out.clear()
 
-    while True:
-        pos, rc, extra = _emit_chunk(
-            node_index,
-            buf,
-            cursor,
-            st_kind,
-            st_payload,
-            st_size,
-            st_edge,
-            st_key,
-            st_pos,
-            kinds,
-            payloads,
-            shapes,
-            node_offsets,
-            edges,
-            shape_offsets,
-            shape_keys,
-            token_offsets,
-            token_bytes,
-            int_offsets,
-            int_signs,
-            int_modes,
-            int_exponents,
-            int_bytes,
-            id_bytes,
-            numerators,
-            denominators,
-            HEX_LUT,
-            DYADIC_LUT,
-            T.NULL,
-            T.BOOL,
-            T.INTEGER,
-            T.FLOAT,
-            T.TEXT,
-            T.IDENT,
-            T.HEX,
-            T.ARRAY,
-            T.OBJECT,
-            T.RATIONAL,
-            NODE_CHECK_INTERVAL,
-        )
-        view._check()
-        check()
-        if pos > 0:
-            write(buf_mv[:pos])
-        if rc == RC_DONE:
-            break
-        elif rc in (RC_FLUSH, RC_YIELD_CHECK):
-            continue
-        elif rc == RC_BIGINT:
-            val = view._int(int(arrays["node.payload"][extra]))
-            raw = T.canonical(val)
-            if len(raw) <= limit:
-                write(raw)
-            else:
-                mv = memoryview(raw)
-                for at in range(0, len(raw), limit):
-                    view._check()
-                    check()
-                    write(mv[at : at + limit])
-        elif rc == RC_FLOAT:
-            raw = T.canonical(float(float_values[extra]))
-            write(raw)
-        else:
-            raise RuntimeError(f"unexpected record emitter result {rc}")
-    del scratches
-    return True
+cast(Any, emit_memory_record_to_sink).open_hasher = _ArraysEmitter.try_open
 
 
 def warm_signature():

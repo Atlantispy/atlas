@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev223 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev223` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Extract reusable `_ArraysEmitter` in `compiled_record_emitter.py`, refactor `emit_memory_record_to_sink` onto it, scope scratch-backed chunk `memoryview` slices across sink calls, and expose `emit_memory_record_to_sink.open_hasher` for streaming canonical hashing of in-memory packed records.
+
 ## 0.1.0.dev222 - 2026-12-07
 
 - Bump `atlas-tectonics` to `0.1.0.dev222` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
