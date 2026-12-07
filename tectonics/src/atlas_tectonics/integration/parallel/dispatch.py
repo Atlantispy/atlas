@@ -1897,6 +1897,8 @@ class BatchParallelSession(InterfaceParallelSession):
         self.rows, self._origin = deque(maxlen=BATCH_ROWS), time.perf_counter()
         # Process CPU of the parent, all its threads, over the same intervals as seconds['waited'].
         self.wait_cpu = 0.0
+        # Set by every batch completion, so a claim wait wakes for any worker, not only its own.
+        self._any_done = threading.Event()
         # Workers' exact_gmp counters, summed over the finished batches whose report carried them:
         # [batches finished, batches that reported, their sums]. A batch that did not report is
         # missing from the sums, never a zero in them.
@@ -2562,7 +2564,8 @@ class BatchParallelSession(InterfaceParallelSession):
                     clock[3] = time.perf_counter()-origin
 
             batch['dispatch'].submit(self.pool, timed_run)
-            batch['dispatch']._future.add_done_callback(lambda _future, event=child.done: event.set())
+            batch['dispatch']._future.add_done_callback(
+                lambda _future, event=child.done, any_done=self._any_done: (event.set(), any_done.set()))
         except BaseException:
             if batch is None or not any(held is batch for held in self.batches):
                 fit.release()
@@ -2640,7 +2643,7 @@ class BatchParallelSession(InterfaceParallelSession):
             begun, cpu = time.perf_counter(), time.process_time()
             if clock[1] is None:
                 clock[1] = begun-self._origin
-            event.wait(1)
+            self._any_done.wait(1)
             self.waits += 1
             waited, cpu = time.perf_counter()-begun, time.process_time()-cpu
             clock[0] += waited
@@ -2652,6 +2655,8 @@ class BatchParallelSession(InterfaceParallelSession):
                 bucket['waits'] += 1
                 bucket['wait_cpu'] += cpu
             self._heartbeat()
+            # Cleared before on_wait()'s scan, so a completion after it still wakes the next wait.
+            self._any_done.clear()
             on_wait = self._pass_callback(wait_pass, 'on_wait')
             if on_wait is not None:
                 # The scheduler may start further batches while this thread only waits.

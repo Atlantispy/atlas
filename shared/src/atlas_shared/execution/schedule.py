@@ -69,6 +69,7 @@ from atlas_shared.machine.resources_monitor import Timings
 
 HANDBACK_MAX_SCALE = 32.0
 SCALE = (0.25, 2.0)  # bounds of that rescaling
+HANDBACK_MIN_SCALE = 0.5  # hand-back floor: the class estimate is already the lower quartile
 PROBATION = 3        # finished batches before the realised saving may stop the schedule
 REPLAN = 64          # requests the parent passes before a declined plan is looked at again
 BACKOFF = 16         # a plan declined again and again is looked at this many times less often
@@ -529,8 +530,8 @@ class Schedule:
 
     def _rescale(self):
         figure = self._times.figure((self.family, 'worker', 'slowdown'))
-        maximum = SCALE[1] if self._cutoff() is None else HANDBACK_MAX_SCALE
-        self.scale = 1.0 if figure is None else min(maximum, max(SCALE[0], figure))
+        minimum, maximum = SCALE if self._cutoff() is None else (HANDBACK_MIN_SCALE, HANDBACK_MAX_SCALE)
+        self.scale = 1.0 if figure is None else min(maximum, max(minimum, figure))
 
     def _on_wait(self):
         if self._fill is not None:
@@ -815,12 +816,14 @@ class Schedule:
         Returns the seconds until the parent reaches the first owed row that is kept, or None.
         """
         now = arrival = self.clock()
+        # Keep at least a rated batch's worth of reach, or each returned row goes back alone.
+        floor = RATED*self.target if self._cutoff() is not None else 0.0
         for position, entry in enumerate(self.ahead, self.position):
             if not self.pending:
                 break
             if position == self.pending[0][1]:
                 price = self._price_member(entry, self.pending[0][2])
-                if position > self.position and arrival-now >= lead+entry[1]+(price[4] if price else 0.0):
+                if position > self.position and arrival-now >= max(floor, lead+entry[1]+(price[4] if price else 0.0)):
                     return arrival-now
                 self._release_row(session, 'lead-time frontier')
                 self._again = None
@@ -883,6 +886,7 @@ class Schedule:
                 break
             # A batch of owed rows is back before the parent reaches its first row, or is that row alone.
             chosen, contributions, shared, size, cost, prefix_sum = [], [], set(), 0, 0.0, 0.0
+            short = False
             try:
                 for row in self.pending:
                     entry = row[0]
@@ -892,6 +896,7 @@ class Schedule:
                     if not self._batch_fits(len(chosen), size, added, cost, prefix_sum, expected, pref, job_limit):
                         break
                     if chosen and reach is not None and lead+cost+prefix_sum+expected+pref > reach:
+                        short = True
                         break
                     chosen.append(row)
                     contributions.append((plain, exact, pref, high, expected, avoided))
@@ -907,6 +912,11 @@ class Schedule:
                 return False
             if not chosen:
                 return self._recover(session, 'hand-back transport refused', 'the owed head cannot fit one batch')
+            if short and reach is not None and cost-max(0.0, lead+cost+prefix_sum-reach)-self.transfer < self.worth:
+                # A reach-cut fragment does not pay its hand-over: the parent runs its head.
+                self._release_row(session, 'lead-time frontier')
+                self._again = None
+                continue
             members = [row[0] for row in chosen]
             prefix, high = prefix_sum, sum(row[3] for row in contributions)    # cost was summed as they were chosen
             timeout = min(self.timeout, max(120.0, self.startup+4*max(1.0, self.scale)*high))

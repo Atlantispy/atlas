@@ -203,6 +203,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev204 - 2026-12-07
+
+- Bump `atlas-shared` to `0.1.19` and `atlas-tectonics` to `0.1.0.dev204` (`shared/pyproject.toml`, `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Wake `BatchParallelSession.claim` on any sibling worker completion via a session-wide `_any_done` event (`dispatch.py`), eliminating the 1-second worker-refill quantisation while preserving adoption order, `waited` accounting, and budgets.
+- Reduce moving-interface hand-back churn (`atlas_shared.execution.schedule.py`, `selection.py`): floor cutoff hand-back rescaling at `HANDBACK_MIN_SCALE = 0.5`, enforce a `RATED * target` minimum frontier reach under cutoffs, release sub-`worth` reach-cut fragments to the parent (`lead-time frontier`), and set `KEPT_INTERFACE_BATCH_JOBS = 128` for standard `20 s` / `512`-job kept interface passes while preserving explicit overrides.
+
 ## 0.1.0.dev203 - 2026-12-07
 
 - Bump `atlas-shared` to `0.1.18` and `atlas-tectonics` to `0.1.0.dev203` (`README.md`, `tectonics/README.md`, `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`).
