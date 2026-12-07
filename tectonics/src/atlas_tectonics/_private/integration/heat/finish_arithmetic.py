@@ -34,6 +34,26 @@ def rational(value):
     return G.mpq(value.numerator, value.denominator)
 
 
+def tree_sum(count, item, zero, check=None):
+    """Exact sum of ``item(0)..item(count-1)``, halves first, depth first.
+
+    For exact rationals only, where grouping cannot change the value. Wide
+    terms stay narrow for longer than in a running sum, and at most about
+    log2(count) partial sums are live. ``check`` runs before each addition.
+    correction_owned._Arithmetic._tree is the funded-arena form of the same split.
+    """
+    def fold(lo, hi):
+        if hi-lo == 1:
+            return item(lo)
+        mid = (lo+hi)//2
+        left = fold(lo, mid)
+        right = fold(mid, hi)
+        if check is not None:
+            check()
+        return left+right
+    return fold(0, count) if count else zero
+
+
 def feasible_scalar(predicate):
     G = exact_library()
     history = []
@@ -223,20 +243,23 @@ def paired_global_balance(final_energy, loaded_energy, physical_faces, *, cancel
             raise CancelledError('Exact paired global balance cancelled')
 
     check()
-    total, outward = G.mpq(0), G.mpq(0)
+    total = G.mpq(0)
     for energy, load in zip(final_energy, loaded_energy, strict=True):
         check()
         total += rational(energy)-rational(load)
-    interior_count = boundary_count = 0
+    exits = []
+    interior_count = 0
     for i, j, amount in physical_faces:
         check()
         # Validate exact/finiteness even for interior values; do not accumulate.
         amount = rational(amount)
         if j is None:
-            outward += amount
-            boundary_count += 1
+            exits.append(amount)
         else:
             interior_count += 1
+    boundary_count = len(exits)
+    # Exterior transfers have unrelated wide denominators: pairwise sums keep them narrow.
+    outward = tree_sum(boundary_count, exits.__getitem__, G.mpq(0), check)
     check()
     return dict(total=total+outward, outward=outward, interior_faces=interior_count,
                 boundary_faces=boundary_count)

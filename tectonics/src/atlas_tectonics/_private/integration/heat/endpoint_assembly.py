@@ -21,6 +21,8 @@ from fractions import Fraction as Q
 import json
 import sys
 
+from atlas_tectonics._private.integration.heat.finish_arithmetic import tree_sum
+from atlas_tectonics._private.integration.heat.rational_decimal_kernel import dec
 from atlas_tectonics._private.private_heat_decimal_sparse_core_r1 import CallerInventory, OwnedSolve, RoundedFace, RoundedSystem
 
 
@@ -117,12 +119,6 @@ def _q(value, gmp):
     return gmp.mpq(value.numerator, value.denominator)
 
 
-def _dec(value):
-    # Exact same conversion and quotient as the frozen helper. In particular,
-    # never format giant integer parts as decimal strings (4300-digit limit).
-    return D(int(value.numerator))/D(int(value.denominator))
-
-
 def _check(cancel):
     if cancel is not None and cancel():
         raise CancelledError('Certified interval assembly cancelled')
@@ -141,10 +137,11 @@ def _boundary_signature(boundary, gmp, cancel):
     return tuple(sorted(result))
 
 
-def _rounded(bounds, label, gmp):
+def _rounded(bounds, label, gmp, cancel=None):
+    # dec: the same Decimal, tuple and flags as Decimal(n)/Decimal(d) in the current context.
     lo, hi = bounds
-    lower = _dec(lo)
-    upper = lower if lo == hi else _dec(hi)    # an equal pair is decoded once
+    lower = dec(lo, cancelled=cancel)
+    upper = lower if lo == hi else dec(hi, cancelled=cancel)    # an equal pair is decoded once
     if not lower.is_finite() or not upper.is_finite() or lower != upper:
         raise UnresolvedRounding(label+': endpoint Decimal-80 rounding differs or is nonfinite')
     if lo == hi:
@@ -167,6 +164,22 @@ def _scale(bounds, value):
 
 def _add(left, right):
     return (left[0]+right[0], left[1]+right[1])
+
+
+def _defer(terms, bounds):
+    # Exact terms are summed once, at the end. The upper list exists only once a term is a proper interval.
+    lo, hi = bounds
+    if terms[1] is None and lo != hi:
+        terms[1] = terms[0][:]
+    terms[0].append(lo)
+    if terms[1] is not None:
+        terms[1].append(hi)
+
+
+def _fold(terms, zero, cancel):
+    check = lambda: _check(cancel)
+    lower = tree_sum(len(terms[0]), terms[0].__getitem__, zero, check)
+    return lower, lower if terms[1] is None else tree_sum(len(terms[1]), terms[1].__getitem__, zero, check)
 
 
 def assemble(rows, cell_count, boundary, *, witness, budget,
@@ -205,8 +218,9 @@ def _assemble(rows, cell_count, boundary, *, witness, cancel, gmp):
     with localcontext() as context:
         context.prec, context.rounding = 80, ROUND_HALF_EVEN
         zero = (gmp.mpq(0), gmp.mpq(0))
+        exact_boundary = {key: value for key, _, value, _ in boundary_identity}
         op = [{} for _ in range(cell_count)]
-        wall = [zero for _ in range(cell_count)]
+        wall = [[[], None] for _ in range(cell_count)]
         certified_rows, face_ids = [], set()
         for row in rows:
             _check(cancel)
@@ -219,28 +233,33 @@ def _assemble(rows, cell_count, boundary, *, witness, cancel, gmp):
                 _check(cancel)
                 kind, index = key
                 bounds = tuple(_q(value, gmp) for value in row['bounds'][key])
-                weights.append((key, _rounded(bounds, 'face '+fid, gmp)))
+                weights.append((key, _rounded(bounds, 'face '+fid, gmp, cancel)))
                 for owner, sign in owners:
                     _check(cancel)
                     if kind == 'cell':
-                        op[owner][index] = _add(op[owner].get(index, zero), _scale(bounds, sign))
+                        terms = op[owner].get(index)
+                        if terms is None:
+                            terms = op[owner][index] = [[], None]
+                        _defer(terms, _scale(bounds, sign))
                     else:
-                        wall[owner] = _add(wall[owner], _scale(bounds, sign*_q(boundary[index][1], gmp)))
+                        _defer(wall[owner], _scale(bounds, sign*exact_boundary[index]))
             certified_rows.append(CertifiedFace(fid, owners, tuple(weights)))
         rounded_op = []
         for i, row in enumerate(op):
             entries = []
             for j in sorted(row):
                 _check(cancel)
-                bounds = row[j]
+                bounds = _fold(row.pop(j), zero[0], cancel)
                 if bounds == zero:
                     continue
-                entries.append((j, _rounded(bounds, 'operator '+str((i, j)), gmp)))
+                entries.append((j, _rounded(bounds, 'operator '+str((i, j)), gmp, cancel)))
             rounded_op.append(tuple(entries))
         rounded_wall = []
-        for i, bounds in enumerate(wall):
+        for i, terms in enumerate(wall):
             _check(cancel)
-            rounded_wall.append(_rounded(bounds, 'wall '+str(i), gmp))
+            bounds = _fold(terms, zero[0], cancel)
+            terms.clear()
+            rounded_wall.append(_rounded(bounds, 'wall '+str(i), gmp, cancel))
         return CertifiedAssembly(cell_count, tuple(rounded_op), tuple(rounded_wall), tuple(certified_rows),
             sum(map(len, rounded_op)), context_signature(context), boundary_identity,
             witness_json)

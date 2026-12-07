@@ -147,30 +147,28 @@ def _settle(owner, graph, cancel):
 
 
 
-_GMP_RESIDUAL_BITS = 12275   # set from check 3: GMP rationals are slower below this width, faster from it up
+def _flux(faces, exact, count, cancel):
+    """Each cell's exact net face transfer: +amount from i, -amount into j.
+
+    ``exact`` holds the ledger's transfers as backend rationals, in face order.
+    Built once and shared by both residuals; one cell's partials live at a time.
+    """
+    incident = [[] for _ in range(count)]
+    for at, (i, j, _) in enumerate(faces):
+        incident[i].append(at)
+        if j is not None:
+            incident[j].append(~at)
+
+    def term(cell):
+        return lambda k: exact[cell[k]] if cell[k] >= 0 else -exact[~cell[k]]
+    zero = A.rational(0)
+    return [A.tree_sum(len(cell), term(cell), zero, lambda: _cancel(cancel)) for cell in incident]
 
 
-def _residual(energy, faces, load):
-    # A cell's sum moves to GMP rationals once its denominator reaches the measured crossover.
-    # Both forms are canonical, so the Fractions returned are the same values either way.
-    q, wide = A.rational, _GMP_RESIDUAL_BITS
-    values = [e-b for e, b in zip(energy, load, strict=True)]
-    for i, j, amount in faces:
-        native = None
-        for k, sign in ((i, 1), (j, -1)):
-            if k is None:
-                continue
-            value = values[k]
-            if type(value) is Q and value.denominator.bit_length() < wide:
-                values[k] = value+amount if sign > 0 else value-amount
-                continue
-            if native is None:
-                native = q(amount)
-            if type(value) is Q:
-                value = q(value)
-            values[k] = value+native if sign > 0 else value-native
-    # Pick 1b: mpq is in lowest terms with a positive denominator, so no second reduction.
-    return [v if type(v) is Q else reduced_fraction(v) for v in values]
+def _residual(energy, load, flux):
+    # mpq is in lowest terms with a positive denominator, so no second reduction.
+    q = A.rational
+    return [reduced_fraction(q(e)-q(b)+f) for e, b, f in zip(energy, load, flux, strict=True)]
 
 
 def singleton_rows(prepared, *, cancel=None):
@@ -354,9 +352,12 @@ def _solve(prepared, old, capacity, dt, source, *, target, budget, workspace,
     _cancel(cancel)
     temperature = [e/c for e, c in zip(energy, cap, strict=True)]
     _observe(observe, 'low-before-physical-ledger')
-    raw, faces = L.ledger(prepared, temperature, delta, cancel=cancel)
-    balance = _residual(energy, faces, load)
-    if max(map(abs, balance)) > absolute_target:
+    exact = []
+    raw, faces = L.ledger(prepared, temperature, delta, cancel=cancel, exact=exact)
+    flux = _flux(faces, exact, nc, cancel)
+    del exact
+    balance = _residual(energy, load, flux)
+    if any(abs(value) > absolute_target for value in balance):    # the max test, without comparing residuals to each other
         raise ValueError('Reconstructed physical ledger failed unchanged algebraic target')
     _cancel(cancel)
     public_energy = list(map(float, energy))
@@ -364,7 +365,7 @@ def _solve(prepared, old, capacity, dt, source, *, target, budget, workspace,
     if not all(math.isfinite(value) and lower <= Q(value) <= upper for value in public_temperature):
         raise ValueError('Actual public stock/capacity outside exact loaded bounds; no clipping')
     public_exact = list(map(Q, public_energy))    # o1 (C18): one exact conversion, read-only below
-    public_balance = _residual(public_exact, faces, load)
+    public_balance = _residual(public_exact, load, flux)
     source_energy = delta*sum(src)
     global_balance = A.paired_global_balance(public_exact, load, faces, cancel=cancel)
     outward = Q(global_balance['outward'])

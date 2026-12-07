@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev216 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev216` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Speed up the LOW heat predictor's exact arithmetic (W5-4a), with identical results: `finish_arithmetic.tree_sum` adds exact rationals in halves, depth first; `endpoint_assembly._assemble` sums each operator and wall entry's exact terms once and rounds with `rational_decimal_kernel.dec`; `low_geometry_kernel.ledger` computes conducted transfers in the selected backend's rationals (Fractions on the Python route); `private_heat_low_solver_kernel_r5` builds each cell's net face transfer once for both residuals and tests the residual target cell by cell; `paired_global_balance` sums exterior transfers with `tree_sum`. On the saved dev213 inputs `LOW.solve` takes 11.3 s instead of 29.2 s (IV1) and 23.6 s instead of 77.6 s (IV2).
+
 ## 0.1.0.dev215 - 2026-12-07
 
 - Construct prescribed-power heat face rows in the caller. Workers still receive the boundary geometry needed to reconstruct other faces. On the mixed 36-face grid, workers handled 24 faces and the complete ordered results matched serial reconstruction.

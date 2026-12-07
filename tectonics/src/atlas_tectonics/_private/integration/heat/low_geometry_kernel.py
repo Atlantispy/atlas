@@ -64,8 +64,24 @@ def prepare_geometry(geometry, conductivity, boundary, *, cancel=None):
                 face_ids=list(face_ids), geometry_id=geometry.geometry_id)
 
 
-def ledger(prepared, temperature, dt, *, cancel=None):
-    """Exact original E/C face transfers, same order as frozen LOW r5."""
+def ledger(prepared, temperature, dt, *, cancel=None, exact=None):
+    """Exact original E/C face transfers, same order as frozen LOW r5.
+
+    Conducted transfers are computed in the selected backend's rationals (on
+    the Python route, Fractions as before) and returned as the same reduced
+    Fractions. A caller's ``exact`` list also receives each face's transfer as
+    that backend rational, in face order.
+    """
+    from atlas_shared.exact.exact_arithmetic import reduced_fraction
+
+    from atlas_tectonics._exact_runtime import selected
+    G = selected.library()
+    if G is None:
+        rational = finish = lambda value: value
+    else:
+        rational, finish = (lambda value: G.mpq(value.numerator, value.denominator)), reduced_fraction
+    dt = Q(dt)
+    step, cells = rational(dt), [rational(value) for value in temperature]
     raw, faces = [], []
     for row in prepared['rows']:
         _check(cancel)
@@ -73,13 +89,18 @@ def ledger(prepared, temperature, dt, *, cancel=None):
         kind, fid = row['kind'], row['face_id']
         if kind == 'interior':
             j = row['owners'][1][0]
-            amount = dt*row['conductance']*(temperature[i]-temperature[j])
+            native = step*rational(row['conductance'])*(cells[i]-cells[j])
+            amount = finish(native)
         elif kind == 'temperature':
             j = None
-            amount = dt*row['conductance']*(temperature[i]-Q(prepared['boundary'][fid][1]))
+            native = step*rational(row['conductance'])*(cells[i]-rational(Q(prepared['boundary'][fid][1])))
+            amount = finish(native)
         else:
             j = None
             amount = dt*Q(prepared['boundary'][fid][1])
+            native = rational(amount)
+        if exact is not None:
+            exact.append(native)
         raw.append([(owner, owner_sign, amount if owner == i else -amount)
                     for owner, owner_sign in row['owners']])
         faces.append((i, j, amount))
