@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev214 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev214` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Share exterior-wall constraint facts across supports (`differential_ale.py`, W5-3a): `_literal` reuses error-free facts by constraint DAG node and plate rotation, resolving each constraint field once; facts that hold an error stay per literal. The `field` and `node` tables are funded in 256 KiB chunks (cap 32 MiB) on the pass budget, a declined chunk only stops further sharing, and the funding is released on normal, error and failed-cleanup exits. On the saved dev213 partitions, wall events plus interface groups take 0.73 s instead of 8.11 s (IV1) and 2.97 s instead of 36.80 s (IV2), with identical events and groups.
+
 ## 0.1.0.dev213 - 2026-12-07
 
 - Bump `atlas-shared` to `0.1.21` and `atlas-tectonics` to `0.1.0.dev213` (`shared/pyproject.toml`, `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).

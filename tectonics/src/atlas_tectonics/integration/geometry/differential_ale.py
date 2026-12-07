@@ -13,6 +13,7 @@ neighbour transfer.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from collections import deque
+from contextlib import ExitStack
 from fractions import Fraction as Q
 from itertools import islice, product
 from time import perf_counter
@@ -113,14 +114,44 @@ def _held(value):
     return value
 
 
-def _wall_cache():
-    """One exterior routing pass's facts of its supports: read by the wall events, then by the interface groups."""
-    return dict(omega={}, face={}, literal={})
+_MEMO_ENTRY_BYTES = 512        # one field or node entry: key and value tuples and the dict slot; facts are shared
+_MEMO_CHUNK_BYTES = 256 << 10
+_MEMO_MAX_BYTES = 32 << 20
+
+
+def _wall_cache(budget=None) -> dict[str, Any]:
+    """One exterior routing pass's facts of its supports: read by the wall events, then by the interface groups.
+
+    With a budget, facts are also shared across supports by constraint node (``field``, ``node``), funded in
+    chunks; a declined chunk only stops further sharing, never a query.
+    """
+    return dict(omega={}, face={}, literal={}, field={}, node={},
+                fund=[] if budget is None else [ExitStack(), budget, 0, 0])
 
 
 def _forget(cache):
+    fund = cache.get('fund')
+    if fund:
+        fund[0].close()
     for table in cache.values():
         table.clear()
+
+
+def _remember(cache, table, key, value):
+    fund = cache['fund']
+    if not fund:
+        return
+    stack, budget, room, held = fund
+    if room < _MEMO_ENTRY_BYTES:
+        if budget is None:
+            return
+        if held >= _MEMO_MAX_BYTES or not stack.enter_context(
+                budget.try_reserve(_MEMO_CHUNK_BYTES, category='differential-wall-literal-memo')):
+            fund[1] = None      # full: what is shared stays funded until _forget; nothing more is added
+            return
+        room, held = room+_MEMO_CHUNK_BYTES, held+_MEMO_CHUNK_BYTES
+    fund[2:] = room-_MEMO_ENTRY_BYTES, held
+    cache[table][key] = value
 
 
 def _rigid_identity(path):
@@ -152,7 +183,36 @@ def _literal(row, name, omega, cache, first):
     fact = cache['literal'].get(token)
     if fact is not None:
         return fact
-    constraint_owner = owned_constraint(row['constraints'][name])
+    raw = row['constraints'][name]
+    ref = raw._constraints_ref if type(raw) is _ConstraintRef and cache['fund'] else None
+    if ref is None or ref._view is None:
+        return _new_literal(raw, None, token, omega, cache, first)
+    # Supports share one constraint DAG: a node is one constraint, whose error-free facts depend only on omega.
+    # id(): the pass's rows hold their constraint views for longer than this cache lives.
+    at = id(ref._view), ref.index, raw._name
+    node = cache['field'].get(at)
+    if node is not None:
+        return _shared_literal((*node, omega), token, cache, first) or _new_literal(
+            raw, (*node, omega), token, omega, cache, first)
+    with ref.field(raw._name) as target:
+        node = id(target._view), target.index
+        _remember(cache, 'field', at, node)
+        return _shared_literal((*node, omega), token, cache, first) or _new_literal(
+            target, (*node, omega), token, omega, cache, first)
+
+
+def _shared_literal(node, token, cache, first):
+    # A groups-made fact of a moving ray edge holds no path, so it is kept apart (False) from first reads.
+    fact = cache['node'].get((*node, True))
+    if fact is None and not first:
+        fact = cache['node'].get((*node, False))
+    if fact is not None:
+        cache['literal'][token] = fact
+    return fact
+
+
+def _new_literal(source, node, token, omega, cache, first):
+    constraint_owner = owned_constraint(source)
     try:        # owned while it is inspected, and no longer: a kept error's frames lead back to this one
         constraint = constraint_owner.value
         kind, path = constraint['kind'], None
@@ -171,6 +231,9 @@ def _literal(row, name, omega, cache, first):
     finally:
         del constraint_owner
     fact = cache['literal'][token] = kind, material, path, identity
+    if node is not None and type(material) is not _Raised and type(identity) is not _Raised:
+        # an error is kept only where it was raised (token), so it surfaces at its own literal and reader
+        _remember(cache, 'node', (*node, first or kind != 'moving-ray-edge'), fact)
     return fact
 
 
@@ -473,7 +536,7 @@ def _wall_windows(events, controller):
 
 def _route_exterior_surfaces(components, component_keys, boxes, native_at, excluded_at, boundaries,
                              stocks, streams, *, wall, interface, _parallel=None, _observer=None,
-                             _wall_cleanup=None):
+                             _wall_cleanup=None, budget=None):
     """Measure and route every exterior component surface exactly once.
 
     ``wall(support, key, axis, end)`` and ``interface(support, key, name,
@@ -496,7 +559,7 @@ def _route_exterior_surfaces(components, component_keys, boxes, native_at, exclu
     # Physical fixed-voxel faces. Process each exterior/exterior pair once;
     # native contacts were already measured with solved Q2, never rigid Ω.
     wall_batches = S.open_wall_batches(_observer, components, boxes)
-    wall_cache = _wall_cache()
+    wall_cache = _wall_cache(budget)
     events = _exterior_wall_events(components, component_keys, boxes, native_at, excluded_at, boundaries, wall_cache)
     # Report only: where the wall pass spends the time that is not inside a wall measure. `events` is
     # the metadata generator alone; `windows` also holds the controller's lookahead offers, so the
@@ -560,17 +623,21 @@ def _route_exterior_surfaces(components, component_keys, boxes, native_at, exclu
         raise
     finally:
         try:
-            if _wall_cleanup is not None:
-                _wall_cleanup()
-        finally:
-            if wall_batches is not None:
-                # End of the wall pass, also on an error: every wall worker is confirmed stopped here.
-                begun = perf_counter()
-                wall_batches.close()
-                scheduled += perf_counter()-begun
-            if report is not None:
-                report('fixed-walls:events', events.seconds)
-                report('fixed-walls:schedule', scheduled+windows.seconds-events.seconds)
+            try:
+                if _wall_cleanup is not None:
+                    _wall_cleanup()
+            finally:
+                if wall_batches is not None:
+                    # End of the wall pass, also on an error: every wall worker is confirmed stopped here.
+                    begun = perf_counter()
+                    wall_batches.close()
+                    scheduled += perf_counter()-begun
+                if report is not None:
+                    report('fixed-walls:events', events.seconds)
+                    report('fixed-walls:schedule', scheduled+windows.seconds-events.seconds)
+        except BaseException:
+            _forget(wall_cache)     # a cleanup that fails after the walls: its frames must not keep the funded facts
+            raise
 
     # Moving fan separators need their actual relative speed. Material chart
     # boundaries (including earlier clipped boundaries) move with the material
@@ -1019,7 +1086,7 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
             _funded=_parallel.claim if _parallel is not None and not getattr(_parallel, 'closed', False)
             else getattr(getattr(_observer, 'interface_batches', None), 'claim', None),
             _checkpoint=interface_saves, **pair), save_interface=True),
-        _parallel=_parallel, _observer=_observer, _wall_cleanup=box_owner.close)
+        _parallel=_parallel, _observer=_observer, _wall_cleanup=box_owner.close, budget=budget)
     except BaseException as error:
         # The contacts finished before a failure are kept for the restart; the failure stays the failure.
         if interface_saves is not None:
@@ -1059,4 +1126,4 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
         result['max_native_mask_leaves'] = max_native_mask_leaves
     return A._issue(A.SpatialALEBounds, result, budget, physical_surfaces=streams.physical_surfaces)
 
-from atlas_tectonics._private.integration.geometry.partition_routing_patch import owned_constraint, wall as _compact_wall, exterior_wall as _compact_exterior_wall, interface as _compact_interface
+from atlas_tectonics._private.integration.geometry.partition_routing_patch import _ConstraintRef, owned_constraint, wall as _compact_wall, exterior_wall as _compact_exterior_wall, interface as _compact_interface
