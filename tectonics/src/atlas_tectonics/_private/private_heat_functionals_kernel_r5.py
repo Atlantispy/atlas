@@ -310,10 +310,13 @@ retained rows/proofs. Observers may borrow completed rows only while owner lives
         else:
             shared = 0
         pooled, taken = shared >= 2, 0
-        if pooled:                  # the pool never sees a two-point face; this loop makes them
+        def needs_worker(fid):
+            return fid not in prepared['neumann'] and fid not in prepared['two_point']
+
+        if pooled:
             pool_rows, pool_census, validated = PARALLEL.reconstruct_faces(sys.modules[__name__], prepared,
                 (face['face_id'] for face in payload['faces'] if face['face_id'] in selected
-                 and face['face_id'] not in prepared['two_point']),
+                 and needs_worker(face['face_id'])),
                 budget=budget, cancelled=cancelled, certification_precisions=certification_precisions,
                 work=work, retain=RETAIN, _wanted=wanted)
         else:
@@ -323,7 +326,7 @@ retained rows/proofs. Observers may borrow completed rows only while owner lives
             if fid not in selected:
                 continue
             I.check(cancelled)
-            if pooled and fid not in prepared['two_point']:     # the pool's next row, in this same payload order
+            if pooled and needs_worker(fid):     # the pool's next row, in this same payload order
                 rows.append(pool_rows[taken])
                 census.append(pool_census[taken])
                 taken += 1

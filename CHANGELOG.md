@@ -203,6 +203,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev215 - 2026-12-07
+
+- Construct prescribed-power heat face rows in the caller. Workers still receive the boundary geometry needed to reconstruct other faces. On the mixed 36-face grid, workers handled 24 faces and the complete ordered results matched serial reconstruction.
+
 ## 0.1.0.dev214 - 2026-12-07
 
 - Bump `atlas-tectonics` to `0.1.0.dev214` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
