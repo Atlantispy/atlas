@@ -574,7 +574,22 @@ def _encode_mesh_record(record):
         return output.getvalue()
 
 
-def _validate_mesh_supports(supports, foreign):
+def _validate_mesh_supports(supports, foreign, fields=None):
+    # A PartitionV2 inventory is read in place: the fields foreign() reads and each component's logical id.
+    # A structural refusal there, or a foreign support, leaves the decision to the decoding passes below;
+    # budget, contract and cancellation failures propagate.
+    view = getattr(supports, 'view', None)
+    if fields is not None and view is not None:
+        from atlas_tectonics._private.integration.geometry import (
+            partition_native_patch as P,
+        )
+        if P._is_v2(view):
+            try:
+                component_ids = P.v2_mesh_inventory(view, fields, foreign)
+            except (KeyError, TypeError, V.VolumeError):
+                component_ids = None
+            if component_ids is not None:
+                return component_ids
     # Preserve the original parse-before-validation failure order without
     # retaining a decoded copy of every complete support at the same time.
     # While every support parses and passes, one decode serves the interval
@@ -706,7 +721,8 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
     def foreign(r):
         return ((r.get('current_geometry_id') != b['current_geometry_id'] or r['start_time_s'] != b['time_s'])
                 if static else (r['interval_id'] != b['interval_id'] or r[endpoint+'_time_s'] != b[endpoint+'_time_s']))
-    component_ids = _validate_mesh_supports(supports, foreign)
+    component_ids = _validate_mesh_supports(supports, foreign, ('current_geometry_id', 'start_time_s') if static
+                                            else ('interval_id', endpoint+'_time_s'))
     bounded = {r['cell_id']: r for r in b['cells'] if r['kind'] == 'exterior'}
     support_id = b['support_id'] if static else b[endpoint+'_support_id']
     with budget.reserve(131072+2*funding._snapshot.nbytes+2*len(bounds._json)+
@@ -917,7 +933,8 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
     def foreign(r):
         return ((r.get('current_geometry_id') != b['current_geometry_id'] or r['start_time_s'] != b['time_s'])
                 if static else (r['interval_id'] != b['interval_id'] or r[endpoint+'_time_s'] != b[endpoint+'_time_s']))
-    component_ids = _validate_mesh_supports(supports, foreign)
+    component_ids = _validate_mesh_supports(supports, foreign, ('current_geometry_id', 'start_time_s') if static
+                                            else ('interval_id', endpoint+'_time_s'))
     bounded = {r['cell_id']: r for r in b['cells'] if r['kind'] == 'exterior'}
     support_id = b['support_id'] if static else b[endpoint+'_support_id']
     with budget.reserve(131072+2*funding._snapshot.nbytes+2*len(bounds._json)+

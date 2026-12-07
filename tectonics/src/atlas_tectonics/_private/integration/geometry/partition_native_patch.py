@@ -180,6 +180,34 @@ def v2_carried_supports(view):
                     head = None
 
 
+def v2_mesh_inventory(view, fields, foreign):
+    """A PartitionV2 support inventory read in place: the components' logical cell ids, in support order.
+
+    None when a support is foreign or its components are not a list: the decoding passes decide those.
+    """
+    view.identity()
+    ids = []
+    with view.record._read_batch():
+        for index in range(view.support_count):
+            with view.support(index) as ref:
+                _size(view, ref, MAX_NATIVE_SUPPORT_BYTES)    # the admission materialise_support applies first
+                head = _view_fields(view, ref, fields)
+                try:
+                    if foreign(head.value):
+                        return None
+                finally:
+                    head = None
+                with ref.field('components') as rows:
+                    if rows.kind != 'array':
+                        return None
+                    for k in range(rows.size):
+                        with rows.at(k) as row, row.field('logical_cell_id') as cell:
+                            _size(view, cell, MAX_HEADER_BYTES)
+                            with cell.scalar(max_owned_bytes=MAX_NATIVE_SUPPORT_BYTES) as owned:
+                                ids.append(owned.value)
+    return ids
+
+
 def owned_support_record(support):
     """One owned decoded support, respecting legacy and compact source routes."""
     _native()
