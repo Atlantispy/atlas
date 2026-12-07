@@ -157,19 +157,24 @@ def _minimum_cost(nodes, edges, arena):
     labels = {key: i for i, key in enumerate(nodes)}
     n = len(nodes); source, sink = n, n+1
     adjacency = [[] for _ in range(n+2)]
+    # Arcs per node, counting those never stored: each is still charged as visited.
+    degree = [0]*(n+2)
     balance = [Q(0)]*n
     saved = []
 
     def add(i, j, forward, backward, cost):
         a = [j, len(adjacency[j]), forward, cost]
-        b = [i, len(adjacency[i]), backward, -cost]
-        adjacency[i].append(a); adjacency[j].append(b)
+        degree[i] += 1; degree[j] += 1
+        if forward or backward:    # an arc without capacity either way never gains any
+            b = [i, len(adjacency[i]), backward, -cost]
+            adjacency[i].append(a); adjacency[j].append(b)
         return a
 
     for a, b, low, high, cost in edges:
         i, j = labels[a], labels[b]
         initial = high if cost < 0 else low
-        balance[i] -= initial; balance[j] += initial
+        if initial:
+            balance[i] -= initial; balance[j] += initial
         saved.append(add(i, j, high-initial, initial-low, cost))
     required = Q(0)
     for i, value in enumerate(balance):
@@ -179,15 +184,17 @@ def _minimum_cost(nodes, edges, arena):
             add(i, sink, -value, Q(0), 0)
     arena.keep((*balance, *(v for edge in edges for v in edge[2:4])), 12*(n+len(edges)))
     potentials = [0]*(n+2); sent = Q(0); augmentations = 0
-    while sent < required:
+    active = [i for i in range(n+2) if adjacency[i]]
+    # sent never passes required, and both are reduced: != is the cheap form of <.
+    while sent != required:
         distance = [None]*(n+2); previous = [None]*(n+2)
         distance[source] = 0; queue = [(0, source)]; visits = 0
         while queue:
             d, i = heapq.heappop(queue)
             if distance[i] != d:
                 continue
+            visits += degree[i]
             for ei, (j, _, capacity, cost) in enumerate(adjacency[i]):
-                visits += 1
                 if not capacity:
                     continue
                 reduced = cost+potentials[i]-potentials[j]
@@ -204,7 +211,10 @@ def _minimum_cost(nodes, edges, arena):
         # Unreachable→reachable residual arcs also retain nonnegative reduced
         # cost; no residual arc goes from a reachable to an unreachable node.
         maximum = max(v for v in distance if v is not None)
-        potentials = [p+(maximum if d is None else d) for p, d in zip(potentials, distance)]
+        # A node without arcs is never reached and its potential is never read.
+        for i in active:
+            d = distance[i]
+            potentials[i] += maximum if d is None else d
         at = sink; path = []
         while at != source:
             i, ei = previous[at]; path.append((i, ei)); at = i

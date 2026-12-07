@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev206 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev206` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Speed up `dual_geometry._minimum_cost` structurally (`dual_geometry.py`): omit permanently dead zero-capacity arc pairs from adjacency lists while preserving exact `degree[i]` work-unit accounting (`visits += degree[i]`), skip zero `balance` updates, compare reduced `sent != required` instead of cross-multiplying `<`, and restrict potential updates to active nodes while preserving the existing `shift()` native path, `CEILING_BITS` fallback, and exact outputs.
+
 ## 0.1.0.dev205 - 2026-12-07
 
 - Bump `atlas-shared` to `0.1.20` and `atlas-tectonics` to `0.1.0.dev205` (`shared/pyproject.toml`, `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
