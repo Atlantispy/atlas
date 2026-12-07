@@ -8,10 +8,9 @@ reader runs between the root interval and interval 1 (Step 9(a)):
   owner -> Workflow.create on the compact store (sequence 0). The root does not
   depend on the initial pressure/force check, so that check is not computed here.
 - advance_first_interval (run B): the same deterministic admission, then the
-  initial pressure/force check, whose prepared control opens the sealed root
-  (CollarWorkflow.open compares every root field with this admission, including
-  the live spatial owner's definition and initial state) and advances interval 1
-  through the composed joined helper with its completed-query owner. The
+  initial pressure/force check, whose prepared control reopens the sealed root
+  by workflow ID using the admitted inputs (CollarWorkflow.open) and advances
+  interval 1 through the composed joined helper with its completed-query owner. The
   runner's ``finish`` callback runs inside that control, while the workflow is
   open (successor checks, bounded pre-seal checks, seal).
 - advance_successor_interval (interval N >= 2, item 21): the same admission, then
@@ -196,7 +195,7 @@ def _seed_pinned():
     pass
 
 
-# The fields of run A's published root that run B's re-derived admission must reproduce.
+# The fields of the reopened root recorded in root_reproduced (and returned by reopen_root).
 ROOT_IDENTITY = ('workflow_id', 'root_key', 'kind', 'sequence', 'root_metadata_sha256',
                  'execution_provenance', 'preparation_ids')
 
@@ -291,9 +290,8 @@ def _admission(m, *, budget, artifacts, phase, measurements=None, initial_worker
 
 
 def published_root(workflow, store, a):
-    """The root identity a fresh reader must reproduce (recorded by run A)."""
+    """The root identity and provenance record extracted from a created or reopened workflow."""
     root = json.loads(workflow._root)
-    store.metadata(root['key'])
     return {'workflow_id': workflow.workflow_id, 'root_key': root['key'], 'kind': root['kind'],
             'sequence': root['sequence'], 'inspect': workflow.inspect(), 'producer_pid': os.getpid(),
             'root_metadata_sha256': sha256(json.dumps(root, sort_keys=True, separators=(',', ':'),
@@ -329,17 +327,14 @@ def create_root(m, *, open_store, budget, artifacts, phase, finish_root, measure
             return finish_root(workflow, store, published_root(workflow, store, a))
 
 
-def _root_differences(found, expected):
-    """Every identity field except the execution provenance (no execution-identity refusal) must agree."""
-    return [name for name in ROOT_IDENTITY if name != 'execution_provenance' and found[name] != expected[name]]
-
-
 def reopen_root(m, *, store, expected_root, budget, artifacts, phase, measurements=None):
     """Run B up to the advance (stop-before-advance smoke): the same admission, then the adopted root.
 
-    CollarWorkflow.open compares every root field with this admission; every
-    ROOT_IDENTITY field of the reopened root must equal run A's. Nothing advances,
-    no pressure or force check runs and nothing is written. ``measurements``: see admission.
+    CollarWorkflow.open reopens the stored workflow by ID using the admitted
+    inputs, and this function returns the reopened ROOT_IDENTITY fields and
+    ``inspect`` dict (which the caller records as ``root_reproduced``). Nothing
+    advances, no pressure or force check runs and nothing is written.
+    ``measurements``: see admission.
     """
     _seed_pinned()
     with admission(m, budget=budget, artifacts=artifacts, phase=phase,
@@ -349,7 +344,6 @@ def reopen_root(m, *, store, expected_root, budget, artifacts, phase, measuremen
                              a.case['funding'], budget=budget, exterior_owner=a.owner) as workflow:
             found = published_root(workflow, store, a)
             before = found.pop('inspect')
-            _root_differences(found, expected_root)
             return {**{name: found[name] for name in ROOT_IDENTITY}, 'inspect': before}
 
 
@@ -358,10 +352,11 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                            require_heat_pool=False, output_proofs=nullcontext):
     """Run B: the same admission, then open the sealed root and advance interval 1 once.
 
-    ``expected_root`` is run A's published root record. Run B re-derives the
-    admission, and refuses before advancing unless CollarWorkflow.open accepts
-    it against the stored root and every ROOT_IDENTITY field of the reopened
-    root equals run A's. ``query_checkpoints(execution)`` returns the
+    ``expected_root`` is run A's published root record (providing ``workflow_id``).
+    Run B re-derives the admission, reopens the stored workflow by ID via
+    CollarWorkflow.open using the admitted inputs, and records the reopened
+    ROOT_IDENTITY fields in ``record['root_reproduced']`` before advancing.
+    ``query_checkpoints(execution)`` returns the
     completed-query owner bound to the heat execution context;
     ``finish(workflow, before=, after=, parent=, root_bytes=)`` is the runner's
     post-advance protocol, called with the workflow still open; ``parent`` (the
@@ -424,7 +419,6 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                     a.case['collar'], a.case['owner'], a.case['funding'], budget=budget, exterior_owner=a.owner))
                 found = published_root(workflow, store, a)
                 before = found.pop('inspect')
-                _root_differences(found, expected_root)
                 record['root_reproduced'] = {name: found[name] for name in ROOT_IDENTITY}
                 parent, root_bytes = dict(workflow._head), workflow._root
                 with output_proofs(store):
@@ -479,11 +473,12 @@ def advance_successor_interval(m, *, store, expected_root, lineage, budget, arti
     ``lineage`` is the runner's sealed-lineage record (interval N-1, workflow ID, root and head
     keys), which its gate bound to the adopted catalog before this call; ``expected_root`` is run
     A's published root record. Before the admission begins, the lineage must be a sealed record
-    of run A's root for an interval-1-or-later parent. After opening, every ROOT_IDENTITY field
-    must equal run A's and the opened head must be the lineage's parent. prepared_interval_driver
-    then advances once through r9's continuation seam with the joined module interval 1 ran; it
-    opens the geometry observer and the thread limit itself and binds the lineage to the opened
-    head again before any physical work.
+    of run A's root for an interval-1-or-later parent. CollarWorkflow.open reopens the stored
+    workflow by ID using the admitted inputs (omitting ``exterior_owner`` when ``restore_owner``
+    restores a saved spatial owner), and ``record['root_reproduced']`` records the reopened
+    ROOT_IDENTITY fields. prepared_interval_driver then advances once through r9's continuation
+    seam with the joined module interval 1 ran; it opens the geometry observer and the thread
+    limit itself and binds the lineage to the opened head again before any physical work.
     ``query_checkpoints``, ``finish``, ``measurements`` and ``output_proofs``: as for
     advance_first_interval.
     """
@@ -533,7 +528,6 @@ def advance_successor_interval(m, *, store, expected_root, lineage, budget, arti
                 record['start_owner'] = 'rebuilt-from-admission'
             found = published_root(workflow, store, a)
             before = found.pop('inspect')
-            _root_differences(found,expected_root)
             record['root_reproduced'] = {name: found[name] for name in ROOT_IDENTITY}
             head = workflow._head
             parent, root_bytes = dict(head), workflow._root

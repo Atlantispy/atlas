@@ -465,7 +465,8 @@ def _wall_windows(events, controller):
 
 
 def _route_exterior_surfaces(components, component_keys, boxes, native_at, excluded_at, boundaries,
-                             stocks, streams, *, wall, interface, _parallel=None, _observer=None):
+                             stocks, streams, *, wall, interface, _parallel=None, _observer=None,
+                             _wall_cleanup=None):
     """Measure and route every exterior component surface exactly once.
 
     ``wall(support, key, axis, end)`` and ``interface(support, key, name,
@@ -551,14 +552,18 @@ def _route_exterior_surfaces(components, component_keys, boxes, native_at, exclu
         _forget(wall_cache)     # the error's frames must not keep the pass's facts
         raise
     finally:
-        if wall_batches is not None:
-            # End of the wall pass, also on an error: every wall worker is confirmed stopped here.
-            begun = perf_counter()
-            wall_batches.close()
-            scheduled += perf_counter()-begun
-        if report is not None:
-            report('fixed-walls:events', events.seconds)
-            report('fixed-walls:schedule', scheduled+windows.seconds-events.seconds)
+        try:
+            if _wall_cleanup is not None:
+                _wall_cleanup()
+        finally:
+            if wall_batches is not None:
+                # End of the wall pass, also on an error: every wall worker is confirmed stopped here.
+                begun = perf_counter()
+                wall_batches.close()
+                scheduled += perf_counter()-begun
+            if report is not None:
+                report('fixed-walls:events', events.seconds)
+                report('fixed-walls:schedule', scheduled+windows.seconds-events.seconds)
 
     # Moving fan separators need their actual relative speed. Material chart
     # boundaries (including earlier clipped boundaries) move with the material
@@ -994,18 +999,20 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
     if _observer is not None:
         _observer.mark('native-contacts')
 
+    box_owner = D._WallBoxOwner(budget)
     try:
         ownership = _route_exterior_surfaces(components, component_keys, boxes, native_at, excluded_at,
         _physical_boundary_index(step), stocks, streams,
         wall=lambda support, key, axis, end: retain(_compact_exterior_wall(support, key, axis, end,
             max_width_m3=stream_width, max_leaves=max_leaves, budget=budget,
-            _funded=getattr(getattr(_observer, 'wall_batches', None), 'claim', None))),
+            _funded=getattr(getattr(_observer, 'wall_batches', None), 'claim', None),
+            _box_owner=box_owner)),
         interface=lambda support, key, name, **pair: retain(_compact_interface(support, key, name,
             max_width_m3=stream_width, max_leaves=max_leaves, budget=budget,
             _funded=_parallel.claim if _parallel is not None and not getattr(_parallel, 'closed', False)
             else getattr(getattr(_observer, 'interface_batches', None), 'claim', None),
             _checkpoint=interface_saves, **pair), save_interface=True),
-        _parallel=_parallel, _observer=_observer)
+        _parallel=_parallel, _observer=_observer, _wall_cleanup=box_owner.close)
     except BaseException as error:
         # The contacts finished before a failure are kept for the restart; the failure stays the failure.
         if interface_saves is not None:

@@ -33,7 +33,7 @@ def _scratch(account):
 
 
 def clipped_tiles(voxel, angular_poly, *, subdivisions=1, shared_lines=None,
-                  arena):
+                  arena, kernel=B):
     """Yield exact positive-volume ``(tile, angular_poly intersect tile)``.
 
     ``shared_lines`` is the existing full shared grid: each axis is strictly
@@ -41,6 +41,8 @@ def clipped_tiles(voxel, angular_poly, *, subdivisions=1, shared_lines=None,
     inserted. Without it, ``subdivisions`` equal intervals divide each axis.
     Empty and boundary-only intersections are discarded by exact predicates,
     never by a size threshold. The uncut one-tile route returns ``voxel``.
+    ``angular_poly`` and every yielded piece belong to ``kernel`` (the
+    reference by default); a native piece lives only until the generator is advanced.
     """
     if not angular_poly:
         return
@@ -63,11 +65,11 @@ def clipped_tiles(voxel, angular_poly, *, subdivisions=1, shared_lines=None,
                               for j in range(3))
             setup.keep(tuple(q for axis in lines for q in axis))
 
-        points = B._points(angular_poly)
+        points = kernel._points(angular_poly)
         coordinates = tuple(q for p in points for q in p)
         setup.work(8+24*len(points))
-        with V._work(coordinates+voxel.origin_m+tuple(q for row in voxel.basis for q in row),
-                     arena.resource, convert_values=False):
+        with kernel._arithmetic(coordinates+voxel.origin_m+tuple(q for row in voxel.basis for q in row),
+                           arena.resource):
             normals = tuple(tuple(voxel.basis[i][j] for i in range(3)) for j in range(3))
             offsets = tuple(O._dot(n, voxel.origin_m) for n in normals)
         setup.keep(tuple(q for n in normals for q in n)+offsets)
@@ -78,7 +80,7 @@ def clipped_tiles(voxel, angular_poly, *, subdivisions=1, shared_lines=None,
                 return
             if axis == 3:
                 with _scratch(arena) as leaf:
-                    if B._volume(poly, leaf) > 0:
+                    if kernel._volume(poly, leaf) > 0:
                         if all(len(row) == 2 for row in lines):
                             tile = voxel
                         else:
@@ -100,8 +102,8 @@ def clipped_tiles(voxel, angular_poly, *, subdivisions=1, shared_lines=None,
             # been released. Parent prefixes, rather than whole input clips,
             # are reused; no unbounded tile cache is retained.
             with _scratch(arena) as branch:
-                yield from visit(B._clip(poly, plane, branch), axis, first, middle)
+                yield from visit(kernel._clip(poly, kernel._plane(plane), branch), axis, first, middle)
             with _scratch(arena) as branch:
-                yield from visit(B._clip(poly, opposite, branch), axis, middle, stop)
+                yield from visit(kernel._clip(poly, kernel._plane(opposite), branch), axis, middle, stop)
 
         yield from visit(angular_poly, 0, 0, len(lines[0])-1)

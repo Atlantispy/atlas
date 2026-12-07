@@ -718,9 +718,10 @@ class _Spill:
 
 
 _ID_RESIDENT_BYTES = 4 << 20
+_RESIDENT_SPILL_BYTES = 64 << 20
 _PAGE_CHARGE = CHUNK + _BYTES_OBJECT + 2048
 # Keep the entire existing ID allowance available, including lease overhead.
-_ROW_PAGES = (16 << 20) // _PAGE_CHARGE - _ID_RESIDENT_BYTES // CHUNK
+_ROW_PAGES = _RESIDENT_SPILL_BYTES // _PAGE_CHARGE - _ID_RESIDENT_BYTES // CHUNK
 
 
 class _ResidentPeekSpill(_Spill):
@@ -736,20 +737,30 @@ class _ResidentPeekSpill(_Spill):
     def _flush(self):
         full = self.used == CHUNK
         super()._flush()
-        if full:
+        if full and len(self.pages) * CHUNK == self.flushed - CHUNK:
             self.pool.keep_row_page(self.pages, self.buffer)
 
     def peek(self, position, size):
+        if not size:
+            return b''
         block, offset = divmod(position, CHUNK)
-        if size and block < len(self.pages) and offset + size <= CHUNK:
-            return self.pages[block][offset:offset+size]
+        pages = self.pages
+        if block < len(pages):
+            if offset + size <= CHUNK:
+                return pages[block][offset:offset + size]
+            tail = offset + size - CHUNK
+            if tail <= CHUNK:
+                if block + 1 < len(pages):
+                    return pages[block][offset:] + pages[block + 1][:tail]
+                if self.flushed == len(pages) * CHUNK:
+                    return pages[block][offset:] + bytes(self.buffer[:tail])
         return super().peek(position, size)
 
 
 class _IdSpill(_Spill):
     """Own the optional ID and row prefixes at the existing eviction points."""
     __slots__ = ('budget', 'pages', 'leases', 'admitting', 'row_lists', 'row_leases',
-                 'remaining', 'node_pages', '__weakref__')
+                 'remaining', '__weakref__')
 
     def __init__(self, live, budget):
         super().__init__(live)
@@ -758,7 +769,6 @@ class _IdSpill(_Spill):
         self.leases = ExitStack()
         self.admitting = True
         self.remaining = _ROW_PAGES
-        self.node_pages = None  # Bound to the node prefix when the builder attaches its row spills.
         self.row_lists = []  # Lists of bytes only, never references back to the spills.
         self.row_leases = ExitStack()
 
@@ -774,10 +784,6 @@ class _IdSpill(_Spill):
                 return
             lease.__exit__(None, None, None)
             self.remaining = 0
-        if pages is not self.node_pages and self.node_pages:
-            # Reuse a paid node slot. Removing only the tail keeps both prefixes contiguous.
-            self.node_pages.pop()
-            pages.append(bytes(buffer))
 
     def _drop_rows(self):
         self.remaining = 0
@@ -908,11 +914,14 @@ class _Builder:
         self.fixed_nodes = {}
         # Spilled bodies and rows. Offset spills start with their leading zero.
         self.float_values, self.id_bytes = _Spill(live), _IdSpill(live, self.work_budget)
-        self.node_rows, self.edges = _ResidentPeekSpill(live, self.id_bytes), _Spill(live)
-        self.id_bytes.node_pages = self.node_rows.pages
-        self.token_bytes, self.token_ends = _Spill(live), _ResidentPeekSpill(live, self.id_bytes, _U64.pack(0))
-        self.int_bytes, self.int_rows = _Spill(live), _ResidentPeekSpill(live, self.id_bytes)
-        self.shape_keys, self.shape_ends = _Spill(live), _ResidentPeekSpill(live, self.id_bytes, _U64.pack(0))
+        self.node_rows = _ResidentPeekSpill(live, self.id_bytes)
+        self.edges = _ResidentPeekSpill(live, self.id_bytes)
+        self.token_bytes = _ResidentPeekSpill(live, self.id_bytes)
+        self.token_ends = _ResidentPeekSpill(live, self.id_bytes, _U64.pack(0))
+        self.int_bytes = _ResidentPeekSpill(live, self.id_bytes)
+        self.int_rows = _ResidentPeekSpill(live, self.id_bytes)
+        self.shape_keys = _ResidentPeekSpill(live, self.id_bytes)
+        self.shape_ends = _ResidentPeekSpill(live, self.id_bytes, _U64.pack(0))
         self.pair_rows = _Spill(live)
         self.n = self.e = self.tokens = self.integers = self.floats = 0
         self.ids = self.shapes = self.pairs = self.shape_key_count = 0
@@ -1832,6 +1841,7 @@ class _Builder:
             self.live.give(booked)
         for blocks in self.node_of.values():
             blocks.close()
+        self.id_bytes._drop_rows()
 
     def _materialise(self, dtypes):
         """Stream every spilled table once into one immutable bytes object per column.

@@ -110,20 +110,36 @@ def _aggregate_cells(cells, faces, groups, boxes, arena):
     The result is admitted only with a centre in its strict star-shaped kernel.
     HMM needs that kernel and the full first-moment identity, not convexity of
     each original radial approximation. No face, capacity or material is lost.
+    On the GMP route the sums run on native rationals held only by _aggregated's frame.
     """
+    route = B._resident()
+    if route is B:
+        return _aggregated(cells, faces, groups, boxes, arena, None, None)
+    with route._NativeRetained(arena) as native:
+        return _aggregated(cells, faces, groups, boxes, arena, route, native)
+
+
+def _aggregated(cells, faces, groups, boxes, arena, route, native):
+    gmp = None if route is None else route._library
+    decode = W._decode if gmp is None else (lambda pair: W._decode_mpq(pair, gmp.mpq))
+    enc, encode_point = E._encoders(route)
     by_piece = {c['cell_id']: c for c in cells}
     signs = {c['cell_id']: dict(c['faces']) for c in cells}
     arena.keep((), 4*len(cells)+3*len(faces)+sum(len(c['faces']) for c in cells))
     grouped = {}
     for key, cell in by_piece.items():
         grouped.setdefault(groups.get(key, key), []).append(cell)
-    merged = {}
+    merged, metrics = {}, {}
     for key, pieces in grouped.items():
-        volume = sum((W._decode(c['volume_m3']) for c in pieces), Q(0))
-        centre = tuple(sum((W._decode(c['volume_m3'])*W._decode(c['centroid_m'][j])
-                           for c in pieces), Q(0))/volume for j in range(3))
-        merged[key] = dict(pieces[0], cell_id=key, volume_m3=E._enc(volume),
-                           centroid_m=E._point(centre), faces=[])
+        volumes = [decode(c['volume_m3']) for c in pieces]
+        volume = sum(volumes, Q(0))
+        centre = tuple(sum((v*decode(c['centroid_m'][j]) for v, c in zip(volumes, pieces, strict=True)), Q(0))/volume
+                       for j in range(3))
+        merged[key] = dict(pieces[0], cell_id=key, volume_m3=enc(volume), centroid_m=encode_point(centre), faces=[])
+        if native is not None:
+            volume, *centre = native.settle_retained((volume, *centre))
+        # The stored record decodes to these same values: kept, not decoded again below.
+        metrics[key] = volume, tuple(centre)
     kept = []
     for face in faces:
         owners = [groups.get(k, k) for k in face['owners']]
@@ -137,9 +153,9 @@ def _aggregate_cells(cells, faces, groups, boxes, arena):
     by_face = {f['face_id']: f for f in kept}
     points = {}
     for key, cell in merged.items():
-        centre = tuple(map(W._decode, cell['centroid_m']))
-        about, scale = E._cleared(centre)
-        rows = [E._signed_face(by_face[fid], sign, about, scale) for fid, sign in cell['faces']]
+        cell_volume, centre = metrics[key]
+        about, scale = E._cleared(centre, gmp)
+        rows = [E._signed_face(by_face[fid], sign, about, scale, gmp=gmp) for fid, sign in cell['faces']]
         # normal.centre >= normal.centroid is area.(centroid-centre) <= 0. The
         # rational planes are built only for a cell that needs a kernel point,
         # with the same values in the same order for the same clips.
@@ -162,14 +178,16 @@ def _aggregate_cells(cells, faces, groups, boxes, arena):
             cell['volume_centroid_m'] = cell['centroid_m']
             cell['centroid_m'] = E._point(centre)
             cell['metric_point_kind'] = 'strict kernel point; not the volume centroid'
+            if native is not None:
+                centre = native.adopt(centre)
         # The closure and first-moment identity holds about every point or
         # none (E._closure_fails), so it is the same about a kernel point.
-        volume = W._decode(cell['volume_m3'])
-        if E._admitted_closure_fails([term for _, term in rows], volume, arena.resource):
+        if E._admitted_closure_fails([term for _, term in rows], cell_volume, arena.resource):
             raise V.VolumeError('aggregated thermal metric closure or first-moment identity failed')
         points[key] = centre
     # Geometric order: merged cells by their stored point; kept is in _assemble's geometric face order.
-    arena.keep(tuple(q for p in points.values() for q in p), len(points))
+    # On the GMP route every point is already settled: only the reference allowance is new.
+    (arena.keep if native is None else native.keep)(tuple(q for p in points.values() for q in p), len(points))
     order = sorted(merged, key=points.__getitem__)
     rank = {f['face_id']: i for i, f in enumerate(kept)}
     for cell in merged.values():
@@ -338,31 +356,53 @@ def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, 
                 raise V.VolumeError('differential thermal cell has no certified positive physical subset: '
                     +str(dict(support_id=support.support_id, logical_cell_id=logical,
                               lower_m3=str(lo), upper_m3=str(hi), leaves=measure['leaves'])))
-            poly = B._box(voxel)
-            for name, sign in component['constraints']:
-                normal, offset = planes[name]
-                poly = B._clip(poly, (*(-sign*q for q in normal), -sign*offset), arena)
-                if not poly:
-                    break
-            angular = poly
-            pieces, volume = [], Q(0)
-            for tile, angular_piece in clipped_tiles(voxel, angular, subdivisions=subdivisions,
-                    shared_lines=shared_lines, arena=arena):
-                minimum, maximum = tile._radial_bounds()
-                if minimum >= layer.top_radius_m**2 or maximum <= layer.bottom_radius_m**2:
-                    continue
-                with B._Arena(budget) as scratch:
-                    poly = angular_piece
-                    radial = E._radial_facets(tile, layer.bottom_radius_m, layer.top_radius_m)
-                    for plane in radial:
-                        poly = B._clip(poly, plane, scratch)
-                    amount = B._volume(poly, scratch)
-                    work = scratch.work_units
-                arena.work(work)
-                volume += amount
-                if amount and retain_polys:
-                    arena.keep(tuple(q for p in B._points(poly) for q in p), sum(map(len, poly)))
-                    pieces.append((poly, radial, amount))
+            # One exact kernel for the component's clips. On the GMP route its native polyhedra
+            # and their surcharge end with this component (work still goes straight to arena).
+            K = B._resident()
+            with (nullcontext(arena) if K is B else B._ChildArena(arena)) as owner:
+                try:
+                    poly = B._box(voxel) if K is B else K._owned_box(voxel, owner)
+                    for name, sign in component['constraints']:
+                        normal, offset = planes[name]
+                        poly = K._clip(poly, K._plane((*(-sign*q for q in normal), -sign*offset)), owner)
+                        if not poly:
+                            break
+                    angular = poly
+                    pieces, volume = [], Q(0)
+                    for tile, angular_piece in clipped_tiles(voxel, angular, subdivisions=subdivisions,
+                            shared_lines=shared_lines, arena=arena, kernel=K):
+                        minimum, maximum = tile._radial_bounds()
+                        if minimum >= layer.top_radius_m**2 or maximum <= layer.bottom_radius_m**2:
+                            del angular_piece  # a native piece lives only until the generator is advanced
+                            continue
+                        with B._Arena(budget) as scratch:
+                            try:
+                                poly = angular_piece
+                                radial = E._radial_facets(tile, layer.bottom_radius_m, layer.top_radius_m)
+                                for plane in radial:
+                                    poly = K._clip(poly, K._plane(plane), scratch)
+                                amount = K._volume_exact(poly, scratch)
+                                if K is not B:
+                                    # The kept piece leaves as the reference's Fractions before its native charge ends.
+                                    exact = {p: tuple(map(K._exact, p)) for p in K._points(poly)} if amount and retain_polys else {}
+                                    poly = tuple(tuple(exact[p] for p in ring) for ring in poly) if exact else ()
+                                    del exact  # its keys are native points charged to this scratch
+                                del angular_piece
+                                work = scratch.work_units
+                            except BaseException:
+                                # Native values go before the scratch unwinds, not with the traceback (as _Chain2.clip).
+                                poly = angular_piece = exact = None
+                                raise
+                        arena.work(work)
+                        volume += amount
+                        if amount and retain_polys:
+                            arena.keep(tuple(q for p in B._points(poly) for q in p), sum(map(len, poly)))
+                            pieces.append((poly, radial, amount))
+                    del angular, poly
+                except BaseException:
+                    # Likewise before the component's owner unwinds.
+                    poly = angular = angular_piece = None  # noqa: F841 -- cleared for the traceback, never read
+                    raise
             if volume == 0:
                 if hi != 0:
                     if missing is not None and lo > 0 and measure.get('positive_witness_point_m') is not None:

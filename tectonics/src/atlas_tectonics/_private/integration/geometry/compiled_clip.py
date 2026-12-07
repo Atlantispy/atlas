@@ -6,7 +6,8 @@ The GIL is held throughout (no nogil): GMP allocates on these calls through the 
 Added for the landing: compiled_clip(poly, line), which _clip2 calls after its lease form through the public switch
 W._compiled_clip; the scratch pool per thread; install(), the only writer of that switch.
 compiled_clip returns W._clip2's value, types and objects for a call the kernel was proved on (poly a non-empty tuple
-of pairs of int or Fraction, line a tuple of three Fractions, all by exact type), and None for any other call, which
+of pairs of int or Fraction and line a tuple of three Fractions, or on the GMP route pairs of gmpy2 mpq and three mpq,
+all by exact type), and None for any other call, which
 _clip2 then runs by today's statements. Import fails (any exception; the caller records 'unavailable') unless the
 versions, the DLL, the object layout and the self-test all hold. Module-level run-time state is lower-case.
 """
@@ -170,11 +171,21 @@ def _eligible(poly, line):
     return True
 
 
+def _eligible_mpq(poly, line):
+    """The kernel's own operands, by exact type: a nonempty tuple of (mpq, mpq) pairs and three mpq."""
+    mpq = type(_one)  # gmpy2.mpq; its type stub does not declare the attribute
+    if type(poly) is not tuple or not poly or type(line) is not tuple or len(line) != 3:
+        return False
+    return all(type(q) is mpq for q in line) and all(
+        type(p) is tuple and len(p) == 2 and type(p[0]) is mpq and type(p[1]) is mpq for p in poly)
+
+
 def compiled_clip(poly, line):
     """W._clip2's value, types and objects for an eligible call: `poly` itself when unchanged, the caller's kept
-    vertices, new vertices as Fractions. None for any other call: _clip2 then goes on with today's statements."""
+    vertices, new vertices as Fractions (as mpq for an all-mpq call). None for any other call: _clip2 then goes
+    on with today's statements."""
     if not _eligible(poly, line):
-        return None
+        return clip(poly, line) if _eligible_mpq(poly, line) else None
     mpq = G.mpq
     entries, made = _kernel(tuple((mpq(p[0]), mpq(p[1])) for p in poly), (mpq(line[0]), mpq(line[1]), mpq(line[2])))
     if entries is None:
@@ -227,11 +238,16 @@ def _self_test():
              (square, (q(-1), q(0), q(-3))), (square, (q(1), q(1), q(-2))), (square, (q(1), q(0), q(-2))),
              (square[:3], (q(3, 11), q(5, 13), q(-(1 << 80)-1, (1 << 79)+3))), (bow, (q(0), q(1), q(-1, 2))),
              (square+square[:1], (q(1), q(0), q(-1)))]
-    for poly, line in cases:
-        want, got = W._clip2(poly, line), clip(poly, line)
-        if not same(got, want) or any(type(g) is not type(_one) or hash(g) != hash(w)
-                                      for gp, wp in zip(got, want) for g, w in zip(gp, wp)):
-            return False
+    # An installed switch now takes mpq calls too: the oracle must be the statements themselves.
+    saved, W._compiled_clip = W._compiled_clip, None
+    try:
+        for poly, line in cases:
+            want, got = W._clip2(poly, line), clip(poly, line)
+            if not same(got, want) or any(type(g) is not type(_one) or hash(g) != hash(w)
+                                          for gp, wp in zip(got, want) for g, w in zip(gp, wp)):
+                return False
+    finally:
+        W._compiled_clip = saved
     return True
 
 

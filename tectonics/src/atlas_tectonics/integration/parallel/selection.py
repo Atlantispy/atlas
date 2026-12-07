@@ -80,14 +80,36 @@ def _first(row):
 
 
 DEFAULT_BATCH_SECONDS = 20.0
+DEFAULT_BATCH_JOBS = 512
+DEFAULT_MINIMUM_SECONDS = 120.0
 KEPT_INTERFACE_BATCH_SECONDS = 10.0
+KEPT_WALL_BATCH_SECONDS = 2.0
+KEPT_WALL_BATCH_JOBS = 64
+KEPT_WALL_MINIMUM_SECONDS = 20.0
 
 
 def _batch_target(policy, family):
-    # shortcut: explicit 20 also selects 10 on kept interfaces. Add an override field if a caller needs 20.
-    if family == 'interface' and policy.keep_workers and policy.batch_seconds == DEFAULT_BATCH_SECONDS:
-        return KEPT_INTERFACE_BATCH_SECONDS
+    # shortcut: explicit 20 also selects 10 on kept interfaces and 2 on kept walls. Add an override field if needed.
+    if policy.keep_workers and policy.batch_seconds == DEFAULT_BATCH_SECONDS:
+        if family == 'interface':
+            return KEPT_INTERFACE_BATCH_SECONDS
+        if family == 'wall':
+            return KEPT_WALL_BATCH_SECONDS
     return policy.batch_seconds
+
+
+def _batch_jobs(policy, family):
+    # shortcut: explicit 512 also selects 64 on kept walls. Add an override field if needed.
+    if family == 'wall' and policy.keep_workers and policy.batch_jobs == DEFAULT_BATCH_JOBS:
+        return KEPT_WALL_BATCH_JOBS
+    return policy.batch_jobs
+
+
+def _batch_minimum(policy, family):
+    # shortcut: explicit 120 also selects 20 on kept walls. Add an override field if needed.
+    if family == 'wall' and policy.keep_workers and policy.minimum_seconds == DEFAULT_MINIMUM_SECONDS:
+        return KEPT_WALL_MINIMUM_SECONDS
+    return policy.minimum_seconds
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,7 +142,9 @@ class InterfaceParallelPolicy:
     batch_seconds is the expected integrator seconds one worker batch of the
     rolling schedule is cut at; None leaves both passes to the single-contact
     rule alone. Kept interface workers use 10 seconds for the standard
-    20-second setting, including an explicit 20. Other targets pass through.
+    20-second setting, including an explicit 20. Kept wall workers use
+    2 seconds, 64 jobs and 20 minimum seconds for those standard settings,
+    including explicit defaults. Other values pass through independently.
     batch_jobs bounds the requests of one batch and horizon the
     requests a pass may read ahead of its parent. The rolling schedule applies
     minimum_seconds to the eligible work it expects in the whole pass, and
@@ -128,7 +152,7 @@ class InterfaceParallelPolicy:
     life, one batch at a time; False is the one-shot worker.
     """
     mode: str = 'auto'
-    minimum_seconds: float = 120.0
+    minimum_seconds: float = DEFAULT_MINIMUM_SECONDS
     minimum_job_seconds: object = None
     workers: int = 2
     lookahead: int = 64
@@ -144,7 +168,7 @@ class InterfaceParallelPolicy:
     profile_path: object = None
     use_exact: bool = True
     batch_seconds: object = DEFAULT_BATCH_SECONDS
-    batch_jobs: int = 512
+    batch_jobs: int = DEFAULT_BATCH_JOBS
     horizon: int = 4096
     keep_workers: bool = False
     stage: str | None = None
@@ -1325,6 +1349,8 @@ class _Rolling:
     def __init__(self, parent):
         policy = self.policy = parent.policy
         self.batch_target = _batch_target(policy, self.family)
+        self.batch_jobs = _batch_jobs(policy, self.family)
+        self.batch_minimum = _batch_minimum(policy, self.family)
         self.parent, self.session, self.schedule = parent, None, None
         self.pass_key = self.family
         self.components = self.boxes = None
@@ -1360,8 +1386,8 @@ class _Rolling:
                 cutoff_seconds=self.batch_target if self.family == 'interface' else None,
                 reversible_pause=self.family == 'endpoint-volume',
                 fill=getattr(self, '_fill', None),
-                workers=self.workers, batch_seconds=self.batch_target, batch_jobs=policy.batch_jobs,
-                horizon=policy.horizon, minimum_seconds=policy.minimum_seconds,
+                workers=self.workers, batch_seconds=self.batch_target, batch_jobs=self.batch_jobs,
+                horizon=policy.horizon, minimum_seconds=self.batch_minimum,
                 family=self.family, benefit_ratio=policy.benefit_ratio,
                 timeout_seconds=policy.timeout_seconds)
 
@@ -1744,6 +1770,7 @@ class _RollingWalls(_Rolling):
         self.seen = [0, 0, None]    # components and queries offered so far, and the last component
         self.report = dict(family='wall', batches=0, contacts=0, started=0, adopted=0, declined=0,
             peak_child_rss=0, recorded=0, discarded=0, saved=False, reasons={}, recent=[], notes=[],
+            batch_seconds=self.batch_target, batch_jobs=self.batch_jobs, minimum_seconds=self.batch_minimum,
             screen={'screened': 0, 'decided': 0, 'supports': 0, 'seconds': 0.0, 'saved': 0.0, 'off': False})
         self.width = None    # W-2s: the decoded width, once a pass
         self._screen_cache = [None]     # the last screened support's decode: a support's walls come together

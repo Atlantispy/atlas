@@ -80,6 +80,13 @@ def _sha256(value, label):
     return value
 
 
+def parse_digest(value):
+    """Binary SHA-256 digest of 64 lower-case hexadecimal characters, else None."""
+    if type(value) is str and _SHA256.fullmatch(value) is not None:
+        return bytes.fromhex(value)
+    return None
+
+
 def _runtime_parts(runtime, seed):
     if (type(runtime) is not dict or not {'versions', 'binaries'} <= runtime.keys() <= {'backend', 'versions', 'binaries'}
             or type(seed) is not dict or not seed):
@@ -176,18 +183,23 @@ class FramedLog:
     raises SavePointCorrupt and leaves the file as it is. The caller holds the folder's DirectoryLock.
     """
 
-    def __init__(self, path, *, magic, commit_magic, max_binding, max_payload):
+    def __init__(self, path, *, magic, commit_magic, max_binding, max_payload, admit=None):
         if len(magic) != 8 or len(commit_magic) != 8 or magic == commit_magic:
             raise SavePointRefused('a framed log needs two distinct eight-byte marks')
         self.path = absolute_path(path)
         self.magic, self.commit_magic = magic, commit_magic
         self.max_binding, self.max_payload = max_binding, max_payload
+        self._admit = admit
         self._file = None
         self._index = {}
         self._pending = []
         self.pending_digests = set()
         self.pending_bytes = 0
         self.entry_count = self.file_bytes = self.truncated_tail_bytes = 0
+
+    @property
+    def indexed_count(self):
+        return len(self._index)
 
     @property
     def pending_entries(self):
@@ -216,8 +228,8 @@ class FramedLog:
             return None
         return binding, payload, key, mark, end-at
 
-    def _scan(self, file, size):
-        """Index every checked frame. Returns (offset reached, digests of frames not yet committed)."""
+    def _scan(self, file, size, *, index=True, on_entry=None):
+        """Check every frame, indexing when ``index`` is true. Returns (offset reached, batch start, uncommitted digests)."""
         window = HOLD_BYTES+COMMIT.size+FRAME.size+self.max_binding+self.max_payload
         offset = start = 0
         digests = []
@@ -239,7 +251,12 @@ class FramedLog:
                     body = file.read(blen+plen)
                     if hashlib.sha256(body[:blen]).digest() != key or hashlib.sha256(body[blen:]).digest() != mark:
                         raise SavePointCorrupt('a saved frame does not match its digests: '+str(self.path))
-                    self._index[key] = (offset, blen, plen)
+                    if index:
+                        if self._admit is not None and key not in self._index:
+                            self._admit(len(self._index)+1)
+                        self._index[key] = (offset, blen, plen)
+                    if on_entry is not None:
+                        on_entry(key, offset, blen, plen)
                     digests.append(key+mark)
                     self.entry_count += 1
                     offset += total
@@ -294,12 +311,18 @@ class FramedLog:
         return self
 
     @classmethod
-    def count_retained(cls, path, **marks):
-        """Entries of a log this process does not write, checked as open() checks them. Changes nothing."""
+    def scan_entries(cls, path, *, on_entry=None, **marks):
+        """Check every frame and report (key_digest, offset, binding_len, payload_len) without keeping the file open."""
         log = cls(path, **marks)
         with open(plain_path(log.path, directory=False), 'rb') as file:
-            log._scan(file, os.fstat(file.fileno()).st_size)
-        return log.entry_count
+            size = os.fstat(file.fileno()).st_size
+            log._scan(file, size, index=False, on_entry=on_entry)
+        return log.entry_count, size, log.truncated_tail_bytes
+
+    @classmethod
+    def count_retained(cls, path, **marks):
+        """Entries of a log this process does not write, checked as open() checks them. Changes nothing."""
+        return cls.scan_entries(path, **marks)[0]
 
     def _write(self, data):
         view = memoryview(data)
@@ -361,20 +384,37 @@ class FramedLog:
         found = self._index.get(key_digest)
         return None if found is None else FRAME.size+found[1]+found[2]
 
+    def _read_entry(self, file, path, offset, blen, plen, binding, key_digest):
+        expected = FRAME.size+blen+plen
+        if offset < 0 or blen <= 0 or plen <= 0:
+            raise SavePointCorrupt('a saved frame has invalid bounds: '+str(path))
+        file.seek(offset)
+        data = file.read(expected)
+        frame = self._frame_at(data, 0)
+        if frame is None or frame[4] != expected or frame[0] != binding or frame[2] != key_digest:
+            raise SavePointCorrupt('a saved frame changed after it was checked: '+str(path))
+        return frame[1]
+
     def read(self, binding, key_digest):
         """The saved payload of exactly this binding, or None."""
         found = self._index.get(key_digest)
         if found is None or self._file is None:
             return None
         offset, blen, plen = found
-        self._file.seek(offset)
-        data = self._file.read(FRAME.size+blen+plen)
-        frame = self._frame_at(data, 0)
-        if frame is None or frame[0] != binding:
-            raise SavePointCorrupt('a saved frame changed after it was checked: '+str(self.path))
-        return frame[1]
+        return self._read_entry(self._file, self.path, offset, blen, plen, binding, key_digest)
+
+    @classmethod
+    def read_entry(cls, path, offset, blen, plen, binding, key_digest, **marks):
+        """Read and verify one saved frame at ``offset`` without keeping the file open."""
+        log = cls(path, **marks)
+        with open(plain_path(log.path, directory=False), 'rb') as file:
+            return log._read_entry(file, log.path, offset, blen, plen, binding, key_digest)
 
     def close(self):
+        self.drop()
+        self._index.clear()
         if self._file is not None:
-            self._file.close()
-            self._file = None
+            try:
+                self._file.close()
+            finally:
+                self._file = None

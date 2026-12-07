@@ -203,6 +203,18 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev203 - 2026-12-07
+
+- Bump `atlas-shared` to `0.1.18` and `atlas-tectonics` to `0.1.0.dev203` (`README.md`, `tectonics/README.md`, `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`).
+- Extend the Rust moving-interface kernel to `ABI_VERSION = 4` (`tools/native/rust_mi_kernel`, `mi_native_loader.py`, `compiled_leaf_jets.py`, deterministic zero-import PE32+ `atlas_mi_kernel.dll`): add native `line_for` fixed-plane evaluation gated on `ATLAS_PASS_IS_START`, native `atlas_mi_limb_chart_pre`/`post` split across `_constant_ray_dot` with a single bounded `jc_const_slot`, shared `_limb_chart_post_wp23` and `line_for(..., native_reply=...)`, admitted-scope `active_v4` gating, and `ATLAS_FALLBACK`-only Python replay with `_native_status` error propagation.
+- Route thermal-mesh exterior geometry through GMP `mpq` (`exact_gmp.py`, `compiled_clip.py`, `exterior_mesh.py`, `differential_mesh.py`, `poly_tiles.py`, `volume_bounds.py`, `volume_overlap.py`, `wall_measures.py`, `atlas_shared.exact.accounting.keep_bytes_from_payload`): add `_NativeRetained` context management and per-component `B._ChildArena` ownership in `_support_cells` with exact `Fraction` output parity and refusal-safe native cleanup.
+- Add single-pass exchange sealing and synchronous push-sink compact-record streaming (`record_views.py`, `exchange_record_patch.py`, `spatial_record_recipes.py`, `live_composite.py`, `width_gate.py`): fuse `rows['exchange']` sealing with `OptionalScan` (`StreamScanner.skip_value`), add `CompactRecord._renderer` push-sink streaming, `RecordRef._feed_json`, `RecordRef._digest`, and shared `stream_digest`, preserve pull-driven `iter_json` chunk boundaries, and enforce `CompactRecord.close()` borrow preflight.
+- Replace per-query endpoint-checkpoint rewrites with segmented canonical `FramedLog` segments (`atlas_shared.execution.save_points.py`, `endpoint_checkpoints.py`): add `parse_digest`, `admit`, `indexed_count`, `scan_entries`, `read_entry`, and `count_retained(index=False)` in `atlas-shared` `0.1.18`, keeping compact 4-int query indices and bounded `8 MiB` scratch.
+- Speed up `fixed-walls` scheduling and constraint evaluation (`selection.py`, `differential_geometry.py`, `differential_ale.py`): tune wall-only kept-worker defaults (`2.0 s` / `64` jobs / `20.0 s` min while preserving explicit overrides) and share a single-support byte-bounded `_WallBoxOwner` (`2 MiB` cap) released in the wall-pass `finally`.
+- Speed up `mesh_tables._shared_bytes` and `support_source._SupportRef.iter_json` (`mesh_tables.py`, `support_source.py`): remove the dead digest pass in `_SupportRef.iter_json`, hoist per-record `_Memory` renderers in `pack_mesh`, keep multi-block `SupportSource` supports (`> 64 KiB`) on per-block cancellation streaming, and verify streamed SHA-256 and exact length on fallbacks.
+- Keep `record_tables` spill peeks resident under a `64 MiB` FCFS `_ResidentPeekSpill` budget (`record_tables.py`) and compute `small_cell_rule.shares` in exact `gmpy2.mpq` via `_exact_runtime.selected` with Python fallback (`small_cell_rule.py`).
+- Remove dead `_root_differences` restart-comparison code (`fresh_interval_driver.py`, `reopen_fresh_restart.py`, `run_fresh_interval.py`).
+
 ## 0.1.0.dev202 - 2026-12-06
 
 - Synchronise `atlas_tectonics.__version__`, `README.md`, and `tectonics/README.md` with `tectonics/pyproject.toml` (`0.1.0.dev202`, `atlas-shared` `0.1.17`) after `0.1.0.dev196`–`0.1.0.dev201` bumped `pyproject.toml` only.

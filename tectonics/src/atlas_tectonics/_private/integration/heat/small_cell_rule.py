@@ -15,6 +15,7 @@ exact sum of sign x its faces' final weights. Every cell's hold is then at least
 from dataclasses import replace
 from decimal import Decimal, localcontext
 from fractions import Fraction
+from operator import itemgetter
 from atlas_shared.exact.exact_arithmetic import reduced_fraction
 import json
 
@@ -22,6 +23,7 @@ RANGE_LOW = 100
 RANGE_HIGH = 10000
 GUARD = 1000
 SCHEMA = 'atlas.heat-small-cell-rule.r1'
+_ZERO, _ONE = Fraction(0), Fraction(1)
 
 
 def _check(cancel):
@@ -36,27 +38,46 @@ def _q(value):
     return reduced_fraction(value)
 
 
+def _mpq_converter(mpq):
+    def to_mpq(value):
+        if type(value) is Fraction and type(value.numerator) is int and type(value.denominator) is int:
+            return mpq(value)
+        return mpq(_q(value))
+    return to_mpq
+
+
 def shares(prepared, capacity, dt, *, cancel=None):
     """From the low stage's prepared rows: each fitted face's range share, each cell's fitted-face count, and the
     exact two-point rows (ordered keys and one-value bounds) of the faces at share 0, in the low row's key order."""
-    dtq = _q(dt)
+    from atlas_tectonics._exact_runtime import selected
+    gmp = selected.library()
+    # Python fallback is scoped to shares() only; upstream prepare_geometry requires gmpy2.
+    q, zero, one = (_q, _ZERO, _ONE) if gmp is None else (_mpq_converter(gmp.mpq), gmp.mpq(0), gmp.mpq(1))
+    dtq = q(dt)
     cells = len(capacity)
-    count, conductance = [0]*cells, [Fraction(0)]*cells
+    count, conductance = [0]*cells, [zero]*cells
     for row in prepared['rows']:
         _check(cancel)
         if row['kind'] != 'power':
-            g = _q(row['conductance'])
+            g = q(row['conductance'])
             for i, _ in row['owners']:
                 count[i] += 1
                 conductance[i] += g
     cell_share = {}
 
     def share_of(i):
-        if i not in cell_share:
-            s = _q(capacity[i])/(dtq*conductance[i])
-            cell_share[i] = (Fraction(0) if s <= RANGE_LOW else Fraction(1) if s >= RANGE_HIGH
-                             else (s - RANGE_LOW)/(RANGE_HIGH - RANGE_LOW))
-        return cell_share[i]
+        entry = cell_share.get(i)
+        if entry is None:
+            s = q(capacity[i])/(dtq*conductance[i])
+            if s <= RANGE_LOW:
+                entry = (zero, _ZERO)
+            elif s >= RANGE_HIGH:
+                entry = (one, _ONE)
+            else:
+                r = (s - RANGE_LOW)/(RANGE_HIGH - RANGE_LOW)
+                entry = (r, r if gmp is None else reduced_fraction(r))
+            cell_share[i] = entry
+        return entry
 
     face_share, low_rows, exact_rows = {}, {}, {}
     for row in prepared['rows']:
@@ -64,7 +85,7 @@ def shares(prepared, capacity, dt, *, cancel=None):
         if row['kind'] == 'power':
             continue
         fid = row['face_id']
-        face_share[fid] = r = min(share_of(i) for i, _ in row['owners'])
+        face_share[fid] = r = min((share_of(i) for i, _ in row['owners']), key=itemgetter(0))[1]
         low_rows[fid] = row['weights']
         if not r:
             exact_rows[fid] = dict(ordered_keys=[key for key, _ in row['weights']],

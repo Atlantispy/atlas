@@ -34,8 +34,18 @@ def _minus(a, b):
     return tuple(x-y for x, y in zip(a, b))
 
 
-def _plane(normal, limit):
-    """Canonical integers for normal.x <= limit; never reverse its sense."""
+def _plane(normal, limit, *, gmp=None):
+    """Canonical integers for normal.x <= limit; never reverse its sense.
+
+    gmp: the selected library, for rationals already native; the integers are the same Python ints.
+    """
+    if gmp is not None:
+        values = (*normal, limit)
+        denominators = tuple(map(gmp.denom, values))
+        multiple = gmp.lcm(*denominators)
+        integers = tuple(gmp.numer(v)*(multiple//d) for v, d in zip(values, denominators, strict=True))
+        divisor = gmp.gcd(*integers)
+        return tuple(int(v//divisor) for v in integers)
     values = tuple(map(Fraction, (*normal, limit)))
     multiple = math.lcm(*(v.denominator for v in values))
     integers = tuple(v.numerator*(multiple//v.denominator) for v in values)

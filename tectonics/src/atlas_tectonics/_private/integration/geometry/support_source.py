@@ -62,12 +62,9 @@ class _SupportRef(RecordRef):
     def iter_json(self, *, max_chunk_bytes=T.CHUNK):
         self._live()
         def generate():
-            digest, length = sha256(), 0
             with super(_SupportRef, self).iter_json(max_chunk_bytes=max_chunk_bytes) as stream:
                 for block in stream:
                     self._source_check()
-                    digest.update(block.value)
-                    length += len(block.value)
                     yield block
             self._source_check()
         return OwnedStream(generate(), owners=(self._owner,), scope=self.scope)

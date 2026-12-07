@@ -16,8 +16,9 @@ IntervalStoreSet.adopt_and_promote. Nothing is adopted or promoted here.
 - Mode ``interval`` (run B):
   - open the accepted catalog, which must hold exactly run A's root, adopted
     from run A's records after the reader's PASS, and begin interval-0001;
-  - re-derive the admission and open the sealed root; any ROOT_IDENTITY
-    difference from run A's record refuses before the advance;
+  - re-derive the admission, reopen the stored workflow by ID via
+    CollarWorkflow.open using the admitted inputs, and record its reopened
+    ROOT_IDENTITY fields in ``root_reproduced``;
   - advance exactly one interval through the composed joined helper (r7), with
     the batched columnar completed-query store (WP17);
   - with the workflow still open: the successor checks and bounded_preseal,
@@ -107,8 +108,8 @@ REVIEW_ADOPTION = ('never automatic: the reader PASS on this file, a written dia
 # may start from run A's store, explicitly and only after run A's reader passed and the root
 # was adopted: the runner copies exactly the store run A's own receipt names, by SHA-256,
 # before its admission. A hit re-checks each stored field's consistency with its request
-# (integration_dual_geometry.cached_initial_component); ROOT_IDENTITY still compares the
-# re-derived admission with run A's root. The independent reader always admits with a fresh
+# (integration_dual_geometry.cached_initial_component); CollarWorkflow.open reopens the
+# stored workflow by ID using that admission. The independent reader always admits with a fresh
 # store and refuses any seed. Outside a diagnostic tree every seed refusal stops before the
 # admission. In a diagnostic tree it is a miss: run B starts unseeded and measures everything
 # (MISS_UNSEEDED, still anchored to run A's verdict and adoption), and files already at the copy
@@ -846,7 +847,7 @@ def reuse_outcome(reused, measured):
 
     Misses are the new snapshots (each miss measured and put exactly one, and the store has
     no delete); hits are the other lookups. A miss is a milestone, not a failure: exactness
-    rests on each hit's consistency check, ROOT_IDENTITY and the independent reader.
+    rests on each hit's consistency check and the independent reader.
     """
     queries = measured['initial_component_queries']
     misses = measured['statistics']['snapshots'] - reused['seed_snapshots']
@@ -1066,8 +1067,9 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
                        earlier_saves=None):
     """Run A or run B under the selected pinned sources and the live external guard.
 
-    ``stop_before_advance`` (run B only, the smoke): stop after the adopted root is
-    reopened and compared; interval 1 is never begun. ``seed`` (run B only, item 7): run A's
+    ``stop_before_advance`` (run B only, the smoke): stop after the adopted workflow is
+    reopened by ID via CollarWorkflow.open using the admitted inputs and its root fields are
+    recorded in ``root_reproduced``; interval 1 is never begun. ``seed`` (run B only, item 7): run A's
     receipt and measurement-store SHA-256s; see seed_initial_measurements. ``start_gate``: the launcher's
     start_gate decision (encoded), admitted again here against this process's free memory.
     ``interval`` and ``parent_adopted_sha256`` (item 21): run B of interval N >= 2 from exactly that
@@ -1212,8 +1214,9 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
                         record['reused_initial_cache'] = reused
                         save()
                 if stop_before_advance:
-                    # The smoke: run B's chain, catalog and admission, then the adopted root
-                    # reopened and compared. No candidate is begun; nothing of interval 1 runs.
+                    # The smoke: run B's chain, catalog and admission, then the adopted workflow
+                    # reopened by ID via CollarWorkflow.open using the admitted inputs and recorded.
+                    # No candidate is begun; nothing of interval 1 runs.
                     guard.phase('reopen-adopted-root-stop-before-advance')
                     with _focused_capture(output):
                         record['root_reproduced'] = FRESH.reopen_root(m, store=store,

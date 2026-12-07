@@ -132,6 +132,7 @@ pub struct ArenaLayout {
     pub ann_proj_y_off: usize,
     pub ann_dot_minus_r2_off: usize,
     pub ann_flags_off: usize,
+    pub fixed_pull_off: usize,
     pub total_bytes: usize,
     pub num_edges: u32,
     pub max_poly_verts: u32,
@@ -140,7 +141,7 @@ pub struct ArenaLayout {
     pub sign_cap: u32,
     pub sign_bucket_cap: u32,
     pub jet_pool_cap: u32,
-    pub _pad: u32,
+    pub fixed_pull_cap: u32,
 }
 
 #[inline]
@@ -156,12 +157,14 @@ pub fn compute_layout(
     max_poly_verts: u32,
     ref_cap: u32,
     jet_pool_cap: u32,
+    fixed_pull_cap: u32,
 ) -> Option<ArenaLayout> {
     if num_edges == 0
         || num_edges as usize > ATLAS_MI_MAX_EDGES
         || max_poly_verts == 0
         || ref_cap == 0
         || jet_pool_cap == 0
+        || fixed_pull_cap > num_edges
     {
         return None;
     }
@@ -251,6 +254,13 @@ pub fn compute_layout(
     let ann_flags_off = off;
     off = align_up_8(off.checked_add(pv.checked_mul(size_of::<u32>())?)?)?;
 
+    let fixed_pull_off = off;
+    off = align_up_8(
+        off.checked_add(
+            (fixed_pull_cap as usize).checked_mul(size_of::<AtlasFixedPullSpec>())?,
+        )?,
+    )?;
+
     Some(ArenaLayout {
         header_bytes: lines_off,
         lines_off,
@@ -274,6 +284,7 @@ pub fn compute_layout(
         ann_proj_y_off,
         ann_dot_minus_r2_off,
         ann_flags_off,
+        fixed_pull_off,
         total_bytes: off,
         num_edges,
         max_poly_verts,
@@ -282,7 +293,7 @@ pub fn compute_layout(
         sign_cap,
         sign_bucket_cap,
         jet_pool_cap,
-        _pad: 0,
+        fixed_pull_cap,
     })
 }
 
@@ -376,6 +387,13 @@ pub struct ClipFrame {
     pub t2: AtlasJet80,
     pub t3: AtlasJet80,
     pub t4: AtlasJet80,
+    pub pull_off: AtlasDecIv80,
+    pub pull_n: [AtlasJet80; 3],
+    pub pull_res: [AtlasJet80; 3],
+    pub pull_neg: u8,
+    pub pull_has_off: u8,
+    pub pull_step: u8,
+    pub _pad_pull: [u8; 5],
 }
 
 #[repr(C)]
@@ -475,6 +493,26 @@ pub struct ArenaMem {
 }
 
 impl ArenaMem {
+    #[inline]
+    pub fn fixed_pull_spec(&self, slot: u32) -> Option<&AtlasFixedPullSpec> {
+        if slot >= self.layout.fixed_pull_cap {
+            return None;
+        }
+        let off =
+            self.layout.fixed_pull_off + (slot as usize) * size_of::<AtlasFixedPullSpec>();
+        unsafe { Some(&*(self.base.add(off) as *const AtlasFixedPullSpec)) }
+    }
+
+    #[inline]
+    pub fn fixed_pull_spec_mut(&self, slot: u32) -> Option<&mut AtlasFixedPullSpec> {
+        if slot >= self.layout.fixed_pull_cap {
+            return None;
+        }
+        let off =
+            self.layout.fixed_pull_off + (slot as usize) * size_of::<AtlasFixedPullSpec>();
+        unsafe { Some(&mut *(self.base.add(off) as *mut AtlasFixedPullSpec)) }
+    }
+
     #[inline]
     pub fn line_slice(&self, edge_id: u32) -> Option<&[AtlasJet80; 3]> {
         if edge_id >= self.layout.num_edges {
@@ -1255,8 +1293,9 @@ pub fn required_bytes(
     max_poly_verts: u32,
     ref_cap: u32,
     jet_pool_cap: u32,
+    fixed_pull_cap: u32,
 ) -> usize {
-    match compute_layout(num_edges, max_poly_verts, ref_cap, jet_pool_cap) {
+    match compute_layout(num_edges, max_poly_verts, ref_cap, jet_pool_cap, fixed_pull_cap) {
         Some(l) => l.total_bytes,
         None => 0,
     }
@@ -1315,6 +1354,8 @@ pub fn arena_init(raw_buf: *mut u8, raw_bytes: usize, cfg: *const AtlasLeafConfi
         || cfg_ref.init_poly_n > cfg_ref.max_poly_verts
         || cfg_ref.flow_neg_edge >= cfg_ref.num_edges
         || cfg_ref.flow_pos_edge >= cfg_ref.num_edges
+        || cfg_ref.fixed_pull_cap > cfg_ref.num_edges
+        || (cfg_ref.cone_one_edge != u32::MAX && cfg_ref.cone_one_edge >= cfg_ref.num_edges)
         || (cfg_ref.origin_bit != u32::MAX
             && cfg_ref.origin_bit >= ATLAS_MI_MAX_EDGES as u32)
     {
@@ -1326,11 +1367,19 @@ pub fn arena_init(raw_buf: *mut u8, raw_bytes: usize, cfg: *const AtlasLeafConfi
             return ATLAS_ERR_INVALID;
         }
     }
+    for id in 0..(cfg_ref.num_edges as usize) {
+        if (cfg_ref.edge_flags[id] & ATLAS_EDGE_HAS_FIXED_PULL) != 0
+            && cfg_ref.fixed_pull_slot[id] >= cfg_ref.fixed_pull_cap
+        {
+            return ATLAS_ERR_INVALID;
+        }
+    }
     let Some(layout) = compute_layout(
         cfg_ref.num_edges,
         cfg_ref.max_poly_verts,
         cfg_ref.ref_cap,
         cfg_ref.jet_pool_cap,
+        cfg_ref.fixed_pull_cap,
     ) else {
         return ATLAS_ERR_INVALID;
     };
@@ -1384,6 +1433,65 @@ pub fn arena_init(raw_buf: *mut u8, raw_bytes: usize, cfg: *const AtlasLeafConfi
     let counts = unsafe { &mut *ptr::addr_of_mut!((*hdr_ptr).counts) };
     mem.clear_refs(counts);
     mem.clear_signs(counts);
+    for slot in 0..layout.fixed_pull_cap {
+        if let Some(sp) = mem.fixed_pull_spec_mut(slot) {
+            sp.sign = 0;
+            sp.has_offset = 0;
+        }
+    }
+    ATLAS_OK
+}
+
+pub fn arena_set_fixed_pull(
+    raw_buf: *mut u8,
+    slot: u32,
+    spec: *const AtlasFixedPullSpec,
+) -> i32 {
+    if spec.is_null() {
+        return ATLAS_ERR_INVALID;
+    }
+    let (hdr, mem) = match validate_arena_mut(raw_buf) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    if hdr.state != STATE_READY {
+        return ATLAS_ERR_INVALID;
+    }
+    let sp = unsafe { &*spec };
+    if (sp.sign != 1 && sp.sign != -1) || sp.has_offset > 1 {
+        return ATLAS_ERR_INVALID;
+    }
+    let Some(dst) = mem.fixed_pull_spec_mut(slot) else {
+        return ATLAS_ERR_INVALID;
+    };
+    *dst = *sp;
+    ATLAS_OK
+}
+
+pub fn arena_get_line(raw_buf: *const u8, edge_id: u32, out_line3: *mut AtlasJet80) -> i32 {
+    if out_line3.is_null() {
+        return ATLAS_ERR_INVALID;
+    }
+    let hdr = match validate_arena_ref(raw_buf) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    if edge_id >= hdr.cfg.num_edges {
+        return ATLAS_ERR_INVALID;
+    }
+    if !hdr.counts.line_ready.get(edge_id) {
+        return ATLAS_NOT_READY;
+    }
+    let mem = ArenaMem {
+        base: raw_buf as *mut u8,
+        layout: hdr.layout,
+    };
+    let Some(src) = mem.line_slice(edge_id) else {
+        return ATLAS_ERR_INVALID;
+    };
+    unsafe {
+        ptr::copy_nonoverlapping(src.as_ptr(), out_line3, 3);
+    }
     ATLAS_OK
 }
 
@@ -1463,6 +1571,19 @@ pub fn leaf_begin(raw_buf: *mut u8, pass_in: *const AtlasLeafPassInput) -> i32 {
             dst[1] = hdr.pass_in.velocity[1];
             jets::jet_zero(&mut dst[2]);
             record_line_ready(&mut hdr.counts, flow_pos, dst, true);
+        }
+    }
+
+    // Populate ('cone', 1) directly from pass_in.cone1 when provided.
+    if (hdr.pass_in.pass_flags & ATLAS_PASS_HAS_CONE1) != 0 {
+        let cone1 = hdr.cfg.cone_one_edge;
+        if cone1 < hdr.cfg.num_edges && !hdr.counts.line_ready.get(cone1) {
+            if let Some(dst) = mem.line_slice_mut(cone1) {
+                dst[0] = hdr.pass_in.cone1[0];
+                dst[1] = hdr.pass_in.cone1[1];
+                dst[2] = hdr.pass_in.cone1[2];
+                record_line_ready(&mut hdr.counts, cone1, dst, true);
+            }
         }
     }
 

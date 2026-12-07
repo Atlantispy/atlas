@@ -27,6 +27,11 @@ def work_bytes(bits, count, *, pairs=0):
     return 65536 + 128 * bits + 256 * count + 256 * pairs
 
 
+def keep_bytes_from_payload(count, payload_bytes, objects=0, *, base=1024):
+    """Retained-scratch bytes from a scalar count and their summed payload bytes."""
+    return base + 128 * count + 128 * objects + 4 * payload_bytes
+
+
 def keep_bytes(values, objects=0, *, bits=rational_bits):
     """Conservative retained-scratch byte estimate for exact rational sequences."""
-    return 1024 + 128 * len(values) + 128 * objects + 4 * sum((bits(v) + 7) // 8 for v in values)
+    return keep_bytes_from_payload(len(values), sum((bits(v) + 7) // 8 for v in values), objects)

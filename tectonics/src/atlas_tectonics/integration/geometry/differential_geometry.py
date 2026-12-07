@@ -1367,28 +1367,54 @@ def _rotation_boxes(vector, omega, a, b, level, arena):
     return result
 
 
-def _ray_component_boxes(ray, a, b, level, arena):
-    vector = tuple((q, q) for q in _load_vec(ray['direction']))
-    for omega, duration in _history(ray.get('prior_rotations', ())):
-        vector = _rotation_boxes(vector, omega, duration, duration, level, arena)
-    return _rotation_boxes(vector, _load_vec(ray['angular_velocity_rad_s']), a, b, level, arena)
+def _decode_ray_inputs(ray):
+    return (tuple((q, q) for q in _load_vec(ray['direction'])),
+            _history(ray.get('prior_rotations', ())),
+            _load_vec(ray['angular_velocity_rad_s']))
+
+
+def _eval_decoded_ray(ray, a, b, level, arena):
+    vector, prior, omega = ray
+    for old_omega, dt in prior:
+        vector = _rotation_boxes(vector, old_omega, dt, dt, level, arena)
+    return _rotation_boxes(vector, omega, a, b, level, arena)
+
+
+def _decode_constraint_inputs(constraint):
+    """Decode a physical constraint's rational operands once per active wall support."""
+    kind = constraint['kind']
+    if kind == 'fixed-plane':
+        return ('fixed-plane', tuple((q, q) for q in _load_vec(constraint['normal'])),
+                W._decode(constraint['offset']))
+    if kind == 'rotated-normal':
+        return ('rotated-normal', tuple((q, q) for q in _load_vec(constraint['normal'])),
+                _load_vec(constraint['angular_velocity_rad_s']))
+    if kind == 'moving-ray-edge':
+        return ('moving-ray-edge', tuple(_decode_ray_inputs(ray) for ray in constraint['rays']))
+    if kind == 'snapshot-rotated':
+        return ('snapshot-rotated', W._decode(constraint['snapshot_offset_s']),
+                _decode_constraint_inputs(constraint['constraint']),
+                _load_vec(constraint['angular_velocity_rad_s']))
+    raise V.VolumeError('unknown physical constraint kind')
+
+
+def _eval_decoded_constraint(decoded, a, b, level, arena):
+    """Evaluate pre-decoded constraint operands through _rotation_boxes on ``arena``."""
+    kind = decoded[0]
+    if kind == 'fixed-plane':
+        return decoded[1], decoded[2]
+    if kind == 'rotated-normal':
+        return _rotation_boxes(decoded[1], decoded[2], a, b, level, arena), Q(0)
+    if kind == 'moving-ray-edge':
+        first, second = (_eval_decoded_ray(ray, a, b, level, arena) for ray in decoded[1])
+        return _cross_bounds(first, second), Q(0)
+    time, inner, omega = decoded[1], decoded[2], decoded[3]
+    normal, offset = _eval_decoded_constraint(inner, time, time, level, arena)
+    return _rotation_boxes(normal, omega, a, b, level, arena), offset
 
 
 def _constraint_boxes(constraint, a, b, level, arena):
-    kind = constraint['kind']
-    if kind == 'snapshot-rotated':
-        time = W._decode(constraint['snapshot_offset_s'])
-        normal, offset = _constraint_boxes(constraint['constraint'], time, time, level, arena)
-        return _rotation_boxes(normal, _load_vec(constraint['angular_velocity_rad_s']), a, b, level, arena), offset
-    if kind == 'rotated-normal':
-        normal = tuple((q, q) for q in _load_vec(constraint['normal']))
-        return _rotation_boxes(normal, _load_vec(constraint['angular_velocity_rad_s']), a, b, level, arena), Q(0)
-    if kind == 'moving-ray-edge':
-        first, second = (_ray_component_boxes(ray, a, b, level, arena) for ray in constraint['rays'])
-        return _cross_bounds(first, second), Q(0)
-    if kind == 'fixed-plane':
-        return tuple((q, q) for q in _load_vec(constraint['normal'])), W._decode(constraint['offset'])
-    raise V.VolumeError('unknown physical constraint kind')
+    return _eval_decoded_constraint(_decode_constraint_inputs(constraint), a, b, level, arena)
 
 
 def _face_coordinate_extrema(face, bounds):
@@ -3983,7 +4009,136 @@ def _support_component(support, logical_cell_id, budget):
     return _unpack_support_component(_support_kept(support), logical_cell_id, budget)
 
 
-def _wall_cone_zero_measure(record, component, face, duration, arena):
+def _decoded_constraint_parts(decoded):
+    kind = decoded[0]
+    if kind == 'fixed-plane':
+        return [*(q for pair in decoded[1] for q in pair), decoded[2]], 5
+    if kind == 'rotated-normal':
+        return [*(q for pair in decoded[1] for q in pair), *decoded[2]], 6
+    if kind == 'moving-ray-edge':
+        values, objects = [], 3
+        for vector, prior, omega in decoded[1]:
+            values.extend(q for pair in vector for q in pair)
+            values.extend(v for old_omega, dt in prior for v in (*old_omega, dt))
+            values.extend(omega)
+            objects += 6 + 2*len(prior)
+        return values, objects
+    values, objects = _decoded_constraint_parts(decoded[2])
+    return [decoded[1], *values, *decoded[3]], objects + 3
+
+
+def _decoded_constraint_bytes(name, decoded):
+    values, objects = _decoded_constraint_parts(decoded)
+    return B._keep_bytes(values, objects) + 4*len(name)
+
+
+def _build_wall_cone_graph(constraints, comp_constraints):
+    keys, ids, edges, adjacency = [], {}, {}, {}
+    for name, sign in comp_constraints:
+        paths = _constraint_edge_ray_paths(constraints[name])
+        if paths is None or len(paths) != 2 or sign not in (-1, 1):
+            continue
+        pair = []
+        for path in paths:
+            if path not in ids:
+                ids[path] = len(keys)
+                keys.append(path)
+            pair.append(ids[path])
+        i, j = pair if sign == 1 else pair[::-1]
+        edges[i, j] = (name, sign)
+        adjacency.setdefault(i, set()).add(j)
+    if len(edges) < 3:
+        return (), {}, {}
+    return tuple(keys), edges, {i: frozenset(js) for i, js in adjacency.items()}
+
+
+def _cone_graph_bytes(logical_cell_id, keys, edges, adjacency):
+    key_bytes = 4*len(logical_cell_id)
+    if len(edges) < 3:
+        return B._keep_bytes((), 4) + key_bytes
+    values = tuple(q for direction, omega, prior in keys
+                   for q in (*direction, *omega, *(v for old, dt in prior for v in (*old, dt))))
+    objects = 4 + 3*len(keys) + 2*len(edges) + sum(len(js) for js in adjacency.values())
+    return B._keep_bytes(values, objects) + key_bytes + sum(4*len(name) for name, _ in edges.values())
+
+
+class _WallBoxOwner:
+    """Single-support byte-bounded cache for decoded wall constraint inputs and cone adjacency."""
+    MAX_BYTES = 2 << 20
+    HEADROOM_BYTES = 8 << 20
+
+    def __init__(self, budget):
+        self._budget = V.select_budget(budget)
+        self._stack = ExitStack()
+        self._support_key = None
+        self._boxes = {}
+        self._cones = {}
+        self._retained_bytes = 0
+
+    def _reset(self):
+        self._boxes.clear()
+        self._cones.clear()
+        self._support_key = None
+        self._retained_bytes = 0
+        self._stack.close()
+        self._stack = ExitStack()
+
+    def close(self):
+        self._reset()
+        self._budget = None
+
+    def _activate(self, support_id, duration):
+        if self._budget is None or support_id is None:
+            return False
+        key = (support_id, duration)
+        if key != self._support_key:
+            self._reset()
+            self._support_key = key
+        elif self._retained_bytes and getattr(self._budget, 'available_bytes', 0) < self.HEADROOM_BYTES:
+            # Shed optional bytes immediately when shared headroom drops so mandatory work is never starved.
+            self._reset()
+            self._support_key = key
+        return True
+
+    def _admit(self, size):
+        if (self._budget is None
+                or size > self.MAX_BYTES - self._retained_bytes
+                or getattr(self._budget, 'available_bytes', 0) < size + self.HEADROOM_BYTES):
+            return False
+        with ExitStack() as admission:
+            if admission.enter_context(
+                self._budget.try_reserve(size, category='differential-wall-constraint-box-cache')
+            ):
+                self._stack.enter_context(admission.pop_all())
+                self._retained_bytes += size
+                return True
+        return False
+
+    def constraint_boxes(self, support_id, constraints, name, duration, scratch):
+        active = self._activate(support_id, duration)
+        decoded = self._boxes.get(name) if active else None
+        if decoded is not None:
+            return _eval_decoded_constraint(decoded, Q(0), duration, 0, scratch)
+        decoded = _decode_constraint_inputs(constraints[name])
+        result = _eval_decoded_constraint(decoded, Q(0), duration, 0, scratch)
+        if active and self._admit(_decoded_constraint_bytes(name, decoded)):
+            self._boxes[name] = decoded
+        return result
+
+    def cone_graph(self, support_id, logical_cell_id, constraints, comp_constraints, duration):
+        active = self._activate(support_id, duration)
+        usable_key = active and type(logical_cell_id) is str
+        hit = self._cones.get(logical_cell_id) if usable_key else None
+        if hit is not None:
+            return hit
+        keys, edges, adjacency = _build_wall_cone_graph(constraints, comp_constraints)
+        if usable_key and self._admit(_cone_graph_bytes(logical_cell_id, keys, edges, adjacency)):
+            self._cones[logical_cell_id] = (keys, edges, adjacency)
+        return keys, edges, adjacency
+
+
+def _wall_cone_zero_measure(record, component, face, duration, arena, *,
+                            _box_owner=None, support_id=None, logical_cell_id=None):
     """A complete positive ray cone meets this origin-plane face in one ray.
 
     All three literal-directed cyclic edges and a strictly positive whole-
@@ -3997,20 +4152,11 @@ def _wall_cone_zero_measure(record, component, face, duration, arena):
     with V._work((duration, *face[0], *face[3]), arena.resource, convert_values=False):
         if O._dot(face[0], face[3]) != 0:
             return None
-    keys, ids, edges, adjacency = [], {}, {}, {}
-    for name, sign in component['constraints']:
-        paths = _constraint_edge_ray_paths(record['constraints'][name])
-        if paths is None or len(paths) != 2 or sign not in (-1, 1):
-            continue
-        pair = []
-        for path in paths:
-            if path not in ids:
-                ids[path] = len(keys)
-                keys.append(path)
-            pair.append(ids[path])
-        i, j = pair if sign == 1 else pair[::-1]
-        edges[i, j] = (name, sign)
-        adjacency.setdefault(i, set()).add(j)
+    if _box_owner is not None:
+        keys, edges, adjacency = _box_owner.cone_graph(
+            support_id, logical_cell_id, record['constraints'], component['constraints'], duration)
+    else:
+        keys, edges, adjacency = _build_wall_cone_graph(record['constraints'], component['constraints'])
     if len(edges) < 3:
         return None
     operands = (duration, *face[3], *(q for direction, omega, prior in keys for q in
@@ -4055,7 +4201,8 @@ def _wall_cone_zero_measure(record, component, face, duration, arena):
     return None
 
 
-def _wall_outer_zero_measure(record, component, layer, face, duration, arena):
+def _wall_outer_zero_measure(record, component, layer, face, duration, arena, *,
+                             _box_owner=None, wall_cache=None, support_id=None, logical_cell_id=None):
     """Certify zero area on the actual fixed face for the WHOLE interval.
 
     Each boxed angular line is an upper bound on its signed constraint at
@@ -4071,24 +4218,48 @@ def _wall_outer_zero_measure(record, component, layer, face, duration, arena):
               *(q for pair in face[4] for q in pair))
     with B._ChildArena(arena) as scratch, V._work(values, arena.resource, convert_values=False):
         polygon = W._rectangle(face[4])
-        radial = W._radial_planes(face, face[4], layer, False)
+        if W._radial_planes is _ORIGINAL_RADIAL_PLANES:
+            cached = None if wall_cache is None else wall_cache[0]
+            if cached is None:
+                dots = W._face_dots(face)
+                squares = (layer.bottom_radius_m**2, layer.top_radius_m**2)
+                cached = (dots, squares)
+                if wall_cache is not None and _optional_keep(
+                    arena, B._keep_bytes((*dots, *squares), 3), 'differential-wall-radial-cache'
+                ):
+                    wall_cache[0] = cached
+            dots, squares = cached
+            radial = W._radial_planes_pair(face, face[4], layer, dots, squares, _inner=False)
+        else:
+            radial = W._radial_planes(face, face[4], layer, False)
         scratch.work(128)
         for line in radial:
             polygon = W._clip2(polygon, line, scratch)
             scratch.keep(tuple(q for point in polygon for q in point), len(polygon))
         examined = 0
+        constraints = record['constraints']
+        fast_line = _boxed_constraint_line is _ORIGINAL_BOXED_CONSTRAINT_LINE
+        extrema = None
         for name, sign in component['constraints']:
             if not polygon:
                 break
-            box, offset = _constraint_boxes(record['constraints'][name], Q(0), duration, 0, scratch)
+            box, offset = (_box_owner.constraint_boxes(support_id, constraints, name, duration, scratch)
+                           if _box_owner is not None else _constraint_boxes(constraints[name], Q(0), duration, 0, scratch))
             with V._work((*values, offset, *(q for pair in box for q in pair)), arena.resource, convert_values=False):
-                line = _boxed_constraint_line(face, face[4], box, offset, sign, False)
+                if fast_line:
+                    if extrema is None:
+                        extrema = _face_coordinate_extrema(face, face[4])
+                    line = _boxed_constraint_lines(face, extrema, box, offset, sign, False)
+                else:
+                    line = _boxed_constraint_line(face, face[4], box, offset, sign, False)
                 polygon = W._clip2(polygon, line, scratch)
                 scratch.keep(tuple(q for point in polygon for q in point), len(polygon))
             examined += 1
             scratch.work(64)
         if W._integral(polygon, (Q(0), Q(0), Q(1)), scratch) != 0:
-            return _wall_cone_zero_measure(record, component, face, duration, arena)
+            return _wall_cone_zero_measure(
+                record, component, face, duration, arena,
+                _box_owner=_box_owner, support_id=support_id, logical_cell_id=logical_cell_id)
         return dict(method='whole-interval-outer-face-zero-area', pose_level=0,
                     angular_literals_examined=examined, radial_outer_halfplanes=len(radial),
                     scope='zero fixed-face area throughout the complete time interval')
@@ -4097,7 +4268,7 @@ def _wall_outer_zero_measure(record, component, layer, face, duration, arena):
 def _enclose_component_wall_resolved(support_id, record, component, layer, cell, logical_cell_id, axis, end, *,
                                    max_width_m3, max_leaves, budget, moment_polynomials=(),
                                    max_moment_widths=(), endpoint=None, normal_polynomial=None,
-                                   moments_only=False, _funded=None, _screen_only=False):
+                                   moments_only=False, _funded=None, _screen_only=False, _box_owner=None):
     static = 'current_geometry_id' in record
     if _GEOMETRY_PROGRESS is not None:
         _GEOMETRY_PROGRESS.start('wall', support_id, logical_cell_id, (axis, end))
@@ -4125,12 +4296,16 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
                                  for p in (face[1], face[2], face[0]))
             zero_flux = not polynomials and not (any(velocity) if normal is None else normal)
         zero_wall = None
+        wall_cache = [None]
         if not zero_flux and endpoint is None and normal is None and not polynomials:
             # The full-time OUTER face contains every instantaneous material
             # face. Exact zero area of that superset proves zero flux without
             # constructing a time history of polygons. An undecided proof
             # leaves the existing numerical integrators and limits unchanged.
-            zero_wall = _wall_outer_zero_measure(record, component, layer, face, duration, arena)
+            zero_wall = _wall_outer_zero_measure(
+                record, component, layer, face, duration, arena,
+                _box_owner=None if _screen_only else _box_owner, wall_cache=wall_cache,
+                support_id=support_id, logical_cell_id=logical_cell_id)
         eligible = endpoint is None and normal is None and not polynomials and not moments_only
         if _screen_only and (not eligible or not zero_flux and zero_wall is None):
             # A scheduling screen never substitutes an approximate answer or
@@ -4150,7 +4325,6 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
                 from atlas_tectonics.integration.parallel.results import adopt
                 return adopt(DifferentialMeasure, funded, budget)
         pose_cache, pose = None, [False]
-        wall_cache = [None]
         def _chain_leaf(bounds, a, b, level, chain):
             weight = b-a
             if endpoint is not None:
@@ -4380,7 +4554,8 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
 
 def enclose_component_wall(support, logical_cell_id, axis, end, *, max_width_m3, max_leaves, budget,
                            moment_polynomials=(), max_moment_widths=(), endpoint=None,
-                           normal_polynomial=None, moments_only=False, _funded=None, _screen_only=False):
+                           normal_polynomial=None, moments_only=False, _funded=None, _screen_only=False,
+                           _box_owner=None):
     """True component-masked Cartesian flux and separately bounded moments.
 
     The chart is identical to the whole-owner face API. With ``endpoint`` the
@@ -4398,12 +4573,13 @@ def enclose_component_wall(support, logical_cell_id, axis, end, *, max_width_m3,
         max_width_m3=max_width_m3, max_leaves=max_leaves, budget=budget,
         moment_polynomials=moment_polynomials, max_moment_widths=max_moment_widths,
         endpoint=endpoint, normal_polynomial=normal_polynomial,
-        moments_only=moments_only, _funded=_funded, _screen_only=_screen_only)
+        moments_only=moments_only, _funded=_funded, _screen_only=_screen_only, _box_owner=_box_owner)
 
 
 def _enclose_v2_kept_wall(support, v2_key, admit, logical_cell_id, axis, end, *, max_width_m3, max_leaves, budget,
                           moment_polynomials=(), max_moment_widths=(), endpoint=None,
-                          normal_polynomial=None, moments_only=False, _funded=None, _screen_only=False):
+                          normal_polynomial=None, moments_only=False, _funded=None, _screen_only=False,
+                          _box_owner=None):
     """Bypass stream materialisation for a proven in-memory PartitionV2 handle whose decode is held."""
     kept = _kept_support_by_key(v2_key)
     if kept is None:
@@ -4415,7 +4591,7 @@ def _enclose_v2_kept_wall(support, v2_key, admit, logical_cell_id, axis, end, *,
             max_width_m3=max_width_m3, max_leaves=max_leaves, budget=budget,
             moment_polynomials=moment_polynomials, max_moment_widths=max_moment_widths,
             endpoint=endpoint, normal_polynomial=normal_polynomial,
-            moments_only=moments_only, _funded=_funded, _screen_only=_screen_only)
+            moments_only=moments_only, _funded=_funded, _screen_only=_screen_only, _box_owner=_box_owner)
 
 
 def _moving_interface_leaf(layer, voxel, first, second, outward_sign, omega, constraints,

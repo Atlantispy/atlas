@@ -14,8 +14,6 @@ object keys are emitted in the same sorted canonical order and each child
 streams its own exact canonical bytes. The logical identity is streamed once
 and cached on the immutable wrapper, then every later caller reuses it.
 """
-from hashlib import sha256
-
 from atlas_tectonics._private.codecs.compact_contracts import ContractError, LogicalIdentity
 from atlas_tectonics._private.codecs.record_tables import MAX_DEPTH, RecordCodec
 from atlas_tectonics._private.codecs.record_views import (
@@ -24,6 +22,7 @@ from atlas_tectonics._private.codecs.record_views import (
     LogicalRecord,
     RecordRef,
     _ObjectRecordRef,
+    stream_digest,
 )
 
 SCHEMA = 'atlas.live-composite-record.v1'
@@ -137,11 +136,12 @@ class LiveRecord:
     own identity (its holder caches the composite result ID instead), so one
     full stream of graph, transport and proposal bytes is not spent on it.
     """
-    __slots__ = ('_identity', '_ref', '_schema', '_stream_check', 'imports')
+    __slots__ = ('_identity', '_projected_seal', '_ref', '_schema', '_stream_check', 'imports')
 
     def __init__(self, ref, identity, imports, *, record_schema=None, check=None):
         self._ref, self._identity, self.imports = ref, identity, imports
         self._schema, self._stream_check = record_schema, check
+        self._projected_seal = None
 
     @property
     def scope(self):
@@ -181,16 +181,8 @@ class LiveRecord:
 
 
 def stream_identity(ref, record_schema, check, feed=None):
-    digest, length = sha256(), 0
-    with ref.iter_json() as stream:
-        for block in stream:
-            with block:
-                check()
-                digest.update(block.value)
-                length += len(block.value)
-                if feed is not None:
-                    feed(block.value)
-    return LogicalIdentity(record_schema, digest.hexdigest(), length)
+    hex_digest, length = stream_digest(ref, check=check, feed=feed)
+    return LogicalIdentity(record_schema, hex_digest, length)
 
 
 def compose_record(value, *, record_schema, scope, check, eager_identity=True):

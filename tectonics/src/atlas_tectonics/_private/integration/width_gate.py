@@ -214,6 +214,21 @@ class StreamScanner:
             # ':' needs no state: the key was consumed and the value follows.
         return self
 
+    def skip_value(self, widths=None):
+        """Advance past one complete JSON value without scanning it, merging ``widths``."""
+        if self._string is not None or self._scalar:
+            raise ValueError('skip_value requires a value boundary')
+        if self._stack and self._stack[-1].kind == 'object' and self._stack[-1].key_next:
+            raise ValueError('skip_value cannot skip an object key')
+        self._value(None)
+        if widths is not None:
+            field = self._field()
+            field['count'] += widths['count']
+            field['integers'] += widths['integers']
+            field['max_numerator_bits'] = max(field['max_numerator_bits'], widths['max_numerator_bits'])
+            field['max_denominator_bits'] = max(field['max_denominator_bits'], widths['max_denominator_bits'])
+        return self
+
     def finish(self):
         self._scalar_done()
         return dict(sorted(self.fields.items()))
@@ -277,6 +292,14 @@ class OptionalScan:
         if self._scanner is not None:
             try:
                 self._scanner.feed(chunk)
+            except Exception:  # noqa: BLE001 - any scanner error only turns the optional scan off
+                self._scanner = None
+
+    def skip_value(self, widths=None):
+        """Advance past one complete value and merge ``widths`` (Item 14 safe)."""
+        if self._scanner is not None:
+            try:
+                self._scanner.skip_value(widths)
             except Exception:  # noqa: BLE001 - any scanner error only turns the optional scan off
                 self._scanner = None
 

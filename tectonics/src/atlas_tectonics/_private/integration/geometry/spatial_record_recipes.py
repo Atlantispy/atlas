@@ -37,12 +37,14 @@ from atlas_tectonics._private.codecs.record_views import (
     LogicalRecord,
     RecordRef,
     _ObjectRecordRef,
+    stream_digest,
 )
 from atlas_tectonics._private.codecs.segment_store import SegmentBackend
 from atlas_tectonics.integration.resources import require as _require
 
 REF_V2 = 'atlas.spatial-record-ref.v2'
 DIRECT_SCHEMA = 'atlas.spatial-record-direct.v1'
+ROW_SCHEMA = 'atlas.spatial-record-row.v1'
 SMALL_IMPORT_BYTES = 4 << 20
 MAX_IMPORT_BYTES = 32 << 20
 MAX_RECIPE_DEPTH = 32
@@ -282,16 +284,8 @@ def check_direct_metadata(segment, producer=None):
 
 
 def stream_identity(value, check, feed=None):
-    digest, length = sha256(), 0
-    with value.iter_json() as stream:
-        for block in stream:
-            with block:
-                check()
-                digest.update(block.value)
-                length += len(block.value)
-                if feed is not None:
-                    feed(block.value)
-    return {'bytes': length, 'sha256': digest.hexdigest()}
+    hex_digest, length = stream_digest(value, check=check, feed=feed)
+    return {'bytes': length, 'sha256': hex_digest}
 
 
 def _stream_value(value, *, scope, check, feed=None):
@@ -358,12 +352,7 @@ def _stream_value(value, *, scope, check, feed=None):
         if isinstance(node, RecordRef):
             if node.kind != 'scalar':
                 _require(depth < MAX_DEPTH, 'record nesting exceeds bound', ContractError)
-            check()
-            with node.iter_json() as stream:
-                for block in stream:
-                    with block:
-                        check()
-                        write(block.value)
+            node._feed_json(write, check=check, raw=True)
             return
         kind = type(node)
         if kind is dict:
@@ -418,7 +407,7 @@ def _stream_value(value, *, scope, check, feed=None):
     return {'bytes': length, 'sha256': digest.hexdigest()}
 
 
-def value_identity(value, *, scope, check, record_schema='atlas.spatial-record-row.v1', feed=None):
+def value_identity(value, *, scope, check, record_schema=ROW_SCHEMA, feed=None):
     """Independent identity of an original row value, by its own objects; `feed` sees its bytes once."""
     from atlas_tectonics._private.integration import live_composite as LIVE
     if isinstance(value, RecordRef):

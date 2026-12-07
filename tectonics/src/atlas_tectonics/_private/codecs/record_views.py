@@ -11,6 +11,7 @@ import math
 import struct
 import sys
 import threading
+from typing import cast
 import weakref
 
 import numpy as np
@@ -216,6 +217,108 @@ def _cast(buffer, dtype):
         return memoryview(buffer).cast('B').cast(code)
     except (TypeError, ValueError):
         return None
+
+
+_DONE = object()
+
+
+def _noop():
+    pass
+
+
+def _raise_overflow(_chunk):
+    raise _Overflow
+
+
+def _short_hex_bytes(sign, raw):
+    return f'"{"-0x" if sign else "0x"}{int.from_bytes(raw, "little"):x}"'.encode('ascii')
+
+
+def _large_hex_parts(sign, mode, exponent, a, b, get, magnitudes=None, *, chunk=T.CHUNK):
+    yield b'"-0x' if sign else b'"0x'
+    if mode:
+        yield b'1248'[exponent % 4:exponent % 4+1]
+        zeros = exponent//4
+        if zeros:
+            zero_block = b'0'*min(zeros, chunk)
+            while zeros >= chunk:
+                yield zero_block
+                zeros -= chunk
+            if zeros:
+                yield zero_block[:zeros]
+    else:
+        if a == b:
+            yield b'0'
+        half = max(1, chunk//2)
+        first = True
+        while b > a:
+            lo = max(a, b-half)
+            raw = bytes(magnitudes[lo:b]) if magnitudes is not None else get('int.bytes', lo, b)
+            token = raw[::-1].hex().encode('ascii')
+            yield token.lstrip(b'0') if first else token
+            first = False
+            b = lo
+    yield b'"'
+
+
+def _scalar_bytes(kind, payload, int_signs, int_modes, int_exponents, int_offsets,
+                  magnitudes, floats, identities, get):
+    if kind == T.NULL:
+        return _NULL_JSON
+    if kind == T.BOOL:
+        return _TRUE_JSON if payload else _FALSE_JSON
+    if kind == T.IDENT:
+        raw = (identities[32*payload:32*(payload+1)] if identities is not None else
+               get('id.bytes', 32*payload, 32*(payload+1)))
+        return b'"'+raw.hex().encode('ascii')+b'"'
+    if kind == T.HEX:
+        a, b = int_offsets[payload], int_offsets[payload+1]
+        raw = magnitudes[a:b] if magnitudes is not None else get('int.bytes', a, b)
+        return _short_hex_bytes(int_signs[payload], raw)
+    if kind == T.INTEGER:
+        if int_modes[payload]:
+            value = 1 << int_exponents[payload]
+        else:
+            a, b = int_offsets[payload], int_offsets[payload+1]
+            raw = magnitudes[a:b] if magnitudes is not None else get('int.bytes', a, b)
+            value = int.from_bytes(raw, 'little')
+        return T.canonical(-value if int_signs[payload] else value)
+    return T.canonical(floats[payload])
+
+
+def _emit_buffered(data, out, limit, write, check):
+    n = len(data)
+    if not n:
+        return
+    if len(out)+n <= limit:
+        out.extend(data)
+        return
+    if out:
+        check()
+        write(out)
+        out.clear()
+    if n < limit:
+        out.extend(data)
+        return
+    if n == limit:
+        check()
+        write(data)
+        return
+    view = memoryview(data)
+    at = 0
+    while at < n:
+        end = min(n, at+limit)
+        if end-at == limit:
+            check()
+            write(view[at:end])
+        else:
+            out.extend(view[at:end])
+        at = end
+
+
+def _emit_json_key(name, out, limit, write, check):
+    for part in T.string_parts(name, min(limit, T.CHUNK//2)):
+        _emit_buffered(part, out, limit, write, check)
 
 
 class _Overflow(AtlasError):
@@ -1054,6 +1157,7 @@ class _CanonicalMemo:
 
     def __init__(self, scope):
         self.owner = None
+        self.access = None
         self.render = None
         self.free = self.CAPACITY-4096
         reservation = scope.reserve(ChargeSpec('record-canonical-reuse', self.CAPACITY),
@@ -1177,6 +1281,7 @@ class CompactRecord:
         return RecordRef(self, self._root)
 
     def close(self):
+        self._owner.assert_unborrowed()
         if isinstance(self._columns, _Segment):
             # L3: carried pins and memos go now, not when a surviving column
             # or access lets the _Segment be collected.
@@ -1215,28 +1320,16 @@ class CompactRecord:
         return -value if self._v('int.sign', index) else value
 
     def _hex(self, index):
-        yield b'"-0x' if self._v('int.sign', index) else b'"0x'
-        if self._v('int.mode', index):
-            exponent = self._v('int.exponent', index)
-            yield b'1248'[exponent % 4:exponent % 4+1]
-            zeros = exponent//4
-            while zeros:
-                amount = min(T.CHUNK, zeros)
-                yield b'0'*amount
-                zeros -= amount
+        sign = self._v('int.sign', index)
+        mode = self._v('int.mode', index)
+        if mode:
+            exponent, a, b = self._v('int.exponent', index), 0, 0
         else:
+            exponent = 0
             a, b = self._range('int', index)
-            if a == b:
-                yield b'0'
-            first = True
-            while b > a:
-                lo = max(a, b-T.CHUNK//2)
-                raw = b''.join(self._bytes('int.bytes', lo, b))
-                token = raw[::-1].hex().encode('ascii')
-                yield token.lstrip(b'0') if first else token
-                first = False
-                b = lo
-        yield b'"'
+        yield from _large_hex_parts(
+            sign, mode, exponent, a, b,
+            lambda name, lo, hi: b''.join(self._bytes(name, lo, hi)))
 
     def _children(self, node):
         kind, payload = self._v('node.kind', node), self._v('node.payload', node)
@@ -1265,15 +1358,15 @@ class CompactRecord:
         return _Access(self._columns)
 
     def _renderer(self, access):
-        """emit(node, depth, out, limit): append node's exact canonical bytes to out.
+        """emit(node, depth, out, limit, *, write=_raise_overflow, check_also=None): push node's exact canonical bytes.
 
         The same bytes, in the same order, as _uncached_parts (with _parts for
         every child: the record check and the depth bound before each child),
         appended into one buffer instead of one generator per node. The
         caller performs the record check and depth bound of the top node.
-        Raises _Overflow before out could grow beyond about ``limit`` bytes
-        (declared widths are only an eligibility hint on unvalidated input);
-        the caller then takes the unchanged streaming route.
+        Flushes ``out`` through ``write`` whenever ``len(out) + n > limit``
+        (default ``write=_raise_overflow`` raises ``_Overflow`` before ``out``
+        can exceed ``limit``).
         """
         column = access.column
         kinds, payloads, shapes = column('node.kind'), column('node.payload'), column('node.shape')
@@ -1283,14 +1376,48 @@ class CompactRecord:
         int_offsets, int_signs, int_modes, int_exponents = (column('int.offset'), column('int.sign'),
                                                             column('int.mode'), column('int.exponent'))
         put, get, check = access.put, access.get, self._check
-        TEXT, HEX, IDENT, NULL, BOOL, INTEGER = T.TEXT, T.HEX, T.IDENT, T.NULL, T.BOOL, T.INTEGER
-        OBJECT, ARRAY, RATIONAL, HALF = T.OBJECT, T.ARRAY, T.RATIONAL, T.CHUNK//2
-        canonical = T.canonical
+        TEXT, HEX = T.TEXT, T.HEX
+        OBJECT, ARRAY, RATIONAL = T.OBJECT, T.ARRAY, T.RATIONAL
         # Direct byte views where the backing is in memory; else put/get.
         tokens, magnitudes, identities = (view if type(view) is memoryview else None for view in
                                           (column('token.bytes'), column('int.bytes'), column('id.bytes')))
 
-        def emit(node, depth, out, limit):
+        def emit(node, depth, out, limit, *, write=_raise_overflow, check_also=None):
+            if limit <= 0:
+                if write is _raise_overflow:
+                    raise _Overflow
+                raise ValueError('render limit must be positive')
+
+            if write is _raise_overflow:
+                sink_check = _noop
+            elif check_also is None:
+                sink_check = check
+            else:
+                def sink_check():
+                    check()
+                    check_also()
+
+            def flush_out():
+                if out:
+                    sink_check()
+                    write(out)
+                    out.clear()
+
+            def emit_token(a, b):
+                if tokens is not None:
+                    _emit_buffered(tokens[a:b], out, limit, write, sink_check)
+                    return
+                if len(out)+(b-a) <= limit:
+                    put(out, 'token.bytes', a, b)
+                    return
+                flush_out()
+                while a < b:
+                    end = min(b, a+limit)
+                    put(out, 'token.bytes', a, end)
+                    if len(out) == limit:
+                        flush_out()
+                    a = end
+
             # Iterative over an explicit stack of open containers [kind,
             # payload, size, edge start, key start, depth, position]: no
             # recursion and no self-referencing closure (nothing forms a cycle).
@@ -1299,87 +1426,76 @@ class CompactRecord:
                 kind, payload = kinds[node], payloads[node]
                 frame = None
                 if kind == OBJECT or kind == ARRAY or kind == RATIONAL:
-                    out += b'{' if kind == OBJECT else b'['
-                    if kind == RATIONAL:
-                        size, edge_start = 2, None
-                    else:
-                        edge_start = node_offsets[node]
-                        size = node_offsets[node+1]-edge_start
-                    if size:
-                        frame = [kind, payload, size, edge_start,
-                                 shape_offsets[shapes[node]] if kind == OBJECT else None, depth, 0]
-                        stack.append(frame)
-                    else:
-                        out += b'}' if kind == OBJECT else b']'
-                elif kind == TEXT:
-                    a, b = token_offsets[payload], token_offsets[payload+1]
-                    if len(out)+b-a > limit:
-                        raise _Overflow
-                    if tokens is not None:
-                        out += tokens[a:b]
-                    else:
-                        put(out, 'token.bytes', a, b)
-                elif kind == HEX:
-                    out += b'"-0x' if int_signs[payload] else b'"0x'
-                    if int_modes[payload]:
-                        exponent = int_exponents[payload]
-                        if len(out)+exponent//4+2 > limit:
-                            raise _Overflow
-                        out += b'1248'[exponent % 4:exponent % 4+1]
-                        out += b'0'*(exponent//4)
-                    else:
-                        a, b = int_offsets[payload], int_offsets[payload+1]
-                        if a == b:
-                            out += b'0'
-                        first = True
-                        while b > a:
-                            lo = max(a, b-HALF)
-                            raw = bytes(magnitudes[lo:b]) if magnitudes is not None else get('int.bytes', lo, b)
-                            token = raw[::-1].hex().encode('ascii')
-                            if first:
-                                token = token.lstrip(b'0')
-                            # The closing quote always follows: exact, not an estimate.
-                            if len(out)+len(token)+1 > limit:
-                                raise _Overflow
-                            out += token
-                            first = False
-                            b = lo
-                    out += b'"'
-                elif kind == IDENT:
-                    raw = (identities[32*payload:32*(payload+1)] if identities is not None else
-                           get('id.bytes', 32*payload, 32*(payload+1)))
-                    out += b'"'+raw.hex().encode('ascii')+b'"'
-                elif kind == NULL:
-                    out += _NULL_JSON
-                elif kind == BOOL:
-                    out += _TRUE_JSON if payload else _FALSE_JSON
-                else:
-                    if kind == INTEGER:
-                        # CompactRecord._int, from the same columns.
-                        if int_modes[payload]:
-                            value = 1 << int_exponents[payload]
+                    fast_rational = False
+                    if kind == RATIONAL and limit >= 256:
+                        num, den = numerators[payload], denominators[payload]
+                        if kinds[num] == HEX and kinds[den] == HEX:
+                            npay, dpay = payloads[num], payloads[den]
+                            if not int_modes[npay] and not int_modes[dpay]:
+                                na, nb = int_offsets[npay], int_offsets[npay+1]
+                                da, db = int_offsets[dpay], int_offsets[dpay+1]
+                                if nb-na <= 32 and db-da <= 32:
+                                    fast_rational = True
+                                    if len(out)+1 > limit:
+                                        flush_out()
+                                    out += b'['
+                                    check()
+                                    nraw = magnitudes[na:nb] if magnitudes is not None else get('int.bytes', na, nb)
+                                    nbuf = _short_hex_bytes(int_signs[npay], nraw)
+                                    if len(out)+len(nbuf)+1 > limit:
+                                        flush_out()
+                                    out += nbuf
+                                    out += b','
+                                    check()
+                                    draw = magnitudes[da:db] if magnitudes is not None else get('int.bytes', da, db)
+                                    dbuf = _short_hex_bytes(int_signs[dpay], draw)
+                                    if len(out)+len(dbuf)+1 > limit:
+                                        flush_out()
+                                    out += dbuf
+                                    out += b']'
+                    if not fast_rational:
+                        if len(out)+1 > limit:
+                            flush_out()
+                        out += b'{' if kind == OBJECT else b'['
+                        if kind == RATIONAL:
+                            size, edge_start = 2, None
                         else:
-                            a, b = int_offsets[payload], int_offsets[payload+1]
-                            value = int.from_bytes(bytes(magnitudes[a:b]) if magnitudes is not None
-                                                   else get('int.bytes', a, b), 'little')
-                        value = -value if int_signs[payload] else value
-                    else:
-                        value = floats[payload]
-                    text = canonical(value)
-                    if len(out)+len(text) > limit:
-                        raise _Overflow
-                    out += text
+                            edge_start = node_offsets[node]
+                            size = node_offsets[node+1]-edge_start
+                        if size:
+                            frame = [kind, payload, size, edge_start,
+                                     shape_offsets[shapes[node]] if kind == OBJECT else None, depth, 0]
+                            stack.append(frame)
+                        else:
+                            if len(out)+1 > limit:
+                                flush_out()
+                            out += b'}' if kind == OBJECT else b']'
+                elif kind == TEXT:
+                    emit_token(token_offsets[payload], token_offsets[payload+1])
+                elif kind == HEX and (int_modes[payload] or int_offsets[payload+1]-int_offsets[payload] > 32):
+                    a, b = int_offsets[payload], int_offsets[payload+1]
+                    for part in _large_hex_parts(
+                            int_signs[payload], int_modes[payload], int_exponents[payload],
+                            a, b, get, magnitudes, chunk=min(T.CHUNK, limit)):
+                        _emit_buffered(part, out, limit, write, sink_check)
+                else:
+                    _emit_buffered(
+                        _scalar_bytes(kind, payload, int_signs, int_modes, int_exponents,
+                                      int_offsets, magnitudes, floats, identities, get),
+                        out, limit, write, sink_check)
                 if frame is None:
                     # This node is complete: continue its innermost open container.
                     while stack:
-                        if len(out) > limit:
-                            raise _Overflow
                         frame = stack[-1]
                         frame[6] += 1
                         if frame[6] < frame[2]:
+                            if len(out)+1 > limit:
+                                flush_out()
                             out += b','
                             break
                         stack.pop()
+                        if len(out)+1 > limit:
+                            flush_out()
                         out += b'}' if frame[0] == OBJECT else b']'
                     else:
                         return
@@ -1388,13 +1504,9 @@ class CompactRecord:
                 kind, i = frame[0], frame[6]
                 if kind == OBJECT:
                     key = shape_keys[frame[4]+i]
-                    a, b = token_offsets[key], token_offsets[key+1]
-                    if len(out)+b-a > limit:
-                        raise _Overflow
-                    if tokens is not None:
-                        out += tokens[a:b]
-                    else:
-                        put(out, 'token.bytes', a, b)
+                    emit_token(token_offsets[key], token_offsets[key+1])
+                    if len(out)+1 > limit:
+                        flush_out()
                     out += b':'
                     node = edges[frame[3]+i]
                 elif kind == RATIONAL:
@@ -1407,7 +1519,9 @@ class CompactRecord:
     def _rendered(self, node, depth, limit, memo):
         """Exact canonical bytes of node (top record check/depth done by the caller), or None."""
         if memo.render is None:
-            memo.render = self._renderer(self._access())
+            if memo.access is None:
+                memo.access = self._access()
+            memo.render = self._renderer(memo.access)
         out = bytearray()
         try:
             memo.render(node, depth, out, limit)
@@ -1463,11 +1577,6 @@ class CompactRecord:
         if kind == T.TEXT:
             a, b = self._range('token', payload)
             yield from self._bytes('token.bytes', a, b)
-        elif kind == T.HEX:
-            yield from self._hex(payload)
-        elif kind == T.IDENT:
-            raw = b''.join(self._bytes('id.bytes', 32*payload, 32*(payload+1)))
-            yield b'"'+raw.hex().encode('ascii')+b'"'
         elif kind in (T.ARRAY, T.OBJECT, T.RATIONAL):
             yield b'{' if kind == T.OBJECT else b'['
             if kind == T.RATIONAL:
@@ -1489,10 +1598,40 @@ class CompactRecord:
                          if kind == T.RATIONAL else self._v('edge.child', edge_start+i))
                 yield from self._parts(child, depth+1, memo)
             yield b'}' if kind == T.OBJECT else b']'
+        elif memo is None:
+            if kind == T.HEX:
+                yield from self._hex(payload)
+            elif kind == T.IDENT:
+                raw = b''.join(self._bytes('id.bytes', 32*payload, 32*(payload+1)))
+                yield b'"'+raw.hex().encode('ascii')+b'"'
+            elif kind == T.NULL:
+                yield _NULL_JSON
+            elif kind == T.BOOL:
+                yield _TRUE_JSON if payload else _FALSE_JSON
+            elif kind == T.INTEGER:
+                yield T.canonical(self._int(payload))
+            else:
+                yield T.canonical(self._v('float.value', payload))
         else:
-            value = (None if kind == T.NULL else bool(payload) if kind == T.BOOL else
-                     self._int(payload) if kind == T.INTEGER else self._v('float.value', payload))
-            yield T.canonical(value)
+            access = memo.access
+            if access is None:
+                access = memo.access = self._access()
+            column, get = access.column, access.get
+            int_modes, int_offsets, int_signs = column('int.mode'), column('int.offset'), column('int.sign')
+            magnitudes = column('int.bytes')
+            if type(magnitudes) is not memoryview:
+                magnitudes = None
+            if kind == T.HEX:
+                mode = int_modes[payload]
+                exponent, a, b = ((column('int.exponent')[payload], 0, 0) if mode else
+                                  (0, int_offsets[payload], int_offsets[payload+1]))
+                yield from _large_hex_parts(int_signs[payload], mode, exponent, a, b, get, magnitudes)
+            else:
+                identities = column('id.bytes')
+                if type(identities) is not memoryview:
+                    identities = None
+                yield _scalar_bytes(kind, payload, int_signs, int_modes, column('int.exponent'),
+                                    int_offsets, magnitudes, column('float.value'), identities, get)
 
     def _stream(self, node, max_chunk_bytes, parent_owner=None):
         _bound(max_chunk_bytes, 'chunk bound', T.CHUNK)
@@ -1735,6 +1874,8 @@ class CompactRecord:
 
 class RecordRef:
     """Explicit reference. Intentionally has no mapping/sequence protocol."""
+    _live_seal: tuple[LogicalIdentity, object] | None
+
     def __init__(self, view, index, *, fields=None, selection_owner=None, parent_owner=None):
         self._view, self.index, self._fields = view, index, fields
         self._owner = (view._owner if parent_owner is None else parent_owner).retain()
@@ -1824,7 +1965,14 @@ class RecordRef:
         return _ObjectRecordRef(self, fields=names)
 
     def without(self, names):
-        return _ObjectRecordRef(self, without=names)
+        excluded = frozenset(names)
+        result = _ObjectRecordRef(self, without=excluded)
+        seals = getattr(self, '_projected_seals', None)
+        if seals is not None:
+            seal = seals.get(excluded)
+            if seal is not None:
+                result._live_seal = seal
+        return result
 
     @property
     def kind(self):
@@ -1914,14 +2062,50 @@ class RecordRef:
                 at += amount
         return OwnedStream(generate(), owners=(anchor,) if selection is None else (anchor, selection), scope=self.scope)
 
-    def identity(self):
+    def _feed_json(self, write, check=lambda: None, *, raw=False):
         self._live()
-        digest, length = sha256(), 0
-        with self.iter_json() as stream:
-            for held in stream:
-                with held:
-                    digest.update(held.value); length += len(held.value)
-        return LogicalIdentity(self._view._identity.record_schema, digest.hexdigest(), length)
+        check()
+        with self.borrow() as anchor:
+            scratch = T.Scratch(anchor.scope.run_budget,
+                                3*T.CHUNK+65536+T.MAX_DEPTH*1024)
+            out = bytearray()
+            emit = write if raw else (lambda buf: write(buf if type(buf) is bytes else bytes(buf)))
+            _feed_ref_json(anchor, out, emit, check, limit=T.CHUNK)
+            if out:
+                check()
+                emit(out)
+                out.clear()
+            del scratch
+
+    def _digest(self, check=_noop, *, feed=None, prefix=b'', suffix=b'', digests=None):
+        """Stream canonical JSON through sha256 (or pre-seeded digests), returning (hexdigest, length)."""
+        if digests is None:
+            digest = sha256()
+            targets = (digest,)
+        else:
+            digest = None
+            targets = digests
+        length = len(prefix)+len(suffix)
+        if prefix:
+            for target in targets:
+                target.update(prefix)
+        def sink(data):
+            nonlocal length
+            for target in targets:
+                target.update(data)
+            length += len(data)
+            if feed is not None:
+                feed(data)
+        self._feed_json(sink, check=check, raw=(feed is None))
+        if suffix:
+            for target in targets:
+                target.update(suffix)
+        return ('' if digest is None else digest.hexdigest()), length
+
+    def identity(self):
+        hex_digest, length = self._digest()
+        view = cast(CompactRecord, self._view)
+        return LogicalIdentity(view._identity.record_schema, hex_digest, length)
 
     def iter_json(self, *, max_chunk_bytes=T.CHUNK):
         self._live()
@@ -1944,6 +2128,9 @@ class LogicalRecord(RecordRef):
     pass
 
 
+EXCHANGE_RESULT_SCHEMA = 'atlas.exchange-result.v1'
+
+
 class LogicalExchange(LogicalRecord):
     @classmethod
     def from_body(cls, record, *, state_id, result_id):
@@ -1955,6 +2142,9 @@ class LogicalExchange(LogicalRecord):
             record_schema='atlas.exchange-header.v1', scope=body.scope, check=body._view._check)
         overlay = headers.root()
         result = _ObjectRecordRef(body, overlay=overlay)
+        projected = getattr(record, '_projected_seal', None)
+        if projected is not None and projected[0][:2] == (state_id, result_id):
+            result._projected_seals = {projected[0][2]: projected[1]}
         # The result retains the tiny header backing as well as the original body.
         return result
 
@@ -1966,24 +2156,121 @@ class LogicalExchange(LogicalRecord):
     def body(self):
         return self.without(('state_id', 'result_id'))
 
-    def composite_identity(self, state_id, *, record_schema='atlas.exchange-result.v1'):
+    def composite_identity(self, state_id, *, record_schema=EXCHANGE_RESULT_SCHEMA):
         """Original identity is hash({state_id, exchange: body}), in that order
         after legacy sorted-key canonicalisation (exchange precedes state_id).
         Role separation is explicit; no Mapping conversion or synthetic merge.
         """
-        digest, length = sha256(), 0
-        prefix, suffix = b'{"exchange":', b',"state_id":'+T.canonical(state_id)+b'}'
-        digest.update(prefix); length += len(prefix)
-        with self.iter_json() as stream:
-            for block in stream:
-                with block:
-                    digest.update(block.value); length += len(block.value)
-        digest.update(suffix); length += len(suffix)
-        return LogicalIdentity(record_schema, digest.hexdigest(), length)
+        hex_digest, length = self._digest(
+            prefix=b'{"exchange":', suffix=b',"state_id":'+T.canonical(state_id)+b'}')
+        return LogicalIdentity(record_schema, hex_digest, length)
+
+
+_ORDINARY_REFS = (RecordRef, LogicalRecord, LogicalExchange)
+
+
+def stream_digest(value, *, check=_noop, feed=None):
+    """Return ``(sha256_hexdigest, byte_length)`` of ``value``'s canonical JSON."""
+    if isinstance(value, RecordRef):
+        return value._digest(check=check, feed=feed)
+    digest, length = sha256(), 0
+    with value.iter_json() as stream:
+        for block in stream:
+            with block:
+                check()
+                digest.update(block.value)
+                length += len(block.value)
+                if feed is not None:
+                    feed(block.value)
+    return digest.hexdigest(), length
+
+
+def _obj_field_ref(obj, name, *, step_first=False):
+    """Resolve ``name`` across nested _ObjectRecordRef layers while ``obj`` stays live."""
+    cur = obj
+    while type(cur) is _ObjectRecordRef or step_first:
+        step_first = False
+        cur._live()
+        base, overlay, _, overridden, _, overrides = cur._owner.value
+        if name in overrides:
+            return overrides[name], False
+        cur = overlay if name in overridden else base
+    return cur.field(name), True
+
+
+def _feed_ref_json(ref, out, write, check, *, limit=T.CHUNK):
+    if type(ref) is _ObjectRecordRef:
+        ref._live()
+        _emit_buffered(b'{', out, limit, write, check)
+        for at, name in enumerate(ref._owner.value[2]):
+            check()
+            if at:
+                _emit_buffered(b',', out, limit, write, check)
+            _emit_json_key(name, out, limit, write, check)
+            _emit_buffered(b':', out, limit, write, check)
+            child, owned = _obj_field_ref(ref, name)
+            with (child if owned else child.borrow()) as held:
+                _feed_ref_json(held, out, write, check, limit=limit)
+        _emit_buffered(b'}', out, limit, write, check)
+        return
+    if type(ref) in _ORDINARY_REFS and ref._fields is None:
+        ref._live()
+        view = cast(CompactRecord, ref._view)
+        with view._read_batch():
+            view._renderer(view._access())(ref.index, 0, out, limit, write=write, check_also=check)
+        return
+    ref._live()
+    with ref.iter_json(max_chunk_bytes=limit) as stream:
+        for block in stream:
+            with block:
+                check()
+                _emit_buffered(block.value, out, limit, write, check)
+
+
+def _object_ref_parts(obj, scope, max_chunk_bytes, memos):
+    obj._live()
+    yield b'{'
+    for at, name in enumerate(obj._owner.value[2]):
+        if at:
+            yield b','
+        yield from T.string_parts(name, max_chunk_bytes)
+        yield b':'
+        child, owned = _obj_field_ref(obj, name)
+        with (child if owned else child.borrow()) as held:
+            if type(held) is _ObjectRecordRef:
+                yield from _object_ref_parts(held, scope, max_chunk_bytes, memos)
+            elif type(held) in _ORDINARY_REFS and held._fields is None:
+                held._live()
+                view = cast(CompactRecord, held._view)
+                entry = memos.get(id(view))
+                if entry is None:
+                    memo = _CanonicalMemo(scope)
+                    memos[id(view)] = (view, memo)
+                else:
+                    memo = entry[1]
+                it = view._parts(held.index, memo=memo)
+                try:
+                    while True:
+                        held._live()
+                        with view._read_batch():
+                            part = next(it, _DONE)
+                        if part is _DONE:
+                            break
+                        yield cast(bytes, part)
+                finally:
+                    it.close()
+            else:
+                with held.iter_json(max_chunk_bytes=max_chunk_bytes) as sub:
+                    for block in sub:
+                        with block:
+                            yield block.value
+    yield b'}'
 
 
 class _ObjectRecordRef(LogicalExchange):
     """Paid, canonical object selection/overlay over immutable child references."""
+    _projected_seals: dict[frozenset[str], tuple[LogicalIdentity, object]] | None
+
     def __init__(self, base, *, fields=None, without=(), overlay=None, overrides=None):
         with base.keys(max_owned_bytes=T.MAX_ROW_WORK_BYTES) as base_keys:
             extra = None if overlay is None else overlay.keys(max_owned_bytes=T.MAX_ROW_WORK_BYTES)
@@ -2048,31 +2335,18 @@ class _ObjectRecordRef(LogicalExchange):
         return _owned(self.scope, charge, lambda: names, 'record-keys', dependencies=(self._owner,))
 
     def field(self, name):
-        self._live()
-        base, overlay, names, overridden, _, overrides = self._owner.value
-        if name in overrides:
-            return overrides[name].borrow()
-        return (overlay if name in overridden else base).field(name)
+        child, owned = _obj_field_ref(self, name, step_first=True)
+        return child if owned else child.borrow()
 
     def iter_json(self, *, max_chunk_bytes=T.CHUNK):
         self._live()
         anchor = self.borrow()
-        def parts():
-            yield b'{'
-            for at, name in enumerate(anchor._owner.value[2]):
-                if at:
-                    yield b','
-                yield from T.string_parts(name, max_chunk_bytes)
-                yield b':'
-                with anchor.field(name) as child, child.iter_json(max_chunk_bytes=max_chunk_bytes) as stream:
-                    for block in stream:
-                        with block:
-                            yield block.value
-            yield b'}'
         def generate():
-            scratch = T.Scratch(anchor.scope.run_budget, 65536+4*max_chunk_bytes)
+            scratch = T.Scratch(anchor.scope.run_budget,
+                                max(3*T.CHUNK, 4*max_chunk_bytes)+65536+T.MAX_DEPTH*1024)
+            memos = {}
             buffer = bytearray()
-            for part in parts():
+            for part in _object_ref_parts(anchor, anchor.scope, max_chunk_bytes, memos):
                 anchor._live()
                 for at in range(0, len(part), max_chunk_bytes):
                     buffer.extend(part[at:at+max_chunk_bytes])
@@ -2083,7 +2357,7 @@ class _ObjectRecordRef(LogicalExchange):
                         yield raw
             if buffer:
                 yield _owned(anchor.scope, 4096+len(buffer), lambda chunk_buffer=buffer: bytes(chunk_buffer), 'record-object-chunk')
-            del buffer, scratch
+            del buffer, memos, scratch
         return OwnedStream(generate(), owners=(anchor._owner,), scope=self.scope)
 
     def export(self, *, max_logical_bytes, max_owned_bytes):
@@ -2538,12 +2812,7 @@ def feed_without(digests, ref, drop, check=lambda: None, code=frozenset()):
         for digest in digests:
             digest.update(b']')
         return
-    with ref.iter_json() as stream:
-        for block in stream:
-            with block:
-                check()
-                for digest in digests:
-                    digest.update(block.value)
+    ref._digest(check=check, digests=digests)
 
 
 def _code_digest(name, ref):

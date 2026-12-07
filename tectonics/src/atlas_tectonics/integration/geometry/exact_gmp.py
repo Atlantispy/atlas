@@ -47,7 +47,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager, ExitStack
 from fractions import Fraction
-from atlas_shared.exact.accounting import work_bytes
+from atlas_shared.exact.accounting import keep_bytes_from_payload, work_bytes
 from atlas_shared.exact.exact_arithmetic import reduced_fraction
 from itertools import product
 import sys
@@ -56,7 +56,7 @@ from atlas_tectonics._exact_runtime import selected
 from atlas_tectonics.integration.resources import WorkBudget
 from . import volume as V
 from . import volume_overlap as O
-from atlas_tectonics.integration.geometry.volume_bounds import _BOX_RINGS, NATIVE_RETAINED, _ScalarSum
+from atlas_tectonics.integration.geometry.volume_bounds import _BOX_RINGS, NATIVE_RETAINED, _ScalarSum, _keep_bytes
 
 # This wheel counts bits in 32 bits: a value crossing 2**32 bits reports a wrong
 # bit length or ends the process. One admitted step's operands are refused long
@@ -338,7 +338,7 @@ def _owned_box(cell, arena):
 
 def _scalar_memory(value):
     (value,), (_, payload, extra) = _settle((value,))
-    return value, 128+4*payload, extra
+    return value, keep_bytes_from_payload(1, payload, base=0), extra
 
 
 def _total_volumes(polys, arena):
@@ -374,21 +374,14 @@ class _Res(tuple):
     """
 
 
-class _Chain2:
-    """GMP twin of integration_wall_measures._Chain for one wall leaf (opt-prep-gmp-chain-r1 s3).
+class _NativeRetained:
+    """Native values retained in one scope: their NATIVE_RETAINED surcharge is released on return.
 
-    Each clip and integral takes the reference lease (the bits and count integration_volume._work computes)
-    before any native value is built, then follows the reference body statement for statement. Converted-in
-    vertices keep their exact objects, so exact() gives back what the reference would hold. The native
-    surcharge of settled vertices is reserved under NATIVE_RETAINED on this chain's stack.
     On failure, the charge follows the escaping error and traceback.
-    A polygon with a value that is not int/Fraction, a line that is not three Fractions, and an integral the
-    reference could evaluate by int/int division run the reference body on exact() (R-1, R-3).
     """
 
     def __init__(self, arena):
-        from . import wall_measures as W
-        self.arena, self.W, self.stack = arena, W, ExitStack()
+        self.arena, self.stack = arena, ExitStack()
 
     def __enter__(self):
         return self
@@ -410,6 +403,56 @@ class _Chain2:
     def _retain(self, extra):
         if extra:
             self.stack.enter_context(self.arena.resource.reserve(extra, category=NATIVE_RETAINED))
+
+    def retain_values(self, values, objects=0):
+        """Settle native values; charge the reference scratch allowance and the surcharge."""
+        settled, (_, payload, extra) = _settle(values)
+        del values  # a refusal's traceback must not keep the converted inputs either
+        try:
+            self.arena._retain(keep_bytes_from_payload(len(settled), payload, objects))
+            self._retain(extra)
+        except BaseException:
+            # The refused replacements go before the traceback is read (as _Chain2.clip).
+            del settled
+            raise
+        return settled
+
+    def keep(self, values, objects=0):
+        """The reference scratch allowance alone, for values already settled in this scope (aliases)."""
+        self.arena._retain(_keep_bytes(values, objects, bits=_bits))
+
+    def settle_retained(self, values):
+        """Settle native values held only in this scope; charge their surcharge."""
+        settled, (_, _, extra) = _settle(values)
+        del values
+        try:
+            self._retain(extra)
+        except BaseException:
+            del settled
+            raise
+        return settled
+
+    def adopt(self, values):
+        """Reference (int/Fraction) values as native ones held in this scope."""
+        return self.settle_retained(tuple(map(_native, values)))
+
+
+class _Chain2(_NativeRetained):
+    """GMP twin of integration_wall_measures._Chain for one wall leaf (opt-prep-gmp-chain-r1 s3).
+
+    Each clip and integral takes the reference lease (the bits and count integration_volume._work computes)
+    before any native value is built, then follows the reference body statement for statement. Converted-in
+    vertices keep their exact objects, so exact() gives back what the reference would hold. The native
+    surcharge of settled vertices is reserved under NATIVE_RETAINED on this chain's stack.
+    On failure, the charge follows the escaping error and traceback.
+    A polygon with a value that is not int/Fraction, a line that is not three Fractions, and an integral the
+    reference could evaluate by int/int division run the reference body on exact() (R-1, R-3).
+    """
+
+    def __init__(self, arena):
+        from . import wall_measures as W
+        super().__init__(arena)
+        self.W = W
 
     def _new(self, entries):
         poly = _Res(e[0] for e in entries)

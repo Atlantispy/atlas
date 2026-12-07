@@ -30,6 +30,7 @@ const PHASE_PUSH_CUR: u8 = 20;
 const PHASE_POST_CONTAINS_PUSH: u8 = 21;
 const PHASE_NEXT_VERT: u8 = 22;
 const PHASE_CONTAINS_STEP: u8 = 23;
+const PHASE_PULL_NORMAL: u8 = 24;
 
 const LINE_CALLER_TARGET: u8 = 0;
 const LINE_CALLER_CONTAINS_RAY: u8 = 1;
@@ -118,6 +119,32 @@ fn ensure_line(
         hdr.clip.phase = PHASE_RESOLVE_FLOW_NEG;
         return None;
     }
+    if (hdr.pass_in.pass_flags & ATLAS_PASS_HAS_E1_E2) != 0
+        && (hdr.cfg.edge_flags[edge_id as usize] & ATLAS_EDGE_HAS_FIXED_PULL) != 0
+        && !hdr.pass_in.pass_skip_pull_mask.get(edge_id)
+        && !((hdr.pass_in.pass_flags & ATLAS_PASS_IS_START) != 0
+            && (hdr.cfg.edge_flags[edge_id as usize] & ATLAS_EDGE_IS_FIXED_PLANE_CUT) != 0)
+    {
+        let slot = hdr.cfg.fixed_pull_slot[edge_id as usize];
+        let Some(spec) = mem.fixed_pull_spec(slot) else {
+            return Some(ATLAS_ERR_INVALID);
+        };
+        if spec.sign != 1 && spec.sign != -1 {
+            return Some(ATLAS_ERR_INVALID);
+        }
+        let c = &mut hdr.clip;
+        c.pull_n[0] = spec.normal[0];
+        c.pull_n[1] = spec.normal[1];
+        c.pull_n[2] = spec.normal[2];
+        c.pull_off = spec.neg_offset;
+        c.pull_has_off = if spec.has_offset != 0 { 1 } else { 0 };
+        c.pull_neg = if spec.sign < 0 { 1 } else { 0 };
+        c.need_line_edge = edge_id;
+        c.need_line_caller = caller;
+        c.pull_step = 0;
+        c.phase = PHASE_PULL_NORMAL;
+        return None;
+    }
     hdr.clip.need_line_edge = edge_id;
     hdr.clip.need_line_caller = caller;
     hdr.clip.phase = PHASE_WAIT_LINE_REPLY;
@@ -153,21 +180,257 @@ pub fn step_clip(
                 let Some(rep) = reply.take() else {
                     return ATLAS_ERR_INVALID;
                 };
-                if rep.status != ATLAS_REPLY_OK || (rep.flags & ATLAS_REPLY_HAS_LINE_OUT) == 0 {
+                if rep.status != ATLAS_REPLY_OK {
                     return ATLAS_ERR_INVALID;
                 }
                 let eid = hdr.clip.need_line_edge;
-                let Some(dst) = mem.line_slice_mut(eid) else {
-                    return ATLAS_ERR_INVALID;
-                };
-                dst[0] = rep.line_out[0];
-                dst[1] = rep.line_out[1];
-                dst[2] = rep.line_out[2];
-                record_line_ready(&mut hdr.counts, eid, dst, false);
-                if (rep.flags & ATLAS_REPLY_COINCIDENT_START) != 0 {
-                    hdr.counts.coincident_start_mask.set(eid);
+                if (rep.flags & ATLAS_REPLY_WORLD_NORMAL_ONLY) != 0 {
+                    if (rep.flags & ATLAS_REPLY_HAS_LINE_OUT) != 0
+                        || (hdr.pass_in.pass_flags & ATLAS_PASS_HAS_E1_E2) == 0
+                    {
+                        return ATLAS_ERR_INVALID;
+                    }
+                    let c = &mut hdr.clip;
+                    c.pull_n[0] = rep.line_out[0];
+                    c.pull_n[1] = rep.line_out[1];
+                    c.pull_n[2] = rep.line_out[2];
+                    c.pull_has_off = if (rep.flags & ATLAS_REPLY_HAS_OFFSET) != 0 { 1 } else { 0 };
+                    c.pull_off = rep.offset_iv;
+                    c.pull_neg = if (rep.flags & ATLAS_REPLY_NEG_SIGN) != 0 { 1 } else { 0 };
+                    c.pull_step = 0;
+                    c.phase = PHASE_PULL_NORMAL;
+                } else {
+                    if (rep.flags & ATLAS_REPLY_HAS_LINE_OUT) == 0 {
+                        return ATLAS_ERR_INVALID;
+                    }
+                    let Some(dst) = mem.line_slice_mut(eid) else {
+                        return ATLAS_ERR_INVALID;
+                    };
+                    dst[0] = rep.line_out[0];
+                    dst[1] = rep.line_out[1];
+                    dst[2] = rep.line_out[2];
+                    record_line_ready(&mut hdr.counts, eid, dst, false);
+                    if (rep.flags & ATLAS_REPLY_COINCIDENT_START) != 0 {
+                        hdr.counts.coincident_start_mask.set(eid);
+                    }
+                    hdr.clip.phase = line_caller_return_phase(hdr.clip.need_line_caller);
                 }
-                hdr.clip.phase = line_caller_return_phase(hdr.clip.need_line_caller);
+            }
+
+            PHASE_PULL_NORMAL => {
+                let c = &mut hdr.clip;
+                if c.pull_step == 0 {
+                    let st = step_jet_mul(
+                        &mut hdr.fb,
+                        &c.pull_n[0],
+                        &hdr.pass_in.e1[0],
+                        &mut c.t0,
+                        reply.take(),
+                        out_req,
+                    );
+                    if st != ATLAS_OK {
+                        return st;
+                    }
+                    c.pull_step = 1;
+                }
+                if c.pull_step == 1 {
+                    let st = step_jet_mul(
+                        &mut hdr.fb,
+                        &c.pull_n[1],
+                        &hdr.pass_in.e1[1],
+                        &mut c.t1,
+                        reply.take(),
+                        out_req,
+                    );
+                    if st != ATLAS_OK {
+                        return st;
+                    }
+                    c.pull_step = 2;
+                }
+                if c.pull_step == 2 {
+                    let st = step_jet_add(
+                        &mut hdr.fb,
+                        &c.t0,
+                        &c.t1,
+                        &mut c.t2,
+                        reply.take(),
+                        out_req,
+                    );
+                    if st != ATLAS_OK {
+                        return st;
+                    }
+                    c.pull_step = 3;
+                }
+                if c.pull_step == 3 {
+                    let st = step_jet_mul(
+                        &mut hdr.fb,
+                        &c.pull_n[2],
+                        &hdr.pass_in.e1[2],
+                        &mut c.t0,
+                        reply.take(),
+                        out_req,
+                    );
+                    if st != ATLAS_OK {
+                        return st;
+                    }
+                    c.pull_step = 4;
+                }
+                if c.pull_step == 4 {
+                    let st = step_jet_add(
+                        &mut hdr.fb,
+                        &c.t2,
+                        &c.t0,
+                        &mut c.pull_res[0],
+                        reply.take(),
+                        out_req,
+                    );
+                    if st != ATLAS_OK {
+                        return st;
+                    }
+                    c.pull_step = 5;
+                }
+                if c.pull_step == 5 {
+                    let st = step_jet_mul(
+                        &mut hdr.fb,
+                        &c.pull_n[0],
+                        &hdr.pass_in.e2[0],
+                        &mut c.t0,
+                        reply.take(),
+                        out_req,
+                    );
+                    if st != ATLAS_OK {
+                        return st;
+                    }
+                    c.pull_step = 6;
+                }
+                if c.pull_step == 6 {
+                    let st = step_jet_mul(
+                        &mut hdr.fb,
+                        &c.pull_n[1],
+                        &hdr.pass_in.e2[1],
+                        &mut c.t1,
+                        reply.take(),
+                        out_req,
+                    );
+                    if st != ATLAS_OK {
+                        return st;
+                    }
+                    c.pull_step = 7;
+                }
+                if c.pull_step == 7 {
+                    let st = step_jet_add(
+                        &mut hdr.fb,
+                        &c.t0,
+                        &c.t1,
+                        &mut c.t2,
+                        reply.take(),
+                        out_req,
+                    );
+                    if st != ATLAS_OK {
+                        return st;
+                    }
+                    c.pull_step = 8;
+                }
+                if c.pull_step == 8 {
+                    let st = step_jet_mul(
+                        &mut hdr.fb,
+                        &c.pull_n[2],
+                        &hdr.pass_in.e2[2],
+                        &mut c.t0,
+                        reply.take(),
+                        out_req,
+                    );
+                    if st != ATLAS_OK {
+                        return st;
+                    }
+                    c.pull_step = 9;
+                }
+                if c.pull_step == 9 {
+                    let st = step_jet_add(
+                        &mut hdr.fb,
+                        &c.t2,
+                        &c.t0,
+                        &mut c.pull_res[1],
+                        reply.take(),
+                        out_req,
+                    );
+                    if st != ATLAS_OK {
+                        return st;
+                    }
+                    c.pull_step = 10;
+                }
+                if c.pull_step == 10 {
+                    if c.pull_has_off != 0 {
+                        make_constant_iv_jet(&c.pull_off, &mut c.pull_res[2]);
+                    } else {
+                        jets::jet_zero(&mut c.pull_res[2]);
+                    }
+                    if c.pull_neg == 0 {
+                        let eid = c.need_line_edge;
+                        let Some(dst) = mem.line_slice_mut(eid) else {
+                            return ATLAS_ERR_INVALID;
+                        };
+                        dst[0] = c.pull_res[0];
+                        dst[1] = c.pull_res[1];
+                        dst[2] = c.pull_res[2];
+                        record_line_ready(&mut hdr.counts, eid, dst, c.pull_has_off == 0);
+                        c.pull_step = 0;
+                        c.phase = line_caller_return_phase(c.need_line_caller);
+                        continue;
+                    }
+                    c.pull_step = 11;
+                }
+                if c.pull_step == 11 {
+                    let st = step_jet_scale_iv(
+                        &mut hdr.fb,
+                        &c.pull_res[0],
+                        &AtlasDecIv80::NEG_ONE,
+                        &mut c.t0,
+                        reply.take(),
+                        out_req,
+                    );
+                    if st != ATLAS_OK {
+                        return st;
+                    }
+                    c.pull_step = 12;
+                }
+                if c.pull_step == 12 {
+                    let st = step_jet_scale_iv(
+                        &mut hdr.fb,
+                        &c.pull_res[1],
+                        &AtlasDecIv80::NEG_ONE,
+                        &mut c.t1,
+                        reply.take(),
+                        out_req,
+                    );
+                    if st != ATLAS_OK {
+                        return st;
+                    }
+                    c.pull_step = 13;
+                }
+                if c.pull_step == 13 {
+                    let st = step_jet_scale_iv(
+                        &mut hdr.fb,
+                        &c.pull_res[2],
+                        &AtlasDecIv80::NEG_ONE,
+                        &mut c.t2,
+                        reply.take(),
+                        out_req,
+                    );
+                    if st != ATLAS_OK {
+                        return st;
+                    }
+                    let eid = c.need_line_edge;
+                    let Some(dst) = mem.line_slice_mut(eid) else {
+                        return ATLAS_ERR_INVALID;
+                    };
+                    dst[0] = c.t0;
+                    dst[1] = c.t1;
+                    dst[2] = c.t2;
+                    record_line_ready(&mut hdr.counts, eid, dst, c.pull_has_off == 0);
+                    c.pull_step = 0;
+                    c.phase = line_caller_return_phase(c.need_line_caller);
+                }
             }
 
             PHASE_RESOLVE_FLOW_NEG => {

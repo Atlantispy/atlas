@@ -25,9 +25,10 @@ numerical self-tests.
 """
 from __future__ import annotations
 
+from collections.abc import Set as AbstractSet
 from contextlib import ExitStack, contextmanager
 import ctypes
-from decimal import Decimal
+from decimal import Decimal, Overflow as DecimalOverflow
 import functools
 from fractions import Fraction as Q
 import hashlib
@@ -115,6 +116,66 @@ def assert_owning_cache_payload(value: Any) -> None:
 
 
 _UNSET = object()
+
+
+def _v4_dll(backend: LimbBackend, dll: Any = _UNSET) -> Any:
+    resolved = MI.selected() if dll is _UNSET else dll
+    if resolved is None:
+        return None
+    if type(backend) is FastLimbBackend and not backend.hooks and backend.mod is _LIMBS:
+        return resolved
+    return None
+
+
+def _try_point_iv(backend: LimbBackend, q: int | Q, out: np.ndarray | None = None) -> np.ndarray | None:
+    try:
+        return backend.point_q(q, out=out)
+    except (OverflowError, DecimalOverflow):
+        return None
+
+
+def _try_vec_iv(backend: LimbBackend, vec: tuple, out: np.ndarray | None = None) -> np.ndarray | None:
+    buf = np.zeros((3, 2, R), dtype=np.int64) if out is None else out
+    for j, q in enumerate(vec):
+        if _try_point_iv(backend, q, out=buf[j]) is None:
+            return None
+    return buf
+
+
+def _try_constant_vec(backend: LimbBackend, vec: tuple) -> tuple[np.ndarray, ...] | None:
+    try:
+        return tuple(backend.constant_q(q) if q else backend._zero_jet for q in vec)
+    except (OverflowError, DecimalOverflow):
+        return None
+
+
+def _fast_cross3(
+    backend: LimbBackend,
+    a: tuple[np.ndarray, ...],
+    b: tuple[np.ndarray, ...],
+    *,
+    dll: Any = _UNSET,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    v4 = _v4_dll(backend, dll)
+    if v4 is not None:
+        a0, a1, a2 = a
+        b0, b1, b2 = b
+        if (
+            a0.flags.c_contiguous and a1.flags.c_contiguous and a2.flags.c_contiguous
+            and b0.flags.c_contiguous and b1.flags.c_contiguous and b2.flags.c_contiguous
+        ):
+            jp = MI.P(MI.AtlasJet80)
+            o0, o1, o2 = new_owning_jet(), new_owning_jet(), new_owning_jet()
+            st = v4.atlas_mi_cross3(
+                a0.ctypes.data_as(jp), a1.ctypes.data_as(jp), a2.ctypes.data_as(jp),
+                b0.ctypes.data_as(jp), b1.ctypes.data_as(jp), b2.ctypes.data_as(jp),
+                o0.ctypes.data_as(jp), o1.ctypes.data_as(jp), o2.ctypes.data_as(jp),
+            )
+            if st == OK:
+                return o0, o1, o2
+            if st != FALLBACK:
+                _native_status(st)
+    return backend.cross3((a[0], a[1], a[2]), (b[0], b[1], b[2]))
 
 
 class _J3RouteError(RuntimeError):
@@ -813,7 +874,111 @@ class LimbBackend:
             for j in range(3)
         )
 
-def _limb_rotated(backend: LimbBackend, vector, omega, bounds, J, arena, *, ikey=_UNSET):
+class _CutPrep:
+    __slots__ = (
+        'ckey', 'edge_rays', 'fixed_normal_jets', 'fixed_offset', 'kind', 'path',
+        'path_any_theta', 'path_omega_iv', 'path_vec', 'snap_at', 'snap_inner',
+        'snap_omega', 'snap_omega_iv',
+    )
+
+    def __init__(self, backend: LimbBackend, constraint: dict[str, Any]):
+        self.kind = kind = constraint['kind']
+        self.path = D._rigid_plane_path(constraint)
+        self.ckey = T._constraint_key(constraint)
+        self.path_vec = self.path_any_theta = self.path_omega_iv = None
+        self.fixed_normal_jets = self.fixed_offset = None
+        self.snap_at = self.snap_inner = self.snap_omega = self.snap_omega_iv = None
+        self.edge_rays = None
+        if self.path is not None:
+            normal, theta, omega = self.path
+            self.path_vec = tuple((q, q) for q in normal)
+            self.path_any_theta = any(theta)
+            self.path_omega_iv = _try_vec_iv(backend, omega)
+        if kind == 'fixed-plane':
+            self.fixed_normal_jets = _try_constant_vec(backend, D._load_vec(constraint['normal']))
+            self.fixed_offset = W._decode(constraint['offset'])
+        elif kind == 'snapshot-rotated':
+            self.snap_at = W._decode(constraint['snapshot_offset_s'])
+            self.snap_inner = constraint['constraint']
+            self.snap_omega = D._load_vec(constraint['angular_velocity_rad_s'])
+            self.snap_omega_iv = _try_vec_iv(backend, self.snap_omega)
+        elif kind == 'moving-ray-edge':
+            prepared = []
+            for ray in constraint['rays']:
+                vec_q = D._load_vec(ray['direction'])
+                omega_ray = D._load_vec(ray['angular_velocity_rad_s'])
+                hist = D._history(ray.get('prior_rotations', ()))
+                prepared.append((tuple((q, q) for q in vec_q), hist, omega_ray, _try_vec_iv(backend, omega_ray)))
+            self.edge_rays = tuple(prepared)
+
+
+class _ChartPrep:
+    __slots__ = (
+        'a_const', 'dot_values', 'jc_const_slot', 'orig_dot', 'orig_dot_iv',
+        'orig_vec', 'other_dot', 'other_vec', 'outward_iv', 'outward_mode',
+        'r1', 'r2', 'rel_a_iv', 'rel_a_q', 'rel_b_iv', 'rel_b_q',
+    )
+
+    def __init__(self, backend: LimbBackend, first, second, omega, outward_sign):
+        self.r1 = D._ray_key(first)
+        self.r2 = D._ray_key(second)
+        self.dot_values = (*self.r1[0], *self.r2[0], *self.r1[1], *self.r2[1])
+        self.orig_vec = orig_vec = self.r1[0]
+        self.other_vec = other_vec = self.r2[0]
+        self.orig_dot = orig_dot = O._dot(orig_vec, orig_vec)
+        self.other_dot = O._dot(other_vec, other_vec)
+        self.orig_dot_iv = _try_point_iv(backend, orig_dot)
+        self.rel_a_q = tuple(Q(x) - y for x, y in zip(omega, self.r1[1], strict=True))
+        self.rel_b_q = tuple(Q(x) - y for x, y in zip(omega, self.r2[1], strict=True))
+        self.rel_a_iv = _try_vec_iv(backend, self.rel_a_q)
+        self.rel_b_iv = _try_vec_iv(backend, self.rel_b_q)
+        outward_q = Q(outward_sign)
+        if outward_q == 0:
+            self.outward_mode, self.outward_iv = MI.CHART_OUTWARD_ZERO, None
+        elif outward_q == 1:
+            self.outward_mode, self.outward_iv = MI.CHART_OUTWARD_POS_ONE, None
+        elif outward_q == -1:
+            self.outward_mode, self.outward_iv = MI.CHART_OUTWARD_NEG_ONE, None
+        else:
+            self.outward_mode = MI.CHART_OUTWARD_IV
+            self.outward_iv = _try_point_iv(backend, outward_q)
+        self.a_const: np.ndarray | None = None
+        self.jc_const_slot: tuple[Any, np.ndarray, np.ndarray, np.ndarray] | None = None
+
+    def match_jc_slot(self, invariant_dot: Any) -> tuple[Any, np.ndarray, np.ndarray, np.ndarray] | None:
+        slot = self.jc_const_slot
+        return slot if (invariant_dot is not None and slot is not None and invariant_dot == slot[0]) else None
+
+
+def _limb_rotated_from_posed(backend: LimbBackend, posed, omega):
+    if backend._rotated_limb_jets is not None:
+        st, fast_cols = backend._rotated_limb_jets(posed, omega, ws=backend.ws)
+        if st == OK and fast_cols is not None:
+            return fast_cols
+    cols = (new_owning_jet(), new_owning_jet(), new_owning_jet())
+    for j, (lo, hi) in enumerate(posed):
+        lo_iv = backend.point_q(lo)
+        hi_iv = backend.point_q(hi)
+        np.copyto(cols[j][0, 0], lo_iv[0])
+        np.copyto(cols[j][0, 1], hi_iv[1])
+
+    rates = tuple(backend.point_q(w) for w in omega)
+    tmp_p1 = np.zeros((2, R), dtype=np.int64)
+    tmp_p2 = np.zeros((2, R), dtype=np.int64)
+    tmp_deriv = np.zeros((2, R), dtype=np.int64)
+    for k in range(1, N1):
+        inv_k = backend.point_q(Q(1, k))
+        for j in range(3):
+            prev1 = cols[(j + 2) % 3][k - 1]
+            prev2 = cols[(j + 1) % 3][k - 1]
+            backend.iv_mul(rates[(j + 1) % 3], prev1, tmp_p1)
+            backend.iv_mul(rates[(j + 2) % 3], prev2, tmp_p2)
+            backend.iv_sub(tmp_p1, tmp_p2, tmp_deriv)
+            backend.iv_mul(tmp_deriv, inv_k, cols[j][k])
+    return cols
+
+
+def _limb_rotated(backend: LimbBackend, vector, omega, bounds, J, arena, *, ikey=_UNSET, rates_iv=None, dll=_UNSET):
     """Exact limb counterpart of moving_face_moments._rotated, caching 3 owning (13, 2, 11) arrays in G._ROTATION_TABLE['b']."""
     posed = D._rotation_boxes(vector, omega, *bounds, T.POSE_LEVEL, arena)
     local_hoist = (
@@ -828,39 +993,47 @@ def _limb_rotated(backend: LimbBackend, vector, omega, bounds, J, arena, *, ikey
             return entry
 
     cols = None
-    if backend._rotated_limb_jets is not None:
-        st, fast_cols = backend._rotated_limb_jets(posed, omega, ws=backend.ws)
-        if st == OK and fast_cols is not None:
-            cols = fast_cols
+    v4 = _v4_dll(backend, dll)
+    if v4 is not None and isinstance(backend, FastLimbBackend):
+        posed_arr = backend._rot_posed_buf
+        posed_ok = True
+        for j, (lo, hi) in enumerate(posed):
+            lo_iv = _try_point_iv(backend, lo)
+            if lo_iv is None:
+                posed_ok = False
+                break
+            hi_iv = lo_iv if hi == lo else _try_point_iv(backend, hi)
+            if hi_iv is None:
+                posed_ok = False
+                break
+            np.copyto(posed_arr[j, 0], lo_iv[0])
+            np.copyto(posed_arr[j, 1], hi_iv[1])
+        rates_arr = rates_iv if rates_iv is not None else (_try_vec_iv(backend, omega, out=backend._rot_rates_buf) if posed_ok else None)
+        if posed_ok and rates_arr is not None:
+            ivp = MI.P(MI.AtlasDecIv80)
+            jp = MI.P(MI.AtlasJet80)
+            c0, c1, c2 = new_owning_jet(), new_owning_jet(), new_owning_jet()
+            st = v4.atlas_mi_rotated_jets(
+                posed_arr.ctypes.data_as(ivp),
+                rates_arr.ctypes.data_as(ivp),
+                c0.ctypes.data_as(jp),
+                c1.ctypes.data_as(jp),
+                c2.ctypes.data_as(jp),
+            )
+            if st == OK:
+                cols = (c0, c1, c2)
+            elif st != FALLBACK:
+                _native_status(st)
 
     if cols is None:
-        cols = (new_owning_jet(), new_owning_jet(), new_owning_jet())
-        for j, (lo, hi) in enumerate(posed):
-            lo_iv = backend.point_q(lo)
-            hi_iv = backend.point_q(hi)
-            np.copyto(cols[j][0, 0], lo_iv[0])
-            np.copyto(cols[j][0, 1], hi_iv[1])
-
-        rates = tuple(backend.point_q(w) for w in omega)
-        tmp_p1 = np.zeros((2, R), dtype=np.int64)
-        tmp_p2 = np.zeros((2, R), dtype=np.int64)
-        tmp_deriv = np.zeros((2, R), dtype=np.int64)
-        for k in range(1, N1):
-            inv_k = backend.point_q(Q(1, k))
-            for j in range(3):
-                prev1 = cols[(j + 2) % 3][k - 1]
-                prev2 = cols[(j + 1) % 3][k - 1]
-                backend.iv_mul(rates[(j + 1) % 3], prev1, tmp_p1)
-                backend.iv_mul(rates[(j + 2) % 3], prev2, tmp_p2)
-                backend.iv_sub(tmp_p1, tmp_p2, tmp_deriv)
-                backend.iv_mul(tmp_deriv, inv_k, cols[j][k])
+        cols = _limb_rotated_from_posed(backend, posed, omega)
 
     if key is not None:
         D._ROTATION_TABLE.put('b', key, cols)
     return cols
 
 
-def _limb_ray(backend: LimbBackend, ray, bounds, J, arena, *, rot_calls=None, preposed=None, ikey=_UNSET):
+def _limb_ray(backend: LimbBackend, ray, bounds, J, arena, *, rot_calls=None, preposed=None, ikey=_UNSET, dll=_UNSET):
     if preposed is not None:
         (vector, omega_ray, prior_charges, prior_rot_calls), replay = preposed
         if replay and prior_charges:
@@ -876,13 +1049,26 @@ def _limb_ray(backend: LimbBackend, ray, bounds, J, arena, *, rot_calls=None, pr
         omega_ray = D._load_vec(ray['angular_velocity_rad_s'])
     if rot_calls is not None:
         rot_calls.append((vector, omega_ray, bounds[0], bounds[1], T.POSE_LEVEL))
-    return _limb_rotated(backend, vector, omega_ray, bounds, J, arena, ikey=ikey)
+    return _limb_rotated(backend, vector, omega_ray, bounds, J, arena, ikey=ikey, dll=dll)
 
 
-def _limb_normal(backend: LimbBackend, constraint, bounds, J, arena, *, path=T._undecoded_path, preposed_rays=None, ikey=_UNSET):
+def _limb_normal(
+    backend: LimbBackend,
+    constraint,
+    bounds,
+    J,
+    arena,
+    *,
+    path=T._undecoded_path,
+    preposed_rays=None,
+    ikey=_UNSET,
+    ckey=_UNSET,
+    prep: _CutPrep | None = None,
+    dll=_UNSET,
+):
     """Exact limb counterpart of moving_face_moments._normal, caching 3 owning (13, 2, 11) arrays in G._ROTATION_TABLE['normal']."""
-    kind = constraint['kind']
-    resolved_path = D._rigid_plane_path(constraint) if path is T._undecoded_path else path
+    kind = prep.kind if prep is not None else constraint['kind']
+    resolved_path = (prep.path if prep is not None else D._rigid_plane_path(constraint)) if path is T._undecoded_path else path
     resolved_ikey = _limb_interval_key(J) if ikey is _UNSET else ikey
     cache_kind = (
         kind != 'fixed-plane'
@@ -892,7 +1078,8 @@ def _limb_normal(backend: LimbBackend, constraint, bounds, J, arena, *, path=T._
         and type(bounds[0]) is Q and type(bounds[1]) is Q
         and kind in ('rotated-normal', 'snapshot-rotated', 'moving-ray-edge')
     )
-    key = (T._constraint_key(constraint), resolved_path, bounds, ORDER, resolved_ikey) if cache_kind else None
+    resolved_ckey = (prep.ckey if prep is not None else T._constraint_key(constraint)) if (cache_kind and ckey is _UNSET) else ckey
+    key = (resolved_ckey, resolved_path, bounds, ORDER, resolved_ikey) if cache_kind else None
     if key is not None:
         hit = D._ROTATION_TABLE.get('normal', key)
         if hit is not None:
@@ -902,32 +1089,47 @@ def _limb_normal(backend: LimbBackend, constraint, bounds, J, arena, *, path=T._
             return result
     if resolved_path is not None:
         normal, theta, omega = resolved_path
-        vector = tuple((q, q) for q in normal)
+        vector = prep.path_vec if (prep is not None and prep.path_vec is not None) else tuple((q, q) for q in normal)
+        any_theta = prep.path_any_theta if prep is not None else any(theta)
         rot_calls = []
-        if any(theta):
+        if any_theta:
             rot_calls.append((vector, theta, Q(1), Q(1), T.POSE_LEVEL))
             vector = D._rotation_boxes(vector, theta, Q(1), Q(1), T.POSE_LEVEL, arena)
         rot_calls.append((vector, omega, bounds[0], bounds[1], T.POSE_LEVEL))
-        result = _limb_rotated(backend, vector, omega, bounds, J, arena, ikey=resolved_ikey), Q(0)
+        rates_iv = prep.path_omega_iv if prep is not None else None
+        result = _limb_rotated(backend, vector, omega, bounds, J, arena, ikey=resolved_ikey, rates_iv=rates_iv, dll=dll), Q(0)
         if key is not None:
             D._ROTATION_TABLE.put('normal', key, (result, tuple(rot_calls)))
         return result
     if kind == 'fixed-plane':
-        return tuple(backend.constant_q(q) for q in D._load_vec(constraint['normal'])), W._decode(constraint['offset'])
+        if prep is not None and prep.fixed_normal_jets is not None:
+            return prep.fixed_normal_jets, prep.fixed_offset
+        return tuple(backend.constant_q(q) for q in D._load_vec(constraint['normal'])), (
+            prep.fixed_offset if prep is not None else W._decode(constraint['offset'])
+        )
     if kind == 'snapshot-rotated':
-        at = W._decode(constraint['snapshot_offset_s'])
-        vector, offset = D._constraint_boxes(constraint['constraint'], at, at, T.POSE_LEVEL, arena)
-        return _limb_rotated(backend, vector, D._load_vec(constraint['angular_velocity_rad_s']), bounds, J, arena, ikey=resolved_ikey), offset
+        at = prep.snap_at if prep is not None else W._decode(constraint['snapshot_offset_s'])
+        inner = prep.snap_inner if prep is not None else constraint['constraint']
+        snap_omega = prep.snap_omega if prep is not None else D._load_vec(constraint['angular_velocity_rad_s'])
+        rates_iv = prep.snap_omega_iv if prep is not None else None
+        vector, offset = D._constraint_boxes(inner, at, at, T.POSE_LEVEL, arena)
+        return _limb_rotated(backend, vector, snap_omega, bounds, J, arena, ikey=resolved_ikey, rates_iv=rates_iv, dll=dll), offset
     if kind == 'moving-ray-edge':
         rays = []
         rot_calls = []
         for index, ray in enumerate(constraint['rays']):
+            rates_iv = None
             if preposed_rays is not None:
                 (vector, omega_ray, prior_charges, prior_rot_calls), replay = preposed_rays(index)
                 if replay and prior_charges:
                     D._replay(arena, prior_charges)
                 if prior_rot_calls:
                     rot_calls.extend(prior_rot_calls)
+            elif prep is not None and prep.edge_rays is not None:
+                vector, hist, omega_ray, rates_iv = prep.edge_rays[index]
+                for w, dt in hist:
+                    rot_calls.append((vector, w, dt, dt, T.POSE_LEVEL))
+                    vector = D._rotation_boxes(vector, w, dt, dt, T.POSE_LEVEL, arena)
             else:
                 vector = tuple((q, q) for q in D._load_vec(ray['direction']))
                 for w, dt in D._history(ray.get('prior_rotations', ())):
@@ -935,62 +1137,70 @@ def _limb_normal(backend: LimbBackend, constraint, bounds, J, arena, *, path=T._
                     vector = D._rotation_boxes(vector, w, dt, dt, T.POSE_LEVEL, arena)
                 omega_ray = D._load_vec(ray['angular_velocity_rad_s'])
             rot_calls.append((vector, omega_ray, bounds[0], bounds[1], T.POSE_LEVEL))
-            rays.append(_limb_rotated(backend, vector, omega_ray, bounds, J, arena, ikey=resolved_ikey))
-        result = backend.cross3(*rays), Q(0)
+            rays.append(_limb_rotated(backend, vector, omega_ray, bounds, J, arena, ikey=resolved_ikey, rates_iv=rates_iv, dll=dll))
+        result = _fast_cross3(backend, rays[0], rays[1], dll=dll), Q(0)
         if key is not None:
             D._ROTATION_TABLE.put('normal', key, (result, tuple(rot_calls)))
         return result
     raise V.VolumeError('unsupported physical moving-plane record')
 
 
-def _limb_chart(backend: LimbBackend, first, second, omega, outward_sign, bounds, J, arena, *, preposed=None, ikey=_UNSET):
-    """Exact limb counterpart of moving_interface_moments._chart, caching 13 owning (13, 2, 11) arrays in G._ROTATION_TABLE['chart']."""
-    resolved_ikey = _limb_interval_key(J) if ikey is _UNSET else ikey
-    key = None
-    if (
-        resolved_ikey is not None
-        and type(omega) is tuple and len(omega) == 3 and all(type(w) is Q for w in omega)
-        and type(bounds) is tuple and len(bounds) == 2 and type(bounds[0]) is Q and type(bounds[1]) is Q
-    ):
-        r1, r2 = D._ray_key(first), D._ray_key(second)
-        key = (r1, r2, omega, bounds, ORDER, resolved_ikey)
-        hit = D._ROTATION_TABLE.get('chart', key)
-        if hit is not None:
-            rot_calls, payload = hit
-            for vector, rate, t0, t1, level in rot_calls:
-                D._rotation_boxes(vector, rate, t0, t1, level, arena)
-            dot_values = (*r1[0], *r2[0], *r1[1], *r2[1])
-            with V._work(dot_values, arena.resource, convert_values=False):
-                arena.work(128)
-            e1, e2, cone, vel, scales = payload
-            scaled_vel = tuple(backend.jet_scale_q(x, outward_sign) for x in vel)
-            return e1, e2, cone, scaled_vel, scales
-
-    rot_calls = [] if key is not None else None
-    a, b = (
-        _limb_ray(backend, ray, bounds, J, arena, rot_calls=rot_calls,
-                  preposed=None if preposed is None else preposed(index), ikey=resolved_ikey)
-        for index, ray in enumerate((first, second))
-    )
-    original = D._load_vec(first['direction'])
-    A = backend.jet_sqrt(backend.constant_q(O._dot(original, original)))
-    normal = backend.cross3(a, b)
-    invariant_dot = IM._constant_ray_dot(first, second, arena)
-    if invariant_dot is None:
-        Jc = backend.jet_sqrt(backend.dot3(normal, normal))
+def _limb_chart_post_wp23(
+    backend: LimbBackend,
+    first,
+    second,
+    outward_sign,
+    a,
+    b,
+    arena,
+    *,
+    prep: _ChartPrep,
+    precomputed=None,
+    rot_calls=None,
+    key=None,
+):
+    if precomputed is None:
+        A = prep.a_const
+        if A is None:
+            A = backend.jet_sqrt(backend.constant_q(prep.orig_dot))
+            if not is_owning_jet(A):
+                A = clone_owning_jet(A)
+            prep.a_const = A
+        normal = backend.cross3(a, b)
+        invariant_dot = IM._constant_ray_dot(first, second, arena)
     else:
-        other = D._load_vec(second['direction'])
-        Jc = backend.jet_sqrt(backend.constant_q(O._dot(original, original) * O._dot(other, other) - invariant_dot ** 2))
+        A, normal, invariant_dot = precomputed
+
+    cached_jc = prep.match_jc_slot(invariant_dot)
+    if invariant_dot is None:
+        Jc = backend.jet_sqrt(backend.dot3((normal[0], normal[1], normal[2]), (normal[0], normal[1], normal[2])))
+    elif cached_jc is not None:
+        Jc = cached_jc[1]
+    else:
+        Jc = backend.jet_sqrt(backend.constant_q(prep.orig_dot * prep.other_dot - invariant_dot ** 2))
     e1 = tuple(backend.jet_div(x, A) for x in a)
     e3 = tuple(backend.jet_div(x, Jc) for x in normal)
-    e2 = backend.cross3(e3, e1)
-    b1 = backend.dot3(b, e1) if invariant_dot is None else backend.jet_div(backend.constant_q(invariant_dot), A)
-    b2 = backend.jet_div(Jc, A)
-    coefficients = []
-    for ray, vector in ((first, a), (second, b)):
-        relative = tuple(backend.constant_q(x - y) for x, y in zip(omega, D._load_vec(ray['angular_velocity_rad_s']), strict=True))
-        coefficients.append(backend.dot3(backend.cross3(relative, vector), normal))
-    ca, cb = coefficients
+    e2 = backend.cross3((e3[0], e3[1], e3[2]), (e1[0], e1[1], e1[2]))
+    if invariant_dot is None:
+        b1 = backend.dot3((b[0], b[1], b[2]), (e1[0], e1[1], e1[2]))
+        b2 = backend.jet_div(Jc, A)
+    elif cached_jc is not None:
+        b1, b2 = cached_jc[2], cached_jc[3]
+    else:
+        b1 = backend.jet_div(backend.constant_q(invariant_dot), A)
+        b2 = backend.jet_div(Jc, A)
+    if invariant_dot is not None and cached_jc is None:
+        prep.jc_const_slot = (
+            invariant_dot,
+            clone_owning_jet(Jc) if not is_owning_jet(Jc) else Jc,
+            clone_owning_jet(b1) if not is_owning_jet(b1) else b1,
+            clone_owning_jet(b2) if not is_owning_jet(b2) else b2,
+        )
+    rel_a_vec = tuple(backend.constant_q(q) for q in prep.rel_a_q)
+    rel_b_vec = tuple(backend.constant_q(q) for q in prep.rel_b_q)
+    n3 = (normal[0], normal[1], normal[2])
+    ca = backend.dot3(backend.cross3((rel_a_vec[0], rel_a_vec[1], rel_a_vec[2]), (a[0], a[1], a[2])), n3)
+    cb = backend.dot3(backend.cross3((rel_b_vec[0], rel_b_vec[1], rel_b_vec[2]), (b[0], b[1], b[2])), n3)
     cu = backend.jet_div(ca, backend.jet_mul(A, Jc))
     cv = backend.jet_div(
         backend.jet_sub(backend.jet_mul(A, cb), backend.jet_mul(ca, b1)),
@@ -1000,13 +1210,172 @@ def _limb_chart(backend: LimbBackend, first, second, omega, outward_sign, bounds
     payload = (
         tuple(clone_owning_jet(x) if not is_owning_jet(x) else x for x in e1),
         tuple(clone_owning_jet(x) if not is_owning_jet(x) else x for x in e2),
-        (clone_owning_jet(b2), backend.jet_neg(b1), new_owning_jet()),
+        (clone_owning_jet(b2), clone_owning_jet(backend.jet_neg(b1)), new_owning_jet()),
         (clone_owning_jet(cu), clone_owning_jet(cv)),
         (clone_owning_jet(A), clone_owning_jet(Jc)),
     )
-    if key is not None:
+    if key is not None and rot_calls is not None:
         D._ROTATION_TABLE.put('chart', key, (tuple(rot_calls), payload))
     scaled_vel = tuple(backend.jet_scale_q(x, outward_sign) for x in payload[3])
+    return payload[0], payload[1], payload[2], scaled_vel, payload[4]
+
+
+def _limb_chart(
+    backend: LimbBackend,
+    first,
+    second,
+    omega,
+    outward_sign,
+    bounds,
+    J,
+    arena,
+    *,
+    preposed=None,
+    ikey=_UNSET,
+    chart_prep: _ChartPrep | None = None,
+    chart_in=None,
+    chart_out=None,
+    dll=_UNSET,
+):
+    """Exact limb counterpart of moving_interface_moments._chart, caching 13 owning (13, 2, 11) arrays in G._ROTATION_TABLE['chart']."""
+    resolved_ikey = _limb_interval_key(J) if ikey is _UNSET else ikey
+    key = None
+    prep = chart_prep
+    if (
+        resolved_ikey is not None
+        and type(omega) is tuple and len(omega) == 3 and all(type(w) is Q for w in omega)
+        and type(bounds) is tuple and len(bounds) == 2 and type(bounds[0]) is Q and type(bounds[1]) is Q
+    ):
+        if prep is None:
+            r1, r2 = D._ray_key(first), D._ray_key(second)
+            dot_values = (*r1[0], *r2[0], *r1[1], *r2[1])
+        else:
+            r1, r2, dot_values = prep.r1, prep.r2, prep.dot_values
+        key = (r1, r2, omega, bounds, ORDER, resolved_ikey)
+        hit = D._ROTATION_TABLE.get('chart', key)
+        if hit is not None:
+            rot_calls, payload = hit
+            for vector, rate, t0, t1, level in rot_calls:
+                D._rotation_boxes(vector, rate, t0, t1, level, arena)
+            with V._work(dot_values, arena.resource, convert_values=False):
+                arena.work(128)
+            e1, e2, cone, vel, scales = payload
+            scaled_vel = tuple(backend.jet_scale_q(x, outward_sign) for x in vel)
+            return e1, e2, cone, scaled_vel, scales
+
+    if prep is None:
+        prep = _ChartPrep(backend, first, second, omega, outward_sign)
+    v4 = _v4_dll(backend, dll)
+    rot_calls = [] if key is not None else None
+    a, b = (
+        _limb_ray(backend, ray, bounds, J, arena, rot_calls=rot_calls,
+                  preposed=None if preposed is None else preposed(index), ikey=resolved_ikey, dll=v4)
+        for index, ray in enumerate((first, second))
+    )
+
+    if v4 is None:
+        return _limb_chart_post_wp23(
+            backend, first, second, outward_sign, a, b, arena,
+            prep=prep, precomputed=None, rot_calls=rot_calls, key=key,
+        )
+
+    cin = MI.AtlasChartIn() if chart_in is None else chart_in
+    cout = MI.AtlasChartOut() if chart_out is None else chart_out
+    for dst, src in zip(cin.a, a, strict=True):
+        np.copyto(_native_view(dst), src)
+    for dst, src in zip(cin.b, b, strict=True):
+        np.copyto(_native_view(dst), src)
+    if prep.a_const is not None:
+        cin.flags = MI.CHART_HAS_A_CONST
+        np.copyto(_native_view(cin.a_const_in), prep.a_const)
+    elif prep.orig_dot_iv is not None:
+        cin.flags = 0
+        np.copyto(_native_view(cin.orig_dot_iv, (2, R)), prep.orig_dot_iv)
+    else:
+        return _limb_chart_post_wp23(
+            backend, first, second, outward_sign, a, b, arena,
+            prep=prep, precomputed=None, rot_calls=rot_calls, key=key,
+        )
+
+    st_pre = v4.atlas_mi_limb_chart_pre(cin, cout)
+    if st_pre == FALLBACK:
+        return _limb_chart_post_wp23(
+            backend, first, second, outward_sign, a, b, arena,
+            prep=prep, precomputed=None, rot_calls=rot_calls, key=key,
+        )
+    _native_status(st_pre)
+    if prep.a_const is None:
+        prep.a_const = clone_owning_jet(_native_view(cout.scales[0]))
+
+    invariant_dot = IM._constant_ray_dot(first, second, arena)
+    cached_jc = prep.match_jc_slot(invariant_dot)
+
+    def _precomputed_from_cout():
+        a_jet = clone_owning_jet(_native_view(cout.scales[0]))
+        norm_jets = tuple(clone_owning_jet(_native_view(x)) for x in cout.normal)
+        return a_jet, norm_jets, invariant_dot
+
+    post_flags = 0
+    if invariant_dot is not None:
+        post_flags = MI.CHART_HAS_INV_DOT
+        if cached_jc is not None:
+            post_flags |= MI.CHART_HAS_JC_CONST | MI.CHART_HAS_B1_B2_CONST
+            np.copyto(_native_view(cin.jc_const_in), cached_jc[1])
+            np.copyto(_native_view(cin.b1_const_in), cached_jc[2])
+            np.copyto(_native_view(cin.b2_const_in), cached_jc[3])
+        else:
+            inv_dot_iv = _try_point_iv(backend, invariant_dot)
+            jc_arg_iv = _try_point_iv(backend, prep.orig_dot * prep.other_dot - invariant_dot ** 2)
+            if inv_dot_iv is None or jc_arg_iv is None:
+                return _limb_chart_post_wp23(
+                    backend, first, second, outward_sign, a, b, arena,
+                    prep=prep, precomputed=_precomputed_from_cout(), rot_calls=rot_calls, key=key,
+                )
+            np.copyto(_native_view(cin.inv_dot_iv, (2, R)), inv_dot_iv)
+            np.copyto(_native_view(cin.jc_arg_iv, (2, R)), jc_arg_iv)
+
+    if (
+        prep.rel_a_iv is None
+        or prep.rel_b_iv is None
+        or (prep.outward_mode == MI.CHART_OUTWARD_IV and prep.outward_iv is None)
+    ):
+        return _limb_chart_post_wp23(
+            backend, first, second, outward_sign, a, b, arena,
+            prep=prep, precomputed=_precomputed_from_cout(), rot_calls=rot_calls, key=key,
+        )
+
+    np.copyto(_native_view(cin.rel_a, (3, 2, R)), prep.rel_a_iv)
+    np.copyto(_native_view(cin.rel_b, (3, 2, R)), prep.rel_b_iv)
+    cin.outward_mode = prep.outward_mode
+    if prep.outward_mode == MI.CHART_OUTWARD_IV and prep.outward_iv is not None:
+        np.copyto(_native_view(cin.outward_sign_iv, (2, R)), prep.outward_iv)
+    cin.flags = post_flags
+
+    st_post = v4.atlas_mi_limb_chart_post(cin, cout)
+    if st_post == FALLBACK:
+        return _limb_chart_post_wp23(
+            backend, first, second, outward_sign, a, b, arena,
+            prep=prep, precomputed=_precomputed_from_cout(), rot_calls=rot_calls, key=key,
+        )
+    _native_status(st_post)
+
+    payload = (
+        tuple(clone_owning_jet(_native_view(x)) for x in cout.e1),
+        tuple(clone_owning_jet(_native_view(x)) for x in cout.e2),
+        tuple(clone_owning_jet(_native_view(x)) for x in cout.cone),
+        tuple(clone_owning_jet(_native_view(x)) for x in cout.vel),
+        tuple(clone_owning_jet(_native_view(x)) for x in cout.scales),
+    )
+    if invariant_dot is not None and cached_jc is None:
+        prep.jc_const_slot = (
+            invariant_dot,
+            clone_owning_jet(payload[4][1]),
+            clone_owning_jet(_native_view(cout.b1)),
+            clone_owning_jet(payload[2][0]),
+        )
+    if key is not None and rot_calls is not None:
+        D._ROTATION_TABLE.put('chart', key, (tuple(rot_calls), payload))
+    scaled_vel = tuple(clone_owning_jet(_native_view(x)) for x in cout.scaled_vel)
     return payload[0], payload[1], payload[2], scaled_vel, payload[4]
 
 
@@ -1189,6 +1558,8 @@ class FastLimbBackend(LimbBackend):
         self._tmp_dot2 = fast_empty_jet()
         self._tmp_clip0 = fast_empty_jet()
         self._tmp_clip1 = fast_empty_jet()
+        self._rot_posed_buf = np.zeros((3, 2, R), dtype=np.int64)
+        self._rot_rates_buf = np.zeros((3, 2, R), dtype=np.int64)
 
     def rec_is_zero(self, r: np.ndarray) -> bool:
         return bool(self._njit_iszero_rec(r))
@@ -1770,21 +2141,27 @@ class _NativeLeaf:
     """One charged arena for all leaf pairs of a contact."""
 
     def __init__(self, dll, edges, rank, clip_edges, polygon, rectangle, radii,
-                 plane_keys, iface_paths, ray_paths, backend, constant_lines):
+                 plane_keys, iface_paths, ray_paths, backend, constant_lines,
+                 fixed_pull_specs=(), fixed_cut_names: AbstractSet[Any] = frozenset()):
         self.dll, self.edges, self.rank = dll, edges, rank
         self.radii, self.backend = radii, backend
         self.slab = None
         self.constant_lines = constant_lines
+        self.fixed_pull_specs = tuple(fixed_pull_specs)
+        self.fixed_cut_names = frozenset(fixed_cut_names)
+        self.fixed_pull_cap = len(self.fixed_pull_specs)
         self.inputs = clip_edges, polygon, rectangle, plane_keys, iface_paths, ray_paths
         vertices = len(polygon) + len(clip_edges) + 2
         # Each clip retains at most two coordinate jets per input vertex
         # and allocates two per crossing emitted. Compaction drops old slots,
         # and the second flow starts again at the saved polygon's pool end.
         self.layout = len(edges), vertices, (len(clip_edges) + 2) * vertices, 4 * vertices
-        self.size = dll.atlas_mi_arena_required_bytes(*self.layout)
+        self.size = dll.atlas_mi_arena_required_bytes(*self.layout, self.fixed_pull_cap)
         self.extra = sum(map(ctypes.sizeof, (MI.AtlasLeafConfig, MI.AtlasLeafPassInput, MI.AtlasYieldReq,
                                             MI.AtlasYieldReply, MI.U, MI.AtlasJet80 * 4,
-                                            MI.AtlasDecIv80 * (ORDER // 2 + 3))))
+                                            MI.AtlasDecIv80 * (ORDER // 2 + 3),
+                                            MI.AtlasChartIn, MI.AtlasChartOut, MI.AtlasJet80 * 3,
+                                            MI.AtlasFixedPullSpec)))
 
     def _configure(self):
         clip_edges, polygon, rectangle, plane_keys, iface_paths, ray_paths = self.inputs
@@ -1797,18 +2174,26 @@ class _NativeLeaf:
         cfg.clip_edge_ids[:len(clip_edges)] = [rank[name] for name in clip_edges]
         cfg.flow_neg_edge, cfg.flow_pos_edge = rank[('flow', -1)], rank[('flow', 1)]
         cfg.flags = 1 | (int(radii[0] > 0) << 1) | (int(radii[1] > 0) << 2)
+        cfg.cone_one_edge = rank.get(('cone', 1), 0xFFFFFFFF)
+        cfg.fixed_pull_cap = self.fixed_pull_cap
+        cfg.fixed_pull_slot[:] = [0xFFFFFFFF] * MI.MAX_EDGES
         classes = {}
         for name, index in rank.items():
             if isinstance(name, tuple) and name[0] == 'voxel':
                 cfg.edge_flags[index] = 1
             elif isinstance(name, tuple) and name[0] == 'rectangle':
                 cfg.edge_flags[index] = 4 | (name[1] << 8) | (name[2] << 10)
+            elif name in self.fixed_cut_names:
+                cfg.edge_flags[index] = MI.EDGE_IS_FIXED_PLANE_CUT
             key = plane_keys.get(name)
             if key is not None:
                 cfg.equiv_class[index] = classes.setdefault(key, len(classes) + 1)
             paths = iface_paths.get(name)
             if paths:
                 _native_bits(cfg.ray_compat[index], (rank[e] for e, ep in ray_paths.items() if e in rank and paths & ep))
+        for slot, (index, _nj, _no, _sg, _ho) in enumerate(self.fixed_pull_specs):
+            cfg.edge_flags[index] |= MI.EDGE_HAS_FIXED_PULL
+            cfg.fixed_pull_slot[index] = slot
         cfg.init_poly_n = len(polygon)
         for i, (x, y, active) in enumerate(polygon):
             np.copyto(_native_view(cfg.init_poly_x[i]), x)
@@ -1830,13 +2215,17 @@ class _NativeLeaf:
         return self.count.value
 
     def _scratch(self):
-        self.data = MI.AtlasLeafPassInput()
-        self.req, self.answer = MI.AtlasYieldReq(), MI.AtlasYieldReply()
+        data = self.data = MI.AtlasLeafPassInput()
+        self.req = MI.AtlasYieldReq()
+        answer = self.answer = MI.AtlasYieldReply()
         self.count = MI.U()
         self.coeff, self.deriv = (MI.AtlasJet80 * 2)(), (MI.AtlasJet80 * 2)()
         self.weights = (MI.AtlasDecIv80 * (ORDER // 2 + 1))()
         self._last_radius = None
         self.pairs = (MI.AtlasDecIv80 * 2)()
+        self.chart_in, self.chart_out = MI.AtlasChartIn(), MI.AtlasChartOut()
+        self.line_tmp = (MI.AtlasJet80 * 3)()
+        return data, answer
 
     @contextmanager
     def scope(self, resource):
@@ -1855,39 +2244,76 @@ class _NativeLeaf:
                 yield
                 return
             try:
-                self.slab = ctypes.create_string_buffer(self.size)
-                _native_status(self.dll.atlas_mi_arena_init(self.slab, self.size, self._configure()))
-                self._scratch()
+                slab = self.slab = ctypes.create_string_buffer(self.size)
+                _native_status(self.dll.atlas_mi_arena_init(slab, self.size, self._configure()))
+                data, answer = self._scratch()
                 for name, line in self.constant_lines.items():
                     index = self.rank[name]
-                    for dst, src in zip(self.answer.line_out, line, strict=True):
+                    for dst, src in zip(answer.line_out, line, strict=True):
                         np.copyto(_native_view(dst), src)
-                    _native_status(self.dll.atlas_mi_arena_set_line(self.slab, index, self.answer.line_out))
-                    _native_bits(self.data.preloaded_mask, (index,))
+                    _native_status(self.dll.atlas_mi_arena_set_line(slab, index, answer.line_out))
+                    _native_bits(data.preloaded_mask, (index,))
+                if self.fixed_pull_cap:
+                    spec = MI.AtlasFixedPullSpec()
+                    for slot, (_idx, normal_jets, neg_off_iv, sign, has_off) in enumerate(self.fixed_pull_specs):
+                        for dst, src in zip(spec.normal, normal_jets, strict=True):
+                            np.copyto(_native_view(dst), src)
+                        if has_off and neg_off_iv is not None:
+                            np.copyto(_native_view(spec.neg_offset, (2, R)), neg_off_iv)
+                        spec.sign = int(sign)
+                        spec.has_offset = int(bool(has_off))
+                        _native_status(self.dll.atlas_mi_arena_set_fixed_pull(slab, slot, spec))
                 yield self
             finally:
                 self.slab = self.data = self.req = self.answer = self.count = None
                 self.coeff = self.deriv = self.weights = self.pairs = None
+                self.chart_in = self.chart_out = self.line_tmp = None
 
-    def begin(self, interval, bounds, velocity, signs):
+    def begin(self, interval, bounds, velocity, signs, *, start=False, e1=None, e2=None, cone1=None, skip_pull_edges=()):
         data = self.data
+        slab = self.slab
+        if data is None or slab is None:
+            raise RuntimeError('MI native leaf arena is inactive')
         data.pass_kind = int(interval)
         data.bounds0_zero, data.bounds_point = bounds[0] == 0, bounds[0] >= bounds[1]
         data.has_known = bool(signs)
         for dst, src in zip(data.velocity, velocity, strict=True):
             np.copyto(_native_view(dst), src)
-        _native_status(self.dll.atlas_mi_leaf_begin(self.slab, data))
+        data.pass_skip_pull_mask.w[0] = 0
+        data.pass_skip_pull_mask.w[1] = 0
+        data.pass_skip_pull_mask.w[2] = 0
+        data.pass_skip_pull_mask.w[3] = 0
+        flags = MI.PASS_IS_START if start else 0
+        if e1 is not None and e2 is not None:
+            for dst, src in zip(data.e1, e1, strict=True):
+                np.copyto(_native_view(dst), src)
+            for dst, src in zip(data.e2, e2, strict=True):
+                np.copyto(_native_view(dst), src)
+            flags |= MI.PASS_HAS_E1_E2
+        if cone1 is not None:
+            for dst, src in zip(data.cone1, cone1, strict=True):
+                np.copyto(_native_view(dst), src)
+            flags |= MI.PASS_HAS_CONE1
+        if skip_pull_edges:
+            _native_bits(data.pass_skip_pull_mask, (self.rank[e] for e in skip_pull_edges))
+        data.pass_flags = flags
+        _native_status(self.dll.atlas_mi_leaf_begin(slab, data))
         for (edge, index, count), sign in signs.items():
-            _native_status(self.dll.atlas_mi_arena_set_sign(self.slab, self.rank[edge], index, count, int(sign)))
+            _native_status(self.dll.atlas_mi_arena_set_sign(slab, self.rank[edge], index, count, int(sign)))
 
     def outputs(self, midpoint):
         jets = self.coeff if midpoint else self.deriv
-        _native_status(self.dll.atlas_mi_leaf_outputs(self.slab, jets[0], jets[1], self.count))
+        slab = self.slab
+        if jets is None or slab is None:
+            raise RuntimeError('MI native leaf arena is inactive')
+        _native_status(self.dll.atlas_mi_leaf_outputs(slab, jets[0], jets[1], self.count))
         return _native_view(jets[0]), _native_view(jets[1])
 
     def enclose(self, original, radius):
         coeff, deriv = self.coeff, self.deriv
         weights, pairs = self.weights, self.pairs
+        if coeff is None or deriv is None or weights is None or pairs is None:
+            raise RuntimeError('MI native leaf arena is inactive')
         if radius != self._last_radius:
             self._last_radius = None
             for k, weight in zip(range(0, N1, 2), weights, strict=True):
@@ -1971,16 +2397,42 @@ def make_leaf_evaluator(
         )
         for u, v in W._rectangle(rectangle)
     )
+    chart_prep = _ChartPrep(be, first, second, omega, outward_sign)
+    cut_prep = {name: _CutPrep(be, constraint) for name, (_s, constraint) in cut_specs.items()}
+    fixed_cut_normals = {}
+    fixed_cut_names = set()
+    fixed_pull_specs = []
+    if len(ordered_all) < MI.MAX_EDGES:
+        for i, normal_jets, offset in fixed_jets:
+            vname = ('voxel', i)
+            idx = ordered_rank.get(vname)
+            if idx is not None:
+                off_iv = _try_point_iv(be, -offset) if offset else None
+                if not offset or off_iv is not None:
+                    fixed_pull_specs.append((idx, normal_jets, off_iv, 1, int(bool(offset))))
+        for name, (sign, _constraint) in cut_specs.items():
+            prep = cut_prep[name]
+            if prep.kind == 'fixed-plane':
+                fixed_cut_names.add(name)
+                if prep.fixed_normal_jets is not None:
+                    fixed_cut_normals[name] = prep.fixed_normal_jets
+                    idx = ordered_rank.get(name)
+                    if idx is not None and sign in (-1, 1):
+                        off_iv = _try_point_iv(be, -prep.fixed_offset) if prep.fixed_offset else None
+                        if not prep.fixed_offset or off_iv is not None:
+                            fixed_pull_specs.append((idx, prep.fixed_normal_jets, off_iv, sign, int(bool(prep.fixed_offset))))
+
     native = None
     # Explicit backends belong to the J-3 cache self-test, which compares peak bytes.
     dll = MI.selected() if backend is None else None
     if dll is not None and len(ordered_all) < MI.MAX_EDGES and len(clip_edges) <= MI.MAX_EDGES:
         native = _NativeLeaf(dll, (*ordered_all, T._PHYSICAL_ORIGIN), ordered_rank, clip_edges,
                              initial_polygon, rectangle, (top_r2, bottom_r2), physical_plane_keys,
-                             iface_ray_paths, ray_paths, be, {('cone', 0): cone_zero_line, **rectangle_lines})
+                             iface_ray_paths, ray_paths, be, {('cone', 0): cone_zero_line, **rectangle_lines},
+                             fixed_pull_specs=fixed_pull_specs, fixed_cut_names=fixed_cut_names)
     backend = be  # keep internal helpers referencing ``backend`` unchanged
 
-    def _limb_reduced_normal(found, normal, face, rates, bounds, cache):
+    def _limb_reduced_normal(found, normal, face, rates, bounds, cache, *, v4_dll=None):
         scale, _, rate = found
         with arena.resource.reserve(65536 + 8192 * N1, category='moving-interface-reduced-line'):
             arena.work(32 * N1 ** 2)
@@ -1994,13 +2446,12 @@ def make_leaf_evaluator(
                 arena.work(192 * N1 ** 2)
                 wa, wb = (tuple(backend.constant_q(q) for q in w) for w in rates)
                 a, b = face['a'], face['b']
-                cache['rate'] = tuple(
-                    backend.jet_add(x, y)
-                    for x, y in zip(backend.cross3(backend.cross3(wa, a), b), backend.cross3(a, backend.cross3(wb, b)), strict=True)
-                )
+                c_left = _fast_cross3(backend, _fast_cross3(backend, wa, a, dll=v4_dll), b, dll=v4_dll)
+                c_right = _fast_cross3(backend, a, _fast_cross3(backend, wb, b, dll=v4_dll), dll=v4_dll)
+                cache['rate'] = tuple(backend.jet_add(x, y) for x, y in zip(c_left, c_right, strict=True))
             own = (backend._zero_jet, backend._zero_jet, backend._zero_jet)
             if any(rate):
-                own = backend.cross3(tuple(backend.constant_q(q) for q in rate), normal)
+                own = _fast_cross3(backend, tuple(backend.constant_q(q) for q in rate), normal, dll=v4_dll)
             derivative = tuple(backend.jet_sub(x, backend.jet_scale_q(y, scale)) for x, y in zip(own, cache['rate'], strict=True))
             out = []
             for c in derivative:
@@ -2016,22 +2467,32 @@ def make_leaf_evaluator(
     _g_pair = np.zeros((2, R), dtype=np.int64)
 
     def eval_leaf(bounds, reference, time_radius=None, known=None, event=None, start=False):
+        active_native = native if (native is not None and native.slab is not None) else None
+        active_v4 = active_native.dll if active_native is not None else None
+        active_slab = active_native.slab if active_native is not None else None
+        active_data = active_native.data if active_native is not None else None
+        active_req = active_native.req if active_native is not None else None
+        active_answer = active_native.answer if active_native is not None else None
+        active_line_tmp = active_native.line_tmp if active_native is not None else None
         e1, e2, cone, velocity, scales = _limb_chart(
-            backend, first, second, omega, outward_sign, bounds, J, arena, preposed=ray_prefix, ikey=limb_ikey
+            backend, first, second, omega, outward_sign, bounds, J, arena, preposed=ray_prefix, ikey=limb_ikey,
+            chart_prep=chart_prep,
+            chart_in=active_native.chart_in if active_native is not None else None,
+            chart_out=active_native.chart_out if active_native is not None else None,
+            dll=active_v4,
         )
         # The native zero-velocity stage also resets the prior midpoint's references.
-        use_native = native is not None and native.slab is not None
         if backend.jet_is_zero(velocity[0]) and backend.jet_is_zero(velocity[1]):
-            if use_native:
+            if active_native is not None and active_slab is not None and active_req is not None:
                 # STAGE_CHECK_ZERO_VEL consumes neither displacement nor signs.
-                native.begin(time_radius is not None, bounds, velocity, {})
-                _native_status(native.dll.atlas_mi_leaf_step(native.slab, None, native.req))
-                return native.outputs(time_radius is None)
+                active_native.begin(time_radius is not None, bounds, velocity, {}, start=start)
+                _native_status(active_native.dll.atlas_mi_leaf_step(active_slab, None, active_req))
+                return active_native.outputs(time_radius is None)
             return backend._zero_jet, backend._zero_jet
 
         face_jets, rate_cache = {}, {}
         lines = {('cone', 0): cone_zero_line, ('cone', 1): cone}
-        if not use_native:
+        if active_native is None:
             lines.update(rectangle_lines)
 
         def pull(normal, offset):
@@ -2046,48 +2507,95 @@ def make_leaf_evaluator(
             if found is None:
                 return None
             if not face_jets:
-                a, b = (_limb_ray(backend, ray, bounds, J, arena, preposed=ray_prefix(i), ikey=limb_ikey) for i, ray in enumerate((first, second)))
-                face_jets.update(a=a, b=b, normal=backend.cross3(a, b))
-            vector = _limb_reduced_normal(found, normal, face_jets, ray_rates, bounds, rate_cache)
+                fa, fb = (_limb_ray(backend, ray, bounds, J, arena, preposed=ray_prefix(i), ikey=limb_ikey, dll=active_v4) for i, ray in enumerate((first, second)))
+                face_jets.update(a=fa, b=fb, normal=_fast_cross3(backend, fa, fb, dll=active_v4))
+            vector = _limb_reduced_normal(found, normal, face_jets, ray_rates, bounds, rate_cache, v4_dll=active_v4)
             return (*(backend.jet_scale_q(backend.dot3(vector, axis), sign) for axis in (e1, e2)), backend._zero_jet)
 
         voxel_specs = {}
+        skip_pull_edges = []
         for i, jets, offset in fixed_jets:
             vname = ('voxel', i)
             red = reduced_line(vname, jets, 1)
             if red is not None:
                 lines[vname] = red
+                if active_native is not None:
+                    skip_pull_edges.append(vname)
             else:
                 voxel_specs[vname] = (jets, offset)
 
         world_normals = {}
 
-        def line_for(name):
+        def _pack_line_reply(reply_obj, vecs, rflags, off_iv=None):
+            for dst, jet in zip(reply_obj.line_out, vecs, strict=True):
+                np.copyto(_native_view(dst), jet)
+            if off_iv is not None:
+                np.copyto(_native_view(reply_obj.offset_iv, (2, R)), off_iv)
+            reply_obj.flags = rflags
+
+        def line_for(name, *, native_reply=None):
             res = lines.get(name)
-            if res is not None:
-                return res
-            if isinstance(name, tuple):
+            if res is None and isinstance(name, tuple):
                 if name[0] == 'flow':
                     s = name[1]
                     res = (*tuple(backend.jet_scale_q(q, s) for q in velocity), backend._zero_jet)
                 else:
                     jets, offset = voxel_specs[name]
                     res = pull(jets, offset)
-            else:
-                sign, constraint = cut_specs[name]
-                normal, offset = _limb_normal(backend, constraint, bounds, J, arena, ikey=limb_ikey)
-                world_normals[name] = normal
-                res = reduced_line(name, normal, sign)
-                if res is None:
-                    res = tuple(backend.jet_scale_q(q, sign) for q in pull(normal, offset))
+                lines[name] = res
+            if res is not None:
+                if native_reply is not None:
+                    _pack_line_reply(native_reply, res, 2 | (32 if start and coincident_start(name) is not None else 0))
+                return res
+            sign, constraint = cut_specs[name]
+            prep = cut_prep[name]
+            normal, offset = _limb_normal(
+                backend, constraint, bounds, J, arena,
+                path=prep.path, ckey=prep.ckey, prep=prep, ikey=limb_ikey, dll=active_v4,
+            )
+            world_normals[name] = normal
+            red = reduced_line(name, normal, sign)
+            if red is not None:
+                lines[name] = red
+                if native_reply is not None:
+                    _pack_line_reply(native_reply, red, 2 | 32)
+                return red
+            if native_reply is not None and sign in (-1, 1):
+                off_iv = _try_point_iv(backend, -offset) if offset else None
+                if not offset or off_iv is not None:
+                    rflags = MI.REPLY_WORLD_NORMAL_ONLY | (MI.REPLY_NEG_SIGN if sign == -1 else 0)
+                    if off_iv is not None:
+                        rflags |= MI.REPLY_HAS_OFFSET
+                    _pack_line_reply(native_reply, normal, rflags, off_iv)
+                    return normal
+            res = tuple(backend.jet_scale_q(q, sign) for q in pull(normal, offset))
             lines[name] = res
+            if native_reply is not None:
+                _pack_line_reply(native_reply, res, 2)
             return res
+
+        def get_line(edge):
+            res = lines.get(edge)
+            if res is not None:
+                return res
+            if active_native is not None and active_slab is not None and active_line_tmp is not None:
+                st = active_native.dll.atlas_mi_arena_get_line(active_slab, active_native.rank[edge], active_line_tmp)
+                if st == OK:
+                    res = tuple(clone_owning_jet(_native_view(x)) for x in active_line_tmp)
+                    lines[edge] = res
+                    return res
+                if st != MI.NOT_READY:
+                    _native_status(st)
+            return line_for(edge)
 
         signs = dict(known or ())
         bounds0_zero = (bounds[0] == 0)
         bounds_point = (bounds[0] >= bounds[1])
         if time_radius is not None:
-            disp_iv = _native_view(native.data.disp_iv, (2, R)) if use_native else np.empty((2, R), dtype=np.int64)
+            if active_data is not None:
+                disp_iv = _native_view(active_data.disp_iv, (2, R))
+            else:
+                disp_iv = np.empty((2, R), dtype=np.int64)
             np.copyto(disp_iv[0], backend.point_q(-time_radius)[0])
             np.copyto(disp_iv[1], backend.point_q(time_radius)[1])
         else:
@@ -2097,7 +2605,7 @@ def make_leaf_evaluator(
         predicate_factors = {}
         world_intersections = {}
         face_normal = world_rays = None
-        clipping = [None]
+        clipping: list[Any] = [None]
         d_e1_lazy = d_e2_lazy = d_scales_lazy = None
 
         def dec_scales():
@@ -2147,27 +2655,37 @@ def make_leaf_evaluator(
                         try:
                             if face_normal is None:
                                 world_rays = tuple(
-                                    _limb_ray(backend, ray, bounds, J, arena, preposed=ray_prefix(i), ikey=limb_ikey)
+                                    _limb_ray(backend, ray, bounds, J, arena, preposed=ray_prefix(i), ikey=limb_ikey, dll=active_v4)
                                     for i, ray in enumerate((first, second))
                                 )
-                                face_normal = backend.cross3(*world_rays)
-                            direction = backend.cross3(world_normals[edge], face_normal)
+                                face_normal = _fast_cross3(backend, *world_rays, dll=active_v4)
+                            cut_norm = world_normals.get(edge)
+                            if cut_norm is None:
+                                cut_norm = fixed_cut_normals.get(edge)
+                            if cut_norm is None:
+                                _ep = cut_prep[edge]
+                                cut_norm = _limb_normal(
+                                    backend, cut_specs[edge][1], bounds, J, arena,
+                                    path=_ep.path, ckey=_ep.ckey, prep=_ep, ikey=limb_ikey, dll=active_v4,
+                                )[0]
+                                world_normals[edge] = cut_norm
+                            direction = _fast_cross3(backend, cut_norm, face_normal, dll=active_v4)
                             scale = None
                             if section[0] == 'voxel':
                                 q_vec = tuple(backend.constant_q(x) for x in fixed[section[1]][0])
                             else:
                                 axis, end = section[1:]
-                                q_vec = world_rays[0] if axis == 0 else backend.cross3(face_normal, world_rays[0])
+                                q_vec = world_rays[0] if axis == 0 else _fast_cross3(backend, face_normal, world_rays[0], dll=active_v4)
                                 scale_base = scales[0] if axis == 0 else backend.jet_mul(*scales)
                                 scale = backend.jet_scale_q(scale_base, rectangle[axis][end])
-                            denominator = backend.dot3(q_vec, direction)
+                            denominator = backend.dot3((q_vec[0], q_vec[1], q_vec[2]), direction)
                             if backend.iv_straddles_zero(denominator[0]):
                                 raise _Branch()
                             sign_val = cut_signs[name]
                             p_vec, b_vec, delta_vec, d_val = factor
                             with arena.resource.reserve(65536, category='moving-interface-factor-jets'):
                                 arena.work(96 * N1 ** 2)
-                                rel = _limb_rotated(backend, tuple((q, q) for q in b_vec), delta_vec, bounds, J, arena, ikey=limb_ikey)
+                                rel = _limb_rotated(backend, tuple((q, q) for q in b_vec), delta_vec, bounds, J, arena, ikey=limb_ikey, dll=active_v4)
                                 num = backend.dot3(tuple(backend.constant_q(q) for q in p_vec), rel)
                                 pred = backend.jet_scale_q(backend.jet_div(num, denominator), sign_val * d_val)
                                 if scale is not None:
@@ -2322,8 +2840,8 @@ def make_leaf_evaluator(
                 if not held & ray_paths[('cone', i)]:
                     continue
                 arena.work(32 * N1)
-                d_line = tuple(backend.arr_to_jet(x) for x in line_for(identity))
-                d_cone_line = tuple(backend.arr_to_jet(x) for x in line_for(('cone', i)))
+                d_line = tuple(backend.arr_to_jet(x) for x in get_line(identity))
+                d_cone_line = tuple(backend.arr_to_jet(x) for x in get_line(('cone', i)))
                 pt = clipping[0][index]
                 d_pt = (backend.arr_to_jet(pt[0]), backend.arr_to_jet(pt[1]), pt[2])
                 found = IM._ray_line_sign(d_line, d_cone_line, d_pt, i, i == 1 and cone_corner(index, active), J)
@@ -2447,27 +2965,33 @@ def make_leaf_evaluator(
                 raise OverflowError('Decimal guard output exceeds 80-digit limb capacity')
             return out
 
-        if use_native:
-            native.begin(time_radius is not None, bounds, velocity, signs)
-            req, answer = native.req, native.answer
+        if (
+            active_native is not None
+            and active_slab is not None
+            and active_req is not None
+            and active_answer is not None
+        ):
+            active_native.begin(time_radius is not None, bounds, velocity, signs,
+                                start=start, e1=e1, e2=e2, cone1=cone, skip_pull_edges=skip_pull_edges)
+            req, answer = active_req, active_answer
             reply = None
             with ExitStack() as circular:
                 while True:
-                    code = native.dll.atlas_mi_leaf_step(native.slab, reply, req)
+                    code = active_native.dll.atlas_mi_leaf_step(active_slab, reply, req)
                     if code < 10:
                         _native_status(code)
-                        return native.outputs(disp_iv is None)
+                        return active_native.outputs(disp_iv is None)
                     reply = answer
                     reply.flags = reply.status = 0
                     aux = req.aux_u32
+                    name: Any = None
+                    active: Any = None
                     if code <= 16:
-                        name = native.edges[req.edge_id]
+                        name = active_native.edges[req.edge_id]
                         if code != 10:
-                            active = frozenset(_native_active(req.active, native.edges))
+                            active = frozenset(_native_active(req.active, active_native.edges))
                     if code == 10:
-                        for dst, jet in zip(reply.line_out, line_for(name), strict=True):
-                            np.copyto(_native_view(dst), jet)
-                        reply.flags = 2 | (32 if start and coincident_start(name) is not None else 0)
+                        line_for(name, native_reply=reply)
                     elif code == 11:
                         value = rearrange(name, active, _native_view(req.jet_a))
                         np.copyto(_native_view(reply.jet_out), value)

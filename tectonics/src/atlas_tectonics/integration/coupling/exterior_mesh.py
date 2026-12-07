@@ -19,6 +19,7 @@ from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.geometry import volume_bounds as B
 from atlas_tectonics.integration.geometry import volume_overlap as O
 from atlas_tectonics.integration.geometry import wall_measures as W
+from atlas_shared.exact.exact_arithmetic import reduced_fraction
 from atlas_tectonics.integration.geometry import collar_geometry as F
 
 # Pose width (c): the stored deviation sum is an outward bound with a short dyadic
@@ -106,11 +107,11 @@ def _face_metrics(ring):
     return normal, tuple(q/weight for q in moment)
 
 
-def _cell_metrics(poly, arena):
+def _cell_metrics(poly, arena, kernel=None):
     points = B._points(poly)
     if not points:
         return Q(0), None
-    with V._work(tuple(q for p in points for q in p), arena.resource, convert_values=False):
+    with (kernel or B)._arithmetic(tuple(q for p in points for q in p), arena.resource):
         origin, volume, moment = points[0], Q(0), [Q(0)]*3
         for ring in poly:
             a = ring[0]
@@ -122,14 +123,14 @@ def _cell_metrics(poly, arena):
         return volume, None if volume == 0 else tuple(q/volume for q in moment)
 
 
-def _normalised_face(ring):
+def _normalised_face(ring, gmp=None):
     # Only the normal is used here. In exact arithmetic the fan weight of
     # _face_metrics equals the largest normal component of any closed ring, so
     # the centroid it would also compute cannot fail where this normal is nonzero.
     normal = _face_normal(ring)
     if not any(normal):
         return None
-    plane = O._plane(normal, O._dot(normal, ring[0]))
+    plane = O._plane(normal, O._dot(normal, ring[0]), gmp=gmp)
     orientation = 1 if next(q for q in plane[:3] if q) > 0 else -1
     plane = tuple(orientation*q for q in plane)
     drop = max(range(3), key=lambda j: abs(plane[j]))
@@ -180,7 +181,7 @@ def _subtract(poly, holes, arena):
     return parts
 
 
-def _unmatched_parts(poly, holes, matched_areas, arena):
+def _unmatched_parts(poly, holes, matched_areas, arena, kernel=None):
     """Skip subtraction only after the group's disjointness proof completed.
 
     Every positive same-side overlap has already been refused by _assemble.
@@ -190,7 +191,7 @@ def _unmatched_parts(poly, holes, matched_areas, arena):
     helper alone is not an overlap validator for caller-authored holes.
     """
     arena.work(8*len(poly)+len(matched_areas)+2)
-    with V._work(tuple(q for p in poly for q in p)+tuple(matched_areas), arena.resource, convert_values=False):
+    with (kernel or B)._arithmetic(tuple(q for p in poly for q in p)+tuple(matched_areas), arena.resource):
         original = _area(poly)
         covered = sum(matched_areas, Q(0))
         if covered == original:
@@ -214,7 +215,7 @@ def _ring3(plane, poly):
     return ring[start:]+ring[:start]
 
 
-def _candidate_pairs(entries, arena):
+def _candidate_pairs(entries, arena, keep=None):
     """Exact projected-box sweep; pairs retain the former (i,j) order.
 
     Only measure-zero touching boxes are rejected. Cached rational extents are
@@ -227,7 +228,7 @@ def _candidate_pairs(entries, arena):
     for _, _, poly in entries:
         arena.work(4*len(poly))
         extents.append(tuple(v for k in range(2) for v in (min(p[k] for p in poly), max(p[k] for p in poly))))
-    arena.keep(tuple(v for bounds in extents for v in bounds), len(entries))
+    (arena.keep if keep is None else keep)(tuple(v for bounds in extents for v in bounds), len(entries))
     arena.work(len(entries)*max(1, len(entries).bit_length()))
     order = sorted(range(len(entries)), key=lambda i: (extents[i][0], i))
     active, pairs = [], []
@@ -246,13 +247,17 @@ def _candidate_pairs(entries, arena):
     return sorted(pairs)
 
 
-def _cleared(values):
-    """The same exact rationals as integers over one positive denominator."""
+def _cleared(values, gmp=None):
+    """The same exact rationals as integers over one positive denominator (native integers for gmp)."""
+    if gmp is not None:
+        denominators = tuple(map(gmp.denom, values))
+        scale = gmp.lcm(*denominators)
+        return tuple(gmp.numer(q)*(scale//d) for q, d in zip(values, denominators, strict=True)), scale
     scale = math.lcm(*(q.denominator for q in values))
     return tuple(q.numerator*(scale//q.denominator) for q in values), scale
 
 
-def _signed_face(face, sign, centre, centre_scale, *, exact=None):
+def _signed_face(face, sign, centre, centre_scale, *, exact=None, gmp=None):
     """One signed face of a cell in exact integers, for its metric identities.
 
     Returns whether area.(centroid-centre) <= 0, and the area vector followed
@@ -260,11 +265,12 @@ def _signed_face(face, sign, centre, centre_scale, *, exact=None):
     denominator is positive, so clearing them keeps the sense of the
     inequality; the centre is given already cleared, with its denominator.
     Assembly can pass its retained exact (centroid, area vector). Aggregate
-    callers use the encoded face record.
+    callers use the encoded face record; gmp decodes it to native rationals.
     """
-    normal = (map(W._decode, face['area_vector_m2']) if exact is None else exact[1])
-    area, area_scale = _cleared(tuple(sign*q for q in normal))
-    at, at_scale = _cleared(tuple(map(W._decode, face['centroid_m'])) if exact is None else exact[0])
+    decode = W._decode if gmp is None else (lambda pair: W._decode_mpq(pair, gmp.mpq))
+    normal = (map(decode, face['area_vector_m2']) if exact is None else exact[1])
+    area, area_scale = _cleared(tuple(sign*q for q in normal), gmp)
+    at, at_scale = _cleared(tuple(map(decode, face['centroid_m'])) if exact is None else exact[0], gmp)
     moments = [p*q for p in at for q in area]
     nonpositive = ((moments[0]+moments[4]+moments[8])*centre_scale
                    <= (area[0]*centre[0]+area[1]*centre[1]+area[2]*centre[2])*at_scale)
@@ -301,25 +307,69 @@ _MESH_CLOSURE_REFERENCE = _closure_fails
 def _admitted_closure_fails(terms, volume, budget):
     """Select one complete cell check; retain the instrumentable Python oracle."""
     if _closure_fails is not _MESH_CLOSURE_REFERENCE:
-        return _closure_fails(terms, volume)
+        # A substituted oracle sees the reference's ints and Fraction on either route.
+        return _closure_fails([([int(v) for v in row], int(scale)) for row, scale in terms],
+                              reduced_fraction(volume))
     kernel = B._resident()
     if kernel is B:
         return _closure_fails(terms, volume)
     return kernel._mesh_closure_fails(terms, volume, budget)
 
 
+def _encoders(kernel):
+    """(scalar, point) record encoders: native values leave as the reference's reduced Fractions."""
+    if kernel is None:
+        return _enc, _point
+
+    def enc(q):
+        return V._encoded(kernel._exact(q))
+
+    def point(p):
+        return list(map(enc, p))
+    return enc, point
+
+
+def _native_poly(poly, native):
+    """The candidate on GMP rationals: each distinct vertex converted once and settled for this assembly."""
+    made = {}
+
+    def point(p):
+        q = made.get(id(p))
+        if q is None:
+            q = made[id(p)] = native.adopt(p)
+        return q
+    return tuple(tuple(map(point, ring)) for ring in poly)
+
+
 def _assemble(candidates, arena):
-    """Exact face overlay, including one full collar face vs many subfaces."""
-def _assemble(candidates, arena):
-    """Exact face overlay, including one full collar face vs many subfaces."""
+    """Exact face overlay, including one full collar face vs many subfaces.
+
+    On the GMP route the overlay runs on native rationals held only by
+    _assembled's frame; their surcharge is released once that frame is gone.
+    """
+    kernel = B._resident()
+    if kernel is B:
+        return _assembled(candidates, arena, None, None)
+    with kernel._NativeRetained(arena) as native:
+        return _assembled(candidates, arena, kernel, native)
+
+
+def _assembled(candidates, arena, kernel, native):
     groups, cells, shapes = {}, {}, {}
     capture = _OVERLAP_OWNER.get() is not None
+    gmp = None if kernel is None else kernel._library
+    enc, point = _encoders(kernel)
     for key, poly, metadata in candidates:
-        volume, centre = _cell_metrics(poly, arena)
-        cells[key] = dict(metadata, cell_id=key, volume_m3=_enc(volume), centroid_m=_point(centre), faces=[])
+        if native is not None:
+            poly = _native_poly(poly, native)
+        volume, centre = _cell_metrics(poly, arena, kernel)
+        cells[key] = dict(metadata, cell_id=key, volume_m3=enc(volume), centroid_m=point(centre), faces=[])
+        if native is not None:
+            settled = native.settle_retained((volume,) if centre is None else (volume, *centre))
+            volume, centre = settled[0], None if centre is None else settled[1:]
         shapes[key] = volume, centre
         for ring_index, ring in enumerate(poly):
-            item = _normalised_face(ring)
+            item = _normalised_face(ring, gmp)
             if item is not None:
                 plane, sign, flat = item
                 # The cell record is already owned by this assembly. Keeping its
@@ -330,20 +380,27 @@ def _assemble(candidates, arena):
     def issue(plane, poly, owners):
         ring = _ring3(plane, poly)
         normal, centre = _face_metrics(ring)
-        key = _hash(dict(plane=list(map(_enc, plane)), vertices=[_point(p) for p in ring]))
+        vertices = [point(p) for p in ring]
+        key = _hash(dict(plane=list(map(_enc, plane)), vertices=vertices))
         owners = sorted(owners, key=lambda owner: -owner[1])  # owners by sign, +1 first
         kinds = {cells[c]['kind'] for c, _ in owners}
         kind = 'collar-exterior' if kinds == {'collar', 'exterior'} else 'interior' if len(owners) == 2 else 'boundary'
+        record = dict(face_id=key, centroid_m=point(centre), area_vector_m2=point(normal),
+                      owners=[c for c, _ in owners], kind=kind, vertices_m=vertices)
+        if native is None:
+            arena.keep(centre + normal, 1)
+        else:
+            settled = native.retain_values(centre + normal, 1)
+            centre, normal = settled[:3], settled[3:]
         face_keys[key] = centre, normal
-        arena.keep(centre + normal, 1)
-        faces.append(dict(face_id=key, centroid_m=_point(centre), area_vector_m2=_point(normal),
-                          owners=[c for c, _ in owners], kind=kind, vertices_m=[_point(p) for p in ring]))
+        faces.append(record)
         for c, sign in owners:
             cells[c]['faces'].append([key, sign])
     for plane, entries in sorted(groups.items()):
         opposite = {i: [] for i in range(len(entries))}
         matched_areas = {i: [] for i in range(len(entries))}
-        for i, j in _candidate_pairs(entries, arena):
+        # The extents are vertices _native_poly already settled: only the reference allowance is new.
+        for i, j in _candidate_pairs(entries, arena, None if native is None else native.keep):
             handle_a, sign_a, poly_a = entries[i]
             handle_b, sign_b, poly_b = entries[j]
             a = handle_a['cell_id'] if capture else handle_a
@@ -355,6 +412,10 @@ def _assemble(candidates, arena):
                 error = V.VolumeError('positive same-side thermal-face overlap reveals overlapping cells')
                 owner = _OVERLAP_OWNER.get()
                 if owner is not None:
+                    if kernel is not None:
+                        # The diagnostic owner sees the reference's Fractions.
+                        poly_a, poly_b, shared = (tuple(tuple(map(kernel._exact, p)) for p in poly)
+                                                  for poly in (poly_a, poly_b, shared))
                     try:
                         owner(plane, (a, sign_a, poly_a, i, handle_a),
                               (b, sign_b, poly_b, j, handle_b), shared)
@@ -363,17 +424,20 @@ def _assemble(candidates, arena):
                                        (type(capture_error).__name__, capture_error))
                 raise error
             arena.work(8*len(shared)+2)
-            with V._work(tuple(q for p in shared for q in p), arena.resource, convert_values=False):
+            with (kernel or B)._arithmetic(tuple(q for p in shared for q in p), arena.resource):
                 area = _area(shared)
             # One rational is shared by the two incident lists. This charge
             # retains its actual width plus both new list references.
-            arena.keep((area,), 2)
+            if native is None:
+                arena.keep((area,), 2)
+            else:
+                (area,) = native.retain_values((area,), 2)
             matched_areas[i].append(area); matched_areas[j].append(area)
             opposite[i].append(poly_b); opposite[j].append(poly_a)
             issue(plane, shared, ((a, sign_a), (b, sign_b)))
         for i, (handle, sign, poly) in enumerate(entries):
             key = handle['cell_id'] if capture else handle
-            for remaining in _unmatched_parts(poly, opposite[i], matched_areas[i], arena):
+            for remaining in _unmatched_parts(poly, opposite[i], matched_areas[i], arena, kernel):
                 issue(plane, remaining, ((key, sign),))
     # A numerical order is set by geometry, never by a hash, an id or a set.
     faces.sort(key=lambda f: face_keys[f['face_id']])

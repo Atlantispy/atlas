@@ -12,17 +12,19 @@ pinned sources and limits (the by-need start gate, 12 GiB RSS / 1 GiB free guard
   IntervalStoreSet.open_pending, which verifies the file's SHA-256, its seal and
   its reference closure and binds the runner's head and identities. The view
   never writes;
-- rebuilds the deterministic admission (fresh_interval_driver.admission) and
-  reopens the workflow through CollarWorkflow.open, which compares every root
-  field with the rebuilt definitions and the initial state from funding;
-- mode ``root``: the reopened root equals run A's root identity and its records'
-  exact identities are recomputed: a native root's state and mesh JSON arrays
-  (what Workflow.create stores at sequence 0), or a compact root's state record
-  and v3 mesh;
-- mode ``interval``: the root still equals run A's; the successor's inspect,
-  state identities, six array-record groups and compact record identities equal
-  the producer's; the head is the one successor of the root with its clock
-  advanced and its funding unchanged;
+- rebuilds the deterministic admission (fresh_interval_driver.admission),
+  explicitly compares rebuilt ``preparation_ids`` against run A's root,
+  reopens the stored workflow by ID via CollarWorkflow.open using the admitted
+  inputs, and calls ``published_root``;
+- mode ``root``: records ``found['inspect']`` from ``published_root`` as root
+  evidence and recomputes its records' exact identities: a native root's state
+  and mesh JSON arrays (what Workflow.create stores at sequence 0), or a compact
+  root's state record and v3 mesh;
+- mode ``interval``: leaves ``found`` unused and checks the successor via
+  ``_successor`` and ``successor_record_identities`` (endpoint state
+  identities, six array-record groups, compact record identities compared with
+  the producer at ``--finalise``, and fresh lineage with its clock advanced and
+  its funding unchanged);
 - records the width of every exact field (width_gate) on the record bytes it
   proves; at interval 1 the approved pre-interval-2 gate is evaluated against
   interval 0's recorded widths;

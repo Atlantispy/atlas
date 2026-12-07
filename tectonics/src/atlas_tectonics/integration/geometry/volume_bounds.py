@@ -302,7 +302,8 @@ def _total(values):
 
 
 def _arithmetic(values, resource):
-    return V._work(values, resource)
+    # The lease alone: no caller reads converted values (the GMP twin yields none either).
+    return V._work(values, resource, convert_values=False)
 
 
 def _owned_box(cell, arena):
@@ -319,7 +320,7 @@ def _owned_box(cell, arena):
 
 
 def _scalar_memory(value):
-    return value, 128+4*((V._bits(value)+7)//8), 0
+    return value, _accounting.keep_bytes_from_payload(1, (V._bits(value)+7)//8, base=0), 0
 
 
 class _ScalarSum:

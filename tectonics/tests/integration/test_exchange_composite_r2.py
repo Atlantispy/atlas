@@ -122,6 +122,7 @@ class ExchangeComposite(unittest.TestCase):
                 other_store = stores_b.begin_interval(None, producer_identity='2'*64, runtime_identity='3'*64)
                 with WG.collect_proofs(store) as proofs:
                     packed = XP._pack_with_composite(exchange, STATE_ID, self.scope, lambda: None)
+                    ref = filtered = None
                     try:
                         ref = packed.root().field('spatial_graph')
                         self.assertIs(type(ref), RecordRef)
@@ -153,6 +154,10 @@ class ExchangeComposite(unittest.TestCase):
                                                 source_producer=producer, scope=self.scope)
                         self.assertEqual(len(calls), 2)
                     finally:
+                        if filtered is not None:
+                            filtered.close()
+                        if ref is not None:
+                            ref.close()
                         packed.close()
             finally:
                 for obj in (store, other_store, stores_a, stores_b):
@@ -203,6 +208,7 @@ class IdSpillTierTests(unittest.TestCase):
                                              scope=other_scope, check=lambda: None)
         over_rec = RecordCodec().pack_record({'b': 2}, record_schema=XP.BODY_SCHEMA,
                                              scope=scope, check=lambda: None)
+        disjoint_obj = shared_overlay = shared_override = None
         try:
             disjoint_obj = _ObjectRecordRef(base_rec.root(), overlay=base_rec.root())
             shared_overlay = _ObjectRecordRef(base_rec.root(), overlay=over_rec.root())
@@ -220,6 +226,9 @@ class IdSpillTierTests(unittest.TestCase):
             finally:
                 builder.close()
         finally:
+            for ref_obj in (shared_override, shared_overlay, disjoint_obj):
+                if ref_obj is not None:
+                    ref_obj.close()
             over_rec.close()
             base_rec.close()
 

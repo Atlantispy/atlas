@@ -392,29 +392,75 @@ def _shared_identity(value):
     return found
 
 
-def _shared_bytes(value):
-    """One stream of a shared support: its exact bytes, checked against its identity.
+_SUPPORT_CHUNK = 65536
 
-    x-mesh-cert (F5): replaces three decodes per shared support (width,
-    canonical blob, geometry stream). The partition's authenticated length
-    sizes the buffer; the SHA-256 and length of the streamed bytes must equal
-    that identity, so the bytes are exactly the canonical support (refused
-    otherwise, as the old canonical(decoded) comparison refused).
+
+def _shared_bytes(value, renderers=None):
+    """One shared support's exact bytes and the SHA-256 that keys its blob.
+
+    A sealed PartitionV2 (directly or through a SupportSource) over a
+    CompactRecord already authenticated every support body into its index
+    (_validate_domain), and its columns are frozen in memory or chunk-verified
+    on read; so its bytes are rendered once from the columns and keyed by that
+    indexed SHA-256, after an exact length check. Any other view, or a render
+    that overflows the indexed length, streams the support and keys it by the
+    SHA-256 of the streamed bytes: support_writer stores the blob under that
+    key, which an equal length alone cannot establish. ``renderers`` (from
+    pack_mesh) keeps one renderer per in-memory record across supports.
     """
-    found = _shared_identity(value)
+    from atlas_tectonics._private.codecs.record_views import CompactRecord, _Memory, _Overflow
+    from atlas_tectonics._private.integration.geometry.partition_adapter import PartitionV2
+    from atlas_tectonics._private.integration.geometry.support_source import _sha
+    view, source = _shared_view(value)
+    partition = view._partition if source else view
+    record = partition._record if type(partition) is PartitionV2 else None
+    compact = type(record) is CompactRecord
+    if compact:
+        if source:
+            view._live()
+            _sha(value.identity, 'support ID')
+        node, found = partition.support_entry(value.identity)
+    else:
+        node, found = None, _shared_identity(value)
     size = found.canonical_bytes
     require(size <= MAX_SUPPORT_BYTES, 'support blob exceeds bound')
-    view, source = _shared_view(value)
+    # A SupportSource's own check and cancel run per streamed block; a support of
+    # more than one block keeps that cadence on the stream.
+    if compact and not (source and size > _SUPPORT_CHUNK):
+        cache = {} if renderers is None else renderers
+        out = bytearray()
+        try:
+            with record._read_batch():
+                record._check()
+                # Frozen in-memory columns: one renderer serves every support;
+                # paged columns get a fresh one that dies with this read batch.
+                memory = isinstance(record._columns, _Memory)
+                emit = cache.get(record) if memory else None
+                if emit is None:
+                    emit = record._renderer(record._access())
+                    if memory:
+                        cache[record] = emit
+                emit(node, 0, out, size)
+            if source:
+                view.check_unchanged()
+            if len(out) == size:
+                return found.sha256, bytes(out)
+        except _Overflow:
+            pass
+        finally:
+            out.clear()
     ref = view.ref_for(value.identity) if source else view.support_by_id(value.identity)
     try:
         raw, digest, offset = bytearray(size), sha256(), 0
-        with ref.iter_json(max_chunk_bytes=65536) as stream:
+        with ref.iter_json(max_chunk_bytes=_SUPPORT_CHUNK) as stream:
             for part in stream:
                 with part:
                     stop = offset+len(part.value)
+                    require(stop <= size, 'fresh support differs from compact partition')
                     raw[offset:stop] = part.value
                     digest.update(part.value)
                     offset = stop
+        require(offset == size, 'fresh support differs from compact partition')
         content = digest.hexdigest()
         result = bytes(raw)
         del raw
@@ -694,11 +740,12 @@ def pack_mesh(record, *, support_writer, budget, check=lambda: None, _defer_free
     # pass in the same sorted (table, ID) order as before; pool IDs are
     # assigned in that same order, so every column and blob is unchanged.
     # Each support's exact bytes feed its writer and the geometry hash once.
+    renderers = {}
     def support(table, ident, value, pool=pool, tables=tables, support_ids=support_ids,
-                blob_ids=blob_ids, sizes=sizes):
+                blob_ids=blob_ids, sizes=sizes, renderers=renderers):
         check()
         if table == 'differential_supports' and type(value) is SharedSupportRecord:
-            content, raw = _shared_bytes(value)
+            content, raw = _shared_bytes(value, renderers)
         else:
             with _support_record(table, value) as decoded:
                 raw = canonical(decoded)
@@ -721,7 +768,7 @@ def pack_mesh(record, *, support_writer, budget, check=lambda: None, _defer_free
             input_size += len(raw)
             if scan is not None:
                 scan.feed(raw)
-    del raw, support
+    del raw, support, renderers
     arrays.update({'s.table': _array(tables, dtype='u1'), 's.id': _array(support_ids),
                    's.blob': _array(blob_ids), 's.size': _array(sizes)})
     pool.finish(arrays)

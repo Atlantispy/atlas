@@ -117,14 +117,178 @@ pub extern "C" fn atlas_mi_contract_digest(out_sha256: *mut u8) -> i32 {
     ATLAS_OK
 }
 
+#[inline]
+fn ranges_overlap(a: usize, a_len: usize, b: usize, b_len: usize) -> bool {
+    a < b.saturating_add(b_len) && b < a.saturating_add(a_len)
+}
+
 #[no_mangle]
 pub extern "C" fn atlas_mi_arena_required_bytes(
     num_edges: u32,
     max_poly_verts: u32,
     ref_cap: u32,
     jet_pool_cap: u32,
+    fixed_pull_cap: u32,
 ) -> usize {
-    arena::required_bytes(num_edges, max_poly_verts, ref_cap, jet_pool_cap)
+    arena::required_bytes(num_edges, max_poly_verts, ref_cap, jet_pool_cap, fixed_pull_cap)
+}
+
+#[no_mangle]
+pub extern "C" fn atlas_mi_arena_set_fixed_pull(
+    arena_ptr: *mut u8,
+    slot: u32,
+    spec: *const AtlasFixedPullSpec,
+) -> i32 {
+    arena::arena_set_fixed_pull(arena_ptr, slot, spec)
+}
+
+#[no_mangle]
+pub extern "C" fn atlas_mi_arena_get_line(
+    arena_ptr: *const u8,
+    edge_id: u32,
+    out_line3: *mut AtlasJet80,
+) -> i32 {
+    arena::arena_get_line(arena_ptr, edge_id, out_line3)
+}
+
+#[no_mangle]
+pub extern "C" fn atlas_mi_rotated_jets(
+    posed: *const AtlasDecIv80,
+    rates: *const AtlasDecIv80,
+    out_c0: *mut AtlasJet80,
+    out_c1: *mut AtlasJet80,
+    out_c2: *mut AtlasJet80,
+) -> i32 {
+    if posed.is_null()
+        || rates.is_null()
+        || out_c0.is_null()
+        || out_c1.is_null()
+        || out_c2.is_null()
+    {
+        return ATLAS_ERR_INVALID;
+    }
+    let jsz = core::mem::size_of::<AtlasJet80>();
+    let iv3 = 3 * core::mem::size_of::<AtlasDecIv80>();
+    let outs = [out_c0 as usize, out_c1 as usize, out_c2 as usize];
+    if ranges_overlap(outs[0], jsz, outs[1], jsz)
+        || ranges_overlap(outs[0], jsz, outs[2], jsz)
+        || ranges_overlap(outs[1], jsz, outs[2], jsz)
+    {
+        return ATLAS_ERR_INVALID;
+    }
+    let pa = posed as usize;
+    let ra = rates as usize;
+    for &o in &outs {
+        if ranges_overlap(o, jsz, pa, iv3) || ranges_overlap(o, jsz, ra, iv3) {
+            return ATLAS_ERR_INVALID;
+        }
+    }
+    unsafe {
+        let p_arr = &*(posed as *const [AtlasDecIv80; 3]);
+        let r_arr = &*(rates as *const [AtlasDecIv80; 3]);
+        jets::rotated_jets_cols(p_arr, r_arr, &mut *out_c0, &mut *out_c1, &mut *out_c2)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn atlas_mi_cross3(
+    a0: *const AtlasJet80,
+    a1: *const AtlasJet80,
+    a2: *const AtlasJet80,
+    b0: *const AtlasJet80,
+    b1: *const AtlasJet80,
+    b2: *const AtlasJet80,
+    out0: *mut AtlasJet80,
+    out1: *mut AtlasJet80,
+    out2: *mut AtlasJet80,
+) -> i32 {
+    if a0.is_null()
+        || a1.is_null()
+        || a2.is_null()
+        || b0.is_null()
+        || b1.is_null()
+        || b2.is_null()
+        || out0.is_null()
+        || out1.is_null()
+        || out2.is_null()
+    {
+        return ATLAS_ERR_INVALID;
+    }
+    let jsz = core::mem::size_of::<AtlasJet80>();
+    let outs = [out0 as usize, out1 as usize, out2 as usize];
+    if ranges_overlap(outs[0], jsz, outs[1], jsz)
+        || ranges_overlap(outs[0], jsz, outs[2], jsz)
+        || ranges_overlap(outs[1], jsz, outs[2], jsz)
+    {
+        return ATLAS_ERR_INVALID;
+    }
+    let ins = [
+        a0 as usize,
+        a1 as usize,
+        a2 as usize,
+        b0 as usize,
+        b1 as usize,
+        b2 as usize,
+    ];
+    for &o in &outs {
+        for &inp in &ins {
+            if ranges_overlap(o, jsz, inp, jsz) {
+                return ATLAS_ERR_INVALID;
+            }
+        }
+    }
+    unsafe {
+        jets::cross3_cols(
+            &*a0,
+            &*a1,
+            &*a2,
+            &*b0,
+            &*b1,
+            &*b2,
+            &mut *out0,
+            &mut *out1,
+            &mut *out2,
+        )
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn atlas_mi_limb_chart_pre(
+    chart_in: *const AtlasChartIn,
+    chart_out: *mut AtlasChartOut,
+) -> i32 {
+    if chart_in.is_null() || chart_out.is_null() {
+        return ATLAS_ERR_INVALID;
+    }
+    if ranges_overlap(
+        chart_in as usize,
+        core::mem::size_of::<AtlasChartIn>(),
+        chart_out as usize,
+        core::mem::size_of::<AtlasChartOut>(),
+    ) {
+        return ATLAS_ERR_INVALID;
+    }
+    unsafe { jets::limb_chart_pre(&*chart_in, &mut *chart_out) }
+}
+
+#[no_mangle]
+pub extern "C" fn atlas_mi_limb_chart_post(
+    chart_in: *const AtlasChartIn,
+    chart_out: *mut AtlasChartOut,
+) -> i32 {
+    if chart_in.is_null() || chart_out.is_null() {
+        return ATLAS_ERR_INVALID;
+    }
+    if ranges_overlap(
+        chart_in as usize,
+        core::mem::size_of::<AtlasChartIn>(),
+        chart_out as usize,
+        core::mem::size_of::<AtlasChartOut>(),
+    ) {
+        return ATLAS_ERR_INVALID;
+    }
+    unsafe { jets::limb_chart_post(&*chart_in, &mut *chart_out) }
 }
 
 #[no_mangle]

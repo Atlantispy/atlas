@@ -74,6 +74,10 @@ def _decode(pair):
     return Q(int(pair[0], 16), int(pair[1], 16))
 
 
+def _decode_mpq(pair, mpq):
+    return mpq(int(pair[0], 16), int(pair[1], 16))
+
+
 def _quantum(width, max_leaves):
     """Outward precision allocation: total added width <= requested width/2."""
     if not width:
@@ -337,7 +341,14 @@ _compiled_clip = None   # set only by _private/integration/geometry/compiled_cli
 def _clip2(poly, line, arena=None):
     """Counterclockwise convex polygon clipped by a*u+b*v+c >= 0."""
     if arena is not None:
-        with V._work((*line, *(q for p in poly for q in p)), arena.resource, convert_values=False):
+        kernel = B
+        if type(line[0]) not in (int, Q):
+            # Only the selected library's own rationals take the GMP lease, with its ceiling;
+            # anything else keeps the reference lease and its refusals.
+            from . import exact_gmp
+            if exact_gmp._library is not None and type(line[0]) is exact_gmp.mpq:
+                kernel = exact_gmp
+        with kernel._arithmetic((*line, *(q for p in poly for q in p)), arena.resource):
             return _clip2(poly, line)
     if _compiled_clip is not None:
         result = _compiled_clip(poly, line)

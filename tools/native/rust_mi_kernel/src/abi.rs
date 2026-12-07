@@ -2,7 +2,7 @@
 
 use core::mem::{align_of, size_of};
 
-pub const ATLAS_MI_ABI_VERSION: u32 = 3;
+pub const ATLAS_MI_ABI_VERSION: u32 = 4;
 pub const ATLAS_MI_LIMB_BASE: i64 = 1_000_000_000;
 pub const ATLAS_MI_NLIMBS: usize = 9;
 pub const ATLAS_MI_REC_LEN: usize = 11;
@@ -24,6 +24,7 @@ pub const ATLAS_OVERFLOW: i32 = 1;
 pub const ATLAS_FALLBACK: i32 = 2;
 pub const ATLAS_BRANCH: i32 = 3;
 pub const ATLAS_CONTRADICTION: i32 = 4;
+pub const ATLAS_NOT_READY: i32 = 5;
 pub const ATLAS_ERR_INVALID: i32 = -1;
 pub const ATLAS_ERR_POLY_CAP: i32 = -2;
 pub const ATLAS_ERR_ARENA_SPACE: i32 = -3;
@@ -52,10 +53,28 @@ pub const ATLAS_CFG_BOT_R2_POS: u32 = 1 << 2;
 pub const ATLAS_EDGE_IS_VOXEL: u32 = 1 << 0;
 pub const ATLAS_EDGE_HAS_COINCIDENT_START: u32 = 1 << 1;
 pub const ATLAS_EDGE_IS_RECT: u32 = 1 << 2;
+pub const ATLAS_EDGE_HAS_FIXED_PULL: u32 = 1 << 3;
+pub const ATLAS_EDGE_IS_FIXED_PLANE_CUT: u32 = 1 << 4;
 pub const ATLAS_EDGE_RECT_AXIS_SHIFT: u32 = 8;
 pub const ATLAS_EDGE_RECT_AXIS_MASK: u32 = 0x3 << 8;
 pub const ATLAS_EDGE_RECT_END_SHIFT: u32 = 10;
 pub const ATLAS_EDGE_RECT_END_MASK: u32 = 0x3 << 10;
+
+// AtlasLeafPassInput.pass_flags bits.
+pub const ATLAS_PASS_HAS_E1_E2: u32 = 1 << 0;
+pub const ATLAS_PASS_HAS_CONE1: u32 = 1 << 1;
+pub const ATLAS_PASS_IS_START: u32 = 1 << 2;
+
+// AtlasChartIn.flags bits and outward_mode values.
+pub const ATLAS_CHART_HAS_INV_DOT: u32 = 1 << 0;
+pub const ATLAS_CHART_HAS_A_CONST: u32 = 1 << 1;
+pub const ATLAS_CHART_HAS_JC_CONST: u32 = 1 << 2;
+pub const ATLAS_CHART_HAS_B1_B2_CONST: u32 = 1 << 3;
+
+pub const ATLAS_CHART_OUTWARD_ZERO: u32 = 0;
+pub const ATLAS_CHART_OUTWARD_POS_ONE: u32 = 1;
+pub const ATLAS_CHART_OUTWARD_NEG_ONE: u32 = 2;
+pub const ATLAS_CHART_OUTWARD_IV: u32 = 3;
 
 // AtlasYieldReq.aux_u32 flags for ATLAS_YIELD_GUARD_DEC_BRANCH (15).
 pub const ATLAS_GUARD_ZERO_START: u32 = 1 << 0;
@@ -76,6 +95,9 @@ pub const ATLAS_REPLY_SET_SIGN: u32 = 1 << 2;
 pub const ATLAS_REPLY_SIGN_VAL: u32 = 1 << 3;
 pub const ATLAS_REPLY_HAS_CROSSING_OUT: u32 = 1 << 4;
 pub const ATLAS_REPLY_COINCIDENT_START: u32 = 1 << 5;
+pub const ATLAS_REPLY_WORLD_NORMAL_ONLY: u32 = 1 << 6;
+pub const ATLAS_REPLY_NEG_SIGN: u32 = 1 << 7;
+pub const ATLAS_REPLY_HAS_OFFSET: u32 = 1 << 8;
 
 // Sub-operation codes (1..11) for ATLAS_YIELD_DECIMAL_FALLBACK (aux_u32).
 pub const ATLAS_FB_IV_ADD: u32 = 1;
@@ -90,12 +112,12 @@ pub const ATLAS_FB_JET_SQRT: u32 = 9;
 pub const ATLAS_FB_JET_SCALE_IV: u32 = 10;
 pub const ATLAS_FB_REC_LE_Q: u32 = 11;
 
-/// Exact 32-byte ABI contract digest (r3: SHA-256 of the locked ABI v2 tag).
+/// Exact 32-byte ABI contract digest (SHA-256 of the locked ABI v4 tag).
 pub const ATLAS_MI_CONTRACT_DIGEST: [u8; 32] = [
-    0x6b, 0x91, 0x4f, 0x2c, 0x83, 0xd7, 0x1a, 0x55,
-    0x9e, 0x04, 0x72, 0xc8, 0x3b, 0x61, 0xaf, 0x10,
-    0x4d, 0x82, 0xe5, 0x19, 0x7c, 0x33, 0xa0, 0x6e,
-    0x28, 0xf4, 0x51, 0x9b, 0x0d, 0xc6, 0x77, 0xe2,
+    0x81, 0x5b, 0x50, 0x4e, 0x74, 0x8c, 0x48, 0x33,
+    0x7c, 0x22, 0x31, 0x36, 0x5a, 0x6e, 0x8d, 0x31,
+    0x0d, 0xcf, 0x53, 0x39, 0x37, 0x80, 0x46, 0x8b,
+    0xa2, 0x0c, 0xcd, 0x24, 0x80, 0xd6, 0xb7, 0xdc,
 ];
 
 #[repr(C)]
@@ -145,6 +167,11 @@ impl AtlasDecIv80 {
         lo: AtlasDec80Rec::NEG_ONE,
         hi: AtlasDec80Rec::NEG_ONE,
     };
+
+    #[inline]
+    pub const fn from_pair(lo: AtlasDec80Rec, hi: AtlasDec80Rec) -> Self {
+        Self { lo, hi }
+    }
 }
 
 #[repr(C)]
@@ -282,7 +309,7 @@ pub struct AtlasLeafConfig {
     pub flow_neg_edge: u32,
     pub flow_pos_edge: u32,
     pub flags: u32,
-    pub _pad0: u32,
+    pub cone_one_edge: u32,
     pub clip_edge_ids: [u32; ATLAS_MI_MAX_EDGES],
     pub edge_flags: [u32; ATLAS_MI_MAX_EDGES],
     pub equiv_class: [u32; ATLAS_MI_MAX_EDGES],
@@ -300,6 +327,9 @@ pub struct AtlasLeafConfig {
     pub bot_r2_third_iv: AtlasDecIv80,
     pub bot_radius_jet: AtlasJet80,
     pub one_sixth_iv: AtlasDecIv80,
+    pub fixed_pull_cap: u32,
+    pub _pad2: u32,
+    pub fixed_pull_slot: [u32; ATLAS_MI_MAX_EDGES],
 }
 
 #[repr(C)]
@@ -313,6 +343,12 @@ pub struct AtlasLeafPassInput {
     pub velocity: [AtlasJet80; 2],
     pub preloaded_mask: AtlasEdgeBitset,
     pub known_pos_mask: [u64; 4],
+    pub pass_flags: u32,
+    pub _pad0: u32,
+    pub pass_skip_pull_mask: AtlasEdgeBitset,
+    pub e1: [AtlasJet80; 3],
+    pub e2: [AtlasJet80; 3],
+    pub cone1: [AtlasJet80; 3],
 }
 
 #[repr(C)]
@@ -360,6 +396,49 @@ pub struct AtlasYieldReply {
     pub line_out: [AtlasJet80; 3],
     pub crossing_x: AtlasJet80,
     pub crossing_y: AtlasJet80,
+    pub offset_iv: AtlasDecIv80,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AtlasFixedPullSpec {
+    pub normal: [AtlasJet80; 3],
+    pub neg_offset: AtlasDecIv80,
+    pub sign: i32,
+    pub has_offset: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AtlasChartIn {
+    pub flags: u32,
+    pub outward_mode: u32,
+    pub a: [AtlasJet80; 3],
+    pub b: [AtlasJet80; 3],
+    pub orig_dot_iv: AtlasDecIv80,
+    pub jc_arg_iv: AtlasDecIv80,
+    pub inv_dot_iv: AtlasDecIv80,
+    pub a_const_in: AtlasJet80,
+    pub jc_const_in: AtlasJet80,
+    pub b1_const_in: AtlasJet80,
+    pub b2_const_in: AtlasJet80,
+    pub rel_a: [AtlasDecIv80; 3],
+    pub rel_b: [AtlasDecIv80; 3],
+    pub outward_sign_iv: AtlasDecIv80,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AtlasChartOut {
+    pub normal: [AtlasJet80; 3],
+    pub e1: [AtlasJet80; 3],
+    pub e2: [AtlasJet80; 3],
+    pub cone: [AtlasJet80; 3],
+    pub vel: [AtlasJet80; 2],
+    pub scaled_vel: [AtlasJet80; 2],
+    pub scales: [AtlasJet80; 2],
+    pub b1: AtlasJet80,
+    pub _scratch: [AtlasJet80; 8],
 }
 
 // Compile-time ABI size and alignment checks (Windows x86_64 C layout).
@@ -367,7 +446,10 @@ const _: () = assert!(size_of::<AtlasDec80Rec>() == 88 && align_of::<AtlasDec80R
 const _: () = assert!(size_of::<AtlasDecIv80>() == 176 && align_of::<AtlasDecIv80>() == 8);
 const _: () = assert!(size_of::<AtlasJet80>() == 2288 && align_of::<AtlasJet80>() == 8);
 const _: () = assert!(size_of::<AtlasEdgeBitset>() == 32 && align_of::<AtlasEdgeBitset>() == 8);
-const _: () = assert!(size_of::<AtlasLeafConfig>() == 62784 && align_of::<AtlasLeafConfig>() == 8);
-const _: () = assert!(size_of::<AtlasLeafPassInput>() == 4832 && align_of::<AtlasLeafPassInput>() == 8);
+const _: () = assert!(size_of::<AtlasLeafConfig>() == 63816 && align_of::<AtlasLeafConfig>() == 8);
+const _: () = assert!(size_of::<AtlasLeafPassInput>() == 25464 && align_of::<AtlasLeafPassInput>() == 8);
 const _: () = assert!(size_of::<AtlasYieldReq>() == 9560 && align_of::<AtlasYieldReq>() == 8);
-const _: () = assert!(size_of::<AtlasYieldReply>() == 13736 && align_of::<AtlasYieldReply>() == 8);
+const _: () = assert!(size_of::<AtlasYieldReply>() == 13912 && align_of::<AtlasYieldReply>() == 8);
+const _: () = assert!(size_of::<AtlasFixedPullSpec>() == 7048 && align_of::<AtlasFixedPullSpec>() == 8);
+const _: () = assert!(size_of::<AtlasChartIn>() == 24648 && align_of::<AtlasChartIn>() == 8);
+const _: () = assert!(size_of::<AtlasChartOut>() == 61776 && align_of::<AtlasChartOut>() == 8);
