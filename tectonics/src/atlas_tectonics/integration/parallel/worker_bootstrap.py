@@ -105,12 +105,12 @@ def bytecode_options(*, protect_sources=False):
 
 
 def clean_child_env(*, numba_cache_dir=None, j3_cache_key=None):
-    """Return a clean child environment, stripping ambient PYTHON*/NUMBA_*/ATLAS_J3_* by default."""
+    """Return a clean child environment, stripping ambient PYTHON*/NUMBA_*/ATLAS_J3_*/ATLAS_WIDTH_SCAN_* by default."""
     if j3_cache_key is not None and numba_cache_dir is None:
         raise ValueError("j3_cache_key requires an explicit numba_cache_dir")
     env = {
         key: value for key, value in os.environ.items()
-        if not key.upper().startswith(("PYTHON", "NUMBA_", "ATLAS_J3_"))
+        if not key.upper().startswith(("PYTHON", "NUMBA_", "ATLAS_J3_", "ATLAS_WIDTH_SCAN_"))
     }
     env.update(PYTHON_ENV)
     env.update(THREAD_ENV)

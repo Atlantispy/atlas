@@ -1335,6 +1335,7 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
     record['compiled_leaf_jets'] = _compiled_leaf_jets_route(source_identity=identities['producer_identity'])
     record['compiled_record_codec'] = _compiled_record_codec_route(source_identity=identities['producer_identity'])
     record['compiled_record_emitter'] = _compiled_record_emitter_route(source_identity=identities['producer_identity'])
+    record['compiled_width_scan'] = _compiled_width_scan_route(source_identity=identities['producer_identity'])
     record['compiled_heat_support'] = _compiled_heat_support_route(source_identity=identities['producer_identity'])
     from atlas_tectonics._private.integration.geometry import mi_native_loader as native
     leaf_route = record['compiled_leaf_jets']['route'] == 'compiled:numba-leaf-limbs'
@@ -1360,6 +1361,30 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
         # Only this process's entries: the loaded, older histories can no longer be a prefix.
         wall_measures.save_pose_memo(memo_path, held)    # not in a finally: a failed advance saves nothing
         return sealed
+
+
+def _compiled_width_scan_route(*, cache_root=None, enable=True, source_identity=None):
+    """Interval producers only: install compiled_width_scan behind width_gate._compiled_scanner_factory."""
+    def _clear() -> None:
+        cws: Any = sys.modules.get('atlas_tectonics._private.integration.compiled_width_scan')
+        if cws is not None:
+            cws.uninstall()
+        else:
+            wg: Any = sys.modules.get('atlas_tectonics._private.integration.width_gate')
+            if wg is not None:
+                wg._compiled_scanner_factory = None
+
+    configured = os.environ.get('ATLAS_WIDTH_SCAN_CACHE', '').strip()
+    if not enable or configured.lower() in ('off', '0', 'disabled') or os.environ.get('NUMBA_DISABLE_JIT') == '1':
+        _clear()
+        return {'route': 'disabled'}
+    try:
+        from atlas_tectonics._private.integration import compiled_width_scan
+
+        return compiled_width_scan.install(configured or None, cache_root=cache_root, source_identity=source_identity)
+    except Exception as exc:  # noqa: BLE001 - optional producer acceleration
+        _clear()
+        return {'route': 'unavailable:' + getattr(exc, 'reason_code', type(exc).__name__), 'generation': None}
 
 
 def _compiled_record_emitter_route(*, cache_root=None, enable=True, source_identity=None):

@@ -395,7 +395,7 @@ def _shared_identity(value):
 _SUPPORT_CHUNK = 65536
 
 
-def _shared_bytes(value, renderers=None):
+def _shared_bytes(value, renderers=None, *, budget=None):
     """One shared support's exact bytes and the SHA-256 that keys its blob.
 
     A sealed PartitionV2 (directly or through a SupportSource) over a
@@ -408,9 +408,10 @@ def _shared_bytes(value, renderers=None):
     key, which an equal length alone cannot establish. ``renderers`` (from
     pack_mesh) keeps one renderer per in-memory record across supports.
     """
-    from atlas_tectonics._private.codecs.record_views import CompactRecord, _Memory, _Overflow
+    from atlas_tectonics._private.codecs import record_views as RV
     from atlas_tectonics._private.integration.geometry.partition_adapter import PartitionV2
     from atlas_tectonics._private.integration.geometry.support_source import _sha
+    CompactRecord, _Memory, _Overflow = RV.CompactRecord, RV._Memory, RV._Overflow
     view, source = _shared_view(value)
     partition = view._partition if source else view
     record = partition._record if type(partition) is PartitionV2 else None
@@ -427,6 +428,49 @@ def _shared_bytes(value, renderers=None):
     # A SupportSource's own check and cancel run per streamed block; a support of
     # more than one block keeps that cadence on the stream.
     if compact and not (source and size > _SUPPORT_CHUNK):
+        memory = isinstance(record._columns, _Memory)
+        if memory and RV._compiled_memory_emitter is not None:
+            from atlas_tectonics._private.codecs import record_tables as T
+            limit = min(size, T.CHUNK)
+            if limit >= 256:
+                from atlas_tectonics.integration import resources as R
+                run_budget = record.scope.run_budget
+                budgets = (run_budget,) if budget is None or budget is run_budget else (run_budget, budget)
+                out_need = 2 * size + 4096
+                charged = None
+                if run_budget.available_bytes >= out_need + limit + 16384:
+                    charged = R._admit_budgets(out_need, *budgets, category='record-workspace', _optional=True)
+                if charged is not None:
+                    try:
+                        out_raw = bytearray(size)
+                    except BaseException:
+                        R._release(charged, out_need)
+                        raise
+                    offset = 0
+
+                    def write(chunk):
+                        nonlocal offset
+                        end = offset + len(chunk)
+                        if end > size:
+                            raise _Overflow
+                        out_raw[offset:end] = chunk
+                        offset = end
+
+                    try:
+                        if RV._compiled_memory_emitter(
+                            record,
+                            node,
+                            bytearray(),
+                            limit,
+                            write,
+                            view.check_unchanged if source else (lambda: None),
+                        ) and offset == size:
+                            return found.sha256, bytes(out_raw)
+                    except _Overflow:
+                        pass
+                    finally:
+                        out_raw.clear()
+                        R._release(charged, out_need)
         cache = {} if renderers is None else renderers
         out = bytearray()
         try:
@@ -434,7 +478,6 @@ def _shared_bytes(value, renderers=None):
                 record._check()
                 # Frozen in-memory columns: one renderer serves every support;
                 # paged columns get a fresh one that dies with this read batch.
-                memory = isinstance(record._columns, _Memory)
                 emit = cache.get(record) if memory else None
                 if emit is None:
                     emit = record._renderer(record._access())
@@ -483,30 +526,56 @@ def _largest_support(table, value):
 def _input_stream(record, *, check, support):
     """iter_input_json's exact bytes; support(table, ident, value) gives each support's bytes."""
     encoder = json.JSONEncoder(sort_keys=True, separators=(',', ':'), allow_nan=False)
-    yield b'{'
-    for at, (name, value) in enumerate(sorted(record.items())):
-        check()
-        if at:
-            yield b','
-        yield canonical(name)+b':'
-        if name != 'support_tables':
-            for text in encoder.iterencode(value):
-                yield text.encode('ascii')
-            continue
-        yield b'{'
-        for ti, (table, entries) in enumerate(sorted(value.items())):
-            if ti:
-                yield b','
-            yield canonical(table)+b':{'
-            for si, (ident, item) in enumerate(sorted(entries.items())):
-                check()
-                if si:
-                    yield b','
-                yield canonical(ident)+b':'
-                yield support(table, ident, item)
-            yield b'}'
-        yield b'}'
-    yield b'}'
+    buf = bytearray()
+
+    def out(piece):
+        if len(piece) >= _SUPPORT_CHUNK:
+            if buf:
+                yield bytes(buf)
+                buf.clear()
+            yield piece
+        else:
+            if len(buf) + len(piece) > _SUPPORT_CHUNK and buf:
+                yield bytes(buf)
+                buf.clear()
+            buf.extend(piece)
+            if len(buf) >= _SUPPORT_CHUNK:
+                yield bytes(buf)
+                buf.clear()
+
+    try:
+        buf.extend(b'{')
+        for at, (name, value) in enumerate(sorted(record.items())):
+            check()
+            if at:
+                buf.extend(b',')
+            buf.extend(canonical(name))
+            buf.extend(b':')
+            if name != 'support_tables':
+                for text in encoder.iterencode(value):
+                    yield from out(text.encode('ascii'))
+                continue
+            buf.extend(b'{')
+            for ti, (table, entries) in enumerate(sorted(value.items())):
+                if ti:
+                    buf.extend(b',')
+                buf.extend(canonical(table))
+                buf.extend(b':{')
+                for si, (ident, item) in enumerate(sorted(entries.items())):
+                    check()
+                    if si:
+                        buf.extend(b',')
+                    buf.extend(canonical(ident))
+                    buf.extend(b':')
+                    yield from out(support(table, ident, item))
+                buf.extend(b'}')
+            buf.extend(b'}')
+        buf.extend(b'}')
+        if buf:
+            yield bytes(buf)
+            buf.clear()
+    finally:
+        buf.clear()
 
 
 def iter_input_json(record, *, check=lambda: None):
@@ -745,7 +814,7 @@ def pack_mesh(record, *, support_writer, budget, check=lambda: None, _defer_free
                 blob_ids=blob_ids, sizes=sizes, renderers=renderers):
         check()
         if table == 'differential_supports' and type(value) is SharedSupportRecord:
-            content, raw = _shared_bytes(value, renderers)
+            content, raw = _shared_bytes(value, renderers, budget=budget)
         else:
             with _support_record(table, value) as decoded:
                 raw = canonical(decoded)

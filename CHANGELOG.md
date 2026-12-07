@@ -203,6 +203,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev221 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev221` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Add a cache-locked compiled canonical-JSON width scanner (`atlas_tectonics._private.integration.compiled_width_scan.CompiledStreamScanner`, installed by `run_fresh_interval._compiled_width_scan_route` via shared `numba_cache`, with constructor allocation refusal handled cleanly in `width_gate.OptionalScan` and `ATLAS_WIDTH_SCAN_*` stripped by `worker_bootstrap.clean_child_env`), reuse `record_views._compiled_memory_emitter` behind an optional pre-admitted output lease in `mesh_tables._shared_bytes`, and coalesce `mesh_tables._input_stream` chunks up to `_SUPPORT_CHUNK`. On saved dev220 graphs, standalone `mesh_tables.pack_mesh` runs in 3.24 s instead of 9.14 s (IV1, 2.82x) and 2.78–3.42 s instead of 20.45–30.31 s (IV2, 7.36–8.85x) with exact geometry IDs, `OptionalScan` counts, and `reserved_bytes == 0`.
+
 ## 0.1.0.dev220 - 2026-12-07
 
 - Bump `atlas-tectonics` to `0.1.0.dev220` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).

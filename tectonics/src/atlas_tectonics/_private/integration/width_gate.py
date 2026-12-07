@@ -31,7 +31,9 @@ from hashlib import sha256
 import json
 import re
 from types import MappingProxyType
-from typing import cast
+from typing import Any, cast
+
+_compiled_scanner_factory: Any = None
 
 LIMIT_BITS = 8*(1 << 20)
 INTERVAL2_SHARE = 0.5
@@ -242,7 +244,7 @@ class WidthTable:
 
     def scan(self, kind, chunks):
         """Scan one record's canonical JSON chunks and merge it under ``kind``."""
-        scanner = StreamScanner()
+        scanner = StreamScanner() if _compiled_scanner_factory is None else _compiled_scanner_factory()
         for chunk in chunks:
             scanner.feed(chunk)
         return self.merge(kind, scanner.finish())
@@ -286,7 +288,13 @@ class OptionalScan:
     passes into a refusal, so any scanner error turns the scan off and the reader streams the record itself."""
 
     def __init__(self):
-        self._scanner = StreamScanner()
+        if _compiled_scanner_factory is None:
+            self._scanner = StreamScanner()
+        else:
+            try:
+                self._scanner = _compiled_scanner_factory()
+            except Exception:  # noqa: BLE001 - any scanner error only turns the optional scan off
+                self._scanner = None
 
     def feed(self, chunk):
         if self._scanner is not None:
