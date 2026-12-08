@@ -82,7 +82,7 @@ environment, q31 arithmetic failure and initial consumer test-environment failur
 remain historical. The original verifier's nonzero q32 linkage verdict and queue
 classification remain intact. Later scoped correctness acceptance, separate run
 authority and the completed successor on q22 are
-[recorded separately](../plans10-12/README.md#q22-correctness-and-execution).
+[recorded separately](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans10-12/README.md#q22-correctness-and-execution).
 The launcher binds that proof, full input/source closure, dispositions, finality,
 both prediction histories and authentic schedule; admission precedes producer
 import and every child. None of this authorises a new capture or q22 repeat.
@@ -125,7 +125,7 @@ not an ABBA speed comparison or a heap bound. No speed improvement is claimed.
 The retained results above describe the checkpoint before scoped acceptance
 and q22 release. Their PENDING/HELD fields are historical. The successor
 consumer subsequently bound the actual proof, dispositions and separate run
-authority. [The q22 decision and execution](../plans10-12/README.md#q22-correctness-and-execution) records the accepted
+authority. [The q22 decision and execution](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans10-12/README.md#q22-correctness-and-execution) records the accepted
 lf3/lh scope, decision identities and completed execution on the same q22
 ticket. This does not rewrite q10 FAIL, q32 NOT_REPRODUCED or the verifier
 exit 1, and supplies no general equivalence proof or permission to rerun.

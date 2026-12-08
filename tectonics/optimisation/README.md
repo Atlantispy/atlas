@@ -36,7 +36,7 @@ The historical export replaced personal paths and contact details in selected
 public files. Those bytes do not authenticate private runs or satisfy original
 runtime pins. Public source maps, including [Plan02](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan02/SOURCE-MAP.json),
 [Plan04](workbench/plan04/SOURCE-MAP.json), [Plan05](workbench/plan05/SOURCE-MAP.json),
-[Plans10–12](workbench/plans10-12/SOURCE-MAP.json), [Plans13–14](workbench/plans13-14/SOURCE-MAP.json),
+[Plans10–12](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans10-12/SOURCE-MAP.json), [Plans13–14](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans13-14/SOURCE-MAP.json),
 [Plan15](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan15/SOURCE-MAP.json), [Plan17](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan17/SOURCE-MAP.json),
 [Plan19](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan19/SOURCE-MAP.json) and [Plan20](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan20/SOURCE-MAP.json),
 record their own publication boundaries. Private inputs, profiles, run records and
@@ -61,11 +61,11 @@ These links identify subjects and existing owners. Read status in the current-st
 | 07 | [Pressure P1–P3](#plan-07--pressure-p1p3) |
 | 08 | [Pressure P4](#plan-08--pressure-p4) |
 | 09 | [Parallel initial admission](#plan-09--parallel-initial-admission) |
-| 10 | [Initial measurement reuse](workbench/plans10-12/README.md) |
+| 10 | [Initial measurement reuse](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans10-12/README.md) |
 | 11 | [Reader-admission overlap](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md#serial-reader-admission-overlap) |
-| 12 | [Heat timings/profile](workbench/plans10-12/README.md) |
-| 13 | [H3 certification](workbench/plans13-14/README.md) |
-| 14 | [Heat finish and closure markers](workbench/plans13-14/README.md) |
+| 12 | [Heat timings/profile](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans10-12/README.md) |
+| 13 | [H3 certification](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans13-14/README.md) |
+| 14 | [Heat finish and closure markers](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans13-14/README.md) |
 | 15 | [Heat-worker assessment](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan15/README.md) |
 | 16 | [Geometry-worker assessment](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan16/README.md) |
 | 17 | [Geometry stacked parity](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan17/README.md) |
