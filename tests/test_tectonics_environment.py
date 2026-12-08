@@ -257,7 +257,7 @@ class TectonicsEnvironmentTests(unittest.TestCase):
             self.skipTest('tomllib unavailable')
         project = tomllib.loads((repository / lock['declared_by']).read_text(encoding='utf-8'))['project']
         shared = tomllib.loads((repository / 'shared/pyproject.toml').read_text(encoding='utf-8'))['project']
-        local_pin = f"{shared['name']}=={shared['version']}"
+        local_pin = f"{shared['name']}[storage]=={shared['version']}"
         core = set(project['dependencies'])
         self.assertIn(local_pin, core, 'Tectonics must select its companion distribution from this checkout')
         declared = {'core': core - {local_pin}, **project['optional-dependencies']}
