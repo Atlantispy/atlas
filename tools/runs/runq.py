@@ -10,19 +10,23 @@ checked), so a crash can't block the queue.
   python -B -I runq.py status [--all]
   python -B -I runq.py worker TICKET
   python -B -I runq.py worker small [--cores N] [--gib G] [--provider ABSOLUTE_DIR] -- ARGV...
-  python -B -I runq.py run [--strict-admission] <ticket> -- <command> [args...]
+  python -B -I runq.py run [--strict-admission] [--strict-cpu-wait] [--ci-attempt DIR] <ticket> -- <command> [args...]
       (--strict-admission refuses any admission wait or CPU fallback)
   python -B -I runq.py note <ticket> "<one-line result + output path>"   (owner, after done)
-  python -B -I runq.py small [--cores N] -- <command> [args...]   (unticketed small work: waits while
-      a quiet ticket runs or the cores are taken, then runs at below-normal priority)
-  python -B -I runq.py add --owner O --gib G --min M --what W [--why ..] [--runtime ..]
-                           [--inputs ..] [--outputs ..] [--pos N] [--status queued|external]
+  python -B -I runq.py small [--cores N] [--gib G] [--local-ci --ci-attempt DIR --ci-seconds S] -- <command> [args...]
+      (unticketed small work: waits while a quiet ticket runs or the cores are taken, then runs at below-normal priority)
+  python -B -I runq.py add --owner O --min M --what W [--gib G] [--cores N] [--resources SPEC] [--why ..]
+                           [--runtime ..] [--inputs ..] [--outputs ..] [--pos N] [--status queued|external]
   python -B -I runq.py reorder <ticket> <pos> | cancel <ticket> | finish <ticket> <exit>
   python -B -I runq.py hold on|off [--why TEXT]   (no new ticket starts while on; running ones finish)
-  (add/reorder/cancel/finish/hold/setcpu: coordinator only)
-  Set RUNQ_DIR to the absolute queue state directory and RUNQ_LOCK to the absolute heavy-lock file.
-  RUNQ_MACHINE_RESOURCES selects the resource provider directory. Tracked workers obtain the provider
-  from the external launch record or the state directory's worker-settings.json.
+  python -B -I runq.py reconcile-ci --attempt DIR [--outer-result PATH]
+  (add/reorder/cancel/finish/hold/setcpu/reconcile-ci: coordinator only)
+  Set RUNQ_DIR to the absolute queue state directory. RUNQ_LOCK defaults to RUNQ_DIR/heavy-run.lock.json
+  unless RUNQ_LOCK or RUNQ_DIR/machine.json's lock_path overrides it.
+  RUNQ_MACHINE_RESOURCES (or machine.json's shared_src) selects the resource provider directory. Tracked workers
+  obtain the provider from the external launch record or the state directory's worker-settings.json.
+  Local CI enforcement/execution is disabled unless configured via HERE/machine.json
+  (ci_launcher, ci_launcher_sha) or RUNQ_CI_LAUNCHER and RUNQ_CI_LAUNCHER_SHA env overrides.
 """
 import argparse
 import ctypes
@@ -36,19 +40,54 @@ import shlex
 import subprocess
 import sys
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 import psutil
 
+
+def machine_config(here=None):
+    """Strict HERE/machine.json reader: {} when absent; SystemExit on invalid JSON or non-object."""
+    config = (HERE if here is None else here) / 'machine.json'
+    try:
+        data = json.loads(config.read_text(encoding='utf8'))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as error:
+        raise SystemExit(f'{config}: cannot read machine config: {error}') from error
+    if type(data) is not dict:
+        raise SystemExit(f'{config}: top-level value must be a JSON object')
+    return data
+
+
+def resolve_lock(here):
+    """LOCK from RUNQ_LOCK (absolute), else HERE/machine.json's lock_path, else HERE/heavy-run.lock.json."""
+    lock_env = os.environ.get('RUNQ_LOCK', '').strip()
+    if lock_env:
+        lock = Path(lock_env)
+        if not lock.is_absolute():
+            raise SystemExit('RUNQ_LOCK must be an absolute path')
+        return lock.resolve()
+    data = machine_config(here)
+    if 'lock_path' in data:
+        value = data['lock_path']
+        if type(value) is not str or not value.strip():
+            raise SystemExit(f"{here / 'machine.json'}: lock_path must be a non-empty string")
+        return (here / value.strip()).resolve()
+    return (here / 'heavy-run.lock.json').resolve()
+
+
 SCRIPT = Path(__file__).resolve()
-HERE, LOCK = (Path(os.environ.get(key, '')) for key in ('RUNQ_DIR', 'RUNQ_LOCK'))
-if not HERE.is_absolute() or not LOCK.is_absolute():
-    raise SystemExit('set RUNQ_DIR and RUNQ_LOCK to absolute queue state and heavy-lock paths')
-HERE, LOCK = HERE.resolve(), LOCK.resolve()
+HERE = Path(os.environ.get('RUNQ_DIR', '').strip())
+if not HERE.is_absolute():
+    raise SystemExit('set RUNQ_DIR to an absolute queue state directory')
+HERE = HERE.resolve()
 QUEUE = HERE / 'queue.json'
 MUTEX = HERE / '.mutex'
-if LOCK in (HERE, QUEUE, MUTEX, HERE/'peaks.json', HERE/'small-reaped.jsonl', HERE/'worker-settings.json'):
+LOCK = resolve_lock(HERE)
+if LOCK in (HERE, QUEUE, MUTEX, HERE / 'peaks.json', HERE / 'small-reaped.jsonl',
+            HERE / 'worker-settings.json', HERE / 'machine.json'):
     raise SystemExit('RUNQ_LOCK must name a separate heavy-lock file')
 POLL_S = int(os.environ.get("RUNQ_POLL", 30))
 MAX_WAIT_S = 12 * 3600
@@ -131,6 +170,215 @@ PAUSED_EXIT = 75  # a chain's deliberate pause (driver r31), not a failure
 # status change); new small jobs above this many cores wait, because a worker-count smoke on a loaded machine can
 # silently run serial and have to be redone.
 PAUSE_SMALL_CORES = 2
+CI_MAX_SECONDS = 4_294_966
+CI_INCOMPLETE_EXIT = 125
+
+
+def ci_launcher_config():
+    """Return (resolved Path, sha256) from atomic env overrides or HERE/machine.json, else (None, None)."""
+    launcher_env = os.environ.get('RUNQ_CI_LAUNCHER', '').strip()
+    sha_env = os.environ.get('RUNQ_CI_LAUNCHER_SHA', '').strip().lower()
+    if bool(launcher_env) != bool(sha_env):
+        raise SystemExit('RUNQ_CI_LAUNCHER and RUNQ_CI_LAUNCHER_SHA must be set together')
+    data = machine_config()
+    config = HERE / 'machine.json'
+    if ('ci_launcher' in data) != ('ci_launcher_sha' in data):
+        raise SystemExit(f'{config}: ci_launcher and ci_launcher_sha must be configured together')
+    cfg_launcher = cfg_sha = None
+    if 'ci_launcher' in data:
+        for key in ('ci_launcher', 'ci_launcher_sha'):
+            if type(data[key]) is not str or not data[key].strip():
+                raise SystemExit(f'{config}: {key} must be a non-empty string')
+        cfg_launcher = (HERE / data['ci_launcher'].strip()).resolve()
+        cfg_sha = data['ci_launcher_sha'].strip().lower()
+        if len(cfg_sha) != 64 or any(c not in '0123456789abcdef' for c in cfg_sha):
+            raise SystemExit(f'{config}: ci_launcher_sha must be a valid SHA-256')
+    if launcher_env:
+        path = Path(launcher_env)
+        if not path.is_absolute():
+            raise SystemExit('RUNQ_CI_LAUNCHER must be an absolute path')
+        if len(sha_env) != 64 or any(c not in '0123456789abcdef' for c in sha_env):
+            raise SystemExit('RUNQ_CI_LAUNCHER_SHA must be a valid SHA-256')
+        return path.resolve(), sha_env
+    return cfg_launcher, cfg_sha
+
+
+def known_ci(argv):
+    program = Path(argv[0]).stem.lower()
+    args = iter(argv[1:])
+    if program.startswith('python') or program == 'py':
+        for selected in args:
+            if selected == '-c':
+                return False
+            if selected == '-m':
+                return next(args, None) == 'unittest'
+            if selected in ('-W', '-X'):
+                next(args, None)
+            elif selected == '--':
+                program = Path(next(args, '')).stem.lower()
+                break
+            elif not selected.startswith('-'):
+                program = Path(selected).stem.lower()
+                break
+    if program in ('run_tests_parallel', 'verify'):
+        return True
+    if program == 'verify_candidate':
+        tier = 'quick'
+        for arg in args:
+            option, equals, value = arg.partition('=')
+            if option in ('--t', '--ti', '--tie', '--tier'):
+                tier = value if equals else next(args, None)
+        return tier != 'none'
+    return False
+
+
+def ci_binding(argv, directory, seconds, basis, local_ci):
+    launcher, expected_sha = ci_launcher_config()
+    if launcher is not None and known_ci(argv) and not local_ci:
+        raise SystemExit('known CI workload requires an explicit local CI booking')
+    if not local_ci:
+        if directory is not None or seconds is not None:
+            raise SystemExit('CI options require a local CI booking')
+        return None
+    if launcher is None:
+        raise SystemExit('local CI is disabled: set RUNQ_CI_LAUNCHER and RUNQ_CI_LAUNCHER_SHA')
+    if type(seconds) is not int or not 0 < seconds <= CI_MAX_SECONDS:
+        raise SystemExit('local CI requires a positive booked whole-tree execution budget')
+    if not directory or not launcher.is_file() or os.name != 'nt':
+        raise SystemExit('local CI requires the configured Windows launcher and a fresh attempt path')
+    if hashlib.sha256(launcher.read_bytes()).hexdigest() != expected_sha:
+        raise SystemExit('local CI launcher differs from configured SHA-256')
+    path = Path(directory).resolve()
+    if path.exists() or not path.parent.is_dir():
+        raise SystemExit('CI attempt path must be fresh under an existing directory')
+    outer_id = os.environ.get('RUNQ_TRACKED_CI_RUN_ID')
+    if outer_id is not None:
+        outer_id = str(uuid.UUID(outer_id))
+    return {'directory': str(path), 'launcher': str(launcher), 'outer_run_id': outer_id,
+            'ci': {'attempt': str(uuid.uuid4()), 'seconds': seconds, 'basis': basis},
+            'argv': argv, 'cwd': str(Path.cwd()),
+            'queue_argv': [str(Path(sys.executable).resolve()), *sys.orig_argv[1:]]}
+
+
+def ci_claim(binding):
+    path = Path(binding['directory'])
+    path.mkdir()
+    with (path / 'admission.json').open('x', encoding='utf-8') as handle:
+        json.dump(binding, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def ci_command(binding, argv, *, small=False):
+    if binding is None:
+        return argv
+    return [sys.executable, '-B', binding['launcher'], 'execute-ci', '--directory', binding['directory'],
+            '--attempt', binding['ci']['attempt'], *(['--below-normal'] if small else [])]
+
+
+def ci_final(binding):
+    try:
+        receipt = json.loads((Path(binding['directory']) / 'execution.json').read_bytes())
+        if (receipt['ci'] == binding['ci'] and receipt['tree_final'] is True
+                and receipt['active_members'] == 0 and receipt['outcome'] != 'tree_finality_unconfirmed'):
+            return receipt
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def ci_attempt_processes(binding):
+    """Live processes naming the attempt (launcher) or running its workload; a Python process whose command line
+    cannot be read counts, so an unreadable survivor never clears the lock."""
+    attempt, workload = binding['ci']['attempt'], binding['argv'][1:]
+    found = []
+    for proc in psutil.process_iter(['name', 'cmdline']):
+        try:
+            command = proc.info.get('cmdline') or []
+            name = (proc.info.get('name') or '').casefold()
+        except psutil.Error:
+            continue
+        if proc.pid == os.getpid():
+            continue
+        if (not command and name.startswith('python')) or attempt in command or (
+                workload and command[-len(workload):] == workload):
+            found.append(proc.pid)
+    return found
+
+
+def ci_reconcile(q, directory, outer_result):
+    directory = str(Path(directory).resolve())
+    held = lock_holder()
+    locked_ci = (held or {}).get('ci_admission', {})
+    heavy = locked_ci.get('directory') == directory
+    small = [r for r in small_rows(q) if r.get('ci_admission', {}).get('directory') == directory]
+    if int(heavy) + len(small) != 1:
+        raise SystemExit('exactly one active CI admission must bind this directory')
+    row = find(q, held['ci_ticket']) if heavy else small[0]
+    binding = locked_ci if heavy else row['ci_admission']
+    owner = dict(owner_pid=held['pid'], owner_birth=held['birth'], job_name=held['ci_job']) if heavy else row
+    if not small_owner_gone(owner):
+        raise SystemExit('do not reconcile a live CI owner')
+    if heavy:
+        recorded = row.get('ci_admission')
+        committed = row.get('ci_execution', {})
+        if recorded is None and committed.get('ci') == binding['ci'] and committed.get('tree_final') is True:
+            LOCK.unlink()
+            return
+        if recorded is not None and recorded != binding:
+            raise SystemExit('CI lock does not match the booked attempt')
+    receipt = ci_final(binding)
+    if receipt is not None:
+        proof = 'bound execution receipt'
+    elif outer_result:
+        result_path = Path(outer_result).resolve(strict=True)
+        outer = json.loads(result_path.read_bytes())
+        request = json.loads(result_path.with_name('request.json').read_bytes())
+        process = outer['process']
+        if (not binding.get('outer_run_id') or outer['run_id'] != binding['outer_run_id']
+                or request['run_id'] != binding['outer_run_id'] or request.get('ci_attempt') != directory
+                or [str(Path(request['argv'][0]).resolve()), *request['argv'][1:]] != binding['queue_argv']
+                or request['cwd'] != binding['cwd']
+                or process['tree_final'] is not True or process['active_members'] != 0):
+            raise SystemExit('outer result does not prove drain for this CI attempt')
+        proof = str(result_path)
+    else:
+        members, problem = small_job_members(owner)
+        if members == set():
+            proof = 'recorded named job drained and owner gone'
+        elif problem == SMALL_JOB_GONE and not heavy:
+            proof = 'recorded named job drained and owner gone'
+        elif problem == SMALL_JOB_GONE and not ci_attempt_processes(binding):
+            # A heavy job's name goes with its last handle, so also prove no process of the attempt is left.
+            proof = 'recorded named job gone, owner gone, no process names the attempt'
+        else:
+            raise SystemExit('named CI job drain is unconfirmed')
+    disposition = {'ci': binding['ci'], 'outcome': 'incomplete', 'tree_final': True,
+                   'reason': 'CI queue owner lost before committing outcome', 'proof': proof,
+                   'reconciled_at': now(), 'execution': receipt}
+    path = Path(directory) / 'reconciled.json'
+    path.parent.mkdir(exist_ok=True)
+    if path.exists():
+        prior = json.loads(path.read_bytes())
+        if prior.get('ci') != binding['ci'] or prior.get('tree_final') is not True:
+            raise SystemExit('unrecognised reconciliation record')
+        disposition = prior
+    else:
+        temporary = path.with_suffix('.tmp')
+        with temporary.open('w', encoding='utf-8') as output:
+            json.dump(disposition, output)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    if heavy:
+        status = 'cancelled' if row.get('status') == 'cancelled' else 'incomplete'
+        row.update(status=status, ci_disposition='incomplete', ci_execution=disposition, ended=now())
+        row.pop('ci_admission', None)
+    else:
+        q[SMALL_ACTIVE_KEY] = [item for item in small_rows(q) if item['id'] != row['id']]
+    save(q)
+    if heavy:
+        LOCK.unlink()
 
 
 def mem_need(gib):
@@ -181,13 +429,61 @@ def load_peaks():
         return {}
 
 
-def predict_peak(key, fallback):
+def key_script(key):
+    """The first .py or .sh item of a command key, or None."""
+    return next((w for w in key.split() if w.endswith(('.py', '.sh'))), None)
+
+
+def partial_peak(prediction, q, key, script=None):
+    """T3: a prediction raised (never lowered) by the partial peak of a cut or failed run of the same command,
+    then script; a partial peak is a lower bound."""
+    pred, basis = prediction
+    tickets = [t for t in q['tickets'] if t['status'] in ('incomplete', 'failed')
+               and t.get('tracker') == 'job' and 'peak_rss_gib' in t]
+    for name, same in (('this command', lambda k: k == key), (script, lambda k: key_script(k) == script)):
+        part = [t['peak_rss_gib'] for t in tickets if name and same(t.get('cmd_key') or '')]
+        if part:
+            if max(part) > pred:
+                return max(part), 'partial peak of %d cut or failed run(s) of %s' % (len(part), name)
+            break
+    return pred, basis
+
+
+def predict_peak(key, fallback, script=None):
+    """Same command; then, given a script (adaptive tickets), the largest of any run of that script; then the
+    typed figure; then none (0: the gate's reserve alone)."""
     # Only peaks measured through the job object count (16 Oct ~15:45). Earlier ones followed the parent chain
     # only and missed children a shell had detached (Git Bash `cmd &`, `timeout`): 0.01 GiB seen for 0.22.
-    hist = [h for h in (load_peaks().get(key) or []) if h.get('tracker') == 'job']
+    peaks = load_peaks()
+    hist = [h for h in (peaks.get(key) or []) if h.get('tracker') == 'job']
     if hist:
         return max(h['peak'] for h in hist), 'max of %d earlier job-tracked run(s) of this command' % len(hist)
+    if script:
+        hist = [h for k, v in peaks.items() if key_script(k) == script for h in v if h.get('tracker') == 'job']
+        if hist:
+            return max(h['peak'] for h in hist), 'max of %d earlier job-tracked run(s) of %s' % (len(hist), script)
+    if fallback is None:
+        return 0.0, 'none: no earlier run, no typed figure (gate reserve alone)'
     return float(fallback), 'booking (no earlier job-tracked run of this command)'
+
+
+def predict_seconds(q, key, script, cores):
+    """T1: the local-CI limit from this queue's finished and cut runs of the command, then of its script.
+    Finished: wall raised by mean cores over `cores` when above one, times the protocol's 1.5 overrun margin.
+    A cut run longer than that: twice the longest cut (each cut doubles the next try). No history: None."""
+    cores = max(1, cores)
+    for name, same in (('this command', lambda k: k == key), (script, lambda k: key_script(k) == script)):
+        runs = [t for t in q['tickets'] if name and 'wall_seconds' in t and same(t.get('cmd_key') or '')]
+        done = [t['wall_seconds'] * max(1.0, t.get('cpu_cores_mean', 0) / cores)
+                for t in runs if t['status'] == 'done']
+        cut = [t['wall_seconds'] for t in runs if (t.get('ci_execution') or {}).get('timed_out')]
+        if not done and not cut:
+            continue
+        limit = 1.5 * max(done, default=0)
+        if max(cut, default=0) > limit:
+            return math.ceil(2 * max(cut)), 'twice the longest cut run of %s (%d cut)' % (name, len(cut))
+        return math.ceil(limit), 'measured, %d finished run(s) of %s' % (len(done), name)
+    return None, None
 
 
 def record_peak(key, peak, who, tracker):
@@ -401,7 +697,8 @@ def reap(q):
     """Mark tickets whose runner died as 'died' so they can't block the queue."""
     changed = False
     for t in q['tickets']:
-        if t['status'] == 'running' and t.get('runner_pid') and not pid_exists(t['runner_pid']):
+        if (t['status'] == 'running' and t.get('runner_pid') and not pid_exists(t['runner_pid'])
+                and not t.get('ci_admission')):
             t['status'] = 'died'
             t['ended'] = now()
             changed = True
@@ -415,6 +712,8 @@ def lock_holder():
         return None
     except (OSError, ValueError):
         return {'unreadable': True}
+    if held.get('ci_admission'):
+        return held
     pid = int(held.get('pid', -1))
     if not pid_exists(pid):
         return None  # stale
@@ -424,10 +723,12 @@ def lock_holder():
     return held
 
 
-def try_lock(t):
+def try_lock(t, ci=None, ci_job=None):
     body = json.dumps(dict(owner=t['owner'], pid=os.getpid(), msys_pid=os.getpid(),
                            expected_peak_gib=float(t['gib']), started=now(), birth=small_birth(os.getpid()),
-                           what='queue %s: %s (TOTAL)' % (t['id'], t['what'])))
+                           what='queue %s: %s (TOTAL)' % (t['id'], t['what']),
+                           **({'ci_admission': ci, 'ci_exclusive': bool(t.get('exclusive')),
+                               'ci_job': ci_job, 'ci_ticket': t['id']} if ci else {})))
     for _ in range(2):
         try:
             fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -475,10 +776,13 @@ def small_rows(q):
         raise SystemExit('active small command registry is invalid or exceeds its bound')
     ids = set()
     for row in rows:
-        if (type(row) is not dict or set(row) != {'id', 'owner_pid', 'owner_birth', 'child_pid',
+        if (type(row) is not dict or set(row) - {'ci_admission'} != {'id', 'owner_pid', 'owner_birth', 'child_pid',
                                                 'child_birth', 'job_name'} or
                 type(row['id']) is not str or not row['id'] or len(row['id']) > 120 or row['id'] in ids):
             raise SystemExit('active small command row is invalid or duplicated')
+        if 'ci_admission' in row and (type(row['ci_admission']) is not dict
+                                      or type(row['ci_admission'].get('directory')) is not str):
+            raise SystemExit('active small command CI admission is invalid')
         ids.add(row['id'])
         for field in ('owner_pid', 'child_pid'):
             if field == 'child_pid' and row[field] is None:
@@ -644,6 +948,12 @@ def small_admission_state(q):
     owners, unknown = scan_small_commands()
     retained = []
     for row in small_rows(q):
+        if row.get('ci_admission'):
+            retained.append(row)
+            owners.add(row['owner_pid'])
+            if small_owner_gone(row):
+                unknown.append('local CI admission %s requires finality reconciliation' % row['id'])
+            continue
         child = row['child_pid']
         if child is None or not pid_exists(child):
             cleared, problem = small_reap(row)
@@ -688,7 +998,7 @@ def small_exclusive_head(q):
     return bool(ready and ready[0].get('exclusive'))
 
 
-def finish_small_admission(row, code):
+def finish_small_admission(row, code, receipt=None):
     """Own completion can retire its row; live job descendants retain the fence."""
     if code is None:
         return
@@ -697,6 +1007,9 @@ def finish_small_admission(row, code):
         rows = small_rows(q)
         current = next((item for item in rows if item['id'] == row['id']), None)
         if current is None:
+            return
+        if current.get('ci_admission') and receipt is None:
+            print('small: local CI admission remains unresolved', flush=True)
             return
         members, problem = small_job_members(current)
         if members is None or members:
@@ -954,7 +1267,7 @@ def worker_bound(tid, sha):
                    strict_cpu_wait=bool(row.get('cpu_wait')), bound=(sha, record))
 
 
-def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, bound=None):
+def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, bound=None, ci_attempt=None):
     if strict_cpu_wait and not strict_admission:
         raise SystemExit('--strict-cpu-wait requires --strict-admission and an authorised booking')
     if not command:
@@ -967,6 +1280,7 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
     tracker = 'job' if job else 'children'
     cpu_wait_deadline = time.monotonic() + 90 if strict_cpu_wait else None
     cpu_observations = 0
+    ci = None
     while True:
         with Mutex(wait=not strict_admission):
             q = load()
@@ -981,7 +1295,12 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
                     t.pop('waiting_digest', None)
                     save(q)
                 raise SystemExit('strict admission refused (no command started): ' + binding_problem)
-            pred, basis = predict_peak(key, t['gib'])
+            adaptive = t.get('mode') == 'adaptive'
+            if adaptive:  # a figure written at an earlier launch attempt (gib_basis) is not a typed one
+                pred, basis = partial_peak(predict_peak(key, None if 'gib_basis' in t else t.get('gib'),
+                                                        key_script(key)), q, key, key_script(key))
+            else:
+                pred, basis = partial_peak(predict_peak(key, t['gib']), q, key)
             need = mem_need(pred)
             if bound is None and t['status'] == 'paused':  # legacy exit-75 continuation
                 others = reservations(q, exclude=tid)
@@ -1044,7 +1363,7 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
                     why = 'waiting for %d free cores (observed %.9g)' % (t.get('cores', 1), cpu_gate_sample)
                     retry_cpu = (strict_cpu_wait and cpu_observations < 3
                                  and time.monotonic() + 30 < cpu_wait_deadline)
-            elif (t.get('cores', 1) > 1
+            elif (not adaptive and t.get('cores', 1) > 1
                   and time.time() - t.setdefault('cpu_wait_from', time.time()) < CPU_WAIT_MAX_S
                   and (cpu_gate_sample := free_cores()) < t['cores']):
                 why = 'waiting for %d free cores (quiet machine)' % t['cores']
@@ -1053,8 +1372,28 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
                 if late_problem or go_expired(t['launch']):
                     why = late_problem or 'GO expired'
                     retry_cpu = False
+            fc = None
             if why is None:
-                if not try_lock(t):
+                if bound is not None and (t.get('local_ci') or ci_attempt is not None):
+                    raise SystemExit('enrolled ticket cannot combine with local CI')
+                if adaptive and ('gib' not in t or 'gib_basis' in t):  # C-1: every gib reader sees the prediction
+                    t.update(gib=round(pred, 2), gib_basis=basis)
+                local_ci = bool(t.get('local_ci', False))
+                booked = t.get('ci_seconds', t['min'] * 60) if local_ci else None
+                budget_basis = 'agreed override' if 'ci_seconds' in t else 'ticket minutes'
+                if local_ci and adaptive and 'ci_seconds' not in t:  # T2: never shorter than typed
+                    fc = cpu_gate_sample if strict_admission else round(free_cores(), 1)
+                    secs, secs_basis = predict_seconds(q, key, key_script(key),
+                                                       max(1, min(PHYSICAL - 1, math.floor(fc))))
+                    if secs is not None and secs > booked:
+                        booked, budget_basis = secs, secs_basis
+                    if booked > CI_MAX_SECONDS:
+                        booked, budget_basis = CI_MAX_SECONDS, budget_basis + ', capped at CI_MAX_SECONDS'
+                        print('%s %s limit capped at CI_MAX_SECONDS' % (time.strftime('%H:%M:%S'), tid), flush=True)
+                ci = ci_binding(command, ci_attempt, booked, budget_basis, local_ci)
+                if ci and not job:
+                    raise SystemExit('local CI queue job tracking unavailable; no command started')
+                if not try_lock(t, ci, job_nm):
                     why = 'waiting for the lock: %s' % (lock_holder() or {}).get('what', '?')
                 elif bound is not None and go_expired(t['launch']):
                     unlock()
@@ -1066,20 +1405,34 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
                 save(q)
                 raise SystemExit('strict admission refused (no command started): ' + why)
             if why is None:
-                fc = cpu_gate_sample if strict_admission else round(free_cores(), 1)
+                if ci:
+                    try:
+                        ci_claim(ci)
+                    except OSError as error:
+                        unlock()
+                        if t.get('waiting_pid') == os.getpid():
+                            t.pop('waiting_pid')
+                        save(q)
+                        raise SystemExit(f'cannot claim the local CI attempt: {error}') from error
+                if fc is None:
+                    fc = cpu_gate_sample if strict_admission else round(free_cores(), 1)
                 t.update(status='running', started=now(), runner_pid=os.getpid(), free_cores_at_start=fc,
                          free_gib_at_start=round(free, 1), mem_need_gib=need,
                          pred_peak_gib=round(pred, 2), pred_basis=basis, cmd_key=key,
                          job_name=job_nm if job else None, tracker=tracker)
                 t.pop('waiting_pid', None)
                 t.pop('waiting_digest', None)
+                if ci:
+                    t.update(ci_admission=ci, limit_seconds=booked, limit_basis=budget_basis)
                 if bound is not None:
                     t['launch']['admitted_at'] = t['started']
                     t['launch']['go_consumed'] = True
                     t.pop('ended', None)
                     t.pop('exit', None)
                     t.pop('runner_outcome', None)
-                if fc < t.get('cores', 1):
+                if adaptive:  # never waits for cores: books what is free now, at most seven (book seven, not eight)
+                    t.update(cores=max(1, min(PHYSICAL - 1, math.floor(fc))), cores_basis='free at launch')
+                elif fc < t.get('cores', 1):
                     age = max(0, time.time() - t.get('cpu_wait_from', start))
                     sample = 'not sampled' if cpu_gate_sample is None else '%.3f' % cpu_gate_sample
                     t['cpu_note'] = ('started with %.1f free cores (wanted %d); CPU wait timer age %.1f s; '
@@ -1109,10 +1462,16 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
         env.setdefault(k, v)
     # Harnesses size their own per-arm start gates from the ticket's booking (Michael, 16 Oct ~14:05).
     env['RUNQ_TICKET_GIB'] = str(t['gib'])
-    if t.get('cores', 1) > 1 or bound is not None and bound[1]['booking']['mode'] == 'fixed':
-        env['RUNQ_TICKET_CORES'] = str(t['cores'])
+    if t.get('mode') or t.get('cores', 1) > 1:  # W-1 (d): a stated booking sizes the pools; unstated, measured
+        env['RUNQ_TICKET_CORES'] = str(t.get('cores', 1))
     elif bound is not None:
         env.pop('RUNQ_TICKET_CORES', None)
+    if t.get('mode'):
+        env['RUNQ_WORKERS'] = str(max(1, t.get('cores', 1) - 1))
+    if t.get('mode') == 'adaptive':
+        env.pop('ATLAS_RESOURCES', None)  # a stray export cannot make an adaptive ticket manual
+    elif t.get('mode') == 'manual':
+        env['ATLAS_RESOURCES'] = t['resources']
     env['RUNQ_PRED_PEAK_GIB'] = str(round(pred, 2))
     env['RUNQ_MEM_NEED_GIB'] = str(need)
     peak = 0.0
@@ -1120,8 +1479,9 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
     small_max, last_scan = 0, 0.0
     cpu, cpu_peak, cpu_basis, me = 0.0, 0.0, None, None
     began = last_at = time.time()
+    receipt = None
     try:
-        proc = subprocess.Popen(command, env=env)
+        proc = subprocess.Popen(ci_command(ci, command), env=env)
         me = psutil.Process(proc.pid)
         while code is None:
             if cpu_basis is not None:  # rate since the last pass of this loop, about 2 s
@@ -1148,24 +1508,50 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
         cpu_fields = {'cpu_seconds': round(cpu, 1), 'wall_seconds': round(wall, 1),
                       'cpu_cores_mean': round(cpu / wall, 2) if wall > 0 else 0.0,
                       'cpu_cores_peak': round(cpu_peak, 2), 'cpu_basis': cpu_basis}
-        unlock()
+        receipt = ci_final(ci) if ci else None
+        if ci is None:
+            unlock()
         with Mutex():
             q = load()
             t = find(q, tid)
-            cancelled = t.get('status') == 'cancelled'
-            status = 'cancelled' if cancelled else 'done' if code == 0 else 'paused' if code == PAUSED_EXIT else 'failed'
-            t.update(status=status, exit=code, ended=now(),
-                     peak_rss_gib=round(peak, 2), small_jobs_max=small_max, **cpu_fields)
-            if bound is not None and code is not None:
-                t['runner_outcome'] = 'payload_exit'
+            status = None
+            if ci and receipt is None:
+                t['ci_disposition'] = 'unresolved'
+                code = CI_INCOMPLETE_EXIT
+            else:
+                cancelled = t.get('status') == 'cancelled' or bool(
+                    ci and receipt['outcome'] in ('cancelled', 'cancelled_before_launch'))
+                if cancelled:
+                    status = 'cancelled'
+                elif ci and receipt['timed_out']:
+                    status = 'incomplete'
+                elif code == 0:
+                    status = 'done'
+                elif not ci and code == PAUSED_EXIT:
+                    status = 'paused'
+                else:
+                    status = 'failed'
+                if ci:
+                    t.update(ci_disposition=receipt['outcome'], ci_execution=receipt)
+                    t.pop('ci_admission', None)
+                t.update(status=status, exit=code, ended=now(),
+                         peak_rss_gib=round(peak, 2), small_jobs_max=small_max, **cpu_fields)
+                if bound is not None and code is not None:
+                    t['runner_outcome'] = 'payload_exit'
             save(q)
-            if code == 0 and not cancelled:  # a failed or cancelled run's peak may be partial, so it never lowers a prediction
+            if ci and receipt is not None:
+                unlock()
+            if status == 'done':  # failed, paused, timed-out, or cancelled peaks may be partial
                 record_peak(key, peak, tid, tracker)
     print(f"{time.strftime('%H:%M:%S')} {tid} exit {code}, tree peak RSS {peak:.2f} GiB "
           f"(predicted {pred:.2f}, declared {t['gib']}; tracked by {tracker})", flush=True)
     print(f"{time.strftime('%H:%M:%S')} {tid} CPU {cpu_fields['cpu_seconds']:.1f} s over "
           f"{cpu_fields['wall_seconds']:.1f} s: mean {cpu_fields['cpu_cores_mean']:.2f} cores, "
           f"peak {cpu_fields['cpu_cores_peak']:.2f}, booked {t.get('cores', 1)} ({cpu_basis})", flush=True)
+    if ci and receipt is not None and receipt['timed_out'] and t.get('mode') == 'adaptive':  # T4
+        secs, secs_basis = predict_seconds(q, key, key_script(key), t.get('cores', 1))
+        print(f"{time.strftime('%H:%M:%S')} {tid} cut: next limit for this command {secs} s ({secs_basis})",
+              flush=True)
     if peak + gate.RESERVE_BYTES / GIB > need:
         print(f"{time.strftime('%H:%M:%S')} {tid} WARNING: peak exceeded the prediction by more than its fifth; "
               'book from this peak next time', flush=True)
@@ -1192,10 +1578,11 @@ def unrealised_gib(t):
     return max(0.0, t.get('pred_peak_gib', t['gib']) - rss)
 
 
-def cmd_small(cores, command, gib=None):
+def cmd_small(cores, command, gib=None, *, local_ci=False, ci_attempt=None, ci_seconds=None):
     """Existing small policy, with admission and child creation serialised under Mutex."""
     if not command:
         raise SystemExit('give the command after --')
+    ci = ci_binding(command, ci_attempt, ci_seconds, 'small booking', local_ci)
     start, said = time.time(), None
     key = 'small: ' + cmd_key(command)
     if gib is None:
@@ -1208,9 +1595,12 @@ def cmd_small(cores, command, gib=None):
             reap(q)
             save(q)
             running = [t for t in q['tickets'] if t['status'] == 'running']
+            held = lock_holder()
             why = None
             if q.get('pause') and cores > PAUSE_SMALL_CORES:
                 why = 'queue paused (%s): small jobs above %d cores wait for resume' % (q['pause'], PAUSE_SMALL_CORES)
+            elif held and held.get('ci_admission') and (held.get('ci_exclusive') or not running):
+                why = 'exclusive or unresolved local CI heavy admission'
             elif any(t.get('exclusive') for t in running):
                 why = 'exclusive worker-route ticket running: %s' % ','.join(t['id'] for t in running)
             elif not running and small_exclusive_head(q):
@@ -1236,6 +1626,12 @@ def cmd_small(cores, command, gib=None):
                 row = dict(id='%d:%d%s' % (owner, time.time_ns(), SMALL_KILL_MARK if job else ''), owner_pid=owner,
                            owner_birth=small_birth(owner), child_pid=None, child_birth=None,
                            job_name=job_name if job else None)
+                if ci:
+                    try:
+                        ci_claim(ci)
+                    except OSError as error:
+                        raise SystemExit(f'cannot claim the local CI attempt: {error}') from error
+                    row['ci_admission'] = ci
                 q[SMALL_ACTIVE_KEY] = [*rows, row]
                 save(q)  # A crash during Popen remains a visible unresolved admission.
                 env = dict(os.environ)
@@ -1244,11 +1640,11 @@ def cmd_small(cores, command, gib=None):
                 env['RUNQ_SMALL_CORES'] = str(cores)
                 proc = None
                 try:
-                    proc = subprocess.Popen(command, env=env)
+                    proc = subprocess.Popen(ci_command(ci, command, small=True), env=env)
                     row.update(child_pid=proc.pid, child_birth=small_birth(proc.pid))
                     save(q)
                 except BaseException:
-                    if proc is None:
+                    if proc is None and ci is None:
                         members, problem = small_job_members(row)
                         if members is not None and not members:
                             q[SMALL_ACTIVE_KEY] = [item for item in q[SMALL_ACTIVE_KEY] if item['id'] != row['id']]
@@ -1270,6 +1666,7 @@ def cmd_small(cores, command, gib=None):
     except psutil.Error:
         me = None
     peak, code = 0.0, None
+    receipt = None
     try:
         while code is None:
             peak = max(peak, tracked_rss_gib(job, me, exclude={os.getpid()}))
@@ -1277,11 +1674,14 @@ def cmd_small(cores, command, gib=None):
                 code = proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 pass
-        if code == 0 and peak > 0:
+        receipt = ci_final(ci) if ci else None
+        if code == 0 and peak > 0 and (not ci or receipt and receipt['outcome'] == 'succeeded'):
             with Mutex():
                 record_peak(key, peak, 'small', tracker)
     finally:
-        finish_small_admission(row, code)
+        if ci and receipt is None:
+            code = CI_INCOMPLETE_EXIT
+        finish_small_admission(row, code, receipt)
     print('%s small: exit %s, tree peak RSS %.2f GiB (predicted %.2f from %s; tracked by %s)'
           % (time.strftime('%H:%M:%S'), code, peak, gib, basis, tracker), flush=True)
     return code
@@ -1293,10 +1693,13 @@ def cmd_status(show_all):
         if reap(q):
             save(q)
     held = lock_holder()
+    ci_launcher, _ = ci_launcher_config()
     print('lock:', held.get('what', held) if held else 'free',
           '| free RAM %.1f GiB' % (monitor.free_memory() / GIB),
           '| QUEUE ON HOLD: %s' % q['hold'] if q.get('hold') else '',
           '| PAUSED: %s' % q['pause'] if q.get('pause') else '')
+    if ci_launcher is not None:
+        print('local CI: enabled (%s)' % ci_launcher.name)
     order = {'running': 0, 'external': 0, 'queued': 1, 'held': 1, 'paused': 1}
     rows = [t for t in q['tickets'] if show_all or t['status'] in order]
     rows.sort(key=lambda t: (order.get(t['status'], 2), t.get('pos', 0)))
@@ -1307,10 +1710,13 @@ def cmd_status(show_all):
             extra = ('[launched] ' if wp and pid_exists(wp) else '[not launched] ') + extra
         elif t['status'] == 'held' and t.get('ticket_hold'):
             extra = '[HELD: %s] ' % t['ticket_hold'] + extra
+        if 'limit_basis' in t:
+            extra = 'limit %s s (%s); ' % (t['limit_seconds'], t['limit_basis']) + extra
         if show_all and 'cpu_cores_mean' in t:
             extra = f"cpu mean {t['cpu_cores_mean']:.2f} of {t.get('cores', 1)} booked; " + extra
-        print('%-5s %-9s %-36s %4.1fG %2sc%s ~%3smin  %s | %s' % (
-            t['id'], t['status'], t['owner'][:36], t['gib'], t.get('cores', 1),
+        print('%-5s %-9s %-36s %4sG %2sc%s ~%3smin  %s | %s' % (
+            t['id'], t['status'], t['owner'][:36], '%.1f' % t['gib'] if 'gib' in t else 'ad',
+            t.get('cores', 'a' if t.get('mode') == 'adaptive' else 1),
             'X' if t.get('exclusive') else ('Q' if t.get('quiet') else ' '),
             t['min'], t['what'], extra))
         if t.get('launch'):
@@ -1569,9 +1975,13 @@ def main():
     cpu.add_argument('--sha256')
     r = sub.add_parser('run'); r.add_argument('--strict-admission', action='store_true')
     r.add_argument('--strict-cpu-wait', action='store_true')
+    r.add_argument('--ci-attempt')
     r.add_argument('ticket'); r.add_argument('command', nargs=argparse.REMAINDER)
     m = sub.add_parser('small'); m.add_argument('--cores', type=int, default=1)
     m.add_argument('--gib', type=float, default=None)
+    m.add_argument('--local-ci', action='store_true')
+    m.add_argument('--ci-attempt')
+    m.add_argument('--ci-seconds', type=int)
     m.add_argument('command', nargs=argparse.REMAINDER)
     h = sub.add_parser('hold'); h.add_argument('state', choices=['on', 'off']); h.add_argument('--why', default='wind-down')
     ht = sub.add_parser('hold-ticket'); ht.add_argument('ticket'); ht.add_argument('state', choices=['on', 'off'])
@@ -1584,16 +1994,20 @@ def main():
     for k in ('owner', 'what'):
         a.add_argument('--' + k)
     a.add_argument('--gib', type=float); a.add_argument('--min', type=int)
+    a.add_argument('--resources', help='manual,cores=N,memory_gib=N[,stage=N]; absent: adaptive')
     a.add_argument('--record'); a.add_argument('--sha256')
     a.add_argument('--ticket'); a.add_argument('--replaces')
     a.add_argument('--bounded-cpu-wait', action='store_true')
     for k in ('why', 'runtime', 'inputs', 'outputs'):
         a.add_argument('--' + k, default='')
     a.add_argument('--pos', type=int); a.add_argument('--status', default='queued', choices=['queued', 'external'])
-    a.add_argument('--cores', type=int, default=1); a.add_argument('--quiet', action='store_true')
+    a.add_argument('--cores', type=int); a.add_argument('--quiet', action='store_true')
+    a.add_argument('--local-ci', action='store_true')
+    a.add_argument('--ci-seconds', type=int)
     o = sub.add_parser('reorder'); o.add_argument('ticket'); o.add_argument('pos', type=int)
     c = sub.add_parser('cancel'); c.add_argument('ticket')
     f = sub.add_parser('finish'); f.add_argument('ticket'); f.add_argument('exit')
+    cr = sub.add_parser('reconcile-ci'); cr.add_argument('--attempt', required=True); cr.add_argument('--outer-result')
     args = p.parse_args()
     if args.cmd == 'worker':
         if args.target == 'small':
@@ -1610,31 +2024,54 @@ def main():
         return worker_ticket(args.target)
     if args.cmd == '_bound':
         return worker_bound(args.ticket, args.sha256)
-    if args.cmd in ('status', 'run', 'small'):
+    if args.cmd in ('status', 'run', 'small') or (
+            args.cmd == 'add' and not args.record and args.resources is not None):
         init_resources()
     if args.cmd == 'status':
         return cmd_status(args.all)
     if args.cmd == 'run':
         cmd = args.command[1:] if args.command[:1] == ['--'] else args.command
         return cmd_run(args.ticket, cmd, strict_admission=args.strict_admission,
-                       strict_cpu_wait=args.strict_cpu_wait)
+                       strict_cpu_wait=args.strict_cpu_wait, ci_attempt=args.ci_attempt)
     if args.cmd == 'small':
         cmd = args.command[1:] if args.command[:1] == ['--'] else args.command
-        return cmd_small(args.cores, cmd, args.gib)
+        return cmd_small(args.cores, cmd, args.gib, local_ci=args.local_ci,
+                         ci_attempt=args.ci_attempt, ci_seconds=args.ci_seconds)
     with Mutex():
         q = load()
+        if args.cmd == 'reconcile-ci':
+            ci_reconcile(q, args.attempt, args.outer_result)
+            return 0
         if args.cmd == 'add':
             if args.record:
                 if not args.sha256:
                     p.error('--record requires --sha256')
+                if args.resources is not None or args.local_ci or args.ci_seconds is not None:
+                    p.error('--record cannot be combined with --resources or local CI options')
                 t, changed = enroll(q, args)
                 if changed:
                     save(q)
                 print('booked', t['id'], 'at position', t['pos'], t['status'])
                 return 0
             if args.sha256 or args.ticket or args.replaces or not all(
-                    value is not None for value in (args.owner, args.what, args.gib, args.min)):
-                p.error('free-form add requires --owner, --what, --gib and --min')
+                    value is not None for value in (args.owner, args.what, args.min)):
+                p.error('free-form add requires --owner, --what, --min (and --resources or adaptive defaults)')
+            seconds = args.ci_seconds if args.ci_seconds is not None else args.min * 60
+            if (args.ci_seconds is not None and not args.local_ci
+                    or args.local_ci and not 0 < seconds <= CI_MAX_SECONDS):
+                raise SystemExit('invalid local CI execution booking')
+            booking = dict(mode='adaptive', **({} if args.gib is None else {'gib': args.gib}),
+                           **({} if args.cores is None else {'cores': args.cores}))
+            if args.resources is not None:
+                try:
+                    chosen = gate.setting({'physical_cores': PHYSICAL, 'total_bytes': monitor.machine_memory()},
+                                          {'ATLAS_RESOURCES': args.resources})
+                except ValueError as error:
+                    raise SystemExit('add: %s; nothing added' % error) from error
+                if chosen['mode'] != 'manual':
+                    raise SystemExit('add: --resources takes a manual setting; omit it for adaptive; nothing added')
+                booking = dict(mode='manual', resources=args.resources, cores=chosen['cores'],
+                               gib=chosen['memory_bytes'] / GIB)
             tid = 'q%02d' % q['next_id']; q['next_id'] += 1
             reserved = reservations(q) if args.status != 'external' else []
             if args.status == 'external':
@@ -1643,13 +2080,18 @@ def main():
                 pos = insertion_position(reserved, args.pos)
             else:
                 live = pending(reserved)
-                pos = len(live) + 1 if args.pos is None else args.pos
+                # After the last queued ticket: positions can have gaps, so len(live) + 1 would jump older tickets.
+                pos = max((t['pos'] for t in live), default=0) + 1 if args.pos is None else args.pos
                 for t in live:
                     if t['pos'] >= pos:
                         move_position(t, t['pos'] + 1)
-            t = dict(id=tid, owner=args.owner, gib=args.gib, min=args.min, what=args.what,
+            t = dict(id=tid, owner=args.owner, min=args.min, what=args.what,
                      why=args.why, runtime=args.runtime, inputs=args.inputs, outputs=args.outputs,
-                     pos=pos, status=args.status, added=now(), cores=args.cores, quiet=args.quiet)
+                     pos=pos, status=args.status, added=now(), quiet=args.quiet, **booking)
+            if args.local_ci:
+                t['local_ci'] = True
+                if args.ci_seconds is not None:
+                    t['ci_seconds'] = args.ci_seconds
             if args.bounded_cpu_wait:
                 t['cpu_wait'] = wait_binding(t)
             q['tickets'].append(t)
@@ -1720,12 +2162,27 @@ def main():
             t = find(q, args.ticket)
             if t.get('launch'):
                 raise SystemExit('enrolled CPU or isolation changes require an explicit successor')
-            t.update(cores=args.cores, quiet=args.quiet, exclusive=args.exclusive)
-            print('set', args.ticket, args.cores, 'cores', 'quiet' if args.quiet else '', 'exclusive' if args.exclusive else '')
+            if t.get('mode') == 'adaptive':  # its cores are booked at launch
+                t.update(quiet=args.quiet, exclusive=args.exclusive)
+                print('setcpu: %s is adaptive; cores refused, booked at launch' % args.ticket)
+            else:
+                t.update(cores=args.cores, quiet=args.quiet, exclusive=args.exclusive)
+                print('set', args.ticket, args.cores, 'cores', 'quiet' if args.quiet else '', 'exclusive' if args.exclusive else '')
         elif args.cmd == 'cancel':
-            find(q, args.ticket).update(status='cancelled', ended=now()); print('cancelled', args.ticket)
+            t = find(q, args.ticket)
+            if t.get('ci_admission'):
+                path = Path(t['ci_admission']['directory']) / 'cancel.json'
+                path.touch(exist_ok=True)
+                print('requested cancellation; local CI remains admitted until confirmed drain', args.ticket)
+            elif t.get('ci_execution'):
+                raise SystemExit('cannot overwrite a committed local CI outcome')
+            else:
+                t.update(status='cancelled', ended=now()); print('cancelled', args.ticket)
         elif args.cmd == 'finish':
-            find(q, args.ticket).update(status='done', exit=args.exit, ended=now()); print('finished', args.ticket)
+            t = find(q, args.ticket)
+            if t.get('ci_admission') or t.get('ci_execution'):
+                raise SystemExit('cannot overwrite a local CI outcome')
+            t.update(status='done', exit=args.exit, ended=now()); print('finished', args.ticket)
         elif args.cmd == 'note':
             find(q, args.ticket)['note'] = args.text; print('noted', args.ticket)
         save(q)
