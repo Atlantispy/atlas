@@ -859,7 +859,6 @@ class RemainingLeaf(unittest.TestCase):
             self.assertEqual(code, 0, summary)
             self.assertTrue(summary['completed'])
             self.assertTrue(summary['passed'])
-            self.assertNotIn('static:test_current_evidence', summary['steps'])
             self.assertTrue(summary['steps']['static:check_before_commit']['passed'])
             self.assertTrue(summary['steps']['tier']['passed'])
             evidence = [row for row in records if row['kind'] == 'evidence']

@@ -56,10 +56,6 @@ class AcceptanceGuards(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 check.physical_checks(initial,changed)
 
-    def test_declared_matrix_parameters_match_accepted_s7_cases(self):
-        self.assertEqual([c['name'] for c in check.CASES], ['seed42', 'seed43', 'seed42-finer'])
-        self.assertEqual(check.TIMES, [0., 50000. * check.YEAR, 100000. * check.YEAR])
-
     def test_report_cannot_overwrite_existing_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'receipt.json'

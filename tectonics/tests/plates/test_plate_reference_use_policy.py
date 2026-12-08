@@ -129,7 +129,6 @@ class ReviewedReferenceUses(unittest.TestCase):
         phase0 = row['multiscale']['scales'][0]['phases'][0]
         phase0['sampled_area_steradians'] = 6.293422008254681
         phase0['sampled_compactness'] = 158.16568799220173
-        self.assertGreater(phase0['sampled_compactness'], 1.)
         # MS's retraced branch is not a simple surface ring. Its near-pi
         # sampled turns can choose different signs across numerical runtimes;
         # inject a >1 phase-0 compactness to test that even >1 is not clipped.
