@@ -1,7 +1,7 @@
 {
   "schema": "atlas.i01-column-case.v1",
   "status": "WORKING NON-CANON",
-  "policy": {"rate_relative_tolerance": 2e-11, "iterations": 96, "max_layers": 64, "max_mechanisms": 4, "max_order": 128, "column_refinement_tolerance": 0.003, "benchmark_repetitions": 10},
+  "policy": {"rate_relative_tolerance": 2e-11, "iterations": 96, "max_layers": 64, "max_mechanisms": 4, "max_order": 128, "column_refinement_tolerance": 0.003},
   "axial_rate_s": 1e-15,
   "source": "ASPECT continental_extension.prm, retrieved 2026-09-27: invariant/SI dislocation coefficients, activation energies/volumes and rock ordering. Temperature, mean-pressure profiles and imposed rate below are authored sensitivity fixtures, not a reproduced ASPECT run or a planetary calibration. Plastic viscosity is a physical regularisation parameter, not numerical clipping.",
   "layers": [

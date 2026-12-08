@@ -1,6 +1,6 @@
 # W07 Step 4 — material surface and dry strength
 
-23 September 2026. WORKING NON-CANON. Implementation and focused acceptance
+23 September 2026. Implementation and focused acceptance
 record; the frozen [Step 1 design](W07_REGIONAL_MECHANICS.md) and
 [case register](../cases/w07_mechanics.json) are not edited or silently repinned.
 
@@ -135,8 +135,8 @@ length or mesh-independent localisation is inferred from perfect yielding.
 
 ## Focused verification
 
-**Step 4 complete.** [B09 evidence](../evidence/w07-surface.json) passes all
-13 report checks. [Isolated timing](../evidence/w07-surface-timing.json) passes
+**Step 4 complete.** [B09 evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w07-surface.json) passes all
+13 report checks. [Isolated timing](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w07-surface-timing.json) passes
 its matched-output check. Both retain exact production/case/helper hashes.
 
 C01: eight focused methods passed in 6.112 s, including zero/creep/yield branches,
@@ -265,10 +265,10 @@ New production modules: `regional_strength.py`, `regional_surface_stokes.py`,
 `surface_geometry.py`, `free_surface.py` under `src/atlas_tectonics/`. Public
 exports and live execution identity include the new production modules.
 
-Run with the existing scientific environment, from `tectonics`:
+Run with the existing scientific environment, from the repository root:
 
 ```text
-python -I -B tools/check_w07_surface.py --report evidence/w07-surface.json
+python -I -B tectonics/tools/check/check_w07_surface.py --report NEW_REPORT.json
 ```
 
 The runner creates a **new** report exclusively and preserves failures. It never

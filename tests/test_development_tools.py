@@ -95,6 +95,50 @@ class SlowRegistryTests(unittest.TestCase):
             self.assertEqual(sorted(summary['tests']), ['check_native_transport.N.test_n', 'test_plain.A.test_a'])
             self.assertEqual(summary['patterns'], ['test_*.py', 'check_native_transport.py'])
 
+    def test_workers_run_with_dash_b(self):
+        # Process pools under test copy the worker's interpreter flags; the heat pool refuses without -B.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)/'tree'
+            (root/'tectonics'/'src').mkdir(parents=True)
+            write(root/'tectonics'/'tests'/'test_flag.py', 'import sys, unittest\nclass A(unittest.TestCase):\n'
+                  '    def test_b(self):\n        self.assertTrue(sys.flags.dont_write_bytecode)\n')
+            proc = subprocess.run([sys.executable, '-B', str(ROOT/'tools'/'run_tests_parallel.py'), '--root', str(root),
+                                   '--python', sys.executable, '--run-dir', str(Path(folder)/'run')],
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stdout+proc.stderr)
+
+    def test_quick_defaults_share_one_verify_read_and_overrides_need_none(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)/'tree'
+            (root/'tectonics'/'src').mkdir(parents=True)
+            verify = root/'tectonics'/'verify.py'
+            write(verify, '''
+                raise SystemExit('must not be imported')
+                FULL_PATTERNS = ('test_*.py', 'check_extra.py')
+                SLOW_TESTS = MappingProxyType({'test_plain.A.test_a': 60})
+            ''')
+            tests = root/'tectonics'/'tests'
+            write(tests/'test_plain.py', 'import unittest\nclass A(unittest.TestCase):\n    def test_a(self): pass\n')
+            write(tests/'check_extra.py', 'import unittest\nclass B(unittest.TestCase):\n    def test_b(self): pass\n')
+            override = Path(folder)/'slow.json'
+            write(override, '{"check_extra.B.test_b": 90}')
+            for name, flags, reads, kept, omitted in (
+                ('defaults', [], 1, 'check_extra.B.test_b', 'test_plain.A.test_a'),
+                ('overrides', ['--pattern', '*.py', '--slow-file', str(override)], 0,
+                 'test_plain.A.test_a', 'check_extra.B.test_b'),
+            ):
+                for option in ('--ci', '--quick'):
+                    with self.subTest(name=name, option=option):
+                        output = Path(folder)/(name + option)
+                        with patch.object(runner, '_read_verify_settings', wraps=runner._read_verify_settings) as read:
+                            self.assertEqual(runner.main(['--root', str(root), option, '--workers', '1',
+                                                          '--run-dir', str(output), *flags]), 0)
+                        self.assertEqual(read.call_count, reads)
+                        summary = json.loads((output/'summary.json').read_text(encoding='utf-8'))
+                        self.assertTrue(summary['quick'])
+                        self.assertEqual(list(summary['tests']), [kept])
+                        self.assertEqual(summary['omitted_slow'], [omitted])
+
     def test_units_are_classes_unless_the_module_has_fixtures(self):
         units = runner.units_of(['m1.A.t1', 'm1.A.t2', 'm1.B.t3', 'm2.C.t4', 'm2.D.t5'], {'m2': True})
         self.assertEqual(units, {'m1.A': ['m1.A.t1', 'm1.A.t2'], 'm1.B': ['m1.B.t3'], 'm2': ['m2.C.t4', 'm2.D.t5']})
@@ -110,7 +154,8 @@ class ParallelRunnerTests(unittest.TestCase):
         (root/'tectonics'/'src').mkdir(parents=True)
         tests = root/'tectonics'/'tests'
         write(tests/'test_one.py', '''
-            import os, tempfile, unittest
+            import os, sys, tempfile, unittest
+            from pathlib import Path
             class Mixed(unittest.TestCase):
                 def test_pass(self):
                     self.assertEqual(os.environ['OMP_NUM_THREADS'], '1')
@@ -126,6 +171,10 @@ class ParallelRunnerTests(unittest.TestCase):
                     for i in range(3):
                         with self.subTest(i=i):
                             self.assertNotEqual(i, 1)
+                            if i == 2:
+                                log = Path(sys.stderr.name).read_text(encoding='utf-8')
+                                self.assertIn('FAILURE: test_one.Mixed.test_subtests (i=1)', log)
+                                self.assertIn('AssertionError: 1 == 1', log)
                 def test_subtest_skip(self):
                     for i in range(2):
                         with self.subTest(i=i):
@@ -177,6 +226,7 @@ class ParallelRunnerTests(unittest.TestCase):
         self.assertEqual(outcomes['test_one.Mixed.test_expected'], 'expected_failure')
         self.assertEqual(outcomes['test_one.Mixed.test_subtests'], 'failure')          # recorded, not lost
         self.assertEqual(outcomes['test_one.Mixed.test_subtests (i=1)'], 'failure')
+        self.assertNotIn('test_one.Mixed.test_subtests (i=2)', outcomes)
         self.assertEqual(outcomes['test_one.Mixed.test_subtest_skip'], 'skipped')
         self.assertEqual(outcomes['test_one.Mixed.test_subtest_skip (i=1)'], 'skipped')
         self.assertEqual(outcomes['test_one.Temp.test_private_temporary_folder'], 'success')
@@ -188,6 +238,34 @@ class ParallelRunnerTests(unittest.TestCase):
                                    str(self.runs/'parallel'/'summary.json'), str(self.runs/'serial'/'summary.json')],
                                   capture_output=True, text=True)
         self.assertEqual(compared.returncode, 0, compared.stdout)
+
+    def test_qualified_discovery_keeps_the_module_fixture_with_both_classes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)/'tree'
+            (root/'tectonics'/'src').mkdir(parents=True)
+            tests = root/'tectonics'/'tests'
+            stage = tests/'integration'
+            write(tests/'__init__.py', '')
+            write(stage/'__init__.py', '')
+            original = self.root/'tectonics'/'tests'
+            write(stage/'test_one.py', (original/'test_one.py').read_text(encoding='utf-8'))
+            write(stage/'test_two.py', (original/'test_two.py').read_text(encoding='utf-8') + r'''
+
+def tearDownModule():
+    with open('fixture-teardown.txt', 'a', encoding='utf-8') as stream:
+        stream.write('closed\n')
+''')
+            out = Path(folder)/'run'
+            proc = subprocess.run([sys.executable, '-B', str(ROOT/'tools'/'run_tests_parallel.py'), '--root',
+                                   str(root), '--python', sys.executable, '--run-dir', str(out), '--workers', '2',
+                                   '--only', 'tests.integration.test_one.Mixed.test_pass',
+                                   '--only', 'tests.integration.test_two'], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1, proc.stdout+proc.stderr)
+            summary = json.loads((out/'summary.json').read_text(encoding='utf-8'))
+            self.assertEqual(sorted(summary['units']), ['tests.integration.test_one.Mixed', 'tests.integration.test_two'])
+            self.assertEqual(summary['tests']['tests.integration.test_one.Mixed.test_pass']['outcome'], 'success')
+            self.assertEqual(summary['tests']['tests.integration.test_two.A.test_module_fixture_ran']['outcome'], 'success')
+            self.assertEqual((root/'fixture-teardown.txt').read_text(encoding='utf-8'), 'closed\n')
 
     def test_local_bytecode_fails_the_run(self):
         pyc = self.root/'tectonics'/'tests'/'__pycache__'/'stale.cpython-312.pyc'
@@ -243,7 +321,7 @@ class SerialGroupTests(unittest.TestCase):
 class TracerTests(unittest.TestCase):
     def test_a_fresh_traced_unit_records_execution_imports_and_data_reads(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)/'tree'
+            root = Path(folder).resolve()/'tree'    # the runner resolves its root; TEMP may be an 8.3 path
             (root/'tectonics'/'src').mkdir(parents=True)
             tests = root/'tectonics'/'tests'
             write(tests/'helper_mod.py', '''
@@ -507,7 +585,8 @@ class ImpactSelectionTests(unittest.TestCase):
         for folder in (first, second):
             with patch.dict(os.environ, {'PYTHONPATH': str(folder)}):
                 fingerprints.append(impact.fingerprint(sys.executable, self.root))
-                args = SimpleNamespace(src=self.root/'tectonics'/'src', pycache=self.root/'external-cache')
+                args = SimpleNamespace(root=self.root, src=self.root/'tectonics'/'src',
+                                       pycache=self.root/'external-cache')
                 proc = subprocess.run([sys.executable, '-B', '-c', 'import external_probe; print(external_probe.VALUE)'],
                                       env=runner._child_env(args, self.root), capture_output=True, text=True, check=True)
                 observed.append(proc.stdout.strip())
@@ -529,22 +608,35 @@ class ImpactRecordTests(unittest.TestCase):
             git(root, 'add', '-A')
             git(root, 'commit', '-q', '-m', 'fixture')
             args = SimpleNamespace(root=str(root), python=sys.executable, map=str(Path(folder)/'map.json'),
-                                   from_run=None, run_dir=str(Path(folder)/'record'), workers=1, durations=None)
+                                   from_run=None, run_dir=str(Path(folder)/'record'), workers=1, durations=None,
+                                   exclude=None)
             self.assertEqual(impact.record(args), 0)
             original = json.loads(Path(args.map).read_text())
-            self.assertTrue(original['provenance']['unchanged'])
-            self.assertEqual(original['provenance']['before'], original['provenance']['after'])
+            self.assertEqual(set(original['provenance']), {'start'})
+            self.assertEqual(original['provenance']['start']['source']['commit'], original['commit'])
             args.from_run = args.run_dir
             self.assertEqual(impact.record(args), 0)
             rebuilt = json.loads(Path(args.map).read_text())
             self.assertEqual(rebuilt['provenance'], original['provenance'])
             self.assertEqual(rebuilt['fingerprint'], original['fingerprint'])
-            with patch.dict(os.environ, {'PYTHONPATH': str(Path(folder)/'different-import-path')}):
+            prior_pythonpath = os.environ.get('PYTHONPATH')
+            try:
+                os.environ['PYTHONPATH'] = str(Path(folder)/'different-import-path')
                 with self.assertRaisesRegex(ValueError, 'runtime, environment'):
                     impact.record(args)
+            finally:
+                if prior_pythonpath is None:
+                    os.environ.pop('PYTHONPATH', None)
+                else:
+                    os.environ['PYTHONPATH'] = prior_pythonpath
             summary_path = Path(args.run_dir)/'run'/'summary.json'
             summary = json.loads(summary_path.read_text())
-            for provenance in (None, dict(summary['provenance'], unchanged=False)):
+            start = summary['provenance']['start']
+            legacy = dict(before=start, after=start, unchanged=True)
+            summary_path.write_text(json.dumps(dict(summary, provenance=legacy)))
+            self.assertEqual(impact.record(args), 0)
+            self.assertEqual(json.loads(Path(args.map).read_text())['provenance'], legacy)
+            for provenance in (None, dict(legacy, unchanged=False), dict(legacy, after={})):
                 summary_path.write_text(json.dumps(dict(summary, provenance=provenance)))
                 with self.assertRaisesRegex(ValueError, 'source provenance'):
                     impact.record(args)
@@ -555,30 +647,306 @@ class ImpactRecordTests(unittest.TestCase):
                 impact.record(args)
             self.assertEqual(json.loads(Path(args.map).read_text())['commit'], original['commit'])
 
-    def test_source_mutation_during_tracing_cannot_produce_an_impact_map(self):
+    def test_an_excluded_unit_is_not_run_has_no_row_and_is_always_selected(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)/'tree'
             (root/'tectonics'/'src').mkdir(parents=True)
-            write(root/'tectonics'/'tests'/'test_change.py', '''
-                import pathlib, unittest
-                class T(unittest.TestCase):
-                    def test_changes_source(self):
-                        path = pathlib.Path(__file__)
-                        path.write_text(path.read_text() + '\\n# changed during the run\\n')
-            ''')
+            write(root/'tectonics'/'tests'/'test_tiny.py',
+                  'import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        pass\n'
+                  'class Slow(unittest.TestCase):\n    def test_never(self):\n        raise SystemExit(9)\n')
             git(root, 'init', '-q')
             git(root, 'add', '-A')
             git(root, 'commit', '-q', '-m', 'fixture')
             args = SimpleNamespace(root=str(root), python=sys.executable, map=str(Path(folder)/'map.json'),
-                                   from_run=None, run_dir=str(Path(folder)/'record'), workers=1, durations=None)
-            with self.assertRaisesRegex(ValueError, 'source provenance'):
-                impact.record(args)
-            self.assertFalse(Path(args.map).exists())
-            summary = json.loads((Path(args.run_dir)/'run'/'summary.json').read_text())
-            self.assertFalse(summary['provenance']['unchanged'])
+                                   from_run=None, run_dir=str(Path(folder)/'record'), workers=1, durations=None,
+                                   exclude=['test_tiny.Slow'])
+            self.assertEqual(impact.record(args), 0)
+            the_map = json.loads(Path(args.map).read_text())
+            self.assertEqual(the_map['recorded_with']['excluded'], ['test_tiny.Slow.test_never'])
+            self.assertEqual(the_map['recorded_with']['tests_selected'], 1)
+            self.assertEqual(the_map['units']['test_tiny.Slow'], dict(tests=['test_tiny.Slow.test_never'],
+                                                                      skipped=False, complete=False))
+            self.assertTrue(the_map['units']['test_tiny.T']['complete'])
+            self.assertIn('test_tiny.Slow', impact.select(the_map, root, None, files=[], python=sys.executable)['always'])
+
+    def test_one_excluded_test_leaves_its_unit_incomplete(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)/'tree'
+            (root/'tectonics'/'src').mkdir(parents=True)
+            write(root/'tectonics'/'tests'/'test_tiny.py',
+                  'import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        pass\n'
+                  '    def test_other(self):\n        pass\n')
+            git(root, 'init', '-q')
+            git(root, 'add', '-A')
+            git(root, 'commit', '-q', '-m', 'fixture')
+            args = SimpleNamespace(root=str(root), python=sys.executable, map=str(Path(folder)/'map.json'),
+                                   from_run=None, run_dir=str(Path(folder)/'record'), workers=1, durations=None,
+                                   exclude=['test_tiny.T.test_ok'])
+            self.assertEqual(impact.record(args), 0)
+            the_map = json.loads(Path(args.map).read_text())
+            self.assertEqual(the_map['recorded_with']['excluded'], ['test_tiny.T.test_ok'])
+            self.assertFalse(the_map['units']['test_tiny.T']['complete'])
+            self.assertIn('test_tiny.T', impact.select(the_map, root, None, files=[], python=sys.executable)['always'])
+
+    def test_an_exclusion_that_matches_nothing_is_refused_at_the_start(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)/'tree'
+            (root/'tectonics'/'src').mkdir(parents=True)
+            write(root/'tectonics'/'tests'/'test_tiny.py',
+                  'import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        raise SystemExit(9)\n')
+            proc = subprocess.run([sys.executable, '-B', str(ROOT/'tools'/'run_tests_parallel.py'), '--root', str(root),
+                                   '--python', sys.executable, '--run-dir', str(Path(folder)/'run'),
+                                   '--exclude', 'test_tiny.Typo'], capture_output=True, text=True)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn('--exclude matches no test: test_tiny.Typo', proc.stdout+proc.stderr)
+            self.assertFalse((Path(folder)/'run'/'results.jsonl').exists())
 
 
 class CandidateVerifierTests(unittest.TestCase):
+    def scheduling_fixture(self, folder):
+        """Real guard and runner; disposable leaves expose their execution roots."""
+        root = Path(folder)/'repo'
+        write(root/'.gitattributes', '*.txt text eol=lf\ntectonics/binding.txt text eol=crlf\n')
+        write(root/'value.txt', 'one\n')
+        write(root/'tectonics'/'binding.txt', 'normalised\n')
+        guard = root/'tools'/'check_before_commit.py'
+        guard.parent.mkdir(parents=True, exist_ok=True)
+        guard.write_bytes((ROOT/'tools'/'check_before_commit.py').read_bytes())
+        marker = '''
+            import json
+            import os
+            from pathlib import Path
+            import sys
+
+            def record(kind, **extra):
+                with open(os.environ['ATLAS_TEST_MARKERS'], 'a', encoding='utf-8') as stream:
+                    stream.write(json.dumps(dict(kind=kind, cwd=str(Path.cwd()),
+                                                 source=str(Path(__file__).resolve()),
+                                                 python=sys.executable, **extra)) + '\\n')
+        '''
+        write(root/'tectonics'/'src'/'scheduling_probe.py', marker)
+        write(root/'shared'/'src'/'scheduling_shared.py', '')
+        for name in ('check_public_paths',):
+            write(root/'tools'/(name+'.py'), textwrap.dedent(marker) + f'\nrecord({name!r})\n')
+        for name in ('test_public_paths',):
+            write(root/'tests'/(name+'.py'), textwrap.dedent(marker) + f'''
+import unittest
+record('static_import', module={name!r})
+class StaticLeaf(unittest.TestCase):
+    def test_pass(self):
+        record('static_test', module={name!r})
+        self.assertNotEqual(os.environ.get('ATLAS_TEST_STATIC_FAIL'), {name!r})
+''')
+        write(root/'tests'/'test_remaining.py', textwrap.dedent(marker) + '''
+import unittest
+record('remaining_import')
+if os.environ.get('ATLAS_TEST_ROOT_MODE') == 'import-error':
+    raise ImportError('remaining module import sentinel')
+class RemainingLeaf(unittest.TestCase):
+    def test_remaining(self):
+        record('remaining_test')
+        self.assertNotEqual(os.environ.get('ATLAS_TEST_ROOT_MODE'), 'failure')
+''')
+        tests = root/'tectonics'/'tests'
+        integration = tests/'integration'
+        write(tests/'__init__.py', '')
+        write(integration/'__init__.py', '')
+        write(integration/'test_digest_line_endings.py', '''
+            import os
+            from pathlib import Path
+            import unittest
+            import scheduling_probe
+            class DigestLeaf(unittest.TestCase):
+                def test_binding_is_available(self):
+                    data = (Path.cwd()/'tectonics'/'binding.txt').read_bytes()
+                    scheduling_probe.record('evidence', binding=data.hex())
+                    self.assertEqual(data.splitlines(), [b'normalised'])
+                    self.assertEqual(int(os.environ.get('ATLAS_TEST_EVIDENCE_EXIT', '0')), 0)
+        ''')
+        write(integration/'test_i01_fixture.py', '''
+            import os
+            from pathlib import Path
+            import unittest
+            import scheduling_probe
+            import scheduling_shared
+            class NumericalLeaf(unittest.TestCase):
+                def test_records_its_real_execution_context(self):
+                    scheduling_probe.record('numerical', pythonpath=os.environ.get('PYTHONPATH'),
+                                            imported=str(Path(scheduling_probe.__file__).resolve()),
+                                            shared=str(Path(scheduling_shared.__file__).resolve()))
+        ''')
+        git(root, 'init', '-q')
+        git(root, 'add', '-A')
+        git(root, 'commit', '-q', '-m', 'fixture')
+        base = git(root, 'rev-parse', 'HEAD').strip()
+        write(root/'value.txt', 'two\n')
+        patch_path = Path(folder)/'candidate.patch'
+        patch_path.write_bytes(subprocess.run(['git', '-c', 'core.autocrlf=false', 'diff'], cwd=root,
+                                             capture_output=True, check=True).stdout)
+        git(root, 'reset', '-q', '--hard', base)
+        return root, base, patch_path
+
+    def run_scheduling_fixture(self, folder, fixture, name, *extra, evidence_exit=0, patch_path=None):
+        root, base, original_patch = fixture
+        work, markers = Path(folder)/name, Path(folder)/(name+'.jsonl')
+        with patch.dict(os.environ, {'ATLAS_TEST_MARKERS': str(markers),
+                                     'ATLAS_TEST_EVIDENCE_EXIT': str(evidence_exit), 'PYTHONPATH': ''}):
+            code = candidate.main(['--repo', str(root), '--base', base, '--combined',
+                                   str(patch_path or original_patch), '--python', sys.executable,
+                                   '--workers', '1', '--work', str(work), *extra])
+        summary = json.loads((work/'summary.json').read_text(encoding='utf-8'))
+        records = [json.loads(line) for line in markers.read_text(encoding='utf-8').splitlines()] \
+            if markers.exists() else []
+        return code, summary, records
+
+    def impact_scheduling_map(self, folder, fixture):
+        root, base, _ = fixture
+        path = Path(folder)/'impact-map.json'
+        path.write_text(json.dumps(dict(schema=impact.SCHEMA, commit=base,
+                                        files=impact.tracked_blobs(root), numba_files=[], units={})), encoding='utf-8')
+        return path
+
+    def test_impact_root_tests_reuse_successful_statics_and_skip_static_runs_them_in_full(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fixture = self.scheduling_fixture(folder)
+            impact_map = self.impact_scheduling_map(folder, fixture)
+            modules = ['test_public_paths']
+            for name, extra, expected_reuse in (('reuse', (), modules), ('skip', ('--skip-static',), [])):
+                with self.subTest(case=name):
+                    code, summary, records = self.run_scheduling_fixture(
+                        folder, fixture, name, '--tier', 'impact', '--impact-map', str(impact_map), *extra)
+                    self.assertEqual(code, 0, summary)
+                    self.assertTrue(summary['completed'])
+                    self.assertTrue(summary['passed'])
+                    self.assertTrue(summary['steps']['root_tests']['passed'])
+                    self.assertEqual(summary['steps']['root_tests']['reused_static_modules'], expected_reuse)
+                    for kind in ('static_import', 'static_test'):
+                        self.assertEqual(sorted(row['module'] for row in records if row['kind'] == kind),
+                                         sorted(modules), records)
+                    self.assertEqual(sum(row['kind'] == 'remaining_test' for row in records), 1, records)
+                    if extra:
+                        self.assertFalse(any(key.startswith('static:') for key in summary['steps']))
+
+    def test_impact_root_failures_and_import_errors_remain_failures_and_static_failure_stops(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fixture = self.scheduling_fixture(folder)
+            impact_map = self.impact_scheduling_map(folder, fixture)
+            for name, mode, static_fail in (('assertion', 'failure', ''),
+                                             ('import', 'import-error', ''),
+                                             ('static', '', 'test_public_paths')):
+                with self.subTest(case=name), patch.dict(os.environ, {'ATLAS_TEST_ROOT_MODE': mode,
+                                                                      'ATLAS_TEST_STATIC_FAIL': static_fail}):
+                    code, summary, records = self.run_scheduling_fixture(
+                        folder, fixture, name, '--tier', 'impact', '--impact-map', str(impact_map))
+                    self.assertEqual(code, 1, summary)
+                    self.assertTrue(summary['completed'])
+                    self.assertFalse(summary['passed'])
+                    if static_fail:
+                        self.assertFalse(summary['steps']['static:test_public_paths']['passed'])
+                        self.assertNotIn('root_tests', summary['steps'])
+                        self.assertNotIn('tier', summary['steps'])
+                        self.assertFalse(any(row['kind'] == 'remaining_import' for row in records), records)
+                    else:
+                        self.assertFalse(summary['steps']['root_tests']['passed'])
+                        log = Path(summary['steps']['root_tests']['log']).read_text(encoding='utf-8')
+                        self.assertIn('remaining module import sentinel' if mode == 'import-error'
+                                      else 'AssertionError', log)
+
+    def test_real_guard_checks_evidence_once_and_full_tier_keeps_both_numerical_contexts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fixture = self.scheduling_fixture(folder)
+            code, summary, records = self.run_scheduling_fixture(folder, fixture, 'full', '--tier', 'full')
+            self.assertEqual(code, 0, summary)
+            self.assertTrue(summary['completed'])
+            self.assertTrue(summary['passed'])
+            self.assertTrue(summary['steps']['static:check_before_commit']['passed'])
+            self.assertTrue(summary['steps']['tier']['passed'])
+            evidence = [row for row in records if row['kind'] == 'evidence']
+            numerical = [row for row in records if row['kind'] == 'numerical']
+            canon = lambda path: Path(os.path.realpath(path))       # TEMP may be an 8.3 path; the runner resolves its root
+            combined = canon(Path(folder)/'full'/'combined')
+            guard_evidence = [row for row in evidence if canon(row['cwd']) != combined]
+            self.assertEqual(len(guard_evidence), 1, records)
+            export = canon(guard_evidence[0]['cwd'])
+            self.assertNotEqual(export, combined)
+            self.assertEqual(canon(guard_evidence[0]['source']).parents[2], export)
+            self.assertEqual(bytes.fromhex(guard_evidence[0]['binding']), b'normalised\n')
+            self.assertEqual({canon(row['cwd']) for row in evidence}, {export, combined})
+            worker_evidence = next(row for row in evidence if canon(row['cwd']) == combined)
+            self.assertEqual(bytes.fromhex(worker_evidence['binding']), b'normalised\r\n')
+            self.assertEqual({canon(row['cwd']) for row in numerical}, {export, combined})
+            self.assertEqual(len(numerical), 2, records)
+            for row in numerical:
+                self.assertEqual(Path(row['python']).resolve(), Path(sys.executable).resolve())
+                self.assertEqual(canon(row['imported']).parent, canon(row['cwd'])/'tectonics'/'src')
+                self.assertEqual(canon(row['shared']).parent, canon(row['cwd'])/'shared'/'src')
+            guard_row = next(row for row in numerical if canon(row['cwd']) == export)
+            self.assertEqual([canon(path) for path in guard_row['pythonpath'].split(os.pathsep)],
+                             [export/'tectonics'/'src', export/'shared'/'src'])
+            worker_row = next(row for row in numerical if canon(row['cwd']) == combined)
+            self.assertEqual([canon(path) for path in worker_row['pythonpath'].split(os.pathsep)],
+                             [combined/'tectonics'/'src', combined/'shared'/'src'])
+
+    def test_evidence_failure_rejects_before_the_requested_tier(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fixture = self.scheduling_fixture(folder)
+            code, summary, records = self.run_scheduling_fixture(folder, fixture, 'failed', '--tier', 'full',
+                                                                 evidence_exit=7)
+            self.assertEqual(code, 1, summary)
+            self.assertTrue(summary['completed'])
+            self.assertFalse(summary['passed'])
+            self.assertFalse(summary['steps']['static:check_before_commit']['passed'])
+            self.assertNotIn('tier', summary['steps'])
+            self.assertFalse((Path(folder)/'failed'/'tests').exists())
+            self.assertEqual(sum(row['kind'] == 'evidence' for row in records), 1, records)
+            numerical = [row for row in records if row['kind'] == 'numerical']
+            self.assertEqual(len(numerical), 1, records)  # the guard still runs its remaining checks
+            self.assertNotEqual(numerical[0]['cwd'], str(Path(folder)/'failed'/'combined'))
+
+    def test_invalid_tree_or_patch_bytes_reject_before_statics_and_tier(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fixture = self.scheduling_fixture(folder)
+            crlf = Path(folder)/'crlf.patch'
+            crlf.write_bytes(fixture[2].read_bytes().replace(b'+two\n', b'+two\r\n'))
+            for name, extra, patch_path, failed_step in (
+                    ('wrong-tree', ('--expect-tree', '0000000'), None, 'trees'),
+                    ('crlf', (), crlf, 'bytes_and_paths')):
+                with self.subTest(case=name):
+                    code, summary, records = self.run_scheduling_fixture(
+                        folder, fixture, name, '--tier', 'full', *extra, patch_path=patch_path)
+                    self.assertEqual(code, 1, summary)
+                    self.assertTrue(summary['completed'])
+                    self.assertFalse(summary['passed'])
+                    self.assertFalse(summary['steps'][failed_step]['passed'])
+                    self.assertEqual(set(summary['steps']), {'trees', 'bytes_and_paths'})
+                    self.assertEqual(records, [])
+                    self.assertFalse((Path(folder)/name/'tests').exists())
+
+    def test_none_and_skip_static_preserve_the_requested_scope(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fixture = self.scheduling_fixture(folder)
+            canon = lambda path: Path(os.path.realpath(path))
+            for name, extra, expected_evidence, expected_numerical, expected_tier in (
+                    ('none', ('--tier', 'none'), 1, 1, False),
+                    ('worker-only', ('--tier', 'full', '--skip-static'), 1, 1, True),
+                    ('bytes-only', ('--tier', 'none', '--skip-static'), 0, 0, False)):
+                with self.subTest(case=name):
+                    code, summary, records = self.run_scheduling_fixture(folder, fixture, name, *extra)
+                    self.assertEqual(code, 0, summary)
+                    self.assertTrue(summary['completed'])
+                    self.assertTrue(summary['passed'])
+                    evidence = [row for row in records if row['kind'] == 'evidence']
+                    self.assertEqual(len(evidence), expected_evidence, records)
+                    combined = canon(Path(folder)/name/'combined')
+                    if '--skip-static' in extra:
+                        self.assertTrue(all(canon(row['cwd']) == combined for row in evidence), evidence)
+                    else:
+                        self.assertTrue(all(canon(row['cwd']) != combined for row in evidence), evidence)
+                    self.assertEqual(sum(row['kind'] == 'numerical' for row in records), expected_numerical, records)
+                    self.assertEqual('tier' in summary['steps'], expected_tier)
+                    if '--skip-static' in extra:
+                        self.assertFalse(any(name.startswith('static:') for name in summary['steps']))
+
     def test_missing_impact_map_refuses_before_creating_a_run(self):
         with tempfile.TemporaryDirectory() as folder:
             work = Path(folder)/'work'
@@ -662,6 +1030,48 @@ class CandidateVerifierTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 candidate.main(['--repo', str(root), '--base', base, '--combined', str(combined), '--python',
                                 sys.executable, '--tier', 'none', '--work', str(root/'inside')])
+
+    def test_binary_files_with_nul_and_cr_pass_while_text_files_with_cr_fail(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)/'repo'
+            write(root/'note.txt', 'one\n')
+            git(root, 'init', '-q')
+            git(root, 'add', '-A')
+            git(root, 'commit', '-q', '-m', 'base')
+            base = git(root, 'rev-parse', 'HEAD').strip()
+
+            (root/'figure.png').write_bytes(b'\x89PNG\r\n\x1a\n\x00IHDR\r\npayload')
+            git(root, 'add', '-A')
+            binary_patch = Path(folder)/'binary.patch'
+            binary_patch.write_bytes(subprocess.run(
+                ['git', '-c', 'core.autocrlf=false', 'diff', '--cached', '--binary'],
+                cwd=root, capture_output=True, check=True).stdout)
+            git(root, 'reset', '-q', '--hard', base)
+            git(root, 'clean', '-fdq')
+
+            work_bin = Path(folder)/'binary-run'
+            code = candidate.main(['--repo', str(root), '--base', base, '--combined', str(binary_patch),
+                                   '--python', sys.executable, '--tier', 'none', '--skip-static',
+                                   '--work', str(work_bin)])
+            summary_bin = json.loads((work_bin/'summary.json').read_text(encoding='utf-8'))
+            self.assertEqual(code, 0, summary_bin)
+            self.assertTrue(summary_bin['steps']['bytes_and_paths']['passed'], summary_bin)
+
+            write(root/'note.txt', 'two\n')
+            git(root, 'add', '-A')
+            text_patch = Path(folder)/'text-crlf.patch'
+            text_patch.write_bytes(subprocess.run(
+                ['git', '-c', 'core.autocrlf=false', 'diff', '--cached'],
+                cwd=root, capture_output=True, check=True).stdout.replace(b'+two\n', b'+two\r\n'))
+            git(root, 'reset', '-q', '--hard', base)
+
+            work_txt = Path(folder)/'text-run'
+            code = candidate.main(['--repo', str(root), '--base', base, '--combined', str(text_patch),
+                                   '--python', sys.executable, '--tier', 'none', '--skip-static',
+                                   '--work', str(work_txt)])
+            summary_txt = json.loads((work_txt/'summary.json').read_text(encoding='utf-8'))
+            self.assertEqual(code, 1, summary_txt)
+            self.assertIn('CR byte in a changed file: note.txt', summary_txt['steps']['bytes_and_paths']['problems'])
 
 
 if __name__ == '__main__':

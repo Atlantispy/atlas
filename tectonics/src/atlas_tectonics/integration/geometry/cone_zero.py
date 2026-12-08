@@ -1,0 +1,381 @@
+"""Exact sufficient endpoint cone/voxel zero-volume certificate.
+
+Never a material debit, wall/flux certificate, approximate sign decision or
+universal zero-volume solver. Unsupported or inconclusive queries decline.
+SPDX-License-Identifier: AGPL-3.0-only
+"""
+from contextlib import ExitStack
+from fractions import Fraction as Q
+from itertools import combinations
+
+from . import differential_geometry as G
+from atlas_tectonics.mechanics._mimetic_enclosure import _dot_exact as _dot
+
+MAX_LITERALS = 32
+MAX_TRIPLES = 128
+ORDERS = (2, 4, 8, 16)
+
+
+def _cross(a, b):
+    return tuple(a[(i+1) % 3]*b[(i+2) % 3]-a[(i+2) % 3]*b[(i+1) % 3]
+                 for i in range(3))
+
+
+def _series(s, order, shift, arena, carry=None):
+    """Consecutive alternating partial sums for cos (0) or sinc (1).
+
+    Each term charges 32 work units. A carry from a lower order of the same
+    operands resumes after its last term; the skipped terms are charged in one
+    call and their (already admitted) reservations are not taken again.
+    """
+    start, previous, total, term = 0, None, Q(1), Q(1)
+    if carry is not None and carry.get(shift, (order+2,))[0] <= order+1:
+        start, previous, total, term = carry[shift]
+        arena.work(32*start)
+    for k in range(start+1, order+2):
+        with G.V._work((s, total, term), arena.resource, convert_values=False):
+            arena.work(32)
+            term = -term*s/((2*k-1+shift)*(2*k+shift))
+            previous, total = total, total+term
+    if carry is not None:
+        carry[shift] = (order+1, previous, total, term)
+    return min(previous, total), max(previous, total)
+
+
+def projection_bounds(u, theta, g, arena, *, order=8, carry=None):
+    """Enclose u.R(theta).g exactly; None declines |theta| > 1.
+
+    Rodrigues gives A+B*cos(sqrt(s))+D*sinc(sqrt(s)), s=theta.theta.
+    For 0<=s<=1 the alternating terms decrease, so consecutive sums bound
+    each scalar function. Coefficient signs are handled before addition.
+    A carry (one dict per (u, theta, g), orders ascending) keeps s, A, B, D
+    and both series between orders; every work charge is still made.
+    """
+    # One exact arithmetic route for this whole enclosure: the same rationals,
+    # work units and admissions on either (a carry skips the same repeated
+    # admissions on both); only the two bounds leave it.
+    kernel = G.B._resident()
+    if (kernel is not G.B and _series is _reference[0] and _dot is _reference[1]
+            and _cross is _reference[2]):
+        return kernel._projection_bounds(u, theta, g, arena, order, carry)
+    with G.V._work((*u, *theta, *g), arena.resource, convert_values=False):
+        arena.work(96)
+        if carry is not None and 'sABD' in carry:
+            s, A, B, D = carry['sABD']
+        else:
+            s, value = _dot(theta, theta), _dot(u, g)
+            if not s:
+                return value, value
+            if s > 1:
+                return None
+            A = _dot(u, theta)*_dot(theta, g)/s
+            B, D = value-A, _dot(u, _cross(theta, g))
+            if carry is not None:
+                carry['sABD'] = s, A, B, D
+    with G.V._work((s, A, B, D), arena.resource, convert_values=False):
+        if B == D == 0:
+            return A, A
+        cosine = _series(s, order, 0, arena, carry)
+        sinc = _series(s, order, 1, arena, carry)
+        with G.V._work((A, B, D, *cosine, *sinc), arena.resource, convert_values=False):
+            arena.work(32)
+            bc = sorted(B*x for x in cosine)
+            ds = sorted(D*x for x in sinc)
+            return A+bc[0]+ds[0], A+bc[1]+ds[1]
+
+
+class BoundsMemo:
+    """projection_bounds pairs of one caller pass, by exact (u, theta, g, order).
+
+    The enclosure is a pure exact function of that key, so a held pair is the
+    pair a new call would return. Each kept pair is booked on ``owner`` (an
+    arena that outlives the pass) with its key, or not kept if that is refused;
+    a hit charges no work. No carry is held: a higher order after a hit runs
+    the whole series again. certificate also takes from it the parts that
+    depend on the voxel alone or on the chart alone.
+    """
+    __slots__ = ('pairs', 'owner', 'cells', 'chart', 'chart_lease')
+
+    def __init__(self, owner):
+        self.pairs, self.owner = {}, owner
+        # certificate's voxel-only axes, by voxel object; and the chart-only groups and triples of the
+        # chart in progress, known by the very literals and constraints objects its caller passes for
+        # every voxel. Both hold their key objects, so an identity match is the same input.
+        self.cells, self.chart, self.chart_lease = {}, None, ExitStack()
+        owner.stack.enter_context(self.chart_lease)
+
+    def _keep(self, stack, values, objects):
+        """Optional booking of retained values on ``stack``; False keeps nothing and counts no refusal."""
+        with ExitStack() as admission:
+            if admission.enter_context(self.owner.resource.try_reserve(
+                    G.B._keep_bytes(values, objects), category='differential-cone-bounds-memo')):
+                stack.enter_context(admission.pop_all())
+                return True
+        return False
+
+    def _cell_entry(self, cell):
+        held = self.cells.get(id(cell))
+        return held if held is not None and held[0] is cell else None
+
+    def axes(self, cell):
+        held = self._cell_entry(cell)
+        return None if held is None else held[1]
+
+    def vertices(self, cell):
+        held = self._cell_entry(cell)
+        return None if held is None else held[2]
+
+    def keep_axes(self, cell, axes, vertices):
+        values = (*(x for u, maximum in axes for x in (*u, maximum)), *(x for v in vertices for x in v))
+        if self._keep(self.owner.stack, values, 3+2*len(axes)+len(vertices)):
+            self.cells[id(cell)] = cell, axes, vertices
+
+    def groups(self, literals, constraints, time):
+        """The held chart's groups and triples; any other chart first drops the held one and its bookings."""
+        held = self.chart
+        if held is not None:
+            if held[0] is literals and held[1] is constraints and held[2] == time:
+                return held[3], held[4]
+            self.chart = None
+            self.chart_lease.close()
+        return None, None
+
+    def keep_groups(self, literals, constraints, time, groups, planes):
+        values = (time, *(x for theta, entries in groups.items() for x in (*theta, *(q for row in entries for q in row[2]))),
+                  *(q for _, _, _, endpoint in planes for q in endpoint))
+        triples = {}
+        if self._keep(self.chart_lease, values, 5+len(planes)*2+len(groups)+2*sum(map(len, groups.values()))):
+            self.chart = literals, constraints, time, groups, triples, planes
+            return triples
+        return None
+
+    def keep_triple(self, triples, attempt, entry):
+        normals, delta, generators, identity, _ = entry
+        values = (delta, *(x for rows in (generators or (), identity or ()) for row in rows for x in row))
+        if self._keep(self.chart_lease, values, 13):
+            triples[attempt] = entry
+
+    def bounds(self, u, theta, g, arena, order, carry):
+        key = u, theta, g, order
+        try:
+            return self.pairs[key]
+        except KeyError:
+            pair = projection_bounds(u, theta, g, arena, order=order, carry=carry)
+        if self._keep(self.owner.stack, (*u, *theta, *g, *(pair or ())), 6):
+            self.pairs[key] = pair
+        return pair
+
+
+# The reference series and products as loaded; a wrapped or replaced one keeps
+# every enclosure on this route (integration_volume_bounds._resident).
+_reference = (_series, _dot, _cross)
+
+
+def _key_scalars(key):
+    """Collect decoded input scalars from a _constraint_key tuple without re-decoding."""
+    tag = key[0]
+    if tag == 0:
+        yield from key[1]
+        yield key[2]
+    elif tag == 1:
+        yield from key[1]
+        yield from key[2]
+    elif tag == 2:
+        yield key[1]
+        yield from key[2]
+        yield from _key_scalars(key[3])
+    elif tag == 3:
+        for direction, omega, history in key[1]:
+            yield from direction
+            yield from omega
+            for w, dt in history:
+                yield from w
+                yield dt
+
+
+def _prepare_literals(literals, constraints):
+    """Decode each distinct literal constraint once for sorting, admission, and path decoding."""
+    from atlas_tectonics.integration.geometry.moving_face_moments import _constraint_key   # A-46: the A-16 key, free of the caller's order
+    decoded = {}
+    for name, _ in literals:
+        if name not in decoded:
+            key = _constraint_key(constraints[name])
+            decoded[name] = key, tuple(_key_scalars(key))
+    return sorted(literals, key=lambda literal: (decoded[literal[0]][0], literal[1])), decoded
+
+
+def plane_certificate(cell, literals, constraints, time, arena, *, detail=None, bounds_memo=None):
+    """Prove true rigid halfspace/voxel contact has zero endpoint volume.
+
+    The signed nonzero normal n requires n.x >= 0. If all exact world-space
+    vertices obey n.v <= 0, convexity confines the intersection to n.x = 0.
+    Rotation preserves the normal's nonzero length, so that plane has zero
+    3-D volume. Other literals and the shell can only restrict the set.
+    Outward projections prove signs; small or unresolved values never fire.
+    """
+    if not 1 <= len(literals) <= MAX_LITERALS:
+        return None
+    if any(type(sign) is not int or sign not in (-1, 1) for _, sign in literals):
+        return None
+    vertices = None if bounds_memo is None else bounds_memo.vertices(cell)
+    if vertices is None:
+        values = (*cell.origin_m, *cell.lower_m, *cell.upper_m,
+                  *(q for row in cell.basis for q in row))
+        with G.V._work(values, arena.resource, convert_values=False):
+            arena.work(128)
+            vertices = cell._vertices()
+    chart = None if bounds_memo is None else bounds_memo.chart
+    if chart is not None and chart[0] is literals and chart[1] is constraints and chart[2] == time:
+        planes = chart[5]
+    else:
+        planes = _plane_candidates(literals, constraints, time, arena)
+    for name, sign, signed, endpoint in planes:
+        if not any(signed):
+            continue
+        bounds, orders = [], []
+        for vertex in vertices:
+            pair, carry = None, {}
+            for order in ORDERS:
+                pair = (projection_bounds(vertex, endpoint, signed, arena, order=order, carry=carry)
+                        if bounds_memo is None else bounds_memo.bounds(vertex, endpoint, signed, arena, order, carry))
+                if pair is None or pair[1] <= 0 or pair[0] > 0:
+                    break
+            if pair is None or pair[1] > 0:
+                break
+            bounds.append(pair)
+            orders.append(order)
+        if len(bounds) != len(vertices):
+            continue
+        with G.V._work((*signed, *endpoint, *(q for pair in bounds for q in pair)), arena.resource, convert_values=False):
+            arena.work(64)
+            result = dict(kind='exact-rigid-plane-voxel-endpoint-zero-volume',
+                literal=[name, sign], time_s=G._qtext(Q(time)),
+                endpoint_rotation=G._store_vec(endpoint), signed_normal=G._store_vec(signed),
+                vertex_projection_bounds=[list(map(G._qtext, pair)) for pair in bounds],
+                series_orders=orders,
+                scope='endpoint volume only; no interval flux or material debit')
+        if detail is not None:
+            detail['plane_voxel_zero_volume'] = result
+        return result
+    return None
+
+
+def _plane_candidates(literals, constraints, time, arena):
+    literals, decoded = _prepare_literals(literals, constraints)
+    for name, sign in literals:
+        key, scalars = decoded[name]
+        with G.V._work((*scalars, time), arena.resource, convert_values=False):
+            arena.work(64)
+            path = G._rigid_plane_path(constraints[name], decoded_key=key)
+            if path is None:
+                continue
+            normal, theta, omega = path
+            endpoint = tuple(a+time*b for a, b in zip(theta, omega))
+            if _dot(endpoint, endpoint) > 1:
+                continue
+            signed = tuple(sign*x for x in normal)
+        yield name, sign, signed, endpoint
+
+
+def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds_memo=None):
+    """Prove endpoint cone intersect voxel has zero volume, or return None.
+
+    For independent signed normal rows m_i, signed adjugate columns g_j obey
+    m_i.g_j=abs(det(m))*delta_ij. Their nonnegative cone is the three positive
+    halfspaces. Projections >=0 plus max_voxel(u.x)<=0 restrict it to a plane.
+    Extra literals and radial constraints can only restrict this intersection.
+    """
+    # first, so another chart's held set-up is released before any return or reservation here
+    groups, triples = (None, None) if bounds_memo is None else bounds_memo.groups(literals, constraints, time)
+    if not 3 <= len(literals) <= MAX_LITERALS:
+        return None
+    axes = None if bounds_memo is None else bounds_memo.axes(cell)
+    if axes is None:
+        values = (*cell.origin_m, *cell.lower_m, *cell.upper_m,
+                  *(q for row in cell.basis for q in row))
+        with G.V._work(values, arena.resource, convert_values=False):
+            arena.work(128)
+            vertices = cell._vertices()
+            axes = []
+            for j in range(3):
+                for sign in (1, -1):
+                    u = tuple(sign*cell.basis[i][j] for i in range(3))
+                    maximum = max(_dot(u, p) for p in vertices)
+                    if any(u) and maximum <= 0:
+                        axes.append((u, maximum))
+        if bounds_memo is not None:
+            bounds_memo.keep_axes(cell, axes, vertices)
+    if not axes:
+        return None
+    if any(type(sign) is not int or sign not in (-1, 1) for _, sign in literals):
+        return None
+    if groups is None:
+        groups = {}
+        planes = []
+        for name, sign, signed, endpoint in _plane_candidates(literals, constraints, time, arena):
+            groups.setdefault(endpoint, []).append((name, sign, signed))
+            if bounds_memo is not None and any(signed):
+                planes.append((name, sign, signed, endpoint))
+        if bounds_memo is not None:
+            triples = bounds_memo.keep_groups(literals, constraints, time, groups, planes)
+    attempts = 0
+    for theta, entries in groups.items():
+        for triple in combinations(entries, 3):
+            attempts += 1
+            if attempts > MAX_TRIPLES:
+                return None
+            entry = None if triples is None else triples.get(attempts)
+            if entry is None:
+                normals = tuple(row[2] for row in triple)
+                generators = identity = None
+                with G.V._work((*theta, *(x for row in normals for x in row)), arena.resource, convert_values=False):
+                    arena.work(128)
+                    delta = _dot(normals[0], _cross(normals[1], normals[2]))
+                    if delta:
+                        sign = 1 if delta > 0 else -1
+                        generators = tuple(tuple(sign*x for x in _cross(normals[(i+1) % 3], normals[(i+2) % 3]))
+                                           for i in range(3))
+                if delta:
+                    with G.V._work((delta, *(x for row in (*normals, *generators) for x in row)), arena.resource, convert_values=False):
+                        arena.work(128)
+                        identity = tuple(tuple(_dot(m, g) for g in generators) for m in normals)
+                entry = normals, delta, generators, identity, set()
+                if triples is not None:
+                    bounds_memo.keep_triple(triples, attempts, entry)
+            normals, delta, generators, identity, declined_axes = entry
+            if not delta:
+                continue
+            for u, maximum in axes:
+                if u in declined_axes:
+                    continue
+                carries = tuple({} for _ in generators)   # one per (u, g): sABD depends on both
+                for order in ORDERS:
+                    bounds = tuple(projection_bounds(u, theta, g, arena, order=order, carry=c)
+                                   if bounds_memo is None else bounds_memo.bounds(u, theta, g, arena, order, c)
+                                   for g, c in zip(generators, carries, strict=True))
+                    if any(pair is None for pair in bounds):
+                        break
+                    if all(low >= 0 for low, high in bounds):
+                        with G.V._work((delta, maximum, *u, *theta,
+                                        *(x for pair in bounds for x in pair)), arena.resource, convert_values=False):
+                            arena.work(64)
+                            result = dict(kind='exact-rigid-normal-cone-voxel-endpoint-zero-volume',
+                                literals=[[name, sign] for name, sign, _ in triple],
+                                time_s=G._qtext(Q(time)), endpoint_rotation=G._store_vec(theta),
+                                signed_normals=[G._store_vec(v) for v in normals],
+                                determinant=G._qtext(delta), generators=[G._store_vec(v) for v in generators],
+                                adjugate_identity=[[G._qtext(v) for v in row] for row in identity],
+                                separator=G._store_vec(u), voxel_projection_maximum=G._qtext(maximum),
+                                projection_bounds=[list(map(G._qtext, pair)) for pair in bounds],
+                                series_order=order, triples_considered=attempts,
+                                scope='endpoint volume only; no interval flux or material debit')
+                        if detail is not None:
+                            detail['cone_voxel_zero_volume'] = result
+                        return result
+                    if any(high < 0 for low, high in bounds):
+                        break
+                # The projection depends on the axis and chart triple, independently of the voxel maximum.
+                if (bounds_memo is not None and triples is not None and attempts in triples and len(declined_axes) < 6
+                        and bounds_memo._keep(bounds_memo.chart_lease, u, 3)):
+                    declined_axes.add(u)
+    return None

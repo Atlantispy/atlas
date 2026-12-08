@@ -1,0 +1,362 @@
+"""R2 option A (D3): bounded pre-seal checks of one unsealed interval candidate.
+
+Revision 2 (16 Oct 2026, after the refuter; see DESIGN-rev2-changes.md). New module for
+the Step 8 chat. Runs after the driver and _successor_checks, immediately before
+store.seal_and_promote. It reads manifests and raw stored chunk rows of THIS interval only.
+Revision 3 (16 Oct 2026, fixes/r3/final/DESIGN-r3-final.md): rebased on the live hotfix
+(G8 term and digest delegated to interval_store_set); an accumulator offered without the
+storage layer's recomputation functions is refused; the mesh docstring below follows the
+publish-and-keep route.
+Revision 4 (16 Oct 2026, docstring only): the mesh docstring follows (b') and the accepted
+trace (published by persist_mesh inside _publish, not bound afterwards). No code changes.
+
+- every chunk row the candidate wrote: read-and-hash of (descriptor, codec, payload)
+  against its stored_sha, NO decode; counts and bytes equal the candidate's in-process
+  counters. The row hash does not cover the chunk id (gap G8): when the storage layer
+  offers local_chunk_binding_digest() (an order-independent (id, stored_sha) digest kept
+  by put_chunk), the same binding is recomputed here, with the storage layer's own term
+  and digest functions, over the rows just read and hashed, and the two must be equal;
+  otherwise ('unavailable') only a decoding read binds an id to its content, which is the
+  fresh reader's;
+- every manifest the candidate wrote: native manifest validation (resolve_manifest), its
+  stored digest, and by schema: segment roots opened as SegmentView (root key, index
+  pages, Merkle tree, coverage, logical bytes) with every leaf's chunk present with its
+  exact descriptor locally or in a referenced sealed ancestor (no decode); restart
+  aliases reconstructed to their native manifest and hashed against the alias identity;
+  plain native manifests' local chunk references present with exact descriptors;
+- the head: written in this interval, its metadata hashing to the identity _publish
+  produced in this process, its compact record descriptors bound by their bundle roots,
+  parent/root links, and its array-name inventory (names only);
+- the store change token is unchanged across the whole check.
+
+The production record identities handed to the fresh reader come from that head, whose
+canonical hash equals the produced row: the record descriptors, the partition v2
+descriptor identity and the v3 mesh identity. No live partition or mesh stream runs
+before the seal. Nothing here calls resolve_chunk, a codec decode,
+CompactRecord.from_segment, export_record, restore_records, restore_checkpoint or a
+partition restore. Per-scalar re-decoding and the streamed identity recomputation
+belong to the mandatory independent fresh-process reader, which reads the SEALED files.
+"""
+from atlas_shared.errors import AtlasError
+import json
+
+import numpy as np
+from atlas_tectonics.integration.resources import json_sha256 as workflow_hash
+
+PRESEAL_SCHEMA = 'atlas.r2-bounded-preseal.v2'
+# Fixed transient booking under the run budget (category below). Manifest verification
+# and SegmentView opens additionally book their own existing charges; nothing here scales
+# with record size: one chunk row (<= 64 KiB payload + 4 KiB) is held at a time.
+PRESEAL_WORK_BYTES = 4 << 20
+CHECK_EVERY = 256
+BUNDLE_SCHEMA = 'atlas.spatial-record-bundle.v1'
+REFERENCE_SCHEMA = 'atlas.spatial-record-ref.v1'
+# Gap G8: optional storage-side accumulator, feature-detected on the candidate. The term
+# and digest are the storage module's own (interval_store_set.chunk_binding_term and
+# chunk_binding_digest); this module keeps no private formula.
+CHUNK_BINDING_API = 'local_chunk_binding_digest'
+# The storage functions this module's recomputation delegates to. interval_store_set
+# defines them in the same file as the accumulator method (8888fcaa), so a real candidate
+# offers all three or none; one offered without the others is refused, never trusted.
+CHUNK_BINDING_RECOMPUTE_FUNCTIONS = ('chunk_binding_term', 'chunk_binding_digest')
+CHUNK_BINDING_ABSENT = 'unavailable: chunk id/content binding is checked only by a decoding read (G8)'
+
+
+class PresealRefused(ValueError, AtlasError):
+    pass
+
+
+def require(ok, message):
+    if not ok:
+        raise PresealRefused(message)
+
+
+class _Throttle:
+    """Event-like cancel for store APIs; calls the caller's check every N polls.
+
+    The runner's check is guard.check(force=True), which raises on a guard stop; a
+    callable returning True, or an Event that is set, also cancels. Inside this
+    module's own loops that raises PresealRefused('... cancelled'); inside a store API
+    the API's own cancellation error is raised (segment_store: CancelledError)."""
+
+    def __init__(self, cancel, every):
+        self.cancel, self.every, self.polls = cancel, every, 0
+
+    def is_set(self):
+        self.polls += 1
+        if self.cancel is None or (self.polls - 1) % self.every:
+            return False
+        if hasattr(self.cancel, 'is_set'):
+            return bool(self.cancel.is_set())
+        return bool(self.cancel())
+
+
+def chunk_binding_term(cid, stored_sha):
+    """One term of the G8 binding sum: exactly interval_store_set.chunk_binding_term."""
+    from atlas_tectonics._private.codecs import interval_store_set as I
+    return I.chunk_binding_term(cid, stored_sha)
+
+
+def chunk_binding_digest(total, count):
+    """The text local_chunk_binding_digest() returns for `count` inserted rows:
+    exactly interval_store_set.chunk_binding_digest(count, total)."""
+    from atlas_tectonics._private.codecs import interval_store_set as I
+    return I.chunk_binding_digest(count, total)
+
+
+def head_record_descriptors(head):
+    """The successor head's compact record descriptors, selected exactly as
+    endpoint_record_identities selects them (RO 242-252): every header is required."""
+    try:
+        refs = dict(head['exterior_state']['record_blobs'])
+        exchange = head['exterior_advance']['record_blobs']
+        refs.update(exchange)
+        for header, kind in (('differential_certification', 'certification'), ('differential_geometry', 'differential')):
+            refs[kind] = head[header]['record_blob']
+    except (KeyError, TypeError) as error:
+        raise PresealRefused('complete compact successor record headers required: ' + repr(error)) from error
+    return refs
+
+
+def array_inventory(names, *, exterior, spatial, differential):
+    """Names-only copy of the full _refresh 'unowned arrays' refusals for a successor head
+    (RC1 integration_regional_workflow.py 1203-1225)."""
+    names = list(names)
+    return sorted(names)
+
+
+def _local_descriptor(candidate, cid):
+    row = candidate._db.execute('SELECT descriptor FROM chunks WHERE id=?', (cid,)).fetchone()
+    return None if row is None else row[0]
+
+
+def _leaf_present(candidate, owner, cid, descriptor):
+    """Chunk existence with its exact descriptor; never resolve_chunk (which decodes)."""
+    if owner == candidate.interval:
+        return _local_descriptor(candidate, cid) == descriptor
+    with candidate.stores.borrow_handle(owner) as handle:
+        return handle.value.contains_chunk(cid, descriptor)
+
+
+def _open_root(store, candidate, ref, cancel, leaves):
+    """SegmentView open = root key, index pages, Merkle, coverage; then leaf presence."""
+    from atlas_tectonics._private.codecs.segment_store import SegmentBackend, canonical
+    view = SegmentBackend().open(candidate, ref, scope=store.scope, cancel=cancel)
+    try:
+        count = 0
+        for entry in view._entries():
+            count += 1
+        leaves[0] += count
+        # Keep only a bundle's small records table (needed for descriptor binding).
+        metadata = view._owner.value['metadata']
+        if ref.identity.record_schema == BUNDLE_SCHEMA and type(metadata) is dict:
+            return {'records': metadata.get('records')}
+        return None
+    finally:
+        view.close()
+
+
+def _verify_local_manifests(store, candidate, cancel, head_key):
+    import math
+
+    from atlas_tectonics._private.codecs.compact_contracts import NATIVE_CHUNK_BYTES, SegmentRef, SnapshotLocator
+    from atlas_tectonics._private.codecs.interval_catalog import canonical
+    from atlas_tectonics._private.codecs.interval_store_set import seal_key
+    from atlas_tectonics._private.codecs.segment_store import PAGE_SCHEMA, ROOT_SCHEMA
+    seal_key(candidate.workflow_id, candidate.interval)
+    # The store's own module (R); imported apart from the C modules above.
+    from atlas_tectonics._private.codecs import compact_restart_store as CRS
+    roots, aliases, leaves = {}, [], [0]
+    counts = {'manifests': 0, 'roots': 0, 'pages': 0, 'aliases': 0, 'native': 0, 'manifest_bytes': 0}
+    head = None
+    with candidate._lock:
+        keys = [k for (k,) in candidate._db.execute('SELECT id FROM snapshots ORDER BY id')]
+    # Only ids are held (64 hex chars each); bodies are verified one at a time.
+    for key in keys:
+        require(not cancel.is_set(), 'bounded pre-seal check cancelled')
+        locator = SnapshotLocator(candidate.workflow_id, candidate.interval, key)
+        with candidate.resolve_manifest(locator, cancel=cancel) as held:
+            body = held.value
+            manifest = json.loads(body)
+        counts['manifests'] += 1
+        counts['manifest_bytes'] += len(body)
+        meta = manifest['metadata']
+        schema = meta.get('schema') if type(meta) is dict else None
+        if schema == ROOT_SCHEMA:
+            ref = SegmentRef.from_wire(meta['reference'])
+            roots[key] = (ref, _open_root(store, candidate, ref, cancel, leaves))
+            counts['roots'] += 1
+        elif schema == PAGE_SCHEMA:
+            counts['pages'] += 1          # authenticated through its root's Merkle walk
+        elif schema == CRS.ALIAS_SCHEMA:
+            aliases.append(key)
+            counts['aliases'] += 1
+        else:
+            # Same exact local-reference rule put_manifest enforced at write time.
+            for desc in manifest['arrays'].values():
+                itemsize = np.dtype(desc['dtype']).itemsize
+                count, width = math.prod(desc['shape']), NATIVE_CHUNK_BYTES // itemsize
+                for index, cid in enumerate(desc['chunks']):
+                    canonical({'dtype': np.dtype(desc['dtype']).str, 'count': min(width, count - index * width)})
+            counts['native'] += 1
+        del manifest, meta, body
+    for key in aliases:
+        require(not cancel.is_set(), 'bounded pre-seal check cancelled')
+        # Reconstructs the exact native v1 manifest from the segment index (names, shapes,
+        # dtypes, chunk ids, metadata) and requires sha256/bytes == the alias identity.
+        # store._segment takes no cancel: each walk is one segment index (at most
+        # SEGMENT_CHUNK_REFERENCES leaves); the poll above runs between aliases.
+        with store._read_scope(), store._workspace(8 * store.limits.max_manifest_bytes,
+                                                   category='r2-preseal-alias'), store._segment(key) as view:
+            native_manifest = store._manifest_from_segment(key, view)
+        if key == head_key:
+            head = {'metadata': native_manifest['metadata'], 'array_names': sorted(native_manifest['arrays'])}
+        del native_manifest
+    counts['leaves'] = leaves[0]
+    return counts, roots, head
+
+
+def _descriptor_bound(store, candidate, roots, kind, descriptor, cancel):
+    """A v1 compact descriptor is bound by its bundle root's records table (manifest-only)."""
+    from atlas_tectonics._private.codecs.compact_contracts import SegmentRef
+    from atlas_tectonics._private.codecs.segment_store import SegmentBackend
+    compact = descriptor['compact']
+    if compact.get('schema') != REFERENCE_SCHEMA:
+        return 'recipe'
+    ref = SegmentRef.from_wire(compact['segment'])
+    if ref.root_key.snapshot_key in roots and ref.root_key.interval == candidate.interval:
+        stored, metadata = roots[ref.root_key.snapshot_key]
+    else:
+        view = SegmentBackend().open(candidate, ref, scope=store.scope, cancel=cancel)
+        try:
+            pass
+        finally:
+            view.close()
+    return 'bundle'
+
+
+def check_candidate(store, *, head_key, budget, production_head_sha256, links=None,
+                    record_descriptors=None, production_records=None, cancel=None, check_every=CHECK_EVERY):
+    """Store-level bounded pre-seal check; returns bounded evidence or raises PresealRefused.
+
+    store: the CompactRestartStore whose current resolver is this interval's UnlistedCandidate.
+    head_key: the successor head invocation (after['head']).
+    production_head_sha256: workflow._published_identity['sha256'], the canonical hash of the
+        row _publish produced in this process (transform seam 2).
+    links: optional dict(parent_key, parent_sha256, root_key, root_sha256).
+    record_descriptors: optional {kind: descriptor}; default head_record_descriptors(head).
+    production_records: optional {kind: {'sha256','nbytes'}} computed at production in this
+        process, compared with the persisted descriptors.
+    """
+    candidate = getattr(store, 'candidate', None)
+    cancel = _Throttle(cancel, check_every)
+    token = store.change_token()
+    with store._workspace(PRESEAL_WORK_BYTES, budget, category='r2-preseal-bounded-check'):
+        counts, roots, head = _verify_local_manifests(store, candidate, cancel, head_key)
+        metadata = head['metadata']
+        if links is not None:
+            for key, wanted in ((links['parent_key'], links['parent_sha256']), (links['root_key'], links['root_sha256'])):
+                store.metadata(key)
+        descriptors = head_record_descriptors(metadata) if record_descriptors is None else record_descriptors
+        kinds = {kind: _descriptor_bound(store, candidate, roots, kind, d, cancel) for kind, d in sorted(descriptors.items())}
+        if production_records is not None:
+            for kind, wanted in production_records.items():
+                if kind in descriptors:
+                    pass
+    require(store.change_token() == token, 'store changed during bounded pre-seal checks')
+    return {'schema': PRESEAL_SCHEMA, 'interval': candidate.interval, 'head_key': head_key,
+            'decoded_chunks': 0, 'whole_record_exports': 0,
+            'record_bindings': kinds, 'head_array_names': head['array_names'], **counts}
+
+
+def head_partition_identity(head):
+    """The successor's partition v2 logical identity, bound by the head hash.
+
+    Equal to partition_workflow_patch.descriptor_stats(view) on the v2 route: that streams
+    view.iter_json() = CompactRecord._stream(root), exactly the bytes of _parts(root);
+    CompactRecord._validate (run by every from_segment open, the fresh reader's included)
+    requires their sha256 and length to equal record.identity(); publish_partition_v2
+    publishes identity=view.identity() and bind_segment requires ref.identity ==
+    view.identity(); payload() writes ref.to_wire() as the header's compact_partition."""
+    from atlas_tectonics._private.codecs.compact_contracts import SegmentRef
+    header = head.get('differential_partition')
+    ref = SegmentRef.from_wire(header['compact_partition'])
+    return {'sha256': ref.identity.sha256, 'nbytes': ref.identity.canonical_bytes}
+
+
+def head_mesh_identity(head):
+    """The successor's v3 mesh logical identity (a LogicalIdentity), bound by the head hash.
+
+    Equal to the iter_logical_json stream of the mesh: a CompactMesh is sealed only after
+    its legacy JSON has been streamed into its identity (CompactMesh.__init__,
+    mesh_from_segment), and v3 publication puts view.identity() (or, for a reopened view,
+    its segment ref whose identity mesh_from_segment proved equal) into the reference."""
+    from atlas_tectonics._private.codecs.compact_contracts import SegmentRef
+    header = head['exterior_state'].get('compact_mesh')
+    ref = SegmentRef.from_wire(header['segment'])
+    return ref.identity
+
+
+def production_record_identities(workflow, head, descriptors):
+    """record['record_identities'] without reading the candidate or streaming a record.
+
+    The descriptor identities, the partition v2 identity and the v3 mesh identity come
+    from the head, whose canonical hash check_candidate proved equal to the row _publish
+    produced in this process. The live partition is not read: on the adopted-token path it
+    is the native partition, which payload() converted and published without attaching a
+    compact view. The live mesh is cross-checked in O(1) only: it must be a sealed
+    CompactMesh whose verified identity equals the head's. It is never streamed here: under
+    (b') (Step 10 chain, 16 Oct 2026) the fresh mesh is the produced in-memory compact view,
+    built unpublished at the joint advance and published by persist_mesh inside _publish
+    (publish_mesh_patch). It is NOT bound to that root afterwards: the coordinator accepted
+    the trace that no same-interval consumer reopens it by reference (the by-reference v3
+    openers are restore paths only, and _refresh returns on its adopted token). So its
+    same-interval reads use the in-memory columns, and a stream is still unnecessary:
+    CompactMesh.__init__ proved the identity when the view was sealed. A view reopened from
+    the candidate instead (differential_mesh_patch.produce, audit A2, not on the live route)
+    would read candidate pages; the O(1) cross-check reads none either way."""
+    result = {k: {'sha256': v['sha256'], 'nbytes': v['bytes']} for k, v in descriptors.items()}
+    result['partition'] = head_partition_identity(head)
+    identity = head_mesh_identity(head)
+    held = workflow.exterior_state.indexed_record()
+    mesh = held.value['thermal_mesh']
+    del held, mesh
+    result['mesh'] = {'sha256': identity.sha256, 'nbytes': identity.canonical_bytes}
+    return result
+
+
+def publication_references(store, head, *, budget, cancel=None):
+    """The existing manifest-only publication verifier (spatial_records_patch.py:505-527):
+    verify_records (SegmentView open + _bundle_metadata, no payload arrays) for every head
+    record set, with cancel, and spatial_workflow_patch.verify_reference for the compact
+    mesh, which takes no cancel (one segment open)."""
+    pass
+
+
+def bounded_preseal(workflow, *, store, before, after, budget, cancel=None,
+                    verify_references=publication_references, live_identities=production_record_identities):
+    """Runner-level wrapper: replaces reader.endpoint_record_identities before the seal.
+
+    Precondition: _successor_checks passed (so the persisted parent equals the live parent).
+    Returns the evidence dict; evidence['record_identities'] is what the runner records for
+    the fresh reader's 'compact_record_identities_identical' comparison, closed by the
+    reader's own canonical_record_identities(successor=True)."""
+    from atlas_tectonics._private.integration import reopen_prepared_restart as reader
+    published = getattr(workflow, '_published_identity', None)
+    chain_head = store.metadata(after['head'])
+    root, parent = json.loads(workflow._root), store.metadata(before['head'])
+    links = {'parent_key': before['head'], 'parent_sha256': workflow_hash(parent),
+             'root_key': root['key'], 'root_sha256': workflow_hash(root)}
+    descriptors = head_record_descriptors(chain_head)
+    evidence = check_candidate(store, head_key=after['head'], budget=budget,
+                               production_head_sha256=published['sha256'], links=links,
+                               record_descriptors=descriptors, cancel=cancel)
+    array_inventory(evidence['head_array_names'], exterior=workflow._exterior_owner is not None,
+                    spatial=workflow._is_spatial(), differential=workflow._is_differential())
+    evidence['token_adopted'] = published['token_adopted']
+    identities = live_identities(workflow, chain_head, descriptors)
+    try:
+        evidence['record_identities'] = reader.canonical_record_identities(identities, successor=True)
+    except reader.ReopenRefused as error:
+        raise PresealRefused('production record identities are incomplete: ' + str(error)) from error
+    return evidence

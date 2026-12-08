@@ -12,7 +12,7 @@ Describe the problem, resulting behaviour and active route.
 ## Evidence
 
 - Exact checks actually run and their results:
-- Applicable final-candidate check and result under [CODING_SAFETY.md](../docs/CODING_SAFETY.md#before-every-commit):
+- Applicable final-candidate check and result under [CODING_SAFETY.md](https://github.com/Atlantispy/atlas/blob/remake/docs/CODING_SAFETY.md#before-every-commit):
 - Reader guide (tectonics/docs/how-it-works/) and method document updated, or not applicable:
 - Checks not run, missing dependencies and remaining assumptions:
 - Route guide/review inventory updated where wiring changed:

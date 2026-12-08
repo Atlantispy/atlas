@@ -1,73 +1,30 @@
-# R3 current local-law contract
+# Numerical foundations and local-law contracts
 
-## R4.3 variable-stress component (revision 34)
+This document collects the foundational cases and the later regional and
+thermomechanical contracts. Follow a section for its actual scope; component
+verification does not establish whole-generator or physical acceptance.
 
-The rectangular variable-viscosity MAC component uses normal stress at centres,
-shear stress at interior vertices, explicit full stress divergence and a
-zero-mean dynamic-pressure gauge. Native block-preconditioned GMRES and a small
-independent sparse-direct route share true returned-field diagnostics, not a
-constant-viscosity Laplacian substitution. Existing Tosi laws are evaluated at
-both stress supports and converged with updated-law Picard residuals. The
-[maintained plan](TECTONICS_PLAN.md#3cr4-3-variable-mechanics) is authoritative
-for collocation, units, tests and limits; the
-[execution contract](OPTIMISATION_REFERENCE.md#3cr4-3-execution) covers reuse.
-The optional new thermochemical mechanical mode preserves legacy descriptors
-and rejects unsupported damage evolution. R4.4 benchmark/combined acceptance is
-still outstanding; R4 remains IN_PROGRESS.
+- [Foundation case and numerical contract](#foundation-case-and-numerical-contract)
+- [W02 regional material transport and histories](#w02-regional)
+- [W01 coordinates, geometry and geological descriptions](#w01-coordinates)
+- [R4.1–R4.3 rectangular thermomechanics](#rectangular-thermomechanics-component-contracts)
+- [R3 local rheology and memory](#3cr3-physical-closure)
+- [R4.4 mature convection acceptance](#3cr4-4-convection)
 
 
-R4.2 review (dev29 / revision 33): see the [current scientific contract](TECTONICS_PLAN.md#3cr4-2-review) for conditioned diffusion, source products, clock precision and unchanged ongoing R4 scope. Historical sections below retain their dated meaning.
-
-
-## R4.1 addition — mechanical component, not full R4
-
-`stokes.py` defines the uniform MAC support, exact free-slip stencils, pressure
-nullspace augmentation and separable constant-coefficient velocity inverse.
-`stokes_execution.py` reuses source contexts, budgets/native-thread control and
-ArrayStore for prepared steady solves and lossless result restoration. Dynamic
-pressure, body-force signs and all-cell divergence are explicit. The reference
-sparse operator is assembled independently; no normal equations or dense inverse
-are substituted. Existing R3 laws and R1/R2 evidence are unchanged.
-
-See the [R4 continuation table](TECTONICS_PLAN.md#3cr4-progress) and
-[execution details](OPTIMISATION_REFERENCE.md#3cr4-1-execution). Heat/composition
-integration, variable viscosity/yielding and applicable convection benchmarks are
-still outstanding. Numerical component tests and visual QA do not close R4.
-
-Version `0.1.0.dev24`, [plan revision 28](TECTONICS_PLAN.md#3cr3-physical-closure),
-adds local constitutive and material-point memory calculations, not a solver.
-The original foundations and every retained case/test remain unchanged.
-[`physical_closure_r3.json`](../cases/physical_closure_r3.json) is the exact
-registration; the [execution reference](OPTIMISATION_REFERENCE.md#3cr3-execution)
-defines resource/reuse/storage behaviour. R4 has not started.
-
-Use `eII=sqrt(e:e/2)`. Tosi's plastic denominator uses `sqrt(2)*eII` and its
-harmonic mean has factor two; its linear controls are not passed through that
-mean. BF2023's plastic cap uses `sigma_y/(2*eII)`, with a separate prescribed
-strain-memory law. The code and decimal/scalar tests preserve these differences.
-Zero-rate/zero-healing limits are analytical; missing initial damage is an error.
-Do not infer a mantle law from the unchanged room-temperature material catalogue.
-
-The selected 1D no-flux length operator is an explicit Atlas extension. Its
-fixed-length modal/refinement tests do not certify a coupled localisation model.
-The local force convention is `rho_anomaly*g`; warm material has upward buoyancy
-under downward gravity. The printed-source sign/normalisation issue is recorded
-for R4 rather than hidden by a benchmark claim. Pressure-dependent yielding,
-elasticity, general creep and high-pressure phase laws remain unimplemented.
-
-# Historical review cleanup: scope at revision 27
-
-Version `0.1.0.dev23` changes interpreter-path handling and diagnostic presentation,
-not equations or their tolerances. The [maintained plan](TECTONICS_PLAN.md) revision
-27 and [execution reference](OPTIMISATION_REFERENCE.md#cleanup-execution) govern
-current scope. Older delivery statements below describe their dated increments.
+R4.1 constant mechanics, R4.2 thermochemical transport and R4.3 variable
+mechanics are separate components. R4.4 mature-reference and combined acceptance
+remains held and incomplete; the scientific-fidelity repair remains paused.
+Current delivery and holds belong to [current state](../../docs/CURRENT_STATE.md).
+The detailed contracts below and the [execution reference](OPTIMISATION_REFERENCE.md)
+retain their individual numerical and resource boundaries.
 
 # Foundation case and numerical contract
 
 **Current R2 extension (18 September 2026):** the original foundation contract
 below is preserved. Version `0.1.0.dev22` additionally supports the plate-independent
 precursor and bounded static W01 stage-5 sampler specified in
-[plan revision 26](TECTONICS_PLAN.md#3cr2-initial-state) and
+[initial sampling contract](W01_REGIONAL_WORKFLOW.md#3cr2-initial-state) and
 [`precursor_r2.json`](../cases/precursor_r2.json). This adds initial material-volume
 accounting and temperature samples, not E04 time integration, a constitutive law,
 a global disjoint dynamics mesh or accepted physical plate generation. R1's
@@ -153,6 +110,33 @@ The verification command inventories source/test/fixture bytes before and after,
 records interpreter and NumPy versions, and fails if there are skips, errors or
 source changes. This is local test evidence, not a tamper-proof attestation, a
 historical restart seal, physical acceptance or a performance benchmark.
+
+## First-remake evidence and limits
+
+The 16 September 2026 first-remake run on Linux x86_64/CPython 3.13.5/NumPy 2.3.5,
+with one numerical thread, passed 53 actual-kernel mathematical tests with no
+failures/errors/skips. [foundation-tests.json](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/foundation-tests.json)
+retains the structured environment and before/after source inventory; it is not
+a signature or performance record. A fresh relocated copy without bytecode
+produced the identical structured record and no bytecode. CPython 3.12 grammar
+parsing passed, which is not a 3.12 runtime test. Separate source-only checks
+passed 13 maps/41 paths and 31 tooling tests in that historical run.
+
+The implemented scope was rotations/boundary signs, periodic conservative
+thickness transport, analytical half-space cooling, uniform periodic difference
+flexure, explicit immutable parameter records and narrow verification. Dense
+real-space flexure and small-grid first/second-order refinement were independent
+controls. It did not complete W01–W04. Chunk/palette/sparse volumetric ideas were
+proposals, not a 3D storage layer, distributed solver, copied game code or external
+Minecraft/OpenVDB dependency.
+
+That run supplied no geological observations/calibration, world simulation,
+performance benchmark, old-checkpoint continuation, Windows/macOS/Python 3.12
+runtime, alternative NumPy, editable-install or large-memory qualification.
+Further/nonperiodic mechanics and physical realism remained unverified there.
+It imported no historical source-bound Atlas package and created no main-branch,
+synchronisation, background-execution or licensing authority. Later capabilities
+retain their own separate evidence; moving this account does not renew the run.
 
 ## Performance and memory scope
 
@@ -842,6 +826,7 @@ Primary method references:
 
 <a id="w01-boundaries"></a>
 
+<a id="w01-stage3"></a>
 ## W01 stage 3: static shared-boundary case
 
 `cases/w01_boundaries.json` defines scope and the existing geometry tolerances.
@@ -974,7 +959,9 @@ block restoration and remain distinct from an absent disposable snapshot.
 
 This is a static geometric capability. Global transport, plate evolution,
 material budgets, thermal evolution and predictive forces are not obtained by
-joining maps. W01 stages 4–8 and relevant later scientific packages remain.
+joining maps. The later [W01 sampler and regional workflow](W01_REGIONAL_WORKFLOW.md)
+are implemented within their declared bounds; global transport, plate evolution
+and predictive forces remain separate work.
 
 ### Independent references and checks
 
@@ -1112,7 +1099,8 @@ unless that association is explicitly declared.
 Fault dip is measured down from horizontal toward the named side of the directed
 trace. Faults and weak zones have declared depth ranges; no offset, slip, displaced
 layer stack, thermal source, weakness multiplication or generated tectonic force is
-inferred. Point/depth evaluation belongs to the remaining sampler and mechanisms.
+inferred. Point/depth evaluation belongs to the later [sampler](W01_REGIONAL_WORKFLOW.md#initial-condition-sampling)
+and supported mechanisms, not this static descriptor.
 
 Whole cases save through ArrayStore with their complete topology and geometry.
 The compressed canonical byte definition participates in exact identity. Restoration
@@ -1208,7 +1196,8 @@ or high-pressure profile because they fit the same Python schema.
 the selected library, combines quantities for property calculations only, and
 preserves separate W02 cohorts. It rejects unknown pores, a second pore correction
 and a differently bound library. It does not select a spatial province or change
-a layer's thickness: those remain stage 5 and later physical responsibilities.
+a layer's thickness: those belong to the [stage-5 sampler](W01_REGIONAL_WORKFLOW.md#initial-condition-sampling)
+and later physical mechanisms, respectively.
 
 The seven matrix recipes carry authored composition assumptions and do not infer
 soil texture, compaction, burial or water saturation. Unusual materials and
@@ -1324,3 +1313,724 @@ surface-neighbour counts, 12 closed orogens, 52 separately labelled areas and al
 R2 or any new thermal/mechanical evolution. Sources and decisions are referenced
 in the two maintained plan/optimisation documents and executable policy; no extra
 general planning page is introduced.
+
+## Rectangular thermomechanics: component contracts
+
+R4 is incomplete. R4.1 constant mechanics, R4.2 heat/binary transport, R4.3
+nonlinear mechanics and R4.4 mature-reference/combined acceptance have distinct
+obligations. CURRENT_STATE owns delivery and hold status. No component test count
+or short evolved example closes R4/W03/W07, starts R5, supplies planetary topology
+or explains Diadem landforms. Constant-property routes retain their original
+descriptors and scope when nonlinear modes are added.
+
+<a id="3cr4-1-mechanical-core"></a>
+
+### R4.1: equations, units and declared boundaries
+
+The solver implements `-grad(p)+eta*laplacian(v)+f=0`, `div(v)=0`, with **constant**
+positive viscosity. For this constant-coefficient incompressible case the vector
+Laplacian equals `div(2 eta e)`; for variable eta it does not. `StokesBox2D` uses
+x right and **z upward from the bottom** in metres, a uniform rectangular grid,
+and a named frame. It is not R2's inward depth or a transformed global patch.
+All four walls have zero normal velocity and zero normal derivative of tangential
+velocity (impermeable/free slip). No no-slip wall, traction, free surface, inflow
+or prescribed plate motion is silently approximated by this boundary selection.
+
+`PreparedStokes2D` requires the existing `DiffusiveScales` and an unclipped
+constant `RheologyProfile`. Dynamic pressure has a zero-domain-mean gauge; it is
+not absolute/lithostatic pressure and is not fed into a pressure-sensitive law.
+The force snapshot is explicitly supplied on the interior velocity faces in
+N/m^3. It is used once. The optional `face_force_from_density` helper declares
+arithmetic interpolation of a cell anomaly to those faces and constant Cartesian
+gravity; it does not insert reference density, infer gravity, remap arbitrary
+meshes or add a second slab traction. R3's Boussinesq response can provide that
+anomaly. Snapshot time/epoch/source describe the input; no time advance occurs.
+
+### Spatial discretisation and pressure compatibility
+
+Pressure occupies cell centres, u vertical faces and w horizontal faces. The
+zero normal boundary DOFs are eliminated. Face-centred finite-volume balances
+and centred differences produce `A=-laplacian`, `G=-D.T`. A constant pressure
+has zero gradient. It is fixed by a symmetric Lagrange-multiplier augmentation
+`[A,G,0;G.T,0,c;0,c.T,0]`, where `c=ones/sqrt(Np)`. **Every continuity equation is
+retained**; a pinned pressure is not used to discard a cell's divergence check.
+The multiplier is checked for compatibility and cannot conceal a mass source.
+
+The independent small sparse-direct and native iterative routes solve this same
+boundary problem; no dense inverse, independently solved physical tiles or silent
+fallback may replace it. Detailed solver/preconditioner construction, admission
+and measured costs belong to the
+[execution reference](OPTIMISATION_REFERENCE.md#3cr4-1-execution).
+
+<a id="3cr4-1-publication-review"></a>
+
+### R4.1: returned-SI acceptance
+
+Extreme arithmetic probes exposed a gap: the internal normalised solution
+could pass while the returned SI fields failed the same equations. A 2x2
+circulation with force `20 * smallest_positive_binary64` rounded to a nonzero
+velocity with a 20% force residual but reported zero. An arbitrary diffusivity
+reference of 1e22 with force 1e-200 and physical viscosity 1e100 also changed a
+normal, representable velocity by about 1.19%; diffusivity is not a parameter
+of this steady mechanical problem. Neither probe is an Earth-like mantle case. A related density-to-face-force
+probe found that rounding an unequal subnormal endpoint mean before multiplying
+gravity could introduce a 33% error in a normal final force. Shared-exponent
+interpolation now preserves the original half weights without that intermediate
+rounding; genuinely unrepresentable final forces still fail explicitly.
+
+The correction normalises original SI forces directly. It evaluates conversions
+with `U0 = F L^2/eta` and `P0 = F L` using binary mantissas/exponents, not rounded
+intermediate subnormal scale products. Every independent residual/work gate now
+checks the returned SI velocity and pressure, re-expressed against the original
+force. Accurate nonzero subnormals remain supported; inadequate final rounding
+is refused. No original residual or physical tolerance is raised. New records
+identify this publication contract; old snapshots retain their historical checks,
+source identities and bytes without being relabelled as newly validated.
+
+The correction is registered in [stokes_r4_1_review.json](../cases/stokes_r4_1_review.json).
+[Original review tests](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr4-1-review-tests.json) and
+[measurements](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr4-1-review-measurements.json) retain the old failures
+and corrected scope; this is implementation evidence, not geological validation.
+
+### R4.1: verification and visual scope
+
+The registered case is [`stokes_r4_1.json`](../cases/stokes_r4_1.json). Analytical
+forcing is differentiated from a continuous trigonometric streamfunction and
+independent pressure field, not computed by the discrete operator being tested.
+Square and unequal-spacing rectangular refinement, zero force, hydrostatics,
+checkerboard-pressure exclusion, sign reversal, superposition, SI scale
+invariance and warm-upward buoyancy are covered. Separate ghost/central-stencil
+momentum residuals, all-cell uncorrected divergence, pressure gauge and discrete
+work balance are checked even when MINRES returns success. The force-normalised
+residual tolerances are new R4.1 choices; no historical tolerance is changed.
+
+`tools/visual_stokes_r4_1.py` renders actual solved velocity/pressure/divergence,
+the explicitly **authored** temperature used to construct buoyancy, and continuous
+solution refinement. Face-to-centre averaging is display interpolation only;
+raw staggered arrays and provenance are retained. No temperature evolution or
+terrain is fabricated. Numerical acceptance, assistant visual inspection and
+Atlan's visual review remain distinct.
+
+The existing lossless ArrayStore stores complete steady problem/result records
+with source/runtime, frame, epoch, time, units, force provenance, scales and law.
+Restore does not run a solver or rebind an old record. **This steady result is not an evolving thermal/material checkpoint**; use the
+separate R4.2/R4.4 contracts for that claim.
+The recorded result explicitly carries `R4_complete=false`.
+
+<a id="3cr4-2-thermochemical"></a>
+
+### R4.2: equations, physical ownership and boundaries
+
+The [registered case](../cases/thermochemical_r4_2.json) specifies
+
+    rho0 cp [dT/dt + div(u T)] = k lap(T) + H,
+    dC/dt + div(u C) = 0,
+    rho' = -rho0 alpha (T-Tref) + delta_rho C,  f = rho' g.
+
+T is a cell-average absolute temperature; C is the volume fraction of ONE named
+constituent and 1-C is its complement. C is not a plate, material-cohort identity
+or formation age. The constant rho0 cp is the selected Boussinesq reference heat
+capacity, not an in-situ variable-density mass or latent enthalpy. All quantities
+are SI in an explicit x-right/z-up frame and named epoch. Extensive budgets are
+for one metre out-of-plane thickness. R2 inward depth is not renamed to z-up, and
+no full R2-to-W02 world/history conversion is implied.
+
+Constant positive k, rho0, cp and viscosity are required. The retained R3 thermal/
+compositional density anomaly feeds the reviewed mechanical solver once. Mechanical
+walls remain closed/free-slip. Thermal sides are insulating; top and bottom are
+either both fixed spatially uniform face temperatures or both insulating. A fixed
+face is half a cell width from its boundary-cell centre. No hidden periodicity,
+open material reservoir, compressibility, phase reaction or moving mesh is added.
+
+H is material internal heating plus an explicit nonnegative scalar/cell source,
+held constant for the supplied interval. It is integrated once over that interval.
+Dissipation, adiabatic heating and latent heat are not inferred or double-counted.
+Missing temperature, invalid composition, excessive density anomaly and unsupported
+rheology fail explicitly rather than acquiring arbitrary laws or zero defaults.
+
+### R4.2: numerical meaning and acceptance limits
+
+The normal step is Strang **D(dt/2)–A(dt)–D(dt/2)**. D is the exact time evolution
+of the **second-order discrete finite-volume** diffusion/source operator, not exact
+continuum diffusion. A reusable DCT-II in x and DST-II (fixed walls) or DCT-II
+(insulated) in z diagonalise this specific constant-coefficient rectangle. The
+nonnegative discrete eigenvalues are `4 kappa sin(pi*j/(2*n))^2 / h^2`, with j from
+0 to n-1 for insulation and 1 to n for fixed face values. A linear stationary
+thermal lift handles the fixed walls. Stable exponential/phi coefficients also
+integrate the source and time-mean boundary heat. This avoids an explicit parabolic
+CFL restriction and large-step Crank–Nicolson oscillations without changing the
+spatial stencil. Splitting error still needs time refinement: a stable large
+thermal step is NOT automatically an accurate coupled step.
+
+A is unsplit multidimensional MC-limited finite-volume transport with SSPRK2.
+Each shared face has one oriented transfer, used with opposite signs by neighbours.
+The two RK stages each solve the constant-viscosity buoyancy response from their
+own T/C fields; start-of-full-step velocity is not frozen by default. An explicitly
+supplied frozen MAC velocity is a separate kinematic reference experiment. RK
+velocities are labelled operator-split intermediates, not simultaneous final-state
+mechanics. The demonstration solves endpoint mechanics again before plotting it.
+
+The sufficient multidimensional outgoing-Courant bound is 1/2 (default 0.45),
+checked at BOTH Euler stages. Summing outgoing directions matters; taking only a
+maximum over axes would be unsafe. Divergence is checked on the actual velocities.
+A failure publishes no partial state and requires an explicitly smaller interval;
+there is no automatic substep, reduced-order route or material clipping. MC
+limiting is formally second order in smooth monotone regions and loses order near
+extrema/contacts. The compact-rotation test records observed errors/peak diffusion;
+it is not misreported as exact shape preservation or uniform second order.
+
+Raw C excursions within 64 binary64 epsilon are retained and reported, never
+renormalised or clipped; larger excursions reject the step. The primary constituent
+inventory residual is relative to its own amount, so a trace constituent is not
+hidden behind total domain volume. Because only C is independently stored, the
+relative precision of a vanishing 1-C is limited by subtraction near unity; both
+inventories and the raw bound excursions remain visible. No general multi-material
+cohort-advection completion is claimed by this binary pilot.
+
+Every accepted step checks returned endpoint heat against signed integrated outward
+boundary heat and source input. Composition and cell-local advective ledgers are
+checked independently of the update loop. Zero normal material flux is exact.
+Closed-to-material does not mean thermally insulated. Source/field/gauge/validity
+checks from the R4.1/R3 components are retained. Subnormal source products are
+combined before rounding where possible, and representable attenuated modal tails
+are not lost merely because an exponential coefficient underflows first.
+
+### R4.2: independent checks and restart
+
+Tests use an independent face-balance dense exponential, a separate boundary-heat
+integral, analytical diffusion modes, independent transport matrices, rotating
+Gauss-averaged compact data, and an independently derived 2x2 circulation mode
+coupled to high-accuracy DOP853 integration. The latter is an independent temporal
+reference, not a second Earth model. Timestep and spatial refinements remain
+separate. Test failures are not fixed by changing retained reference answers.
+
+Endpoint snapshots use the existing lossless ArrayStore and contain both fields,
+complete problem/epoch/source definitions, latest-step balances and parent IDs.
+A prior parent snapshot is not needed to decode or continue that state. Future
+forcing is still explicit caller input; this is not a stored future schedule or
+complete past flux/trajectory catalogue. Step objects expose both stage velocities
+and shared-face transfers for callers needing those records. Reopen/fresh-process
+continuation with the same source, policy and next forcing must reproduce exactly;
+changed source/policy is refused rather than silently rebinding a checkpoint.
+
+The real-output visual tool draws authored initial and genuinely evolved final
+T/C fields, their difference, separately solved endpoint velocity and conservation
+residuals. It retains numerical arrays, case/source identities and output hashes.
+Assistant visual inspection and user review are separate from numerical or physical
+acceptance. The 48-by-48, 40-step example is illustrative, not a calibrated Earth,
+Diadem or full Tosi convection case. No new plate geometry needs a globe render here.
+
+<a id="3cr4-2-review"></a>
+
+### R4.2: conditioned thermal arithmetic
+
+The insulated diffusion operator no longer uses the material's buoyancy reference
+as its numerical temperature offset. With zero thermal expansivity, changing that
+reference cannot change this physical experiment, but the old subtraction/FFT/
+addition could lose resolved field differences or fail heat accounting. Each
+insulated call now uses the midpoint of the supplied field range as an offset.
+The physical reference remains unchanged in the density law. These are deliberate
+conditioning probes, not claims of realistic 10^16 K mantle reference values.
+
+For short spectral intervals (maximum rate*dt <= 0.5), compute the field change
+with `expm1(-rate*dt)` and add it to the original field. The fixed-wall time-mean
+increment uses `phi1-1=-x*phi2` rather than subtracting near-ones. For larger
+attenuation retain the absolute decayed-field form to avoid cancellation of
+nearly all the original temperature. Both forms evaluate the same discrete
+exponential/source equation with the original spatial/time order. No rates,
+source, boundary values, physical durations or accepted tolerances are changed.
+The independent dense exponential and heated steady-parabola refinement checks
+cover both forms. Fixed-wall integrated heat remains independently evaluated.
+
+The weighted modal-source helper now combines exponents whenever the intermediate
+weight*dt is NONZERO subnormal as well as zero/overflowed. Rounding such a factor
+before multiplication by a large mode could otherwise change the final normal
+response by 33.3% in the registered arithmetic counterexample. The finite
+representable response agrees with direct Decimal products after correction.
+
+### R4.2: represented clock and integrated interval
+
+A merely increasing binary64 endpoint is insufficient: at epoch 10^16 s,
+requesting 3 s produces a representable clock increase of 4 s. Integration must
+not use 3 s while recording that it covered 4. New steps require the represented
+endpoint difference AND twice the represented thermal half-step to agree with
+the requested duration within `min(inventory_rtol,2e-11)` relative precision.
+Inadequate intervals fail BEFORE any evolution, not by altering dt silently.
+This is a numerical precision guard, not a finest temporal resolution or an
+inferred geological timestep. An explicit suitable epoch/interval is the caller's
+choice. Ordinary 4096-step non-bit-exact clock sequences remain supported.
+
+`publication_contract=atlas.thermochemical-conditioned-diffusion-and-clock.v1`
+labels new records. Earlier snapshots still decode with exactly their original
+identity, metadata and arrays, without acquiring the new guarantee. Changed
+source/execution identity still prevents an unrequested restart rebind.
+The method's finite-volume/Strang equations retain their existing identifier;
+source/version and the publication contract identify these arithmetic changes.
+
+[thermochemical_review_r4_2.json](../cases/thermochemical_review_r4_2.json)
+retains reference-invariance, short fixed-wall/source/epoch probes, historical
+restoration and changed-source refusal. Insulated variance decay, transpose and
+complement covariance, source and heated-conduction controls verify the declared
+PDE, not mature convection. [Execution and original review evidence](OPTIMISATION_REFERENCE.md#3cr4-2-review-execution)
+retain exact scope and costs; no old reference answer or PB2002 record is replaced.
+
+<a id="3cr4-3-variable-mechanics"></a>
+
+### R4.3: full symmetric stress
+
+The existing uniform staggered rectangle, zero normal wall velocity, zero wall
+shear traction and zero-domain-mean dynamic-pressure gauge are retained. Normal
+strains/stresses are cell-centred; engineering shear `gamma=du/dz+dw/dx` and
+`tau_xz=eta_vertex*gamma` are at interior vertices. Normal stresses are
+`tau_xx=2*eta_cell*du/dx`, `tau_zz=2*eta_cell*dw/dz`. The discretised equation is
+`-grad(p)+div(2*eta*e)+f=0`, `div(v)=0`. No reference density/gravity is counted
+twice and dynamic pressure is not sent to an absolute-pressure material law.
+
+The positive velocity block is
+`A=2*Bx.T*eta_cell*Bx+2*Bz.T*eta_cell*Bz+S.T*eta_vertex*S`.
+The independent padded stress-divergence stencil and this native sparse derivative
+assembly are separately tested. The pressure gradient is the negative divergence
+adjoint; the existing gauge augmentation preserves every continuity equation.
+For constant viscosity the divergence-free solution agrees with R4.1, while
+variable viscosity includes the coefficient-gradient and cross-derivative terms
+that an `eta*laplacian(v)` substitution would lose.
+
+`PreparedVariableStokes2D.solve` accepts explicit positive SI viscosity at both
+stress supports; it does not invent an average for a discontinuous supplied field.
+`solve_rheology` evaluates the unchanged R3 constant/Tosi profiles. Cell temperature
+is supplied; interior-vertex temperature is the arithmetic mean of four adjacent
+cells. At each stress support, missing strain tensor components are reconstructed
+with symmetric local arithmetic averages, then `eII=sqrt(e:e/2)` is evaluated.
+This is a named second-order collocation rule for resolved smooth fields, not a
+proof of interface, subcell shear-band or mesh-independent localisation accuracy.
+Depth is measured down from the top using the separate R3 depth normalisation.
+
+### R4.3: current-law and returned-field acceptance
+
+Picard iterations solve with lagged viscosity, evaluate viscosity again from the
+new velocity and check the **true updated-law** force residual and maximum
+log-viscosity change. Default full relaxation is explicit; any alternative fixed
+relaxation enters the policy/identity. Tosi's factor-two harmonic combination and
+Frobenius plastic denominator remain unchanged, including their zero-rate limits.
+No minimum strain rate, hidden yield cap or new viscosity floor is introduced.
+Optional existing R3 viscosity bounds remain explicit and return clipping masks.
+
+Default linear GMRES tolerance is `1e-12`; the true normalised momentum gate is
+`1e-9`, continuity `1e-10`, pressure-mean gauge `1e-12`, work balance `1e-9`, and
+log-viscosity change `1e-8`. These are registered R4.3 numerical policies, not
+relaxations of R4.1/R4.2 controls. Maximum iteration counts and a finite contrast
+admission envelope do not guarantee convergence for every allowed input. Failure
+raises an error; it neither publishes a lagged solution nor changes the law,
+mesh, tolerances or solver route. The final test uses the actual rounded returned
+SI velocity, pressure and viscosity with the rheology re-evaluated at that velocity.
+Independent stress, divergence, gauge and mechanical-work checks remain distinct.
+
+The selected BF model is available for a separate mechanical snapshot **only with
+explicit frozen damage**. This neither clips the raw history nor advances/heals
+it. The two-field evolving state has no damage field, so BF coupling is refused,
+not filled by implicit zeroes. General damage advection, 2D/3D physical-length
+regularisation and coupled localisation still need their own selected extension.
+
+### R4.3: explicit thermochemical coupling
+
+`ThermochemicalProblem(..., mechanical_mode='variable-r4.3')` explicitly enables
+constant/Tosi mechanical feedback through `PreparedThermochemical2D`, which accepts
+`nonlinear_policy=NonlinearStokesPolicy(...)`. Both RK transport stages must
+converge their own current temperature-dependent/yielding mechanics before the
+shared-face transfers are accepted. A nonlinear failure or failed second-stage
+Courant check publishes no endpoint. The existing Strang split, discrete thermal
+exponential, MC/SSPRK2 transport, clock, source/boundary heat and binary-inventory
+checks are unchanged. Composition affects buoyancy, not an invented strength law.
+Thermal conductivity/capacity are still constant and the domain is still closed.
+
+The default `constant-r4.2` contract deliberately retains its old variable-law
+refusal and canonical descriptor. New records retain both stage solution IDs,
+true diagnostics, policy and iteration counts, while the accepted endpoint has
+its own time and identity. Stored stage velocities are not relabelled as the final
+simultaneous flow; visualisation re-solves the endpoint when it displays that flow.
+Snapshots decode without a chain of parent deltas, but are not complete archived
+trajectories or future forcing schedules. Restart requires the same recorded
+source and policy; old source states do not silently rebind.
+
+### R4.3: independent evidence and limits
+
+The new checks reuse **T08 mechanics**, **T09 strength** (not free-surface or
+localisation completion), applicable T05/T14/T15 and the existing PT families.
+An independent rectangular streamfunction/pressure with analytically differentiated
+exponential viscosity verifies second-order space refinement. A 2x2 continuity
+reduction gives an independently written scalar Tosi root; an eight-variable ODE
+combines that root with independent transport/heat matrices to check nonlinear
+coupled time refinement. Sharp coefficient, hydrostatic, axis-transposition,
+pressure-checkerboard, work, constant-limit and refusal tests complement them.
+
+Primary corroboration uses PETSc's DMStag variable-coefficient example and official
+SciPy solver documentation; no external implementation is copied. The unchanged
+R3 source register remains authoritative for rheological formulas. The benchmark
+and visual controls are synthetic, not tuned to PB2002 holdouts or Diadem output.
+Bounded direct/iterative and repeated-preparation measurements report actual costs,
+not a universal performance claim. Details belong in the
+[maintained execution reference](OPTIMISATION_REFERENCE.md#3cr4-3-execution).
+
+Post-stage actual-code visual QA is required. This increment renders solved flow,
+viscosity, continuous reduction relative to the zero-rate law, pressure, nonlinear
+residuals, independent refinement and short coupled evolution. It retains raw
+arrays and source identities. A continuous viscosity reduction is not falsely
+labelled as a discrete yielded-region map. Rendering and assistant inspection
+remain separate from Atlan's visual review and physical acceptance.
+
+<a id="3cr3-physical-closure"></a>
+<a id="3cr3-stress-hardening"></a>
+
+## Local rheology, memory and physical length
+
+[physical_closure_r3.json](../cases/physical_closure_r3.json) registers the selected
+local laws and 1D length primitive. These are array kernels with independent
+numerical tests, not a Stokes/convection solution. Exact access limits and source
+identities remain in that case; [execution](OPTIMISATION_REFERENCE.md#3cr3-execution)
+owns batching, resources, source-sensitive reuse, storage and obtained measurements.
+
+### Selected local models
+
+The order is the constant-viscosity analytical control, the Tosi et al. (2015)
+local-law benchmark family, then the Becker & Fuchs (2023) strain-memory family
+with a damage-free control. The full published methods and relevant parameter
+tables were read before implementation. The exact locations, access limits and
+primary-repository corroboration are recorded in the case file. No publication
+PDF, ASPECT/CitcomS source, new PB2002 data or new dependency is bundled.
+
+For the Tosi reference, `e = (grad(u) + grad(u).T)/2`,
+`eII = sqrt(e:e/2)` and `q = sqrt(2)*eII`. The implemented local formulae are
+
+```
+L = exp(-log(contrast_T)*T + log(contrast_z)*z)
+P = eta_star + sigma_Y/q
+eta = 2/(1/L + 1/P)
+```
+
+The Frobenius norm in `P` and factor **two** in the harmonic mean follow the
+source; neither is silently replaced by a conventional yield cap. Table-1 cases
+1 and 3 use `L` directly. Cases 2, 4 and 5a use the harmonic law, with the named
+source values. At zero strain rate and positive sigma_Y its viscosity tends to
+`2*L`; zero-stress variants have their separate analytical limit. Case 5b's
+periodic-regime survey and all Nusselt/velocity convection comparisons are **not**
+run or accepted here. Sources: [Tosi et al., equations 6–10 and Table 1](https://doi.org/10.1002/2015GC005807).
+
+For the selected BF2023 **model-19 local-law subset**, define
+
+```
+eta_T = eta0*exp(E/(T+1) - E/2)
+f = 1 - Gamma*min(d,dcrit)/dcrit
+sigma_y = (a+b*z)*f
+eta = min(eta_T, sigma_y/(2*eII))
+h(T) = B*exp(-Ed/(T+1) + Ed/2)
+D_t d = eII - h*d
+```
+
+The registered values are E=40, eta0=1, a=1e6, b=1.51e7, dcrit=10, Gamma=0.9,
+Ed=46.1 and B=2.44e9. Gamma=0 supplies the damage-free control. This reproduces
+local equations 6–8 and their table values, **not** the paper's full spherical
+experiment. Asthenospheric/melt multipliers, continental rafts, empirical 0.1
+time rescaling and unspecified absolute viscosity-clipping bounds are absent,
+not hidden defaults. This family is not relabelled microphysical grain damage.
+Source: [Becker & Fuchs, section 2.3, equations 6–8 and Table 1](https://doi.org/10.1029/2023GC011179).
+
+Damage is an unbounded strain-like history within an explicit computational
+limit. Only its **strength effect** saturates; stored damage above dcrit is not
+clipped away. Initial damage must be supplied explicitly, including a deliberate
+zero. For constant strain rate and temperature over one supplied interval,
+`d_new = d*exp(-h*dt) + eII/h*(1-exp(-h*dt))` is evaluated with stable small-h
+limits. This is not a spatial advection method or exact integration for varying
+thermal/mechanical fields. Existing W02 histories are not silently converted.
+
+### Units, force ownership and boundary conventions
+
+Local rheology inputs use T,z in [0,1], with finite parameter/rate/history
+limits and binary64 arithmetic. SI conversion requires a named `DiffusiveScales`:
+`t0=L^2/kappa`, `u0=kappa/L`, `stress0=eta_ref/t0` and `rate0=1/t0`.
+The **diffusive length and depth normalisation are separate required quantities**
+(radius versus layer thickness must not be conflated). The 20°C material library
+is unchanged and is never extrapolated into these phenomenological laws.
+Optional viscosity bounds are explicit numerical choices; every clipped point
+is reported, and no floor is treated as measured strength or localisation length.
+
+The local thermochemical reference is the selected constant-property Boussinesq
+approximation, with `rho'=-rho0*alpha*(T-Tref)+delta_rho*C`, `f=rho'*g`,
+`q=-k*grad(T)` and reference heat capacity `rho0*cp`. Each SI material profile
+names its source and validity interval. C is a supplied volume fraction in
+[0,1], not a renamed plate or provenance ID. The R4 Tosi control has C=0, no
+compositional strength multiplier and H=0. A future continental-strength model
+requires its own explicit profile; the BF continental-raft extension is not
+silently selected. The viscous stress/dissipation helper takes a traceless
+symmetric strain tensor; it refuses compressible input rather than inventing a
+bulk law or hiding divergence by automatic trace removal.
+
+The pressure variable for the initial R4 box is dynamic pressure with an
+Atlas-selected zero-domain-mean gauge. It is **not** fed into the depth-only
+BF yield law, a high-pressure EOS or a tensile/friction law. Free-slip, impermeable
+walls, fixed top/bottom temperatures and insulated sides are selected for the
+Tosi unit box. These choices apply to the named rectangular reference. Body-force density owns thermal/compositional buoyancy once; no extra
+slab-pull traction, prescribed plate motion, latent heat or adiabatic work is
+added. Viscous dissipation can be computed separately and included only through
+the explicit heat-source argument when that approximation is selected.
+
+**Source-convention issue retained:** the printed Tosi momentum equation's
+right-hand-side sign with its stated upward unit vector does not directly match
+Atlas's `-grad(p)+div(tau)+rho'*g=0` body-force convention. The density/gravity
+implementation in the tagged ASPECT benchmark was checked and supports warm
+upward buoyancy. This is not an author-confirmed erratum. The case records the
+three exact ASPECT file identities. Full R4 acceptance must verify assembly signs, tensor factors,
+pressure normalisation and the full numerical benchmark before claiming its
+convection solution reproduces the paper. R3 local-law tests do not settle a
+future PDE comparison by omission.
+
+### Fixed length and localisation limits
+
+An **explicit Atlas-selected extension**, separate from both published local
+controls, solves `d_bar - ell^2*d_bar_xx = d` on a 1D cell-centred uniform support
+with zero normal gradient at its ends. The positive physical ell does not change
+with mesh size. The banded SPD operator is tested against independent dense and
+analytic modal solutions, including second-order refinement at fixed ell,
+constant preservation, integral preservation and non-negativity. Its linear
+factorisation is reused; no dense inverse, numerical viscosity floor or repeated
+mutation of raw history is used as a substitute for a physical length.
+
+**This operator verification is not a mesh-independent coupled localisation
+result.** The primitive is optional and never silently alters the BF reference
+input. Raw history and a strength-driving filtered field must remain distinct.
+A 2D/3D coupled shear-band model, its boundary behaviour and a physically justified
+length require R4/R5 verification before localisation is claimed. The first R4
+control is constant viscosity, followed by the unchanged Tosi local laws; it does
+not depend on pretending this later gate is already passed.
+
+### Returned arithmetic is part of the contract
+
+The numerical-hardening review found that
+`stress_and_dissipation()` could return zero heat after squaring a tiny strain
+rate even when the final heat rate was representable. For viscosity 1e100 and
+strain diag(1e-170, -1e-170), the previous zero is replaced by approximately
+4e-240 in the caller's consistent units. This is an extreme arithmetic test,
+not an observed failure of a mantle-scale simulation.
+
+The equations remain `tau = 2*eta*e`, `Q = tau:e = 2*eta*sum(e_ij^2)`.
+Mantissa/exponent evaluation avoids premature overflow/underflow in `2*eta`,
+`e^2` and the strain invariant. Each component of tau is evaluated independently;
+Q is summed at a power-of-two-normalised scale before final range conversion.
+Finite subnormal results are retained. A non-zero physical result that rounds to
+zero, or a result outside finite binary64 range, is refused explicitly. Zero
+strain is still a valid zero response. Symmetry and tracelessness use the existing
+64-epsilon relative criterion in normalised coordinates; no physical tolerance,
+source data, constitutive parameter or original test is changed.
+
+
+Independent exact-float Decimal contraction, subnormal/overflow cases, 3D
+invariants, broadcasting, detached ownership and resource refusals support the
+arithmetic checks; they do not calibrate a mantle model. Historical results are
+not repinned. Zero strain remains a valid zero response.
+
+<a id="3cr4-4-convection"></a>
+
+## Mature convection and combined R4 acceptance
+
+The [registered convection contract](../cases/convection_r4_4.json) defines the
+applicable reference, maturity and independent adequacy gates. R4.4 remains held
+and incomplete. Component verification and bounded probes cannot satisfy the
+following campaign requirements.
+
+### Reference cases, conventions and source scope
+
+The primary reference remains **Tosi et al. (2015), A community benchmark for
+viscoplastic thermal convection in a 2-D square box**, DOI
+`10.1002/2015GC005807`, equations 1–21 and Tables 1–2. Case definitions include
+1–4, periodic case 5a and **all 21 separately identified case-5b yield values
+3.0 through 5.0 at spacing 0.1**. These are 26 configurations, not 26 completed
+runs. Case 5b remains applicable, and its exact supplementary data was supplied
+and integrated on 22 September 2026. The main reference file contains 490 numerical entries for ten codes solving the
+full two-dimensional viscosity problem: 470 individually transcribed Table 2
+cells, plus 20 case-1 viscosity-limit entries obtained by applying the two exact
+boundary values in its footnote to each code.
+MC3D is explicitly excluded from this particular comparison envelope because
+its viscosity is laterally averaged, a different equation system discussed in
+the paper; the exclusion is not based on Atlas output.
+
+Reference policy **v2 (22 September 2026)** explicitly adopts `Phi/Ra` for the
+case-5a extrema, while preserving Table 2's printed `Phi` labels and numbers.
+This is a derived project interpretation, **not an author-confirmed erratum**:
+the periodic heat/work identity rules out a raw-Phi reading in all ten columns,
+and ASPECT 3.0.0 explicitly compares raw dissipation divided by 100 with work.
+The analyser now feeds both raw and already-scaled extrema through its periodic
+report and compares the scaled channel without dividing it a second time.
+No tolerances or maturity gates changed; the derivation and source links are in
+the case contract and [bounded evidence](W01_REGIONAL_WORKFLOW.md#bounded-shape-validation-and-limits).
+
+The case-5b source-data blocker is now resolved. The owner supplied Supporting
+Information S1; the source-bound `cases/tosi_case5b_reference.json` retains all
+626 reported numerical pairs in Tables S14-S23, their printed decimal precision,
+code, yield, mesh, source page, upright/italic steady/periodic classification and
+explicit dashes. Two independent text extractors agreed on every pair and dash;
+the introduction and all ten table pages were also visually checked. No source
+figures or article prose are redistributed. The original separate rights remain.
+
+Comparison selects each same-equation code's finest published column at the exact
+yield **before examining Atlas output**, with no coarser-column fallback for a
+dash or unreported yield. All selected rows are retained and partitioned by their
+printed regime; unlike regimes are never pooled. The diagnosed Atlas regime must
+have published support, and any disagreement remains explicit in the report.
+At yield 3.8, for example, GAIA's finest entry is steady while eight others are
+periodic. This is a **finest-published envelope, not an exact-grid error bound**:
+source methods and meshes differ. Independent Atlas mesh/time/nonlinear adequacy
+is still mandatory, and all three studies' finest representatives must agree on
+the physical regime. Both ten-cycle mean Nu extrema enter periodic comparison
+and adequacy; global extrema alone cannot substitute for those means.
+
+Tables S14-S22 supply nine same-equation contributors, not necessarily a result
+at every mesh/yield. ELEFANT is absent. MC3D's different-law S23 is retained for
+provenance but excluded from comparison. Cases 1-5a still require all ten named
+Table 2 contributors. Neither absent values nor source deletion can silently
+shrink the requirements: genuine source absences remain visible, and changed
+reference bytes fail the pinned identity check. Runner identities bind both the
+reference data and comparator; old trajectories are not automatically repinned.
+Runtime analysis reads the small JSON, not the PDF, and has no PDF-library
+dependency. No tolerance was widened and no mature R4.4 trajectory was completed
+by this source integration. The held campaign remains incomplete.
+
+The unit square is embedded in positive SI-valued controls with dimensionless
+`theta = T_K - 1`, unit diffusivity, and `Ra=100`. This is a numerical embedding,
+not Earth calibration. Initial temperatures are exact cell averages of equation
+11, including both trigonometric integration factors. Bottom/top theta are 1/0;
+sidewalls are insulating and velocity walls are impermeable/free-slip. Zero
+composition and zero additional heating are explicit. The retained R3 warm-upward
+force convention remains unchanged; no new erratum is asserted for the printed
+momentum-sign issue. Changing source cannot rebind an old trajectory automatically.
+
+### Independent simultaneous endpoint diagnostics
+
+`convection_benchmark.py` re-solves each sampled **accepted endpoint** before
+reporting its flow. The two stored RK-stage velocities are not relabelled as that
+endpoint. State, force, temperature, rheology, box, time, scaling and clipping
+checks bind the new diagnostic to the actual endpoint result.
+
+The diagnostic set includes mean temperature, instantaneous top/bottom Nusselt
+numbers, domain and surface RMS velocity, **signed** maximum horizontal surface
+velocity, boundary-inclusive sampled viscosity extrema, work, raw dissipation,
+`Phi/Ra`, percentage work/dissipation discrepancy, divergence and temperature
+bounds. Surface absolute speed and stress-support-only viscosity extrema remain
+separate additional channels. The half-cell wall flux is instantaneous, not the
+interval-integrated boundary heat in the transport ledger.
+
+MAC dual-volume quadrature is used for RMS velocity. Normal-strain dissipation
+is reconstructed at cell centres and shear dissipation at vertices, independently
+of the solver's acceptance scalar. The work quadrature uses cell temperature and
+centred vertical face velocity. Surface tangential velocity and normal strains
+use the nearest interior row; free-slip wall shear is zero. Wall rheology uses
+exact fixed-wall temperatures and depth, not adjacent cell temperatures mislabeled
+as boundary values. These are declared smooth-field, second-order reconstructions;
+they do not find unobserved subcell extrema or prove shear-band resolution.
+
+### Predeclared maturity and adequacy gates
+
+The JSON contract was saved before the new long trajectories. Its multi-code
+reference envelope for Table 2 is the minimum/maximum of all ten applicable
+reported values, expanded by 0.5% for rounding/discretisation. The explicit v2
+case-specific contributor and normalisation correction above does not change
+that margin. This is not a statistical confidence
+interval and is only one necessary gate. The published paper does not supply all
+of the following universal stopping tolerances; they are Atlas's explicit
+numerical acceptance choices, not quotations from the paper.
+
+For steady flow: minimum dimensionless time 0.1, a final window of 0.05 with at
+least 101 samples, all ten diagnostic ranges no greater than `1e-4` relative
+(with a separate `1e-8` absolute scale), saved temperature-field change no greater
+than `1e-4`, and top/bottom heat-flux imbalance no greater than `1e-3`. A finite
+sample series cannot prove absence of all between-sample oscillations. A sampled
+endpoint must actually match the saved final state for the mature-regime gate.
+
+For periodic flow: ten complete cycles, at least 100 diagnostic samples per
+period, stable periods and extrema within 1%, and temperature fields compared
+phase-by-phase over the complete cycles with a 1% absolute dimensionless-field
+tolerance. Field archives must themselves resolve each period; densely sampled
+scalar diagnostics cannot hide sparse stored fields. Case 5b reports **both**
+mean cycle minima and maxima, averaged over ten complete cycles, as requested by
+the paper. Phase interpolation is a diagnostic only, never an evolved state.
+
+Matched mature-regime adequacy uses meshes 32/64/128, timestep factors 1/0.5/0.25,
+and nonlinear tolerance factors 1/0.1/0.01. Finest-pair relative diagnostic-change
+gates are respectively 1%, 0.5% and 0.1%, with decreasing, monotone changes or an
+explicit unresolved result. Roundoff-level identical values are not assigned an
+invented convergence order. Small-grid/transient studies are explicitly exploratory
+and cannot satisfy these full-run gates. Tightening includes linear, true momentum
+and viscosity-change tolerances together. Non-varied controls and regime/source
+identity must match; one endpoint comparison cannot establish adequacy.
+
+`analyse_convection_r4_4.py` verifies actual saved trajectories and reports these
+separate gates. `assess_convection_suite_r4_4.py` requires actual three-run studies
+for every applicable configuration, reference agreement, conservation/work and
+mature-regime checks, actual-code visual inspection, plus a full regression and
+bounded resource record bound to the exact current source inventory. Missing or
+ambiguous evidence cannot become PASS. The campaign example deliberately has
+empty study lists and therefore reports INCOMPLETE_R4_4. Passing these numerical
+gates would still not establish Earth/Diadem validity or global tectonic realism.
+
+### Accepted execution and remaining evidence
+
+The [R4.4 execution contract](OPTIMISATION_REFERENCE.md#3cr4-4-execution) owns the
+fixed future schedule, finite total-step envelope, explicit iteration allowance,
+resource limits and recovery protocol. No automatic timestep shrinkage, tolerance
+relaxation, viscosity floor, alternate-solver fallback or unconverged endpoint is
+allowed. Both stages retain current-law and whole-step heat/inventory acceptance.
+Accepted states, exact input/source/runtime identities, stage records, balances
+and endpoint diagnostics remain bound together. Transactions precede exclusive
+atomic receipt publication; changed source/case/future schedule/runtime refuses.
+Hard-kill claims are not automatically removed. Failure/cancellation preserves
+the last accepted state without publishing a partial endpoint. Relocated-source,
+store-copy and fresh-process recovery must preserve these contracts.
+
+The fixed-temperature advection correction uses reflected-wall MC slopes capped
+by wall jump in both RK stages and the independent NumPy formulation. Insulating
+walls and composition retain their reconstruction. Periodic evidence must reach
+the endpoint; final-complete-cycle phase-matched temperature arrays must share the
+run's source/configuration/receipt. Nested mesh means restrict to common coarse
+cells; time/nonlinear studies retain identical support. Existing axis tolerances
+and non-monotonicity rules remain; missing/undersampled data is INCOMPLETE, never
+scalar-only acceptance. Bounded preflight, sampling/cadence controls, advisory Courant ceilings and retained
+sidecar limits belong to the execution reference. They do not replace evidence or
+guarantee a safe future step.
+
+[The dev40 assessment](OPTIMISATION_REFERENCE.md#adaptive-accuracy-and-assessment-limits) retains
+the frozen-field spatial-error finding, short corrected-timestep comparison,
+unresolved domain-RMS reference miss and rejected stress-support reconstruction.
+Those probes are not mature coupled adequacy. Source-bound re-equilibration,
+registered mature mesh/time/nonlinear studies, all applicable case/regime
+comparisons and assembled regression/resource/recovery/visual evidence remain
+required. Case-5b source acquisition is resolved; its full regime/reference
+comparison is not. Do not extend a failed coarse-grid result merely by adding
+steps, silently rebind old states or run a campaign through known reference
+blockers. No unit-test pass, finite run, attractive plot or R4.3 result closes R4.4.
+
+<a id="3cr4-4-native-mechanics"></a>
+<a id="3cr4-4-intra-step-guess"></a>
+<a id="3cr4-4-exact-source-verification"></a>
+<a id="3cr4-4-sparse-template"></a>
+<a id="3cr4-4-anderson"></a>
+<a id="3cr4-4-cross-step-start"></a>
+<a id="3cr4-4-preconditioner-reuse"></a>
+
+### Numerical-policy and execution boundaries
+
+Exact [native action](OPTIMISATION_REFERENCE.md#3cr4-4-native-execution),
+[intra-step guesses](OPTIMISATION_REFERENCE.md#3cr4-4-intra-step-guess-execution),
+[source verification](OPTIMISATION_REFERENCE.md#3cr4-4-source-verification-execution),
+[sparse templates](OPTIMISATION_REFERENCE.md#3cr4-4-sparse-template-execution),
+[Anderson](OPTIMISATION_REFERENCE.md#3cr4-4-anderson-execution),
+[cross-step starts](OPTIMISATION_REFERENCE.md#3cr4-4-cross-step-start-execution) and
+[preconditioner reuse](OPTIMISATION_REFERENCE.md#3cr4-4-preconditioner-reuse-execution)
+retain their detailed policy, identity, memory, refusal and measured-cost contracts
+at those existing destinations. They do not change physical laws or confer mature
+acceptance.
+
+Full current stress, returned-SI residuals, binary64 and physical thresholds remain
+binding. Starting guesses are inputs, never accepted solutions; current forcing
+and law must be re-evaluated. Only accepted physical steps may publish successor
+state. Operator-split stage flow is not simultaneous endpoint flow. Policies cannot
+silently change physical laws, bypass current-law convergence, retry a failed solve
+or migrate changed-source/policy trajectories. Exact algorithm parameters and
+ownership/refusal controls have their single home at the execution links above.

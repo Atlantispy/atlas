@@ -1,8 +1,6 @@
 # Complete tectonics integration plan
 
-Scope and reader-status reconciliation: 28 October 2026. **WORKING NON-CANON.**
-This plan contains completed component work as well as unfinished integration;
-its requirements are not evidence that the full generator is implemented.
+28 September 2026. **Forward plan with separately documented delivered slices.**
 
 This is the forward integration scope for finishing the tectonics generator.
 It replaces the narrower interpretation of W12 completion and the provisional
@@ -10,15 +8,13 @@ B2 implementation order. [W12_ASSEMBLY.md](W12_ASSEMBLY.md) remains the record o
 what actually exists. [CURRENT_STATE.md](../../docs/CURRENT_STATE.md) remains the
 single progress summary; do not maintain another competing status ledger here.
 
-Execution follows the current owner records and applicable holds. The old
-instruction to stop before I04 is superseded: I04/I05 components and subsequent
-regional integration and optimisation work exist. Completion still requires the
-joins and physical acceptance described below. Use the
-[current checkpoint](../../docs/CURRENT_STATE.md) and
-[programme issue](https://github.com/Atlantispy/atlas/issues/3) for the remaining
-work; do not infer that every numbered assignment is unstarted or complete.
-This documentation update authorises no simulation, changes no numerical gate
-and does not alter in-flight source or run ownership.
+This document defines integration obligations, not execution authority or a second
+status log. [Current state](../../docs/CURRENT_STATE.md) identifies delivered scope
+and remaining holds; the affected owner's accepted source and run controls govern
+an actual assignment. A completed prerequisite does not authorise its successors.
+No installation, held R4.4 run, full-world campaign or change to an in-flight brief
+follows from this plan. Keep private coordination and live run controls outside
+public documentation.
 
 ## 1. The outcome we must deliver
 
@@ -30,10 +26,13 @@ tectonic vertical response must describe **the same evolved world**. Supported
 regional detail must derive from that world and return its accounted consequences,
 not exist as unrelated demonstration arrays.
 
-Atlas 1.0 can still deliver a fixed point in time. A represented tectonic history
-is an internal means of obtaining a consistent snapshot, not a requirement that
-the user manually author every timestep. Conversely, merely preparing starting
-conditions or exporting each solver's results does not satisfy this outcome.
+The user chooses the planet radius, global process resolution, regional detail,
+physical parameters and geological duration within a documented range. Run the
+history automatically and return the requested epoch. Record the settings,
+physical scales actually resolved, accuracy and cost. A change of display sampling
+uses that same history. The release must demonstrate a long history at the
+[reference planetary workload](#8-performance-and-growth-are-part-of-implementation)
+as well as useful changes of scale, resolution and physical inputs.
 
 Required user routes:
 
@@ -48,9 +47,11 @@ Required user routes:
 5. **Consume:** geology, terrain and other modules can use typed, spatially and
    temporally compatible outputs without reverse-engineering internal arrays.
 
-Whole-sphere **coarse tectonic** generation and supported regional detail are part
-of this completion target. Regional examples alone cannot close it. This does
-not promise global metre-scale mechanics or a particular planetary run time.
+The whole sphere evolves, with detailed mechanics where the physics requires it.
+State the supported range of each control and identify the limiting physical,
+numerical or resource condition for a request outside it. The user chooses any
+revised settings. The [steps to completion](#dependencies-and-sensible-parallel-work)
+give the route from the current foundations to that usable module.
 
 ## 2. Scope and scientific ownership
 
@@ -77,7 +78,7 @@ selected physical model, not a visual repair. Self-organising global mantle
 convection and spontaneous initiation of every fault remain outside this target;
 this does not waive the causal-generation requirement.
 
-For Diadem-specific generation, retain the existing project/source/canon admission
+For Diadem-specific generation, retain the existing project/source admission
 block until compatible approved inputs are available. Public synthetic controls
 are not permission to create replacement Diadem geography.
 
@@ -85,7 +86,11 @@ are not permission to create replacement Diadem geography.
 
 W-numbers identify responsibilities, **not twelve operations to run serially**.
 Existing code is reusable only inside its stated physical and geometric envelope.
-The table distinguishes connection work from genuinely new modelling.
+The table records the W-source baseline and its integration requirements, rather
+than declaring all of those connections still absent. I02's bounded lifecycle,
+I03's prescribed-history geometry and the reduced I04/I05 joins have their own
+implemented scopes and limits in the stage owners below. The table distinguishes
+connection work from genuinely new modelling; current delivery stays in CURRENT_STATE.
 
 | Existing area | Reuse | Remaining integration or mechanism |
 | --- | --- | --- |
@@ -110,6 +115,13 @@ Entry points are the [coding route map](../../docs/CODING_SAFETY.md#1-choose-the
 [W12 route matrix](W12_ASSEMBLY.md#supported-route-matrix) and
 [causal-generation diagnosis](NEW_WORLD_LAYOUT.md#causal-generation-diagnosis-and-replacement-design).
 This inventory is not a fresh acceptance run of those components.
+
+The [review snapshot method record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#source-fixes-after-the-reference)
+covers a separate assembly route and its published producer and reader
+contracts. Joined qualification follows those selected producers and readers
+from an admissible checkpoint through the actual driver. Use the
+[source and runtime identity contract](OPTIMISATION_REFERENCE.md#source-and-runtime-identity)
+to bind the run. Record the limits of any reader the route does not reach.
 
 ## 4. Architecture: one evolving physical state
 
@@ -196,9 +208,11 @@ accounts. Do not renormalise plate areas or inventories after an inconsistent st
 
 ## 5. Scientific decisions that must close before their implementation
 
-These are mandatory deliverables, not permission to insert plausible-looking
-defaults. I01 resolves them into exact equations, parameters, input needs,
-validity ranges and tests before the affected producer is integrated.
+These are mandatory contracts, not permission to insert plausible-looking defaults.
+I01's [closure matrix](I01_CLOSURE_MATRIX.md) records the selected equations,
+parameters/input needs, validity and bounded feasibility. Later implementation
+must satisfy those contracts and expose any specific new gap without reopening
+completed selection or treating feasibility as full physical acceptance.
 
 | Decision | Recommended investigation / resolution | Completion evidence |
 | --- | --- | --- |
@@ -214,8 +228,8 @@ specified driving/event laws and targeted regional mechanics**. This is an Atlas
 architecture proposal, not a published ready-made solution. A kinematic-only
 mode remains useful but cannot silently become the answer to D1/D2. If the
 required causal model cannot meet accuracy/resource goals, report that specific
-trade-off before changing scope. A full plan is not evidence that these research
-choices are already solved.
+trade-off before changing scope. A selected method and a complete plan are not
+evidence that the coupled generator or its physical acceptance is complete.
 
 ## 6. Implementation order and acceptance per increment
 
@@ -225,13 +239,20 @@ performance measurement. Do not postpone all testing or optimisation until I11.
 
 ### How Codex and Claude use these briefs
 
-Each numbered assignment below is a bounded delivery, not an instruction to send
-an entire stage in one large prompt. Codex selects the next dependency-ready
-assignment and supplies exact editable paths and current input identities.
-Claude implements it and prepares focused tests; Codex reviews the actual patch,
-executes the required checks and sends corrections or the next authorised brief.
-The current shell-free Claude route cannot execute its tests: prepared tests and
-passing tests must remain distinct. The UI owner retains UI implementation.
+Each numbered assignment below is a bounded delivery. The assigned owner supplies
+exact editable paths, source identities, dependencies and completion criteria,
+then implements, checks and integrates that scope. Keep one writer and preserve
+unrelated work. The UI owner retains UI implementation.
+
+Review concerns the completed implementation and integration. Test preparation,
+execution and interpretation need no separate reviewer approval. Reuse adequate
+unchanged results; another agent need not rerun a check merely to receive it.
+Distinguish prepared tests from executed tests and name any actual unavailable
+capability, rather than assuming a particular client's shell access. Retain
+mandatory independent implementation review, final acceptance, run admission and
+scientific holds where the assigned route requires them. A client handover yields
+its scope before the receiving owner continues; it does not create a parallel
+review or publication chain.
 
 **Research must resolve a coding decision.** Start with the stage's named local
 method contract and existing evidence. Reopen only relevant primary equations or
@@ -277,10 +298,13 @@ connections. Unsupported required physics is a blocker, not a reduced default.
 
 ### I01 — Freeze the end-to-end contract and physical closure choices
 
-**Focused brief: retain the completed baseline.** Reuse the
+**Focused brief: retain the established baseline.** Reuse the
 [physical contract](I01_PHYSICAL_CONTRACT.md), [closure matrix](I01_CLOSURE_MATRIX.md)
-and their current evidence. No new I01 coding/research assignment is needed merely
-to start a later stage. If an implementation exposes a specific missing equation,
+and their current evidence. The [integrating baseline](https://github.com/Atlantispy/atlas/blob/577c044425e83a2383cc83a0041e57b2dd891e43/docs/CURRENT_STATE.md#L56-L67) records all seven method
+choices, their contracts and bounded feasibility as complete. The matrix assigned
+final review to the integrating owner; a separate sign-off is not identified in
+the surviving records. Full physical-event and planetary acceptance remain later
+work. No new I01 coding/research assignment is needed merely to start a later stage. If an implementation exposes a specific missing equation,
 input, ownership rule or invalid assumption, isolate that question, consult the
 primary source already cited by its method document, correct the affected contract
 and test only the changed claim. Return the resolved requirement to its named
@@ -293,171 +317,31 @@ routes to producers, evidence and remaining decisions in generation order.
 They distinguish missing I01 physics from later implementation; the matrix is
 not a completed generator or an accepted separation law.
 
-The I01 review repairs enforce actual thermal/mechanical density and prepared
-thermal content, require explicit supported branches for common-Gibbs inversions,
-and reuse the unchanged separation filter factor. All 592 I01 tests and the
-affected connected controls pass; the current evidence register points to fresh
-receipts rather than rewriting old ones. I02's current authority is stated above.
+The matrix and linked specialist methods own the selected equations, control
+results and scientific limits. [Current state](../../docs/CURRENT_STATE.md) owns
+delivery; the [archived evidence guide at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+recorded earlier receipt-status rules before `tectonics/evidence/` left this branch in #111. The table below retains the integration obligations,
+without copying each method's dated test totals or repair narrative.
 
-MC-06 now has a [conditional lateral-conduction criterion](I01_LATERAL_HEAT.md)
-and a [bounded control](../evidence/i01-lateral-heat-r1.json). It selects the
-thermal error rule, while valid contact geometry, whole-window bounds and
-coupled feedback remain I05/I06 implementation/admission work. MC-04 now has a
-[reviewed basal specification and accounts](I01_BASAL_CLOSURE.md), with
-[eight bounded controls](../evidence/i01-basal-closure-r1.json), including an
-independent exact mechanical-work solution. Actual transport, source-state to
-prescription binding and resolved-depth sensitivity remain I05/I07 work.
-The remaining-choice pass distinguishes I01 selection/feasibility from the full
-physical-event acceptance already assigned to I05–I09. The latter gates are not
-waived or counted as completed by small controls. MC-01's
-[resolved-band control](I01_SEPARATION_FEASIBILITY.md) now passes fixed-length/time
-refinement and independent energy accounts with irreversible bond history.
-MC-03's compatible instantaneous segregation control now passes. Together with
-the retained G25 checks and selected focusing/thermal contract, this completes
-its I01 choice and bounded feasibility, not source-to-crust evolution or physical
-calibration. Exact receipts and review details belong in CURRENT_STATE.
-MC-02 now has a [resolved-initiation method and prospective test specification](I01_INITIATION_DECISION.md),
-including retained stress, prescribed pore pressure, physical-length weakening
-and a genuine force-release check. Its independent
-[analytical verification route](I01_INITIATION_VERIFICATION.md) now has
-[sixteen passing controls](../evidence/i01-initiation-verification-r1.json).
-This closes I01's choice and bounded prerequisite verification without requiring
-an unreconstructable published experiment. Li and Gurnis (2023) and Gurnis,
-Hall and Lavier (2004) remain external comparison sources; missing inputs are
-not invented. I07 must still lock the complete physical case and pass coupled
-refinement, boundary-sensitivity and true release tests before initiation
-acceptance. The current authored-R control is not a generated event. MC-07's
-[water-loaded columns-to-GPE connection](I01_WATER_GPE.md) now passes nineteen
-tests and [eight controls](../evidence/i01-water-gpe-r1.json), without a second
-isostatic correction or load. Structural dry/Airy/uniform cases need no further
-input; nonuniform finite rigidity requires an explicit shear-transfer depth.
-The [declared single-core producer](I01_ELASTIC_CORE.md) now supplies that depth
-and rigidity from the same homogeneous material layer. Eighteen tests and
-[six bounded controls](../evidence/i01-elastic-core-r1.json) support selecting
-this MC-07 branch. Core geometry and moduli are explicit inputs, not inferred
-from effective elastic thickness or D2 strength. Spherical/boundary assembly,
-variable rigidity and curved-reference admission remain I04/I08 work.
-MC-05 now has [exact contact detection](I01_JUNCTION_EVENTS.md) followed by a
-[local outgoing ridge check](I01_RIDGE_JUNCTION.md): two endpoint laws and
-ownership-oriented growth are checked for a supplied symmetric-ridge candidate.
-Physical boundary birth and complete geometric admission are still required;
-these prerequisites do not close MC-05 or select a graph edit.
-The [MC-05 physical route](I01_JUNCTION_REORGANISATION.md) now selects a local
-multidirectional deforming region, using the common separation/initiation/magma
-mechanisms, followed by joint material-derived topology extraction. I07 must
-retain both horizontal directions and vertical structure in the general regional
-solve; the declared 3D constitutive convention needs explicit parameter conversion.
-I09 owns work-conjugate feedback, I03 the shared geometry and I02 the joint commit.
-No graph score, contact-only flip or new standalone junction fracture law replaces
-that chain. The [multidirectional feasibility control](I01_JUNCTION_FEASIBILITY.md)
-now runs eight actual plate-coupled 3D solves with independent force, torque and
-power checks. Its [passing receipt](../evidence/i01-junction-feasibility-r1.json)
-supports I01 selection; evolving shared mechanisms and joint topology acceptance
-remain I03/I07/I09/I02 work. Do not rerun completed contact/ridge helpers merely
-to replace those missing physical connections.
-MC-01's elastic-memory subchoice is now **retain**, with the
-[logarithmic-objective direction and exact coaxial control](I01_ELASTIC_MEMORY.md)
-checked by twelve tests and [nine controls](../evidence/i01-elastic-memory-r1.json).
-This does not close MC-01's separation mechanism or implement the general law.
-I02/I05 preserve and transport stress; I07 owns non-coaxial mechanics and its
-stored-energy/heat balance. Omitting stress memory is not an admitted default.
+| Connection and method owner | Obligation that remains with the receiving stage |
+| --- | --- |
+| [Separation](I01_SEPARATION_LAW.md), [resolved-band control](I01_SEPARATION_FEASIBILITY.md) and [breakup](I01_BREAKUP_CLOSURE.md) | I06/I07 retain physical-length/time refinement, irreversible bond history and independent energy accounts for the complete event. Scalar admission is not a rupture trigger. |
+| [Elastic memory](I01_ELASTIC_MEMORY.md) | Retain stress memory: I02/I05 preserve and transport it; I07 supplies general non-coaxial mechanics and stored-energy/heat balance. The exact coaxial control does not implement the general law. |
+| [Initiation choice](I01_INITIATION_DECISION.md) and [analytical verification](I01_INITIATION_VERIFICATION.md) | I07 locks the complete case, retained stress, prescribed pore pressure, weakening length, coupled refinement, boundary sensitivity and genuine force release. Authored controls are not generated events; unavailable published inputs are not fabricated. |
+| [Melt route](I01_MELT_ROUTE.md), [segregation](I01_MELT_SEGREGATION.md), [phase pressure](I01_PHASE_PRESSURE.md) and [provider contract](I01_THERMO_PROVIDER_CONTRACT.md) | I05/I06 implement compatible pressure transport, extraction, focusing and source-to-crust evolution with depleted donor composition. Bounded feasibility is not calibration or a full event. |
+| [Phase partition](I01_PHASE_PARTITION.md), [energy](I01_PHASE_ENERGY.md), [finite receiver](I01_MAGMA_RECEIVER.md), [delivery](I01_DELIVERY.md) and [melting](I01_MELTING.md) | One compatible provider owns phase fractions/compositions/enthalpies, datum and pressure work. A prescribed extraction or fixed-P/T control cannot join incompatible thermal laws, invent transport, or reset the original Katz composition after extraction. |
+| [Basal closure](I01_BASAL_CLOSURE.md) | I05/I07 bind actual source state to its prescription, transport material/heat and establish resolved-depth sensitivity. Bounded work/account controls are prerequisites only. |
+| [Lateral heat](I01_LATERAL_HEAT.md) | I05/I06 supply valid contact geometry, whole-window bounds and coupled feedback before using the selected thermal-error rule. |
+| [Junction contact](I01_JUNCTION_EVENTS.md), [ridge prerequisite](I01_RIDGE_JUNCTION.md), [physical route](I01_JUNCTION_REORGANISATION.md) and [feasibility](I01_JUNCTION_FEASIBILITY.md) | Contact and a compatible outgoing ridge do not authorise graph edits. I07 retains both horizontal directions and vertical structure, with explicit 3D constitutive conversion; I09 owns work-conjugate feedback, I03 geometry and I02 joint commit. Evolving separation/initiation/magma mechanisms must support material-derived topology. |
+| [Dry GPE](I01_GPE.md), [water GPE](I01_WATER_GPE.md), [elastic core](I01_ELASTIC_CORE.md) and [water/flexure](I01_WATER_FLEXURE.md) | I04/I08 assemble compatible columns, spherical/boundary support and datum without extra ridge push, duplicated load or repeated total deflection. Nonuniform finite rigidity requires explicit shear-transfer depth; the homogeneous single-core route uses the same declared layer for depth and rigidity. Effective thickness/D2 strength cannot invent core geometry or moduli. Variable rigidity and curved references need admission. |
+| [Localisation](I01_FAULT2D.md), [strength](I01_STRENGTH.md), [column](I01_COLUMN.md), [weakening](I01_WEAKENING.md) and [thermal history](I01_THERMAL.md) | Preserve supplied profile and laboratory conventions, raw per-point history and supported pressure closure. Constitutive or small-strain diagnostics do not establish resolved rupture, lateral localisation, finite transport or a replacement D2 solver. |
+| [Motion coupling](I01_MOTION_COUPLING.md), [column heat](I01_COLUMN_HEAT.md) and [thermomechanical motion](I01_THERMOMECHANICAL_MOTION.md) | Keep drag and column dissipation disjoint, identical depth/capacity support and one coupled endpoint. Fixed-temperature or fixed-geometry controls do not establish finite-strain evolution, spherical assembly or separation. |
+| [Finite strain](I01_FINITE_STRAIN.md) and [finite admission](I01_FINITE_ADMISSION.md) | I02/I05 preserve original reference, elapsed time, material/history clocks and mass/capacity/work/heat accounts. The closed affine strip is not lateral flow or rupture; efficient persistence belongs to the receiving workflow. |
+| [Scalar admission](I01_DECOUPLING.md), [column admission](I01_COLUMN_ADMISSION.md) and [transitions](I01_TRANSITIONS.md) | Preserve each certificate's actual geometry, temperature, rheology and error assumptions. Non-admission means uncertified, not excessive actual error; mixed creep does not justify a fitted single-exponent law or an automatic physical switch. |
 
-Delivered design/control slice: [I01 physical contract](I01_PHYSICAL_CONTRACT.md),
-[versioned case record](../cases/i01_closures_v1.json) and
-[bounded control evidence](../evidence/i01-controls-r1.json), followed by a bounded
-[2D localisation probe](I01_FAULT2D.md), [pressure/temperature mechanical snapshots](I01_STRENGTH.md)
-and [reviewed D6 transition specification and controls](I01_TRANSITIONS.md).
-The [nonlinear motion-admission certificate](I01_DECOUPLING.md) supplies a bounded
-scalar prerequisite, not a physical rupture trigger. The reviewed
-actual-column extension in [I01_COLUMN_ADMISSION.md](I01_COLUMN_ADMISSION.md)
-now derives a sufficient exact upper bound from the represented mixed-creep
-column for fixed-geometry, fixed-temperature extension windows. Its ten tests
-and eight controls pass without fitting the rheology; non-admission is not
-misreported as excessive actual error. It remains separate from physical
-separation and finite-strain transport. The reviewed
-[thermal/history prototype](I01_THERMAL.md) now evolves temperature and accumulated
-plastic history with the retained mechanical response in a bounded small-strain
-material/reference cell. Analytical, grid/time, energy/history and refusal
-controls pass; finite-strain transport and global embedding remain open.
-The independent [phase-aware melt-delivery connection](I01_DELIVERY.md) now joins
-finite liquid separation to unchanged W08 placement/cooling with conserved
-component and enthalpy accounts. It requires a prescribed extraction amount.
-The independent [dry decompression control](I01_MELTING.md) now produces retained
-melt while coupling phase equilibrium and thermal cooling along a supplied
-pressure path. Its exact and tighter-reference controls pass. Compatible phase
-thermodynamics between this batch law and the common-Tm delivery law, extraction,
-transport and source compaction remain physical closures; the two prototypes are
-not silently joined by passing a fraction between incompatible models.
-The independent [composition-aware phase partition](I01_PHASE_PARTITION.md)
-now provides a fixed-P/T component-balance prerequisite: extraction changes
-bulk composition and re-equilibration preserves the depleted liquid inventory.
-Nine tests and an analytical binary control pass. It does not supply missing
-phase enthalpies or connect the incompatible thermal laws; a shared provider
-must own `F,c_s,c_l,h_s,h_l`, a common datum and pressure-work convention before
-the existing W08 emplacement can receive its energy-bearing payload. I01 owns
-that model choice; I05 owns moving thermal/material implementation and I06 its
-ocean-birth use. No reset of original Katz composition after extraction.
-The [nonlinear column-resistance control](I01_COLUMN.md) adds published-convention
-creep coefficients, regularised friction and depth-integrated force/work for
-explicit supplied profiles. It is a constitutive diagnostic, not a resolved
-rupture reaction or an automatic replacement for the existing D2 solver.
-The reviewed [evolving column-weakening adapter](I01_WEAKENING.md) now evolves
-raw per-point plastic history and transmitted resistance with the compatible
-vertical/mean-pressure closure, fixed-rate/force controls and bounded history
-envelopes. Immutable preparation and direct-entry guards were corrected during
-review. Temperature remains prescribed; it is not laterally resolved rifting,
-thermal feedback, finite-strain evolution or a separation criterion. The column's
-mixed creep exponents also do not directly fit the scalar decoupling family.
-The new [resistance-to-motion connection](I01_MOTION_COUPLING.md) balances
-external driving force against disjoint generalised drag and that evolving
-column resistance. It solves rate at each history stage, with signed nonlinear
-root checks, consistent work, time/depth refinement and measured warm-start reuse.
-This is a fixed-temperature regional feasibility connection, not spherical
-assembly or a rigorous separation certificate. The reviewed
-[column-heat connection](I01_COLUMN_HEAT.md) now evolves conduction, mechanical
-heat and thermal weakening on identical depth support. Nineteen focused tests
-and all seven corrected r2 controls pass; geometry/capacity pairing and physical
-layer-mean reporting were repaired without changing the valid-case physics.
-The reviewed [force-driven thermal/motion connection](I01_THERMOMECHANICAL_MOTION.md)
-now joins force-balanced motion to that thermal/history evolution, keeping
-external drag dissipation out of the column heat account. Twelve focused tests
-and all six bounded controls pass, including second-order homogeneous oracles,
-coupled time/depth refinement and atomic refusals. It does not replace
-finite-strain transport or a physical separation criterion.
-The reviewed [finite-strain column](I01_FINITE_STRAIN.md) now connects changing
-width/thickness and pressure with material-following temperature/history and
-force-balanced motion in a closed affine strip. Twenty-three tests and all seven
-corrected r2 controls pass; mass, capacity, work and heat are accounted together.
-This removes the fixed-geometry limit for that bounded representation, not for
-lateral/localised flow or rupture. Its measured eigensystem/warm-start reuse
-saves 75.66% on one matched control; no world-runtime claim.
-The [finite-water/flexure control](I01_WATER_FLEXURE.md) now couples a 2D periodic,
-constant-rigidity plate to a changing wet mask and conserved water volume.
-Dry restoring force, shared endpoint, exact controls and grid refinement are
-checked; no double water feedback or repeated addition of total deflection.
-This is D5 closure feasibility, not I08 finite-regional/global embedding.
-The [dry columns-to-GPE connection](I01_GPE.md) now uses the same material and
-thermal columns for support and driving traction, with a common compensated
-datum and no extra ridge push. Exact layer moments, spherical gradients and
-the retained D1 torque solver are checked together against analytical hemisphere
-rotations and work. This is D1/D5 feasibility, not I04 evolving-world sampling;
-water-loaded or mechanically resolved columns need their own compatible join.
-The reviewed [finite-strain admission](I01_FINITE_ADMISSION.md) connects a
-conditional conservative motion bound to issued states of the evolving strip,
-preserving absolute reference, elapsed time and history. Its nineteen tests and
-five bounded controls pass; no rupture or automatic switch is authorised.
-Efficient persisted continuation belongs to I02/I05, not another I01 adapter.
-The [common ideal-mixture energy law](I01_PHASE_ENERGY.md) and
-[compatible finite receiver](I01_MAGMA_RECEIVER.md) also close bounded
-composition/enthalpy feasibility; they do not calibrate mantle material or select
-pressure transport and extraction rates. Their current receipts and remaining
-boundaries are recorded in the current-state page.
-These controls are not generated boundary/rupture acceptance. The new
-[bond-history/resolved-band specification](I01_SEPARATION_FEASIBILITY.md) and
-[porous-flow/cooling-barrier route](I01_MELT_ROUTE.md) complete the I01 choices.
-Their complete physical applications stay with the named later owners. Consult
-current state for executed feasibility and remaining dependencies. Original
-source-bound receipts are unchanged; documentation-only drift is labelled.
+These boundaries are not new checks to run on every edit. Use the affected method's
+existing controls when a dependency or claim changes; unchanged analytical,
+refinement and conservation evidence retains only its original declared scope.
 
 **Depends on:** this plan. **Work:** turn D1–D6 into versioned, testable model
 specifications; define generated versus prescribed modes and required/unsupported
@@ -485,17 +369,10 @@ validation or permission to generate an unsupported event.
 
 ### I02 — Common state, exchange transactions and accepted-time controller
 
-**Status: I02.1–I02.8 reviewed, corrected, integrated locally and accepted for the
-declared supported workflow, 30 September 2026.** The owner released the deferred
-review hold and authorised the fixes. The joined route, restart precision repair,
-corrected equivalence checks, refreshed affected evidence and measurements are
-described in [I02 workflow](I02_WORKFLOW.md). All 758 I01/I02 tests passed on
-Git-normalised candidate bytes. Linux coverage remains explicitly outstanding,
-as allowed below; no cross-platform or whole-planet acceptance is claimed.
-I03 is now separately authorised; this I02 acceptance does not authorise I04 or later work.
-Claude implements bounded assignments and Codex reviews their actual changes.
-Preserve existing work; permission, usage and unresolved technical failures still
-stop dispatch. No blanket installation, broad simulation or publication approval.
+The [I02 workflow](I02_WORKFLOW.md) owns the implemented lifecycle, compatibility,
+measurements and evidence. [Current state](../../docs/CURRENT_STATE.md) records
+acceptance and platform coverage. The obligations below define the supported
+workflow; they do not restart completed substeps or authorise later stages.
 
 **Depends on:** I01's equations, ownership, support and acceptance contracts.
 **Outcome:** one real, connected, restartable physical workflow using the existing
@@ -596,6 +473,14 @@ and supported events; it must stop at unsupported physics, not manufacture an
 event or silently step past it. Future adaptive/event-localising adapters need
 their own admitted policy; storage chunking must never choose the physical step.
 
+The [column controls](I02_WORKFLOW.md) include 16 steps spanning up to
+10¹⁴ seconds in total (about 3.17 Myr). The separate differential diagnostic
+chose 73.6 ns from its mechanical-heating allowance. Neither duration sets
+the planetary timestep. I09 identifies what limits a connected interval and
+demonstrates the effect of refining it. If the required history exceeds this
+route's admitted horizon, select and qualify geological-time continuation
+before claiming it; reopening a save retains the cumulative limits.
+
 **Done when:** multiple requested advances retain one clock and the same numerical
 path; failures report the last accepted time and cannot reset cumulative limits.
 
@@ -677,24 +562,22 @@ Report outstanding platform coverage separately. This establishes a connected
 workflow for the declared supported case, not merely plumbing tests and not
 whole-planet tectonics acceptance.
 
-**Boundary with later stages:** I03–I09 still implement evolving spherical
-geometry, causal world/motion production, transport/melt, physical transitions,
-support and their coupled acceptance. I02 must carry their state and exchange
-contracts without pretending those producers are implemented. I10 connects the
+**Boundary with later stages:** reuse delivered I03 geometry and reduced I04/I05
+joins within their declared scopes. Wider generated world/motion production,
+transport/melt, physical transitions, support and full coupled acceptance remain
+with the relevant I03–I09 owners. I02 carries their state/exchange contracts without
+turning a bounded implementation into the complete producer. I10 connects the
 complete scientific route to the world-project/UI and downstream consumers;
 I11–I12 retain their wider end-to-end acceptance and release responsibilities. Whole-planet
 evolution remains the target, not a feature removed by using a bounded first case.
 
 ### I03 — Evolving sphere, conservative history and spatial bridges
 
-**Implemented route:** [I03's method](I03_SPHERICAL_NETWORK.md) connects the
-prescribed spherical history to the I02 clock and ledger, with conservative
-material, interval-bound regional returns and joint supplied events. The 3 October
-review extension adds declared-vertex traversal, explicit compatible curved
-junction paths, and material supplied and consumed within one interval, including
-moving continuation after reopening. It does not choose future junction paths
-from an unstated physical law. The current checkpoint owns acceptance and limits;
-I04 and physical event generation have not been started by this repair pass.
+[I03's method](I03_SPHERICAL_NETWORK.md) owns the prescribed-history implementation,
+including declared traversals, compatible junction paths and transient material
+accounts. It does not infer future paths or physical event laws. Consult
+[current state](../../docs/CURRENT_STATE.md) for delivered scope and acceptance;
+the assignments below retain the integration contract.
 
 **Focused research decisions:** choose a conservative spherical intersection/remap
 method for the actual cell edges and physical measures; specify polar/seam
@@ -718,6 +601,17 @@ a new dependency; decide reuse versus a bounded native implementation explicitly
    Carry history/enthalpy through the same transfers; handle rigid rotation,
    stationary fields, seams/poles and mesh changes without resetting ages. Agree
    the transport interface with I05, which owns its evolving constitutive content.
+   For a partial remesh, index the already computed bounds of changed receiving
+   faces by plate and location, once per remesh. Each changed donor queries
+   possible neighbours in its plate frame. Keep receiver order, the original
+   cap comparison, exact containment, clipped areas and closure. Use a
+   conservative fallback for broad or ill-conditioned caps and when the optional
+   index cannot fit. Compare ordered pairs and transfer rows with the exhaustive
+   method on seams, poles, holes, splits/merges and near contact. Count candidate
+   visits separately from exact intersections. With 10,000 changed faces on each
+   side, the old loop makes 100 million visits; dense overlap can still require
+   all pairs. Cover fresh construction and the actual saved-state replay route
+   wherever it reconstructs or consumes the transfer.
 3. **I03.3 — Build both spatial bridges.** Implement sphere-to-region extraction
    and region-to-sphere replacement with width, depth, orientation, quadrature,
    projection validity and coverage. Preserve full vectors, forces/work and
@@ -752,6 +646,12 @@ and different sampling meshes represent the same physical case within the declar
 bound. Include a closed-sphere source/sink control, not only an open transect.
 
 ### I04 — Causal starting-world and motion/boundary producer
+
+The [causal-start method](I04_CAUSAL_START.md) and
+[shared ports](I04_I05_PORTS.md) own the delivered reduced I04/I05 connection and
+staircase extension. Reuse their checked source and limits. The broader assignments
+below do not restart those deliveries, complete the whole stage or authorise I05b
+and later work; current authority and holds remain with the active owner.
 
 **Focused research decisions:** map the selected D1/D2 forces, GPE gradients,
 boundary integrals and physical weakening length onto changing spherical geometry
@@ -812,6 +712,11 @@ demo cannot close this increment by itself.
 
 ### I05 — Moving material, thermal state and evolving properties
 
+The [moving-state method](I05_MOVING_STATE.md) owns implemented I05a transport,
+thermal/property ports and their support limits. The stage below also includes
+future phase-front, basal and wider feedback work; completion of the reduced
+connection does not authorise those later increments.
+
 **Focused research decisions:** define moving-grid/material energy fluxes and
 admitted contact geometry; decide when the selected lateral-conduction bound
 requires an explicit lateral solve, and how phase fronts preserve the provider's
@@ -850,6 +755,11 @@ front/inversion treatment is implemented and checked.
    retained-memory cases with time/space refinement and resumed parity. Deliver
    current properties to I04 and a tested energy-bearing supply contract for I06;
    no requirement to finish I06 crust birth before implementing its inputs.
+   Carry a sharp material or thermal front across the joined moving interface.
+   Compare its position and width at matched time under refinement as well as
+   its integral: conserved heat alone can hide a smeared or misplaced front.
+   Use the composed route's positioned material traces by default. Qualify
+   an explicitly selected cell-mean approximation separately.
 
 **Efficiency/exclusions:** reuse correctly keyed thermal/filter operators and
 unchanged cohort projections, not accumulated historical factors. No cooling at
@@ -968,15 +878,19 @@ the required claim; full coupled physical-event acceptance is still mandatory.
    sensitivities. Return admitted separation/handoff evidence to I06. These two
    kernel substeps need I02/I03/I05 interfaces, **not completed I06**.
    *Solver-scaling prerequisite:* the resolved neck needs finer regional grids
-   than the assembled 3D Stokes route admits. The default 256 MiB budget refused
-   every 7x7x7 cube, and the 24x24x24 assembly alone reserved about 6.4 GiB. A
+   than an assembled route can practically admit in all required configurations.
+   Admission depends on boundary conditions, solver and the current resource
+   model; there is no universal seven-cube limit. The
+   [mechanics method](REGIONAL_MECHANICS_3D.md) owns those bounds and retained
+   measurements. A
    matrix-free Q2 operator with a hybrid p/h Galerkin multigrid and flexible
    deflated GMRES is now integrated locally (`method='multigrid'`; see
    [its method section](REGIONAL_MECHANICS_3D.md#matrix-free-multigrid-candidate-i072-solver-scaling)).
    It keeps the equations, gates and outputs. A multigrid-first `auto` choice
    between it and the assembled route is now the default for new runs
    ([rule and measurements](REGIONAL_MECHANICS_3D.md#automatic-choice-between-gmres-and-multigrid-methodauto)).
-   Both are reviewed and corrected in the working tree. Automatic evolution
+   Their source delivery and verification are recorded by the method owner and
+   current state. Automatic evolution
    pins its admitted solver choices for restart consistency; temporary memory
    pressure refuses work instead of rerouting it. Neither is the neck,
    moving-material transfer or any other I07.2 deliverable.
@@ -1081,6 +995,9 @@ thickness from temperature.
    exterior sensitivity. Check energy/work where claimed and absence of repeated
    thermal/compaction/flexure contributions. Use a small supplied external-feedback
    control, then actual upstream results for stage acceptance.
+   Sample velocity at the evolving surface height and integrate loads and
+   exchanges over its changing physical area. Use the same datum and time on
+   both sides so that stale geometry is visible in the displacement and work.
 
 **Efficiency/exclusions:** cache prepared support operators only under matching
 geometry/rigidity/boundary identities, reuse independent right-hand sides where
@@ -1141,6 +1058,12 @@ split is justified by an error bound before implementing the controller.
    assembled execution and interrupted/resumed results, plus feedback and spatial/
    time transfer error. Prepare the missing I11 H/K coverage and cost forecast;
    do not silently launch their larger withheld/global acceptance campaigns.
+   At each exchange distinguish the instantaneous state, rate and interval
+   total. Close each region's debit and credit as well as the global sum.
+   Vary exchange cadence at the same physical endpoint to expose feedback lag.
+   Identify the limiting timestep term and compare event time, displacement,
+   material and heat on finer steps. Use the existing case to report elapsed
+   seconds per accepted Myr and the work split in section 8.
 
 **Efficiency/exclusions:** forecast active supports, nonzeros, iteration counts,
 cohorts and checkpoint growth; use measured cost estimates before deciding on
@@ -1198,6 +1121,10 @@ that route and its isolation rather than assuming an unrelated packager is in us
    The UI owner implements controls and presentation separately; Codex checks
    the shared native route, not just mock responses. Do not run two writers on
    the UI or scientific files. A return must include actual UI/backend evidence.
+   Expose planet radius, physical mesh spacing or resolution, regional refinement,
+   declared forcing/material settings, duration and output cadence. Give units,
+   supported ranges and a resource estimate before an expensive request.
+   Show the selected settings, actual scales and accepted time after reopening.
 5. **I10.5 — Connect one actual downstream reader.** Feed an existing compatible
    geology or terrain consumer the evolved fields through typed ports; prove
    reference/time/support preservation and mismatch refusal. This is a tectonic
@@ -1293,24 +1220,21 @@ universal constraint on generated planets.
    regressions. Correct evidenced bottlenecks with matched quality; no automatic
    realism downgrade, bigger ceilings or multi-hour R4.4 substitute. Finish only
    when the required physical, lifecycle and practical gates below all pass.
-5. **I11.5 — Separate strict validation from release execution.** Apply the
-   existing [execution policy](../../docs/CODING_SAFETY.md#strict-checkout-and-packaged-release-execution).
-   Development/debug work, ordinary tests, scientific benchmarks and evidence
-   producers remain **strict**; debug instrumentation is not a lower-fidelity
-   physics mode. Use dedicated packaged-release checks to demonstrate equivalent
-   scientific results, conservation and refusal behaviour on a bounded matched
-   workload. Require exact equality where the deterministic calculation is
-   unchanged, otherwise the already-approved numerical comparison, never a new
-   relaxed tolerance. Check equivalent scientific identities/cache semantics and
-   separately recorded execution-mode provenance. Exercise full source/callable
-   checks at save/commit, reopen and cache-read boundaries, including changed
-   source refusal; a checkout environment variable must not enable release.
-   Verification/evidence commands must still refuse release mode.
-   Measure strict and packaged-release elapsed time separately with matched
-   inputs, physics, precision, resolution, solver settings, native threads and
-   declared cache state. Name diagnostic/profiling overhead separately. Report
-   the actual seconds saved and their denominator, not an assumed release
-   speedup. Release timings do not replace strict scientific acceptance.
+   Use short Case K for multi-region coupling, then extend the acceptance route
+   to the long reference history in section 8. Identify any scientific
+   continuation or clock limit first. Prove that changing physical resolution
+   preserves converged observables and that changing a physical parameter gives
+   the expected response. Use existing case H and refinement evidence where
+   applicable. Acceptance requires the actual long run at the declared settings,
+   with its scientific criteria and elapsed-time target met together.
+5. **I11.5 — One execution; Debug by run profile.** Apply the
+   [execution policy](../../docs/CODING_SAFETY.md#release-and-debug-runs).
+   Checkouts, tests, scientific benchmarks, evidence producers and the desktop
+   run one execution; Debug (`--run-profile`) adds instrumentation only and is
+   not a lower-fidelity physics mode. Measure elapsed time with matched inputs,
+   physics, precision, resolution, solver settings, native threads and declared
+   cache state. Name diagnostic/profiling overhead separately and report the
+   actual seconds saved and their denominator.
    Removing repeated integrity work must not remove exact geometry predicates,
    volume/error certificates, conservation, convergence or other required
    scientific checks. Reuse adequate controls; do not duplicate full campaigns
@@ -1373,13 +1297,8 @@ references support release engineering, not tectonics realism.
    without the development checkout, preserving projects, cancellation and
    native identity checks. Include only authorised examples and required notices,
    not private data, caches or coordination files. No installer/download implied.
-   Confirm the actual packaged routes enter **release** only through the trusted
-   payload/interpreter/command gate, and refuse invalid trust metadata. Reuse
-   I11.5's cross-mode parity evidence; check boundary verification and mode
-   provenance on the shipped bytes. Normal generation must not launch development
-   test suites or optional profiling; scientific runtime checks remain enabled.
-   Keep strict verification tools distinct from release runtime and prevent the
-   packaged policy from silently weakening their checks. Record the policy in
+   Normal generation must not launch development test suites or optional
+   profiling; scientific runtime checks remain enabled. Record the policy in
    release/runtime documentation. This is test/execution separation, not one of
    the lower-accuracy simulation settings.
 3. **I12.3 — Deliver the accepted module and handoff.** Confirm all five user
@@ -1387,7 +1306,7 @@ references support release engineering, not tectonics realism.
    the example, method/evidence links and typed consumer contract, and identify
    exactly what other modules may rely on. Record package size/startup/read costs
    without rerunning unchanged scientific campaigns. Git publication, signing,
-   distribution outside the approved destination and Diadem canon acceptance
+   distribution outside the approved destination
    remain separately authorised actions, not automatic effects of this checklist.
 
 **Depends on:** I11. Update capability/status documentation, the reader guide,
@@ -1395,25 +1314,33 @@ source-bound examples, current evidence and downstream contract versions. Mark
 old initial-world and stationary-column demonstrations accurately, preserving
 their provenance. Record installed versus actually tested platform paths.
 
-**Finish when:** all five user routes in section 1 work; the mandatory scientific
+**Finish when:** the user can run the long planetary workload in section 8
+from the distributed module using the qualified settings and performance evidence
+for the shipped calculation. All five user routes in section 1 work; the mandatory scientific
 and engineering cases are accepted; the three observed generation defects are
 resolved at their causes; no hidden manual arrays or unsupported bridges are
 needed; and a user can operate tectonics without completing the other 17 modules.
-Technical release, Git publication and Diadem canon remain separate actions.
+Technical release and Git publication remain separate actions.
 
 ### Dependencies and sensible parallel work
 
-The execution order is not a strict I01, I02, ..., I12 loop. Use these dependency
-milestones to avoid circular waits and premature stage-complete claims:
+Use these steps as the completion sequence. Each row closes an existing I-stage
+obligation. Track delivery in [Current state](../../docs/CURRENT_STATE.md#current-delivery-and-acceptance).
 
-| Milestone | Dependency-ready work | What still cannot be claimed |
+| Step | Work and dependency | Evidence that closes the step |
 | --- | --- | --- |
-| Shared foundation | Retain I01; complete I02's real lifecycle, then I03's shared geometry/maps | An evolving planet or physically generated event |
-| Driving/state pair | Agree I04/I05 ports; implement initial/driving producers alongside conservative material/thermal properties, then their first feedback control | Full regional feedback merely because both producers run |
-| Shared mechanics prerequisite | I07.1–I07.2 use available I02/I03/I05 contracts before complete I06; return the actual neck/separation evidence to I06.2 | I07 ocean-to-collision acceptance from a material kernel or neck alone |
-| Compatible supply and breakup | I05.4 supplies supported phase/energy transport; I06 joins that and the mechanical prerequisite to real separation/birth/history | Generated oceanic crust from prescribed splitting or missing phase-front support |
-| Joined regimes and support | I06 cohorts feed I07.4; shared mechanisms support I07.3/I07.5; I08 joins the resulting columns/loads | Full initiation/junction acceptance from contact or scalar feasibility tests |
-| Full feedback and delivery | I09 closes all returned reactions/accounts; I10 exposes the actual evolving world; I11 accepts it; I12 packages the accepted release | End-to-end acceptance from component, mock API or packaging checks |
+| 1. Fix the reference run and reuse the foundations (I01–I03) | Adopt the workload in section 8. Declare the scientific observables, hardware, scale and supported settings. Reuse the selected physics, accepted clock, restart and spherical geometry. Finish the changed-face search in I03.2. | A reproducible input and output specification, known numerical limits, and conservative remesh rows with local candidate counts. |
+| 2. Evolve one connected world state (I04–I05) | Join plate driving to moving material, heat, strength and history using the accepted foundation. | Changed forcing changes motion; a transported boundary retains its location and width to the declared accuracy, and a saved world continues from the same physical state. |
+| 3. Complete the tectonic processes (I05.4, I07.1–2, I06, remainder of I07, I08) | Use regional mechanics to establish breakup, then create and age ocean crust from finite supplies. Follow that crust into subduction or collision. Connect transform/oblique motion, junctions and the supported surface. | The same material can be followed through the applicable transitions. Motion, heat, mass, loads and surface displacement agree with the existing process controls. |
+| 4. Run one small globe through a real boundary change (I09.1–5) | Join the global sphere, detailed region and returned forces on one clock. Establish the physical interval Atlas can advance, what limits it and where elapsed time goes. | Event time and transferred material/heat converge. Local and global accounts close. The run gives seconds per accepted Myr, peak RAM, history growth and a first forecast against section 8. |
+| 5. Put the controls in the user's hands (I10) | Connect the real simulation to New World, save/reopen/continue, maps, sections and a downstream reader. | Changing a physical parameter changes the simulated result. Changing display detail reuses it. The saved project reproduces the settings and world the user saw. |
+| 6. Qualify interacting regions and the long history (I11) | Run the existing physical/lifecycle matrix, including withheld cases and short multi-region Case K. Resolve limiting time/space scales or cost before the long reference run. | At the declared effective resolution, the long run meets section 8's time target **and** predeclared scientific criteria. Publish the demonstrated range, resource needs and remaining model limits. |
+| 7. Deliver the standalone module (I12) | Package the qualified calculation, controls, example and compatible reader. | A user can generate, inspect, save and continue the qualified planetary history from the distribution on the supported platforms. |
+
+A new proposal belongs on this path only when it closes a named requirement or
+repairs a measured failure that prevents one of these outcomes. Record other
+ideas separately from the requirements for this release. External geology,
+hydrology and terrain contribute through the existing interfaces in section 2.
 
 I04 and I05's feedback is physical, not a reason to require each completed stage
 before the other can start. Likewise, I07's reusable mechanical kernels are
@@ -1428,7 +1355,7 @@ relevant I01/I02 interfaces stabilise. Their final acceptance still needs real
 upstream results. Independent method/reference work can be delegated concurrently;
 shared-file edits and accepted-time history cannot. Each assignment has one writer,
 an exact source scope and a named receiving review. No completed-step dependency
-alone grants authority beyond the currently approved I02 sequence.
+alone grants authority beyond the active assignment and its run/hold gates.
 
 ## 7. Acceptance matrix — prove the complete promised route
 
@@ -1447,7 +1374,7 @@ failure or missing required coverage. Do not rerun every W-suite for every edit.
 | G: topology events and regional exchange | Shared junction/plate network stays closed; births, splits, mergers and retirements conserve the represented accounts; no overlap/gap repair hiding loss |
 | H: generation robustness and morphology | A fixed, predeclared development/withheld seed and parameter matrix; actual boundary/continent/ocean-age outputs at matched physical scales, never cherry-picked successful worlds |
 | J: integrated lifecycle | Fresh create, save/load, cancellation at commit boundaries, resume, changed-source/input refusal, correct cache reuse/invalidation, consumer and UI agreement |
-| K: bounded global acceptance | A coarse full sphere evolved for a declared physically meaningful interval, containing multiple active regimes and supported local detail, within the agreed resource envelope |
+| K: whole-planet evolution | First qualify a short sphere-wide case with several interacting regions and retained exterior history. Then qualify the long reference history in section 8 at its agreed physical resolution, output coverage and wall time. Keep the two results distinct. |
 
 Before executing H/K, record exact seeds, physical scenario, interval, outputs,
 resolutions, tolerances and budget in the existing case/evidence machinery. Start
@@ -1484,6 +1411,45 @@ held case; do not bypass it through the new assembly.
 
 ## 8. Performance and growth are part of implementation
 
+**Release target.** Keep pace with the documented Ecliptic Worldgen 0.8.1
+`cortial_2m` run. It evolved an Earth-sized planet through 4,036 Myr with
+2,100,001 reference samples and 35 snapshots. The simulation and resolution-3
+output took 4 h 09 min with 12 threads and 23.2 GB peak memory. A separate
+resolution-5 export took 9 min 18 s and peaked at 21.6 GB. The primary target
+is **at most 4 h 09 min** for the comparable main run (about **3.70 elapsed
+seconds per accepted Myr**, including startup and the corresponding writes).
+For the equivalent high-resolution delivery also report export and combined
+time against approximately **4 h 18 min**. Source: Ecliptic Worldgen, process
+flowchart, chapter 03 *Crust*, sections on runtime and disk size, example
+`cortial_2m`. These are reference measurements and a target for Atlas.
+
+Fix the comparison before using it for acceptance. Record machine, available
+cores, memory, initialisation, history length, output fields/times, export work
+and effective physical resolution. Ecliptic's reference samples, its exported
+map cells, Atlas surface faces and Atlas regional volume cells count different
+things. Specify the comparable surface spacing/coverage and the active regional
+depth and detail. Report differing model work and any hardware uncertainty.
+Atlas must satisfy its own scientific tolerances. State the range supported
+around the reference using the existing parameter, mesh and time controls.
+
+Use one accounting method from I09.5 through both parts of Case K. Separate
+fixed startup, recurring global advances, regional solves, feedback iterations
+and rejected attempts, checkpoint writes and requested exports. Count active
+faces and regions, candidates and accepted overlap rows, mean and busiest-face
+material pieces, peak live memory and stored bytes. The retained three-plate
+split-history case reached 67 pieces on one face after 11 intervals and 277
+after 23, with a mean of 2.85 at 23. Check which pieces the selected positioned
+route actually carries. Compression affects stored size; every piece consumed
+by the next solve still costs work. [Material history evidence](I05_MOVING_STATE.md)
+
+Use the **855 thermal-volume-cell** case for like-for-like optimisation estimates.
+Use the connected globe's measured accepted time and work mix for a planetary
+forecast, with its uncertainty. If the required duration, accuracy or rate
+cannot be reached within the existing step, memory or run limits, identify the
+limiting operation or scientific assumption and resolve that specific design
+decision. A restart retains the existing limits. A forecast can guide that
+decision; only the qualifying long history can close the time target.
+
 No token-usage instrumentation. Measure elapsed seconds, peak RAM and persisted
 bytes when they answer an actual implementation/scale question. For comparisons,
 keep physics, input, resolution, error requirements and output scope matched;
@@ -1495,6 +1461,11 @@ report baseline, candidate, raw difference and percentage, including regressions
 - Keep current state bounded; store immutable shared cohorts/events and requested
   checkpoints using the existing lossless store. Avoid copying every full world
   at every numerical substep or growing all historical matrix factors in RAM.
+  Apply the [combined lossless storage contract](OPTIMISATION_REFERENCE.md#storage-contract)
+  for measured codec selection, optional exact temporal encoding, bounded independent
+  recovery and shared static definitions. I10 field/time/LOD readers and standalone
+  exports must exercise the actual enabled combination and its full dependency closure;
+  retaining high-resolution results does not require loading them all for display.
 - Use lazy requested-field loading and data-derived display levels without
   changing the scientific state. Coarse display is not coarse science.
 - Parallelise independent plate/region operations only when the chosen equations
@@ -1516,10 +1487,11 @@ time/memory/output limit. The current interactive initialisation limit is not a
 measured promise for evolved-world generation. Do not launch multi-hour simulations
 to discover an already predictable budget failure.
 
-No credible total implementation-time or planetary-runtime estimate exists yet:
-D1/D2 and spherical exchanges are the largest uncertainties. Measure their bounded
-prototypes first and update the existing plan; do not present a small reference
-timing as a whole-generator forecast.
+No credible total implementation-time or planetary-runtime estimate exists yet.
+Reuse the delivered bounded force, state, geometry and regional measurements;
+measure genuinely missing joined workloads and their growth before extrapolating.
+Do not restart unchanged prototypes or present a small reference timing as a
+whole-generator forecast.
 
 ## 9. Research and software basis
 
@@ -1603,24 +1575,19 @@ No installation, consumer-runtime promise, adoption or hold release is implied.
 
 ## 10. Completion and next action
 
-Integration is complete only at **I12**, when the section-1 outcome and required
-matrix are met. A new shared-state class, connected graph, green unit suite,
-regional demo, export table or visually attractive world is not a substitute.
+Integration is complete at **I12** when the user can choose and run a planet's
+tectonic history, the scientific cases in section 7 pass, and the long reference
+run meets section 8. For the next deliverable follow the [seven steps](#dependencies-and-sensible-parallel-work).
 
-I01's model-choice and bounded-feasibility work, I02's supported column workflow,
-I03's prescribed spherical-history controls and the bounded I04/I05 connections
-are retained starting points. Later moving-state, regional and optimisation
-implementation must be assessed against its actual source and supported cases.
-It is incorrect to describe all work after I03 as unstarted.
+Select the next authorised assignment from [current delivery and acceptance](../../docs/CURRENT_STATE.md#current-delivery-and-acceptance)
+and the affected owner's remaining obligations. This plan does not carry a second
+checkpoint, dated dispatch instruction or independent permission to start work.
+I01–I12 are the sole implementation/acceptance sequence; B1–B6 outcome labels do
+not form a competing execution queue. After the current IV1/comparison obligations
+and their gates are satisfied, select the first unfinished dependency-ready I slice,
+starting from the shared foundation rather than bypassing its missing coverage.
+Preserve physical-event gates and individual run/scientific holds. Reuse completed
+reading and bounded controls while their relevant inputs and claims are unchanged.
 
-The current sequence is completion of the selected runtime's receiving and final
-assembly, installed qualification and publication, then the authorised fresh
-interval and its comparison. Subsequent tectonics work follows the dependencies
-in this plan and the current programme decision; a single successful interval
-does not close I11's geological-duration or whole-planet requirements. The
-[programme issue](https://github.com/Atlantispy/atlas/issues/3) records the active
-order, including separate optimisation work and holds.
-
-Reuse adequate unchanged evidence. Preserve the physical-event gates, historical
-failures and original receipts. No new physical acceptance, full-suite pass,
-platform qualification or planetary performance result follows from this update.
+The stage briefs define required outcomes. Acceptance comes from their actual
+implementation and source-scoped evidence, not from the existence of this plan.

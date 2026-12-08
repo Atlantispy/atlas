@@ -1,0 +1,540 @@
+"""Source-bound R4.2 thermal/composition steps and explicit R4.3 nonlinear feedback.
+
+SPDX-License-Identifier: AGPL-3.0-only
+R4 remains IN_PROGRESS. The two accepted fields are evolved, not decorative input
+textures. Strang intermediates and RK-stage velocities are NOT labelled as the
+accepted final state's simultaneous mechanical solution. R4.3 explicitly enables
+Tosi variable-viscosity/yielding feedback; full convection benchmark acceptance
+and multidimensional damage remain future work. Legacy R4.2 is not relabelled.
+"""
+from __future__ import annotations
+from atlas_tectonics.mechanics import preconditioner_reuse as _pr
+from atlas_tectonics.mechanics import adaptive_inner as _ai
+from contextlib import contextmanager
+from dataclasses import asdict
+import hashlib
+import json
+import math
+import threading
+from typing import cast
+import numpy as np
+from atlas_tectonics._validation import TectonicsError, scalar, read_array
+from atlas_tectonics._validation import _stored_array
+from atlas_tectonics.integration.resources import select_budget, MemoryLimitError
+from atlas_tectonics.integration.resources import check_event_or_callable
+from atlas_tectonics.materials.constitutive import _json
+from atlas_tectonics.integration.reuse import ExecutionContext, content_record
+from atlas_tectonics.mechanics.stokes import face_force_from_density, StokesSolvePolicy
+from atlas_tectonics.mechanics.stokes_execution import PreparedStokes2D, _native_lease, _factored_scale, _hex
+from atlas_tectonics.thermal.thermochemical import (ThermochemicalProblem, ThermochemicalPolicy, _Diffusion2D,
+                            _METHOD, _TIME_RTOL, _PUBLICATION_CONTRACT,
+                            _reference_transfers, _digest, _scaled_thermal_sum)
+
+
+def _endpoint_time(start,dt,policy):
+    """Require the published clock interval to describe the integrated duration.
+
+    A merely increasing time can round 3 seconds to 4 at a large named epoch.
+    We neither silently integrate 4 nor relabel 3 as 4. Reject intervals whose
+    represented duration fails this relative precision guard. Ordinary geological
+    timesteps are unaffected; an unrepresentable fine timestep needs an explicitly
+    rebased epoch or a different interval chosen by the caller.
+    """
+    end=start+dt
+    represented=end-start
+    precision=min(policy.inventory_rtol,_TIME_RTOL)
+    if (not math.isfinite(represented) or
+            abs(represented-dt)/dt>precision):
+        raise TectonicsError('represented clock interval differs from integrated dt; use an explicit suitable epoch/interval')
+    return end
+
+class ThermochemicalState:
+    """Self-contained immutable cell-average state; parent IDs are provenance only.
+
+    A saved state includes its complete problem definition and current arrays;
+    cross-step mode also owns its explicit previous stage-1 starting data.
+    it does not need a chain of earlier deltas to decode. Continued calculation
+    requires the recorded source/execution identity, rather than silently rebasing.
+    No full material-cohort/history migration is claimed for one binary fraction.
+    """
+    __slots__=('problem','_metadata','_temperature','_composition','_next_initial_guess','state_id')
+    def __init__(self,problem,temperature_k,composition,*,time_s,source,parent_id=None,
+                 step_index=0,evolution_id=None,execution=None,step_record=None,next_initial_guess=None,budget=None):
+        ThermochemicalState._initialize(self,problem,temperature_k,composition,time_s=time_s,source=source,
+            parent_id=parent_id,step_index=step_index,evolution_id=evolution_id,execution=execution,
+            step_record=step_record,next_initial_guess=next_initial_guess,budget=budget,
+            check_adaptive_stage=_ai.check_stage)
+
+    def _initialize(self,problem,temperature_k,composition,*,time_s,source,parent_id,
+                    step_index,evolution_id,execution,step_record,next_initial_guess,budget,check_adaptive_stage):
+        n=problem.box.nx*problem.box.nz
+        time_s=scalar(time_s,'state time')
+        if step_index!=0:
+            _hex(parent_id,'parent state');_hex(evolution_id,'evolution plan');_hex(execution,'evolution code')
+        cross=(step_record is not None and
+               step_record.get('nonlinear_mechanics',{}).get('nonlinear_start')=='previous-stage1')
+        with select_budget(budget).reserve(80*n+131072+(128*n+262144 if cross else 0),category='thermochemical-state'):
+            T=read_array(temperature_k,'temperature',ndim=2);C=read_array(composition,'composition',ndim=2)
+            excursion=max(0.,float(-C.min()),float(C.max()-1.))
+            meta=dict(schema='atlas.thermochemical-state.v1',problem=problem.descriptor(),
+                problem_id=problem.problem_id,time_s=time_s,source=source,parent_id=parent_id,
+                step_index=step_index,evolution_id=evolution_id,step_record=step_record,
+                composition_bound_excursion=excursion,units='SI cell averages; x-right z-up; budgets per 1 m thickness',
+                R4_complete=False,physical_validation=False)
+            if execution is not None: meta['execution']=execution  # W-1: kept for the continuation check, not in state_id
+            if cross:
+                meta['schema']='atlas.thermochemical-state.v2'
+                meta['next_initial_guess']=dict(guess_id=next_initial_guess.guess_id,
+                                                descriptor=next_initial_guess.descriptor())
+            raw=_json(meta)
+            if len(raw)>131072: raise TectonicsError('state metadata exceeds finite envelope')
+            self.problem=problem;self._metadata=raw
+            self._temperature=T.tobytes();self._composition=C.tobytes()
+            self._next_initial_guess=next_initial_guess
+            h=hashlib.sha256(_json(content_record(meta))+self._temperature+self._composition)
+            if cross:
+                for key in ('u_m_s','w_m_s','pressure_pa'):
+                    h.update(next_initial_guess.array(key).tobytes())
+            self.state_id=h.hexdigest()
+
+    def __setattr__(self,k,v):
+        object.__setattr__(self,k,v)
+    def descriptor(self): return json.loads(self._metadata)
+    @property
+    def time_s(self): return self.descriptor()['time_s']
+    @property
+    def step_index(self): return self.descriptor()['step_index']
+    @property
+    def nbytes(self):
+        return (len(self._metadata)+len(self._temperature)+len(self._composition)+
+                (0 if self._next_initial_guess is None else self._next_initial_guess.nbytes))
+    @property
+    def next_initial_guess(self):
+        """Immutable preceding stage-1 fields for the next stage-0 solve, not endpoint flow."""
+        return self._next_initial_guess
+    @property
+    def array_names(self):
+        return ('temperature_k','composition')+(() if self._next_initial_guess is None else
+               ('next_guess_u_m_s','next_guess_w_m_s','next_guess_pressure_pa'))
+    def array(self,name):
+        if self._next_initial_guess is not None and name in self.array_names[2:]:
+            return self._next_initial_guess.array(name[len('next_guess_'):])
+        raw=self._temperature if name=='temperature_k' else self._composition
+        return np.frombuffer(raw,dtype='f8').reshape(self.problem.box.nz,self.problem.box.nx)
+
+    @classmethod
+    def restore(cls,meta,arrays,*,budget=None):
+        try:
+            cross=meta.get('schema')=='atlas.thermochemical-state.v2'
+            guess=None
+            if cross:
+                from atlas_tectonics.mechanics.variable_stokes_execution import NonlinearStokesGuess
+                entry=meta['next_initial_guess']
+                guess=NonlinearStokesGuess.restore(entry['descriptor'],
+                    {k:arrays['next_guess_'+k] for k in ('u_m_s','w_m_s','pressure_pa')},
+                    entry['guess_id'],budget=budget)
+            p=ThermochemicalProblem.from_descriptor(meta['problem'])
+            out=cls(p,arrays['temperature_k'],arrays['composition'],time_s=meta['time_s'],source=meta['source'],
+                parent_id=meta['parent_id'],step_index=meta['step_index'],evolution_id=meta['evolution_id'],execution=meta.get('execution'),
+                step_record=meta['step_record'],next_initial_guess=guess,budget=budget)
+            return out
+        except MemoryLimitError:
+            raise
+        except (ValueError,TypeError,KeyError) as exc:
+            raise TectonicsError('invalid thermal/composition snapshot') from exc
+
+
+class PrescribedMACVelocity:
+    """Frozen, explicitly authored divergence-free velocity; not a mechanics claim."""
+    __slots__=('box','source','_u','_w','velocity_id')
+    def __init__(self,box,u_m_s,w_m_s,*,source,budget=None):
+        if len(source)>4096: raise TectonicsError('velocity source too long')
+        with select_budget(budget).reserve(64*(box.nx+1)*(box.nz+1)+65536,category='thermochemical-velocity'):
+            u=read_array(u_m_s,'u');w=read_array(w_m_s,'w')
+            self.box=box;self.source=source;self._u=u.tobytes();self._w=w.tobytes()
+            self.velocity_id=hashlib.sha256(_json([asdict(box),source])+self._u+self._w).hexdigest()
+    def __setattr__(self,k,v):
+        object.__setattr__(self,k,v)
+    def array(self,name):
+        if name=='u_m_s': return np.frombuffer(self._u,dtype='f8').reshape(self.box.nz,self.box.nx+1)
+        if name=='w_m_s': return np.frombuffer(self._w,dtype='f8').reshape(self.box.nz+1,self.box.nx)
+        raise TectonicsError('unknown velocity array')
+
+
+class ThermochemicalStep:
+    """Accepted endpoint plus auditable interval transfers and stage velocities.
+
+    flux_x/z_increment contain dt*u*q/dx and dt*w*q/dz, averaged over SSP stages;
+    multiplying by cell volume yields extensive shared-face transports. Field 0
+    is temperature; field 1 composition. Diffusive boundary heat is separate.
+    """
+    __slots__=('before','state','_metadata','_arrays','result_id')
+    def __init__(self,before,state,metadata,arrays):
+        b=before.problem.box
+        shapes={'flux_x_increment':(2,b.nz,b.nx+1),'flux_z_increment':(2,b.nz+1,b.nx),
+                'u_stage0_m_s':(b.nz,b.nx+1),'u_stage1_m_s':(b.nz,b.nx+1),
+                'w_stage0_m_s':(b.nz+1,b.nx),'w_stage1_m_s':(b.nz+1,b.nx),
+                'total_heating_w_m3':(b.nz,b.nx)}
+        record=state.descriptor()['step_record']
+        nm=record.get('nonlinear_mechanics',{})
+        if nm.get('nonlinear_start')=='previous-stage1':
+            pass
+        owned=[]
+        for k,shape in sorted(shapes.items()):
+            a=read_array(arrays[k],k);owned.append((k,shape,a.tobytes()))
+        self.before=before;self.state=state;self._metadata=_json(metadata);self._arrays=tuple(owned)
+        h=hashlib.sha256(self._metadata+before.state_id.encode()+state.state_id.encode())
+        for k,shape,raw in owned: h.update(_json([k,shape]));h.update(raw)
+        self.result_id=h.hexdigest()
+    def __setattr__(self,k,v):
+        object.__setattr__(self,k,v)
+    def descriptor(self): return json.loads(self._metadata)
+    @property
+    def array_names(self): return tuple(k for k,_,_ in self._arrays)
+    @property
+    def nbytes(self): return self.before.nbytes+self.state.nbytes+len(self._metadata)+sum(len(a) for _,_,a in self._arrays)
+    _missing_array = 'unknown step array'
+    array = _stored_array
+
+
+class CourantLimitError(TectonicsError):
+    """No partial state published. The caller must explicitly reduce its interval."""
+
+
+def _courant_arrays(box,u,w,dt,policy):
+    dx=box.width_m/box.nx;dz=box.height_m/box.nz
+    cx=_factored_scale(u,(dt,),(dx,),'horizontal Courant field')
+    cz=_factored_scale(w,(dt,),(dz,),'vertical Courant field')
+    outgoing=np.maximum(cx[:,1:],0)+np.maximum(-cx[:,:-1],0)+np.maximum(cz[1:],0)+np.maximum(-cz[:-1],0)
+    maxout=float(np.max(outgoing))
+    if maxout>policy.outgoing_courant:
+        limit=dt*(policy.outgoing_courant/maxout)
+        raise CourantLimitError(
+            f'outgoing Courant sum {maxout:.17g} exceeds explicit MC bound '
+            f'{policy.outgoing_courant:.17g} at dt_s={dt:.17g}; '
+            f'same-velocity timestep ceiling is {limit:.17g} s '
+            '(advisory only: changed stages must be checked again); no auto-substepping')
+    # Relative divergence is checked on the actual supplied SI velocities.
+    div=np.diff(cx,axis=1)+np.diff(cz,axis=0)
+    maxdiv=float(np.max(np.abs(div)))
+    return cx,cz,maxout,maxdiv
+
+
+class PreparedThermochemical2D:
+    """One-driving-thread prepared spectral/transport/constant-Stokes calculation.
+
+    Preparation retains only O(N) transform data and one dt coefficient set.
+    Caller-owned accepted states stay immutable. Every advance is atomic: failures
+    or cancellation publish no endpoint. Sequential physical steps are NOT jobs
+    sent to independent workers. No new scheduler or persistence implementation.
+    """
+    def __init__(self,problem,*,policy=None,stokes_policy=None,nonlinear_policy=None,nonlinear_start='zero-rate',anderson_policy=None,preconditioner_reuse_policy=None,adaptive_inner_policy=None,backend='numba',budget=None,cancel=None):
+        policy=ThermochemicalPolicy() if policy is None else policy
+        self.problem=problem;self.policy=policy;self.backend=backend;self.budget=select_budget(budget)
+        self.stokes_policy=StokesSolvePolicy() if stokes_policy is None else stokes_policy
+        if problem.mechanical_mode == 'variable-r4.3':
+            from atlas_tectonics.mechanics.variable_stokes import NonlinearStokesPolicy
+            nonlinear_policy=NonlinearStokesPolicy() if nonlinear_policy is None else nonlinear_policy
+        self.adaptive_inner_policy=adaptive_inner_policy
+        self.preconditioner_reuse_policy=preconditioner_reuse_policy
+        self.anderson_policy=anderson_policy
+        self.nonlinear_policy=nonlinear_policy;self.nonlinear_start=nonlinear_start
+        self._stage_mechanics=[]
+        self._owner=threading.get_ident();self._active=False;self._closed=False
+        self._mechanics=None;self._context=None;self._diffusion=None
+        self._guard=self.budget.reserve(6*1024**2+128*problem.box.nx*problem.box.nz,category='thermochemical-plan-retained')
+        self._guard.__enter__()
+        try:
+            check_event_or_callable(cancel, 'constitutive work cancelled')
+            # Imported only by explicit preparation; the old NumPy-only route remains.
+            from . import _thermochemical_native as native
+            self._native=native
+            if backend=='numba':
+                a=np.zeros((2,2,2));cx=np.zeros((2,3));cz=np.zeros((3,2));fx=np.empty((2,2,3));fz=np.empty((2,3,2))
+                walls=((problem.boundary.bottom_temperature_k,problem.boundary.top_temperature_k)
+                       if problem.boundary.kind=='fixed-top-bottom' else None)
+                native.face_transfers(a,cx,cz,fx,fz,walls);native.euler_update(a,fx,fz,a.copy());native.sum_compensated(a)
+            self._diffusion=_Diffusion2D(problem)
+            self._context=ExecutionContext('numba' if backend=='numba' else 'scipy')
+            binding=dict(method=_METHOD,problem=problem.descriptor(),policy=asdict(policy),
+                stokes_policy=asdict(self.stokes_policy),backend=backend,context=self._context.identity)
+            if nonlinear_policy is not None:
+                binding['nonlinear_policy']=asdict(nonlinear_policy)
+            if nonlinear_start!='zero-rate':binding['nonlinear_start']=nonlinear_start
+            if anderson_policy is not None:binding['anderson_policy']=asdict(anderson_policy)
+            if preconditioner_reuse_policy is not None:binding['preconditioner_reuse_policy']=asdict(preconditioner_reuse_policy)
+            if adaptive_inner_policy is not None:binding['adaptive_inner_policy']=asdict(adaptive_inner_policy)
+            self.identity=_digest(content_record(binding))
+            check_event_or_callable(cancel, 'constitutive work cancelled')
+        except BaseException:
+            self._context=None;self._diffusion=None;self._closed=True
+            self._guard.__exit__(None,None,None)
+            raise
+    def __setattr__(self,k,v):
+        object.__setattr__(self,k,v)
+    def __enter__(self):
+        return self
+    def __exit__(self,*_): self.close()
+    @contextmanager
+    def _operation(self,cancel):
+        self._active=True
+        try:
+            check_event_or_callable(cancel, 'constitutive work cancelled')
+            with _native_lease(): yield
+            check_event_or_callable(cancel, 'constitutive work cancelled')
+        finally: self._active=False
+    def close(self):
+        if self._closed:return
+        self._closed=True
+        try:
+            if self._mechanics is not None: self._mechanics.close()
+            if self._context is not None: self._context.close()
+        finally:
+            self._mechanics=None;self._context=None;self._diffusion=None
+            self._guard.__exit__(None,None,None)
+
+    def _sum(self,a):
+        return float(self._native.sum_compensated(a)) if self.backend=='numba' else math.fsum(a.flat)
+
+    def _mechanics_plan(self,cancel):
+        p=self.problem
+        if self._mechanics is None:
+            if self.nonlinear_policy is None:
+                self._mechanics=PreparedStokes2D(p.box,p.rheology,p.scales,policy=self.stokes_policy,budget=self.budget,cancel=cancel)
+            else:
+                from atlas_tectonics.mechanics.variable_stokes_execution import PreparedVariableStokes2D
+                self._mechanics=PreparedVariableStokes2D(p.box,p.scales,policy=self.nonlinear_policy,anderson_policy=self.anderson_policy,preconditioner_reuse_policy=self.preconditioner_reuse_policy,adaptive_inner_policy=self.adaptive_inner_policy,budget=self.budget,cancel=cancel)
+        return self._mechanics
+
+    def _flow(self,T,C,time,stage,source,cancel,*,initial_guess=None,capture_solution=False):
+        m=self.problem.material;rho=-m.density_kg_m3*m.expansion_per_k*(T-m.reference_temperature_k)+m.composition_density_contrast_kg_m3*C
+        p=self.problem;mechanics=self._mechanics_plan(cancel)
+        fx,fz=face_force_from_density(p.box,rho,p.gravity_m_s2,budget=self.budget)
+        request=dict(frame_id=p.box.frame_id,epoch_id=p.epoch_id,time_s=time,
+            source=source+'; '+stage+' operator-split intermediate, not accepted endpoint',cancel=cancel)
+        if self.nonlinear_policy is None:
+            flow=mechanics.solve(fx,fz,**request)
+        else:
+            if initial_guess is not None:request['initial_guess']=initial_guess
+            flow=mechanics.solve_rheology(fx,fz,T,p.rheology,**request)
+            m=flow.descriptor()
+            self._stage_mechanics.append(dict(result_id=flow.result_id,diagnostics=m['diagnostics'],
+                nonlinear_iterations=len(m['nonlinear_history']),
+                linear_iterations=sum(x['linear_iterations'] for x in m['nonlinear_history'])))
+            if self.adaptive_inner_policy is not None:
+                self._stage_mechanics[-1]['adaptive_inner']=m['adaptive_inner']
+                self._stage_mechanics[-1]['adaptive_inner_history']=m['adaptive_inner_history']
+            if self.preconditioner_reuse_policy is not None:
+                self._stage_mechanics[-1]['preconditioner_reuse']=m['preconditioner_reuse']
+            if self.anderson_policy is not None:
+                self._stage_mechanics[-1]['nonlinear_acceleration']=m['nonlinear_acceleration']
+            if self.nonlinear_start!='zero-rate':
+                self._stage_mechanics[-1]['initial_guess_id']=None if initial_guess is None else initial_guess.guess_id
+                self._stage_mechanics[-1]['initial_guess_result_id']=None if initial_guess is None else initial_guess.descriptor()['source_result_id']
+        values=(flow.array('u_m_s'),flow.array('w_m_s'),flow.result_id)
+        # Preserve the legacy callback protocol; explicitly requested seed capture needs the full result.
+        return (*values,flow) if capture_solution else values
+
+    def mechanical_snapshot(self,state,*,source,cancel=None):
+        """Solve this plan's exact accepted state without retaining a second plan.
+
+        This is a diagnostic snapshot only: it does not advance time, mutate the
+        state or append an RK-stage record.  It deliberately reuses the same
+        prepared mechanics owned by the coupled plan so sampling does not double
+        retained ILU memory. The accepted state's immutable stage-1 seed is only
+        an initial guess: current temperature, composition-derived forcing and
+        epoch/time are solved again under the existing mechanical binding and
+        publication gates. Never replace next_initial_guess with this diagnostic;
+        subsequent physical steps must be independent of sampling frequency.
+        """
+        with self._operation(cancel):
+            T=state.array('temperature_k');C=state.array('composition')
+            p=self.problem;m=p.material;rho=-m.density_kg_m3*m.expansion_per_k*(T-m.reference_temperature_k)+m.composition_density_contrast_kg_m3*C
+            mechanics=self._mechanics_plan(cancel)
+            fx,fz=face_force_from_density(p.box,rho,p.gravity_m_s2,budget=self.budget)
+            request=dict(frame_id=p.box.frame_id,epoch_id=p.epoch_id,time_s=state.time_s,source=source,cancel=cancel)
+            if self.nonlinear_policy is None:
+                return mechanics.solve(fx,fz,**request)
+            if state.next_initial_guess is not None:
+                request['initial_guess']=state.next_initial_guess
+            return mechanics.solve_rheology(fx,fz,T,p.rheology,**request)
+
+    def advance(self,state,dt_s,*,source,extra_heating_w_m3=0.0,velocity=None,cancel=None):
+        """One Strang/SSPRK2 step. Source is held fixed over the WHOLE interval.
+
+        velocity=None selects buoyancy feedback and two independently solved stage
+        velocities. An explicit PrescribedMACVelocity instead supplies a frozen
+        kinematic experiment. Conductivity and rho0*cp are constant; R4.3 can
+        select the retained Tosi viscosity/yield law at both mechanical stages.
+        Extra heating is nonnegative and added ONCE to the material's internal H;
+        this API does not infer shear/adiabatic/latent heating or composition sources.
+        The previous-stage1 mode reads its next first-stage seed only from the
+        accepted input state, then publishes the new seed with the final state.
+        No implicit adaptive steps, order reduction or returned-value clipping.
+        """
+        dt=scalar(dt_s,'evolution interval',positive=True);time=state.time_s
+        end_time=_endpoint_time(time,dt,self.policy)
+        b=self.problem.box;shape=(b.nz,b.nx);n=b.nz*b.nx
+        # Accepted inputs, source capture, 2 fields, RK candidates/fluxes, spectral
+        # scratch, stage solutions, diagnostics and final immutable result copies.
+        # Nested Stokes reserves separately. This is admission, not an RSS cap.
+        cross=self.nonlinear_start=='previous-stage1'
+        previous=state.next_initial_guess if cross else None
+        with self._operation(cancel),self.budget.reserve(1408*n+524288+
+                (256*n+131072 if self.nonlinear_start!='zero-rate' else 0)+
+                (1024*n+524288 if cross else 0),category='thermochemical-step'):
+            self._stage_mechanics=[]
+            T=state.array('temperature_k');C=state.array('composition')
+            raw=read_array(extra_heating_w_m3,'extra heating',nonnegative=True)
+            with np.errstate(over='raise',invalid='raise'):
+                try: heating=np.broadcast_to(raw,shape).copy()+self.problem.material.internal_heating_w_m3
+                except FloatingPointError as exc: raise TectonicsError('heat source overflow') from exc
+            Q=heating/self.problem.heat_capacity_j_m3_k
+            source_modes,source_exponent=self._diffusion.prepare_source(Q)
+            td,bound0=self._diffusion.advance(T,source_modes,dt*.5,cancel,source_exponent=source_exponent)
+            q0=np.stack((td,C))
+            q1=np.empty_like(q0);q2=np.empty_like(q0)
+            fx=np.empty((2,b.nz,b.nx+1));fz=np.empty((2,b.nz+1,b.nx))
+            flux=self._native.face_transfers if self.backend=='numba' else _reference_transfers
+            update=self._native.euler_update if self.backend=='numba' else None
+            boundary=self.problem.boundary
+            walls=((boundary.bottom_temperature_k,boundary.top_temperature_k)
+                   if boundary.kind=='fixed-top-bottom' else None)
+            if velocity is None:
+                if self.nonlinear_start in ('rk-stage0','previous-stage1'):
+                    request={} if not cross else {'initial_guess':previous}
+                    u0,w0,id0,flow0=self._flow(*q0,time,'advection RK stage 0 after first diffusion half',source,cancel,capture_solution=True,**request)
+                else:
+                    u0,w0,id0=self._flow(*q0,time,'advection RK stage 0 after first diffusion half',source,cancel)
+            else:u0,w0,id0=velocity.array('u_m_s'),velocity.array('w_m_s'),velocity.velocity_id
+            try:
+                cx,cz,cfl0,div0=_courant_arrays(b,u0,w0,dt,self.policy)
+            except CourantLimitError as exc:
+                raise CourantLimitError('advection RK stage 0: '+str(exc)) from exc
+            flux(q0,cx,cz,fx,fz,walls)
+            if update is None:q1[:]=q0+(fx[:,:,:-1]-fx[:,:,1:])+(fz[:,:-1,:]-fz[:,1:,:])
+            else:update(q0,fx,fz,q1)
+            check_event_or_callable(cancel, 'constitutive work cancelled')
+            meanx=fx*.5;meanz=fz*.5
+            if velocity is None:
+                guess=None
+                if self.nonlinear_start in ('rk-stage0','previous-stage1'):
+                    from atlas_tectonics.mechanics.variable_stokes_execution import NonlinearStokesGuess
+                    guess=NonlinearStokesGuess(flow0,budget=self.budget)
+                if cross:
+                    u1,w1,id1,flow1=self._flow(*q1,time+dt,'advection RK stage 1 before final diffusion half',source,cancel,initial_guess=guess,capture_solution=True)
+                else:
+                    u1,w1,id1=self._flow(*q1,time+dt,'advection RK stage 1 before final diffusion half',source,cancel,initial_guess=guess)
+                del guess
+                if self.nonlinear_start in ('rk-stage0','previous-stage1'):del flow0
+            else:u1,w1,id1=u0,w0,id0
+            try:
+                cx,cz,cfl1,div1=_courant_arrays(b,u1,w1,dt,self.policy)
+            except CourantLimitError as exc:
+                raise CourantLimitError('advection RK stage 1: '+str(exc)) from exc
+            flux(q1,cx,cz,fx,fz,walls)
+            if update is None:q2[:]=q1+(fx[:,:,:-1]-fx[:,:,1:])+(fz[:,:-1,:]-fz[:,1:,:])
+            else:update(q1,fx,fz,q2)
+            q2[:]=q0+.5*(q2-q0)
+            meanx+=.5*fx;meanz+=.5*fz
+            tf,bound1=self._diffusion.advance(q2[0],source_modes,dt*.5,cancel,source_exponent=source_exponent)
+            cf=q2[1];excursion=max(0.,float(-cf.min()),float(cf.max()-1.))
+            area=(b.width_m/b.nx)*(b.height_m/b.nz);capacity=self.problem.heat_capacity_j_m3_k
+            before_heat=self._sum(T)*area*capacity;after_heat=self._sum(tf)*area*capacity
+            heat_change=self._sum(tf-T)*area*capacity
+            # Preserve ordinary reduction/order; scale before summing only when
+            # the raw positive sum or its area product can lose numeric range.
+            if float(np.max(heating))<=np.finfo(float).max/heating.size:
+                total_heating=self._sum(heating);area_heating=total_heating*area
+                source_heat=area_heating*dt
+                safe=(math.isfinite(area_heating) and math.isfinite(source_heat) and
+                      (total_heating==0 or area_heating>=np.finfo(float).tiny))
+            else:safe=False
+            if not safe:source_heat=_scaled_thermal_sum(heating,(area,dt))
+            bottom_heat=math.fsum((bound0[0],bound1[0]));top_heat=math.fsum((bound0[1],bound1[1]))
+            heat_residual=math.fsum((heat_change,-cast(float, source_heat),bottom_heat,top_heat))
+            cbefore=self._sum(C)*area;cafter=self._sum(cf)*area
+            composition_change=self._sum(cf-C)*area
+            # Complement is derived, never normalised back to sum one after transport.
+            residual_ref=max(abs(before_heat),abs(after_heat),abs(source_heat),abs(bottom_heat),abs(top_heat))
+            heat_relative=abs(heat_residual)/residual_ref
+            # Scale by the constituent inventory, not the whole domain: a tiny
+            # represented constituent must not disappear behind a unit-volume gate.
+            # Complement round-off comes from storing C rather than a second field.
+            cscale=max(self._sum(np.abs(C))*area,self._sum(np.abs(cf))*area)
+            composition_relative=abs(composition_change)/cscale if cscale else 0.
+            # Independent cell-local advective accounting from RETURNED RK arrays.
+            expected_x=meanx[:,:,:-1]-meanx[:,:,1:];expected_z=meanz[:,:-1,:]-meanz[:,1:,:]
+            c_local=cf-C-expected_x[1]-expected_z[1]
+            t_local=q2[0]-q0[0]-expected_x[0]-expected_z[0]
+            local=max(float(np.max(np.abs(c_local))), float(np.max(np.abs(t_local)))/max(1.,float(np.max(np.abs(q0[0])))))
+            balances=dict(heat_before_j=before_heat,heat_after_j=after_heat,heat_change_j=heat_change,
+                source_heat_j=source_heat,bottom_outward_heat_j=bottom_heat,top_outward_heat_j=top_heat,
+                heat_residual_j=heat_residual,heat_relative_residual=heat_relative,
+                composition_before_m3=cbefore,composition_after_m3=cafter,composition_change_m3=composition_change,
+                complement_before_m3=self._sum(1.-C)*area,complement_after_m3=self._sum(1.-cf)*area,
+                composition_relative_residual=composition_relative,advective_local_residual=local,
+                composition_bound_excursion=excursion,courant_stage0=cfl0,courant_stage1=cfl1,
+                dt_divergence_stage0=div0,dt_divergence_stage1=div1)
+            if not all(math.isfinite(v) for v in balances.values()): raise TectonicsError('nonfinite thermochemical balance')
+            if max(heat_relative,composition_relative,local)>self.policy.inventory_rtol:
+                raise TectonicsError('returned thermochemical fields fail inventory/flux accounting')
+            record=dict(method=_METHOD,publication_contract=_PUBLICATION_CONTRACT,
+                dt_s=dt,input_time_s=time,source=source,policy=asdict(self.policy),
+                velocity_mode=('buoyancy-coupled-variable-viscosity' if self.nonlinear_policy is not None else 'buoyancy-coupled-constant-viscosity') if velocity is None else 'prescribed-frozen-MAC',
+                velocity_source=None if velocity is None else velocity.source,
+                stage_flow_ids=[id0,id1],heating_sha256=hashlib.sha256(heating.tobytes()).hexdigest(),balances=balances)
+            if velocity is None and self.nonlinear_policy is not None:
+                record['nonlinear_mechanics']=dict(profile_id=self.problem.rheology.profile_id,
+                    policy=asdict(self.nonlinear_policy),stages=list(self._stage_mechanics))
+                if self.nonlinear_start!='zero-rate':cast(dict, record['nonlinear_mechanics'])['nonlinear_start']=self.nonlinear_start
+                if self.anderson_policy is not None:record['nonlinear_mechanics']['anderson_policy']=asdict(self.anderson_policy)
+                if self.preconditioner_reuse_policy is not None:record['nonlinear_mechanics']['preconditioner_reuse_policy']=asdict(self.preconditioner_reuse_policy)
+                if self.adaptive_inner_policy is not None:record['nonlinear_mechanics']['adaptive_inner_policy']=asdict(self.adaptive_inner_policy)
+            next_guess=None
+            if cross:
+                # Capture only after BOTH stages and all final transport/heat checks pass.
+                # This immutable output is not assigned to the plan: failed steps cannot
+                # replace the caller's accepted starting data. No recursive flow chain.
+                next_guess=NonlinearStokesGuess(flow1,budget=self.budget)
+                cast(dict, record['nonlinear_mechanics'])['cross_step_start']=dict(
+                    input_state_id=state.state_id,
+                    input_guess_id=None if previous is None else previous.guess_id,
+                    input_stage1_result_id=None if previous is None else previous.descriptor()['source_result_id'],
+                    mechanical_plan_id=self._mechanics.identity,output_guess_id=next_guess.guess_id)
+                del flow1
+            check_event_or_callable(cancel, 'constitutive work cancelled')
+            final=object.__new__(ThermochemicalState)
+            final._initialize(self.problem,tf,cf,time_s=end_time,source=source,
+                parent_id=state.state_id,step_index=state.step_index+1,evolution_id=self.identity,execution=self._context.identity,
+                step_record=record,next_initial_guess=next_guess,budget=self.budget,
+                check_adaptive_stage=_ai._check_owned_stage)
+            meta=dict(schema='atlas.thermochemical-step.v1',method=_METHOD,record=record,
+                before_id=state.state_id,after_id=final.state_id,
+                stage_velocity_semantics='operator-split RK intermediate fields, not final-time mechanical solution',
+                units='SI, 1 m out-of-plane thickness; advective transfer arrays are dt*u*q/dx or dt*w*q/dz',
+                R4_status='IN_PROGRESS',physical_validation=False)
+            return ThermochemicalStep(state,final,meta,dict(flux_x_increment=meanx,flux_z_increment=meanz,
+                u_stage0_m_s=u0,u_stage1_m_s=u1,w_stage0_m_s=w0,w_stage1_m_s=w1,total_heating_w_m3=heating))
+
+
+def save_thermochemical_state(state,store,*,budget=None,cancel=None):
+    policy=select_budget(store._budget if budget is None else budget)
+    check_event_or_callable(cancel, 'constitutive work cancelled')
+    with policy.reserve(3*state.nbytes+65536,category='thermochemical-save'):
+        return store.put(state.state_id,{k:state.array(k) for k in state.array_names},state.descriptor(),budget=policy,cancel=cancel)
+
+
+def load_thermochemical_state(store,state_id,*,budget=None,cancel=None):
+    _hex(state_id,'thermal state');check_event_or_callable(cancel, 'constitutive work cancelled')
+    policy=select_budget(store._budget if budget is None else budget)
+    meta=store.metadata(state_id)
+    if meta is None: raise TectonicsError('thermochemical snapshot missing')
+    # Existing store enforces per-chunk/total decode admission; then this layer
+    # admits immutable capture and reconstruction, not a separate persistence engine.
+    arrays=store.get(state_id,budget=policy)
+    if arrays is None: raise TectonicsError('thermochemical arrays missing')
+    with policy.reserve(3*sum(a.nbytes for a in arrays.values())+262144,category='thermochemical-restore'):
+        state=ThermochemicalState.restore(meta,arrays,budget=policy)
+        check_event_or_callable(cancel, 'constitutive work cancelled')
+        return state

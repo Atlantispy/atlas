@@ -11,11 +11,12 @@ This chapter describes the implemented W05–W08 routes, including retained ther
 and geological helpers. Their location in the tectonics package does not transfer
 scientific ownership: further geological, compaction and magmatic development
 belongs to the corresponding modules; receiving modules apply tectonic outputs to
-their own state. All outputs remain **WORKING NON-CANON**.
+their own state.
 
 The linked numerical receipts describe their original source/runtime snapshots.
-W01–W12 numerical receipts are outside the initial
-[current-evidence register](../../../docs/CURRENT_EVIDENCE.md); they are not current
+W01–W12 numerical receipts and the
+[archived evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+were retired from this branch in #111; they are not current
 code acceptance. This guide-writing pass ran no simulations. Read
 [current state](../../../docs/CURRENT_STATE.md) for present status; a historical
 document's “next step” or “complete” wording does not override it.
@@ -78,7 +79,7 @@ closure, informed by [Wickert's gFlex methods](https://gmd.copernicus.org/articl
 
 [Support code](../../src/atlas_tectonics/extension_support.py),
 [independent reference tests](../../tests/test_w05_support_reference.py) and the
-[combined receipt](../../evidence/w05-acceptance.md) distinguish exact same-load
+[combined receipt](../W05_REGIONAL_EXTENSION.md#retained-combined-acceptance-evidence) distinguish exact same-load
 FFT/direct agreement from refinement against a smooth continuum load. They also
 check hydrostatic limits, domain enlargement, and displacement, slope and bending
 strain between samples. The recorded millimetre-scale numerical error is not
@@ -93,13 +94,16 @@ schedule and source/runtime identities. Each completed output is published in on
 storage transaction; failure leaves the previous completed state available.
 
 [Workflow tests](../../tests/test_w05_workflow.py) and the
-[recorded checks](../../evidence/w05-workflow.md) cover exact reopen/continuation,
+[recorded checks](../W05_REGIONAL_EXTENSION.md#retained-recovery-and-measurements) cover exact reopen/continuation,
 interrupted publication, corruption, incompatible schedules and zero solver calls
 for a completed saved result. They establish recoverability and faithful reuse,
 not physical realism. The workflow keeps its latest state rather than duplicating
 every previous grid in memory. Requested output limits remain explicit.
 
 ## W06: create oceanic material and preserve its age
+
+The equations, data contracts, bounded case and acceptance criteria were first selected in the
+[W06 step 1 design](../W06_SPREADING.md); the sections below follow the implemented methods.
 
 ### Birth and spreading
 
@@ -122,7 +126,7 @@ accretion; it does not calculate breakup or the melting process that supplies it
 
 See [birth implementation](../../src/atlas_tectonics/spreading.py),
 [birth tests](../../tests/test_w06_spreading.py) and
-[birth evidence](../../evidence/w06-birth.md). Independent trajectory/intersection
+[birth evidence](../W06_WORKFLOW.md#birth-numerical-evidence). Independent trajectory/intersection
 checks, finite-stock tests and boundary-crossing integrals establish the selected
 geometry and mass account. Outward-motion and ridge-inside-window restrictions
 prevent unsupported re-entry or disappearance at the regional boundary.
@@ -157,7 +161,7 @@ properties do not reproduce their more elaborate calibrated Earth model.
 The [cooling code](../../src/atlas_tectonics/spreading_cooling.py),
 [integral kernels](../../src/atlas_tectonics/spreading_integrals.py),
 [tests](../../tests/test_w06_spreading_cooling.py) and
-[receipt](../../evidence/w06-cooling.md) check independent depth/age quadrature,
+[receipt](../W06_COOLING.md#retained-numerical-evidence) check independent depth/age quadrature,
 partial cells, three grids, heat/water closure and equivalent time partitions.
 Validity is checked for the oldest parcel as well as the cell mean.
 
@@ -183,17 +187,21 @@ First-exit calculations split at both birth and exit-motion stages. This matters
 because parcels born later need not have greater exit age. The
 [history cooling tests](../../tests/test_w06_history_cooling.py) check those
 distributions, event boundaries, stopped-age gaps and exports frozen at departure;
-[recorded evidence](../../evidence/w06-history.md) retains their snapshot.
+[recorded evidence](../W06_WORKFLOW.md#history-numerical-evidence) retains their snapshot.
 
 The [W06 workflow](../../src/atlas_tectonics/w06_workflow.py) supports constant
 spreading, staged spreading and inherited-margin cooling as separate scenarios.
 It validates a contiguous saved output sequence and restores the newest required
 payload. [Workflow tests](../../tests/test_w06_workflow.py) and the
-[workflow receipt](../../evidence/w06-workflow-acceptance.json) check all three
+[workflow receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-workflow-acceptance.json) check all three
 routes and recovery without repeated thermal calculation. A shared interface
 does not merge their footprints or grant duplicate access to a finite reservoir.
 
 ## W07: calculate slow regional deformation
+
+The [W07 model and benchmark specification](../W07_REGIONAL_MECHANICS.md) fixes the first comparisons
+and numerical gates; the [material surface and dry strength record](../W07_SURFACE_STRENGTH.md) covers
+Step 4.
 
 ### Balance forces, incompressibility and boundary conditions
 
@@ -256,7 +264,7 @@ a result.
 [strength tests](../../tests/test_w07_regional_strength.py) and
 [interface references](../../tests/test_w07_interface_reference.py) check analytic
 shear, factors and units, pressure-datum behaviour, current-law residuals and sharp
-viscosity contrasts. The [method record](../W07_HETEROGENEOUS_THERMAL.md) explicitly
+viscosity contrasts. The [method record](../W07_REGIONAL_SOLVER.md#w07-step-3--heterogeneous-and-thermal-mechanics) explicitly
 separates two conflicting SolCx forcing descriptions. Agreement with one must not
 be claimed as testing the other. Perfect yielding supplies no physical shear-band
 width or proof of mesh-independent localisation.
@@ -289,7 +297,7 @@ automatically provide more frequent mechanical feedback.
 Optional thermal buoyancy supplies one total gravitational force; the pressure
 reference is removed only by the mechanical solver. Inventory density remains
 separate. [Interval tests](../../tests/test_w07_thermomechanical.py) and the
-[active-coupling receipt](../../evidence/w07-active-coupling-r3.json) distinguish
+[active-coupling receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w07-active-coupling-r3.json) distinguish
 temperature-sensitive response from stationary conduction and test translated
 coordinates, balances and refinement. Rectangle transport currently requires
 uniform physical motion; the bridge refuses evolving fixed-damage rheology because
@@ -308,7 +316,7 @@ This follows the physical/mesh distinction in
 Atlas advances surface and material inventory together, checks element orientation
 and independently integrates face fluxes. Weak finite-element incompressibility
 does not mean zero divergence at every point. [Surface tests](../../tests/test_w07_free_surface.py)
-and [relaxation evidence](../../evidence/w07-surface.json) compare a small sinusoidal
+and [relaxation evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w07-surface.json) compare a small sinusoidal
 surface with an independently derived finite-depth decay rate and refine space
 and time. The supported surface route remains homogeneous and isothermal;
 moving heterogeneous thermal fields require another compatible transfer.
@@ -333,7 +341,7 @@ three assembled routes are steady mechanics, homogeneous closed-box thermal
 evolution with explicitly constant viscosity, and homogeneous moving surface.
 Lower-level nonlinear thermal capability does not silently extend that assembled
 thermal route. [Workflow tests](../../tests/test_w07_workflow.py) and
-[evidence](../../evidence/w07-workflow.json) cover those joins and exact recovery.
+[evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w07-workflow.json) cover those joins and exact recovery.
 Unsupported mixtures, spherical sections and incompatible evolved columns remain
 integration gaps.
 
@@ -345,10 +353,8 @@ that carried it. When a saved output is read back, the workflow rebuilds the
 record from that stored solution and refuses the output unless the rebuilt record
 equals the saved one. Nothing is solved again. For the first interval, which has
 no earlier saved output to name its solution, the stored solution must also be
-the one for the starting geological state. Before this repair (R7, 1 October 2026
-candidate) a saved output whose hashes had been made consistent could carry a
-wrong record unnoticed. The stored velocity itself is not recomputed, so it is
-trusted as saved, as every restored field is. The cost is a larger saved output,
+the one for the starting geological state. The stored velocity itself is not
+recomputed, so it is trusted as saved, as every restored field is. The cost is a larger saved output,
 by up to one mechanical solution each; an output saved without it is refused. The
 [method record](../W07_WORKFLOW.md#recovery-storage-and-resource-ownership) gives
 the exact sizes.
@@ -365,6 +371,9 @@ states the cost, which is one fresh preparation.
 
 ## W08: shortening, sliding, subduction and finite magma
 
+The [W08 regimes and acceptance design](../W08_REGIMES.md) selected the physical and numerical
+contracts and first analytic fixtures before implementation.
+
 ### Shortening and transform deformation
 
 [Distributed shortening](../../src/atlas_tectonics/shortening.py) takes prescribed
@@ -376,7 +385,7 @@ cropped material. Optional specific enthalpy in J/kg remains explicitly unknown
 when absent. The [support bridge](../../src/atlas_tectonics/shortening_support.py)
 turns changed column weight into one W04/W05 flexural response; it does not model
 compressional buckling. [Shortening tests](../../tests/test_w08_shortening.py) and
-[evidence](../../evidence/w08-shortening-r2.json) check finite maps, volume, heat,
+[evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-shortening-r2.json) check finite maps, volume, heat,
 exterior stocks and independent support.
 
 Transform and oblique motion retain both horizontal components. Three implemented
@@ -392,7 +401,7 @@ triangle. Straight-fault opening needs a different creation/deformation closure.
 Exact polygon intersections allocate conserved parcels to receiving regions and
 their exterior. Endpoint exchange accounts describe origin and destination, not
 every intermediate crossing. [Transform tests](../../tests/test_w08_transform.py)
-and [receipt](../../evidence/w08-transform.json) check shear, rotation, frame changes,
+and [receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-transform.json) check shear, rotation, frame changes,
 finite maps and accounts. [SciPy's matrix exponential](https://docs.scipy.org/doc/scipy/reference/generated/scipy.linalg.expm.html)
 is an actual numerical dependency; GPlates comparisons in the method record are
 references, not an executed Atlas dependency.
@@ -418,8 +427,8 @@ explicit exterior retain volume, mass and signed enthalpy.
 Supplied boundary work in joules and gravitational potential-energy change remain
 separate. Their difference is not automatically converted into heat. The
 [underthrust tests](../../tests/test_underthrust.py),
-[method/source discussion](../UNDERTHRUST.md) and
-[receipt](../../evidence/underthrust-r1.json) cover exact maps, side preservation,
+[method/source discussion](../W08_SHORTENING.md#prescribed-collision-and-underthrusting) and
+[receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/underthrust-r1.json) cover exact maps, side preservation,
 path occupancy and finite accounts. This is a structural motion model, not a
 self-consistent collision dynamics calculation.
 
@@ -504,9 +513,12 @@ is not confined to the diagnostic box. It is not a certified error bound or an
 automatic route for every case.
 
 [Refinement tests](../../tests/test_w08_subduction_refinement.py),
-[acceptance tests](../../tests/test_w08_subduction_acceptance.py) and the
-[closure receipt](../../evidence/w08-subduction-acceptance.json) bind the retained
-five-case comparisons, including the adapted diffusion-creep case. These are
+[acceptance tests](../../tests/test_w08_subduction_acceptance.py) and the historical
+[closure receipt at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-subduction-acceptance.json) record the retained
+five-case 2 °C / 1 °C comparisons, including the adapted diffusion-creep case. The
+live acceptance tests check the `w08_subduction_r3.json` adapter gate and a small
+`1a --spacing 24` analytic driver check (`result['refinement'] == {}`); **no
+executable test covers the five-case 1.5 km comparisons until `I07`/`I11`**. These are
 historical snapshot results, separate from the held, incomplete R4.4 campaign.
 They establish neither present-code acceptance nor empirical validity for every
 natural subduction zone.
@@ -539,6 +551,15 @@ unsupported. [Keller and Suckale](https://academic.oup.com/gji/article/219/1/185
 provide the distinction between transported energy and phase-reaction energy;
 Atlas is not reproducing their full multiphase continuum model.
 
+The nondefault snapshot's [donor-diagonal correction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#reduce-only-the-magmatic-donor-diagonal)
+sums each donor's already-rounded rate/mass coefficients once, preserving its
+receiver/edge entries, held-feed exclusion and empty positive zero. The retained
+external control distinguishes four old values among 34 targets, while the same
+six wider solver/map/stock/edge failures remain. This does not
+qualify the full operator or coefficient-overflow range. Original rates,
+exact signed net and matched debit-credit-receipt remain the physical target;
+a wider replacement is not selected or implemented by this local correction.
+
 When a thermal law is supplied, each stock declared as a melt or solid source must
 match its phase under that law, at the start and in every published remainder. A
 stock with no latent heat has a temperature but no melt fraction, so it is compared
@@ -553,9 +574,19 @@ or extrusion and accounts for finite displaced/replaced host material. Net load
 depends on incoming minus outgoing mass per area. It does not independently run a
 thermal or structural response. [Thermodynamic tests](../../tests/test_w08_magmatic_thermodynamics.py),
 [transfer tests](../../tests/test_w08_magmatic_transfer.py) and
-[recorded controls](../W08_MAGMATISM.md) use calorimetry, analytic mixing, competing
+[recorded controls](../W08_JOINED.md#w08-step-5-finite-source-magmatism) use calorimetry, analytic mixing, competing
 outlets, exact depletion and component/enthalpy closure. They check supplied
 processes rather than predicting volcano locations or melt-source chemistry.
+
+The [placement view](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-regional-placement-sums-finite-through-cancellation)
+keeps its rounded mass/density/area thickness words and sums them separately for
+extrusion and underplating. If an intermediate sum overflows, it replays the same
+words exactly before the original float projection; true final overflow keeps
+the existing error. The load plane, stock accounts, existing-column omission and
+parent/cancellation lifetime remain. Selected external range/normal controls and
+the two placement/stored-restart regressions pass within standalone view scope;
+joined shrinking behaviour, maximum resources and general/scientific W08
+qualification remain open. The view supplies physical input to its process owners.
 
 ### Join regimes and exchange evolving mechanical inputs
 
@@ -567,13 +598,39 @@ its supplied end time, even when start plus duration rounds one unit short. Cess
 emptying reservoirs. Exact supported exhaustion is committed before unspecified
 continuation stops. Saved transfers cannot be spent again on restart.
 
+A newly issued interval records the transitions it applied and the nodes it
+emptied. On restart the workflow compares those lists with the prepared
+schedule and the restored stocks. It checks the endpoint, transfer history
+and component and heat accounts before adopting the interval. The workflow
+reuses checkpoint keys, issued step totals, the final schedule binding and its
+motion descriptor. Material and thermal contacts reuse densities, unit
+conversions, conductivity bounds and shared edge geometry.
+
+A saved reference parcel with exactly the issued geometry bytes can reuse
+that parcel. The restored output holds its own memory allowance. Current
+parcel geometry and deformation are still compared with the prescribed
+motion. The saved deformation digest can be reused when the verified and
+retained array representations are identical.
+
+Before committing a checkpoint and after verifying its identity on restore, the
+workflow reconciles each row's component masses and signed enthalpy against the
+initial stock, final stock and labelled receipts. Each retirement destination or
+magmatic edge contributes the same issued amount with opposite signs at its two
+endpoints. External heat contributes once to its selected row. The comparison
+sums signed amounts and their magnitudes exactly, one column at a time. The
+absolute residual may be at most 128 times binary64 machine epsilon times the
+sum of magnitudes. This keeps the comparison meaningful when finite amounts
+have a magnitude sum outside the binary64 range. The cumulative heat books and
+the cross-regime balances each have their own check.
+
 Its [regional view](../../src/atlas_tectonics/w08_region.py) allocates stocks to
 disjoint parcels and reports thickness, volume, advected enthalpy and pressure
-load change. A stock and its spatial view are the same material. Non-affine fault
+load change. Each parcel shape is validated once, when it is made; the test
+that parcels are disjoint runs every time. A stock and its spatial view are the same material. Non-affine fault
 networks, steady wedge diagnostics, explicit host replacement and heat-paid melting
 remain separate component operations rather than arbitrary joined transient
 histories. [Workflow tests](../../tests/test_w08_workflow.py) and the
-[joined receipt](../../evidence/w08-joined.json) test regime transitions, conserved
+[joined receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-joined.json) test regime transitions, conserved
 stocks, interruption before/after commit and recovery without repeated transfers.
 
 The later [evolving-mechanics interface](../../src/atlas_tectonics/evolving_mechanics.py)
@@ -581,6 +638,18 @@ accepts coincident material, force, boundary and surface-pressure inputs. Their
 time, frame, sampling and physical owners must agree. Changed viscosity rebuilds
 coefficients; changed force can reuse compatible geometry. It produces a
 quasi-static snapshot, not an invented path between supplied states.
+Each immutable body-force view is read once. The [same finite-word reducer](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#use-one-body-force-reduction-for-solve-and-restore)
+builds both staggered force fields in the working snapshot and reconciles them
+on checkpoint restore. Fresh history steps consume the prepared producer's
+result directly.
+Ordinary accurate summation runs first; only prefix overflow replays the same
+finite words once before the original binary64 boundary. Genuine final overflow,
+nonfinite values and incompatible physical owners retain their existing refusal.
+Evaluation and checkpoint recovery retain their cancellation and funding
+boundaries. The selected local range/consumer/resource case, normal control and
+pressure regression pass; maximum-shape, whole-chain and scientific claims
+remain open.
+
 [Tests](../../tests/test_evolving_mechanics.py) check hydrostatics, shear, time/frame
 refusals and duplicate force ownership. The related
 [evolving-support record](../EVOLVING_MECHANICS.md) explains why changing rigidity
@@ -588,22 +657,22 @@ requires separate absolute reference/current equilibria. Preserving these exchan
 boundaries makes the individual methods useful together without claiming a fully
 coupled planet.
 
-A viscosity change can be interrupted: cancelled, or failed, while the solver's
-coefficients are being replaced. A half-replaced operator would pair new
-coefficients with the previous material's name. The regional plan therefore
-refuses all further work once a change was interrupted, says that this is the
-reason, and reports it through a `usable` flag; it does not try to undo the
-change. The interface does not keep such an operator. It closes it and prepares a
-new one from the next request's own material, which gives the same result as an
-uninterrupted change at the cost of one fresh preparation. A cancellation can
-also arrive just after a change was accepted, so the error alone does not show
-which material the operator holds. After any failed change the interface
-therefore stops trusting its own record of that. Before the next request is
-solved it reads back from the operator which material is in place, and changes
-the coefficients if the request needs another one, so a request is never solved
-with whatever happened to be left behind. A replacement operator must come from
-the same source code as the first one; otherwise the request is refused. The
-evolving-mechanics tests cancel a change at every point where cancellation is
-checked, and a [history test](../../tests/test_tectonic_history.py) resumes a dated
-sequence after such a cancellation. The [method record](../EVOLVING_MECHANICS.md)
-lists what the repair costs.
+Separately, the nondefault snapshot's [translated-region input helper](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#reduce-translated-mass-and-fraction-one-cell-at-a-time)
+works on one cohort and target cell at a time: at most256 original rounded
+intersection volumes feed separate sums of volume*density and volume/grid-volume.
+The actual thermomechanical reader receives these mass/fraction fields, without
+a regions-by-whole-grid tensor. Original per-region accounts remain; the separate
+total-cohort occupancy sum and its `1e-12` gate stay an open ordering boundary.
+Independent local review accepts the selected target and actual receiving
+fields. The total-cohort occupancy gate remains unstressed and maximum-shape
+timing unproved. This does not extend the assembled homogeneous W07 route to
+arbitrary mixtures or establish whole-member/joined acceptance.
+
+A failed or interrupted viscosity change can leave an operator unusable. The
+interface closes it and prepares a replacement from the next request's material;
+a replacement from different source code is refused. If the operator remains
+usable, the interface reads back its actual material before deciding whether to
+change coefficients. This avoids solving with a mismatched material after a late
+cancellation. Tests cover the cancellation points, and a [history test](../../tests/test_tectonic_history.py)
+resumes a dated sequence after cancellation. The [method record](../EVOLVING_MECHANICS.md)
+explains the recovery conditions and preparation cost.

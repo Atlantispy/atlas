@@ -158,7 +158,7 @@ with its accounts, or discontinuity/failure law can supply that missing step.
 ## 6. Existing basal choice and ownership
 
 Reuse [MC-04's selected basal specification](I01_BASAL_CLOSURE.md) and its
-[bounded receipt](../evidence/i01-basal-closure-r1.json); do not reopen or rerun it
+[bounded receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-basal-closure-r1.json); do not reopen or rerun it
 to write this record. Both consumers need the mechanical prescription, incoming
 thermal/compositional state and moving-volume accounts. I05 transports cohorts;
 I07 binds solved fluxes and source states to the same prescription, checks a

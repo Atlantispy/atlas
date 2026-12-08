@@ -2,13 +2,14 @@
 
 This chapter covers W09–W12 and the shared services that let supported tectonic
 calculations exchange, retain and inspect results. It belongs to
-[How tectonics is made](../HOW_TECTONICS_IS_MADE.md). Atlas remains **WORKING
-NON-CANON**: implemented equations, numerical verification, geological credibility
-and practical integration are different achievements.
+[How tectonics is made](../HOW_TECTONICS_IS_MADE.md). Atlas remains experimental:
+implemented equations, numerical verification, geological credibility and
+practical integration are different achievements.
 
 All numerical measurements below describe their recorded source/runtime snapshots.
-The W01–W12 numerical receipts are outside the initial
-[current-evidence register](../../../docs/CURRENT_EVIDENCE.md); their existence or
+The W01–W12 numerical receipts and the
+[archived evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+left this branch in #111; their existence or
 recorded pass does not establish current-checkout acceptance. The
 [current state](../../../docs/CURRENT_STATE.md) takes precedence over older
 implementation documents' “next step” or “current” labels.
@@ -37,7 +38,7 @@ then accumulates downstream as discharge, stopping at pits and declared outlets.
 This instantaneous network calculation does not model channel storage or a flood
 wave. [Drainage tests](../../tests/test_w09_drainage.py) check flats, closed pits,
 alternative saddles, invalid geometry and changed beds; the
-[water receipt](../../evidence/w09-water.json) records the frozen water controls.
+[water receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w09-water.json) records the frozen water controls.
 Those establish routing and accounting on the selected supports, not a calibrated
 catchment or a rainfall model.
 
@@ -92,7 +93,7 @@ origin, formation time and signed enthalpy relative to its declared reference.
 A release has not yet travelled to the sea. The
 [river tests](../../tests/test_w09_erosion.py) check changing cover, updated
 receiver heights, material interfaces, tiny releases and restart without paying
-the same transfer twice. [Recorded controls](../../evidence/w09-erosion.json)
+the same transfer twice. [Recorded controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w09-erosion.json)
 compare the discrete implicit answer and temporal refinement against independent
 formulae. [Landlab's SPACE component](https://landlab.readthedocs.io/en/latest/generated/api/landlab.components.space.space_large_scale_eroder.html)
 is a method/interface reference, not an Atlas dependency or executed comparator.
@@ -154,9 +155,9 @@ linear-solver residual alone answers none of them completely. This follows
 [NASA's code/calculation verification distinction](https://www.grc.nasa.gov/WWW/wind/valid/tutorial/verassess.html).
 
 The [W10 coverage record](../W10_VALIDATION.md) maps those checks across W01–W09.
-Its [free-surface receipt](../../evidence/w10-free-surface-r1.json) records 12
+Its [free-surface receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w10-free-surface-r1.json) records 12
 checks over ten small-amplitude trajectories and independent spatial/time
-refinement. The [active-coupling receipt](../../evidence/w07-active-coupling-r3.json)
+refinement. The [active-coupling receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w07-active-coupling-r3.json)
 instead uses a 16×16 grid with 8/16/32 mechanical intervals and a separately
 resolved heat step. Decreasing temperature, velocity and viscosity differences
 support that time-splitting calculation; they do not establish a continuum or
@@ -164,7 +165,7 @@ field solution.
 
 The retained comprehensive baseline ran 3,565 tests and recorded failures, errors
 and skips. It is not a passing full-suite result. A
-[137-check targeted successor](../../evidence/remap-v2-integration-r1.json)
+[137-check targeted successor](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/remap-v2-integration-r1.json)
 addresses joint-material remapping and missing integration controls.
 [Validation-gap tests](../../tests/test_validation_gaps.py) include independent
 changed-rigidity flexure and interruption after a committed snapshot but before
@@ -201,7 +202,7 @@ Integration evidence asks whether compatible components exchange real fields,
 retain units and recover consistently. W12 supplies bounded examples below.
 Scale evidence asks whether changing resolution or workload preserves the
 quantities of interest within resources. The
-[W11 scale receipt](../../evidence/w11-scale-r2.json) compares 8×8, 16×16 and
+[W11 scale receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w11-scale-r2.json) compares 8×8, 16×16 and
 24×24 steady affine-shear cases against an independent solution, with all 90
 computed outputs checked. That supports this synthetic problem's transfer across
 three grids; it cannot establish heterogeneous geological histories, adaptive
@@ -209,7 +210,60 @@ mesh exchange or planet-scale feasibility. Visual review helps expose missing
 regions and misleading axes, but supplies neither numerical error estimates nor
 geological acceptance.
 
+### Compare optimised outputs under their actual source contracts
+
+An optimisation comparison needs corresponding physical records and the sources
+that produced and read them. Similar numbers do not establish the same quantity,
+units, norm, time or mesh. The N9 comparison tools bind source inventories and
+readers, trace reviewed producer calls and report individual field verdicts. A
+bound source is one part of the proof, not numerical or scientific acceptance.
+Missing or unresolved context requires review; malformed inventories fail.
+
+Fields are exact unless a source-specific proof supports a bound. For example,
+the reviewed exterior-mesh pose transformation has a rationally established
+outward error radius and a bound on quaternion displacement. That proof depends
+on its supporting sources and does not automatically extend to downstream
+geometry, forces or heat. Diagnostic ULP and relative differences do not create
+tolerances. Compact saved roots are decoded by the selected producers' pinned
+decoders; a changed decoder or a shared writer/reader fault requires its own
+attention. Per-record rules apply only when their declared preconditions hold.
+
+A changed field-level refusal calls for review. The stage rule is stricter for
+an attributed resource stop in the width arm or a width-gate flip: these fail.
+The [N9 method and limits](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan04/README.md) own the
+specific rules, source and decoder bindings, diagnostics, fault controls and
+remaining proof requirements. Static and synthetic checks are not a scientific
+replay or proof of every downstream field.
+
+The guarded width successor reduces selected integer widths using outward
+rounding and preserved axis and budget checks. Its [bounded results and
+limits](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan04/BOUNDED-WIDTH.md) include increased
+sampled memory and unchanged fixed heat inputs; they do not establish a heat
+solution, full coupled propagation or a whole-run speedup. Runtime reader tables
+and the continuation gate remain required.
+
+The [working snapshot's graph and transport route](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-geometric-choice-and-transported-fields-physically-paired)
+gives each exterior row a shape key from its own bounding geometry. The
+graph's measurement copies omit selected effort counts, and the initial mesh
+record omits the count of witness refinement rounds. The retained geometry,
+refinement limits and physical accounts continue to govern the outputs.
+Compare corresponding cells and oriented faces using their actual geometry
+and incidence, and check each declared field's presence before comparing its
+value. The [source and runtime identity contract](../OPTIMISATION_REFERENCE.md#source-and-runtime-identity)
+sets the separate boundaries for comparison across methods and recovery
+within one issued package.
+
+The working-snapshot driver settles the last interrupted step first. At steps
+3 and 7, finalisation can reuse an identical persisted verdict. At steps 4 and
+8, adoption can reuse its matching promoted catalogue entry or adoption
+record. The saved records and the issued interpreter tree, reader and runtime
+configuration must agree.
+
 ## W11: spend work on changed science
+
+The optimisations of the coupled interval runtime (independent reader, heat certificates,
+workers, compact headers and identity boundaries) are explained beside that interval in
+[Connecting the physical processes, section 8](06-physical-integration.md#prepare-an-independent-reader-while-a-private-producer-runs).
 
 ### Prepare geometry, evaluate lazily and use suitable kernels
 
@@ -220,6 +274,48 @@ a universal object per voxel. Conservative spatial indices remove impossible
 candidates before exact intersections; dense overlaps can still be expensive.
 Pools and applicable backend setup are created when needed. These mechanisms
 reduce repeated preparation, not the requested physical calculation.
+
+For a fixed component wall, the exact polygon chain keeps eligible
+rational vertices in GMP through the clips and integrals of one leaf and
+returns exact rational bounds. Unsupported operands use the reference
+operations. Each clip and integral admits its usual workspace. The extra
+reservation for retained vertices can trigger an earlier refusal under a
+tight budget. A successful leaf releases it at exit. On failure, it stays
+charged while the error or its traceback holds the vertices. The wall
+computes the difference between the outer and inner areas when the first
+requested polynomial needs it and reuses that value. For an explicit
+normal polynomial, the second sign's interval swaps and negates the
+first interval's endpoints. Both signs keep their work admission and
+each still evaluates its required integrals.
+
+The moving-interface leaf uses the same chain for the lower and upper
+bounds in both flow directions. Each of the four passes starts with the
+original rectangle and admits its clips in order before integrating the
+bound. The eligible GMP path reuses the original rectangle's coordinate
+widths. Each pass still builds and admits its own native vertices. The
+leaf computes only the world-space component needed for each bound and
+prepares the coefficients once per flow direction. The radial bounds
+reuse each corner and its squared norm within each evaluation. The same
+rules apply to unsupported inputs and retained vertices.
+
+In an interval producer, the convex clip under both leaves can run as a
+compiled kernel. After the clip admits its workspace, a call whose polygon
+holds integer or `Fraction` coordinates and whose line holds three
+`Fraction` coefficients goes to a Numba function. That function calls
+GMP's own rational routines, the ones gmpy2 loaded, so every sign test and
+every new vertex is the same exact rational the reference statements
+produce. Kept vertices are returned as the same objects, and new vertices
+as `Fraction`s. Every other call runs the reference statements unchanged.
+Because the kernel reads gmpy2's objects by memory layout, it is loaded
+once per producer and checked once: nine fixed clips, including a
+self-crossing polygon and an 80-bit coefficient, must match the reference
+in value, type and hash. If the versions, the library, the layout or that
+check differ, the kernel is not used. The run continues on the reference
+statements and its record says the compiled route is unavailable. The
+record includes the route label `compiled:numba-gmp` or a reason for
+unavailability. Each thread keeps its own scratch rationals; these lie
+outside the memory ledger. The test file compares 4,001 seeded clips with
+the reference and exercises the wall clip through its calling modules.
 
 Contiguous arrays support bulk operations and bounded batches. Safe immutable
 buffers may be borrowed; mutable inputs are detached, and published slices are
@@ -263,32 +359,45 @@ measured end-to-end improvement.
 ### Cache an identified request, not a plausible-looking file
 
 [Reuse services](../../src/atlas_tectonics/reuse.py) bind inputs, parameters,
-backend, source membership/bytes, loaded instructions and selected runtime
-identities. The loaded instructions cover every module in the package's source
-membership, including the numba kernels whenever they import, together with each
-module's upper-case data tables and numerical constants. Until 30 September
-2026 a fixed list omitted 25 modules (3D, integration, assembly, workflow ports,
-plate reference and, outside numba, the kernels), so a long-lived process running
-stale code of those modules received the identity of the fresh source. The set
-is derived from file membership, not from whatever happens to be imported, so the
-identity does not depend on import history. Prepared immutable inputs can retain their data digest. Source
-verification still streams every current source file; cheaper file-status work
-does not replace those reads with timestamps. The current inventory admits
-512 files while retaining a 2 MiB digest-record bound.
+backend, the selected runtime and the package version. The execution identity is
+the digest of the backend, the runtime record (interpreter, numerical library
+versions and mapped native files) and the package version; our own source files
+are trusted and are not read or hashed to form it. Modules are found by plain
+imports, with no list file of package sources. A new build carries a new version,
+so its identity differs; an edit of the source within one version does not change
+the identity. Prepared immutable inputs can retain their data digest.
 
-The source checkout keeps these strict checks on each operation. A packaged
-desktop payload can use a separate release policy: capture each backend once,
-then check fully again before saves, on reopen and on cache reads. The calculation
-is identical; only the frequency of checking whether code changed is different.
-A packaging marker and matching interpreter/command paths select this policy,
-not a user environment setting. The scientific identity stays the same between
-modes; saves record the producer mode separately. Source changes still invalidate
-reuse, and evidence tools cannot turn a release run into a strict pass.
+Every run uses one execution: a checkout, a worker and the desktop start the same
+way, and no marker or environment setting selects another checking policy. A
+Debug run (`--run-profile`) only adds timing files or profiles and marks its
+receipt `run_mode: debug`; the calculation and scientific identity are unchanged.
+See the [execution policy](../../../docs/CODING_SAFETY.md#release-and-debug-runs).
 
-Within strict checks, deeply immutable constants can reuse their normalised
-representation while mutable constants, defaults and function bindings are
-re-examined. This avoids repeated formatting, not source verification. Focused
-controls deliberately mutate sources and functions and require refusal.
+No run checks its own code. Execution contexts, issued records and restarts do
+not re-hash or compare Atlas source files or loaded functions, and records no
+longer carry private source digests or a loaded-dependency identity. A run or
+stored state started under other code therefore continues rather than stopping;
+data, schema, input and stored-record checks are unchanged. Retained historical
+evidence hashes and the inventory pins that admit external evidence are data
+checks, not code checks.
+
+The [explicit final source constructor](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md#explicit-construction-and-data-boundary)
+can select a manifest-bound fixture route. It authenticates the selected manifest
+with its SHA-256 at context entry, then retains those exact immutable bytes. Each
+subsequent fixture-identity lookup opens the manifest afresh and compares all its
+bytes against that authenticated reference. Changed, truncated or appended data
+refuses, even when the file size or modification time has been restored. Declared
+fixture bindings, source checks and finder/root ownership keep their existing
+checks, including verification when the context closes.
+
+The retained reference is limited to 8 MiB per active fixture context. A lookup
+reads at most the retained length plus one byte, in blocks of at most 1 MiB, so
+late file growth cannot make that comparison unbounded. Focused disposable
+controls exercise mutation, growth, binding changes and cleanup; an unavailable
+OS symlink-creation control is recorded as skipped. These checks establish the
+method's refusal and lifecycle behaviour. A changed implementation still needs
+new source/profile identities and actual receiving and folded qualification;
+earlier recordings do not prove the changed source. No speed gain is established.
 
 Data-format constants are part of that check too. Changing a NumPy data type can
 change how saved bytes are interpreted without changing a function: the same
@@ -332,6 +441,23 @@ hashed file is only the small `python.exe` launcher; the interpreter itself live
 in `python312.dll`, which is not hashed, so there the interpreter is identified by
 its recorded version and build string and not by its bytes.
 
+### Check retained state before reopening
+
+The [Plan26 component](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan26/README.md) checks
+prepared and fresh producer/reader accounting independently, including capacity,
+lifetime peaks and complete release. Its conservative multi-pool slack remains;
+it does not increase the resource budget. The source constructor and protected
+heat-helper exception have their own identity and coverage limits.
+
+A source selection is not a qualified runtime. Folded construction, receiving,
+original-record comparison and installed profile relocation require their actual
+source-bound inputs and separate checks. The Plan26 record describes the private
+contracts that are not supplied in this public snapshot; the
+[final construction record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md#folded-runtime-construction)
+and [Release policy](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan39/README.md) describe the
+published boundaries and outstanding qualification. Packaging checks preserve
+selected source and fixture bytes but do not establish scientific acceptance.
+
 ### Save losslessly, share unchanged chunks and publish atomically
 
 Repeated saves retain the exact stored-byte total only while SQLite's data,
@@ -350,9 +476,11 @@ metadata and partial-read cost; opening a store does not migrate it.
 
 Unchanged chunks can be referenced directly; replacing one complete chunk does
 not rewrite the whole history. Manifests point to their payloads directly, avoiding
-long decode chains. Encoding and round-trip checking precede the write transaction.
-A bounded spool uses memory then temporary disk; publication rechecks dependencies
-and commits one complete manifest. [SQLite isolation](https://www.sqlite.org/isolation.html)
+long decode chains. New chunks are encoded before the write transaction. The cold
+reader verifies the stored payload, and codec tests cover the round trip. A bounded
+spool uses memory then temporary disk. Publication checks dependencies and the
+payload of any concurrently inserted chunk before committing one complete manifest.
+[SQLite isolation](https://www.sqlite.org/isolation.html)
 and [Blosc's compression API](https://blosc.org/python-blosc2/reference/autofiles/low_level/blosc2.compress2.html)
 are actual software foundations here.
 
@@ -375,20 +503,274 @@ capped (an 8 MB view previously cost about 700 MiB before any check could run). 
 full read under the same limits could load it back, and SQLite failures reach
 callers as the store's own error, with lock contention reported separately from a
 damaged file. Dated histories go one step further: a checkpoint is written only
-after its complete restoration has been admitted under the same memory budget, so
-a stopped history can always resume
-([dated histories](../TECTONIC_HISTORIES.md#recovery-and-optimisation)).
+after its complete restoration has been admitted under the same memory budget.
+Resumption still requires the compatible producer, original schedule and an
+adequate fresh-session budget ([dated histories](../EVOLVING_MECHANICS.md#recovery-and-optimisation)).
 Reusing the latest output in memory also checks the store's change token. If
 another writer has changed the database, the saved output is verified again;
 matching output names alone cannot hide damaged data or justify continuing it.
 [Storage-profile tests](../../tests/test_storage_profiles.py) exercise malformed
 encodings, changed dependencies, staging, rollback and restoration. The
-[recorded comparisons](../../evidence/storage-comparisons.json) include a slower
+[recorded comparisons](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/storage-comparisons.json) include a slower
 first-write path alongside faster repeated reads: compression and staging do
 not guarantee every operation improves. Journals, spools and backups need space
 in addition to the database allowance; referenced histories are dependencies.
 
+### Carry verified pages between read batches
+
+The optional [L3 selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan22/README-r4.md)
+reuses bounded verified pages only after read admission, while retaining
+freshness, lifetime and resource checks. Its owner records nested-reader
+boundaries, refusal behaviour and the component time/RAM comparison. The
+comparison and component integration do not qualify the final assembled runtime:
+individual post-assembly L3/L1 verification was cancelled, not passed, and
+existing execution and scientific holds remain. The [13 November working snapshot](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#one-identity-check-per-read-batch)
+checks a sealed file's identity once at the start and once at the end of a read
+batch instead of around every read, and still verifies every chunk's checksum
+and content hash. It is published for visibility only; it is not a selected
+route and its checks establish nothing beyond their focused tests.
+
+Five later updates of that snapshot (15 November) each remove repeated work or
+make results independent of run identifiers, without changing what is
+calculated. The [wired set](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#the-wired-set-15-november) schedules
+admission in batches of 64, uses eight heat workers and four geometry workers,
+runs the reader beside its producer and publishes held query and measurement
+records in groups after one strict check each. The
+[recheck removal](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#the-recheck-removal-15-november) and the
+[step 6 open](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#the-step-6-open-15-november) stop later steps repeating
+checks and proofs an earlier step made on the same bytes or objects. The
+[order fix](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#the-order-fix-15-november) builds identifiers from content,
+so results no longer move with the execution identity. [Unit A](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#unit-a-the-records-only-reader-15-november)
+lets the independent reader of a non-review interval read the producer's
+recorded widths instead of measuring again. Each was run only by a diagnostic
+chain: the timings come from those runs, value comparisons found the stored
+numbers unchanged, and none of this is review or scientific acceptance.
+
+A later [batch 2](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#batch-2-15-november) of the same snapshot makes the next
+producer's open of an adopted head load what the next interval reads without
+proving it again, except in proof mode, in the reader's full core and in the
+tests. It also adds eight root admission workers, keeps geometry workers between
+batches, opens a successor's partition once, memoises geometry ids, checks each
+strict source once per process and, on diagnostic trees only, lets a measurement
+seed recorded under an earlier profile be reused with its differences recorded.
+It too was run only by a diagnostic chain; it is not review or scientific
+acceptance.
+
+The [next private batch](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#the-next-private-batch-15-november) removes work the
+heat steps repeated: compare-only residual checks in the heat finish and
+correction leave ordinary runs (the one case the issue cannot see keeps its
+check), the snapshot equations at save run only in proof mode, the native issuer
+verifies once, and step 5 writes its bounds sidecar from bytes it already holds.
+The low heat predictor now runs on its own thread beside the reconstruction, and
+phases are marked only on the driver's thread. Its chain, compared value by value
+with the run before it, moved no stored value; it is not review or scientific
+acceptance.
+
+The [first result-moving break](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#the-first-result-moving-break-16-november)
+of 16 November is the first update of that snapshot meant to change stored
+numbers. A plate-network vertex shared by boundary records of equal rank no
+longer takes its home from the smallest record name: the home is chosen once by
+a geometric key and then kept. The heat limiter works to edges that already
+pass the public rounding check, so the rounding guard has nothing left to
+contract, and it records how much of the high-order correction survives.
+Identifiers are hashed without counts of work, so they name a result and not the
+effort spent reaching it. Its reference chain was repeated by a chain killed and
+resumed at three points, which gave the same values. Against the previous
+reference the heat differs by about three times the size measured for the
+limiter change alone; the cause is explained (last-place input differences
+amplified by the accurate heat scheme in cells with almost no heat capacity)
+and the difference is recorded as explained, not equal. None of this is
+scientific acceptance.
+
+Version 0.1.0.dev44 of that snapshot names records by what they contain. The
+graph, partition, owner, funding, bounds and geometry identifiers are each the
+digest of the record's content form, no longer of its bytes or of the code that
+wrote it, so a code change that moves no value moves no identifier. Two things
+still tie a result to its code. A stored record's byte digest is checked against
+its bytes on load, so a changed file is refused. A spatial record stored as a
+recipe of shared segments takes its identity from the original record when it is
+written, without being rebuilt and compared then; a proving read rebuilds it from
+the stored segments and refuses it unless that identity matches. A continued state and a solver's
+starting guess carry the code that made them, outside their identifiers, so a
+run resumed or warm-started under changed code is refused. The identifiers move
+once, at this version: the graph and partition identifiers and every identifier
+hashed from them, while the stored graph keeps its byte digest. The reference
+chain's decoded results equal the previous version's apart from those
+identifiers and digests, and a build differing only by a comment gave the same
+identifiers. A chain stopped after its first step and resumed under the same
+code reused that step; a changed build was refused before it started, at its
+pins and layout. A changed build with its own valid pins and layout was not
+resumed against a stopped run, so the identity check itself was not reached by
+a run; its guard tests cover it. Admission of a store written by an older
+version is not proven by a run. None of this is scientific acceptance.
+
+A diagnostic reader can be asked to reuse a previous run's producer instead of
+running its own. When the two code trees differ in a control case file, or the
+previous run was computed under another execution identity (and no identity
+override was given), that is a miss, not a refusal: the reader opens nothing
+more of the previous run, writes nothing at its own paths, prints one line with
+status `REUSE_MISS_RECOMPUTE` and the reason, and exits with code 76. The
+caller then runs this tree's producer and recomputes, and the ordinary reader
+that follows finds its paths free. Differences that would make the reuse
+unsound in any tree (a release receipt, another query-store setting, the
+override on a proof-mode producer) still refuse. The
+[case-file tests](../../tests/integration/test_reuse_previous_run_cases.py),
+[override tests](../../tests/integration/test_reuse_override_proof_r1.py) and
+[miss tests](../../tests/integration/test_reuse_miss_r1.py) check this at the
+plan, the producer check and the three reader entry points; no run has
+exercised a miss.
+
+An interrupted diagnostic root can reuse the component measurements SQLite has
+committed. With `takes_resumed_measurements` enabled, the chain settles the
+released attempt, selects its measurement store and passes the selection to the
+guarded root producer. The producer copies any SQLite sidecars first and publishes
+the copied database last. SQLite recovers the copy on open. Root admission uses
+its ordinary keyed lookup for every component and computes the misses, including
+measurements that were still in memory. A recorded execution error excludes the
+unfinished producer's units. The existing capture, proof, package-change and
+scientific branding rules still apply.
+
+Saved completed queries, interface measures and enclosures are treated differently
+from those measurement units. Each is read back only after it matches its own
+request and digests, so the saves of a producer that failed are kept for the retry,
+which stays a branded diagnostic run. Any other unclean stop still sets them aside.
+Their keys hold the request, the numerical runtime, the ledger limits and the
+family's contract, not the package version. A later build therefore finds them
+unless a landing has raised that family's contract. Saves written before these
+keys are read only when a package-change record names the earlier build and the
+families to keep.
+
+For step 5, `keep_query_leftovers` lets an eligible restart use completed queries
+and matching heat faces. The diagnostic prefinish record contains the numerical
+inputs to the heat finish. The interval writer's transaction stays open until the
+seal, and the native projection also needs the live geometry and origin binding.
+Recovery therefore re-enters the producer from the adopted root and uses its
+saved units on the way through the heat calculation.
+
+The interval-1 producer can likewise be seeded with run A's initial
+measurements. In a diagnostic tree a seed that fails (another store pin, an
+unreadable receipt, a failed copy) is also a miss: any measurement store and
+its journal files already at the copy target are first renamed together under
+a dated `.aside-` name (never deleted; if one rename fails, all are put back
+and the run refuses), the partial copy is removed, and run B starts unseeded
+and measures everything. Its record has status `MISS_UNSEEDED` and still names
+run A's receipt, verdict and adoption, so interval 2's gate checks the same
+anchors as for a seeded run; it refuses a miss without them, outside a
+diagnostic tree, or when interval 1 ended with errors. A cancel or guard abort
+still stops, and outside a diagnostic tree every seed failure is still refused
+before admission. The [seed-miss tests](../../tests/integration/test_seed_miss_r1.py)
+check the move-aside, the miss record, the refusals and the gate; no run has
+exercised a seed miss.
+
+The runtime cleanup after dev44 moves repeated work within those existing
+checks. Moving-face and belt geometry reuse data already decoded or assembled
+for the same support. Exact circulation carries each selected face's encoded
+deviation into its positive transfer and gives each output its own list.
+Coarse exterior transport reads the offer ID and duration from the checked
+offer and uses the same immutable volume array for validation and parcel access.
+The rigid workflow reads the wall measure ID once for its ordered flow,
+geometry and thermal comparisons after the earlier wall admission. Stable cold
+chunk reads select the bounded metadata and payload together, then apply the
+existing type, length and checksum checks.
+Transfer scratch allocations retain their charges through validation and issuance. Funded radial
+evolution reuses the map's exact source binding and its admitted inventory. Flat and restore inputs
+keep their own admission checks. Mechanical request setup reads each checked input descriptor once
+for its kind, context and effects, and boundary projection uses the trace or network's geometry check.
+The compact forward heat route passes its exact sealed result to the existing projection.
+The projector checks that it received that same object before it reuses the issued temperature and
+face-count facts. Independent results still go through both checks. The detached restore paths
+verify the original scalar and rational input formats and keep column order and uniqueness.
+The cold and two RAM heat restore entries use one implementation for their
+shared checks and result ownership. The cold reader keeps the compact ledger
+and its retained plan. The RAM entries keep their native snapshot and plan
+checks, including the recovery entry's separate source verification and
+checked collar coordinates.
+
+The persisted shared-mesh heat ledger streams its checked cell IDs in the
+original order as part of the canonical result hash. Its focused save and
+reopen comparison matched the independently issued result ID and refused
+incorrect order and missing or wrong mesh bindings. The paired geometry,
+transport and storage checks cover those specific routes. The finite-arc timing
+in the [changelog](../../../CHANGELOG.md#unreleased) covers only the warmed
+kernel. Whole-run timing and scientific acceptance remain open.
+
+Both frozen joined intervals completed independent reopen and adoption. The stored forward heat
+ledgers identify the actual issuers and match their heat result and call identities. The joined arms
+use their existing scoped mesh seals. The independent unscoped disk and RAM receiver comparisons
+each measured one full metric stream falling to zero.
+
+### Keep physical correspondence separate from row names
+
+The separate optimisation review route found that provenance-dependent cell
+names could change row order while describing the same physical cells. Equal
+floating-point output arrays did not guarantee equal exact residual accounts:
+the private solver's finite-arithmetic work still depended on that order.
+The bounded repair gives arithmetic scratch a common physical-key order, then
+maps results back to public rows. It changes no equations or tolerances.
+
+The observer retains funded owners through callbacks, finalisation and escaped
+tracebacks. Its verifier first proves one complete cell correspondence and a
+separate face/incidence/orientation correspondence, compares physical inputs,
+then checks all arrays, exact cell accounts and paired-face energy. Remaining
+provenance/resource differences require explicit dispositions.
+
+[Plan05's method and implementation](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan05/README.md)
+record the actual source, checks and limitations. The corrected private pair is
+exact; this is neither general physical validation nor a main-package overlay.
+The scoped correctness decision was accepted and the separately authorised q22
+successor execution completed; their [recorded boundaries](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans10-12/README.md#q22-correctness-and-execution)
+do not establish full-interval or scientific acceptance. This explanation derives from the retained code and exact replay; no new
+external scientific literature was consulted for the repair.
+
 ### Bound parallel work and measure the complete workload
+
+The working snapshot uses the shared machine monitor to read CPU load and physical
+memory. The resource gate uses that reading with the existing limits to decide which
+work can start. An issued process loads these two sources from the `atlas_shared`
+package beside `atlas_tectonics`. The computation identity excludes the monitor and
+gate because neither supplies a numerical input.
+
+Tectonics chooses exact arithmetic when the first consumer requests it. The shared
+selector uses the existing GMP version and loader checks. It keeps Fraction arithmetic
+available through automatic fallback or an explicit Python selection. Geometry and heat
+workers use the same selected library object in each process and compare the complete
+runtime record across processes. The backend and the selected route bind the full
+computation identity. The runtime record binds the mapped native files.
+
+Modules are found by plain imports; no run-time list of Atlas's own source files
+is read or hashed. The execution identity is the SHA-256 of a canonical record of
+the schema (`atlas.kernel-execution.v7`), the backend, the runtime record and the
+package version. A worker child started from the parent's `startup.json` computes
+the same identity itself; the record does not carry it. The store keys the named
+cooling, compaction, loading, flexure and transport operations by that identity,
+the backend and the invocation inputs. A stored result is reused only when its
+recorded identity equals the current one; otherwise it is recomputed.
+
+A Debug restart can explicitly reuse a finished root after a reviewed shared
+source edit. The driver checks the earlier live provider issue and grid, then
+the workflow opener compares the stored collar and heat plan with the rebuilt
+admission. A reviewed shared-home assignment adds exclusive
+admission for protected moves. An interrupted move leaves a durable recovery
+reference. The driver validates that reference, finishes the move and records
+the active checkpoint before ordinary clients can enter again.
+
+The diagnostic interval launcher leaves report-only profiling off by default.
+Its `--run-profile` setting can select the existing stage checkpoints and
+thread stack sampler. Checkpoint events record wall and parent-process CPU
+durations, with memory observations at completed subsections. The stage reader
+reconciles these events from the closed stream. Thread samples summarise stacks
+in minute buckets. The external tree sampler records the guarded process and
+its descendants. The launcher takes the exit from the outer guard after cleanup.
+RAM admission, deadlines, scheduling and resource accounting
+use the clocks already owned by those operations. Diagnostic launch words travel
+alongside the compared command and leave its profile and execution identity intact.
+
+The chain parent writes one timestamped `run.log` in each admitted journal
+directory. It records launches, outcomes, reused steps, recorded conditions and
+stops, with the guarded step's status where available. A resumed invocation
+writes its own file. The journal, child streams and durable recovery records
+remain the sources for resumption and investigation. A sidecar failure leaves
+the reported journal and original exit available.
 
 [KernelExecutor](../../src/atlas_tectonics/execution.py) parallelises eligible
 independent batches, preserving returned order. Small requests stay serial;
@@ -426,7 +808,7 @@ Queue bounds, worker allowances, native-thread controls, cancellation and owner
 closure prevent accidental unbounded execution. Accounted memory is not process
 RSS: interpreters, libraries and caller-retained results require additional room.
 [Combined-resource tests](../../tests/test_combined_resources.py) and the
-[recorded drill](../../evidence/comprehensive-resource-r1.json) distinguish the two.
+[recorded drill](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/comprehensive-resource-r1.json) distinguish the two.
 
 The [module-wide W11 measurements](../OPTIMISATION_REFERENCE.md#w11-module-wide-linked-workflow-pass--24-september-2026)
 compare complete matched requests: W01→W02 construction fell from 1.237829 to
@@ -466,9 +848,9 @@ last. Resume validates the committed prefix and computes missing outputs only;
 gaps or missing dependencies refuse, including on graph-cache hits.
 [Assembly](../../tests/test_w12_assembly.py) and
 [graph tests](../../tests/test_w12_graph.py) compare complete direct, assembled,
-clean and resumed results. The [assembly receipt](../../evidence/w12-assembly-r1.json)
+clean and resumed results. The [assembly receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w12-assembly-r1.json)
 records that historical integration evidence. The
-[subsequent repair record](../REVIEW_REPAIRS_2026-09-26.md) separately covers
+[subsequent repair record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#historical-repair-qualification) separately covers
 signed-zero export, initial-surface policy and ownership corrections.
 
 ### Export compatible fields without inventing a physical bridge

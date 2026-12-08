@@ -1,7 +1,7 @@
 {
   "schema": "atlas.i01-gpe-case.v1",
   "status": "WORKING NON-CANON",
-  "policy": {"max_columns": 32768, "max_layers": 32, "max_stencil_points": 8192, "max_density_anomaly": 0.1, "algebra_relative": 1e-11, "finest_torque_relative": 0.001, "benchmark_repetitions": 5},
+  "policy": {"max_columns": 32768, "max_layers": 32, "max_stencil_points": 8192, "max_density_anomaly": 0.1, "algebra_relative": 1e-11, "finest_torque_relative": 0.001},
   "datum": {"pressure_pa": 6474600000, "compensation_elevation_m": -200000, "mantle_density_kg_m3": 3300, "gravity_m_s2": 9.81, "reference_temperature_k": 293.15},
   "radius_m": 6371000,
   "reduction": 1,

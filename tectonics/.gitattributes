@@ -10,3 +10,6 @@
 
 # Preserve pinned reference bytes; Git must not normalise their line endings.
 reference_data/** -text
+
+# The application declaration binds the portable tree byte for byte.
+src/** -text whitespace=cr-at-eol

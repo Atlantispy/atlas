@@ -1,6 +1,6 @@
 # I01: physical breakup closure — from necking to material separation
 
-**27 September 2026. WORKING NON-CANON. One bounded I01 decision with analytical
+**27 September 2026. One bounded I01 decision with analytical
 feasibility controls; not I05/I06 implementation, a resolved breakup certificate, a
 rift solver, world generation or physical acceptance.** This refines D2 and D6 of the
 [I01 physical contract](I01_PHYSICAL_CONTRACT.md) and the continental-separation row of
@@ -18,9 +18,12 @@ record them separately:
 
 1. **Mechanical decoupling.** The stretched belt becomes too weak to control how fast
    the plates move. The rock is still one connected piece.
-2. **Material separation (breakup).** The continental material joining the two sides
-   thins to nothing somewhere. The margins become separate bodies and the mantle
-   beneath reaches the surface.
+2. **Material separation (breakup).** In this creep-necking branch, the connecting
+   material thins to zero in a supported finite limit. The separate
+   [selected cohesion-loss route](I01_SEPARATION_FEASIBILITY.md) instead diagnoses
+   irreversible loss of bonded connectivity; it can retain material and frictional
+   contact. Neither a crust-only disconnection nor either diagnostic alone permits
+   a global plate split.
 3. **Magmatic ocean birth.** New crust forms in the gap from melted mantle. That needs
    a melt supply; without one, the floor of the gap is exhumed mantle.
 
@@ -352,11 +355,14 @@ Both outcomes are regime diagnostics at the sampled states:
 
 | Record | Trigger | What changes | What does not |
 | --- | --- | --- | --- |
-| Mechanical decoupling (D6 `atlas.rift-decoupling-handoff.v1`) | `phi = F_t/F_drive <= eps_v` | The solver may treat the belt as a weak coupling | Material stays connected; no new area, no boundary split |
+| Mechanical decoupling (D6 `atlas.rift-decoupling-handoff.v1`) | In this control, `phi = F_t/F_drive <= eps_v` | The control may treat the belt as a weak coupling | Material stays connected; no new area, no boundary split |
 | Material separation (`atlas.connectivity-loss-event.v1`) | A future resolved certificate (section 5); not issued by this closure | Split at the neck by current material position; fresh divergent boundary; margins keep cohorts, ages, heat and D2 memory | No ocean crust is created by the split |
 | Magmatic ocean birth (D3 `atlas.decompression-supply.v1`) | Opening after separation plus an actual melt/enthalpy source | New cohorts from the supply | Exhumed mantle is never relabelled as basalt |
 
-In this chain `phi` decreases monotonically, so decoupling is permanent once reached.
+In this fixed-state, linear-far-drag chain, `phi` is the instantaneous relative
+velocity difference and decreases monotonically, so its control handoff persists.
+This is not a general D6 certificate: nonlinear or history-dependent belts need
+the actual coupled-versus-replacement and whole-window error checks in [transitions §3](I01_TRANSITIONS.md#3-continental-separation-atlasrift-decoupling-handoffv1).
 The control shows two things:
 
 - For `n = 3`, decoupling comes before the analytical pinch-off, with a finite interval
@@ -412,8 +418,8 @@ The case fixes every input and gate; the tool refuses a case that differs.
 **Authored control inputs:**
 
 - `H = 100 km`, the thickness of the accepted strip.
-- `L = 300 km` and `ell = 600 km`, so the weakest column is 25% weaker in `A` than the
-  belt edge.
+- `L = 300 km` and `ell = 600 km`, so the belt-edge creep prefactor is
+  `0.75 A_max`; the weakest central column has `A = A_max`.
 - `F_drive = 2e13 N/m` and `D = 5e22 Pa s`: the reviewed motion drive and drag,
   checked against the retained context.
 - Initial belt share `s0 = 1/2`.
@@ -538,9 +544,8 @@ No external software was installed or run, and no model output was fitted.
 
 ## 12. Results
 
-None are recorded here. The coordinator runs the focused tests and the bounded
-campaign. Any reviewed receipt belongs in the [current evidence register](../../docs/CURRENT_EVIDENCE.md),
-not in this source-bound document.
+None are recorded here. Execution status lives in [CURRENT_STATE](../../docs/CURRENT_STATE.md); historical
+records are archived in the [evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md).
 
 ## 13. Remaining I05/I06/I07 work
 
@@ -579,20 +584,13 @@ From the repository root, with the existing compatible scientific environment:
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_breakup_closure.py -v
-python -B tectonics/tools/check_i01_breakup_closure.py --output NEW_PATH.json
 ```
 
-**What the receipt binds.** It is created exclusively. Before and after execution it
-binds:
-
-- the four new files;
-- the retained imported tools and cases;
-- the fault2d case (read for its length);
-- the package modules those tools execute;
-- the finite-strain receipt that the tool pins, at its accepted SHA-256. The
-  designated successor for the package-owned code is `i01-finite-strain-r6`,
-  evidence only once captured, reviewed and listed as current in the
-  [evidence register](../../docs/CURRENT_EVIDENCE.md).
+The standalone `check_i01_breakup_closure.py --output` CLI was retired in #111;
+its retained analytical helpers, parameters (`cases/i01_breakup_closure_v1.json`)
+and `test_i01_breakup_closure.py` suite remain active. Historical reference
+`i01-finite-strain-r6` is archived at [`1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-finite-strain-r6.json)
+(see the [retired evidence register](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)).
 
 **Before any control runs,** the tool verifies two things: every source recorded by
 that receipt still has its bytes, and each imported module resolves to its bound path.

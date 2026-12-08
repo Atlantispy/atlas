@@ -11,18 +11,6 @@ SPEC.loader.exec_module(build)
 
 
 class BuildTests(unittest.TestCase):
-    def test_release_marker_is_explicit_exclusive_and_lf(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            (root / 'tectonics').mkdir()
-            build.release_marker(root)
-            marker = root / 'tectonics' / '.desktop-runtime.json'
-            self.assertEqual(json.loads(marker.read_bytes()),
-                {'schema': 'atlas.desktop-runtime.v1', 'identity_mode': 'release'})
-            self.assertNotIn(b'\r', marker.read_bytes())
-            with self.assertRaises(FileExistsError):
-                build.release_marker(root)
-
     def test_copy_preserves_scientific_source_bytes_and_refuses_overwrite(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -87,7 +75,9 @@ class BuildTests(unittest.TestCase):
             record = json.loads((root / 'build-manifest.json').read_text())
             self.assertEqual(record['files'], {'Atlas.exe': build.digest(file)})
             file.write_bytes(b'changed development fixture')
-            self.assertEqual(build.seal(root), 1)
+            count, size = build.seal_totals(root)
+            self.assertEqual(count, 1)
+            self.assertEqual(size, file.stat().st_size + (root / 'build-manifest.json').stat().st_size)
             current = json.loads((root / 'build-manifest.json').read_text())
             self.assertNotEqual(record['files']['Atlas.exe'], current['files']['Atlas.exe'])
 

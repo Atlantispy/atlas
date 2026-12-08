@@ -11,7 +11,6 @@ equality or checkpoint-continuation compatibility. See docs/TECTONICS_ENVIRONMEN
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 import importlib.metadata as metadata
 import json
 import math
@@ -29,8 +28,7 @@ OBSERVATION = ('system', 'release', 'os_version', 'compiler', 'build')
 FIELDS = {'schema', 'status', 'observed', 'declared_by', 'provenance', 'scope', 'observation',
           'routes', 'not_pinned', 'unpinned_tools', 'limits'}
 ROUTE_FIELDS = {'requirements', 'declared', 'includes', 'note', 'packages'}
-PIN_FIELDS = {'version', 'wheel', 'status', 'direct', 'required_by', 'evidence'}
-STATUSES = ('tested', 'installed')
+PIN_FIELDS = {'version', 'wheel', 'direct', 'required_by'}
 ONLY_BINARY = '--only-binary=:all:'
 MAX_FILE_BYTES = 1_000_000
 MAX_INCLUDE_DEPTH = 4
@@ -155,20 +153,13 @@ def validate(lock: Any) -> None:
                 raise LockError(f'{label}: already pinned by route {owner[name]}')
             owner[name] = route
             keys = set(pin) if type(pin) is dict else set()
-            if not {'version', 'wheel', 'status'} <= keys <= PIN_FIELDS:
-                raise LockError(f'{label}: requires version, wheel and status; optional '
-                                'direct, required_by and evidence only')
+            if not {'version', 'wheel'} <= keys <= PIN_FIELDS:
+                raise LockError(f'{label}: requires version and wheel; optional direct and required_by only')
             if type(pin['version']) is not str or not VERSION.fullmatch(pin['version']):
                 raise LockError(f"{label}: invalid pinned version {pin['version']!r}")
             _text(pin['wheel'], label + ' wheel')
-            if pin['status'] not in STATUSES:
-                raise LockError(f'{label}: status must be tested or installed')
             if ('direct' in keys) == ('required_by' in keys) or pin.get('direct', True) is not True:
                 raise LockError(f'{label}: declare exactly one of direct: true or required_by')
-            if (pin['status'] == 'tested') != ('evidence' in keys):
-                raise LockError(f'{label}: tested pins need evidence; installed-only pins must not claim any')
-            if 'evidence' in keys:
-                _strings(pin['evidence'], label + ' evidence')
     for route, spec in routes.items():
         visible = set(spec['packages']).union(*(routes[name]['packages'] for name in spec['includes']))
         for name, pin in spec['packages'].items():
@@ -304,7 +295,7 @@ def check(lock: dict[str, Any], routes: list[str], facts: dict[str, Any],
     checked: set[str] = set()
     for route in routes:
         packages = lock['routes'][route]['packages']
-        matched: Counter[str] = Counter()
+        matched = 0
         for name, pin in packages.items():
             checked.add(name)
             entry = found.get(name)
@@ -317,14 +308,13 @@ def check(lock: dict[str, Any], routes: list[str], facts: dict[str, Any],
                 failures.append(f"{route} {name}: installed {min(entry['versions'])}, "
                                 f"pinned {pin['version']}")
             else:
-                matched[pin['status']] += 1
+                matched += 1
                 if entry['wheels'] != {pin['wheel']}:
                     notes.append(f"{name} {pin['version']}: installed wheel tag "
                                  f"{', '.join(sorted(entry['wheels']))}, observed {pin['wheel']}; "
                                  'same version, different build')
-        if sum(matched.values()) == len(packages):
-            lines.append(f"{route:<10} matched {_count(len(packages), 'pinned distribution')} "
-                         f"({matched['tested']} tested, {matched['installed']} installed only)")
+        if matched == len(packages):
+            lines.append(f"{route:<10} matched {_count(len(packages), 'pinned distribution')}")
     others = len(set(found) - checked)
     if others:
         notes.append(f"{_count(others, 'other installed distribution')} outside the checked "

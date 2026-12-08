@@ -1,9 +1,10 @@
 # I01: locating contact between moving junctions
 
-Status: **bounded numerical prerequisite implemented; generated junction
-reorganisation remains OPEN (MC-05).** No generated world or physical event is
-accepted by this helper. It does not alter a plate graph or call the current
-junction solver. Later I03/I09 integration must supply admissible trajectories.
+Status: **bounded numerical prerequisite implemented.** The MC-05
+[reorganisation route](I01_JUNCTION_REORGANISATION.md) is selected with bounded
+regional feasibility; generated reorganisation and full physical-event acceptance
+remain open. No generated world or physical event is accepted by this helper. It
+does not alter a plate graph or call the current junction solver. Later I03/I09 integration must supply admissible trajectories.
 
 ## 1. Why a junction residual is not enough
 
@@ -109,10 +110,10 @@ workload before running. The command below creates a new receipt exclusively,
 binds this method, case, tool and tests, and checks source identity before/after:
 
 ```
-python -B tools/check_i01_junction_events.py --output evidence/i01-junction-events-r1.json
+python -B tectonics/tools/check_i01_junction_events.py --output NEW_PATH.json
 ```
 
-Five interleaved batches compare 1,000 identical queries with a prepared object
+Run from the repository root. Five interleaved batches compare 1,000 identical queries with a prepared object
 against rebuilding that object each time, requiring exact output equality.
 The recorded saving is **preparation reuse only**, not improvement over an
 existing world solver, end-to-end speedup or evidence for parallel execution.

@@ -1,6 +1,6 @@
 # Atlas tectonics core route: exact versions observed read-only on 26 September 2026
 # in the existing Windows scientific environment (CPython 3.12.14, win_amd64).
-# WORKING NON-CANON. Setup input only: equal versions do not prove identical native
+# Setup input only: equal versions do not prove identical native
 # binaries, CPU features or checkpoint-continuation compatibility. Not verified on
 # Linux or any other interpreter. Tested/installed status and evidence per package:
 # windows-amd64-cp312.json and docs/TECTONICS_ENVIRONMENT.md.
@@ -14,6 +14,10 @@ numpy==2.4.6
 scipy==1.17.1
 shapely==2.1.2
 threadpoolctl==3.7.0
+
+# Declared in tectonics/pyproject.toml for the optimised snapshot; not a receipt-recorded version.
+# Version as installed (from a wheel) in the local scientific environment.
+gmpy2==2.3.2
 
 # Resolved transitive requirements. llvmlite is recorded by receipts; the others
 # are installed only (pulled in by blosc2), not independently tested by Atlas.

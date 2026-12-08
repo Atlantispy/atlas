@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Before-commit guard: run the evidence checks on Git-normalised candidate bytes.
+"""Before-commit guard: run the candidate checks on Git-normalised candidate bytes.
 
 Standard library only; run it with the tested tectonics interpreter, because the
 I01/I02 test modules need NumPy and SciPy. A Windows working tree can hold CRLF
@@ -8,10 +8,9 @@ that are never committed. This tool builds the commit candidate in a private cop
 of the Git index, exports the candidate blobs exactly as Git stores them and runs
 the existing guards on that export:
 
-1. tools/check_current_evidence.py: registered receipts and their declared bindings;
-2. tectonics/tests/test_digest_line_endings.py: no digest of a CRLF rendering and no
+1. tectonics/tests/integration/test_digest_line_endings.py: no digest of a CRLF rendering and no
    I01 receipt writer using the platform newline;
-3. the I01/I02 test modules, with process-local PYTHONPATH=<export>/tectonics/src,
+2. the I01/I02 test modules, with process-local imports from tectonics/src and shared/src,
    unless every candidate change is an added/modified regular file in the reviewed
    documentation allowlist below. --full or an explicit --tests keeps this check.
 
@@ -45,7 +44,8 @@ import tempfile
 import time
 from typing import Iterator, Sequence
 
-EXPORTED = ('tectonics/', 'tools/')
+EXPORTED = ('tectonics/', 'shared/src/', 'tools/')
+SOURCE_MOVES = 'docs/SOURCE_MOVES.tsv'
 TESTS = 'test_i0[12]_*.py'
 # Closed list of reviewed navigation/status documents, not all Markdown files:
 # method documents can be inputs to checks (including I01/I02 content assertions).
@@ -174,7 +174,7 @@ def _export(git: _Git, target: Path,
     for mode, blob, stage, name in _entries(git) if index is None else index:
         if stage != '0':
             raise CandidateError(f'unmerged index entry {name}; resolve it before checking a commit')
-        if not name.startswith(EXPORTED):
+        if name != SOURCE_MOVES and not name.startswith(EXPORTED):
             continue
         if mode not in REGULAR:
             skipped.append(f'{mode} {name}')
@@ -252,14 +252,13 @@ def documentation_only(snapshot: Candidate) -> bool:
 
 def checks(export: Path, pattern: str | None = TESTS) -> list[tuple[str, list[str], dict[str, str]]]:
     """The existing guards, run on the export with this interpreter: (name, command, environment additions)."""
-    python, tests = sys.executable, str(export / 'tectonics' / 'tests')
-    steps = [('current-evidence register', [python, '-B', str(export / 'tools' / 'check_current_evidence.py')], {}),
-             ('digest line endings', [python, '-B', '-m', 'unittest', 'discover', '-s', tests,
-                                      '-p', 'test_digest_line_endings.py'], {})]
+    python = sys.executable
+    top = export / 'tectonics'
+    discovery = [python, '-B', '-m', 'unittest', 'discover', '-s', str(top / 'tests'), '-t', str(top)]
+    imports = {'PYTHONPATH': os.pathsep.join(map(str, (top / 'src', export / 'shared' / 'src')))}
+    steps = [('digest line endings', [*discovery, '-p', 'test_digest_line_endings.py'], imports)]
     if pattern is not None:
-        steps.append((f'I01/I02 tests ({pattern})',
-                      [python, '-B', '-m', 'unittest', 'discover', '-s', tests, '-p', pattern],
-                      {'PYTHONPATH': str(export / 'tectonics' / 'src')}))
+        steps.append((f'I01/I02 tests ({pattern})', [*discovery, '-p', pattern], imports))
     return steps
 
 
@@ -285,7 +284,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument('--staged', action='store_true',
                         help='check exactly the current index and list every change it leaves out')
     parser.add_argument('--tests', metavar='PATTERN',
-                        help=f'force the third check with this tectonics test-module pattern (default {TESTS})')
+                        help=f'force the optional second check with this tectonics test-module pattern (default {TESTS})')
     parser.add_argument('--full', action='store_true',
                         help='keep the I01/I02 suite even for documentation-only changes; --tests selects its pattern')
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1],
@@ -293,8 +292,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     started = time.perf_counter()
     try:
-        if (args.root / 'tectonics' / '.desktop-runtime.json').exists():
-            raise CandidateError('packaged release runtime cannot produce strict commit evidence')
         with candidate(args.root, staged=args.staged) as snapshot:
             scope = 'the index only (--staged)' if args.staged else 'git add --all of the working tree'
             print(f'Candidate: {scope}; {len(snapshot.changed)} path(s) differ from HEAD.')
@@ -307,9 +304,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             pattern = args.tests if args.tests is not None else TESTS
             if args.tests is None and not args.full and documentation_only(snapshot):
                 pattern = None
-                print('Checks: reviewed documentation-only changes; evidence and line endings remain mandatory.')
+                print('Checks: reviewed documentation-only changes; line endings remain mandatory.')
             else:
-                print(f'Checks: evidence, line endings and I01/I02 tests ({pattern}).')
+                print(f'Checks: line endings and I01/I02 tests ({pattern}).')
             results = run(checks(snapshot.root, pattern), snapshot.root)
     except (CandidateError, OSError) as error:
         print(f'FAIL: {error}', file=sys.stderr)

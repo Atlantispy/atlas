@@ -1,12 +1,12 @@
 # W12: supported tectonics assembly and release boundary
 
-24 September 2026. WORKING NON-CANON. This is the implementation record for
+24 September 2026. This is the implementation record for
 the existing plan's W12, not a new scientific model or a competing roadmap.
 
 26 September correction: signed-zero bytes, initial-surface policy consistency
 and owner-thread closure are repaired. All 33 publishing/assembly/ports/graph
 checks pass on the corrected source; details are in the
-[repair record](REVIEW_REPAIRS_2026-09-26.md). Earlier execution receipts remain
+[repair record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#external-review-first-batch-26-september-2026). Earlier execution receipts remain
 historical after the native source change; no checkpoint was silently repinned.
 
 **Integration completion correction, 26 September:** the delivery below is a
@@ -35,14 +35,14 @@ The two kinds of delivery are deliberately distinct:
 
 | Native owner / output | W12 delivery | Physical scope stays with |
 | --- | --- | --- |
-| W01/W02 regional workflow | Typed sampled geometry, material and provenance fields | [W01 acceptance](W01_COMBINED_ACCEPTANCE.md) and native regional workflow |
+| W01/W02 regional workflow | Typed sampled geometry, material and provenance fields | [W01 acceptance](W01_REGIONAL_WORKFLOW.md#stage-8-combined-acceptance) and native regional workflow |
 | W03 columns | Typed material, compaction and finite-water state; column assembly continuation | Existing W03 column laws and their supplied thermal history |
 | W04 support | Identified support, loads and water-surface known mask; full column assembly | [W04 methods](TECTONICS_PLAN.md) and its stationary support envelope |
 | W05 extension | Typed requested-output state, exchanges and support | Existing extension workflow and prescribed motion |
 | W06 constant spreading / changing spreading / inherited margin | Typed dated thermal, material, heat and support results | Existing W06 native producer and history |
 | W07 steady / thermal / surface | Every published state and mechanical field | [W07 workflow](W07_WORKFLOW.md); supported route-specific solver/coupling |
 | W08 joined regimes | Geometry, material inventory, regional view and native receipt | Existing W08 joined workflow and its declared regimes |
-| Underthrust / evolving elastic support / evolving regional mechanics | Typed direct results and dated-history outputs | [Underthrust](UNDERTHRUST.md), [evolving mechanics](EVOLVING_MECHANICS.md), [histories](TECTONIC_HISTORIES.md) |
+| Underthrust / evolving elastic support / evolving regional mechanics | Typed direct results and dated-history outputs | [Underthrust](W08_SHORTENING.md#prescribed-collision-and-underthrusting), [evolving mechanics](EVOLVING_MECHANICS.md), [histories](EVOLVING_MECHANICS.md#tectonics-continuation-step-4-supported-dated-histories) |
 
 This matrix is an export/integration matrix, **not permission to join arbitrary
 rows physically**. In particular, the new example does not supply the missing
@@ -77,8 +77,9 @@ python -B tectonics/tools/run_tectonics.py --directory w12-resume --resume
 are the example's admitted workload, not a resolution/realism setting for a
 planet. The driver writes `case.json`, `native.sqlite`, graph-cache files when
 requested, and separately numbered `run-*.json` reports without replacing an
-earlier report. The source-checkout entry point uses the retained `engineering/`
-tree; a wheel containing only `atlas_tectonics` does not include that graph CLI.
+earlier report. The source-checkout entry point uses the W12 graph kernel in
+`tools/run/` (`w12_snapshot.py`, `w12_executor.py`, `w12_store.py`); a wheel
+containing only `atlas_tectonics` does not include that graph CLI.
 
 The default example has three dated outputs on a stationary 4 m by 2 m strip.
 Only the upper 100 m sediment stack is represented in its material columns;
@@ -208,7 +209,8 @@ case and native dependencies, then computes missing work only. Older reports
 remain untouched. A repeated run ID cannot launch a second calculation; different
 inputs under that ID refuse. Browser draft Save is still not checkpoint saving.
 
-**Effect of the unreviewed I02 candidate (29 September 2026).** Applying it changes
+**I02 compatibility change (29 September 2026).** The subsequently reviewed and
+integrated I02 route changes
 the package execution identity and `tectonics_job.py` and `read_tectonics.py`
 (Windows file-replacement retries). A job started before it then refuses `resume`
 with `SOURCE_MISMATCH`, and its saved results, read through `read_tectonics.py` or
@@ -223,7 +225,9 @@ and reaps the owned child; if an owner must terminate an unresponsive process,
 it must not call it cleanly cancelled or delete checkpoints. Subsequent resume
 performs normal native verification. Missing or invalid control files refuse.
 
-**Submission and control files (R4 candidate, 30 September 2026; not accepted).**
+**Submission and control files (R4 repair, 30 September 2026).**
+This is the implemented source behaviour; delivery and acceptance status are kept
+in [current state](../../docs/CURRENT_STATE.md), separately from the dated checks below.
 A fresh `run` writes `request.json` and an initial `status.json` (state
 `preparing`, phase `submitted`, attempt 1) into a dot-named staging folder
 `.<job ID>-<16 hex>` in the jobs root and then renames that folder to the job ID
@@ -301,7 +305,7 @@ environments; dropping it changes Python's native runtime identity. Never invent
 an architecture value to make verification pass.
 
 Software reused: `PreparedColumnAssembly`, native cancellation and `ArrayStore`,
-the existing R11/R24/R12 graph/cache, Python JSON/subprocess boundaries, and OS
+the W12 graph kernel (extracted from R11/R24/R12), Python JSON/subprocess boundaries, and OS
 file locking (`msvcrt`/`fcntl`). No new physical method or paper-derived claim.
 
 Backend verification: **13 lifecycle tests pass in 0.299 s; 12 worker tests pass
@@ -440,8 +444,8 @@ partial ocean occupancy and unknown underthrust enthalpy keep their masks;
 placeholder zero values are not promoted to known physical zeroes. Unknown output
 classes and authored fields without supported unit contracts refuse.
 
-**One column-list form, and the two ocean routes renamed (R7, 1 October 2026; not
-accepted).** A field specification that names its matrix columns carries
+**One column-list form, and the two ocean routes renamed (R7, 1 October 2026).**
+A field specification that names its matrix columns carries
 `columns`: one `{name, units}` row per column, in matrix order, with the same
 units repeated in the field's `units` list. A row may add its own `known` mask,
 as the last W04 column does. Six output forms carry such a list: W04 support
@@ -461,7 +465,7 @@ column list and keeps its name, as do the other fourteen routes. The owner
 requirement above applies to the two renamed routes exactly as before. No tool
 in this repository reads an exported ocean product: the reader, the view adapter
 and the section geometry accept only `w04-support.v1`. The historical
-[w12-assembly-r1.json](../evidence/w12-assembly-r1.json) lists the `.v1` names
+[w12-assembly-r1.json](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w12-assembly-r1.json) lists the `.v1` names
 it measured and is left as recorded. Other mixed-unit arrays (for example
 `support.face_centre_response` and `state.heat_accounts_j`) still give a `units`
 list with the column meaning in `support` and carry no `columns`; that is
@@ -482,9 +486,12 @@ and hashes the actual arrays; it is **not a new downstream physics model**.
 
 ## What the graph and recovery actually do
 
-`tools/w12_graph.py` uses the captured R11 graph contract, R24 executor and R12
-authenticated graph cache with an explicitly registered current producer and
-read-only field inspector. It authenticates the executed adapter/runtime bytes.
+`tools/w12_graph.py` uses the W12 graph kernel beside it: the R11 graph contract
+(`w12_snapshot.py`), the R24 serial executor (`w12_executor.py`) and the R12
+authenticated graph cache (`w12_store.py`), extracted in #111, with an explicitly
+registered current producer and read-only field inspector. It authenticates the
+executed adapter bytes and binds the kernel bytes once into the binding identity
+(the cache namespace) and the job source set.
 It does not load R31's scientific registry, redirect its old tectonics recipe,
 clone a new set of scientific globals or relabel a historical R5 checkpoint.
 
@@ -516,15 +523,15 @@ identity; earlier source-bound W10/W11 receipts remain historical.
 
 ## Verification and resources
 
-The acceptance record is [w12-assembly-r1.json](../evidence/w12-assembly-r1.json).
-It separates native direct-versus-assembled calculations, clean-versus-resumed
+The original bounded Windows observation is [w12-assembly-r1.json](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w12-assembly-r1.json).
+That record separates native direct-versus-assembled calculations, clean-versus-resumed
 results, cross-route export round trips, graph reuse and refusal/resource checks.
 The tests compare complete fields and identities, not merely one plotted value.
 The CLI campaign separately exercises actual process restarts and retained files.
 
-Results: **29 distinct W12 test methods pass**, including all 17 typed output
-forms; 30 source-only safety tests pass with one explicit existing skip. The
-final publisher change receives its own 10-test suite, with the affected assembly
+The original results recorded **29 distinct W12 test methods passing**, including all
+17 typed output forms; 30 source-only safety tests passed with one existing skip. The
+final publisher change received its own 10-test suite, with the affected assembly
 guards checked afterwards; no full regression replay is implied by these counts.
 
 | Public CLI invocation | New outputs | Restored native outputs | Reported seconds |
@@ -554,7 +561,7 @@ safety checks remain separate from physical acceptance.
 
 ### Software and research basis
 
-Reused software: Atlas R11/R24/R12, native `ArrayStore`/Zstd, existing W01-W08
+Reused software: Atlas R11/R24/R12 (now the W12 graph kernel), native `ArrayStore`/Zstd, existing W01-W08
 producer/checkpoint implementations and the three tectonic-history owners.
 No new scientific equation, solver or physical closure is introduced, so this
 step adds no new paper-derived physical claim. The existing method and paper
@@ -567,5 +574,5 @@ request. They are neither implemented nor required by this release boundary.
 
 Atlas-owned example/code licensing follows [AGPL-3.0-only](../../LICENSING.md).
 The example uses authored synthetic inputs, not third-party world data. This
-record does not publish a release, upload data, approve canon or turn bounded
+record does not publish a release, upload data, approve authored-world changes or turn bounded
 technical integration into an unrestricted production/field acceptance claim.

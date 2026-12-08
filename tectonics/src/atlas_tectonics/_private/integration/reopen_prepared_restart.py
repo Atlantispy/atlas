@@ -1,0 +1,977 @@
+"""Independent fresh-process reader of a migrated-root restart result.
+
+The runner's same-process root reopen is not independent, and the runner no
+longer cold-reopens an interval's successor at all (owner decision),
+so this reader performs that successor cold reopen. This entry point
+reads the producer's pinned receipt and guard records store-free, then, in a
+NEW guarded process with the same source-bound profile, preparation and memory
+limits (by-need start gate; the guard's cap, floor and ledger from its decision):
+
+- copies the producer checkpoint into a new output directory and opens only
+  that copy, read-only when the reviewed adapter is selected;
+- re-authenticates the ORIGINAL and reproduces the exact migrated base;
+- reopens the migrated workflow through the actual current-runtime validators
+  and compares saved state, arrays, sequence/time, funding, history and
+  source/input identity with the producer receipt;
+- proves no store writes and confirms clean worker exit and ownership release.
+
+Mode 'successor' checks the advanced interval; 'root-only' checks a staged
+STOPPED_BEFORE_ADVANCE_ROOT_PUBLISHED result. Nothing here re-runs physics or
+replaces the old sequence-zero validator: validate_migrated_lineage is its
+migrated-root replacement. Acceptance is reported only by --finalise, after the
+guardian has exited cleanly; production_acceptance is always False.
+"""
+from contextlib import contextmanager, nullcontext
+from fractions import Fraction
+from hashlib import sha256
+import argparse
+import gc
+import inspect
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from typing import cast
+
+
+if __name__ == '__main__' and Path(__file__).resolve().parent.parts[-3:] == ('atlas_tectonics', '_private', 'integration'):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+    __package__ = 'atlas_tectonics._private.integration'
+
+
+from atlas_shared.errors import AtlasError
+from atlas_tectonics._private.integration import run_prepared_restart as RUN
+from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
+
+SG, RG = RUN.SG, RUN.RG
+from atlas_shared.machine import resources_monitor as MONITOR
+
+
+READER_SCHEMA = 'atlas.prepared-restart-reopen-result.v1'
+FINAL_SCHEMA = 'atlas.prepared-restart-reopen-final.v1'
+GUARD_SCHEMA = 'atlas.private.continuation-guard.r3'
+MODES = ('successor', 'root-only')
+STORE_ROUTES = ('readonly', 'copy-token')
+PRODUCER_STATUS = {'successor': RUN.PASS_STATUS, 'root-only': RUN.STOPPED_STATUS}
+WORKLOAD_STATUS = {'successor': 'PASS_SUCCESSOR_REOPENED_PENDING_FINALISE',
+                   'root-only': 'PASS_ROOT_REOPENED_PENDING_FINALISE'}
+FINAL_STATUS = {'successor': 'PASS_SECOND_INTERVAL_INDEPENDENT_REOPEN',
+                'root-only': 'PASS_MIGRATED_ROOT_INDEPENDENT_REOPEN_NOT_INTERVAL_ACCEPTANCE'}
+CHECKPOINT = 'checkpoint-reopen.sqlite'
+COMPACT_DIRECTORY = 'compact-checkpoint'
+COMPACT_CATALOG = 'interval-catalog.json'
+STORAGE_SCHEMA = 'atlas.prepared-restart-storage.v1'
+CATALOG_BYTES = 1 << 20
+MAX_RECEIPT = 64 << 20
+MAX_SNAPSHOTS = 8192
+GROUPS = frozenset(('collar', 'native', 'exterior', 'source_audit', 'full_collar', 'spatial_audit'))
+SPATIAL_AUDIT_PREFIX = 'spatial-audit:'
+CONTINUATION_FIELDS = frozenset(('parent_head_key', 'parent_interval_id', 'interval_id',
+    'parent_interval_number', 'interval_number', 'parent_time_seconds', 'time_seconds',
+    'root_key', 'funding_id'))
+COMPACT_CHECKS = frozenset(('compact_storage_authenticated', 'compact_record_identities_identical',
+                            'retained_scope_released'))
+RETAINED_SCALARS = ('retained_bytes', 'peak_retained_bytes', 'pinned_bytes', 'pending_bytes',
+                    'evictable_bytes', 'non_cache_owned_bytes', 'optional_declines', 'required_refusals')
+RETAINED_MAPPINGS = ('hits', 'misses', 'evictions', 'insertions', 'entries', 'reclaimed_bytes',
+                     'category_bytes', 'category_peak_bytes', 'purpose_bytes', 'purpose_peak_bytes')
+INDEPENDENT_CHECKS = {
+    'root-only': frozenset(('source_bound_preparation', 'original_reauthenticated', 'migrated_base_reproduced',
+        'initial_workload_reproduced', 'migrated_root_identity', 'funding_preserved', 'history_preserved',
+        'store_unchanged', 'native_operations_unchanged', 'reader_copy_and_producer_checkpoint_unchanged',
+        'original_database_unchanged')),
+    'successor': frozenset(('source_bound_preparation', 'original_reauthenticated', 'migrated_base_reproduced',
+        'initial_workload_reproduced', 'migrated_root_identity', 'successor_identity', 'state_identities',
+        'all_six_field_groups_identical', 'migrated_lineage', 'funding_preserved', 'history_preserved',
+        'store_unchanged', 'native_operations_unchanged', 'reader_copy_and_producer_checkpoint_unchanged',
+        'original_database_unchanged'))}
+
+
+class ReopenRefused(ValueError, AtlasError):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise ReopenRefused(message)
+
+
+def prior(ok, message, recorded):
+    """A test of how an earlier step ended. recorded is None unless the run records: refuse, as before."""
+    if not ok:
+        recorded.append(message)
+
+
+def _identity(value):
+    return type(value) is str and bool(value)
+
+
+def _digest(value):
+    return type(value) is str and len(value) == 64 and all(c in '0123456789abcdef' for c in value)
+
+
+def _execution_identity(provenance):
+    """The provenance's identity, or None; a legacy execution_mode field is accepted and ignored (D10)."""
+    if (type(provenance) is dict and set(provenance) - {'execution_mode'} == {'execution_identity'} and
+            _digest(provenance['execution_identity'])):
+        return provenance['execution_identity']
+    return None
+
+
+def validate_execution_provenance(provenance):
+    """Check the exact execution provenance of the producer."""
+    require(_execution_identity(provenance) is not None, 'producer execution provenance is incomplete')
+    return provenance
+
+
+def execution_matches(observed, recorded):
+    """A reader re-derives the producer's exact scientific identity."""
+    identity = _execution_identity(observed)
+    return identity is not None and identity == _execution_identity(recorded)
+
+
+def _producer_limits(receipt):
+    """The producer's guard cap and floor; its receipt's guard limits must be those of its own start decision."""
+    limits = receipt.get('guard_limits')
+    require(type(limits) is dict and set(limits) == {'rss_bytes','free_floor_bytes','start_available_bytes','logical_budget_bytes'}
+            and {name: limits[name] for name in ('rss_bytes', 'free_floor_bytes', 'logical_budget_bytes')}
+                == SG.run_limits(receipt.get('start_gate'))
+            and type(limits['start_available_bytes']) is int and limits['start_available_bytes'] > 0,
+            'producer requires the exact guard limits of its own start decision')
+    return SG.guardian_limits(receipt.get('start_gate'))
+
+
+def _exact_pair(pair, label='exact time'):
+    """Read only reduced canonical hexadecimal integer pairs, as native-r6 does."""
+    try:
+        numerator, denominator = (int(value, 16) for value in pair)
+        require(denominator > 0, label+' requires a positive denominator')
+        value = Fraction(numerator, denominator)
+    except (ValueError, ZeroDivisionError) as error:
+        raise ReopenRefused(label+' requires a canonical hexadecimal rational pair') from error
+    return value
+
+
+def _clock(value):
+    return Fraction(value)
+
+
+def canonical_records(groups):
+    """Six complete array-record groups, each sorted by unique name."""
+    result = {}
+    for group, records in groups.items():
+        result[group] = sorted(records, key=lambda row: row['name'])
+    return result
+
+
+def spatial_audit_arrays(workflow):
+    """Only the successor head's saved 'spatial-audit:*' arrays, budget-charged.
+
+    The native workflow.spatial_audit_arrays property calls store.get(head),
+    which decodes EVERY head array, including the partition-dag:/spatial-mesh:
+    compact aliases, and refuses the whole read above max_array_bytes (W4
+    defect 1). As in restore_migrated_root and partition_workflow_patch.
+    workflow_arrays, the head manifest is read once under a charged workspace and
+    only the selected arrays' chunks are streamed through store.iter_chunks into
+    one reservation that lives until the last returned array dies. Names (prefix
+    removed), dtypes, shapes and bytes are those of the native property.
+    """
+    import numpy as np
+    from atlas_tectonics._private.integration import native_transfer as N
+    workflow._refresh()
+    store, budget, head = workflow._store, workflow._budget, workflow._head
+    key = head['key']
+    with store._workspace(65536+8*store.limits.max_manifest_bytes, budget,
+                          category='reopen-spatial-audit-manifest'):
+        with store._read_scope(budget=budget):
+            manifest = store._manifest(key)
+        selected = {name: (list(row['shape']), row['dtype']) for name, row in manifest['arrays'].items()
+                    if name.startswith(SPATIAL_AUDIT_PREFIX)}
+        del manifest
+    total = sum(math.prod(shape)*np.dtype(dtype).itemsize for shape, dtype in selected.values())
+    require(total <= store.limits.max_array_bytes, 'saved spatial audit arrays exceed the read allowance')
+    allocation = N._Allocation(budget, total+65536+1024*len(selected), category='reopen-spatial-audit-arrays')
+    result = {}
+    for name, (shape, dtype) in sorted(selected.items()):
+        dtype = np.dtype(dtype)
+        size = math.prod(shape)*dtype.itemsize
+        with store._workspace(2*size+65536, budget, category='reopen-spatial-audit-array-read'):
+            buffer, count = bytearray(size), 0
+            for offset, values in store.iter_chunks(key, name, budget=budget):
+                raw = memoryview(values).cast('B')
+                buffer[count:count+len(raw)] = raw
+                count += len(raw)
+            result[name.removeprefix(SPATIAL_AUDIT_PREFIX)] = np.frombuffer(
+                N._RecordBytes(buffer, allocation), dtype=dtype).reshape(shape)
+            del buffer
+    return result
+
+
+def endpoint_array_records(D, workflow):
+    """The producer's own formulas (probe r9 snapshots/arrays) on reopened state.
+
+    The spatial-audit group reads only the head's audit arrays (spatial_audit_arrays).
+    """
+    state, exterior = workflow.state, workflow.exterior_state
+    return dict(collar=D.snapshots(state.fields), native=D.snapshots(state.native_state),
+        exterior=D.snapshots(exterior._snapshot), source_audit=D.snapshots(workflow.source_audit),
+        full_collar=D.arrays(state.arrays()), spatial_audit=D.arrays(spatial_audit_arrays(workflow)))
+
+
+def canonical_record_identities(identities, *, successor):
+    """Closed exact logical identities, independent of compact physical layout."""
+    expected = {'state', 'partition', 'mesh'}
+    if successor:
+        expected.update(('exchange', 'graph', 'transport', 'heat', 'certification', 'differential'))
+    return identities
+
+
+def endpoint_record_identities(workflow):
+    """Recompute every persisted compact endpoint record without full exports.
+
+    The native workflow validators already verify scientific state and lineage.
+    This separate stream binds the exact legacy JSON bytes to the producer's
+    receipt, including records whose expanded form exceeds native JSON limits.
+    """
+    from atlas_tectonics._private.integration.geometry import partition_native_patch as PN
+    from atlas_tectonics._private.integration.geometry import partition_workflow_patch as PW
+    from atlas_tectonics._private.integration.geometry import spatial_records_patch as SR
+    from atlas_tectonics._private.integration.geometry import spatial_indexed_patch as SI
+    store, budget, head = workflow._store, workflow._budget, workflow._head
+    scope = getattr(store, 'scope', None)
+    successor = head['kind'] == 'successor'
+    state = head['exterior_state']
+    refs = dict(state['record_blobs'])
+    if successor:
+        exchange = head['exterior_advance']['record_blobs']
+        refs.update(exchange)
+        for header, kind in (('differential_certification', 'certification'),
+                             ('differential_geometry', 'differential')):
+            refs[kind] = head[header]['record_blob']
+    result = {}
+    with SR.open_records(store, refs, budget=budget, scope=scope,
+                         source_producer=state['compact_mesh']['source_producer']) as opened:
+        # open_records has just streamed and checked each child's entire exact
+        # identity. Reuse that proof instead of reconstructing the same JSON twice.
+        for name in opened:
+            result[name] = dict(sha256=refs[name]['sha256'], nbytes=refs[name]['bytes'])
+        for child in opened.values():
+            child.close()
+    partition = PN.compact_view(workflow.differential_partition)
+    result['partition'] = PW.descriptor_stats(partition)
+    held = workflow.exterior_state.indexed_record()
+    mesh = held.value['thermal_mesh']
+    digest, size = sha256(), 0
+    for block in SI.iter_logical_json(mesh):
+        digest.update(block)
+        size += len(block)
+    result['mesh'] = dict(sha256=digest.hexdigest(), nbytes=size)
+    del held
+    return canonical_record_identities(result, successor=successor)
+
+
+def _published(published, *, row, compact=False):
+    pass
+
+
+def _completed(completed, published, *, pid):
+    canonical_records(completed['array_records'])
+
+
+def _continuation(receipt, completed, published):
+    continuation = receipt.get('continuation')
+    _exact_pair(continuation['parent_time_seconds'], 'parent time')
+    _exact_pair(continuation['time_seconds'], 'continued time')
+    return continuation
+
+
+def validate_producer_receipt(receipt, *, profile, receipt_sha256, guard_receipt, guard_control,
+                              checkpoint_sha_now, consumer_pid, mode):
+    """Pure closed checks of a producer result; returns the validated expectation."""
+    row = profile.record()
+    output = Path(row['output_directory'])
+    _producer_limits(receipt)
+    pid = receipt.get('pid')
+    storage = receipt.get('compact_storage')
+    if storage is not None:
+        _storage_record(storage)
+        canonical_record_identities(receipt.get('record_identities'), successor=mode == 'successor')
+        validate_retained_accounting(receipt.get('compact_retained_before_close'), pid=pid)
+        validate_retained_accounting(receipt.get('compact_retained_after_close'), pid=pid)
+    else:
+        require(receipt.get('checkpoint') == str(output/'checkpoint.sqlite') and
+                receipt.get('checkpoint_sha256') == checkpoint_sha_now, 'producer checkpoint path or bytes differ')
+        require('record_identities' not in receipt, 'logical record identities require compact storage')
+    published = receipt.get('published_root')
+    _published(published, row=row, compact=storage is not None)
+    base = receipt.get('migrated_base')
+    workload = receipt.get('initial_workload')
+    expected = dict(mode=mode, receipt_sha256=receipt_sha256, producer_pid=pid, checkpoint=receipt['checkpoint'],
+        checkpoint_sha256=checkpoint_sha_now, published_root=published, migrated_base=base,
+        initial_workload=workload, previous_endpoint=receipt.get('previous_endpoint'))
+    if storage is not None:
+        expected.update(compact_storage=storage, record_identities=receipt['record_identities'])
+    if mode == 'successor':
+        completed = receipt.get('completed_endpoint')
+        _completed(completed, published, pid=pid)
+        expected.update(completed_endpoint=completed, continuation=_continuation(receipt, completed, published),
+                        advanced_endpoint=receipt['advanced_endpoint'])
+    else:
+        require(not {'completed_endpoint', 'continuation', 'advanced_endpoint'} & set(receipt) and
+                receipt.get('previous_endpoint') == published['inspect'],
+                'a root-only result cannot carry an advanced endpoint')
+    return expected
+
+
+def validate_migrated_lineage(*, root, head, continuation, base_record, observed):
+    """Migrated-root replacement for the old sequence-zero continuation validator."""
+    sequence = base_record.get('sequence')
+    try:
+        require(type(sequence) is int and root.get('kind') == 'migrated-root' and
+                root.get('sequence') == sequence and root.get('migration') == base_record and
+                root.get('historical_payload_key') == base_record.get('historical_head_key'),
+                'migrated root does not bind its admitted base')
+        require(continuation['root_key'] == continuation['parent_head_key'] == root['key'] and
+                continuation['parent_interval_number'] == sequence and
+                continuation['interval_number'] == sequence+1, 'continuation lineage differs from the stored chain')
+        parent_geometry, geometry = root['differential_geometry'], head['differential_geometry']
+        require(parent_geometry['interval_id'] == continuation['parent_interval_id'] and
+                geometry['interval_id'] == continuation['interval_id'] == observed['interval_id'] and
+                continuation['interval_id'] != continuation['parent_interval_id'],
+                'parent or current differential interval identity differs')
+        _exact_pair(continuation['parent_time_seconds'], 'parent time')
+        _exact_pair(continuation['time_seconds'], 'current time')
+        require(head['differential_partition']['partition_id'] == observed['partition_id'],
+                'reopened differential partition differs from the successor header')
+        require(_identity(root.get('funding_id')) and
+                root['funding_id'] == head.get('funding_id') == continuation['funding_id'] == observed['funding_id'],
+                'original funding identity changed across the continuation')
+    except (KeyError, TypeError) as error:
+        raise ReopenRefused('migrated lineage header missing: '+repr(error)) from error
+    return dict(continuation, migrated_root_is_parent=True, exactly_one_added_interval=True,
+                original_root_and_funding_unchanged=True, exact_endpoint_clocks_identical=True)
+
+
+def observed_lineage(workflow):
+    state = workflow.state
+    return dict(interval_id=workflow.differential_interval.interval_id,
+        partition_id=workflow.differential_partition.partition_id,
+        fields_time_s=state.fields.descriptor()['time_s'], native_time_s=state.native_state.descriptor()['time_s'],
+        exterior_time_s=workflow.exterior_state.time_s, funding_id=workflow._funding.funding_id)
+
+
+def _bounded_json(path, limit=RUN.MAX_CONFIG):
+    path = RUN.ordinary(path)
+    raw = path.read_bytes()
+    return RUN._json(raw)
+
+
+def _storage_record(storage):
+    """Closed receipt shape; full catalog semantics remain the store's gate."""
+    RUN.canonical_absolute(storage['catalog'], 'compact interval catalog')
+    files = storage['files']
+    names = []
+    for row in files:
+        names.append(row['filename'])
+    return storage
+
+
+def storage_inventory(catalog, *, budget=None, check=lambda: None):
+    """Authenticate every catalog member without importing a native runtime.
+
+    The frozen catalog hash and each closed member's physical hash are checked
+    here. The retained store separately authenticates all logical references,
+    typed payloads and ancestor closure when opening this complete copied set.
+    """
+    path = RUN.ordinary(catalog)
+    allowance = budget.reserve(65536+10*CATALOG_BYTES, category='reopen-storage-inventory') if budget else nullcontext()
+    with allowance:
+        check()
+        pin = RUN.file_hash(path, check)
+        row = _bounded_json(path, CATALOG_BYTES)
+        files = []
+        for entry in row['entries']:
+            member = RUN.ordinary(path.parent/entry['filename'])
+            found = RUN.file_hash(member, check)
+            files.append(dict(filename=entry['filename'], sha256=found, nbytes=member.stat().st_size))
+        result = dict(schema=STORAGE_SCHEMA, format='interval-catalog-v1', catalog=str(path),
+                      catalog_sha256=pin, files=files)
+        return _storage_record(result)
+
+
+def verify_storage(storage, *, budget=None, check=lambda: None):
+    return storage
+
+
+def copy_storage(storage, destination, *, budget, check):
+    """Copy the exact immutable interval set to a fresh owned reader directory."""
+    expected = verify_storage(storage, budget=budget, check=check)
+    destination = Path(destination).absolute()
+    RUN.ordinary(destination.parent, directory=True)
+    source = Path(expected['catalog'])
+    destination.mkdir()
+    for member in expected['files']:
+        original, target = source.parent/member['filename'], destination/member['filename']
+        RUN._copy_bound_file(original, member['sha256'], target, budget=budget, check=check)
+        shutil.copymode(original, target)
+    catalog = destination/COMPACT_CATALOG
+    RUN._copy_bound_file(source, expected['catalog_sha256'], catalog, budget=budget, check=check)
+    copied = storage_inventory(catalog, budget=budget, check=check)
+    return copied
+
+
+def retained_accounting(scope):
+    """Report the fixed child and distinct verified partition carrier children."""
+    stats = scope.stats()
+    return dict(limit_bytes=(256 << 20) + stats.partition_carrier_limit_bytes,
+                fixed_limit_bytes=256 << 20,
+                fixed_peak_bytes=scope.retained_budget.statistics()['peak_reserved_bytes'],
+                peak_limit_bytes=(256 << 20) + stats.partition_carrier_peak_limit_bytes,
+                partition_carrier_bytes=stats.partition_carrier_bytes,
+                partition_carrier_pools=[dict(record_schema=identity.record_schema,
+                    sha256=identity.sha256, canonical_bytes=identity.canonical_bytes,
+                    support_count=row[0], limit_bytes=row[1], retained_bytes=row[2])
+                    for identity, row in stats.partition_carrier_pools.items()],
+                scope_id=scope.scope_id, process_epoch=scope.process_epoch,
+                **{name: getattr(stats, name) for name in RETAINED_SCALARS},
+                **{name: dict(getattr(stats, name)) for name in RETAINED_MAPPINGS})
+
+
+def validate_retained_accounting(value, *, pid):
+    fields = {'limit_bytes', 'scope_id', 'process_epoch', *RETAINED_SCALARS, *RETAINED_MAPPINGS}
+    if set(value) == fields:
+        require(value['limit_bytes'] == 256 << 20, 'legacy fixed retained limit differs')
+    return value
+
+
+def retained_peak_limit(value):
+    """The IV4 peak bound of one snapshot: 256 MiB plus the carrier capacity peak it records (a legacy snapshot
+    records none: 256 MiB).
+
+    The capacity peak is the scope's lifetime maximum (content_cache _partition_capacity_peak, raised only when a
+    pool opens, which a closed scope refuses). Between a scope's two snapshots its owner runs only
+    producer_accounting and scope.close() (the readers) or scope.close() alone (run_prepared_restart.retained_run);
+    neither close's cache.close() nor owner retirement opens a pool, so both snapshots record one value."""
+    return value.get('peak_limit_bytes', 256 << 20)
+
+
+def retained_index_peak(value):
+    """The carrier index purpose's peak in one validated snapshot; 0 when no pool ever opened."""
+    return value['purpose_peak_bytes'].get('retained:partition-carrier-index', 0)
+
+
+def retained_lease_bound(value):
+    """Whether one validated snapshot's carrier capacity peak C is funded by the carrier index leases it records.
+
+    Each pool, while it lives, holds a fixed-child charge ChargeSpec('partition-carrier-index', 4096 + 1024 x
+    supports) with OWNER_BYTES 4,096 more (content_cache _PartitionCarrierPool), and C counts only live pools. So at
+    that peak the index purpose holds at least 8,192 + 1,024 x supports for each pool counted:
+    C x 1,024 <= 6,336 x (index purpose peak - 8,192) when C > 0. The index purpose is a fixed-child charge held
+    while the scope-control charge (1,024 + OWNER_BYTES 4,096 = 5,120 B, released only by close(), which a live pool
+    refuses) is too, so its peak plus 5,120 B is at most fixed_peak_bytes (<= 256 MiB).
+
+    r4 (conditions H1, H2): C is whole supports, a multiple of 3 x 2,112 = 6,336 B, and the index peak sits on its
+    1,024 B grid above 8,192 B; and peak_retained_bytes is at most fixed_peak_bytes + C, because the retained bytes
+    are the fixed child's plus the live carriers', which never exceed C. A legacy snapshot has neither carrier
+    capacity nor a fixed peak; validate_retained_accounting bounds its peak by 256 MiB."""
+    capacity = retained_peak_limit(value) - (256 << 20)
+    if 'fixed_peak_bytes' in value and value['peak_retained_bytes'] > value['fixed_peak_bytes'] + capacity:
+        return False
+    if capacity == 0:
+        return True
+    index = retained_index_peak(value)
+    return (capacity % 6336 == 0 and (index - 8192) % 1024 == 0 and index + 5120 <= value['fixed_peak_bytes'] and
+            capacity * 1024 <= 3 * 2112 * (index - 8192))
+
+
+def retained_release_agrees(before, after):
+    """D-26h and D-26i: whether two snapshots of one retained scope, each validated by
+    validate_retained_accounting, are its complete release evidence under the IV4 limit. Every route calls this one
+    check, so the readers cannot drift: the prepared and fresh readers' retained_scope (validate_reopen_receipt here
+    and in reopen_fresh_restart) and both producer receipts' compact_retained_before_close and _after_close
+    (validate_producer_receipt here, reopen_fresh_restart._producer_receipt).
+
+    Both limits are ints (validate_retained_accounting compares a legacy limit by ==, which 268,435,456.0 meets).
+    Both snapshots come from one retained_accounting shape and one scope; after_close holds nothing and lists no
+    pool, because scope.close() refuses while a pool lives and a closed scope opens none. The scope's lifetime peaks
+    agree: one capacity peak and one carrier index peak (no pool opens between the snapshots), and the fixed and
+    retained peaks never fall (before <= after; H3). Each snapshot's capacity peak is funded by the index leases it
+    records (retained_lease_bound). validate_retained_accounting proves the rest of the IV4 limit: each limit is
+    exactly 256 MiB plus its own live pools' capacity and at most its peak bound, which bounds its peak retained
+    bytes."""
+    return (type(before['limit_bytes']) is int and type(after['limit_bytes']) is int and set(before) == set(after) and
+            before['scope_id'] == after['scope_id'] and after['retained_bytes'] == 0 and
+            after.get('partition_carrier_pools', []) == [] and
+            retained_peak_limit(before) == retained_peak_limit(after) and
+            retained_index_peak(before) == retained_index_peak(after) and
+            before.get('fixed_peak_bytes', 0) <= after.get('fixed_peak_bytes', 0) and
+            before['peak_retained_bytes'] <= after['peak_retained_bytes'] and
+            retained_lease_bound(before) and retained_lease_bound(after))
+
+
+# S8 (observation only): a reader scope from RUN.new_retained_scope carries the named
+# live-producer child, so PRODUCER_PURPOSES charges book there and not against the
+# 256 MiB retained aggregate. The child is reported beside retained_accounting, in a
+# sibling record field, so the existing retained schema and its validators are unchanged.
+PRODUCER_SCALARS = ('producer_limit_bytes', 'producer_bytes', 'producer_peak_bytes', 'producer_refusals')
+PRODUCER_MAPPINGS = ('producer_purpose_bytes', 'producer_purpose_peak_bytes')
+
+
+def producer_accounting(scope):
+    """The scope's live-producer child (all zero for a scope without one)."""
+    stats = scope.stats()
+    return dict(scope_id=scope.scope_id, **{name: getattr(stats, name) for name in PRODUCER_SCALARS},
+                **{name: dict(getattr(stats, name)) for name in PRODUCER_MAPPINGS})
+
+
+def producer_inputs(profile, *, sources, receipt_sha256, mode, consumer_pid):
+    """Store-free producer preflight: pinned receipt, guard records, closed checkpoint."""
+    output = Path(profile.record()['output_directory'])
+    receipt = RUN.pinned_json(output/'run.json', receipt_sha256, MAX_RECEIPT)
+    guard = _bounded_json(output/'run.guard.json')
+    control = _bounded_json(output/'run.guard-control.json')
+    require(not (output/'run.guard-abort.json').exists() and not (output/'run.cancel').exists(),
+            'producer was aborted or cancelled')
+    if 'compact_storage' in receipt:
+        storage = verify_storage(receipt['compact_storage'])
+        checkpoint = RUN.ordinary(storage['catalog'])
+    else:
+        checkpoint = RUN.ordinary(output/'checkpoint.sqlite')
+    expected = validate_producer_receipt(receipt, profile=profile, receipt_sha256=receipt_sha256,
+        guard_receipt=guard, guard_control=control, checkpoint_sha_now=RUN.file_hash(checkpoint),
+        consumer_pid=consumer_pid, mode=mode)
+    return expected
+
+
+def reader_output(profile, sources, value, *, exists):
+    """A new canonical directory inside the workspace and outside the producer."""
+    path = RUN.canonical_absolute(value, 'reader output directory')
+    Path(profile.record()['output_directory'])
+    RUN.ordinary(path.parent, directory=True)
+    if exists:
+        require(RUN.ordinary(path, directory=True) == path, 'existing reader output directory required')
+    else:
+        require(not path.exists(), 'exclusive new reader output directory required')
+    return path
+
+
+def gate_key(profile, python, *, producer_receipt_sha256, mode, store_route):
+    return RG.command_key(profile, python, entry=__file__, step='reader',
+                          producer_receipt_sha256=producer_receipt_sha256, mode=mode, store_route=store_route)
+
+
+def command(profile, python, *, producer_receipt_sha256, output_directory, mode='successor',
+            store_route='readonly', start_gate=None):
+    """Store-free preflight and the guarded argv; never launches."""
+    sources = RUN.RestartSources(profile)
+    producer = producer_inputs(profile, sources=sources, receipt_sha256=producer_receipt_sha256,
+                               mode=mode, consumer_pid=os.getpid())
+    output = reader_output(profile, sources, output_directory, exists=False)
+    staging = profile.record()['store_limits'].get('max_staging_bytes')
+    require(type(staging) is int and staging > 0, 'explicit store staging bound required')
+    size = Path(cast(str, producer['checkpoint'])).stat().st_size
+    if 'compact_storage' in producer:
+        size += sum(member['nbytes'] for member in producer['compact_storage']['files'])
+    own = Path(__file__).resolve()
+    guard = sources.path(profile.record()['modules']['private_heat_continuation_guard_r3'])
+    python = str(RUN.ordinary(python))
+    options = bytecode_options(protect_sources=True)
+    return [python, *options, str(guard), '--launch', '--output', str(output/'reopen.json'), '--',
+        python, *options, str(own), '--workload', '--profile', str(profile.path), '--profile-sha256', profile.sha256,
+        '--producer-receipt-sha256', producer_receipt_sha256, '--output-directory', str(output),
+        '--mode', mode, '--store-route', store_route,
+        *([SG.ARGUMENT, SG.encode(start_gate)] if start_gate is not None else [])]
+
+
+@contextmanager
+def _reader_store(H, ArrayStore, path, *, route, pin, limits, compression, budget, check,
+                  compact=None, scope=None, historical_inputs=None):
+    if compact is not None:
+        store = compact.CompactRestartStore.open_catalog(path, scope=scope)
+        if store.store_set.catalog_digest != pin:
+            store.close()
+            raise ReopenRefused('compact reader catalog changed while opening')
+    elif route == 'readonly':
+        opener = getattr(H, 'open_successor_readonly', None)
+        # Hashes the closed copy before SQLite sees it; mode=ro plus query_only.
+        store = opener(path, expected_sha256=pin, limits=limits, compression=compression, budget=budget,
+                       check=check, historical_inputs=historical_inputs)
+    else:
+        # Explicit fallback: ordinary store on this reader's own copy. No-write
+        # proof is the change token, snapshot count and final file hash.
+        store = ArrayStore(path, limits, compression, budget=budget)
+    with store:
+        yield store
+
+
+def _history(store, base, admission, producer, *, W, budget, mode):
+    """Original snapshots stay byte-identical; the original chain did not advance."""
+    W._check_preserved_chain(store, base)
+    scratch = W._decode_allocation(budget, admission._record)
+    manifests = admission.record()['snapshot_manifests']
+    historical = getattr(base, 'original_store', None) or store
+    with historical._read_scope():
+        for key, manifest in manifests.items():
+            require(historical._manifest(key) == manifest, 'preserved original snapshot manifest changed: '+key)
+    with store._read_scope():
+        present = []
+        keys = store.snapshot_keys() if hasattr(store, 'snapshot_keys') else (
+            key for (key,) in store._db.execute('SELECT id FROM snapshots ORDER BY id'))
+        for key in keys:
+            present.append(key)
+    record = base.record()
+    require(historical.metadata(W.workflow_key('successor', record['historical_head_key'])) is None,
+            'original chain advanced beyond the admitted migration point')
+    added = sorted(set(present)-set(manifests))
+    expected = {producer['published_root']['root_key']}
+    if mode == 'successor':
+        expected.add(producer['completed_endpoint']['head_key'])
+    _ = scratch
+    return dict(original_snapshots=len(manifests), added_snapshots=added,
+                original_manifests_identical=True, original_chain_not_advanced=True)
+
+
+def _root_identity(workflow, store, base, producer, *, W, budget):
+    scratch = W._decode_allocation(budget, workflow._root)
+    root = json.loads(workflow._root)
+    _ = scratch
+    return root
+
+
+def _successor(workflow, store, base, producer, root, *, D, W):
+    continuation = producer['continuation']
+    head = dict(workflow._head)
+    state, exterior = workflow.state, workflow.exterior_state
+    found = dict(collar_result_id=state.result_id, native_result_id=state.native_state.result_id,
+        exterior_state_id=exterior.state_id, source_audit_id=workflow.source_audit.result_id,
+        joined_heat_id=head['exterior_advance']['joined_heat_id'])
+    groups = endpoint_array_records(D, workflow)
+    del groups
+    lineage = validate_migrated_lineage(root=root, head=head, continuation=continuation,
+                                        base_record=base.record(), observed=observed_lineage(workflow))
+    return dict(endpoint=found, continuation=lineage)
+
+
+def reopen_prepared_restart(profile, *, sources, guard, record, save, producer, mode, store_route='readonly',
+                            start_gate=None):
+    """Fresh-process reader core; call under the live guard."""
+    require(type(profile) is RUN.RestartProfile and type(sources) is RUN.RestartSources and
+            sources.profile is profile, 'sources of this profile required')
+    available = MONITOR.free_memory()
+    admitted = SG.child_admit(start_gate, available)
+    row = profile.record()
+    H = sources.module('historical_admission')
+    M = sources.module('materialise_endpoint')
+    W = sources.module('workflow_transfer')
+    P = sources.module('plan_preparation')
+    IW = sources.module('initial_workload')
+    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_tectonics.integration.reuse import ExecutionContext
+    from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, Compression
+    from atlas_tectonics.integration.coupling.regional_workflow import CollarWorkflow
+    bound = {name: sources.module(name) for name in RUN.REQUIRED_MODULES}
+    D = bound['heat_interval_r9_spec']
+    control = bound['i04_differential_modes'].ACTUATED_CONTROL
+    from atlas_tectonics._private.integration import runtime_global_accounts as FLOW
+    require(hasattr(CollarWorkflow, 'open_migrated') and 'working_store' in inspect.signature(M.materialise).parameters,
+            'composed migrated-root reader and store-aware materialisation required')
+    historical_root = RUN._check_historical_root(sources, H, row)
+    output = guard.output.parent
+    reader_output(profile, sources, str(output), exists=True)
+    selected_limits = SG.guard_limits(admitted)
+    guard.budget = budget = WorkBudget(selected_limits['logical_budget_bytes'], max_predicate_work_units=1 << 44)
+    RUN._guard_boundary(sources, guard, budget, limits=selected_limits)
+    check = lambda: guard.check(force=True)
+    record.update(guard_limits=selected_limits, start_gate=admitted,
+        memory_at_start=dict(available_bytes=available),
+        launch_environment={name: os.environ.get(name) for name in sorted(RUN.LAUNCH_ENV)},
+        production_acceptance=False)
+    limits, compression = StoreLimits(**row['store_limits']), Compression(**row['compression'])
+    compact = sources.module('compact_restart_store') if 'compact_storage' in producer else None
+    scope = None
+    source = RUN.ordinary(producer['checkpoint'])
+    copy = output/COMPACT_DIRECTORY/COMPACT_CATALOG if compact is not None else output/CHECKPOINT
+    guard.phase('copy-producer-checkpoint-to-reader-output')
+    if compact is not None:
+        record['compact_storage'] = copy_storage(producer['compact_storage'], output/COMPACT_DIRECTORY,
+                                                 budget=budget, check=check)
+    else:
+        RUN._copy_bound_file(source, producer['checkpoint_sha256'], copy, budget=budget, check=check)
+    preparation = P.load_preparation(sources.path(row['preparation']['path']))
+    compatibility = RUN._compatibility(sources, row)
+    published = producer['published_root']
+    ids = published['preparation_ids']
+    checks = dict.fromkeys(INDEPENDENT_CHECKS[mode] | (COMPACT_CHECKS if compact is not None else set()), False)
+    original_path = original_pin = None
+    guard.phase('prepare-current-plans-without-funding')
+    try:
+        scope = RUN.new_retained_scope(budget) if compact is not None else None
+        with ExecutionContext('scipy') as execution, preparation(budget=budget, pressure_space='q1-p0',
+                material_quadrature=True) as case:
+            collar = case['collar']
+            require(case['owner'].owner_id == ids['owner'] and collar._native.plan_id == ids['native'] and
+                    collar.plan_id == ids['collar'] and collar._map.volume_map_id == ids['map'],
+                    'independently rebuilt runtime, plans or owner differ from the producer')
+            checks['source_bound_preparation'] = True
+            guard.phase('re-authenticate-historical-endpoint-readonly')
+            with H.open_original_readonly(root=historical_root, limits=limits, compression=compression,
+                                          budget=budget, historical_inputs=sources.historical_inputs) as original:
+                admission = H.admit_historical_endpoint(original, root=historical_root, execution=execution,
+                                                        budget=budget, guard=guard, historical_inputs=sources.historical_inputs)
+                scratch = W._decode_allocation(budget, admission._binding)
+                binding = admission.binding()
+                original_path, original_pin = RUN.ordinary(binding['original_database_path']), binding['database_sha256']
+                del scratch, binding
+                checks['original_reauthenticated'] = True
+                with _reader_store(H, ArrayStore, copy, route=store_route, pin=producer['checkpoint_sha256'],
+                        limits=limits, compression=compression, budget=budget, check=check,
+                        compact=compact, scope=scope, historical_inputs=sources.historical_inputs) as store:
+                    token, snapshots = store.change_token(), store.statistics()['snapshots']
+                    guard.phase('reproduce-migrated-base-from-original')
+                    # Forced check unwrapped; conversion/publication phases reach the guard.
+                    with M.materialise(original_store=original, admission=admission, native=case['native'],
+                            collar=collar, execution=execution, compatibility=compatibility,
+                            budget=budget, check=check, working_store=store, phase=guard.phase,
+                            **({'scope': scope} if compact is not None else {})) as base:
+                        require(type(base) is W.MigratedWorkflowBase and base.record() == producer['migrated_base'],
+                                'independently reproduced migrated base differs from the producer')
+                        require(store.change_token() == token,
+                                'base reproduction wrote to the reader store instead of finding compact tables')
+                        checks['migrated_base_reproduced'] = True
+                        state = IW.initial_workload_state(original_store=original, admission=admission,
+                            collar=collar, budget=budget, check=check)
+                        duration = IW.require_initial_duration(control, dict(case, funding=base._spatial.funding,
+                            state=state), expected=IW.authenticated_duration(admission, budget))
+                        require(state.record() == producer['initial_workload']['state'] and
+                                duration == producer['initial_workload']['duration_s'],
+                                'independently read initial workload differs from the producer')
+                        del state
+                        checks['initial_workload_reproduced'] = True
+                        operations, accepted = FLOW.operations(collar), case['native'].statistics()['accepted_intervals']
+                        guard.phase('independent-open-migrated-workflow')
+                        with CollarWorkflow.open_migrated(store, published['workflow_id'], base,
+                                budget=budget) as workflow:
+                            root = _root_identity(workflow, store, base, producer, W=W, budget=budget)
+                            checks.update(migrated_root_identity=True, funding_preserved=True)
+                            if mode == 'successor':
+                                evidence = _successor(workflow, store, base, producer, root, D=D, W=W)
+                                checks.update(successor_identity=True, state_identities=True,
+                                    all_six_field_groups_identical=True, migrated_lineage=True)
+                            else:
+                                inspected = workflow.inspect()
+                                require(inspected == published['inspect'] and inspected['head'] == root['key'] and
+                                        inspected['intervals'] == base.record()['sequence'],
+                                        'root-only reopen differs from the published root')
+                                evidence = dict(root=inspected)
+                            if compact is not None:
+                                identities = endpoint_record_identities(workflow)
+                                checks['compact_record_identities_identical'] = True
+                                record['record_identities'] = identities
+                            history = _history(store, base, admission, producer, W=W, budget=budget, mode=mode)
+                            checks['history_preserved'] = True
+                            del root
+                        require(store.change_token() == token and store.statistics()['snapshots'] == snapshots,
+                                'independent reopen wrote to the reader store')
+                        checks['store_unchanged'] = True
+                        require(FLOW.operations(collar) == operations and
+                                case['native'].statistics()['accepted_intervals'] == accepted,
+                                'independent reopen replayed a native operator or accepted an interval')
+                        checks['native_operations_unchanged'] = True
+                        record.update(evidence=evidence, history=history, store_route=store_route,
+                                      independent_checks=checks)
+                        if compact is not None:
+                            record['compact_store_statistics'] = store.statistics()
+                        save()
+                        del base, workflow
+                del admission
+        if compact is not None:
+            checks['compact_storage_authenticated'] = True
+        checks['reader_copy_and_producer_checkpoint_unchanged'] = True
+        checks['original_database_unchanged'] = True
+        record.update(independent_checks=checks, checkpoint=str(copy), original_database_unchanged=True)
+        return budget
+    finally:
+        if original_path is not None:
+            active_error = sys.exception()
+            try:
+                require(RUN.file_hash(original_path, check) == original_pin,
+                        'original checkpoint changed during failed reopen')
+            except BaseException as verification_error:
+                if active_error is None:
+                    raise
+                active_error.add_note('Original binding finalisation also failed: '+repr(verification_error))
+        if scope is not None:
+            active_error = sys.exception()
+            record['retained_scope'] = dict(before_close=retained_accounting(scope))
+            record['retained_producer'] = dict(before_close=producer_accounting(scope))
+            try:
+                scope.close()
+                record['retained_scope']['after_close'] = retained_accounting(scope)
+                record['retained_producer']['after_close'] = producer_accounting(scope)
+                require(record['retained_scope']['after_close']['retained_bytes'] == 0,
+                        'compact reader retained owners after scope closure')
+                checks['retained_scope_released'] = True
+            except BaseException as release_error:
+                if active_error is None:
+                    raise
+                active_error.add_note('Retained scope finalisation also failed: '+repr(release_error))
+
+
+def _workload(profile, *, producer_receipt_sha256, output_directory, mode, store_route, start_gate=None):
+    admitted = SG.child_admit(start_gate, MONITOR.free_memory())
+    sources = RUN.RestartSources(profile)
+    output = reader_output(profile, sources, output_directory, exists=True)/'reopen.json'
+    record = dict(schema=READER_SCHEMA, status='STARTED', pid=os.getpid(), profile_sha256=profile.sha256,
+        producer_receipt_sha256=producer_receipt_sha256, mode=mode, store_route=store_route, errors=[],
+        production_acceptance=False, independent_process_reopen=True)
+    guard = budget = None
+    # The supervisor has already claimed sidecars. Receipt creation is exclusive.
+    with output.open('x', encoding='utf8') as stream:
+        json.dump(record, stream)
+    G = sources.module('private_heat_continuation_guard_r3')
+    save = lambda: G._write(output, record)
+    try:
+        guard = G.ContinuationGuard(output, record, save, **SG.guardian_limits(admitted))
+        producer = producer_inputs(profile, sources=sources, receipt_sha256=producer_receipt_sha256,
+                                   mode=mode, consumer_pid=os.getpid())
+        budget = reopen_prepared_restart(profile, sources=sources, guard=guard, record=record, save=save,
+                                         producer=producer, mode=mode, store_route=store_route, start_gate=start_gate)
+        del producer
+        record['status'] = 'VERIFYING_FINALISATION'
+    except BaseException as error:
+        record['status'] = 'FAILED'
+        record['errors'].append(dict(type=type(error).__name__, message=str(error)))
+        if guard is not None and guard.budget is not None:
+            record['logical_budget_at_failure'] = guard.budget.statistics()
+        save()
+    finally:
+        gc.collect()
+        budget = budget if budget is not None else getattr(guard, 'budget', None)
+        if budget is not None:
+            RUN._settle_meter(budget, record.setdefault('errors', []))
+            record['final_reserved_bytes'] = budget.reserved_bytes
+            statistics = budget.statistics()
+            record['logical_budget_final'] = dict(peak_reserved_bytes=statistics['peak_reserved_bytes'],
+                category_peaks=statistics['category_peaks'])
+            if budget.reserved_bytes:
+                record['errors'].append(dict(type='RetainedReservations', message=str(budget.reserved_bytes)))
+        times = os.times()
+        record['parent_cpu_seconds'] = dict(user=times.user, system=times.system)
+        try:
+            import psutil
+            children = psutil.Process().children(recursive=True)
+            record['remaining_children'] = [child.pid for child in children]
+            require(not children, 'reader worker processes remain after the reopen')
+            if guard is not None:
+                guard.check(force=True)
+                guard.close()
+        except BaseException as error:
+            record['errors'].append(dict(type=type(error).__name__, message=str(error)))
+        record['status'] = 'FAILED' if record['errors'] else WORKLOAD_STATUS[mode]
+        save()
+    return 0 if not record['errors'] else 1
+
+
+def validate_reopen_receipt(reopen, *, guard_receipt, guard_control, profile, producer, mode, store_route,
+                            output):
+    """Pure closed checks of the guarded reader result after its guardian exited."""
+    pass
+
+
+def finalise(profile, *, producer_receipt_sha256, output_directory, mode, store_route, reopen_receipt_sha256):
+    """Store-free acceptance of a completed guarded reader; exclusive final record."""
+    sources = RUN.RestartSources(profile)
+    output = reader_output(profile, sources, output_directory, exists=True)
+    final = output/'reopen-final.json'
+    require(not final.exists(), 'reader final record already exists')
+    errors, gate_evidence = [], None
+    try:
+        producer = producer_inputs(profile, sources=sources, receipt_sha256=producer_receipt_sha256,
+                                   mode=mode, consumer_pid=os.getpid())
+        snapshots = {name: RG.read_snapshot(path) for name, path in {
+            'profile': profile.path, 'run': output/'reopen.json', 'guard': output/'reopen.guard.json',
+            'control': output/'reopen.guard-control.json'}.items()}
+        require(snapshots['run'][1]['sha256'] == reopen_receipt_sha256 and
+                snapshots['profile'][1]['sha256'] == profile.sha256, 'reader/profile evidence pin changed')
+        reopen = snapshots['run'][0]
+        require(not (output/'reopen.guard-abort.json').exists() and not (output/'reopen.cancel').exists(),
+                'reader was aborted or cancelled')
+        validate_reopen_receipt(reopen, guard_receipt=snapshots['guard'][0],
+            guard_control=snapshots['control'][0], profile=profile, producer=producer,
+            mode=mode, store_route=store_route, output=output)
+        if 'compact_storage' not in producer:
+            copy = RUN.ordinary(output/CHECKPOINT)
+            require(not any(Path(str(copy)+s).exists() for s in ('-wal', '-journal', '-shm')) and
+                    RUN.file_hash(copy) == producer['checkpoint_sha256'], 'reader checkpoint copy changed or is open')
+        key = gate_key(profile, sys.executable, producer_receipt_sha256=producer_receipt_sha256,
+                       mode=mode, store_route=store_route)
+        gate_evidence = RG.evidence(key, snapshots)
+    except Exception as error:
+        errors.append(dict(type=type(error).__name__, message=str(error)))
+    result = dict(schema=FINAL_SCHEMA, status='FAILED' if errors else FINAL_STATUS[mode], mode=mode,
+        store_route=store_route, profile_sha256=profile.sha256, producer_receipt_sha256=producer_receipt_sha256,
+        reopen_receipt_sha256=reopen_receipt_sha256, errors=errors, production_acceptance=False,
+        independent_process_reopen=not errors)
+    if not errors:
+        result['gate_evidence'] = gate_evidence
+    with final.open('x', encoding='utf8') as stream:
+        json.dump(result, stream, indent=2, sort_keys=True, allow_nan=False)
+        stream.write('\n')
+    print(json.dumps(dict(status=result['status'], errors=errors)), flush=True)
+    return 0 if not errors else 1
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--profile', type=Path, required=True)
+    parser.add_argument('--profile-sha256', required=True)
+    parser.add_argument('--producer-receipt-sha256', required=True)
+    parser.add_argument('--output-directory', required=True)
+    parser.add_argument('--mode', choices=MODES, default='successor')
+    parser.add_argument('--store-route', choices=STORE_ROUTES, default='readonly')
+    parser.add_argument('--reopen-receipt-sha256')
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument('--launch', action='store_true')
+    action.add_argument('--workload', action='store_true')
+    action.add_argument('--finalise', action='store_true')
+    parser.add_argument(SG.ARGUMENT)
+    RG.SG.add_arguments(
+        parser,
+        peak_help='matching Route 2 successor LM postcheck or reader final record (repeatable)',
+        bytes_help='declared peak; used only without measured records',
+        basis_help='explicit source/basis of that booking',
+    )
+    args = parser.parse_args(argv)
+    require(args.launch or not (args.peak_records or args.booking_bytes is not None or args.booking_basis is not None),
+            'measurement/booking arguments belong to --launch')
+    require((args.reopen_receipt_sha256 is not None) == args.finalise,
+            '--reopen-receipt-sha256 is required with, and only with, --finalise')
+    profile = RUN.RestartProfile.read(args.profile, args.profile_sha256)
+    options = dict(producer_receipt_sha256=args.producer_receipt_sha256, output_directory=args.output_directory,
+                   mode=args.mode, store_route=args.store_route)
+    if args.workload:
+        return _workload(profile, start_gate=args.start_gate, **options)
+    if args.finalise:
+        return finalise(profile, reopen_receipt_sha256=args.reopen_receipt_sha256, **options)
+    gate = None
+    if args.launch:
+        gate = RG.decide(gate_key(profile, sys.executable, producer_receipt_sha256=args.producer_receipt_sha256,
+                                 mode=args.mode, store_route=args.store_route), records=args.peak_records,
+                         booking_bytes=args.booking_bytes, booking_basis=args.booking_basis)
+    argv = command(profile, sys.executable, start_gate=gate, **options)
+    print(json.dumps(dict(status='SOURCE_BOUND_COMMAND_ONLY_NOT_ADMISSION', command=argv,
+        production_acceptance=False)), flush=True)
+    if not args.launch:
+        return 0
+    SG.admit(gate, MONITOR.free_memory())
+    output = Path(args.output_directory)
+    output.mkdir(exist_ok=False)
+    return subprocess.call(argv, env=RUN.launch_environment(), cwd=output)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

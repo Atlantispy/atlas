@@ -1,6 +1,6 @@
 # I02.1: the common physical state around the finite-strain column
 
-**30 September 2026. WORKING NON-CANON. I02.1 and I02.2 (the package-owned solver
+**30 September 2026. I02.1 and I02.2 (the package-owned solver
 and its continuation, including the prepared-runner ownership correction, section 9)
 are reviewed and accepted for their bounded scope. I02.3–I02.8 are now integrated
 locally, described in [I02 workflow](I02_WORKFLOW.md); the current-state record
@@ -249,12 +249,13 @@ in the three downstream admission/breakup tools. All 13 extraction checks pass
 in 1.388 s; 206 methods pass across the eleven focused suites. Two old
 source-freshness methods correctly fail because their receipts predate the move.
 The nine affected campaign records are historical, not silently rebound. The
-dependency-ordered campaign refresh remains due once I02.2b stabilises, before
-current campaign acceptance. This review establishes ownership/execution parity,
+dependency-ordered campaign refresh was subsequently captured as successor
+evidence, as recorded in section 10 and [I02 workflow](I02_WORKFLOW.md#8-evidence-effects).
+This extraction review establishes ownership/execution parity,
 not completion of the continuable workflow or a new speedup.
 
-**I02.2b: one continuable core, connected to this envelope (implemented; ownership
-correction awaiting review).** The same implementation is now split around one
+**I02.2b: one continuable core, connected to this envelope (reviewed, including the
+prepared-runner ownership correction).** The same implementation is now split around one
 immutable prepared `Runner` in
 [`integration_evolution`](../src/atlas_tectonics/integration_evolution.py), and
 `Continuation` in [`integration_state`](../src/atlas_tectonics/integration_state.py)
@@ -291,12 +292,15 @@ connects it to this envelope. In execution order:
    shares the parent's reference, settings, native payloads and original
    `theta0`/`kappa0` bytes. It keeps the root's world, scenario, epoch, frame, history
    start and declared source and runtime identities; a continuation refuses states
-   whose declarations differ, and rebinding after a source or runtime change belongs
-   to I02.5. Its new column record carries stretch, thermal clock,
+   whose declarations differ. I02.5 verifies those bindings on reopen; a source or
+   runtime change does not silently rebind an existing history. Its new column record carries stretch, thermal clock,
    displacement, log-strain path and quadrature, the global accepted-step index with
    elapsed time `accepted*step_s`, the 14 accounts, counters, extrema, per-point yield
-   counts and the reference velocity and force. Identities bind these exactly, as for
-   the root. `Advance.status` is `PIECE_COMPLETE` or `HISTORY_COMPLETE` for a
+   counts and the reference velocity and force. The nondefault snapshot also
+   carries the endpoint predictor below. In that snapshot, `COLUMN_EFFORT` excludes only
+   `counters.evaluations` and `counters.iterations` through `_column_identity`;
+   the record still carries both as provenance. The remaining record and exact
+   array bytes stay identity-bound. `Advance.status` is `PIECE_COMPLETE` or `HISTORY_COMPLETE` for a
    completed request: finishing a piece is not finishing the history.
 5. **Report.** `Continuation.report(state)` returns the retained `evolve` result of an
    accepted state through `finish`. Derived account identities are built on a copy and
@@ -308,18 +312,66 @@ cold-root, conduction-off and geometry-off comparators remain `evolve` options; 
 continuation uses only the production configuration. `resume` rebuilds a carried
 prefix for a state that is not a continuation's own warm head.
 
-**Diagnostic continuity decision.** Counters, extrema and yield counts cover booked
-stages only: the reference balance once, then a predictor and an endpoint per accepted
-step. A continuation keeps the balanced endpoint stage of its latest accepted state as
-warm data, bound to that prefix and runner, and uses it only for that exact state
-object. That warm path reproduces the uninterrupted run bitwise, including
-evaluation and iteration counts. Any other state (a branch, or a state handed to a new
-continuation) has its endpoint re-solved cold. The re-solve is operational work,
-reported in `Advance.reconstruction_evaluations` and `reconstruction_iterations`,
-and is never noted, booked or counted twice. Later warm guesses then start from that
-cold solution, so subsequent evaluation and iteration counts can differ from the
-uninterrupted run. Physical values must agree within the solver tolerances; the
-prepared check uses the retained `1e-8` warm/cold parity allowance.
+**Canonical route and nondefault snapshot.** The public `tectonics/src` route
+retains `atlas.i02-finite-strain-column-state.v1` and its restore interface
+without `endpoint_guess_x`. It retains the identical warm-head shortcut; another
+accepted state has its endpoint re-solved cold, with reconstruction work never
+booked twice and the retained `1e-8` warm/cold parity contract. Its public
+persistence tests continue to exercise that v1 route.
+
+The predictor/schema/restore changes below belong only to the separate
+[`tectonics/optimisation/working-snapshot-20261113`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113) implementation (retired in #111), pairing its
+evolution, state, ledger and clock modules. They do not replace the canonical
+route or migrate its tests.
+
+**Nondefault snapshot: carried endpoint predictor.** A prefix retains the `x` array and
+`rate` of the predictor from which its last accepted endpoint was solved. The
+assignment occurs only when the step is accepted, so a later refused trial cannot
+replace it. It carries no complete solved stage. `Prefix.carried()` returns fresh
+descriptors over immutable values; the successor column stores those same inputs.
+
+The snapshot's column schema is `atlas.i02-finite-strain-column-state.v2`. Its sixth array,
+`endpoint_guess_x`, is finite binary64, one value per material point, or an
+immutable empty binary64 array when there was no guess. Its tenth scalar,
+`endpoint_guess_rate`, is the finite solver rate, exactly zero with an empty
+array. Both enter the existing canonical column identity, retaining the two
+effort-counter exclusions. The root has no accepted predictor and carries the
+empty array and zero rate. That v2 restore refuses v1 records; nothing is migrated, deleted or silently
+solved by a second cold method. The canonical route still reads its own v1 records.
+
+A legacy refusal does not promise one first diagnostic. A genuine v1 successor
+lacks the predictor array and rate: ledger restoration can report an incomplete
+commit, and direct restore can reject its field set before checking the schema.
+A full reopen can stop earlier at source/runtime binding or the rebuilt root
+identity. The retained version-message negative instead relabels a v2 descriptor
+and supplies its predictor array; it proves that schema-string branch, not the
+genuine v1 wire shape. All v2 validation and legacy refusal remain. This snapshot
+qualification does not replace the canonical public v1 tests.
+
+`Continuation._prefix` uses `begin` for a root and the held prefix for the
+identical warm-head state. For another accepted state it passes the column's
+owned immutable arrays, accounts, ordered diagnostics and stored predictor to
+`_resume_owned`. Public `resume` validates its raw inputs and captures immutable
+values before calling the same core. Persisted checkpoints pass through `restore`
+before they become issued states. Both cold paths solve the endpoint once with
+the same deadline and `trial=False`. With identical prepared inputs and runtime,
+this reconstructs the uninterrupted endpoint without replaying accepted steps.
+With `warm_start` disabled the solver ignores the guess in both paths. Reports
+use this same route while keeping the held warm head.
+
+Counters, extrema and yield counts still cover booked stages only: the reference
+balance once, then a predictor and an endpoint per accepted step. The resumed
+endpoint's operational work is reported in `Advance.reconstruction_evaluations`
+and `reconstruction_iterations`, never booked twice. The `warm` flag and these
+reconstruction counters describe execution, rather than new physical state.
+Uninterrupted physical calculations are unchanged. The extra array and scalar
+move schema/state identities and require new source-bound capture; historical
+receipts remain unchanged. Retained external continuation, fresh-process and
+persistence controls passed on their selected fixtures. The
+seven selected persistence methods and their full subcases use an external
+migrated qualification fixture, not migrated canonical public tests. Full
+command-driver restart, actual joined-package qualification and new capture
+remain open. The older cold-restart parity results below are separate evidence.
 
 **Native payload decision.** The W02 cohorts and any W08 stocks are carried unchanged
 with their own date, the history start, and the record labels their roles. The
@@ -337,7 +389,7 @@ identity refuses, as does a state of another root, reference, settings or payloa
 Introspection that rewrites a whole envelope and all its identities consistently is
 not defended. Nothing confers finite admission.
 
-**Prepared-runner ownership (review correction, awaiting review).** Review found that
+**Prepared-runner ownership (reviewed correction).** Review found that
 the runner kept the preparation, thermal support and eigensystem it was given and
 returned those same objects through `Continuation.runner`. Frozen dataclasses and
 read-only arrays do not stop a caller changing an array's shape or dtype in place:
@@ -384,8 +436,8 @@ result = run.report(rest.state)          # the retained evolve result of that ac
 
 **Evidence limits.** These edits change `integration_evolution`, `integration_state` and
 the finite-strain tool, and therefore the whole-package execution identity again. The
-nine historical campaign records stay unrebound; the dependency-ordered evidence
-refresh is still due after review. The ownership correction changes the bytes of
+nine historical campaign records stay unrebound; the dependency-ordered successor
+captures are recorded in section 10 and the workflow's evidence effects. The ownership correction changed the bytes of
 `integration_evolution` and `integration_state` again; nothing is rebound. No
 campaign, timing or speedup is claimed.
 
@@ -434,10 +486,12 @@ They use the same tiny cases: the order-8 layered column over eight steps of
 `dt = 6.25e12 s` and the order-4 homogeneous layer. Pieces of 3 + 5 and 1 + 2 + 4 + 1
 steps must reproduce one uninterrupted `evolve` bitwise inside one continuation. This
 covers extension, compression and rest, a signed initial departure and inherited
-history, temperature, history, geometry, clock, displacement, all 24 signed accounts,
-conservation and every retained diagnostic. An independently prepared column must
-agree at round-off. A cold rebuild in a new continuation must agree within the retained
-`1e-8` parity while booking each stage once. A two-piece homogeneous continuation is
+history, temperature, geometry, clock, displacement, the 14 carried energy accounts
+and the report's ten derived totals/relative identities, conservation and every
+retained diagnostic. An independently prepared column must
+agree at round-off. The canonical route's cold rebuild must agree within the
+retained `1e-8` parity while booking each stage once. That evidence is not the
+nondefault v2 snapshot's byte-bound qualification. A two-piece homogeneous continuation is
 judged against the independent DOP853/Brent oracle, not only against the wrapper. The
 retained original-algorithm checks remain. Instrumentation counts stage solves and
 refuses any eigensystem, support or preparation rebuild, to show that pieces do not

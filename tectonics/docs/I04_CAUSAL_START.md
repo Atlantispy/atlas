@@ -1,6 +1,6 @@
 # I04: a declared starting family and plate driving on the evolving sphere
 
-**WORKING NON-CANON. I04 reviewed, repaired and accepted for its declared reduced-model scope, 4 October 2026.**
+**I04 reviewed, repaired and accepted for its declared reduced-model scope, 4 October 2026.**
 - The coordinator's rulings on the decisions proposal (3 October 2026) are written in below. They approved the
   proposal with conditions and replaced the boundary-kind rule, first by F6 and then, after F6 proved degenerate
   on the development seeds, by F6′.
@@ -138,6 +138,30 @@ So the edge sum `E` satisfies
   `a a^T (theta/2 + sin 2theta/4) + t t^T (theta/2 - sin 2theta/4) + (a t^T + t a^T) sin^2(theta)/2`, with
   `t = unit((a x b) x a)`.
 
+**Reduction and solve coordinates.** Edge products, face tensors, weighted basal
+entries and signed interface blocks retain their existing binary64 products, then
+use one `math.fsum` per component. Pressure and GPE contributions are reduced
+separately for each plate and each boundary jump; oriented slab and regional
+reaction terms keep their original signs and force-kind order. Net rotation uses
+the same rounded geometry/rate terms.
+
+The prepared plate order is geometric: each plate is keyed by its least face key,
+and a face key contains its sorted stored vertex-coordinate triples, including
+holes. In that declared frame, both axes of the matrix and the matching force
+rows are gathered together. Ordinary and complete Newton calculations use those
+physical axes, then restore the published network slots. Belt evaluations still
+receive network-order rates; returned torque and both tangent axes are gathered
+back. Native mode columns and directed pair rows retain their authored meaning;
+a generic mode matrix is not mistaken for a plate matrix.
+
+The linear partition sensitivity reuses the physical matrix already used by the
+accepted solve. The nonlinear sensitivity reuses the accepted assembled `M+J`;
+each sensitivity still solves its own RHS. At rest, the unavailable tangent stays
+unavailable. The unbalanced-work residual retains the grouping
+`(M @ omega - known) - belt_torque`, rather than rounding `known + belt_torque`
+first. Prepared maps, accepted residuals and projections are reused; live gather
+scratch is charged to existing reservations without raising a cap.
+
 **Frame and nullspace.**
 - Every plate needs `D > 0`, which makes `M` symmetric positive definite and anchors the declared mantle frame.
 - The solve reproduces the retained gates:
@@ -147,6 +171,43 @@ So the edge sum `E` satisfies
   - relative residual at most `1e-11`.
 - An ill-conditioned or relative-only resistance refuses. Nothing removes a nullspace, and net rotation is never
   subtracted.
+
+**Regional reduction and return.** The same physical plate rows follow free or
+constrained exterior Schur elimination, authored global modes, reconstruction,
+residuals, work and their error bounds. Exterior basis rows follow their physical
+plates; basis columns remain the declared modes. Full matrix/force/mode arrays
+and returned rates, torques, constraints and diagnostics retain their public
+network/exterior axes. Separated pressure-datum operands are contracted as issued,
+not recovered by subtracting two large rounded reactions.
+
+The retained external three-plate matrix/rate/moment qualification fixtures and
+numerical negatives pass.
+The original one-exterior free-Schur oracle and affected Strength comparison also
+pass within their own source scope: both outer outcomes return after eight
+iterations with equal mapped histories, rates and 96 piece/layer records. The
+earlier Strength failure and fixture-lease setup failure remain failures. This
+original evidence is reused within its source scope; it is not rerun or relabelled
+as execution of the operator-reuse successor.
+
+Three later retained regional cases were actually executed on that frozen
+successor and independently accepted: a global basis with physical A/B rates
+linked in two authored modes; a single exterior A-z constrained Schur solve;
+and separated pressure-datum reconstruction at means 0, 5 and 1,000,000 Pa.
+Both positive within-arm oracles and complete mapped outputs pass. The datum
+case preserves zero-mean absence, mean-invariant native velocity and all four
+nonzero-mean corrupted-force rejections. Its initial balance names each sphere's
+own parent, while native solve/reconstruct keeps the retained fixture's original
+current-parent token. Separated forces and their bounds are compared directly.
+
+Those runs use their original frozen external control. A separately
+source-reviewed, unexecuted maintenance successor removes a duplicate datum-input
+comparison and two repeated helper digest reads while retaining startup
+verification, truthful observed origins and the existing origin comparisons.
+This is external-control maintenance, with no production method change or new
+numerical result. The encoding distinguishes signed zero, but the three cases
+contain no negative-zero discriminator. They are not a two-exterior reversal,
+current-pose or owned-heat replay, stored two-interval proof, real product/bulge
+discriminator, actual combined package or scientific acceptance.
 
 **Mantle forcing.** Part A admits only a declared rigid mantle rotation `omega_m`, whose term is `M_i omega_m`
 exactly. A general mantle velocity field refuses as unsupported.
@@ -364,6 +425,28 @@ order per layer.
     zero-motion limit; its finite local tangent diagnostic is unavailable, not
     represented as a zero derivative.
 
+**Upper bracket and rounded-term reductions.** The oblique stress solve explicitly
+requests `slope_min=True` from the existing weakening kernel at its upper-bracket
+evaluation, before reading that value. Lower-bracket/Newton calls, brackets,
+iteration limits and constitutive laws are unchanged. The direct pure-shear
+parent control detects the former missing request; this is not evidence that an
+unrelated `advance_spatial` route executes the oblique solve. Follow the actual
+`solve_at -> BeltTerm -> balance/_belt_newton -> solve_line/resultant` binding.
+
+Both face-area consumers share one reduction of the original rounded piece-area
+terms. Coverage, ring bulge, missed-face centre, each plate torque component and
+each tangent-block component likewise use one `math.fsum` of the same rounded
+terms. Each of the four history/energy/bound products retains its original
+left-associated multiplication before reduction; the scalar rate bound is still
+broadcast to the layers. Feedback's keyed last-write map is unchanged. These
+changes preserve the existing coverage, monotonicity, product and outer gates.
+
+Retained external upper-bracket and discriminating face-area/centre/torque/
+tangent qualification fixtures are distinct from a complete outer solve. The isolated Strength outer comparison failed despite
+matching mapped products and a common convergence decision. Real four-product
+and positive-bulge sums on that fixed twin were non-discriminating; a stored
+two-interval coverage case and physical threshold-edge incidence remain open.
+
 **What the reduced belt means at ridges.** I03 accommodates opening by accreting birth columns, while the belt resists
 it as pure-shear stretching of fixed columns. That is what the reduced representation means, not necking.
 
@@ -511,7 +594,7 @@ by name, and so do ridge jump, subduction polarity reversal, slab breakoff and c
 
 ### R4-8. Package ownership of the tool-resident I01 helpers
 
-No tool is moved or edited in Part A; ten current receipts bind those tools.
+No tool was moved or edited in Part A; ten then-current receipts bound those tools.
 - **Reproduced in the package**, each with the same equations and arithmetic order:
   - `Datum` and `columns` (from `check_i01_gpe.py`);
   - `solve_torque` (from `check_i01_closures.py`), which now also returns its residual;
@@ -563,7 +646,7 @@ boundary edges are sampled.
     fan triangles.
   - At most 64 attempts are made, then the world refuses. There is never a seed retry.
 
-| Parameter | `default` (physically safe) | `wide` (opt-in, recorded) |
+| Parameter | `default` (declared prior) | `wide` (opt-in, recorded) |
 | --- | --- | --- |
 | major provinces | 3–7 | 1–12 |
 | fragments | 0–6 | 0–16 |
@@ -645,7 +728,7 @@ sublayer `l`.
      share therefore keeps the expected plate size independent of crust type. The rule uses only N and f, the exact
      controls, and needs no new number.
 2. **Anchors fill the minority slots first.** Provinces of the minority crust type, majors and fragments alike,
-   largest first, anchor one site at their area centroid. That is continents when f <= 0.5 and oceanic provinces under
+   in descending declared target-area order, anchor one site at their area centroid. Exact target-area ties compare the stored centroid, then the stored chart centre, in the declared sphere axes. The key is `(-target_area_sr, tuple(centroid), tuple(centre))`; it does not reorder upstream province or first-suture generation. That is continents when f <= 0.5 and oceanic provinces under
    the swap. The rule encodes the prior "strong continental lithosphere nucleates plates".
    - A sutured anchor gives two sites, but only while two of the `n_a` slots remain, and with no offset number (round
      1 ruling).
@@ -705,6 +788,28 @@ sublayer `l`.
   - A face wholly inside a province is assigned whole.
   - Each face therefore closes exactly, with no negative remainder.
 
+**Rounded cohort shares and the physical remainder.** On each face the family
+reduces the already rounded positive outline-area contributions once per cohort
+with `math.fsum`. In an exact maximum-share tie, the remainder recipient has the
+least pair of positions: the least vertex over every positive contributing
+outline, and independently the least stored chart centre over those same
+outlines. The two minima may come from different provinces. Unique maxima and
+background paths require no position scan; tied outlines cache their key only
+within the construction. The measured-minus-other-shares formula, individual
+stock products, output order and exact footprints remain unchanged.
+
+The selected producer's positive fan and exclusion of positive-area province
+overlap distinguish the final chart-centre keys; shared least vertices are
+allowed. No duplicate-centre check or ambiguity refusal is added. The two old
+source arms fail all three selected sum/tie/placement controls in retained
+external qualification fixtures while the candidate passes. A retained measured face has an exact tie with a `0.0009765625 m2`
+residual, assigned to the same physical recipient in both candidate names.
+The source-only scan correction preserves the three affected stored payloads,
+stocks and footprints. These are isolated controls: the supplied non-associative
+sum operands are not clipping measurements, and seeded-world frequency,
+first-suture/two-slot execution, fresh-interval constructor reach, restart,
+joined behaviour and runtime savings remain unqualified.
+
 ## 4. Controls and what the checks establish
 
 The controls and their criteria were fixed in `tectonics/cases/i04_controls_v1.json` and approved, with the
@@ -762,8 +867,8 @@ left the staircase criterion unmet; the genuine repair control below now covers 
 | fv-cell-mean | one coupled balance with GPE on `s00-merged` records its trace indices | the P7(2) obligation |
 | Provenance on an I02 ledger (round 1) | inheritance from the parent commit (`step`/`commit`); found = "recorded, not replayed"; the whole interval replayed; forged labels, strain, heat or P5, a dropped inheritance and a malformed record refuse by name; an interval solved for another span cannot be committed | D1 provenance after reopen |
 | Case A frame | tilted world: rotated omega, same increments within `cond(M+J) 1e-10 + 2e-11` | frame invariance |
-| Case B direction | cohesion x2 slower; +100 K faster; kappa0 2.5 faster; torque x2 faster with a larger plastic share | the response moves the predeclared way |
-| Case B rows 2/4/8 | change 4 to 8 `<= 0.03` (peak force, speed, kappa gain, width_2sigma (the raw-history width)) | reduced-model refinement: **failed on the peak increment; convergence not established** (see Part B results); not a physical width |
+| Case B direction | cohesion x2 slower; +100 K faster; kappa0 2.5 faster; torque x2 faster. The original larger-plastic-share expectation was withdrawn as an authored error (Part B results) | the supported direction controls, retaining the failed historical expectation |
+| Case B rows 2/4/8 | change 4 to 8 `<= 0.03` (peak force, speed, kappa gain, width_2sigma (the raw-history width)) | coarse peak increment fails; the separately predeclared 42/84-row successor passes all four unchanged 3% comparisons (reviewed repairs below). This is reduced-model numerical refinement, not a physical width |
 | Case B length | `ell` 2500 against 5000 m, cells under 2500 m: width differs by more than 50 m | the declared length acts |
 | w and side disclosures | reported, not gated | dependence on authored assumptions |
 | Time oracle | orders in `[0.8, 1.2]` against DOP853 (uniform one-row single-layer belt, one-sided) | first-order time accuracy of the scheme on that belt, against a high-order integration of the same reduced equations (the package's balance as right-hand side); not of the layered, localising belt |
@@ -773,7 +878,7 @@ left the staircase criterion unmet; the genuine repair control below now covers 
 
 ### Ridge/transform staircase repair control (4 October 2026)
 
-Michael authorised the necessary I03 material-seam extension, rather than accepting
+Atlan authorised the necessary I03 material-seam extension, rather than accepting
 the earlier oblique ridge as a staircase. The inputs and checks are recorded before
 execution in `cases/i04_staircase_v1.json`. This is a manufactured integration
 control, not a generated-world realism result.
@@ -815,7 +920,8 @@ An intentionally omitted face on the selected side still refuses.
 ## 5. Results
 
 Executed in the scratch candidate on Windows/CPython 3.12.14, on 3 October 2026, after approval. These are
-candidate results, not acceptance.
+the dated candidate results; later review and reduced-scope acceptance are
+recorded at the top of this document. They are not a new current-source receipt.
 
 **D1 and GPE** (`test_i04_driving.py`, 35 tests OK, with the round-2 fixes):
 - **GPE two-hemisphere control.** Relative rotation errors of the north plate at `N = 32, 64, 128` (the test asserts
@@ -1089,7 +1195,7 @@ All four pass the unchanged 3% limit. The peak increment was
 iterations. Actual times were 934.645081 and 1826.100926 s, 2760.770 s for the
 focused test overall. The original coarse failed assertion remains unchanged.
 
-The [observational refinement report](../evidence/i04-resolved-refinement-r1.json)
+The [observational refinement report](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i04-resolved-refinement-r1.json)
 records the results and reuse boundary. No complete launch source manifest was
 captured. Its test/case/fixture were fixed before execution; later changes were
 an issuance guard, a ridge/transform corner path absent from this twin, and a
@@ -1105,13 +1211,17 @@ not a claim that the long test executed the final package's exact bytes.
   `JunctionPath`. No family world is advanced with D1 output in Part A, and no junction-direction law is invented. The
   regional velocity bridge refuses every motion with junction paths.
 - **Explicit interval.** `omega` is solved at the start of the interval and held over it, with no temporal-accuracy
-  or convergence claim. Part B and I09 own convergence.
+  or convergence claim. This is the Part-A route; the implemented Part-B endpoint
+  coupling is described in R4-7, and I09 owns final coupled acceptance.
 - **Trace partition.** The symmetric partition at plate boundaries is declared, and `J_b` and `delta_omega_b`
   publish its sensitivity. An admitted interface law would replace it.
 - **Mixed faces after an advance.** A P1 producer that reads an I03 state (I05) must refuse `unresolved column` for a
   trace point whose adjacent face holds several cohort pieces it cannot place. This is a rule for that producer; Part A
-  has no such producer and does not code it. The lasting fix is conforming faces (I04.1) or I03 sub-face geometry, and
-  it is a probable blocker for runs of more than one interval.
+  has no such producer and does not code it. The lasting exact fix is conforming
+  faces (I04.1) or sub-face geometry. The primary I05 route separately admits
+  labelled equal-structure `fv-cell-mean` columns; the composed successor uses
+  material-resolved traces and exact-default extraction. These distinct routes
+  are recorded in [the shared ports](I04_I05_PORTS.md#d-p2-mapping-i04-supports-to-i05-material-points).
 - **Finite-rigidity water loading** is refused until an elastic core and a spherical flexure producer exist.
 - **Plate count.** N = 2 and 3 are not supported by the v1 family. At sampling level 0, I03 refuses some small-N
   worlds on chart conditioning; levels 1 and above build them.
@@ -1174,10 +1284,10 @@ not a claim that the long test executed the final package's exact bytes.
 ## 7. Evidence effects
 
 - Adding three package modules changes the whole-package execution identity.
-- At I04a: `i02-workflow-timing-r10` binds the existing package files. Its execution identity is not checked by
-  `check_current_evidence.py`, so adding new modules did **not** make that check fail; its staleness was proposed as
+- At I04a: `i02-workflow-timing-r10` binds the existing package files. Its execution identity was not checked by
+  `check_current_evidence.py` (retired with `tectonics/evidence/` in #111), so adding new modules did **not** make that check fail; its staleness was proposed as
   an explicit register reclassification. `i01-finite-admission-r8` was unaffected at I04a.
-- **Original integrated delivery (with I05a and I04b):** `check_current_evidence.py` failed both `i01-finite-admission-r8` and
+- **Original integrated delivery (with I05a and I04b):** `check_current_evidence.py` (retired in #111) failed both `i01-finite-admission-r8` and
   `i02-workflow-timing-r10`, through I05a's edits to `integration_clock.py`, `integration_ledger.py` and
   `integration_transfer.py` (I04b changes none of them).
 - New World `current=True` regeneration of older saves reports `SOURCE_MISMATCH`. Plain loading is unaffected.

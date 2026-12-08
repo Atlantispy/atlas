@@ -1,8 +1,8 @@
 # Atlas: completion and development roadmap
 
-**Date:** 26 September 2026  
-**Planning baseline:** `remake`, commit `6285d4a`  
-**Status:** WORKING NON-CANON. A development plan, not a claim of completed implementation or scientific acceptance.
+**Reconciled:** 3 November 2026<br>
+**Original planning baseline:** 26 September 2026, `remake`, commit `6285d4a`<br>
+**Status:** A development plan, not a claim of completed implementation or scientific acceptance.
 
 **Reader reconciliation: 28 October 2026.** Phase B's B1-B6 labels retain the
 historical outcome map; their implementation and acceptance are now assigned to
@@ -24,7 +24,7 @@ The immediate priorities are to repair the remaining tectonics realism and relia
 - Any claimed geological history must nevertheless be represented explicitly. A present-day motion field does not establish past crust formation or ocean ages.
 - Different seeds must produce meaningful differences in the planet, not just different colours, names or rotations of the same template. The same seed and scientific inputs must reproduce the same result under the declared numerical contract.
 - Keep a reusable engine, world profiles and execution/detail profiles separate. The Diadem is the principal development case, not a compulsory setting for all worlds.
-- Keep Diadem and generic-world projects visibly distinct. Do not silently generate replacements for protected Diadem geography or treat synthetic worlds as canon. Canon-constrained generation can be developed later; current authority protections remain in force.
+- Keep Diadem and generic-world projects visibly distinct. Do not silently generate replacements for protected Diadem geography or treat synthetic worlds as approved Diadem inputs. Generation constrained by authored world facts can be developed later; current authority protections remain in force.
 - Support regional, continental and eventual planetary coverage with suitable geometry and budget-selected resolution. Existing grid sizes are not permanent product targets. Finer output is not automatically finer physical accuracy.
 - Provide usable speed/detail choices, provisionally **Preview, Balanced and Research**. Each must disclose its approximation and be checked against appropriate references. Do not achieve a faster tier merely by loosening acceptance tests.
 - Ordinary world creation must not depend on multi-day research simulations. Keep expensive scientific reference cases separate from the consumer generation path.
@@ -57,40 +57,21 @@ Three generated-world realism problems have been identified:
 
 The saved boundary correction is a **prototype**, not completed integration. The tracked [new_world_boundary.py](../tectonics/tools/new_world_boundary.py) contains coalescing and area-constrained spherical smoothing, but its existence alone does not establish that generation uses it or that it passes final acceptance.
 
-The recent external review also reports stale evidence bindings, signed-zero/digest and bundle issues, an approaching source-inventory limit and public-path leakage. These are **reported findings to reconcile against the checkout**, not newly verified results of this roadmap. Old evidence may remain valid for its original source version while being unsuitable for a claim about current code.
+Delivery and outstanding review findings belong in [current state](CURRENT_STATE.md).
+The historical [archived evidence guide at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+recorded earlier receipt bindings before `tectonics/evidence/` was retired in #111;
+a result can remain valid for its original source version without supporting a claim
+about today's code.
 
 ## 4. Phase A — make the repository and its evidence dependable
 
-26 September checkpoint: **A1's first repair batch and A2-A4 are implemented and checked**;
-see [repairs and exact verification scope](../tectonics/docs/REVIEW_REPAIRS_2026-09-26.md).
-W12 export/surface-policy defects, digest consistency and bundle inspection/staging
-are corrected. Fresh Step 7 evidence replaces the stale current-code claim;
-old physical measurements remain historical. [A2's checker and bounded register](CURRENT_EVIDENCE.md)
-are integrated, including classification of the native-source change and older
-integration observations. **A5's Windows environment record and metadata checker
-are integrated; A6's documentation consolidation is implemented.** The
-[environment guide](TECTONICS_ENVIRONMENT.md) records 39 exact versions with
-tested/installed status. Claude's clean Windows installation is reviewed and
-integrated: all 39 pins install, dependency/metadata checks and ten environment
-tests pass, and compiled-library/basic rendering smoke checks succeed. An Atlas
-visual workflow, Linux and Python 3.13 remain unverified by this record. The single
-[current summary](CURRENT_STATE.md) replaces the accumulated status log and records
-the next action, without another dated archive copy. A5 and A6 do not change
-scientific code or renew scientific acceptance. This does not complete all Phase A or the tectonics realism
-programme.
-
-A3 raises the source-file ceiling from 128 to 512 with complete capture and the
-existing 2 MiB inventory bound retained; 22 focused checks pass. This changes the
-native source identity, so the first-batch Step 7 r2/bundle r2 receipts now describe
-that prior snapshot, not exact-current-source acceptance. Keep their original
-bindings; do not rerun physical campaigns solely for this capacity policy.
-
-A4 redacts 13 personal path components in three W07 historical reports, retains
-original/public digest provenance, updates only affected publication references,
-and adds a read-only regression guard. Original scientific bindings and all
-numerical results remain unchanged; Git history is not rewritten.
-
-Resolve blocking correctness and evidence issues before producing new acceptance claims. Keep this bounded; it is not a new global infrastructure project.
+The table defines Phase A's obligations. Consult [current state](CURRENT_STATE.md)
+for their delivery and the [archived evidence guide at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+for the historical repair results, publication digest trails and source-capacity consequences.
+[Environment qualification](TECTONICS_ENVIRONMENT.md) owns platform and install
+coverage. Resolve blocking correctness and evidence issues before producing new
+acceptance claims; completed repairs do not require another campaign merely to
+refresh this roadmap.
 
 | Priority | Work | Completion condition |
 | --- | --- | --- |
@@ -100,26 +81,62 @@ Resolve blocking correctness and evidence issues before producing new acceptance
 | A4 | Remove personal filesystem paths from public deliverables and prevent recurrence. | Public outputs are sanitised without secrets or usernames. Redacted successor records are distinguished from originals; no silent rewriting of authenticated historical evidence or unnecessary Git-history rewrite. |
 | A5 | Record and pin the tested environment. Separate read-only result viewing from exact scientific continuation requirements. | Reproducible dependency/install instructions and platform-specific evidence exist for claimed platforms. Pins do not pretend that identical version strings guarantee identical native binaries or portable restart. Integrity and compatibility refusals remain meaningful. |
 | A6 | Simplify current-status reporting and improve change granularity. | One clear current summary points to source-bound evidence and historical detail. Small commits identify what changed and which evidence remains current. Do not rerun unaffected evidence automatically. |
+| A7 | Not started ([issue 101](https://github.com/Atlantispy/atlas/issues/101), the folder plan; A7 to A19 and A21 to A26 come from the [engineering practice assessment](https://github.com/Atlantispy/atlas/issues/108)). Keep one current file per module: no revision numbers in file names, older versions left to Git history. Done inside the planned retirement waves, each wave with the owner's approval; starts with the folder plan. | No module has a second, numbered copy; every older version is reachable from Git history alone. |
+| A8 | Done ([issue 103](https://github.com/Atlantispy/atlas/issues/103)). Run the quick test tier automatically on every push, covering the optimised package as well. Comes before the folder regroup; nothing is installed without the owner's approval. | Every push to the work branch runs the quick tier and reports pass or fail without anyone starting it. |
+| A9 | Done ([issue 105](https://github.com/Atlantispy/atlas/issues/105); the changelog is also item E13 of [issue 106](https://github.com/Atlantispy/atlas/issues/106)). Each accepted landing is tagged `v0.1.0.devN`; earlier versions were tagged back to dev0, and `CHANGELOG.md` has one section per tag. | Every accepted landing has a tag that can be checked out and compared against. |
+| A10 | Not started ([issue 104](https://github.com/Atlantispy/atlas/issues/104)). One command-line entry point with sub-commands, and one settings file per run in place of scattered environment settings. Done for each module when it is next opened; import loops are resolved in the folder plan. | A module's runs start from the one entry point, and a run's behaviour is fixed by its settings file. |
+| A11 | Not started; fact-finding done ([issue 106](https://github.com/Atlantispy/atlas/issues/106)): in one count 14 of 27 landing scripts were copies of the previous landing's, most differing only in arguments. One landing command in place of landing scripts copied and hand-edited each time. | A landing runs from one command with no per-landing script edits. |
+| A12 | Not started ([issue 106](https://github.com/Atlantispy/atlas/issues/106)). One command that captures a run and compares it with the reference. | Capture and comparison need no hand assembly. |
+| A13 | Not started ([issue 106](https://github.com/Atlantispy/atlas/issues/106)). A Git branch or commit per build in place of copied build folders. | Every build is reachable and comparable through Git alone. |
+| A14 | Not started ([issue 106](https://github.com/Atlantispy/atlas/issues/106)). None exists for the landing proof: the chain reads one pinned real-input grid, so a smaller grid would change the package identity. A small reference case that runs in minutes, for quick equal-result checks while building; the full chain runs only before a landing. | The small case exists and is used for in-progress checks. |
+| A15 | Not started ([issue 106](https://github.com/Atlantispy/atlas/issues/106)). Keep the run tools (driver, queue tool) in the repository under version control. | No run tool lives only in a scratch folder or as side-by-side copies. |
+| A16 | Not started ([issue 106](https://github.com/Atlantispy/atlas/issues/106)). A lock file that rebuilds the science environment from the repository; nothing is installed without the owner's approval. | The science environment can be rebuilt from the repository alone. |
+| A17 | Not started ([issue 106](https://github.com/Atlantispy/atlas/issues/106)). One timings table of runs against times, in place of tests that read old evidence. | Run timings are read from the one table. |
+| A18 | Not started ([issue 106](https://github.com/Atlantispy/atlas/issues/106)). Measure once the checks' share of total run time. | The figure is recorded and sizes the checks audit. |
+| A19 | Partly done ([issue 106](https://github.com/Atlantispy/atlas/issues/106)): one landing measured; the other two are not. Measure where hand time went in the last three landings, to rank A11 to A18 before any is built. | A ranked list backed by the measurement. |
+| A20 | Done for the first part in `v0.1.0.dev43` ([issue 107](https://github.com/Atlantispy/atlas/issues/107)). Separate the run identity from edits that cannot change results, so such edits stop moving it. The four scheduling modules (machine resources monitor, resources gate, rolling planner, parallel selection) are out of the identity; stored records identified by content follow in dev44 ([issue 96](https://github.com/Atlantispy/atlas/issues/96)). | An edit that cannot change results leaves the run identity unchanged. |
+| A21 | Not started ([issue 106](https://github.com/Atlantispy/atlas/issues/106)). A backup of the irreplaceable inputs that refreshes itself; one verified snapshot exists, and nothing refreshes it. | A scheduled backup runs and each copy is read back. |
+| A22 | Not started ([issue 106](https://github.com/Atlantispy/atlas/issues/106)). Style and type checks on every push, inside the automatic quick tests (A8), with a settings file in the repository. | Every push runs the style and type checks without anyone starting them. |
+| A23 | Not started ([issue 106](https://github.com/Atlantispy/atlas/issues/106)). Shared test helpers in place of each test file building its own setup. | Tests share one common setup file. |
+| A24 | Done ([issue 106](https://github.com/Atlantispy/atlas/issues/106)). Tell others how to cite the project: a "How to cite" section in the README. | The citation text is published. |
+| A25 | Done ([issue 106](https://github.com/Atlantispy/atlas/issues/106)). A contributing guide for a newcomer: set up, test and submit a change, as steps in the README contribution section. | The newcomer steps are published. |
+| A26 | Not started ([issue 106](https://github.com/Atlantispy/atlas/issues/106)). One rule for when stored results are reused or expire; partly covered by the run identity work (A20) and [issue 61](https://github.com/Atlantispy/atlas/issues/61). | Every stored result is reused or expired by the one rule. |
 
 A new, simple evidence format may be introduced for future records while the checker reads necessary historical formats. Do not mass-rewrite old records to make them match. Keep byte integrity, semantic/scientific identity and storage identity distinct.
 
 ## 5. Phase B — finish tectonics realism and the usable tectonics module
 
-Order: establish comparable measurements; finish boundary correction; improve starting crust; connect an explicit ocean-age model; supply a declared elevation baseline; close the assembled workflow. Short independent documentation or fixture work can overlap, but dependent outputs must use the corrected geometry and source identities.
+B1–B6 are retained outcome labels, not a second implementation or acceptance
+queue. **I01–I12 is the single execution and acceptance sequence** in the
+[complete integration plan](../tectonics/docs/INTEGRATION_PLAN.md) and
+[programme roadmap](https://github.com/Atlantispy/atlas/issues/3). The requirements
+below remain in scope through these owners; an old B label starts no separate
+campaign or new current-run prerequisite.
+
+| Outcome | Implementation and acceptance home |
+| --- | --- |
+| B1 matched realism | I11 owns the successor comparison and realism acceptance. |
+| B2 causal boundaries | I04 owns the producer; I03–I09 supply connected state and feedback, I10 delivers it and I11 accepts it. |
+| B3 varied starting crust | I04 owns the starting family, with I03/I05 geometry and material consumers. |
+| B4 ocean-age history | I06 owns history/process, I05 carries formation/thermal memory and I03 supplies transfers. |
+| B5 elevation/bathymetry | I08 owns support, datum, accounting and terrain/coastal ports. |
+| B6 usable standalone tectonics | I10 owns lifecycle, I11 scientific/platform/resource acceptance and I12 delivery. |
+
+Short independent documentation or fixture work can overlap. Dependent outputs
+must use the selected geometry and source identities; consult CURRENT_STATE for
+what has actually landed.
 
 ### B1. Establish one comparable realism assessment
 
-**Implemented checkpoint, 26 September 2026:** the supplied tool is reviewed and
-integrated, with focused controls and one original/prototype/development-reference
-comparison. See [method and results](../tectonics/docs/NEW_WORLD_MOTION.md#matched-boundary-diagnostics-roadmap-b1).
-It retains the registered 100/250/500 km series; no 400 km result is implied.
-The prototype uses the saved original rotations, not a successor motion fit.
+The [boundary-diagnostic method](../tectonics/docs/NEW_WORLD_LAYOUT.md#matched-boundary-diagnostics-roadmap-b1)
+owns the recorded original/prototype/reference comparison and its limitations.
 Multi-seed successor checks, applicable outline/reflex gates and loop-phase
-sensitivity remain acceptance work after B2, not completed by this baseline.
+sensitivity remain acceptance work after B2. The retained prototype uses saved
+original rotations; it does not qualify a successor motion fit.
 
 Use the same method for the original generator, the candidate and the shipped PB2002 reference. Review the offered measurement-tool patch before writing another tool.
 
-- Predeclare physical sampling lengths. Suggested comparison scales are 100, 250 and 400 km; retain any existing 500 km baseline as a separately identified series. Never compare different scales as though they were equivalent.
+- Predeclare physical sampling lengths. The retained comparison uses 100, 250 and 500 km; the earlier suggested 400 km scale is not a recorded result. Any changed scale needs a separately identified series. Never compare different scales as though they were equivalent.
 - Define boundary-chain traversal, junction exclusion, closed loops, short chains, resampling phase, weighting and reference coverage consistently. Do not double-count the two sides of a boundary.
 - Report mean, median and distributions of bend angles, plus the existing reflex-turning diagnostic where its definition is applicable.
 - Count raw normal-motion sign changes per 1,000 km separately from transitions between opening-dominated and shortening-dominated stretches. Declare any obliquity classification in advance and retain the continuous normal/shear components.
@@ -238,28 +255,7 @@ These are starting points already raised in the design discussion, not a stateme
 
 The detailed [future-module scopes](MODULE_SCOPES.md) cover **all 17 non-tectonics categories**, their input/bootstrap producers, implementation slices, shared ownership, feedbacks, scientific decisions and connected acceptance cases. They are part of this roadmap, not an optional later integration pass. The common scope includes usable API/UI outputs, saved projects, recovery, appropriate optimisation and measured performance. It is planning, not a claim that the listed implementations have passed those requirements.
 
-The table uses the repository's existing category numbering. It is a **target list**, not a fresh audit claiming the current implementations are absent or complete. For each row, first identify what already works and what is missing, disconnected, scientifically unsuitable or only supported on a bounded fixture. Repair or extend that route rather than duplicating it.
-
-| # | Category | Required connected capability | Key evidence before completion |
-| --- | --- | --- | --- |
-| 1 | Plate tectonics | Phase B above: varied valid plates/crust, compatible motion and declared ages/history, physical exports and recoverable use. | Matched morphology/kinematics, physical accounts, actual visual inspection and workflow/recovery evidence. |
-| 2 | Geology | Regional material domains, layered columns, lithology, structural inheritance and supported fault/magmatic/metamorphic or depositional effects; supply properties and uncertainty to terrain, soils and resources. | Column/volume/mass consistency, justified property laws, source-linked structural controls and conservative exchange of material between modules. |
-| 3 | Topography and topology | Generate credible mountains, ridges, valleys, scarps/cliffs and plains from geological/tectonic setting and surface processes; provide multiscale elevation and valid surface/drainage connectivity. | Relief, slope, curvature and drainage metrics at declared scales plus visual sections/maps. Mountain summits must not become uniformly gentle merely because the method smooths everything. Compare with relevant reference terrain; conserve transferred quantities across resolutions. |
-| 4 | Hydrology | Connected catchments, rivers, lakes, storage, runoff, infiltration and supported groundwater/snowmelt exchanges, with consistent outlets and seasonal discharge. | Closed water budgets including external exchanges; legitimate endorheic basins, lake spill/merge/split behaviour and routing rebuilt after terrain changes. Do not fill every real depression just to simplify routing. |
-| 5 | Political borders | Complete district generation and explicit political assignment using declared cultural/institutional scenarios, accessibility and geographical constraints. | Coverage, adjacency, enclaves/islands and aggregation checks; distinguish physical districts from political decisions. Geography must not silently invent legitimacy or override authored borders. |
-| 6 | Settlements | Move from candidates to actual selected settlement locations, sizes and supporting hinterlands, constrained by water, food, hazards, resources and access. | Locations are physically compatible; capacities and dependencies are accounted for; unsuitable or unsupported choices remain visible rather than forced. Relocate provisional locations when corrected terrain requires it, preserving provenance. |
-| 7 | Populations | Place declared/generated totals spatially across settlements and rural areas with explicit density, support and seasonal-residence assumptions. | Settlement, district and world totals reconcile; finite capacity and unplaced balances remain explicit. Population totals alone are not a spatial distribution. |
-| 8 | Biomes | Derive biome patterns from seasonal climate, water, soils, elevation and vegetation interactions, not just annual means or arbitrary noise. | Known limiting-condition controls, credible transitions and consistency with plant/habitat fields; record classification uncertainty and scale. |
-| 9 | Climate | Supply geographically coherent seasonal temperature and atmospheric forcing under declared planetary parameters, land/ocean distribution and orography. | Energy/transport checks appropriate to the selected model, reference climate regimes and seasonality. A small transect is not sufficient evidence for global circulation or planet-scale coverage. |
-| 10 | Precipitation | Connect moisture transport, rain/snow partition, orographic effects and seasonal totals to climate and hydrology on compatible supports. | Moisture accounting and rate-to-volume conversion, wet/dry seasonal controls, windward/leeward behaviour and consistent rain/snow inputs downstream. |
-| 11 | Plant and animal ranges | Generate suitable, accessible and occupied ranges separately; connect growth, reproduction, dispersal, nutrients, density and seasonal residence to physical conditions and interactions. | Numerical biological inputs with sources/ranges, habitat/dispersal controls and non-double-counted moving populations. Obtain Diadem inputs through the species coordinator, not separate unsolicited requests to every species owner. |
-| 12 | Soils and ground conditions | Complete coupled water, heat, freezing/thawing, root and material behaviour over seasons; connect geology, erosion/deposition, vegetation and cultivation. | Moisture evolves during temperature calculations instead of remaining fixed at the starting value; conserve water/energy through phase changes and material transfers; test meaningful seasonal feedbacks. |
-| 13 | Erosion and sediment transport | Complete source-to-sink erosion, transport, storage, deposition and supported stratigraphy; link rivers, hillslopes and coasts to changing terrain and soil parent material. | Account for eroded, retained, deposited and exported material; respect finite layers/stocks; deformation/deposition changes drainage and soil rather than only a diagnostic image. Reuse applicable W09 work. |
-| 14 | Seas and coastal processes | Connect sea level, bathymetry, shoreline, estuaries, river inputs and supported tidal/wave/current/sediment processes with inland water and coastal terrain. | Consistent wet/dry masks, river-mouth and coast boundaries, water/sediment accounts and coastal sensitivity cases. Do not label a bounded coastal solver as a complete global ocean model. |
-| 15 | Resources and land suitability | Derive geologically/ecologically justified resource potential and purpose-specific suitability with limiting factors and uncertainty. | Keep occurrence, recoverable stock, access and productive capacity distinct; avoid opaque scores that conceal missing constraints or manufacture deposits. |
-| 16 | Land use and agriculture | Generate actual cultivated areas, crop choices/calendars, irrigation and finite food/water accounts, coupled to soils, climate, settlements and access. | Seasonal crop and water constraints, finite irrigation supplies and area/production reconciliation. Suitability alone must not be presented as a realised farm or harvest. |
-| 17 | Infrastructure and connectivity | Connect settlements, resources, production and ports using terrain-aware networks, crossings, travel costs, service capacities and seasonal availability. | Physical route feasibility, connectivity, demand/capacity accounting and closure effects. A line on a map is not transport capacity. Feed accessibility back into settlement/population/land-use choices. |
-| 18 | Natural hazards | Connect the supported tectonic, slope, river and coastal hazards to actual exposure; add other hazard types only with explicit models and evidence. | Distinguish susceptibility, event scenarios, probabilities and return periods. Hazard fields must share the physical inputs used by their owning processes, not independently invent them. |
+The category scopes are target requirements, not a fresh audit claiming current implementations are absent or complete. For each slice, identify what already works and what is missing, disconnected, scientifically unsuitable or supported only on a bounded fixture. Repair or extend that route rather than duplicating it. Tectonics is covered by Phase B above; the linked scopes own the other categories’ capabilities and completion evidence.
 
 ### Recommended implementation order and feedbacks
 
@@ -287,11 +283,147 @@ Reuse and complete the existing shared machinery rather than building a separate
 | Workflow and dependencies | Correct order, explicit feedback loops, preflight validation and dependency-aware invalidation. Only affected work should rerun; cached downstream results must not survive relevant upstream changes. |
 | Source and version protection | Identify the actual producer, imported helpers, inputs, scientific settings and runtime. Keep current evidence separate from historical claims and preserve authenticated originals. |
 | Data contracts and validation | Explicit units, frames, vertical datums, spherical/planar geometry, coverage, masks, calendars and time intervals. Transfer extensive quantities conservatively; use appropriate rules for intensive and categorical fields. |
+| Machine-readable contracts and documentation | After the optimisation programme is complete, migrate executable or report-generation inputs from prose into appropriate versioned code or data contracts as each affected consumer is next changed; keep the scientific explanation in documentation. Trace each actual reader first; migrate consumers and relevant checks together, preserving scientific meaning, fail-closed identity, prior evidence and recovery compatibility. Ordinary source comments that merely link to guidance are navigation, not a runtime dependency. This is not a prerequisite for current optimisation delivery or runs. |
 | Storage and data handling | Bounded working sets, streaming/chunked access and lazy loading where useful. Reuse identical immutable data instead of repeatedly copying it. Use lossless compression, including existing Zstd routes where beneficial, without corrupting active controls or provenance. |
 | Caching and verified reuse | Cache useful successful work as it is produced. Key all relevant scientific dependencies; validate source/input identity on reuse. Distinguish preparation reuse from identical-result caching. |
 | Checkpoints and recovery | Save complete recoverable progress, support cancellation and continue without repeating paid work or transfers. Shared history stores are dependencies, not disposable temporary caches. |
 | Execution and resources | Use parallelism where work is independent and expected savings exceed startup/communication costs. Estimate before starting; the previously discussed roughly two-minute trigger is a heuristic to evaluate, not a universal law or reason to wait until a full serial run has finished. Count aggregate worker/native memory. |
 | Testing and measurement | Focus on changed behaviour and affected joins; broaden only for shared-system risk. Use deterministic controls, independent physical comparisons, withheld cases, scientific parity and meaningful visual checks where relevant. |
+
+### Delivery order with the I modules
+
+The minimum shared foundation comes before substantial implementation of the next
+I-module slice; the remaining shared engineering develops alongside the modules:
+
+1. Complete the current successful IV1 and old/new comparison under its existing
+   delivery, admission and scientific controls.
+2. In the first implementation slice of the next new or resumed I-module
+   assignment, establish or reuse the authoritative package, versioned selected-route
+   configuration, real producer-to-consumer fixture and repeatable build/install/check
+   route. The module owner connects this foundation before expanding the module.
+3. Deliver that module through the shared route immediately. Each following I-module
+   and Phase C slice reuses and extends the same machinery as its actual consumers
+   require; retire replaced paths as their consumers migrate.
+
+Completing every shared-engineering proposal or migrating every legacy route is
+not a prerequisite for starting the next module. Shared engineering is part of
+module delivery from its first slice, rather than a separate project after the I
+modules. Independent bounded tooling and fixture maintenance keeps its own scope;
+this sequence adds no current-IV1 prerequisite and changes no hold or run authority.
+The [programme roadmap](https://github.com/Atlantispy/atlas/issues/3) and
+[shared-engineering issue](https://github.com/Atlantispy/atlas/issues/38) retain the
+existing workflow and ownership boundaries.
+
+### Assessed code consolidation
+
+**Assessment complete; implementation not started.** Static review of source snapshot
+`f9e3efde6f12ef199b322e804c63cc5925797aab` identified the bounded work below.
+Syntax/duplicate screening and selected consumer inspection do not establish
+whole-repository equivalence, runtime compatibility or scientific acceptance.
+The mutation candidate pool is **248 Python files / 8,944,114 checkout logical
+bytes**; only two recipe reconstructions were checked, each reproducing its stored
+source text exactly. These counts are neither deletion clearance nor measured
+savings. Implementation requires the relevant owner's authority and an explicit
+source successor where identities change.
+
+- **CODE-C01 — first: share source construction and guarded publication.**
+  [Combined](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/combined-runtime-r1/build_selection.py)
+  and [Plan39](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan39/build_selection.py) repeat
+  the same construction skeleton; [Plan18](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan18/build_selection.py),
+  [Plan21](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan21/build_selection.py) and
+  [heat receiving](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/heat/integration-r2/build_selection.py)
+  repeat staged publication with differing path safeguards.
+  Use one source-only module under `tools`, thin versioned route descriptors,
+  pure overlay composition and one guarded publication boundary. Begin with
+  successor Combined/Plan39 constructors; migrate Plan21 and Plan30/S1A pins and
+  source-tool bindings before retiring predecessors. Preserve ordering-sensitive
+  identity encodings, public/private base provenance, authority flags and
+  [Plan22's D10 selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan22/build_selection.py).
+  Parameterise the existing constructor controls; retain route schemas, pin
+  refusals, reserved/case-aliased paths, junction/symlink rejection, destination
+  races, validated-byte snapshots and failed-write cleanup. Compare complete
+  output membership, bytes and provenance; revalidate final publication paths.
+
+- **CODE-C02 — independently, one fully reconstructed mutation family at a time.**
+  Existing [S1 recipes](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/pending/storage/refute/s1/make_mutants.py)
+  and [S2 recipes](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/pending/storage/refute/s2/delta-r8/make_my_mutants.py)
+  can generate disposable variants instead of retaining every generated copy.
+  Retain necessary selected baselines, pinned recipes, shared tests and minimal
+  useful results at their existing owners. Before any deletion, reconstruct the
+  complete family exactly and migrate its actual source-map and qualification
+  consumers.
+  Check complete variant coverage, exact outputs, seam-count refusals, clean
+  control success and intended fault detection with honest exit/failure reporting;
+  setup/import failures do not prove fault detection. The two checked samples,
+  S1 `m01_drop_closed` and S2 r8 `b1_block_1p5_mib`, do not qualify the whole pool.
+
+- **CODE-C03 — later, with C04: an explicit generator execution successor.**
+  Closed: R29–R31 left this branch with the `engineering/` tree (#111); kept as a record.
+  R29,
+  R30 and
+  R31 repeat registration,
+  worker, signature and error-preservation plumbing. Replace the selected R31
+  cloning/decorating route with an execution shell taking explicit registration,
+  owner, provenance and receipt policies; keep spawn entry points explicit.
+  Preserve the six-overridden/26-retained registration split, unaffected
+  producer/cache identities, R30 prepared-context closure, receipt schemas,
+  primary/cleanup errors and checkpoint behaviour.
+  Qualify registry behaviour, serial/spawn identity, cold/warm reuse, drift
+  refusals, combined failures and stop/resume through authorised isolated fixtures.
+
+- **CODE-C04 — share capture mechanics within that same successor boundary.**
+  Closed: R26–R31 provenance left with the `engineering/` tree (#111); kept as a record.
+  R26 provenance through
+  R31 provenance repeat
+  inventory, checked-byte hashing, stability and loaded-byte verification while
+  already sharing the R24 reader.
+  Put a small helper beside that machinery and bind its executed bytes explicitly.
+  Keep package prefixes, aliases, extra modules, R29 local capture, R30 retained
+  R29 capture and R31 nested `retained_r30` identity as caller policies. Check
+  added/deleted files, mutation during capture, loaded-byte mismatch, aliases,
+  retained-module drift, exact identity shape and unaffected producer keys.
+  Sharing does not remove checks or introduce a persistent mtime/digest cache.
+
+- **CODE-C05 — a small independent test-maintenance change.**
+  [Mechanics tests](../tectonics/tests/test_evolving_mechanics.py) and
+  [W07 workflow tests](../tectonics/tests/test_w07_workflow.py) duplicate four
+  factorisation failure injectors and `Abort`. Share only these instance-level
+  injectors in a test-only `regional_failure_fixtures` module. Keep consumer tokens
+  and distinct mechanics disposal/resource-recovery versus workflow checkpoint,
+  publication and reload assertions. Run both affected classes with all four
+  failure modes; do not patch protected module code or collapse recovery scenarios.
+
+- **CODE-C06 — when an affected executor next changes.**
+  Closed by #111: only R24's `_frontiers` survives, in the
+  [W12 executor](../tectonics/tools/run/w12_executor.py); kept as a record.
+  R12 and
+  R24 have identical
+  25-line `_frontiers` functions. Share only the pure graph-wave calculation,
+  with explicit source capture. Check deterministic waves, repeated-parent
+  deduplication, completed prefixes, impossible-frontier refusal and serial/wave
+  parity. Preserve R24 streaming/out-of-order acceptance/contiguous recovery and
+  R12 wave execution as distinct contracts; retain the existing recovery checks.
+
+- **CODE-C07 — when affected native modules next change.**
+  [Driving](../tectonics/src/atlas_tectonics/integration_driving.py),
+  [ledger](../tectonics/src/atlas_tectonics/integration_ledger.py),
+  [ports](../tectonics/src/atlas_tectonics/integration_ports.py) and
+  [sphere](../tectonics/src/atlas_tectonics/integration_sphere.py) repeat an immutable
+  array-copy primitive with different dtype defaults. Share an explicit typed
+  helper beside `_validation`; its float64-only `frozen` is not a substitute.
+  Preserve caller validation and bool/int/uint8 types. Check dtype, shape, C-order
+  bytes including signed zero, detachment from inputs, write-enable refusal and
+  supported empty arrays, plus affected I02–I04 and source-identity controls.
+
+Do not flatten revision folders or merge complete executors, solvers or transport
+implementations from textual similarity. Frozen payloads remain until actual
+consumers migrate; Plan21 r4 is not interchangeable with Plan22's frozen legacy
+Plan21 selection. The unresolved Plan04 width and L frozen-constructor selections
+remain protected. This work does not access current runs/stores or historical
+archives, change holds, add an IV1 prerequisite or enable a production default.
+C06/C07's modest consolidation belongs with relevant authorised changes, not a
+separate requalification campaign. No general utility framework or measured
+time/RAM/storage saving is proposed.
 
 ### Performance reporting
 
@@ -369,8 +501,11 @@ Keep the map primary, with progressively available scientific detail. Backend pr
 
 Maintain a separate frontend/backend integration boundary. Supply a versioned data contract and real small example to the UI owner; do not rewrite the frontend as part of a backend repair or claim integration until it is exercised. If the frontend is unavailable in the checkout, finish the backend contract and explicitly identify that dependency.
 
-**Requested Windows delivery, brought forward before I01 completion:** package the existing Atlas interface
-and backend as a double-clickable `.exe`, without requiring terminal commands.
+**Retained early Windows delivery requirement:** the bounded development build
+has its own [obtained qualification](../desktop/README.md#obtained-windows-qualification).
+The requirements below govern affected rebuilds; they are not an unfulfilled
+request to package that same baseline again. Package the interface and backend
+as a double-clickable `.exe`, without requiring terminal commands.
 Coordinate frontend changes with the UI owner. Include the required runtime and
 assets (or a clearly documented installer), use writable per-user locations for
 projects/cache, preserve New/Save/Load and read-only inspection, and shut down
@@ -404,7 +539,7 @@ Full-year verification means the chosen coupled seasonal workflow, not forcing e
 
 ## 10. What counts as finishing a checkpoint
 
-A checkpoint is complete when its requested capability is implemented in the real route, its affected inputs/outputs are connected, the necessary scientific and technical checks pass, useful performance work is measured, and documentation/evidence describe those actual bytes. A helper file, passing unit tests, a rendered picture or a handoff alone is not integration.
+A checkpoint is complete when its requested capability is implemented in the real route, its affected inputs/outputs are connected, the necessary scientific and technical checks pass, applicable performance changes are measured, and documentation/evidence describe those actual bytes. A helper file, passing unit tests, a rendered picture or a handoff alone is not integration.
 
 A finished increment is not automatically a finished module. Future-module completion also requires the common responsibilities and category-specific connections in [MODULE_SCOPES.md](MODULE_SCOPES.md), including the producers for required inputs. Mark unresolved or unsupported coverage explicitly; do not move missing essential connections into a new completion programme after declaring the module done.
 
@@ -413,7 +548,7 @@ The completion summary should be short:
 1. What changed and why.
 2. Relevant papers/software consulted and the design choice made.
 3. Exact focused checks and remaining platform/physical limits.
-4. Measured time before/after, with the workload and any regressions.
+4. Measured time before/after, workload and regressions when performance changed or is claimed; otherwise mark it not applicable.
 5. Files/evidence, source-identity implications and the next unfinished checkpoint.
 
 Do not perform repeated broad audits, coordinator acknowledgements or reviewer-of-reviewer passes. Preserve a concise handoff and stop when the authorised checkpoint and necessary continuations are genuinely complete.

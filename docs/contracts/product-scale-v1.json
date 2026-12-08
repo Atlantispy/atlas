@@ -4,7 +4,6 @@
   "revision": 2,
   "date": "2026-09-15",
   "status": "PROPOSED_CONTRACT_FOR_REVIEW",
-  "project_status": "WORKING NON-CANON",
   "baseline_commit": "3ed5dd95b20150553528d9e83c0520b7617652df",
   "document": "docs/PRODUCT_AND_SCALE_CONTRACT.md",
   "record_role": "DOCUMENTATION_NOT_EXECUTABLE_CONFIGURATION",
@@ -156,84 +155,19 @@
     "tib_bytes": 1099511627776
   },
   "observed_limits": {
-    "native_domain_cells": {
-      "value": 256,
-      "unit": "cells",
-      "classification": "OBSERVED_SOURCE_DEFINITION_NOT_RUNTIME_EVIDENCE",
-      "source_path": "engineering/work/native_terrain_r1/domain.py",
-      "source_symbol": "MAX_CELLS"
-    },
-    "native_domain_connectors": {
-      "value": 2048,
-      "unit": "connectors",
-      "classification": "OBSERVED_SOURCE_DEFINITION_NOT_RUNTIME_EVIDENCE",
-      "source_path": "engineering/work/native_terrain_r1/domain.py",
-      "source_symbol": "MAX_CONNECTORS"
-    },
-    "native_domain_layers": {
-      "value": 8192,
-      "unit": "total_layers",
-      "classification": "OBSERVED_SOURCE_DEFINITION_NOT_RUNTIME_EVIDENCE",
-      "source_path": "engineering/work/native_terrain_r1/domain.py",
-      "source_symbol": "MAX_LAYERS"
-    },
-    "native_accepted_intervals_including_predecessor": {
-      "value": 256,
-      "unit": "accepted_intervals",
-      "classification": "OBSERVED_SOURCE_DEFINITION_NOT_RUNTIME_EVIDENCE",
-      "source_path": "engineering/work/native_terrain_r1/evolve.py",
-      "source_symbol": "MAX_HISTORY"
-    },
-    "r4_proposal_maximum_request_years": {
-      "value": 5,
-      "unit": "years",
-      "classification": "OBSERVED_SOURCE_DEFINITION_NOT_RUNTIME_EVIDENCE",
-      "source_path": "engineering/work/native_terrain_r4/scheduling.py",
-      "source_symbol": "MAX_DURATION_YEARS"
-    },
-    "r4_saved_case_target_elapsed_years": {
-      "value": 1000,
-      "unit": "years",
-      "classification": "OBSERVED_SOURCE_DEFINITION_NOT_RUNTIME_EVIDENCE",
-      "source_path": "engineering/work/native_terrain_r4/runner.py",
-      "source_symbol": "step: F(1000) - run.elapsed(envelope)",
-      "qualification": "SAVED_CASE_TARGET_NOT_COMPLETION_OR_PRODUCT_REQUIREMENT"
-    },
-    "climate_transect_cells": {
-      "value": 32,
-      "unit": "cells",
-      "classification": "OBSERVED_SOURCE_DEFINITION_NOT_RUNTIME_EVIDENCE",
-      "source_path": "engineering/work/generator_upgrade_r4/climate.py",
-      "source_symbol": "MAX_CELLS"
-    },
     "snapshot_stages": {
       "value": 128,
       "unit": "stages",
       "classification": "OBSERVED_SOURCE_DEFINITION_NOT_RUNTIME_EVIDENCE",
-      "source_path": "engineering/work/generator_upgrade_r11/snapshot.py",
+      "source_path": "tectonics/tools/run/w12_snapshot.py",
       "source_symbol": "MAX_STAGES"
     },
     "snapshot_encoded_bytes": {
       "value": 8388608,
       "unit": "bytes",
       "classification": "OBSERVED_SOURCE_DEFINITION_NOT_RUNTIME_EVIDENCE",
-      "source_path": "engineering/work/generator_upgrade_r11/snapshot.py",
+      "source_path": "tectonics/tools/run/w12_snapshot.py",
       "source_symbol": "MAX_BYTES"
-    },
-    "native_mass_quantum": {
-      "value": "1/18446744073709551616",
-      "unit": "kg",
-      "classification": "OBSERVED_SOURCE_DEFINITION_NOT_RUNTIME_EVIDENCE",
-      "source_path": "engineering/work/native_terrain_r2/numerics.py",
-      "source_symbol": "Q",
-      "qualification": "ACCOUNTING_QUANTUM_NOT_PHYSICAL_ACCURACY"
-    },
-    "native_integer_bits": {
-      "value": 256,
-      "unit": "bits",
-      "classification": "OBSERVED_SOURCE_DEFINITION_NOT_RUNTIME_EVIDENCE",
-      "source_path": "engineering/work/native_terrain_r2/numerics.py",
-      "source_symbol": "MAX_UNIT_BITS"
     }
   },
   "proposed_release_requirements": {

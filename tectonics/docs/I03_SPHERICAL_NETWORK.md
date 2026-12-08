@@ -1,6 +1,6 @@
 # I03: one shared spherical network, moved, bridged and changed by supplied events
 
-**WORKING NON-CANON. Method updated 3 October 2026.** I03.1–I03.4 include
+**Method updated 3 October 2026.** I03.1–I03.4 include
 the reviewed shared network, material transport, regional bridges and supplied
 events. The repair/extension pass adds strict forcing/support binding, corrected
 junction planes and transfer allowances, exact difficult-sweep intersections,
@@ -22,6 +22,13 @@ This document describes
 
 [Current state](../../docs/CURRENT_STATE.md) owns delivery status; this document explains the method and what its
 checks establish.
+
+The contracts below describe the primary `tectonics/src/atlas_tectonics` route.
+The published [`tectonics/optimisation/composed-r2`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/composed-r2) successor (retired in #111) also represents resolved
+material support (`atlas.i03-sphere-material.v3`); its exact material-trace projection
+and explicitly opted-in legacy cell means are distinguished in
+[the shared property ports](I04_I05_PORTS.md). The primary route's uniform-piece
+limitations below must not be read as a claim about every published source route.
 
 Everything here runs in `prescribed_history_v1`: rotations, ridge and trench rules,
 sources, destinations and mesh changes are supplied. Nothing chooses a motion, a
@@ -90,6 +97,15 @@ and an extensive amount `Q_i` held by `S_i` moves by
 Q_ij = Q_i * A_ij / sum_j A_ij ,   sum_j Q_ij = Q_i exactly.
 ```
 
+**Rounding the split.** Each non-remainder recipient keeps the existing individually
+rounded binary64 share. Among recipients with exactly the largest area, the least
+physical key chooses who takes the exact amount left after those booked shares.
+The stock and its forward bound use that same choice. Physical descriptions are
+resolved only for tied maxima; output rows are not reordered. Material-cell keys
+use canonical exact cells, while ridge and sink keys use their actual transfer
+stage's endpoint geometry. This preserves exact conservation and each product's
+rounding without letting a recipient's name choose the residual.
+
 A face must be covered by its rows: `|sum_j A_ij - A_i| <= 1e-12 A_i`, and every
 endpoint face must be filled likewise. This is the constant-preservation condition
 of the supermesh formulation (Kritsikis et al., Eq. 3, `A_i = sum A_k`), checked
@@ -138,8 +154,21 @@ normalisation, is refused here because a closed network has none.
 
 **Search.** Only changed faces are intersected (the boundary cells of a subducting
 plate, or the faces replaced by a mesh change), within one plate, after a
-bounding-cap rejection test. The tree search of Kritsikis et al. (their section 3.2)
-is not implemented; see section 12.
+bounding-cap rejection test. For a mesh change, the search groups changed
+receivers by plate. Small caps can use a temporary spatial index of loose
+Cartesian bounds on the existing cap centres. Each donor visits the returned
+faces in their original order and applies the same cap and overlap predicates.
+The other motion paths retain their existing searches. See section 12.
+
+The separate differential-partition source also orders new charts and each voxel's
+retained supports by their physical geometry before assigning storage slots,
+contacts and initial jobs. Covered carried charts reuse their established order;
+restoration preserves the issued support sequence. Its angular-pruning cache key
+includes the signed transformed predicates, full owner-ray path, material angular
+velocity and duration. Retained keys and survivor layer prefixes are charged to the
+existing arena. Source review does not establish a reachable old-key collision:
+that behavioural witness, carried/birth execution and downstream numerical
+qualification remain open.
 
 **Validity.** Two faces that overlap must fit one conditioned chart (cosine of the
 angle to the chart centre at least 1e-3). Two faces that fit none need no chart when
@@ -266,6 +295,22 @@ sections 12.3–12.5 (conservative weights, great-circle cells, normalisation an
 partly covered cells). Inherited: the W02 principle that overlap fractions multiply
 extensive stocks (`remapping.py`, `planar_exchange.py`).
 
+The current C7 implementation forms one `math.fsum` of all original rounded
+edge-reach products and one of all original rounded absolute triangle-area terms
+across the outer ring and every hole. Ring successors remain within their own
+ring; no artificial edge joins rings and no rounded ring subtotal enters either
+sum. The per-ring early domain test, maximum norm departure, coefficients and
+final arithmetic are unchanged. Temporary storage is two doubles per face edge
+plus array-block overhead until return. Retained external qualification accepts both physical
+hole orders at the actual constructor and mesh consumers: the exact one-round
+oracle, allowance, three parent-whole rows/supports and final occupancy agree.
+The old-original arm changes total/bound and final allowances; old-swapped
+survives, with spread equal and no admission crossing. A later event control
+returns an error at the existing holed projective-reexpression branch before
+support/material issue; only its prior area/bound/allowance observations are
+accepted. Event order/issue, general resource peaks and joined/scientific scope
+remain unqualified.
+
 ### R3-2. Poles and seams: no latitude or longitude in the calculation
 
 **Decision.** Vertices are unit vectors, rotations are unit quaternions applied in
@@ -340,7 +385,7 @@ even for coaxial motion. Nothing refuses such a stage, which is far beyond plate
 **Transforms (D6, C6).** The trace is rigid in its carrier's frame and its vertices are kept there. Plates whose
 relative pole is not the pole of the trace's great circle cannot slip exactly along a minor arc. At declaration a
 transform that declares its carrier keeps its trace's great circle, with the pole formed stably as
-`normalise((a+b) × (b-a))` from the trace's first vertex and the vertex farthest from it within 120°. The trace is one
+`normalise((a+b) × (b-a))` from the declared first vertex of an open trace, or the least physical vertex of a closed trace, and the farthest eligible vertex within 120°. Exact conditioning ties use physical positions. Newly formed undirected poles take the sign whose first nonzero coordinate is positive, with canonical exact zeros. Directed suture and material-edge operations keep their directed helper; declared chain orientation and side roles are unchanged. The trace is one
 circle when every vertex lies within the band of it. C6 is judged on the far plate's **total** frame relative to the
 carrier's, `F_carrier⁻¹ F_far` after the interval. Every trace vertex, carried by that rotation, must lie within the
 existing 64 ε band of the stored circle; on a trace that is not one circle, it must lie within the band of where it
@@ -374,7 +419,7 @@ refuses the first interval. Otherwise:
    later from a short pair of vertices, whose direction error grows as `ε/ℓ`.
 2. *Residual (C1).* At the start of the interval the contract's residual `r = ||A J - b|| / max |v_i - v_j|` must be
    within 1e-11. Its rows are the stored poles and `b` is each record's carrier velocity there relative to one plate
-   at the junction (the first by ID). That is the same residual in exact arithmetic, and it keeps the round-off at
+   at the junction (the least stored velocity triple, with a deterministic exact-zero representation on a complete numeric tie). That is the same residual in exact arithmetic, and it keeps the round-off at
    the scale of the relative velocities: with absolute velocities, a common rotation of every plate raised `b` and
    not the scale, and the Part 2 verifier found a slow T-junction refused at `9e-11` in the case's own rotated
    frame. The scale uses the plates' relative velocities, which is I03a's precedent and looser than the contract's
@@ -476,6 +521,46 @@ D1-b traversal retain their shared-old-corner construction.
 there (not accessed). M1 and the construction are derived here; they are not taken from plate-reconstruction
 software. The bounds proposal and the coordinator's approval record give the derivations and the approval's
 conditions.
+
+For same-carrier junction ends, retain each original segment's score, ordered
+endpoints and unit pole independently of output assignments. Score only the
+near-to-far candidate anew, then select among the same three conditioning
+candidates with physical position ties and the correct third-point band test.
+Reuse a selected original segment pole. Earlier output writes cannot change that
+retained segment data. Existing stored poles/frames are not rewritten. The
+coordinate-sign convention is frame-dependent; marginal bent traces,
+incompatible multi-end writes, event/path and mixed-generation grouping retain
+their qualification limits. Retained external qualification accepts all 20
+formation/stored-pole comparisons and 12 actually reached advanced-reader
+comparisons. Eight persisting/tilted comparisons have no advanced calls and
+remain partial; no carrier-frame transport or full-step/event proof follows.
+
+**Proposal and junction arithmetic order.** Used vertices follow their issued
+world-coordinate triples. An ordinary moved target is the least numeric proposal;
+only a complete vector tie uses its exact-zero representation. Spread compares
+every other proposal with that selected target. Seam overrides retain zero spread
+and analytic paths retain their own targets/residuals. At an advanced junction,
+adjacent physical end positions order groups, members, paired checks, matching
+least-squares rows/RHS, line crossings and outward scans. Newly computed exact
+zeros get one representation at their producer. Existing history, carrier/home
+priorities, ridge weights, solvers and closure bands are unchanged. Historical
+signed-zero/residual observations retain their individual scope. The selected
+retained external matrix accepts all 20 endpoint and returned-diagnostic
+comparisons through all six complete endpoint sections. It does not qualify
+carrier-frame transport, a persisted full step, analytic/event poles or mixed
+generation.
+
+**Differential/ALE pair orientation.** In the separate differential route,
+`integration_differential_ale` orients each complete opposite-sign angular pair
+so the physical +1 entry is primary. The original first encounter still schedules
+the pair. Lookahead, workers, the actual measure, represented-wall keys, observer
+and directed donors use that same orientation. All existing opposite pairs,
+same-sign multiplicity, unpaired processing and original-visit ownership handling
+remain. A same-shape adjacent voxel pair instead uses the lower indexed voxel's
+upper face; its ownership bookkeeping still precedes the measurement skip.
+Neither rule adds a refusal. Completion of the selected qualification remains
+unestablished; the historical visit counts and this source convention do not
+establish an actual angular/fixed-wall numerical result.
 
 #### Ridge-transform staircase seam extension (I04 repair)
 
@@ -1369,7 +1454,9 @@ and so its measured area can change by rounding (below). The bookkeeping that fo
   continues one plate, its frame and its total rotation, by a rule that does not depend
   on spelling:
   - for a ridge jump, the plate across the old ridge;
-  - otherwise, the larger plate by measured area, the first in identity order on a tie.
+  - otherwise, the larger plate by its exact rational piece-area account. A fresh
+    exact tie requires the prescribed event to name its continuation parent with
+    `tie_continuation_plate_id`. Rounded measured areas do not decide.
 
   The other plate's coordinates, and a retired ridge's vertices, are carried into that
   frame at the instant. New ridge records start with a frame of their own.
@@ -1553,7 +1640,6 @@ four latitude bands and two polar triangles each.
 - **Rate and range:** that S1(b) control uses `2e-4°`, twice historical S1's `1e-4°`. Its sweeps must be in C7's thin range; the v4 sweep-repair controls separately exercise thin, transitional and out-of-range rings. Reported earlier results do not establish the status of the current repair checks.
 - **Amounts:** the scaling of each thin face's term by its piece share is confirmed by the same ruling. |
 | Joint geometry commits ([`test_i03_events.py`](../tests/test_i03_events.py)) | **Round 1.** Two splits of disjoint plates that cut one record are refused before anything is applied, naming it (V1). Where the plates' measured areas tie, the merged plate continues the larger exact account whatever the names. In the ridge-jump control the grown plate turns after the jump, and every vertex of the slice follows it, not A-east. **Splits and merges.** A meridian split, and a split across the plate that cuts the ridge and the trench it meets, divide whole faces: geometry, pieces and every exact account are unchanged, lineage and sides are as declared, and restoration is exact. A merge unites whole faces and retires the suture; after motion, every vertex stays within 2e-12 rad of where it was. **Ridge jump.** At the end of an interval in which the ridge spread, it captures its slice, retires the old ridge, and lets the new ridge spread in the next interval. **Order.** Two disjoint events give one state in either supplied order and either application order. **Refused with their causes:** a shared plate, a standalone retirement, a record ending inside the plate, plates moving apart, reused or retired identities, plates without a common record, an incomplete split, another basis. An event interval up to step 256 commits, and one past it is refused when declared. **Through I02:** a joint proposal whose component fails commits nothing, and the parent then accepts a valid interval. An identical replay is idempotent, a changed one conflicts, and a repeated application is refused. A later event is evaluated on the committed state: the cascade refuses the split of a plate already merged. A joint demand beyond a finite stock refuses the interval and its event, while one side from each stock commits. A closed-sphere history of three intervals with a ridge jump covers the sphere once in every state, and its source, birth, sink and heat accounts stay separate, each matching its lune, with the exact identity. Save, reopen and continue through the jump in a new process reaches the uninterrupted identity. **Time and capture:** an event whose time is not its interval's end is refused; the ridge jump's slice keeps its pieces' bytes and its place as moved with A, then stays put with its new, still plate. **The I03.4 verifier's findings, fixed with tests that failed first:** a mesh change with a split or a merge in one interval restores, and through a reopened ledger continues; a new record is accepted whatever its name; an event on a plate another event creates is one joint proposal; malformed events are refused; a merged plate continues the larger plate, or for a jump the plate across, even when that one is smaller, with a non-identity frame carried exactly; **D7″:** the jump after the reviewed slow control is accepted, every face measured again within its bound and its allowance the exact change added to what the check allowed before; with the bound forged one ulp below a face's change, the jump is refused, and at the change exactly accepted; a strip 3.9–5.3 km wide above the C7 range, measured again after a merge, is held to `4 ε P R²` with no C7 term; over two merges that each measure the same faces again, an allowance grows only at the merges, by each exact change, and rides and a split carry it unchanged |
-| Execution identity ([`test_i03_identity.py`](../tests/test_i03_identity.py)) | the five I03 modules (`integration_sphere`, `integration_transfer`, `integration_bridges`, `integration_events`, `integration_junction_paths`) are in the package's source membership within its existing 512-file ceiling, and their source bytes and loaded code are part of the execution identity |
 
 Current repair coverage is located in
 [`test_i03_vertex_traversal.py`](../tests/test_i03_vertex_traversal.py)
@@ -1788,9 +1874,10 @@ adds nothing here. Its cost is one bound per face an event measures again: twelv
   - Junction reorganisation, generated events and a standalone retirement are refused.
   - A merged plate continues one plate's frame and total rotation:
     - for a ridge jump, the plate across the old ridge;
-    - otherwise the larger plate by its exact rational piece-area account, and on an exact tie the first in identity
-      order. That is a convention: on an exact tie it depends on the names, and on a near tie the exact accounts
-      themselves carry the rounding of the measures they were set from, so rotated axes may decide differently.
+    - otherwise the larger plate by its exact rational piece-area account. A fresh exact tie requires the prescribed
+      continuation parent. Stored steps with bare historical events still reproduce the first recorded parent under
+      full record and array verification. On a near tie the exact accounts themselves carry the rounding of the
+      measures they were set from, so rotated axes may decide differently.
   - Two splits that cut the same record in one interval are refused; the second belongs to a later interval.
   - A regional return commits only where the interval carried its faces whole, and only for faces whose cohorts it
     conserves exactly.
@@ -1971,9 +2058,10 @@ adds nothing here. Its cost is one bound per face an event measures again: twelv
   depend on them, would be accepted. Detecting that needs the intersections
   measured again on restore, which this version avoids so that a restore does not
   depend on the platform's GEOS build.
-- **Search is not sub-quadratic.** Changed faces are tested pairwise within a plate
-  after a bounding-cap test. A mesh change that replaces every face of a large plate
-  is quadratic in its face count.
+- **Dense searches can remain quadratic.** The mesh-change index eliminates
+  distant candidate visits when its boxes separate. Overlapping bounds, broad
+  donor caps or insufficient optional workspace can still require a full scan.
+  The accepted pairs and measured areas use the same predicates in both paths.
 - **Face count grows at ridges** by two faces per ridge segment and interval until a
   mesh change merges them.
 - **Each commit stores the whole endpoint geometry and all pieces.** Unchanged
@@ -2014,20 +2102,20 @@ changes with it.
 
 The 3 October K1-K5 follow-up also changes `integration_ledger.py` to preserve an
 explicit old-schema refusal cause. Its final bound source was recaptured as
-[finite-admission r8](../evidence/i01-finite-admission-r8.json); all five bounded
+[finite-admission r8](https://github.com/Atlantispy/atlas/blob/00b999430240365ba35af5640da940620ad8edc1/tectonics/evidence/i01-finite-admission-r8.json); all five bounded
 controls passed, reusing unchanged finite-strain-r5 and column-admission-r3
-prerequisites. [Workflow timing r9](../evidence/i02-workflow-timing-r9.json) renews
+prerequisites. [Workflow timing r9](https://github.com/Atlantispy/atlas/blob/00b999430240365ba35af5640da940620ad8edc1/tectonics/evidence/i02-workflow-timing-r9.json) renews
 whole-package source bindings after the final transfer, path and bridge repairs;
 its seven parity checks pass. Both predecessors remain unchanged and superseded.
 The later N1 change to `integration_transfer.py` (the named D1-b/D5 refusal)
-superseded timing r9 with [timing r10](../evidence/i02-workflow-timing-r10.json),
+superseded timing r9 with [timing r10](https://github.com/Atlantispy/atlas/blob/00b999430240365ba35af5640da940620ad8edc1/tectonics/evidence/i02-workflow-timing-r10.json),
 which also passes its seven checks; finite-admission r8 does not bind that file.
 That column timing is not a measurement of spherical transfer speed. The exact
 fallback comparison and its limitations are reported separately in section 11,
 with controls in [test_i03_sweep_repair.py](../tests/test_i03_sweep_repair.py).
 
-[Current evidence](../../docs/CURRENT_EVIDENCE.md) is the register of which records
-are current.
+The [archived evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+lists the historical receipts captured prior to #111.
 
 ## 14. Sources
 

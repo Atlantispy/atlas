@@ -48,8 +48,7 @@ This is an explicitly Atlas-selected extension, not an equation attributed to
 Becker and Fuchs. Constant-field, integral, positivity and modal-refinement checks
 support the operator. They do not prove realistic, grid-independent shear-band
 width in a coupled two- or three-dimensional model. See
-[damage regularisation](../../src/atlas_tectonics/damage_regularisation.py) and
-the [R3 verification entry point](../../tests/check_constitutive_r3.py).
+[damage regularisation](../../src/atlas_tectonics/damage_regularisation.py).
 
 ## 3. Calculate velocity and pressure from forces
 
@@ -121,7 +120,7 @@ The benchmark case definitions come from the
 Atlas's [diagnostic implementation](../../src/atlas_tectonics/convection_benchmark.py)
 and [assessment tests](../../tests/test_convection_assessment_r4_4.py) check the
 measurement machinery; they do not confer physical acceptance on a short run.
-The recorded [dev40 assessment](../../evidence/r4-4-dev40-numerical-assessment.md)
+The recorded [dev40 assessment](../OPTIMISATION_REFERENCE.md#adaptive-accuracy-and-assessment-limits)
 still reports an unresolved domain-RMS comparison. Nothing in this guide authorises
 another long run or describes this branch as completed planetary plate generation.
 

@@ -1,0 +1,158 @@
+# Shared engineering index
+
+Use this index to find an existing implementation before adding another. The links point to code in this checkout. Modules under `_private` support their owning implementation; their interfaces may change between releases.
+
+For worker admission, read the machine limits before selecting a width. Use the scheduling helpers once the width is known. For a stored result, establish its reuse boundary first. [Cache identities and lifetime](../tectonics/docs/OPTIMISATION_REFERENCE.md#cache-contract)
+
+## Examples from the code
+
+- The [fresh interval driver](../tectonics/src/atlas_tectonics/_private/integration/fresh_interval_driver.py) passes its machine reading, policy and stage to `launch_width`.
+- [Regional forcing](../tectonics/src/atlas_tectonics/regional/forcing.py) uses `angle_scalar_from_chords` when it already has the difference and sum vectors.
+- The [queue](../tools/runs/runq.py) uses the shared machine monitor and resource gate for admission.
+
+## Execution and resources
+
+| Task | Implementation |
+| --- | --- |
+| Choose a worker count within a booking | [`launch_width`](../shared/src/atlas_shared/machine/resources_gate.py), [`step_down`](../shared/src/atlas_shared/machine/resources_gate.py) |
+| Choose jobs now or keep a rolling batch | [`schedule`](../shared/src/atlas_shared/execution/schedule.py), [`Schedule`](../shared/src/atlas_shared/execution/schedule.py) |
+| Record stages or sample available RAM | [`collect`](../shared/src/atlas_shared/execution/profiling.py), [`checkpoint`](../shared/src/atlas_shared/execution/profiling.py), [`reading`](../shared/src/atlas_shared/machine/resources_monitor.py) |
+| Choose an exact arithmetic backend | [`select`](../shared/src/atlas_shared/exact/exact_arithmetic.py), [`_exact_runtime.py`](../tectonics/src/atlas_tectonics/_exact_runtime.py) |
+| Read usable cores or available memory | [`machine_cores`](../shared/src/atlas_shared/machine/resources_monitor.py), [`free_memory`](../shared/src/atlas_shared/machine/resources_monitor.py) |
+| Sample launch load or keep timing estimates | [`launch_load`](../shared/src/atlas_shared/machine/resources_monitor.py), [`Timings`](../shared/src/atlas_shared/machine/resources_monitor.py), [`use_store`](../shared/src/atlas_shared/machine/resources_monitor.py), [`save_store`](../shared/src/atlas_shared/machine/resources_monitor.py) |
+| Resolve the configured core or memory policy | [`setting`](../shared/src/atlas_shared/machine/resources_gate.py), [`run_cores`](../shared/src/atlas_shared/machine/resources_gate.py), [`pool_ceiling`](../shared/src/atlas_shared/machine/resources_gate.py), [`start_need`](../shared/src/atlas_shared/machine/resources_gate.py), [`limits`](../shared/src/atlas_shared/machine/resources_gate.py) |
+| Build a tectonics start gate | [`add_arguments`](../tectonics/src/atlas_tectonics/_private/integration/start_gate.py), [`admit`](../tectonics/src/atlas_tectonics/_private/integration/start_gate.py) |
+| Drive the profiler or inspect its saved output | [`Recorder`](../shared/src/atlas_shared/execution/profiling.py), [`start_stacks`](../shared/src/atlas_shared/execution/profiling.py), [`report`](../shared/src/atlas_shared/execution/profiling.py) |
+| Choose a saved profiling view | [`samples`](../shared/src/atlas_shared/execution/profile_reports.py), [`active`](../shared/src/atlas_shared/execution/profile_reports.py), [`check_share`](../shared/src/atlas_shared/execution/profile_reports.py), [`callers`](../shared/src/atlas_shared/execution/profile_reports.py) |
+| Write events to a run journal | [`open_run_log`](../shared/src/atlas_shared/execution/run_logging.py), [`RunLog`](../shared/src/atlas_shared/execution/run_logging.py) |
+| Key, lock or append saved stage results | [`producer_save_key`](../shared/src/atlas_shared/execution/save_points.py), [`runtime_compat_digest`](../shared/src/atlas_shared/execution/save_points.py), [`DirectoryLock`](../shared/src/atlas_shared/execution/save_points.py), [`plain_path`](../shared/src/atlas_shared/execution/save_points.py), [`FramedLog`](../shared/src/atlas_shared/execution/save_points.py) |
+| Choose an error base | [`AtlasError`](../shared/src/atlas_shared/errors.py), [`TectonicsError`](../tectonics/src/atlas_tectonics/_validation.py) |
+
+## Implementation patterns
+
+| Task | Implementation |
+| --- | --- |
+| Account for support workspace on fresh and restored transfer paths | [`_step_workspace`](../tectonics/src/atlas_tectonics/integration/transfer.py), [`reserve`](../tectonics/src/atlas_tectonics/integration/resources.py), [`try_reserve`](../tectonics/src/atlas_tectonics/integration/resources.py), [`reserve_budgets`](../tectonics/src/atlas_tectonics/integration/resources.py), [`_admit_budgets`](../tectonics/src/atlas_tectonics/integration/resources.py) |
+| Reuse a point pose inside one component-volume query | [`differential_geometry.py`](../tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py), [`_Charges`](../tectonics/src/atlas_tectonics/integration/geometry/wall_measures.py), [`_replay`](../tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py), [`measure_leaf`](../tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py) |
+| Carry a journal-local bytecode cache into child interpreters | [`worker_bootstrap.py`](../tectonics/src/atlas_tectonics/integration/parallel/worker_bootstrap.py) |
+| Clip an ordered convex 2D polygon against a half-plane | [`_clip2`](../tectonics/src/atlas_tectonics/integration/geometry/wall_measures.py), [`_wall_leaf`](../tectonics/src/atlas_tectonics/integration/geometry/wall_measures.py), [`wall_measures.py`](../tectonics/src/atlas_tectonics/integration/geometry/wall_measures.py) |
+| Project both exact radial shell cuts on one face | [`wall_measures.py`](../tectonics/src/atlas_tectonics/integration/geometry/wall_measures.py), [`_quadratic_radial_planes`](../tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py), [`_radial_planes_pair`](../tectonics/src/atlas_tectonics/integration/geometry/wall_measures.py) |
+| Cube an exact-grid pressure jet or construct exact pressure bounds | [`pressure_coupling.py`](../tectonics/src/atlas_tectonics/integration/coupling/pressure_coupling.py), [`_over`](../tectonics/src/atlas_tectonics/mechanics/pressure_midpoint_values.py) |
+| Offer and adopt funded work while the parent handles the rest | [`offer`](../shared/src/atlas_shared/execution/schedule.py), [`advance`](../shared/src/atlas_shared/execution/schedule.py), [`component_volume_auto.py`](../tectonics/src/atlas_tectonics/integration/geometry/component_volume_auto.py), [`endpoint_geometry_provider.py`](../tectonics/src/atlas_tectonics/_private/integration/geometry/endpoint_geometry_provider.py) |
+| Orient one decoded normal per plain heat incidence | [`mimetic_heat.py`](../tectonics/src/atlas_tectonics/integration/heat/mimetic_heat.py), [`restored_binding.py`](../tectonics/src/atlas_tectonics/_private/integration/heat/restored_binding.py) |
+| Publish ordered measurement-cache misses | [`storage.py`](../tectonics/src/atlas_tectonics/codecs/storage.py) |
+
+## Tectonics budgets and execution
+
+| Task | Implementation |
+| --- | --- |
+| Admit work against a byte ledger | [`WorkBudget`](../tectonics/src/atlas_tectonics/integration/resources.py), [`select_budget`](../tectonics/src/atlas_tectonics/integration/resources.py), [`reserve_budgets`](../tectonics/src/atlas_tectonics/integration/resources.py) |
+| Prevent a prepared operation from re-entering | [`_operation`](../tectonics/src/atlas_tectonics/integration/resources.py) |
+| Keep a result or failed frame funded | [`_retain_result`](../tectonics/src/atlas_tectonics/integration/resources.py), [`_retain_failure`](../tectonics/src/atlas_tectonics/integration/resources.py) |
+| Manage an owned charge or consumed stack | [`_retained_charge`](../tectonics/src/atlas_tectonics/integration/resources.py), [`_release_retained_charge`](../tectonics/src/atlas_tectonics/integration/resources.py), [`_close_consumed_stack`](../tectonics/src/atlas_tectonics/integration/resources.py) |
+| Set up an arena or report its accounting | [`_arena_init`](../tectonics/src/atlas_tectonics/integration/resources.py), [`_budget_statistics`](../tectonics/src/atlas_tectonics/integration/resources.py) |
+| Budget exact-integer scratch | [`_difference_bits`](../tectonics/src/atlas_tectonics/integration/resources.py), [`_integer_storage`](../tectonics/src/atlas_tectonics/integration/resources.py) |
+| Implement copy hooks for an already immutable value | [`_immutable_copy`](../tectonics/src/atlas_tectonics/integration/resources.py), [`_immutable_deepcopy`](../tectonics/src/atlas_tectonics/integration/resources.py) |
+| Poll for cancellation in the accepted input form | [`check_event`](../tectonics/src/atlas_tectonics/integration/resources.py), [`check_event_or_callable`](../tectonics/src/atlas_tectonics/integration/resources.py), [`_Cancellation`](../tectonics/src/atlas_tectonics/materials/constitutive_execution.py) |
+| Carry source identity or decide result reuse | [`ExecutionContext`](../tectonics/src/atlas_tectonics/integration/reuse.py), [`CachePolicy`](../tectonics/src/atlas_tectonics/integration/reuse.py), [`ReuseController`](../tectonics/src/atlas_tectonics/integration/reuse.py) |
+| Read an existing gate or wait for its publication | [`read_gate`](../tectonics/src/atlas_tectonics/_private/integration/geometry/reader_overlap_gate.py), [`wait_gate`](../tectonics/src/atlas_tectonics/_private/integration/geometry/reader_overlap_gate.py), [`admitted_before_gate`](../tectonics/src/atlas_tectonics/_private/integration/geometry/overlap_reader.py) |
+
+## Storage, heat and recovery
+
+| Task | Implementation |
+| --- | --- |
+| Store ordinary arrays or choose compression and chunking | [`ArrayStore`](../tectonics/src/atlas_tectonics/codecs/storage.py), [`storage_profile`](../tectonics/src/atlas_tectonics/codecs/storage.py) |
+| Open a sealed interval or seal a candidate | [`open_catalog`](../tectonics/src/atlas_tectonics/_private/codecs/interval_store_set.py), [`seal`](../tectonics/src/atlas_tectonics/_private/codecs/interval_store_set.py) |
+| Read catalogue metadata or publish a checked replacement | [`read_catalog`](../tectonics/src/atlas_tectonics/_private/codecs/interval_catalog.py), [`publish_catalog`](../tectonics/src/atlas_tectonics/_private/codecs/interval_catalog.py), [`relative_file`](../tectonics/src/atlas_tectonics/_private/codecs/interval_catalog.py) |
+| Replace an existing file durably or move to a fresh name | [`durable_replace`](../tectonics/src/atlas_tectonics/_private/integration/interval_admission.py), [`durable_move`](../tectonics/src/atlas_tectonics/_private/integration/interval_admission.py) |
+| Publish or traverse a segmented record | [`SegmentBackend`](../tectonics/src/atlas_tectonics/_private/codecs/segment_store.py), [`SegmentView`](../tectonics/src/atlas_tectonics/_private/codecs/segment_store.py) |
+| Encode a whole record or build it incrementally | [`RecordCodec`](../tectonics/src/atlas_tectonics/_private/codecs/record_tables.py), [`RecordBuilder`](../tectonics/src/atlas_tectonics/_private/codecs/record_tables.py), [`StreamingRows`](../tectonics/src/atlas_tectonics/_private/codecs/record_tables.py) |
+| Pack canonical JSON bytes into a compact record | [`compiled_record_codec.py`](../tectonics/src/atlas_tectonics/_private/codecs/compiled_record_codec.py) |
+| Stream canonical JSON from a packed in-memory record | [`compiled_record_emitter.py`](../tectonics/src/atlas_tectonics/_private/codecs/compiled_record_emitter.py), [`mesh_tables.py`](../tectonics/src/atlas_tectonics/_private/codecs/mesh_tables.py) |
+| Scan a canonical JSON byte stream for integer bit widths | [`compiled_width_scan.py`](../tectonics/src/atlas_tectonics/_private/integration/compiled_width_scan.py) |
+| Decode an in-memory PartitionV2 support without rendering its bytes | [`partition_native_patch.py`](../tectonics/src/atlas_tectonics/_private/integration/geometry/partition_native_patch.py) |
+| Serialise Numba disk-cache rebind, prewarm and load-only install | [`numba_cache.py`](../tectonics/src/atlas_tectonics/_private/numba_cache.py) |
+| Carry or traverse a packed record | [`RecordRef`](../tectonics/src/atlas_tectonics/_private/codecs/record_views.py), [`CompactRecord`](../tectonics/src/atlas_tectonics/_private/codecs/record_views.py), [`iter_state_cells`](../tectonics/src/atlas_tectonics/_private/integration/geometry/spatial_indexed_patch.py), [`differential_pressure.py`](../tectonics/src/atlas_tectonics/integration/geometry/differential_pressure.py) |
+| Bind historical file identity or classify a compact composite | [`_identity`](../tectonics/src/atlas_tectonics/_private/integration/historical_input_contract.py), [`is_compact`](../tectonics/src/atlas_tectonics/_private/integration/live_composite.py) |
+| Capture an exact byte stream | [`write_capture`](../tectonics/src/atlas_tectonics/_private/codecs/capture_store.py), [`CaptureReader`](../tectonics/src/atlas_tectonics/_private/codecs/capture_store.py) |
+| Fund heat blocks and total a caller inventory | [`total`](../tectonics/src/atlas_tectonics/_private/private_heat_decimal_sparse_core_r1.py) |
+| Hold a sealed file or contain a Windows process tree | [`acquire`](../tectonics/src/atlas_tectonics/_private/integration/sealed_guard_set.py), [`GuardSet`](../tectonics/src/atlas_tectonics/_private/integration/sealed_guard_set.py), [`WindowsJob`](../tectonics/src/atlas_tectonics/_private/integration/windows_workload_job.py) |
+
+## Validation, numbers and model helpers
+
+| Task | Implementation |
+| --- | --- |
+| Check an existing array or require a particular shape | [`finite_array`](../tectonics/src/atlas_tectonics/_validation.py), [`shaped_finite_array`](../tectonics/src/atlas_tectonics/_validation.py) |
+| Normalise direction rows | [`unit_rows`](../tectonics/src/atlas_tectonics/_validation.py) |
+| Freeze an array with the right layout | [`frozen_asarray`](../tectonics/src/atlas_tectonics/_validation.py), [`frozen_c_order`](../tectonics/src/atlas_tectonics/_validation.py), [`frozen_contiguous`](../tectonics/src/atlas_tectonics/_validation.py) |
+| Read an owner’s stored float64 array | [`_stored_array`](../tectonics/src/atlas_tectonics/_validation.py) |
+| Bound an encoded record or verify budget ancestry | [`bounded_record`](../tectonics/src/atlas_tectonics/_validation.py), [`within_budget`](../tectonics/src/atlas_tectonics/_validation.py) |
+| Reuse an existing owner thread check or coded refusal | [`_check_owner_thread`](../tectonics/src/atlas_tectonics/_validation.py), [`_coded_refusal`](../tectonics/src/atlas_tectonics/_validation.py) |
+| Require a condition or issue an already validated value | [`require`](../tectonics/src/atlas_tectonics/integration/resources.py), [`issue`](../tectonics/src/atlas_tectonics/integration/resources.py) |
+| Encode a canonical record or bind its bytes | [`canonical_json`](../tectonics/src/atlas_tectonics/integration/resources.py), [`json_sha256`](../tectonics/src/atlas_tectonics/integration/resources.py), [`record_id`](../tectonics/src/atlas_tectonics/integration/resources.py) |
+| Recognise or require a SHA-256 string | [`is_sha256`](../tectonics/src/atlas_tectonics/integration/resources.py), [`require_sha256`](../tectonics/src/atlas_tectonics/integration/resources.py), [`resources.py`](../tectonics/src/atlas_tectonics/integration/resources.py) |
+| Solve an existing banded system | [`banded_solvers`](../tectonics/src/atlas_tectonics/_validation.py) |
+| Subtract using the supplied arithmetic or get binary64 quanta | [`_arithmetic_sub`](../tectonics/src/atlas_tectonics/_validation.py), [`_float_quanta`](../tectonics/src/atlas_tectonics/_validation.py) |
+| Compute a rational dot product | [`_dot_exact`](../tectonics/src/atlas_tectonics/mechanics/_mimetic_enclosure.py) |
+| Combine pressure interval operands | [`_add`](../tectonics/src/atlas_tectonics/mechanics/pressure_midpoint_values.py), [`_minus`](../tectonics/src/atlas_tectonics/mechanics/pressure_midpoint_values.py), [`_mul`](../tectonics/src/atlas_tectonics/mechanics/pressure_midpoint_values.py), [`_scale`](../tectonics/src/atlas_tectonics/mechanics/pressure_midpoint_values.py) |
+| Round a pressure interval outward to a dyadic grid | [`_dyadic_outward`](../tectonics/src/atlas_tectonics/mechanics/pressure_midpoint_values.py) |
+| Read edge, side or vertex topology | [`edge_count`](../tectonics/src/atlas_tectonics/plates/boundaries.py), [`vertex_count`](../tectonics/src/atlas_tectonics/plates/boundaries.py), [`edge_vertices`](../tectonics/src/atlas_tectonics/plates/boundaries.py), [`side_regions`](../tectonics/src/atlas_tectonics/plates/boundaries.py) |
+| Release a geometry index | [`close`](../tectonics/src/atlas_tectonics/planet/geometry_index.py) |
+| Push-stream and hash a `RecordRef` / `_ObjectRecordRef` without intermediate `iter_json` chunk leases | [`_feed_json`](../tectonics/src/atlas_tectonics/_private/codecs/record_views.py) |
+| Turn an exact backend result already in lowest terms into a `Fraction` without a second gcd | [`reduced_fraction`](../shared/src/atlas_shared/exact/exact_arithmetic.py) |
+| Check polygon parcels or enter a prepared deformation query | [`_check_parcel_overlap`](../tectonics/src/atlas_tectonics/plates/deformation_network.py), [`_query`](../tectonics/src/atlas_tectonics/plates/deformation_network.py) |
+| Read a deformation result | [`deformation_gradient`](../tectonics/src/atlas_tectonics/plates/deformation_network.py), [`jacobian`](../tectonics/src/atlas_tectonics/plates/deformation_network.py), [`descriptor`](../tectonics/src/atlas_tectonics/plates/deformation_network.py) |
+| Read planar material fields | [`descriptor`](../tectonics/src/atlas_tectonics/plates/transform.py), [`enthalpy_j`](../tectonics/src/atlas_tectonics/plates/transform.py), [`mass_kg`](../tectonics/src/atlas_tectonics/plates/transform.py), [`volume_m3`](../tectonics/src/atlas_tectonics/plates/transform.py) |
+| Read extension support at face centres | [`face_centre_response`](../tectonics/src/atlas_tectonics/crust/extension_support.py) |
+| Release a prepared rheology, spreading or erosion owner | [`close`](../tectonics/src/atlas_tectonics/materials/constitutive_execution.py), [`close`](../tectonics/src/atlas_tectonics/spreading/spreading.py), [`PreparedErosion.close`](../tectonics/src/atlas_tectonics/surface/erosion.py) |
+| Read spreading mass or cooling depth edges | [`accounts_kg`](../tectonics/src/atlas_tectonics/spreading/spreading.py) |
+| Enter a native Stokes operation | [`_native_operation`](../tectonics/src/atlas_tectonics/mechanics/stokes_execution.py) |
+
+## Public development and verification
+
+| Task | Implementation |
+| --- | --- |
+| Create a public development environment or inspect capabilities | [`develop.py`](../tools/develop.py) — `bootstrap` or `doctor` |
+| Bind changed development source or verify an existing binding | [`develop.py capture` or `check`](../tools/develop.py) |
+| Run a public test profile with an exact binding | [`develop.py`](../tools/develop.py) — `test --binding BINDING --profile PROFILE` |
+| Run the documented quick suite or a caller-selected unittest group | [`run_tests_parallel.py`](../tools/run_tests_parallel.py) |
+| Compare saved parallel test summaries | [`run_tests_parallel.py`](../tools/run_tests_parallel.py) — `--compare A B` |
+| Find affected tests or check a scratch patch | [`test_impact.py`](../tools/test_impact.py) (`select`, `record`), [`verify_candidate.py`](../tools/verify_candidate.py) |
+| Run the pre-commit checks or a particular check | [`check_before_commit.py`](../tools/check_before_commit.py), [`check_public_paths.py`](../tools/check_public_paths.py), [`check_tectonics_environment.py`](../tools/check_tectonics_environment.py) |
+| Check one-cell finite-stock adoption | [`e4_collar_finite_adoption.py`](../tools/e4_collar_finite_adoption.py) |
+
+## Published sphere formulas
+
+| Task | Implementation |
+| --- | --- |
+| One unsigned minor-arc angle from two directions | [`angle_scalar`](../shared/src/atlas_shared/formulas/sphere.py), [`precursor_sampling.py`](../tectonics/src/atlas_tectonics/crust/precursor_sampling.py) |
+| One unsigned angle with difference and sum already computed | [`angle_scalar_from_chords`](../shared/src/atlas_shared/formulas/sphere.py), [`spherical_geometry.py`](../tectonics/src/atlas_tectonics/planet/spherical_geometry.py) |
+| Many unsigned directions with broadcast-compatible operands | [`angle_array`](../shared/src/atlas_shared/formulas/sphere.py), [`family.py`](../tectonics/src/atlas_tectonics/integration/family.py), [`transfer.py`](../tectonics/src/atlas_tectonics/integration/transfer.py) |
+| Many unsigned angles with both chord arrays ready | [`angle_array_from_chords`](../shared/src/atlas_shared/formulas/sphere.py), [`family.py`](../tectonics/src/atlas_tectonics/integration/family.py) |
+| Driving moment with the caller’s cross product ready | [`angle_driving_cross`](../shared/src/atlas_shared/formulas/sphere.py), [`driving.py`](../tectonics/src/atlas_tectonics/integration/coupling/driving.py) |
+| Voronoi family edge whose construction can switch at 120 degrees | [`angle_family_cross`](../shared/src/atlas_shared/formulas/sphere.py), [`family.py`](../tectonics/src/atlas_tectonics/integration/family.py) |
+| Reference ring or endpoint arcs that determine sample count or placement | [`angle_ring_sampling_cross`](../shared/src/atlas_shared/formulas/sphere.py), [`reference_dataset.py`](../tectonics/src/atlas_tectonics/plates/reference_dataset.py) |
+| Plain longitude and latitude in radians | [`lonlat_cartesian`](../shared/src/atlas_shared/formulas/sphere.py), [`reference.py`](../tectonics/src/atlas_tectonics/plates/reference.py) |
+
+## Execution, geometry and heat callers
+
+| Task | Implementation |
+| --- | --- |
+| Select or execute a worker policy | [`ExecutionPolicy`, `KernelExecutor`](../tectonics/src/atlas_tectonics/integration/parallel/execution.py) |
+| Hold a parallel session across batches | [`BatchParallelSession`](../tectonics/src/atlas_tectonics/integration/parallel/dispatch.py) |
+| Resume a completed endpoint query | [`EndpointCheckpoints`](../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py) |
+| Decide a side or orientation with filtered predicates | [`orientation2d`, `plane_side`](../tectonics/src/atlas_tectonics/integration/geometry/filtered_predicates.py) |
+| Compute deterministic three-vector dot products, norms and chart transforms | [`_dot3`, `_dots3`, `_norm3`, `_transform3`](../tectonics/src/atlas_tectonics/planet/spherical_geometry.py) |
+| Compute paired heat dot products | [`pair_dots`](../tectonics/src/atlas_tectonics/_private/integration/heat/compiled_dot.py) |
+| Track heat workspace within a process | [`open`, `scope`, `tick`](../tectonics/src/atlas_tectonics/_private/integration/heat/process_meter.py) |
+| Select the cold heat bridge | [`selected`](../tectonics/src/atlas_tectonics/_private/integration/heat/cold_bridge.py) |
+| Construct the heat arithmetic owner and getter envelope | [`getter_envelope`, `Arithmetic`](../tectonics/src/atlas_tectonics/_private/integration/heat/finish_entry_arithmetic.py) |
+| Observe heat assembly | [`configure_assembly_observer`](../tectonics/src/atlas_tectonics/_private/integration/heat/functionals_parallel.py) |
+| Sum exact rational terms with bounded live partials | [`tree_sum`](../tectonics/src/atlas_tectonics/_private/integration/heat/finish_arithmetic.py) |
+| Charge a child geometry arena | [`_ChildArena`](../tectonics/src/atlas_tectonics/integration/geometry/volume_bounds.py) |
+| Read the stored exterior deviation | [`_stored_deviation`](../tectonics/src/atlas_tectonics/integration/coupling/exterior_mesh.py) |
+| Restore heat state from a retained binding | [`restore`](../tectonics/src/atlas_tectonics/_private/integration/heat/restored_binding.py) |
+| Restore from the RAM context | [`restore`](../tectonics/src/atlas_tectonics/_private/integration/heat/restored_binding_ram_context.py) |
+| Restore through RAM recovery | [`restore`](../tectonics/src/atlas_tectonics/_private/integration/heat/restored_binding_ram_recovery.py) |
+| Inventory a chain tree, digest it or find the live checkpoint | [`tree_inventory`, `tree_digest`, `live_checkpoint`](../tools/runs/iv1_chain.py) |
+| Select a tracked worker and admit a queue ticket | [`worker_ticket`, `cmd_run`](../tools/runs/runq.py) |

@@ -1,6 +1,8 @@
 # I05a: complete material records, heat on the moving sphere, current properties
 
-**I05a candidate; coordinator verification pending; not accepted.** WORKING NON-CANON.
+This document owns the I05a method and its limits.
+[Current state](../../docs/CURRENT_STATE.md#current-delivery-and-acceptance)
+owns delivery and acceptance; the substeps below are scope, not a dispatch list.
 
 I05 owns what an I03 cohort's history reference stands for, and how heat, properties, bonds and stress or stretch
 evolve on the moving spherical network. I05a covers three substeps:
@@ -467,6 +469,14 @@ faces meet in one receiver. Increments take five values per interval, by a deter
 - **Regional returns** carry no rows, so per-piece content cannot follow them. They refuse `unsupported`; this is an
   I07 requirement.
 
+For each heat operation, its own area vector chooses the same physical remainder
+recipient used by its stock split. The nonwinner's forward bound is the half-ULP
+of its already booked share, including sink shares; the winner receives the exact
+sum of those bounds. Motion, mesh, retained birth, mechanical deposition and
+conduction keep separate vectors and matching bounds. Mechanical deposition forms
+its immutable vector once per piece, while each patch keeps its own amount and
+bound. This source wiring does not establish tied outcomes for every I05 advance.
+
 **Checks** (`test_i05_transport.py`):
 - rigid and stationary cases change nothing;
 - a heated plate between a ridge and a trench keeps its riding bytes, born pieces take their column's exact heat, and
@@ -495,6 +505,35 @@ faces meet in one receiver. Increments take five values per interval, by a deter
 ## 6. Heat (I05.2)
 
 **`integration_thermal.conducted`** implements R-1 to R-3 (§2).
+
+In the working snapshot, the direct piece stability loss, direct piece signed
+lateral power and patch stability loss each reduce their original rounded
+terms. The existing conductance and temperature producers supply the operands.
+Each direct contact forms one rounded `g * temperature_difference` and
+contributes that value and its negative to the two endpoint rows.
+
+The reduction uses a finite `math.fsum` result when available. If a finite row
+needs the exceptional path, the complete saved row is summed as signed integers
+in units of `2^-1074` and projected once to binary64 with ties to even. Where
+applicable, the final NumPy scaling or addition of the original opposing
+infinities carries the existing overflow or invalid policy. Producer errors
+occur at their original point. The projected positive loss enters the existing
+`dt * loss / capacity` stability test. Patch energy transfers retain the
+existing exact Fraction bookings with equal and opposite signs.
+
+For direct nonphysical columns with radiogenic heating and no mechanical heating,
+a non-finite signed power projection raises the existing `ThermalRefused`
+with code `unsupported` and no detail before a heat consumer uses it.
+Before allocating the reduction buffers, the step books its incremental
+workspace on the caller's budget. The allowance grows with pieces, layers and
+contact incidences. With contacts, the piece path counts these dimensions
+once and supplies the resulting integer loss and flux allowances to their
+workspace calls. The loss check and every flux substep select the current
+budget and make their own reservations. The patch path computes its own
+loss allowance at the stability check. Calls without contacts use no
+lateral workspace. The workspace covers the stability decision or last
+use of the flux. An original failure traceback keeps the charge for the
+workspace it retains.
 
 **Occupied-material means:**
 - `occupied_mean` and `face_mean` average over occupied pieces only, each at its own state, so the result is the
@@ -531,10 +570,13 @@ faces meet in one receiver. Increments take five values per interval, by a deter
 ## 7. Properties (I05.3)
 
 **P1** (`moving_columns`). This is the I04/I05 port record's P1 on the trace support.
-- **Header.** It names this state, its network, frame and datum, with `endpoint_s = interval[2] =` the state's own
-  time and `interval[0] =` its step.
-  - An endpoint or interval other than the state's own refuses `unsupported`, with I04's evaluation label.
-  - Another parent state, network, frame, parameter or datum refuses `stale identity`, with that field as detail.
+- **Header.** Part A names this state, its network, frame and datum, with
+  `endpoint_s = interval[2] =` the state's own time and `interval[0] =` its step.
+  The coupled I04b route instead names the interval's parent as `parent_state_id`
+  and binds the candidate endpoint through its network and `moving_id`, with
+  `endpoint_s = interval[3] =` the state's time and `interval[1] =` its step.
+  - An endpoint matching neither supported start nor end refuses `unsupported`, with I04's evaluation label.
+  - A foreign parent on the start route, or a foreign network, frame, parameter or datum, refuses `stale identity`, with that field as detail.
 - **Provenance.** P1 and P2 are issued with `parameter_id` the `moving_id` they are computed from. A header naming
   another moving state refuses `stale identity` (detail `parameter_id`), so columns from two moving states cannot pass
   as one.
@@ -547,6 +589,12 @@ faces meet in one receiver. Increments take five values per interval, by a deter
 - **Layers**, bottom to top: current thickness; the cohort's fixed `ρ_ref` and `α`; the sublayer's finite-volume mean
   temperature as both boundary temperatures. This is the piecewise-constant case of the `I01_GPE` representation.
 - **Mixed faces: `fv-cell-mean`** (amendment of 4 October 2026, recorded in `I04_I05_PORTS.md`).
+  - **Source route.** This automatic labelled-mean rule describes the primary
+    `tectonics/src` implementation. The composed-r2 successor defaults to exact
+    trace extraction (`allow_cell_mean=False`) and requires explicit
+    `allow_cell_mean=True` for this approximation. Published composed I04 feedback
+    uses material-resolved traces with the exact default; a legacy cell-mean
+    control must opt in. See the [shared port record](I04_I05_PORTS.md#d-p2-mapping-i04-supports-to-i05-material-points).
   - **When admitted.** A face holding several pieces is admitted only when every piece has bitwise-equal layer
     structure: the same material, phase, `ρ_ref`, `α` and `cp` per sublayer, and identical tuples of sublayer
     thicknesses and depths, not equal within a tolerance. The thickness tuple is compared as well as the depths
@@ -786,8 +834,10 @@ checks look it up in `sys.modules`.
 
 ## 11. Results
 
-These were executed in the scratch candidate on Windows/CPython 3.12.14, 4 October 2026. They are candidate results,
-not acceptance. The focused counts:
+These were executed in the scratch candidate on Windows/CPython 3.12.14,
+4 October 2026. These are the dated candidate results; the subsequently reviewed
+and integrated bounded route is recorded in [current state](../../docs/CURRENT_STATE.md).
+The focused counts:
 
 | Module | Tests |
 | --- | --- |
@@ -799,8 +849,8 @@ not acceptance. The focused counts:
 | `test_i03_history_split` | 10 |
 
 All passed. Every test of the I01–I05 regression set also passed, the 2 historical I03 expected failures apart. The
-evidence register is affected only as ruled: two receipts go historical, with successors to capture after
-acceptance.
+affected receipt succession is archived in the [evidence guide at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md).
+The candidate counts are not a new run or a current-source receipt.
 
 ## 12. Limits and what remains
 
@@ -832,7 +882,8 @@ acceptance.
   - `I01_CLOSURE_MATRIX.md` (CM-02, CM-05 to CM-08, MC-01, MC-04, MC-06, IN-02/04/05/06);
   - `I01_LATERAL_HEAT.md`, `I01_BASAL_CLOSURE.md`, `I01_SEPARATION_FEASIBILITY.md`, `I01_ELASTIC_MEMORY.md`,
     `I01_BREAKUP_CLOSURE.md` and `I01_WEAKENING.md`;
-  - `W03_THERMAL_COLUMNS.md`, `W03_COMPACTION.md`, `W06_COOLING.md` and `W07_HETEROGENEOUS_THERMAL.md`;
+  - `W03_THERMAL_COLUMNS.md`, `W03_COMPACTION.md`, `W06_COOLING.md` and the former `W07_HETEROGENEOUS_THERMAL.md` (now
+    [W07 Step 3](W07_REGIONAL_SOLVER.md#w07-step-3--heterogeneous-and-thermal-mechanics));
   - `I03_SPHERICAL_NETWORK.md` and `I04_I05_PORTS.md`;
   - Droniou (2014) and Fazio–LeVeque, as cited by `I01_LATERAL_HEAT.md`.
 - **Newly consulted:** the FiPy official documentation (§2 R-1).

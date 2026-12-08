@@ -294,10 +294,9 @@ No ASPECT run, installation or copied code.
 
 ## 10. Results
 
-The coding handoff was prepared without execution. The coordinator runs the
-focused tests and the bounded campaign before accepting this closure; consult the
-[current evidence register](../../docs/CURRENT_EVIDENCE.md) for any reviewed
-receipt. Keeping results there avoids editing this source-bound document after a run.
+Historical review receipts and the retired [evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+left this branch in #111; active execution status lives in [CURRENT_STATE](../../docs/CURRENT_STATE.md).
+Keeping results outside keeps this source-bound specification clear of post-run edits.
 
 ## 11. Limitations
 
@@ -317,16 +316,10 @@ From the repository root, with the existing compatible scientific environment:
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_finite_strain.py -v
-python -B tectonics/tools/check_i01_finite_strain.py --output NEW_PATH.json
 ```
 
-The exclusive-create receipt binds, before and after execution, the four new
-files, the package solver module, the retained tools, cases and package modules
-listed in the tool, and the thermomechanical, column-heat and motion-coupling
-receipts that the tool pins, which must equal their accepted SHA-256 values. The
-designated successors for the package-owned code are
-`i01-thermomechanical-motion-r5`, `i01-column-heat-r6` and `i01-motion-coupling-r4`;
-each is evidence only once captured, reviewed and listed as current in the
-[evidence register](../../docs/CURRENT_EVIDENCE.md). Timings
-exclude imports; the cooperative budget is 120 s after them. The reuse
-comparison is one matched observation, not a generator forecast.
+(The standalone `check_i01_finite_strain.py --output` receipt CLI and its
+historical receipt-hash guards were retired in #111; helper functions and unit
+tests remain active. Historical prerequisite receipts `i01-thermomechanical-motion-r5`,
+`i01-column-heat-r6` and `i01-motion-coupling-r4` are archived in the
+[retired evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md).)

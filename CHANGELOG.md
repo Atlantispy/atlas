@@ -1,0 +1,1845 @@
+# Changelog
+
+Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
+review and scientific acceptance are separate outcomes. No entry claims acceptance.
+
+## 0.1.0.dev228 - 2026-12-08
+
+- Bump `atlas-tectonics` to `0.1.0.dev228` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Select the fixed interval-1 END provider only when `ATLAS_REAL_INPUT_QUALIFICATION` declares the qualification world (`run_fresh_interval.py`); any other fresh world's interval 1 takes the standard geometry path, as later intervals do.
+- Bind that provider to the `landing-gp-correspondence-r2` table, re-keyed from r1 for the dev226 root identities (82 of its 847 keys, all ridge-birth cells, renamed; the other 765 unchanged; every non-identity support and component field equal to the r1 operands), and refuse a live interval other than the one it was keyed for (`endpoint_factory.py`, `endpoint_geometry_provider.py`).
+- Look up each booked cell's stored total before its bounds and pieces are built, naming a missing cell (`endpoint_support_pieces.py`); add `test_endpoint_support_pieces_stale_totals.py` and `test_endpoint_factory_interval.py` (interval refusal and route selection).
+
+## 0.1.0.dev227 - 2026-12-08
+
+- Bump `atlas-tectonics` to `0.1.0.dev227` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Route 3-vector norms and dot products in `tectonics/tools/run/new_world_arcs.py` (`_arc_frame`, `_parameter`, `_edge_partition`) through the shared BLAS-independent `spherical_geometry` helpers (`_dot3`, `_dots3`, `_norm3`), evaluate coincident arc endpoints with the crossing branch's exact rational endpoint rules and two-span branch-cut unwrapping without `2*pi` round-trip drift, add rotated, tilted and branch-cut coincident regression checks in `test_new_world_arcs.py`, and compare `gradient_s[:, 0]` directly to `delta/40000.` in `test_new_world_native.py` without non-power-of-two round-trip loss.
+- Update `test_optimisation_kernels.py` to match the `math.hypot` / `math.sumprod` scalar expressions in `spherical_geometry._chart_basis` and `_ring_area` and add direct bit-equivalence controls for `_dot3`, `_dots3`, `_norm3` and `_transform3`.
+- Update `thin_merge.advance_deg` from `5e-05` to `3e-05` (with updated `expects` and `revision` note) in `tectonics/cases/i03_controls_v2.json` and `tectonics/src/atlas_tectonics/_fixtures/cases/i03_controls_v2.json` so the merged strip matches the documented ~3 m width and keeps its pre-C7 discrepancy (`1.03e-11`, backed by 80-digit `mpmath`) above `1e-12` under extended-precision `_ring_area`.
+
+## 0.1.0.dev226 - 2026-12-08
+
+- Bump `atlas-tectonics` to `0.1.0.dev226` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Add shared BLAS-independent extended-precision 3-vector helpers (`_dot3`, `_dots3`, `_norm3`, `_transform3`) in `planet/spherical_geometry.py` using `math.sumprod` on native Python floats and `math.hypot`, and route `_chart_basis`, `SphericalChart._project`, `SphericalChart._unproject` (including `math.hypot` normalisation), `_ring_area`, and the spherical geometry/history sites in `integration/geometry/sphere.py` and `integration/transfer.py` through them.
+- Repin `SplitTests.plain.map.map_id` in `test_i03_history_split.py` from `6400d2a45397223a235f09ae6d42408cf97a7a5fa11724df2b9e30b90a47b105` (OpenBLAS SkylakeX kernel) to `4c097fd653fb943d74449b9238a399ebcaff1aaaf93f51b2d9d5447558876974` (identical locally across `SKYLAKEX`, `ZEN`, `HASWELL`, and `PRESCOTT`; L1 face-area error on the 36 moved `sector6` faces against an 80-digit `mpmath` spherical-area reference drops from `0.0558 m²` SkylakeX / `0.0463 m²` Zen to `0.0425 m²`).
+- Update `MergeTieTests` (`test_i03_events.py`) and `merge_tie` in `i03_controls_v3.json` to construct the exact booked-account tie from the actual post-move hemisphere gap independently of production `_exact_areas` and to set the unequal-account discriminator at runtime against whichever parent rounded `plate_area_m2` favours.
+
+## 0.1.0.dev225 - 2026-12-08
+
+- Bump `atlas-tectonics` to `0.1.0.dev225` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Restore the `S_ISLNK` / Windows reparse-point (`0x400`) refusal in `codecs/storage.py:_path` so linked store paths are rejected before opening SQLite.
+- Pin `initial_ceiling` to `2` in `test_schedule_parent_reasons.py` for the kept-worker check so the test stays host-core-count independent on 2-physical-core CI runners.
+
+## 0.1.0.dev224 - 2026-12-08
+
+- Bump `atlas-tectonics` to `0.1.0.dev224` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Share `_CompiledPackState` in `compiled_record_codec.py` between `pack_canonical_bytes` and a compiled `RecordBuilder` backend opted into explicitly (`pure_json=True`) by `PartitionV2Builder` and `CellSink`, preserving the unchanged Python `_Builder` route for general callers and matching `ContractError` refusals on both enabled and disabled paths.
+- Carry optional funded trusted support digests from `PartitionV2Builder.finish` into `PartitionV2._validate_domain` (falling back to ordinary validation on decline or external records), and check `NUMBA_DISABLE_JIT` before optional Numba imports when wiring/clearing both codec hooks.
+
+## 0.1.0.dev223 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev223` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Extract reusable `_ArraysEmitter` in `compiled_record_emitter.py`, refactor `emit_memory_record_to_sink` onto it, scope scratch-backed chunk `memoryview` slices across sink calls, and expose `emit_memory_record_to_sink.open_hasher` for streaming canonical hashing of in-memory packed records.
+
+## 0.1.0.dev222 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev222` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Decode in-memory partition supports once, straight from their columns, with identical meshes: `partition_native_patch.MemoryDecoder` builds each support's row and its exact decoded capacity without rendering canonical bytes to parse them again, admitting every token, shape and integer before building it. `differential_mesh` feeds these supports to the witness-grid and support-cell passes. `ComponentVolumeQueries` adopts the row's live charge in place of a second decoded-input reservation only when that charge also binds its budget, and keeps it on the query's failure owner. `v2_mesh_inventory` reads in-memory partitions in place, with the same header bounds and errors. Parallel endpoint lookahead retains the same compact handles. On the saved IV2 partition the support inventory takes 0.07 s instead of 8.4 s; on a shared host the witness grid took 54.7 s instead of 69.2 s and support cells 20.9 s instead of 29.8 s. Geometry id, bytes and peak funding are unchanged, and nothing is left reserved.
+
+## 0.1.0.dev221 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev221` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Add a cache-locked compiled canonical-JSON width scanner (`atlas_tectonics._private.integration.compiled_width_scan.CompiledStreamScanner`, installed by `run_fresh_interval._compiled_width_scan_route` via shared `numba_cache`, with constructor allocation refusal handled cleanly in `width_gate.OptionalScan` and `ATLAS_WIDTH_SCAN_*` stripped by `worker_bootstrap.clean_child_env`), reuse `record_views._compiled_memory_emitter` behind an optional pre-admitted output lease in `mesh_tables._shared_bytes`, and coalesce `mesh_tables._input_stream` chunks up to `_SUPPORT_CHUNK`. On saved dev220 graphs, standalone `mesh_tables.pack_mesh` runs in 3.24 s instead of 9.14 s (IV1, 2.82x) and 2.78–3.42 s instead of 20.45–30.31 s (IV2, 7.36–8.85x) with exact geometry IDs, `OptionalScan` counts, and `reserved_bytes == 0`.
+
+## 0.1.0.dev220 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev220` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Compile the heat support plan and screen, with identical results: new `_private/compiled_heat_support.py` computes `_pooled_plan`'s width plan and every binary64 distance lower bound of a face in one Numba pass, entered only when a closed-form width bound proves int64 safe. The observation pool keeps its compiled inputs in stdlib arrays built before a heat worker reports ready; each face admits its lower-bound array before building it and its list only after the face total is admitted. `run_fresh_interval` warms the shared `numba_cache` once and heat workers load it locked on their first face; `ATLAS_HEAT_SUPPORT_CACHE=off` or `NUMBA_DISABLE_JIT=1` keeps the Python plan without importing Numba. Saved dev213 inputs: the plan and screen take 3.7 s instead of 277.7 s over IV1's 7,663 faces and 5.2 s instead of 429.4 s over IV2's 9,491, with no mismatch.
+
+## 0.1.0.dev219 - 2026-12-07
+
+- Stream canonical JSON from packed in-memory records through the shared Numba cache. On saved interval inputs with width scanning enabled, composite and row seals matched exactly. Sealing took 1.16 s versus 12.89 s for IV1 and 2.65 s versus 42.48 s for IV2.
+
+## 0.1.0.dev218 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev218` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Add a shared process-wide Numba disk-cache lock and lifecycle module (`atlas_tectonics._private.numba_cache`, shared by `compiled_leaf_limbs`, `compiled_leaf_jets`, and compiled record codecs) and a single-pass compiled canonical-JSON-bytes packer (`atlas_tectonics._private.codecs.compiled_record_codec.pack_canonical_bytes`) wired pack-first in `joined_consumer.finish` with pre-bind `MemoryLimitError` fallback and matched working-buffer lifetimes. On saved dev213 graphs, end-to-end `joined_consumer.finish` runs in 31.6 s instead of 72.3 s (IV1, 2.29x) and 75.9 s instead of 205.7 s (IV2, 2.71x) with exact seals and `reserved_bytes == 0`.
+
+## 0.1.0.dev217 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev217` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Resolve start-touching moving-interface ray coincidences under rotated poses (`moving_interface_moments.py`, `tectonics/docs/how-it-works/06-physical-integration.md`): canonical `SO(3)` ray-turn reduction, certified nondegenerate face-basis checks, explicit basis pairing for coincident cuts, and negative-lookup caching restore exact `t = 0` sign resolution across rotated poses without touching `compiled_leaf_jets.py` or the native Rust ABI. On saved dev213 contacts, all 620 IV1 Taylor attempts are bit-for-bit identical (666 -> 666 leaves), and all 1,864 IV2 multi-leaf attempts drop from 49,039 to 2,244 leaves (-95.4%) and 82.89e9 to 2.96e9 work units (-96.4%) with 0 refusals and 0 bounds outside baseline (22 exact, 1,842 strictly tighter within 1.195e-24 m^3).
+
+## 0.1.0.dev216 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev216` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Speed up the LOW heat predictor's exact arithmetic, with identical results: `finish_arithmetic.tree_sum` adds exact rationals in halves, depth first; `endpoint_assembly._assemble` sums each operator and wall entry's exact terms once and rounds with `rational_decimal_kernel.dec`; `low_geometry_kernel.ledger` computes conducted transfers in the selected backend's rationals (Fractions on the Python route); `private_heat_low_solver_kernel_r5` builds each cell's net face transfer once for both residuals and tests the residual target cell by cell; `paired_global_balance` sums exterior transfers with `tree_sum`. On the saved dev213 inputs `LOW.solve` takes 11.3 s instead of 29.2 s (IV1) and 23.6 s instead of 77.6 s (IV2).
+
+## 0.1.0.dev215 - 2026-12-07
+
+- Construct prescribed-power heat face rows in the caller. Workers still receive the boundary geometry needed to reconstruct other faces. On the mixed 36-face grid, workers handled 24 faces and the complete ordered results matched serial reconstruction.
+
+## 0.1.0.dev214 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev214` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Share exterior-wall constraint facts across supports (`differential_ale.py`): `_literal` reuses error-free facts by constraint DAG node and plate rotation, resolving each constraint field once; facts that hold an error stay per literal. The `field` and `node` tables are funded in 256 KiB chunks (cap 32 MiB) on the pass budget, a declined chunk only stops further sharing, and the funding is released on normal, error and failed-cleanup exits. On the saved dev213 partitions, wall events plus interface groups take 0.73 s instead of 8.11 s (IV1) and 2.97 s instead of 36.80 s (IV2), with identical events and groups.
+
+## 0.1.0.dev213 - 2026-12-07
+
+- Bump `atlas-shared` to `0.1.21` and `atlas-tectonics` to `0.1.0.dev213` (`shared/pyproject.toml`, `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Fix the moving-interface parallel scheduler stall (`selection.py`, `atlas_shared.execution.schedule.py`): remove `KEPT_INTERFACE_BATCH_JOBS = 128` and `_batch_jobs()` so kept interface passes use `policy.batch_jobs` (`512`), replace `_Window.added`'s generator with an explicit loop, raise `_has_room`'s timed-handback answer ceiling to `max(2*workers*limit, horizon)` with `min(limit, max(1, limit//8))` drain hysteresis (leaving `not handback`, held-batch count, and `can_hold_batch()` unchanged), remove `_trim_frontier`'s `RATED*target` floor while preserving `HANDBACK_MIN_SCALE = 0.5` and `short` release, and scope `_later`/`_sleeping`/`ran()` answer-drain and `spent` wake tracking strictly to timed-handback schedules (leaving untimed wall/endpoint wake behaviour unchanged).
+
+## 0.1.0.dev212 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev212` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Speed up partition physical-support assembly (`differential_geometry.py`): add budget-booked `_AngularCache.fans` per `(chart, plate, owner fan rays)` with exact chart identity check and per-voxel `impossible` filtering, early-exit non-coaxial owner rays in `_angular_possible`, pre-clip shared `>= 2`-literal carried prefixes once per voxel inside the `differential partition` diagnostic handler with arena-scoped `ExitStack` cleanup and exact work replay, and cache `_plane_identity` via strongly anchored `_identity_anchor` keys booked with `_retained_key_bytes((key, anchors))`.
+
+## 0.1.0.dev211 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev211` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Extend the Rust moving-interface kernel to `ABI_VERSION = 5` (`tools/native/rust_mi_kernel`, `mi_native_loader.py`, `compiled_leaf_jets.py`, `compiled_leaf_limbs.py`, deterministic `/BREPRO` zero-import PE32+ `atlas_mi_kernel.dll` SHA-256 `4cf7f1a7...`, zero `__chkstk`): move moving-cut rotated-jet/cross-product/pull evaluation into Rust via a minimal lazy pose-box oracle (`AtlasMovingCutSpec`, `ATLAS_REPLY_POSED_NORMAL`/`RAYS`, per-edge `world_normal_ready`, scoped `ATLAS_NEED_LINE_FALLBACK`), fuse `_limb_chart` ray evaluation with `atlas_mi_leaf_begin_from_chart` (shared `_prepare_pass`/`_finish_begin` ordering), bypass `_ROTATION_TABLE['b'/'normal'/'chart']` on active v5, reuse funded `WP23` memo entries directly via `ckey` operands and fund distinct snapshot entries via contact-scoped `try_reserve(..., category='moving-interface-snapshot-cache')`, and add an exact `gmpy2.t_divmod` fast path for `q_to_limb_point_into` with directed rounding, 80-nines carry, and `EMIN`/`EMAX`/subnormal delegation to `Decimal`.
+
+## 0.1.0.dev210 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev210` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Stream `PartitionV2` supports directly through `partition_routing_patch._stream_native_support` in `partition_native_patch.materialise_support`, feeding `RecordRef` instances via `ref._feed_json(write, raw=True)` into the preallocated `4096+size` funded buffer with bounds-before-copy checks, deterministic `resource.reserve` and `raw.release()` cleanup in `finally:`, and `RecordRef.__exit__` borrow retirement on failure.
+
+## 0.1.0.dev209 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev209` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Reuse chart-wide empty-chart certificate declines, ordered plane candidates, voxel vertices, exact projection bounds, and declined triple/axis pairs during growth pruning (`cone_zero.py`, `differential_geometry.py`): add `_ChartDeclines`, shared `_plane_candidates`, `BoundsMemo._cell_entry` / `BoundsMemo.vertices(cell)` identity-guarded accessors, and budget-booked `chart_lease` entries while preserving late level-0 cell/edge fallbacks and exact region pruning results.
+
+## 0.1.0.dev208 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev208` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Read `PartitionV2` support inventory in place during thermal-mesh Pass 1 (`partition_native_patch.v2_mesh_inventory`, `differential_mesh._validate_mesh_supports`): verify `view.identity()` at entry, enforce `MAX_NATIVE_SUPPORT_BYTES` / `MAX_HEADER_BYTES` admission and `rows.kind == 'array'`, check `foreign(head.value)` inside `try/finally` before scanning components inside one `_read_batch()`, close each `cell.scalar` owner deterministically, and propagate `MemoryLimitError`, `ContractError`, `PartitionTablesRefused`, and `PredicateWorkLimitError` while falling back cleanly to the unchanged decoding passes on structural or foreign cases.
+
+## 0.1.0.dev207 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev207` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Reuse unreturned per-thread output buffers in `compiled_clip._kernel` (`_local.spares` on `count <= 0`, never aliasing returned buffers) and defer exact divisions in `exterior_mesh` metrics (`_face_normal`, `_face_metrics`, `_cell_metrics`, accumulating `2*area` and `6*volume` with one final division) while preserving exact canonical outputs, leases, `work_units`, and zero new retained memory.
+
+## 0.1.0.dev206 - 2026-12-07
+
+- Bump `atlas-tectonics` to `0.1.0.dev206` (`atlas-shared` remains `0.1.20`; `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Speed up `dual_geometry._minimum_cost` structurally (`dual_geometry.py`): omit permanently dead zero-capacity arc pairs from adjacency lists while preserving exact `degree[i]` work-unit accounting (`visits += degree[i]`), skip zero `balance` updates, compare reduced `sent != required` instead of cross-multiplying `<`, and restrict potential updates to active nodes while preserving the existing `shift()` native path, `CEILING_BITS` fallback, and exact outputs.
+
+## 0.1.0.dev205 - 2026-12-07
+
+- Bump `atlas-shared` to `0.1.20` and `atlas-tectonics` to `0.1.0.dev205` (`shared/pyproject.toml`, `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Resolve the `fixed-walls` parallel scheduling deadlock (`dispatch.py`, `selection.py`, `differential_ale.py`, `atlas_shared.execution.schedule.py`): eagerly receive finished kept `'wall'` batches in `check()` and receive any finished rolling kept batch before retiring workers in `retire()`, remove the `64`-job kept-wall cap so wall batches respect `policy.batch_jobs` (`512` default) while keeping the `128`-job kept-interface default, price the pre-open wall batch using live idle kept workers (`kept_session`), bound `_wall_windows` by `WALL_WINDOW_EVENTS_PER_QUERY * limit * ahead` alongside the query horizon, and clear stale lookahead `_wanted` latches when not starved so `BACKOFF` resumes cleanly.
+
+## 0.1.0.dev204 - 2026-12-07
+
+- Bump `atlas-shared` to `0.1.19` and `atlas-tectonics` to `0.1.0.dev204` (`shared/pyproject.toml`, `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Wake `BatchParallelSession.claim` on any sibling worker completion via a session-wide `_any_done` event (`dispatch.py`), eliminating the 1-second worker-refill quantisation while preserving adoption order, `waited` accounting, and budgets.
+- Reduce moving-interface hand-back churn (`atlas_shared.execution.schedule.py`, `selection.py`): floor cutoff hand-back rescaling at `HANDBACK_MIN_SCALE = 0.5`, enforce a `RATED * target` minimum frontier reach under cutoffs, release sub-`worth` reach-cut fragments to the parent (`lead-time frontier`), and set `KEPT_INTERFACE_BATCH_JOBS = 128` for standard `20 s` / `512`-job kept interface passes while preserving explicit overrides.
+
+## 0.1.0.dev203 - 2026-12-07
+
+- Bump `atlas-shared` to `0.1.18` and `atlas-tectonics` to `0.1.0.dev203` (`README.md`, `tectonics/README.md`, `tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`).
+- Extend the Rust moving-interface kernel to `ABI_VERSION = 4` (`tools/native/rust_mi_kernel`, `mi_native_loader.py`, `compiled_leaf_jets.py`, deterministic zero-import PE32+ `atlas_mi_kernel.dll`): add native `line_for` fixed-plane evaluation gated on `ATLAS_PASS_IS_START`, native `atlas_mi_limb_chart_pre`/`post` split across `_constant_ray_dot` with a single bounded `jc_const_slot`, shared `_limb_chart_post_wp23` and `line_for(..., native_reply=...)`, admitted-scope `active_v4` gating, and `ATLAS_FALLBACK`-only Python replay with `_native_status` error propagation.
+- Route thermal-mesh exterior geometry through GMP `mpq` (`exact_gmp.py`, `compiled_clip.py`, `exterior_mesh.py`, `differential_mesh.py`, `poly_tiles.py`, `volume_bounds.py`, `volume_overlap.py`, `wall_measures.py`, `atlas_shared.exact.accounting.keep_bytes_from_payload`): add `_NativeRetained` context management and per-component `B._ChildArena` ownership in `_support_cells` with exact `Fraction` output parity and refusal-safe native cleanup.
+- Add single-pass exchange sealing and synchronous push-sink compact-record streaming (`record_views.py`, `exchange_record_patch.py`, `spatial_record_recipes.py`, `live_composite.py`, `width_gate.py`): fuse `rows['exchange']` sealing with `OptionalScan` (`StreamScanner.skip_value`), add `CompactRecord._renderer` push-sink streaming, `RecordRef._feed_json`, `RecordRef._digest`, and shared `stream_digest`, preserve pull-driven `iter_json` chunk boundaries, and enforce `CompactRecord.close()` borrow preflight.
+- Replace per-query endpoint-checkpoint rewrites with segmented canonical `FramedLog` segments (`atlas_shared.execution.save_points.py`, `endpoint_checkpoints.py`): add `parse_digest`, `admit`, `indexed_count`, `scan_entries`, `read_entry`, and `count_retained(index=False)` in `atlas-shared` `0.1.18`, keeping compact 4-int query indices and bounded `8 MiB` scratch.
+- Speed up `fixed-walls` scheduling and constraint evaluation (`selection.py`, `differential_geometry.py`, `differential_ale.py`): tune wall-only kept-worker defaults (`2.0 s` / `64` jobs / `20.0 s` min while preserving explicit overrides) and share a single-support byte-bounded `_WallBoxOwner` (`2 MiB` cap) released in the wall-pass `finally`.
+- Speed up `mesh_tables._shared_bytes` and `support_source._SupportRef.iter_json` (`mesh_tables.py`, `support_source.py`): remove the dead digest pass in `_SupportRef.iter_json`, hoist per-record `_Memory` renderers in `pack_mesh`, keep multi-block `SupportSource` supports (`> 64 KiB`) on per-block cancellation streaming, and verify streamed SHA-256 and exact length on fallbacks.
+- Keep `record_tables` spill peeks resident under a `64 MiB` FCFS `_ResidentPeekSpill` budget (`record_tables.py`) and compute `small_cell_rule.shares` in exact `gmpy2.mpq` via `_exact_runtime.selected` with Python fallback (`small_cell_rule.py`).
+- Remove dead `_root_differences` restart-comparison code (`fresh_interval_driver.py`, `reopen_fresh_restart.py`, `run_fresh_interval.py`).
+
+## 0.1.0.dev202 - 2026-12-06
+
+- Synchronise `atlas_tectonics.__version__`, `README.md`, and `tectonics/README.md` with `tectonics/pyproject.toml` (`0.1.0.dev202`, `atlas-shared` `0.1.17`) after `0.1.0.dev196`–`0.1.0.dev201` bumped `pyproject.toml` only.
+
+## 0.1.0.dev201 - 2026-12-06
+
+- Share moving-interface leaf line sequences across both flow signs and share partial-shell radial plane projections (`wall_measures.py`, `differential_geometry.py`): extract `wall_measures._radial_clip_pair` for partial-shell projections, fold dual-side evaluation into `differential_geometry._quadratic_radial_planes(..., inner=None)` with deferred centre/residual and lazy first radial use, and precompute leaf-local literal/voxel line sequences across both flow signs in `_moving_interface_chain_leaf` when `W._line` is unwrapped (preserving original `W._line` calls and offsets when wrapped).
+- Speed up active differential wall, endpoint-volume, and partition assembly paths (`differential_geometry.py`, `wall_measures.py`, `volume.py`): add a per-region lazy `_cone_cache` funded via `_optional_keep` in `_assemble_partition` / `partition_physical_support` to reuse canonical `V.convex_cone_union` rings and normals across surviving voxels; share `_face_dots`, `_radial_planes_pair` (via `_radial_clip_pair`), `_face_coordinate_extrema`, `_boxed_constraint_lines`, and lazy funded `wall_cache` in `_enclose_component_wall_resolved` / `_chain_leaf` when hooks are unwrapped; extract `volume._cartesian_cell_record` for zero-`_work` failure-only `replay_cell` capture in `_component_volume_bounds_decoded`; reuse lazy `_optional_keep`-funded `(lower2, upper2)` squares in `_component_volume_certificate` / `_component_volume_leaf` (preserving top-first and bottom-first order); and key `fixed-plane` literals on `name` alone in `_ComponentRayCache.pose`.
+- Lower the kept-worker moving-interface batch target from `20.0 s` to `10.0 s` (`selection.py`): add `KEPT_INTERFACE_BATCH_SECONDS = 10.0` and `_batch_target(policy, family)` feeding the automatic gate, schedule target/cutoff, and pass view for kept interface passes while leaving one-shot, wall, endpoint-volume, `None`, and non-default numeric targets unchanged and recording the applied `batch_seconds` in the rolling pass summary.
+- Fuse the pooled uncancelled 3D support shape plan into a single integer-arithmetic pass (`private_heat_support_basis_resources_r1.py`): add `_pooled_plan` tracking running distance and five choice maxima in one loop with `R._installed_policy()` per-observation call parity, strict coordinate zipping, empty-pool `ValueError` parity, and `0` Pyright errors while leaving `observation_pool`, `RationalGrowth.q`, callback, and raw-observation routes unchanged (`-43%` to `-47%` on synthetic 1,000-observation `support` ABBA; `258` + `250` adversarial pools bit-for-bit equal).
+
+## 0.1.0.dev200 - 2026-12-06
+
+- Speed up polygon second-moment admission and computation (`private_heat_polygon_moment_inventory_r1.py`, `private_heat_functionals_kernel_r1.py`): remove four dead admission-plan charges in `_plan` that have no counterpart in `face_second_moment` (edge-by-vertex convexity loop, per-vertex planarity dot, weight sum, and centroid check) and hoist `dot(normal, normal)`; decode straight to the selected backend's rationals in `face_second_moment`, hoist `dot(normal, normal)`, compute triangle coordinate sums once, fill the symmetric 3×3 matrix from six entries via `reduced_fraction`, delete the shadowed module-level `vector` helper, and update the docstring (`70/70` synthetic faces exact-equal under `gmpy2` and forced Python; `1.47 s -> 0.23 s` on the 70-face synthetic mix).
+- Speed up force-preparation partition assembly and reopen (`differential_geometry.py`, `fresh_interval_driver.py`): share an assembly-scoped carried-plane identity memo under integer `id` keys with live `is` validation, `None` sentinel, and optional paid retention (`_optional_keep`); pre-format `_growth_drop_empty_charts` grid slots once and partition in exact lexicographic order; build `other_fans` lazily when `_start_fans is None`; share separately lazy per-layer top/bottom squared radii with optional paid retention preserving short-circuiting; and reuse `published_root`'s `inspect` result across all three reopen paths in `fresh_interval_driver.py`.
+- Speed up wall/endpoint enclosure and remove dead geometry-parent accumulations (`wall_measures.py`, `spatial_ale.py`): precompute `V._cone_normals` once per cone in `enclose_rotating_wall`, lazily compute and reuse `cone_normals` after radial exclusion in `_endpoint_volume`/`_volume_leaf`, derive both inner and outer plane sets from one `_pose_vector` pass per surviving leaf (reducing `_endpoint_volume` `arena.work_units` with identical exact bounds), and remove dead unread `_radial_bounds` (`_measure_walls`), `check` (`_project_native`), overwritten `start_volume_bounds_m3` decode, fast-path `digest`/`parent` loop, and `balance` (`_close_record`).
+
+## 0.1.0.dev199 - 2026-12-06
+
+- Replace the per-batch full `gc.collect()` in `dispatch.py._kept_worker` with young-generation `gc.collect(1)` and a single `memory_info()` sample handed directly to `_resource_report` when `rss <= RECYCLE_RSS_BYTES`, running one full `gc.collect()` and taking the sole post-collection sample inside `_resource_report` only when the probe fails or reads above `RECYCLE_RSS_BYTES` (preserving the recycle rule, missing-RSS recycle, opening GC, and `collect` timing).
+- Speed up `_wp23_rotation_compute` in `differential_geometry.py` with an inactive constant-axis shortcut (returning the immutable input `Fraction` pair directly) and incremental bit-sum reservation sizing (`+7.9%` on the 40-contact ABBA batch on `r1`; `6,000` random parity cases equal on `r2`).
+- Speed up `dual_geometry._minimum_cost` and clean up `select_geometry`: remove dead unread `balances` (`_minimum_cost`) and dead `offset`/`preferred_starts` lines (`select_geometry`), and add guarded transient `gmpy2.mpz` two-GCD updates inside `exact_gmp._work` with `Fraction` storage and `CEILING_BITS`/Python fallback (`-11.87%` from dead-pass removal plus `-16.50%` from transient `mpz` on a 160-cell closed-graph slice).
+- Exclude the process's own predictor thread when `heat_workers(at_start=True)` re-evaluates heat worker width in `fresh_interval_driver.py` by reusing `atlas_shared.machine.resources_monitor.tree_mark()`/`others_load()` over `0.25 s`, and catch `(psutil.Error, OSError)` at the source in `resources_monitor.tree_mark()` (`atlas-shared` `0.1.17`) while skipping the sleep when the first mark is unknown.
+- Add `reduced_fraction` (`atlas_shared.exact.exact_arithmetic`) and `work_bytes` (`atlas_shared.exact.accounting`) in `atlas-shared` `0.1.17`, route six canonical GMP-to-`Fraction` conversion sites through `reduced_fraction`, re-export `integration/heat/public_float.public_float` in `finish_arithmetic`, replace four copies of the transient arithmetic workspace formula with `work_bytes`, and route WP23 rotations and `_compiled_clip_route` through `_exact_runtime.selected.library()` (under `ATLAS_EXACT_ARITHMETIC=python`, rotations now use `Fraction` and compiled clip stays unloaded).
+
+## 0.1.0.dev198 - 2026-12-06
+
+- Allow rolling parallel passes (`moving-interfaces`, `fixed-walls`, `endpoint-volume`) that opened below their structural worker ceiling due to transient external CPU load to widen mid-pass (raise-only, every 30 s) once other processes' CPU load subsides (`atlas-shared` `0.1.16`: `resources_monitor.tree_mark()` / `others_load()` subtracting this process tree's CPU-seconds, raise-only `Schedule.widen(workers)` clearing `_again`, and `_Rolling._widen()` checking `self.session.active()` after the 30 s deadline and re-evaluating through the same resource gates before `_fill()`/`advance()`).
+- Remove the redundant opening `gc.collect()` on kept-worker batches 2..N in `dispatch.py._kept_worker` (`collected` flag set after the closing `gc.collect()` before the RSS recycle check, preserving the first-batch opening collection, the closing collection, the unsettled-ledger path, and the RSS recycle figure).
+
+## 0.1.0.dev197 - 2026-12-06
+
+- Add a `peek`-only resident page prefix for fixed-width record row and range spills (`int_rows`, `node_rows`, `token_ends`, `shape_ends`) sharing the evictable 16 MiB pool owned by `_IdSpill` in `record_tables.py`, protecting all 64 ID pages, reclaiming tail node pages for integer/range tables once full, leaving normal `read`/`readall` and crossing/empty spans untouched, and evicting at all four pressure points (synthetic codec ABBA on `r3`: `+16.1%` to `+21.6%` faster, `-50%` file reads, identical record identities; `r4` adds `self.node_pages = None` initialisation).
+- Speed up `ScreenedSupport` exact nearest-shell ranking in `private_heat_functionals_kernel_r1.py` by computing squared distances and tie-breaks in `gmpy2.mpq` via one shared `_squared_distance` helper (preserving `Fraction` fallback and `_exact_distance` return type), replacing the full-list `<=` shell filter with an exact prefix scan, and reusing `self.shell` rows and `Fraction` objects on `full_ranking()` expansion (`42/42` heat tests pass, exact parity, `1.20x` interleaved synthetic speedup).
+- Fix two `atlas_shared.execution.schedule.Schedule` (`atlas-shared` `0.1.15`) dispatch issues: allow paying closed wall spans (and an exact `job_limit` trailing wall window) to dispatch in `_choose` when the trailing window is starved (`family == 'wall'` only), and preserve measured `0.0` kept-worker startup/hand-over timings in `_dispatch_pending` by returning the raw `(start, hand)` pair from `_price` and falling back to `'new'` only when `is None`.
+
+## 0.1.0.dev196 - 2026-12-06
+
+- Speed up exact `gmpy2.mpq` rational rotation and Bernstein enclosures in `differential_geometry.py` (`_wp23_scale`, `_wp23_basis`, `_wp23_bernstein`, `_wp23_rotation_compute`): order scaled interval endpoints by factor sign instead of `min`/`max` comparisons, reuse the already-computed `first` and `second` cross products at Taylor orders 0 and 1 inside the existing reservation, compute `a == 0` power weights in `O(degree)` with precomputed `width**j` / `a**i` / `comb(degree, k)` tables, and omit unit Bernstein weights and slice copies in the second loop while keeping exact values, types, work charges, and reservations unchanged (40/40 exact parity on the retained IV2 contact batch; ~30% faster `_wp23_rotation_compute`, ~40% faster `_wp23_bernstein`).
+- Update `tectonics/optimisation/workbench/plan39/README.md` to reflect that issue #67 has been closed since `dev90` removed separate execution modes.
+
+## 0.1.0.dev195 - 2026-12-06
+
+- Eliminate redundant work and unused exports in the pure-Rust moving-interface leaf-arena kernel (`tools/native/rust_mi_kernel/`, `mi_native_loader.py`, `atlas_mi_kernel.dll`, ABI v3): share unrounded limb multiply/divide/sqrt across both rounding directions with raw-equal corner collapse and single-pass inline max accumulation (`limbs.rs`); remove duplicate zero scans and guards in `arena.rs` step wrappers and redundant `outer`/`inner`/`flux` pre-clears; cache per-edge line zero flags, avoid cache-hit rehash/rewrite, and apply exact-safe zero-jet short-circuits in `clip.rs`; reuse cached `dx`/`dy`, `B*B`, `2A`, `-B`, per-disk `dot - r2`, per-disk projected arc vertices, and clamp classes in `annular.rs`; remove 7 uncalled DLL exports and unused `INVERSE_LIMBS`/`rotated_jets` code; consolidate duplicate constants and bitset helpers (`-D warnings -D unused`).
+
+## 0.1.0.dev194 - 2026-12-06
+
+- Decouple reversible probation pause from timed handbacks in `atlas_shared.execution.schedule.Schedule` (`atlas-shared` `0.1.14`, `reversible_pause=False` default) and enable it for `endpoint-volume` rolling passes (`selection.py`), settling in-flight batches while paused without launching new work, recalibrating worker slowdown via parent stretches before resuming with exponential cooldown, reporting `paused`/`pauses` without requiring `returned`, and leaving `wall` and direct `Schedule` permanent-stop paths unchanged.
+
+## 0.1.0.dev193 - 2026-12-06
+
+- Forward the producer's already-installed compiled leaf cache to kept workers opened for mixed volume/wall/interface rolling sessions (`dispatch.py`, `selection.py`), keeping worker J-3 installation lazy until interface work, leaving wall-only, one-shot, and `batch_seconds=None` sessions unchanged without triggering warm compilation, and adding `leaf_route_missing_adopted` telemetry to interface batch summaries.
+
+## 0.1.0.dev192 - 2026-12-06
+
+- Add the pure-Rust `#![no_std]` moving-interface leaf-arena exact-arithmetic kernel (`tools/native/rust_mi_kernel/`, deterministic `/NOENTRY /NODEFAULTLIB /DEBUG:NONE /BREPRO` binary at `tectonics/src/atlas_tectonics/_private/native/atlas_mi_kernel.dll` with zero external DLL imports) and its pinned `ctypes` coroutine bridge (`mi_native_loader.py`, `compiled_leaf_jets.py`, `moving_interface_moments.py`, `dispatch.py`, `run_fresh_interval.py`, `reuse.py`).
+- Enforce fail-closed SHA-256, ABI version (`2`), contract digest, mapped-path, and arithmetic canary validation in `mi_native_loader.py` (`ATLAS_MI_NATIVE` defaults to `auto`, with `required` and `off` controls), charge per-contact native arena slabs atomically against `WorkBudget` with an `available_bytes` headroom guard, preserve exact `Decimal80` / Taylor jet / `arena.work_units` / `_ROTATION_TABLE` contracts, and pin `ATLAS_MI_NATIVE=off` in `test_compiled_leaf_jets.py` so its Numba-vs-Python tests stay isolated from the native route.
+
+## 0.1.0.dev191 - 2026-12-06
+
+- Re-sample the heat worker pool width once when the heat stage starts via a scoped `chosen_again` context manager (`heat/functionals_parallel.py`, `private_heat_functionals_kernel_r5.py`, `fresh_interval_driver.py`), keeping both launch (`heat-launch` / `heat_launch`) and heat-start (`heat`) decisions and widths synchronised through `note_heat_width`, preserving the existing launch-time refusal rule for strict first-interval diagnostics and serial fallback for ordinary intervals, and clearing any pending callback on admission exit.
+
+## 0.1.0.dev190 - 2026-12-06
+
+- Add bytes-only `cells_access` / `cells_only` spatial graph reads for collar adoption and heat inputs (`live_spatial_patch.py`, `spatial_owner.py`, `native_issuer.py`, `live_collar_patch.py`, `collar3d.py`) and complete redundant-work cleanups across scheduling/dispatch/results/selection (`atlas-shared` `0.1.13`: `schedule.py`, `save_points.py`), compact record building & proof entry (`record_tables.py`, `width_gate.py`), spatial exchange/proposal encoding & finish (`exchange_record_patch.py`, `spatial_reservoir.py`), checkpoint/session adoption (`endpoint_checkpoints.py`, `binding.py`, `dispatch.py`, `results.py`, `initial_parallel.py`, `component_volume_parallel.py`), and heat projection/issuance (`native_issuer.py`, `native_projection.py`, `projection_numerics.py`).
+
+## 0.1.0.dev189 - 2026-12-06
+
+- Reuse launch tokens, stage owned measure facts and `_digest`-validated worker SHA-256 digests on serial claim without a parent canonical-byte rehash, and carry issued data directly into `EndpointCheckpoints` / `atlas_shared.execution.save_points` (`atlas-shared` `0.1.12`) and initial-volume adoption while preserving exact saved frame bytes, reopen verification, untrusted fallback checks, and worker-phase timers.
+
+## 0.1.0.dev188 - 2026-12-06
+
+- Record seven always-on telemetry-only kept-worker batch phase timings (`binding`, `inputs`, `support`, `body`, `completion`, `write`, `collect`) in worker `resource.json` and per-pass `summary()['worker_phase_seconds']` across `dispatch.py`, `component_volume_parallel.py`, and `selection.py`, clamping `completion` at `0.0`, rejecting negative phase reports on the parent, booking volume-batch setup and refused-call time without altering scheduling `body_seconds`, and keeping per-batch decision rows flat scalars.
+
+## 0.1.0.dev187 - 2026-12-06
+
+- Borrow unchanged graph fields (including `physical_measure_receipts`) directly from the packed `spatial_graph` `RecordRef` in `exchange_record_patch.finish_proposal` whenever the weakref-matched originating `SpatialALEGraph` and `_graph_span`/`_delta_spans` match, recording exact `('cells', 'transfers', 'finite_inventory')` byte spans in `spatial_reservoir._proposal_bytes` (reusing the `cells` span in `finish_record`) and falling back cleanly to `proposal.record()` on differing origins, missing spans, or empty graphs.
+
+## 0.1.0.dev186 - 2026-12-06
+
+- Pool completed kept-worker `FitWitness` handles onto a single shared `_CompletedEnvelope` (`_CompletedEnvelopePool` and `_return_envelope` in `results.py`), account for distinct charges and bound timed-interface raw answers against `PARENT_STORAGE` in `dispatch.py`, lift the `handback=True` held-batch limit to `max(4 * workers, horizon // 4)` and replace fixed `+20 s` frontier trimming with frontier-shaped `_trim_frontier` / `_dispatch_pending` in `atlas_shared.execution.schedule` (`atlas-shared` `0.1.11`), updating frontier assertions in `test_schedule_parent_reasons.py`.
+
+## 0.1.0.dev185 - 2026-12-06
+
+- Absorb up to `PARENT_CORE_ABSORBS = 0.5` cores of ambient background CPU load into the reserved parent core budget and apply the `under_guard` memory-floor cap in `atlas_shared.machine.resources_gate` (`atlas-shared` `0.1.10`), book the `816 MiB` ALE stage allowance in `select_composed` / `interface_worker_selection`, tighten kept-worker `current_batch` report gating and `_final_record` retry polling in `dispatch.py`, and recycle kept workers above `CHILD_BASELINE + 32 MiB`, updating the corresponding threshold in `test_schedule_parent_reasons.py`.
+
+## 0.1.0.dev184 - 2026-12-06
+
+- Pass the augmented graph and sorted immutable stocks directly from `spatial_owner.finish` (`PreparedSpatialOwner.transport()`) to the transport operator, avoiding a redundant proposal decode during transport while preserving deterministic scope cleanup and exact finite-finish / proposal bytes.
+
+## 0.1.0.dev183 - 2026-12-06
+
+- Reuse `live_spatial_patch.may_have_code_fields(body)` (`_CODE_KEYS.search`) on the already-encoded canonical JSON bytes inside `spatial_reservoir._proposal_bytes` to skip the recursive `content_record(graph)` tree walk whenever no code-identity key is present, preserving exact canonical bytes, `_graph_span`, and full `content_record` fallback whenever any candidate key matches.
+
+## 0.1.0.dev182 - 2026-12-06
+
+- Pack and release the native `spatial_graph` decode early in `joined_consumer.finish` and `spatial_owner.finish` (via `exchange_record_patch.finish_graph` and funded `finish_proposal`) before `finish_record`, `_issue`, finite-proposal decoding, and `build_advance`, preserving compact `_record_scope` resolution in `spatial_owner.finish`, deterministic `CompactRecord` lifetime, and `_live_seal` width-proof propagation through `publish_records`.
+
+## 0.1.0.dev181 - 2026-12-05
+
+- Add an optionally funded 64 KiB paged resident prefix capped at 4 MiB (`_IdSpill`) for 32-byte ID columns in `record_tables.py` so exact ID deduplication avoids repeated spill-file reads on hot builds, relinquishing cached pages automatically whenever mandatory `_Live.take`, `finish_record`, `RecordBuilder._acquire_node_owner`, or shared/cross-budget borrowed `RecordRef`/`_ObjectRecordRef` reservations need headroom, with unit coverage in `test_exchange_composite_r2.py`.
+
+## 0.1.0.dev180 - 2026-12-05
+
+- Observe the top-level `spatial_graph` canonical JSON stream during `_pack_with_composite` (via `RecordCodec.pack_record(..., observe_field=...)`) when inside `width_gate.collect_proofs`, record a weakref-bound `(packed, index, identity, widths)` entry on `Proofs.packed_graph`, and reuse that proof in `spatial_records_patch.publish_records` for exact unmodified `RecordRef` `'graph'` rows on the matching store while preserving full `RECIPES.value_identity` fallback for all other inputs, with unit coverage in `test_exchange_composite_r2.py`.
+
+## 0.1.0.dev179 - 2026-12-05
+
+- Use `check_temperatures=_reserve_issued_temperatures` on `projection_numerics._calculate_issued` (including `_IssuedSealBundle`), skip the unused `list(record.temperature_k)` copy on the reservation-only path, remove the duplicate `_issued_face_arrays` helper, preserve per-cell `WorkBudget` reservations, cancellation polling, caller-input checks, and the full `_check_temperatures` guard on `projection_numerics.calculate`, and add unit coverage in `test_heat_speed_r1.py`.
+
+## 0.1.0.dev178 - 2026-12-05
+
+- Replace the whole-proposal and whole-result `8 * (_width(p) + _width(r))` workspace booking in `spatial_reservoir.PreparedFiniteStocks.finish_record` with funded partial decoding of only the post-graph tail (`parent`) and `graph.cells` slice (using `_graph_span` recorded by `_proposal_bytes` and `compact_restart_patch.member_span(..., start=...)`, admitting slice workspace from offsets before allocating slices and retaining the funded full-decode fallback when `_graph_span` is absent), book `finite-spatial-stock-finish` for the fields actually read and written (`_finish_width`), pass the caller's already-open `transported` record via `_result_record` from `joined_consumer.finish` and `spatial_owner.finish` (using `LIVE_SPATIAL.transport_access` for standalone callers), and expand `test_finite_finish_record.py` to cover partial/fallback, `_result_record`, and compact branches.
+
+## 0.1.0.dev177 - 2026-12-05
+
+- Align `atlas_tectonics.__version__`, `README.md`, and `tectonics/README.md` with `tectonics/pyproject.toml` at `0.1.0.dev177` (previously left at `0.1.0.dev173` on `dev174`–`dev176`).
+
+## 0.1.0.dev176 - 2026-12-05
+
+- Populate `DifferentialSupport._support_id` directly from `view.support_id(index)` inside `partition_native_patch.materialise_support` so materialised compact supports do not re-hash their canonical JSON bytes on `.support_id` access, matching the existing indexed-ID trust model used across compact support paths, and add unit coverage in `test_differential_mesh_support_reuse.py`.
+
+## 0.1.0.dev175 - 2026-12-05
+
+- Predecode per-plate angular velocity, ownership fans, and fan/chart constraint poses once per assembly in `differential_geometry._assemble_partition` and pass them through `partition_physical_support` (`_plate`, `_fan_poses`, `_chart_poses`), skip the throwaway component `logical_cell_id` hash when `_owned_result and not _component_ids` (preserving booked size and overwriting IDs before any consumer reads them), free the assembly pose tables before support issuance, and add unit coverage in `test_unpack_ray_reset.py`.
+
+## 0.1.0.dev174 - 2026-12-05
+
+- Count scalar and `Fraction` members of `tuple` and `list` containers in place inside `atlas_shared.execution.memo.memo_bytes` (`atlas-shared` `0.1.9`), stacking only nested containers and reading `Fraction._numerator` / `Fraction._denominator` directly without altering byte counts or `_seen` container deduplication, and add unit coverage for `memo_bytes` parity invariants.
+
+## 0.1.0.dev173 - 2026-12-05
+
+- Precompute each unique `neumann` boundary polygon moment once across heat reconstruction workers (`functionals_parallel.py`: `moments_shard` / `moments_done` / `shared_moments`, gated by `PRECOMPUTE_MIN_FACES = 64`), relaying shares unread through the parent, preserving deferred per-face error semantics and `hold()` reuse, and adding focused sharded-moment unit tests.
+
+## 0.1.0.dev172 - 2026-12-05
+
+- Raise `differential_geometry.ROTATION_TABLE_CAP_BYTES` from `16 MiB` to `256 MiB` so consecutive multi-leaf moving-interface contacts retain neighbouring rotation-table entries without self-eviction, raise `dispatch.CHILD_BASELINE` from `256 MiB` to `496 MiB` to cover the `+240 MiB` table allowance without recycling kept workers, and update `06-physical-integration.md`.
+
+## 0.1.0.dev171 - 2026-12-05
+
+- Read summed canonical support sizes directly from the `PartitionV2` index in `differential_mesh._support_json_bytes`, precompute needed booked-component constraint names once and pass exact tuple pose values (`_raw=True`) through `_mesh_posed_support_data` / `_compact_witness` / `_support_cells` without JSON round-tripping, and pass the caller's decoded support record into `ComponentVolumeQueries` (`_record`) to avoid duplicate JSON decoding.
+
+## 0.1.0.dev170 - 2026-12-05
+
+- Add `compact_screen_bytes` in `partition_routing_patch.py` and override `WallParallelSession._screen` in `dispatch.py` with a caller-owned one-support decode slot (`_RollingWalls._screen_cache`, `report['screen']['supports']`) that checks parent-kept decodes read-only without mutating `G._support_records`, bounds fresh decodes by stated `decoded_capacity`, verifies parent read workspace via non-revoking `try_reserve` (including legacy `_max_scalar`), and caches support-preparation refusals separately from per-wall geometry refusals.
+
+## 0.1.0.dev169 - 2026-12-05
+
+- Reuse pass-local voxel face, angular-velocity, and constraint-literal facts across exterior wall events and interface group assembly in `differential_ale.py`, preserving deferred validation error order, propagating `MemoryError`/`RecursionError` immediately, releasing each `constraint_owner` in `finally`, and reporting `fixed-walls:groups` observer timing.
+
+## 0.1.0.dev168 - 2026-12-05
+
+- Eagerly receive finished endpoint-volume batches of kept non-initial workers during `BatchParallelSession.check()` (preserving `InitialParallelSession` immediate reuse), and in `atlas_shared.execution.schedule.Schedule` (`atlas-shared` `0.1.8`) check and settle kept `endpoint-volume` sessions before the running-worker sleep test with a `4 * workers` held-batch ceiling gated by `can_hold_batch()`.
+
+## 0.1.0.dev167 - 2026-12-05
+
+- Release the heat polygon-reconstruction worker pool before interval assembly instead of holding idle workers into subsequent reconstruction entry gates, key saved `.faces` records via path- and version-free `atlas_shared.execution.save_points` compatibility digests, and retain `completed-heat` across unclean producer stops and `keeps_heat_faces` package changes.
+
+## 0.1.0.dev166 - 2026-12-05
+
+- Advance the rolling moving-interface scheduler across contacts restored from saved checkpoints without recording timing observations or swallowing worker-retirement errors, and report `checkpoint_hits` in `interface_batches`.
+
+## 0.1.0.dev165 - 2026-12-05
+
+- Add shared stage save-point primitives (`atlas_shared.execution.save_points` with `FramedLog` committed batches, `DirectoryLock`, and version-free runtime compatibility keys), persist verified moving-interface measures incrementally in `<compat>.interfaces.log`, add explicit `--prior-execution-identity` / `--prior-legacy-family` cross-version restore for queries and enclosures, and retain self-verifying query saves across unclean interval stops.
+
+## 0.1.0.dev164 - 2026-12-05
+
+- Calibrate handback worker slowdown at batch receive (`HANDBACK_MAX_SCALE`), trim calibrated pending handback frontiers by one target batch ahead of parent arrival, replace terminal handback probation stops with recoverable pauses, size interface child bookings to `ALE_CHILD_BYTES` (`320 MiB`), and gate worker admission on median CPU load samples.
+
+## 0.1.0.dev163 - 2026-12-05
+
+- Reuse cached decoded in-memory `PartitionV2` support records across parent-computed moving-interface calls (`_KeptSupport` and `_interface_operand`, including single-render self-paired compact supports) and deduplicate shared containers iteratively in `BoundedLRUMemo` byte accounting (`memo_bytes`).
+
+## 0.1.0.dev162 - 2026-12-04
+
+- Share one bytes-held graph decode across exterior and collar transport, reuse issued geometry identity for non-proposal transport operators, stream stored bytes in P26 bounds sidecars, and copy only mutated row collections in plain ALE closures.
+
+## 0.1.0.dev161 - 2026-12-04
+
+- Validate resolved save-layout and legacy completed-query directories in fresh profiles, link prepared bindings atomically, and allow pre-journal retry attempts only after a final failed process receipt.
+
+## 0.1.0.dev160 - 2026-12-04
+
+- Carry worker result digests in non-interface batch measure receipts to avoid duplicate request encoding and payload hashing.
+
+## 0.1.0.dev159 - 2026-12-04
+
+- Carry received JSON decode capacity onto adopted differential measures to avoid rescanning worker measure bytes.
+
+## 0.1.0.dev158 - 2026-12-04
+
+- Tighten byte-frame bounds, work-envelope headroom, restart and settle error cleanup, compact support-ID reads, and view-first routing and geometry paths across the interval-two wave.
+
+## 0.1.0.dev157 - 2026-12-04
+
+- Record batch worker return times before future completion, reuse unchanged worker resource decodes, detach scalar batch rows without full deepcopy in record_decision, and hoist _cap_face WorkBudget import.
+
+## 0.1.0.dev156 - 2026-12-04
+
+- Validate snapshotted batch requests directly during BatchBinding.create and avoid constructing discarded batch records in _verify_record.
+
+## 0.1.0.dev155 - 2026-12-04
+
+- Gate effort-identity content scans by code-field presence, index projected native faces once per enclosure, return exact component-normal polynomial terms directly, and fund retained polynomial receipts before insertion.
+
+## 0.1.0.dev154 - 2026-12-04
+
+- Interface workers reuse the issued support bytes and identity supplied by the parent when constructing a funded support handle.
+
+## 0.1.0.dev153 - 2026-12-04
+
+- Reuse the decoded routing row when computing the content identity of an adopted differential measure.
+
+## 0.1.0.dev152 - 2026-12-04
+
+- Hash canonical spatial records directly when they contain no code-field keys. Remove unused bounds and pressure-geometry decodes.
+
+## 0.1.0.dev151 - 2026-12-04
+
+- Reuse saved-mesh row inspection, decoded exchange lists and enclosure checkpoint paths. Derive short batch logs from retained rows and cache the counter count.
+
+## 0.1.0.dev150 - 2026-12-04
+
+- Save enclosure bounds and physical surfaces together for a matching interval restart. Reserve memory before expanding saved frames.
+
+## 0.1.0.dev149 - 2026-12-04
+
+- Prepare central Atlas save folders with module-owned data and separate attempt journals.
+
+## 0.1.0.dev148 - 2026-12-04
+
+- Add optional Blosc2 byte frames to shared storage and publish a requested IV2 replay graph after adoption.
+
+## 0.1.0.dev147 - 2026-12-04
+
+- Record inclusive timings for finite-stock proposal preparation, transport inputs and held-record reads.
+
+## 0.1.0.dev146 - 2026-12-04
+
+- Record geometry and transport stage timings, per-batch worker CPU and adoption, exact-filter counts and heat second-moment work.
+
+## 0.1.0.dev145 - 2026-12-04
+
+- Copy only the graph containers modified during joined finite-stock proposal preparation.
+
+## 0.1.0.dev144 - 2026-12-04
+
+- Reuse the finite-stock proposal graph identity while constructing its transport operator.
+
+## 0.1.0.dev143 - 2026-12-04
+
+- Count the graph decode reservation in blocks when the reader can reserve scratch memory.
+
+## 0.1.0.dev142 - 2026-12-04
+
+- Reuse an open graph record for nested reads and decode only the finite exchanges needed by the interval driver.
+
+## 0.1.0.dev141 - 2026-12-04
+
+- Read booked end volumes from the two closure graph members in one traversal and skip unused inactive carried-row exports.
+
+## 0.1.0.dev140 - 2026-12-04
+
+- Record the inputs to worker-width decisions and short-term CPU load variation at launch. Preserve the first machine check when a batch pass defers admission.
+
+## 0.1.0.dev139 - 2026-12-04
+
+- Use mesh counts in coverage reports and reuse issued differential inputs before advance. Saved graph inputs retain full decoding.
+
+## 0.1.0.dev138 - 2026-12-04
+
+- Decode the issued graph cells needed by the compact pre-advance coverage check.
+
+## 0.1.0.dev137 - 2026-12-04
+
+- Retry the LOW heat solve with MPFR512 when binary64 misses the residual target. Preserve predictor errors, settle failed heat reservations and record the selected solver and launch load.
+
+## 0.1.0.dev136 - 2026-12-04
+
+- Emit quoted hexadecimal strings in one piece when their length fits within a codec chunk.
+
+## 0.1.0.dev135 - 2026-12-04
+
+- Reuse the decoded record of a live in-memory compact support across fixed-wall queries.
+
+## 0.1.0.dev134 - 2026-12-04
+
+- Adopt available moving-interface worker results before decoding live compact supports. A miss falls back to serial evaluation after one claim.
+
+## 0.1.0.dev133 - 2026-12-04
+
+- Reuse transformed poses and owner-ray boxes across angular proofs when memory permits.
+
+## 0.1.0.dev132 - 2026-12-03
+
+- Reuse transformed angular constraints and owner fan keys within each physical support.
+
+## 0.1.0.dev131 - 2026-12-03
+
+- Reuse voxel axes and chart geometry across cone certificates during partition preparation.
+
+## 0.1.0.dev130 - 2026-12-03
+
+- Reuse exact cone projection bounds across voxels during partition preparation.
+
+## 0.1.0.dev129 - 2026-12-03
+
+- Build moving-interface cut normals on first use in both clipping kernels.
+
+## 0.1.0.dev128 - 2026-12-03
+
+- Fixed incorrect polygon crossings when compiled clipping reused a temporary value from the previous vertex.
+
+## 0.1.0.dev127 - 2026-12-03
+
+- Decode each distinct constraint literal once per cone-zero certificate call and reuse its exact values for ordering, workspace admission and rigid plane paths.
+
+## 0.1.0.dev126 - 2026-12-03
+
+- Reuse support headers and encoded inputs across cold-root batches. Kept workers load a pose memo when a new version is published. Adoption reuses the validated request binding and retains bounds and witness checks.
+
+## 0.1.0.dev125 - 2026-12-03
+
+- Skip unused donor-pressure arithmetic when the lower contribution is zero. Return before reserving an empty restart-copy buffer. Validate the cache inventory type when reading external provenance.
+
+## 0.1.0.dev124 - 2026-12-03
+
+- Use compiled limb arithmetic for eligible moving-interface leaves. Workers reuse a cache generation for each staged source location and stamp. Older generations remain on disk.
+
+## 0.1.0.dev123 - 2026-12-02
+
+- Moving-face and moving-interface jets choose their arithmetic path once at construction.
+
+## 0.1.0.dev122 - 2026-12-02
+
+- Moving-interface integration defers unused chart projections, reuses active-edge ordering, and reduces intermediate allocations in jet arithmetic and circular moment calculations.
+
+## 0.1.0.dev121 - 2026-12-02
+
+- Expanded heat stencils reuse the previous exact rank to skip interval solves that cannot certify. Eligible rungs retain workspace admission. Private face census and checkpoint diagnostics record the rank bound instead of the solver refusal and phase.
+
+## 0.1.0.dev120 - 2026-12-02
+
+- Guarded diagnostic root admission can resume committed component measurements after a clean interruption. On failed steps, including resource-guard failures, the chain moves unfinished measurement stores, completed query leftovers and saved heat faces aside for recomputation.
+
+## 0.1.0.dev119 - 2026-12-02
+
+- Wall workers share integer endpoint products with full-jet pressure coupling and reuse the rounded cube in midpoint pressure integration. The off-grid path and scratch capacity fallback remain available.
+
+## 0.1.0.dev118 - 2026-12-02
+
+- Cold root admission can hand an immediately available worker to a fully funded successor batch. Seeded readers and later intervals retain one-shot behaviour.
+- One-shot sessions derive outstanding funding from live leases. Kept sessions record stop time on the worker's current handle, avoiding repeated stops on older handles.
+
+## 0.1.0.dev117 - 2026-12-02
+
+- Initial volume bounds reuse the component count recorded when the partition was built. Older partitions count their support components as before.
+- Initial measurements reuse the decoded support record across component queries, including measurement-store hits and misses.
+
+## 0.1.0.dev116 - 2026-12-02
+
+- Fresh intervals use the existing guard polling cadence for routine endpoint queries. Checkpoint hits and publication retain a fresh cancellation check.
+- The optional stack sampler writes its final partial window on normal process exit.
+- At chain start or resume, a private interpreter bound with both content and listing hashes can reuse its content hash when the listing matches. Older bindings and changed listings receive a full content check.
+
+## 0.1.0.dev115 - 2026-12-02
+
+### Optimisations
+
+- Overlap parent frontier execution with worker suffixes and harden rolling interface scheduling across `schedule.py`, `dispatch.py`, and `selection.py`: absorb `returned` frontier contacts at `self.position` in `BatchParallelSession.claim` while launching workers on `> self.position` via `Schedule._cuts` pruning (`row[1] == self.position and row[3] not in session.returned`), record `self._head` on handed-back frontier contacts in `Schedule.reached` with `claim_begun` overhead exclusion in `_RollingInterfaces.claim`, and guard `held['batch'] is not None` in `Schedule._choose`; add `Schedule(fill=...)` / `_on_wait` feeding `_RollingInterfaces._fill` during `claim` waits while keeping `_RollingWalls.schedule._fill` unset; release zero-left batches immediately in `BatchParallelSession._receive`; and scope cross-`width_bucket` fallback (`_RollingInterfaces.borrowed` filtered by `RB.expectation` eligibility, separated from local `self.rows`, and superseded once local rows reach `minimum_samples`) plus the `self.total <= lookahead` `ceiling` rule strictly to `_RollingInterfaces` (verified with `verify_dev114_sched.py`, `verify_u8.py`, focused tectonics tests, `preflight_gate.py --full`, and coding-safety checks; controlled full-interval runs remain separate).
+
+## 0.1.0.dev113 - 2026-12-02
+
+### Optimisations
+
+- Bypass redundant `DifferentialSupport` stream materialisation in `partition_routing_patch.exterior_wall` (used by `differential_ale._route_exterior_surfaces`) for proven `_Memory`-backed `PartitionV2` `RecordRef` handles whose verified `(record, cells)` decode is already held in `differential_geometry._support_records` via private `_enclose_v2_kept_wall`, while keeping exact `enclose_component_wall` and `_support_component` signatures, liveness/identity and cancellation checks, per-call transient `WorkBudget` admission (`_admit_bypassed_support`), and full streaming/materialisation on `_Segment`-backed `PartitionV2`, `native-contacts`, and `NodeRef` routes (verified with `verify_dev113.py` dropping eligible `_stream_native_support` renders from `1196` to `64` on a 64-support representative slice, `28/28` focused tests, `preflight_gate.py --full`, and coding-safety checks; controlled full-interval runs remain separate).
+
+## 0.1.0.dev112 - 2026-12-02
+
+### Optimisations
+
+- Consolidate shared exact/formula/memo/schedule helpers into `atlas_shared` (`atlas_shared.exact.accounting`, `atlas_shared.exact.decimal_intervals`, `atlas_shared.formulas.geometry_pose`, `atlas_shared.execution.memo`, and public `atlas_shared.execution.schedule.own_estimate`) and wire compatible callers across `volume.py`, `volume_bounds.py`, `differential_geometry.py` (including `_ComponentRayCache.{retain,pose}`, `_pose_edge_cross`, and `_shape_key`), `wall_measures.py`, `q2_directed.py`, and `selection.py` / `interface_worker_selection.py` (`stage_worker_ceiling`, `effective_available_memory`) while keeping `resources_gate.py`, `resources_monitor.py`, `moving_face_moments._Jets`, and `dispatch.BatchParallelSession` pass accounting in their existing boundaries (`U14a`; verified with `verify_u14a.py`, `135/135` focused tests, `preflight_gate.py --full`, and coding-safety checks; controlled full-interval runs remain separate).
+
+## 0.1.0.dev111 - 2026-12-02
+
+### Optimisations
+
+- Bind `(LogicalIdentity, WG.OptionalScan)` onto exact `LiveRecord` roots across `borrow()`/`detach()` in `live_composite.py` with recursive `MappingProxyType` width-result freezing (`width_gate._freeze_fields`) for reuse in `spatial_record_recipes.value_identity` and `spatial_records_patch.publish_records`; replace duplicate `RecordCodec().pack_record` on `rows['state']` with bounded zero-pack `_stream_value` (`string_parts(text, 49152)` and per-dict `sorted(node)` `Scratch` funding); add two-pass selected-field `Planner._plan`/`resolve` routing eligible `<= 4 MiB` `RecordRef`s (including `dict` branches) to `('direct', slot, ref.index)`; and add live-backing fast paths (`_same_mesh` with support-reader check, `_same_live_ref`, `_check_live_ref`) in `indexed_runtime.compare_spatial_records` while preserving byte-stream comparison for independently opened or projected values (`O3-B`; verified with `verify_u14.py`, `42/42` focused persistence/joined/equivalence suites prior to `#2315`, and coding-safety checks; controlled full-interval runs remain separate).
+
+## 0.1.0.dev110 - 2026-12-01
+
+### Optimisations
+
+- Add column-only `CompactMesh.{cell_logical_id,cell_physical_id,cell_ids_pair,cell_centroid_rationals,cell_support_id}` helpers (`mesh_tables.py`) wired into `mesh_patch.prepare_indexed_inputs` (plus `_descriptor_data` for `native_issuer._bind_indexed_owner_call`), `physical_order._issued_key_reader`, and `indexed_runtime` / `joined_consumer`; pass trusted `mpq` coordinates with on-demand `moment_face` `vertices_m` expansion across `heat_payload_indexed_patch`, `private_heat_functionals_kernel_r5._prepare`, `functionals_parallel`, and `private_heat_polygon_moment_inventory_r4`; bind immutable values and metadata to exact `seal` bytes via `finish_issue_owned._attach_issued_bundle` (`try_reserve` before construction, added to `process_meter.KEPT`) for `blob is bundle.seal` reuse in `native_projection` / `projection_numerics` with `R.decoded` fallback; add `record_tables._ExactRationalPair` and chunked halving reservations in `heat_ledger_issuer_patch.exact_rows` and `live_spatial_patch.CellSink` / `RecordBuilder`; mint `CompactHeatSnapshot._computed_seal` only in `from_components` (`expected_result_id is None`, after `own_field` freezes fields) for `snapshot_store.save`; and pass Pass-1 sorted `float64` `_projected_fields` from `joined_consumer.J.finish` through `SpatialOwner.finish` into `spatial_indexed_patch.issue` (verified with `verify_u13.py`, `65/65` focused suites, and coding-safety checks; controlled full-interval verification and scientific acceptance remain separate).
+
+## 0.1.0.dev109 - 2026-12-01
+
+### Optimisations
+
+- Add shared optional diagnostic-capture gate `atlas_shared.execution.profiling.{DIAGNOSTIC_CAPTURES_ENV,diagnostic_captures_enabled,diagnostic_captures}` (default-OFF on Release and timing-only runs; enabled only by explicit `--diagnostic-captures`, `diagnostic_captures=True` profile/chain opt-in, or `ATLAS_DIAGNOSTIC_CAPTURES=1`) wired into `run_fresh_interval.py`, `run_prepared_restart.py`, `tools/runs/iv1_chain.py`, and all four optional capture producers (`runtime_continuation_control.py`, `partition_routing_patch.py`, `fresh_interval_driver.py`, `prepared_interval_driver.py`, `compact_restart_patch.py`, `private_heat_original_coverage_r2.py`) while keeping `ATLAS_FOCUSED_ARTIFACT_DIR`, failure captures, `differential-proposal-*.json`, and `preheat_gate` coverage intact; move `target_moment` below the `prepared['neumann']` early return in `private_heat_functionals_kernel_r5._face` with lazy observation moments; and reuse `hold()` observation moments (`_try_retain` full-`hold()` reservations with local `_face_result` staging and `held_moments=None` retry fallback) and `_shared_base` / read-only Windows `mmap` inputs (`try_reserve` before allocation with lazy `_stream_shared` pipe fallback) in `functionals_parallel.py` (verified with `verify_u12.py`, `127/127` focused tectonics tests, and coding-safety checks; controlled full-interval verification and scientific acceptance remain separate).
+
+## 0.1.0.dev108 - 2026-12-01
+
+### Optimisations
+
+- Share an outer-arena trajectory `pose_memo` across supports in `differential_geometry._make_mesh_constraint_pose` / `_mesh_posed_support_data` and `differential_mesh.build_differential_mesh`, reuse bounded `8 MiB` `_support_kept` records across `_witness_grid` and `_support_cells` (single decode per support observed on the 176-support fixture), scope `AutomaticEndpoints` CVB workers strictly to the active CVB pass before `_assemble` (`publish_mesh_patch.mesh_options`, `private_heat_original_joined_r8.py`, `joined_endpoint_provider_patch.py`), delete the unread `terms` loop in `exterior_mesh._assemble`, and reuse `(input_size, width_scan)` from `mesh_tables.pack_mesh(..., _defer_freeze=True)` in `CompactMesh.__init__(..., _precomputed_stream=...)` via `live_mesh_patch.finish` while preserving `iter_legacy_json()` for reader and standalone callers (verified with `verify_u11.py` and coding-safety checks; controlled full-interval verification and scientific acceptance remain separate).
+
+## 0.1.0.dev107 - 2026-12-01
+
+### Optimisations
+
+- Restore saved spatial exterior owners on compatible successor intervals in `fresh_interval_driver.py` and `run_fresh_interval.py`, seed full-core successor readers from the pinned root measurement store with `_OptionalSeedUnavailable` diagnostic fallback and exclusive-creation copy cleanup in `reopen_fresh_restart.py` and `_copy_pinned`, parameterise `interface_worker_selection.policy_from_selection` for `stage='pressure'`, and enable `pressure_walls.parallel` with scoped `_kept_back_box` reuse and aligned `PressureWallSession._bind_jobs` in `prepared_interval_driver.py` and `pressure_walls.py` (verified with `verify_u10.py` and coding-safety checks; controlled full-interval verification and scientific acceptance remain separate).
+
+## 0.1.0.dev106 - 2026-12-01
+
+### Optimisations
+
+- Share exact component and triangular token-multiplicity counting in `atlas_shared.formulas.counting.PairQueryCounter`, wire `differential_geometry.py` (`_assemble_partition`, `partition_stream_query_counts`) and `runtime_joined_control.py` (`stream_allowance`), and serialise carried-support partition assembly in `partition_native_patch.py` and `live_partition_patch.py` (verified with `verify_u9.py` and coding-safety checks; controlled full-interval verification and scientific acceptance remain separate).
+
+## 0.1.0.dev105 - 2026-12-01
+
+### Optimisations
+
+- Share one persistent kept-worker `BatchParallelSession` across sequential `endpoint-volumes`, `fixed-walls`, and `moving-interfaces` ALE passes in `dispatch.py`, `selection.py`, `component_volume_auto.py`, `component_volume_parallel.py`, `initial_parallel.py`, and `differential_ale.py` using explicit per-launch `kind`/`width_text`/`batch_seconds`, `_SharedPassSession` keyed `on_wait`/`on_finish` routing and per-pass accounting, live U3 `admit_workers` surplus-worker retirement, observer contention syncing, and confirmed single-contact handoff/fallback while preserving `_enclose` parent visit order and `SpatialALEBounds` canonical issuance (verified on `5/5` `verify_u8.py` suites, `6/6` `test_dispatch_survey_signal.py` + `test_schedule_parent_reasons.py`, and `31/31` coding-safety tests; controlled full-interval verification and scientific acceptance remain separate).
+
+## 0.1.0.dev104 - 2026-12-01
+
+### Optimisations
+
+- Flatten `moving_face_moments._gpy_plain` and `_gpy_mul` Decimal jet multiplication using `_GPY_ROWS` corner dispatch, shared `_gpy_zero_corners` tie handling, live directed-context reads, and `p0`/`p1`-before-add evaluation order preserving `Inexact` trap/flag parity (verified on `1,131` parity cases against `0.1.0.dev103`, `21`-round paired subprocess medians Dense `80.86 -> 65.12 us`, Sparse `19.70 -> 10.92 us`, Single × Dense `18.68 -> 10.86 us`, `10/10` `test_geometry_speed_equality.py`, and `31/31` coding-safety tests; controlled full-interval verification and scientific acceptance remain separate).
+
+## 0.1.0.dev103 - 2026-12-01
+
+### Optimisations
+
+- Carry complete root `_ray_box` triples and `root_ray_charges` into `_moving_interface_chain_leaf`, memoise the root `physical_leaf` result underneath `_cp_gate` (preserving call-65 and unmet-root reuse with exact `arena.work_units` replay), hoist lazy per-contact `prior_rotations` prefixes, cut metadata, constant lines, and unique-identity preordered edge filtering in `moving_interface_moments.integrate` and `moving_face_moments.integrate`, and narrow `q2_directed._Intervals.div` to a single-pair fast path on identical-representation point intervals (verified on `868` `K1` matrix checks, `10` geometry/tight-predicate-budget/`_cp_gate` call-65/duplicate-cut cases, `33/33` unit tests, and `31/31` coding-safety tests; controlled full-interval verification and scientific acceptance remain separate).
+
+## 0.1.0.dev102 - 2026-12-01
+
+### Optimisations
+
+- Decode each support once in `pressure_indexed_patch.current_regions` via `G._posed_support_data` without throwaway `DifferentialMeasure` JSON round-trips or duplicate `support_fields` exports; retain only boundary supports (`retain_compact_by_id`) and evict after each support's last contact in `PreparedDifferentialTrace`; stream compact sizes without materialisation in `SupportRoutingRows.__init__`, cache support-level `constraints_ref` in `_ConstraintRef`, and precompute `_shape_keys` via `D._shape_key(..., memo=...)` during `project_compact`; stream `PartitionV2` `as_native` supports via `_stream_native_support`; and replace `_support_records`'s 4-entry cap with an `8 MiB` detached `BoundedLRUMemo` (verified on 116/116 unit tests and bounded compact/native parity and ledger checks; controlled full-interval verification and scientific acceptance remain separate).
+
+## 0.1.0.dev101 - 2026-12-01
+
+### Optimisations
+
+- Replace `_RotationTable`'s full-wipe eviction with a thread-safe `16 MiB` accounted `BoundedLRUMemo` pool in `wall_measures.py` (`ROTATION_TABLE_CAP_BYTES = 16 << 20`), enable `'a'` and `'b'` rotation reuse by default, and add cross-call reuse with exact `arena.work_units`, `WorkBudget` transient-scope, `arena.keep`, and refusal parity for `T._normal`, `IM._chart` (sharing across `outward_sign`), and proof-order-preserving `IE.zero_area` (`fixed-voxel-wall` after `literals`) and `IE.radial_cap_zero_area` (after `zero_area`), while keeping non-rigid `snapshot-rotated` uncached in `T._normal` (verified on `18/18` unit tests and bounded synthetic parity/tight-budget checks; controlled full-interval verification and scientific acceptance remain separate).
+
+## 0.1.0.dev100 - 2026-12-01
+
+### Optimisations
+
+- Preserve `keep_workers=True`, `stage='ale'`, and `parent_peaks` in `policy_from_selection`, re-evaluate stage-entry worker pool width via `_structural_ceiling` and 4-gate `step_down` in `_Automatic._resources` using a single `MON.reading`/`RG.setting` sample and conservative `logical_budget_final.peak_reserved_bytes` and `real_peak_bytes` bounds, and lift `AutomaticEndpoints._open`'s 2-worker clamp.
+
+### Bugfixes
+
+- Preserve the raw `MON.reading()` in `select_composed` `inputs.machine` alongside `cores` and `effective_available_bytes` under adaptive memory caps, and clear `self.session = None` when `ComponentParallelSession.open()` refuses admission (verified on bounded selection, stage-entry, and 4-gate replay checks; controlled full-interval verification and scientific acceptance remain separate).
+
+## 0.1.0.dev99 - 2026-12-01
+
+### Optimisations
+
+- Size fresh and returned rolling-worker batches against the worker's `cutoff_seconds` body limit (`cost + prefix`) from the first launch, share `_price_member` and `_batch_fits` across fresh and pending dispatch, and gate shortcut-dominated windows where duplicated shortcut prefixes match or exceed expected integrator work.
+
+### Bugfixes
+
+- Credit frozen per-member avoided-parent estimates once on successful adoption (`result is not None`) across both cut and uncut `BatchParallelSession` batches, deliver completions directly via `on_finish` onto open scheduler spans, settle after confirmed `session.close()` in `_Rolling.close()`, and separate probation verdicts from visible `waited_seconds` and `avoided_seconds` totals (verified on focused scheduler, dispatch, and retained profile controls; controlled full-interval verification and scientific acceptance remain separate).
+
+## 0.1.0.dev98 - 2026-12-01
+
+### Bugfixes
+
+- Resolve compact spatial state bindings via `owner._bound(spatial_state)` on successor continuation and read compact partition `scope` via `partition_fields` in `CollarWorkflow.advance_spatial`.
+- Flush pending canonical bytes in `RecordBuilder.append` before issuing `_BuiltNode` `LogicalIdentity` digests, hold one carrier reference in `PartitionV2.support`, and defer constraint `RecordRef` exports via `_ConstraintRef`.
+- Bound rolling leaf totals scratch in `moving_interface_moments.integrate` via shared `volume_bounds._keep_bytes` sizing, restore `_ComplementaryCut` certificate propagation and single-contact `cp_state` across `IM.integrate` and `_refine`, skip zero-area collinear on-cut segments in `_clip`, and keep `_invariant_edge_plane` containment active when `face` is `None`.
+- Construct shared pure-dyadic `2^-96` `SO(3, Q)` constraint poses across rotation-segment chains in `_make_mesh_constraint_pose` (booking cached chain entries in the enclosing `B._Arena` and sharing `_pose_edge_cross` with `_constraint_pose`) and check non-positive witness slack before rate scaling in `differential_mesh._compact_witness` (verified on focused boundary, budget, and retained two-cell thermal-overlap checks; full Interval 2 run verification and scientific acceptance remain separate).
+
+## [0.1.0.dev97](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev97) - 2026-11-29
+
+### Tectonics
+
+- Allow diagnostic continuation from a previously adopted interval across execution profiles. Ordinary continuation still requires the current profile. This diagnostic route requires independently established saved-parent provenance.
+
+## [0.1.0.dev96](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev96) - 2026-11-29
+
+### Bugfixes
+
+- Stream restored cell records through the indexed differential-pressure route and reuse the state record already held by the caller.
+
+## [0.1.0.dev95](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev95) - 2026-11-29
+
+### Optimisations
+
+- Reuse sealed ancestor `SegmentStoreV2` page caches across candidate-bound `IntervalStoreSet` opens
+  and batch multi-page segment reads into caller-owned buffers before `CollarWorkflow` open.
+- Omit discarded canonical root re-rendering in `CompactRecord.from_segment`, dead
+  `_saved_certification_expected` ancestry calls, and unused proof-mode partition tuple retention in
+  `CollarWorkflow`.
+- Run output-only `width_gate.collect_proofs` after parent head reopen, and skip opening unread
+  exchange, graph, transport, and heat state records on ordinary non-proving compact spatial reopen.
+- Add matched-head `restore_reopened` exterior spatial adoption on scoped compact reopen (reserving
+  budget before encoding bytes and caching metadata-only `_stream_stats` per snapshot) instead of
+  decoding `iter_legacy_json` streams.
+- Validate `PartitionV2._validate_domain` and `_schema_gate` directly via `_Access` views, lazy
+  optional scratch rendering, and bounded `tick()` cancellation checks with `RecordRef` fallback
+  parity (reducing seeded Interval 1 Step 9 successor reopen to `4.644 s` wall / `3.457 s`
+  `mesh-and-support-open` with `0` retained post-close bytes; full two-interval Stage 2 verification
+  and scientific acceptance remain separate).
+
+### Bugfixes
+
+- Copy `arrays` into a plain `dict` in `_V3Supports.__init__` so `DerivedSupportColumn` closures do
+  not form a reference cycle with `_V3Supports` and retain `CompactMesh` budget allocations on
+  close.
+- Preserve `SpatialRecordOwner.restore` public admission validation on `restore_state` and
+  non-matched reopen paths while routing matched compact workflow reopen through `restore_reopened`.
+
+## [0.1.0.dev94](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev94) - 2026-11-29
+
+### Optimisations
+
+- Removed redundant internal checks across `tectonics/src`: 632 `raise` statements, 160 verification
+  call sites, 27 empty validation loops and 13 internal check helpers, including duplicate
+  boundary-source identity checks in `heat3d` and `native_transfer`, `start_gate.release_decision`,
+  repeated `_verify` calls on already-verified states and internal stage record-schema checks.
+  Checks that guard native bounds, concurrency and compare-and-swap, recursive-cache deadlock,
+  finite-stock exhaustion (`RetirementExhaustionError`), numerical underflow, mesh inversion,
+  physical conservation, reference-tool parity and the 256 accepted-step ceiling remain in place.
+
+### Tools
+
+- Deleted 29 standalone decision-only benchmark and timing scripts under `tectonics/tools/check/`,
+  removed timing-only branches and benchmark repetition loops from 36 check runners,
+  `run_w01_workflow`, eight `I01` case files and `_column`, and updated
+  `tools/verification-checks.json` and workflow documentation to match.
+- Removed redundant pre-launch command and package-change refusals in `tools/runs/iv1_chain.py`.
+- Retired 46 test files (23 standalone timing and measurement suites and 23 frozen-code identity
+  suites), trimmed negative and resealed-record tamper tests and gate lists for removed internal
+  checks across `tectonics/tests/`, `tectonics/verify.py` and `check_w11`, and restored live
+  physical and conservation test cases in `test_i02_clock`, `test_i02_common_state` and
+  `test_i02_exchange` (net 294 `test_*` methods removed across `tectonics/tests/`).
+
+## [0.1.0.dev93](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev93) - 2026-11-29
+
+### Optimisations
+
+- Reused point poses within a component-volume query and replayed the work charge of each repeat.
+- Shared a disposable bytecode cache across diagnostic chain steps and their workers within each fresh journal.
+- Used compiled convex polygon clipping for eligible interval-producer calls, preserving the exact fallback.
+- Used whole-number arithmetic on the binary grid for eligible radial pressure endpoints, with the exact-fraction fallback.
+- Corrected END mesh scheduler handoff and excluded the cancellation poll from its numerical timing sample.
+- Specialised exact integer unit signs and removed an empty traversal in the plain heat-geometry constructor.
+- Grouped initial measurement-cache misses into transactions sized by estimated work, writer duration and available workspace. Each fresh store issues its own receipt hash.
+
+## [0.1.0.dev92](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev92) - 2026-11-28
+
+### Tectonics
+
+- Regional transport sums the material in each cell with plain additions for one or two pieces, which already
+  give the correctly rounded sum, and with `math.fsum` over the same products where a cell holds three or more
+  pieces of one cohort. The recorded mass and fraction are byte-equal to 0.1.0.dev91; a new test keeps the old
+  loop as a reference and compares the bytes.
+- Behaviour note: cancellation in the material cell pass is now checked per rectangle and per re-summed row, not
+  per grid row.
+- Deleted work whose result was discarded after the 0.1.0.dev90 check removal: a rebuilt current geometry and an
+  unread interval record in the regional workflow, the exterior operator descriptor call in `collar3d`, repeated
+  key reads in spatial and native transfer, a second velocity-source read in thermochemical execution, and the
+  discarded projection loop on the compact spatial patch path. Each refusal those lines could raise is still
+  raised by the line that follows or by the rewritten condition.
+
+### Tools
+
+- Repaired tests that no longer matched the present code, each asserting at least as much as before: the W11 guard
+  check's test list, the history split baselines and the thin-face sliver refusal steps.
+- The history split `state_id` pin stays out: the cause of its pole-sign difference is not yet explained.
+- Added tests for the water and erosion balance checks restored in 0.1.0.dev91: in-tolerance rounding closes, a
+  1e-12 error on each term refuses, and a move between erosion cells that preserves the total refuses.
+
+## [0.1.0.dev91](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev91) - 2026-11-28
+
+### Tools
+
+- Restored checks removed in 0.1.0.dev90 that guard a real case: native and codec size, index and ABI checks, store
+  compare-and-swap and replacement checks, exact-arithmetic ceilings, the MPFR zero pivot, non-finite and
+  conservation refusals in thermochemistry, water and erosion, length and depth caps, and the finish hull, ledger
+  and target checks. Each is restored as the dev89 text, with three exceptions:
+  - The transform and underthrust length cap is restored on its own. In dev89 it shared a statement with checks
+    that stay removed.
+  - The reuse publication boundary is restored at three of its four callers. The release boundary is a
+    code-identity check and stays removed.
+  - The subduction convergence check now also records `converged` in `statistics['nonlinear']`.
+- Deleted work whose only use was a removed check, such as file hashes, identity joins and discarded measurements.
+  No caller in the tree reads it.
+- Restored 37 of the deleted dev89 tests, those that test a restored check; the other 885 stay deleted.
+- Correction to 0.1.0.dev90: counted on the pushed tree, the check removal took out 538 top-level definitions in
+  173 modules and deleted 2 modules. The 85 definitions in 50 modules given there counted only part of them.
+
+### Tectonics
+
+- Subduction now records whether each nonlinear solve converged (`converged` in `statistics['nonlinear']`). This
+  is a new recorded value, so the records that carry these statistics and their identities change.
+
+## [0.1.0.dev90](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev90) - 2026-11-27
+
+### Tools
+
+
+- Removed the strict and packaged-release execution modes. Every run executes the same way; `--run-profile`
+  selects Debug diagnostics (`stages`, `stacks`, `tree`), and run receipts record `run_mode`. The
+  `ATLAS_DEV_STAGE_TIMING` and `ATLAS_PROFILE_SAMPLER` variables and the `--dev-timing` flag are gone. Saved stores
+  and projects that carry the old `execution_mode` field still open.
+
+- Runs no longer check their own code. File hashes of Atlas modules, pinned source digests and execution-context
+  checks are gone, so a run or a continued state carries on under edited code. Records no longer carry the
+  removed code hashes; older records that hold them still read. Checks on stored evidence, input data and
+  outside libraries (MPFR) stay.
+
+- Deleted the helpers, constants, imports and locals that only the removed checks used: 85 top-level definitions in
+  50 modules, and the imports and local names they left unused. Tests of removed checks are deleted. Definitions
+  removed: `_identity`: `_HEAT`, `_HEAT_OTHER_OWNERS`, `_PRIVATE`, `is_private_heat_module`;
+  `_private/codecs/compact_contracts`: `BINDING_PAGE_BYTES`, `RECORD_SCHEMA_BYTES`, `validate_segment_budget`;
+  `_private/codecs/compact_restart_patch`: `accepts_store`, `workflow_source`; `_private/codecs/heat_ledger_tables`:
+  `MAX_FIELDS`, `MAX_FIELD_BYTES`; `_private/codecs/interval_catalog`: `_BASENAME`;
+  `_private/codecs/partition_store`: `REFERENCE_KEYS`; `_private/codecs/partition_tables`: `MAX_ROW_ITEMS`;
+  `_private/codecs/storage_zstd_backend`: `MAX_DICTIONARIES`, `MAX_DICTIONARY_BYTES`,
+  `MAX_RETAINED_DICTIONARY_BYTES`; `_private/integration/geometry/endpoint_geometry_provider`: `CARRY_SHA`;
+  `_private/integration/geometry/live_finite_patch`: `is_stocks`; `_private/integration/geometry/live_mesh_patch`:
+  `support_sequence`; `_private/integration/geometry/live_spatial_patch`: `is_rows`;
+  `_private/integration/geometry/overlap_reader`: `SPEC_FIELDS`; `_private/integration/geometry/publish_mesh_patch`:
+  `MARK`; `_private/integration/geometry/spatial_indexed_patch`: `mesh_identity`;
+  `_private/integration/heat/compiled_dot`: `_context_settings`, `contexts_ok`;
+  `_private/integration/heat/decimal_inventory`: `MAX_DECIMAL_EXPONENT`; `_private/integration/heat/heat_cold_patch`:
+  `HEX_SCALAR_LOGICAL`, `RATIONAL_CHUNK_WORK`, `RATIONAL_ROW_BOUND`; `_private/integration/heat/native_issuer`:
+  `_TRANSPORT_FIELDS`; `_private/integration/heat/physical_order`: `PREPARED_FIELDS`, `ROW_FIELDS`;
+  `_private/integration/heat/snapshot_store`: `MAX_LOGICAL_BYTES`; `_private/integration/historical_admission`:
+  `MAX_AUDIT`, `MAX_CAPSULE`, `MAX_DATABASE`; `_private/integration/historical_input_contract`: `CATALOGUE_SCHEMA`,
+  `CATALOGUE_SHA256`; `_private/integration/materialise_endpoint`: `check_field_group`;
+  `_private/integration/prepared_interval_driver`: `FRESH_JOINED`; `_private/integration/reopen_fresh_restart`:
+  `LINEAGE_FIELDS`, `REOPEN_REASON`; `_private/integration/reopen_prepared_restart`: `COMPLETED_FIELDS`,
+  `OBSERVED_FIELDS`, `PREPARATIONS`, `PUBLISHED_FIELDS`, `validate_guard`, `validate_producer_accounting`,
+  `validate_retained_producer`; `_private/integration/route2_gate`: `PRODUCER_PASS`, `PRODUCER_STOP`;
+  `_private/integration/run_fresh_interval`: `WORKFLOW_ENTRY_POINTS`; `_private/integration/run_prepared_restart`:
+  `HISTORICAL_SOURCE_MANIFEST_SHA256`; `_private/integration/runtime_compatibility`: `MAX_POLICY_BYTES`;
+  `_private/integration/windows_workload_job`: `BREAKAWAY`; `_private/private_heat_original_coverage_r1`:
+  `CACHE_SHA`; `history/geological_records`: `_choice`, `_tuple`; `history/planar_projection`: `MAX_PLANAR_POLYGONS`;
+  `integration/coupling/driving`: `CENTRAL_RADIAL_PRESSURE`, `SYMMETRY_RELATIVE`;
+  `integration/coupling/regional_exchange`: `AUDIT_SCHEMA`; `integration/coupling/strength`: `ORDER_RANGE`;
+  `integration/events`: `EVENT_TYPES`; `integration/geometry/dual_measures`: `check_state_cells`;
+  `integration/geometry/exact_gmp`: `CEILING_BITS`; `integration/heat/exterior_heat`: `ExteriorThermalCell`,
+  `PreparedFiniteExteriorHeat3D`, `_positive_float`; `integration/ledger`: `MAX_APPLIED`, `MAX_EXACT_TEXT`,
+  `_COMMIT_FIELDS`, `_EXACT`; `integration/ports`: `D5_PRODUCERS`, `PORTS`, `TEST_PREFIX`; `mechanics/column_loads`:
+  `_MAX_COLUMNS`, `_MAX_PHASES`; `plates/deformation_network`: `MAX_NETWORK_INTERVALS`; `plates/fault_slip`:
+  `MAX_SLIP_INTERVALS`, `MAX_SLIP_PARCELS`; `plates/reference_dataset`: `PB2002_COUNTS`; `subduction/subduction`:
+  `COUPLING_TRACES`; `thermal/thermochemical`: `_BOUND_TOL`.
+
+- Removed the refusals that guarded only against callers or inputs no real run produces, with the tests that asserted
+  them. Refusals that guard a native call's sizes or indices, stored or outside input, or a loop exit stay or were
+  restored: the remap plan checks, the validate calls, the block-residual refusal (C12069), the transport exponent
+  overflow, the sparse fill limit (`INT32_MAX`) and the exits of loops that would otherwise spin. Where a refusal
+  went, loops that only it could leave were deleted. The test of a material event overflow is kept. A GMP lease
+  resize to its current size now charges nothing.
+
+### Tectonics
+
+- A starting family now writes each face's background wedge by wedge round each province. The region is
+  unchanged, but it takes far fewer cells, so family material support records and their identities change.
+  This is a declared change of the recorded digest: the material stocks are identical on all 32 world levels
+  checked, and an exact proof shows that the wedges cover the old region. Coarse worlds where one face holds a
+  whole province now build instead of exceeding the memory budget. World 6 at the wide range now gets past the
+  budget, which exposes an existing refusal on the area closure. Its two levels no longer refuse alike, so
+  checks C-7 and C-8 each fail for that world until the closure refusal is fixed.
+- On a face shared by provinces and a smaller background, the largest province now takes the face's rounding
+  and the background is booked at the area of its own cells. Before, the background took the remainder of the
+  face's measured area and a thin sliver could miss the area closure by more than 1 part in 10^12. This is a
+  declared change of values: on those faces the background's and the largest province's area, mass and volume
+  move by the same small area in opposite directions, so family material, support and state records and their
+  identities change. No tolerance changed. Eleven development world levels that were refused on the area
+  closure now build: level 2 of worlds 2, 3, 4, 6, 7 and 8 at the default range and of 2 and 3 at the wide
+  range, both levels of world 4 wide and level 1 of world 6 wide.
+
+### Optimisations
+
+#### Dispatch and execution
+
+- Removed repeated work in geometry indexing, differential and dual geometry, interface moments, exterior heat,
+  directed Q2 bounds and thermochemical execution: chart identities, interval ids and nested source checks are
+  computed once per call.
+
+### Bugfixes
+
+- The shared material-support allowance (`Support.workspace_bytes`), used by nine memory bookings, now counts
+  two bytes per coordinate bit instead of eight. The material-support check booked about five times the memory
+  it uses, which refused the 52-plate wide world at level 2 for want of budget; the new
+  booking stays at least 1.49 times the measured peak across the dev, size and long-edge worlds at levels 1 and 2.
+- Declaring moving material now books its workspace once, at 512 bytes per heat layer, and the material advance
+  uses the same allowance. Before, a declaration booked 16 KiB per layer twice and refused the resolved case B
+  control at 42 and 84 rows on the default budget; its booking falls from about 340 MiB to 12 MB at 42 rows and
+  23 MB at 84 rows, and stays at least 1.36 times the measured peak.
+
+## [0.1.0.dev89](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev89) - 2026-11-27
+
+### Tests
+
+- Two long i04 controls run their independent parts in a second process: the coupled time-refinement control
+  falls from 498 to 318 seconds and the reopen control from 377 to 209 seconds, with the same reported values.
+## [0.1.0.dev88](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev88) - 2026-11-27
+
+### Tests
+
+- Case B of the i04 controls is split into three classes that run in parallel. The slowest now takes under
+  5 minutes (measured at 284 seconds).
+
+## [0.1.0.dev87](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev87) - 2026-11-27
+
+### Tests
+
+- The i04 feedback provenance checks now run as 5 separate units. The longest takes 137 seconds instead of the
+  previous 418-second single unit.
+
+## [0.1.0.dev86](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev86) - 2026-11-27
+
+### Tests
+
+- The i04 family review worlds now run as 37 separate units, so the two i04 modules finish in about 22 minutes
+  on 5 workers instead of one 71-minute unit.
+
+## [0.1.0.dev85](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev85) - 2026-11-27
+
+### Optimisations
+
+- Differential trace calls no longer build a descriptor that nothing used.
+- Differential geometry reuses bounds it has already decoded.
+- Thermal and bridge steps drop repeated work.
+
+## [0.1.0.dev84](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev84) - 2026-11-27
+
+### Optimisations
+
+- Advancing the regional inventory no longer re-checks the whole snapshot it has just built. New exported
+  accounts keep their sign test, and the 256-interval cap stays.
+
+## [0.1.0.dev83](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev83) - 2026-11-27
+
+### Optimisations
+
+- Saved exterior meshes and width tables no longer carry the trajectory segment list. Three list compares that
+  repeated an id compare are removed.
+
+### Pin records
+
+- `private_heat_original_joined_r8._PUBLIC_ACCOUNTS_SHA` changes from
+  `86dfeda43e3fdaa8776cf92b9ce67f77e864eed2404415f0fd5d1e8c1fdb5efe` to
+  `cf897ac53deaac15f063ec4556a0ac2270fb87b16585eabce43d81a4f41c2021`, because the segment-list removal edits
+  `regional_workflow.py`.
+
+## [0.1.0.dev82](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev82) - 2026-11-27
+
+### Optimisations
+
+- Each step's stock record is now hashed as it is built. This removes one encode, one decode, one hash and one
+  lease of 8 KiB or more per step.
+- Snapshot metadata no longer rebuilds the manifest. Each metadata read with external fields no longer walks
+  every array entry or renders, hashes and parses the whole manifest.
+- One split now serves both mirror clips. Each hole plane saves one side filter, one row pass, one set of
+  crossing points and two reservations.
+
+### Cleanup
+
+- Removed three text patchers that nothing called, all anchored on a function that had already been deleted.
+
+### Pin records
+
+- `owned_assessment_inventory._PINS['exact_gmp.py']` changes from
+  `880223a8d807a6dfc4ca3c323923d5ac2db3e02c1f22e289181f88fd25c973a2` to
+  `59452e0134b960580bda89adc9e763e30221636752ca0ad6cc5c5b8955d532dd`, because the single-split change edits
+  `exact_gmp.py`.
+- `owned_interval_assessment.INVENTORY_SHA` changes from
+  `d752080fa6b91006ffee8d63f78b2978435f5ac314db19e33c4fad04089f15f9` to
+  `c1f571dbd39dd21f6b3e2acaf1b12a6f5880fbcb1dc47e4153536a9d5b03e0d0`, because the pin above edits
+  `owned_assessment_inventory.py`.
+
+## [0.1.0.dev81](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev81) - 2026-11-27
+
+### Tests
+
+- Removed eight retired source-inventory and identity tests. Code-identity checks are no longer part of any run
+  mode, so these tests were checking records that no longer exist.
+- Six refusal tests now expect the messages the solvers give today.
+- Removed six imports the deleted tests left unused.
+
+## [0.1.0.dev80](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev80) - 2026-11-27
+
+### Optimisations
+
+- Kept the heat face pool's workers from a pass's main call for its refine call. A kept worker was ready in
+  0.002 s, against 3.37 s for a fresh one (measured on dev75), so each refine call saves one pool start. Runs
+  with no refine call save nothing.
+
+### Bugfixes
+
+- Fixed the heat face pool refusing every worker when run from a repository checkout, where the shared package
+  sits in its own source folder. Such runs had fallen back to computing every face in one process.
+
+## [0.1.0.dev79](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev79) - 2026-11-27
+
+### Optimisations
+
+#### Dispatch and execution
+
+- A kept worker now signals each finished batch on its output pipe. The parent sees a batch finish within about
+  1 ms instead of polling for up to 50 ms, and checks for the finished file only on a signal or a survey round.
+- Memory readings no longer re-check that a process is alive just after the survey has done so.
+- A survey no longer asks again about processes it has already seen alive in the same call.
+- Once a worker's record has been verified and owned, the process, start-time and command look-ups are skipped.
+  Its figures are still read.
+
+## [0.1.0.dev78](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev78) - 2026-11-27
+
+### Optimisations
+
+#### Repeated checks removed
+
+- `bridges.extract` no longer re-verifies a parent that `step()` has already verified.
+- Preseal reads the head metadata directly. `RegionalWorkflow._r2_metadata_chain` is deleted.
+- `exterior_state.validate_exchange` reads the stored wall body, which the exchange `result_id` binds, instead of
+  restoring it. `WallMeasures.restore` is deleted.
+
+### Pin records
+
+- `private_heat_original_joined_r8._PUBLIC_ACCOUNTS_SHA` (`regional_workflow.py`) changes from
+  `87ef361d68310d116eb94106bea8880f13d15e62b8fed92c159925793566a3be` to
+  `86dfeda43e3fdaa8776cf92b9ce67f77e864eed2404415f0fd5d1e8c1fdb5efe`, because the metadata-chain removal edits that
+  file. The extracted `retained_inventory_accounts` text is unchanged.
+
+## [0.1.0.dev77](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev77) - 2026-11-27
+
+### Tools
+
+- Added `--exclude` to the test runner and to the impact map's `record`. An excluded test, class or module is not
+  run, and the unit it belongs to is always selected afterwards. An ID that matches no test is refused before any
+  test runs.
+
+## [0.1.0.dev76](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev76) - 2026-11-27
+
+### Tools
+
+- The planner's report now counts the requests the parent process ran itself, with their seconds, grouped by
+  the reason that stood when the parent took each one (`parent_reasons`). This measures where parallel work
+  falls back to the parent; no scheduling decision changes.
+
+## [0.1.0.dev75](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev75) - 2026-11-27
+
+### Bugfixes
+
+- Fixed the parallel test runner to start its workers with `-B`. The heat worker pool copies its caller's
+  interpreter flags and refuses to start without `-B`, so pool tests run through the runner never used the pool:
+  every call fell back to the serial route.
+
+## [0.1.0.dev74](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev74) - 2026-11-27
+
+### Tools
+
+- The quick-tests workflow groups branch pushes by commit, so a later push no longer cancels the run of the
+  commit before it and every pushed commit gets a finished result. Pull requests still cancel their older run.
+
+## [0.1.0.dev73](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev73) - 2026-11-27
+
+### Optimisations
+
+#### Dispatch and execution
+
+- Budget admission builds each budget's ancestor chain once, when the budget is made, instead of walking and
+  sorting it on every reservation. The cyclic-ancestry check that this walk carried is removed, because a
+  budget's parent is fixed at creation.
+
+#### Geometry and transport
+
+- Cell geometry is read once per volume certificate instead of once per literal.
+
+## [0.1.0.dev72](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev72) - 2026-11-27
+
+### Optimisations
+
+#### Heat
+
+- Each heat worker prepares the inputs that do not depend on the face once, at worker start. An invalid
+  observation is now refused when the worker starts, not at the first face.
+- The support basis builds each power from the one before and forms pair products once.
+- Residual cell sums are added as a balanced tree instead of one long running sum. This raises the booked
+  memory peak from 1.73 GB to 2.10 GB reserved; three record fields carry the new peak.
+- The projection audit compares encoded pairs before decoding them.
+- The certification kernel computes interval midpoints once.
+- A column that is exactly nought is recognised before the first precision rung, so the audit's
+  `attempts` list no longer holds the rungs this skips and gains one proof entry instead.
+
+## [0.1.0.dev71](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev71) - 2026-11-27
+
+### Optimisations
+
+#### Geometry and transport
+
+- The moments of a polygon over an annulus are now taken over both disks in one pass that shares the polygon's
+  vertex and edge tables, instead of one full pass per disk. The results are the same intervals as before.
+
+## [0.1.0.dev70](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev70) - 2026-11-27
+
+### Optimisations
+
+#### Geometry and transport
+
+- Plate poses along a trajectory are remembered by a digest of their history, so a pose one step longer than
+  a remembered one folds in only its new step instead of the whole history again. The memo holds at most
+  4,096 entries (oldest first out) and is carried between interval processes in a file beside the store
+  folder, never inside it; it is not an input to any result, and the first interval starts empty.
+
+### Pin records
+
+- The fresh-interval driver `_private/integration/run_fresh_interval.py` now loads and saves the pose memo,
+  so its profile record changes in this landing (no repin of any existing record): sha256 `f4fa526558a1631eaf2c10b7098eb4d95618875a2440efa74d75053eabb29efb`
+  becomes `cbf93a869453436a00577c20a079222ec56931231e7241d6b91b68fa7d8f79d2`.
+
+## [0.1.0.dev69](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev69) - 2026-11-27
+
+### Optimisations
+
+#### Geometry and transport
+
+- Trajectory and support ids are kept as running hashes of the segment list, so issuing an interval hashes
+  only its new segment instead of the whole list again. The ids are the same bytes as before; a record
+  without a remembered state falls back to hashing the full list.
+
+## [0.1.0.dev68](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev68) - 2026-11-27
+
+### Bugfixes
+
+- Deleted three tests of checks that were removed in earlier landings (a code-change refusal on continued
+  thermal state, a mocked step-record source check and a module-list assertion), and updated one expected
+  refusal message to the current plan-change wording.
+
+## [0.1.0.dev67](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev67) - 2026-11-27
+
+### Tools
+
+- The quick-tests workflow installs the acceptance requirements (core plus psutil), so test discovery no
+  longer stops at a missing psutil import. Tag pushes no longer start a second run of the same commit.
+
+## [0.1.0.dev66](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev66) - 2026-11-27
+
+### Optimisations
+
+#### Geometry and transport
+
+- The exact 3D clip finds the largest and least row while it makes the rows, in place of two more passes:
+  1.4% less clip time on 4,000 captured clips. Whole-faces-first and points-by-number orderings were timed
+  4% to 6% slower and were not landed.
+
+## [0.1.0.dev65](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev65) - 2026-11-27
+
+### Bugfixes
+
+- Repinned the joined control source and its derived text after the dev54 import move, so the fresh
+  interval route loads again. Four source pins had stayed on their pre-dev54 values.
+
+## [0.1.0.dev64](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev64) - 2026-11-27
+
+### Optimisations
+
+#### Geometry and transport
+
+- Removed the publish-time rebuild and comparison of spatial record recipes. One stream of the original
+  record now gives its identity and width scan; a proving read still rebuilds the record from its stored
+  segments and checks it.
+
+## [0.1.0.dev63](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev63) - 2026-11-27
+
+### Optimisations
+
+#### Storage and restore
+
+- Stopped capturing the mesh and closed graph before each compact restart advance. Nothing read those two
+  captures, so each advance now skips encoding and comparing them; only the bounds capture remains.
+- Dropped an unused encoder parameter from the legacy mesh table JSON writer. No caller passed it.
+
+## [0.1.0.dev62](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev62) - 2026-11-27
+
+### Bugfixes
+
+- Updated the heat assessment inventory's source pin for `exact_gmp.py` after the dev61 geometry change,
+  and the interval assessment's pin of that inventory. On dev61 the heat assessment source check refused.
+
+## [0.1.0.dev61](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev61) - 2026-11-27
+
+### Optimisations
+
+#### Geometry and transport
+
+- Resumed the projection bound's cosine and sinc partial sums when a plane certificate raises the series
+  order for the same vertex, endpoint and plane. Skipped terms are still charged at the same rate.
+- Remembered the ordered identity of each fan edge within one partition when both ray records are the same.
+- Computed Bernstein basis weights for a rotating normal once per degree and applied them to every
+  coefficient.
+- Skipped exactly-zero pairs in truncated moving-face jet products with one nonzero coefficient on a side.
+- Rotated each voxel and owned box into the pose frame once per spatial pressure correction and reused it on
+  every wall.
+- Added per-process rotation and jet-column tables, off until a byte cap is set from a measured Debug peak.
+  Every result, enclosure and refusal is unchanged; equality tests compare each step with the old route.
+
+## [0.1.0.dev60](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev60) - 2026-11-27
+
+### Bugfixes
+
+- Two I03 network and transfer tests now read their W01 case file from the tectonics `cases` folder; the
+  packaged fixture folder has no W01 case.
+
+## [0.1.0.dev59](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev59) - 2026-11-27
+
+### Optimisations
+
+#### Geometry and transport
+
+- Sizing a transport graph copy no longer walks the record byte by byte (3.4 s measured in the walk;
+  about 8 s in all, estimated).
+
+#### Storage and restore
+
+- Stopped decoding each interval-store chunk again straight after encoding it (0.054 s per store,
+  measured).
+
+### Bugfixes
+
+- A reuse-override test now restores the argument list, import path and the Atlas modules it loads, so a
+  later test sharing its parallel worker no longer meets modules imported outside the checked loader.
+
+## [0.1.0.dev58](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev58) - 2026-11-27
+
+### Optimisations
+
+#### Geometry and transport
+
+- Hashed the exchange record's composite identity in the same pass that packs it, so initialisation reuses
+  that id instead of streaming the record body again. A record naming another state still gets the computed id.
+- Collected the packed bytes in one 64 KiB block and ran the cancel check and the hashes once a block instead
+  of once a token. The bytes hashed are unchanged; each pack books 64 KiB more at its peak. The saving is not
+  yet measured.
+
+## [0.1.0.dev57](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev57) - 2026-11-27
+
+### Optimisations
+
+#### Heat
+
+- Computed the fixed correction allowance once per peak instead of on every reserve. A put reserves again only
+  when it released something.
+- Checked the exact-arithmetic backend policy once per process, and skipped the lease call when a workspace is
+  resized to its current size. Booked amounts and counts are unchanged.
+- Updated the source pins of the heat files that hold the two changed files' hashes.
+
+## [0.1.0.dev56](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev56) - 2026-11-27
+
+### Tools
+
+- The test runner's worker count now defaults to the queue ticket's booking (`RUNQ_WORKERS`) when run
+  from the queue, and to this machine's cores less two otherwise. An explicit `--workers` still wins.
+
+## [0.1.0.dev55](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev55) - 2026-11-27
+
+### Tectonics
+
+- Reusing a previous run is now a miss and recompute, not a refusal, when the two trees differ in a
+  control case file or the previous run has another execution identity. The reader prints the reason,
+  writes nothing and exits with code 76, so this run's producer runs instead.
+- In a diagnostic tree a failed measurement seed is now a miss: files at the copy target are moved aside,
+  never deleted, and run B starts unseeded, still anchored to run A's verdict and adoption for interval 2.
+
+## [0.1.0.dev54](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev54) - 2026-11-27
+
+### Optimisations
+
+#### Dispatch and execution
+
+- The execution identity now comes only from the solver backend, the runtime library record and the package
+  version. The package no longer keeps a list of its own source files or hashes them at import, so
+  `_application_sources.json` and its checksum file are gone.
+- Every cache key, checkpoint id and plan id built from the execution identity misses once and is recomputed.
+  No science value moves.
+- A file edited without a version change keeps the same identity.
+- Removed the installed-module check and the fixture-source check. Test fixtures are now an ordinary
+  sub-package.
+- Worker startup records no longer carry source bindings.
+- Batch workers no longer re-hash the input files that the parent wrote in the same run.
+- Removed the mid-run re-hash of the admission helper's own file.
+
+### Bugfixes
+
+- Removed five calls to a context method that the dev52 regroup had dropped; the fresh-interval, restart
+  and heat-restore routes stopped there.
+- Reusing a previous run now refuses when that run was computed under another execution identity, or
+  when the two code trees differ in a control case file (it names the files).
+- Prepared restarts made before this version do not reopen after it; none is planned or queued. Older run
+  folders and history stores were not searched for one.
+- A measurement store made before this version cannot seed a run made after it.
+- The chain driver finds the shared package in a source checkout and hashes the selected package tree once
+  per run for the overlap sources.
+
+## [0.1.0.dev53](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev53) - 2026-11-27
+
+### Bugfixes
+
+- Updated the W11 invalidation selection to check that changes to inputs, parameters or backend
+  still invalidate cached execution results after the source-edit test was retired.
+- Fixed W11 scale evidence validation to use the native and tool digests checked at admission and
+  the full declared shared-source list. Older receipts still need matching source and runtime bindings.
+
+## [0.1.0.dev52](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev52) - 2026-11-27
+
+### Tectonics
+
+- Moved the maintained tectonics package into `tectonics/src` and grouped modules by scientific stage.
+  The installed package keeps the supported tectonics entry points.
+- Shared unsigned spherical arc calculations across the geometry, transport, heat and reference callers.
+  The driving minor-arc check, Voronoi edge construction and public ring sampling retain their existing
+  angle variants.
+- Shared the conversion from plain longitude and latitude to Cartesian directions.
+- Preserved stored event bindings when reading prior material transfers. Fresh events still establish
+  their own bindings.
+- This release changed behaviour as well as layout (entry corrected after review):
+  - Removed most code-identity and source checks (ruling 1809). Execution identity schema v6 covers the backend,
+    runtime versions, fixture binding and declared source pins, not code or source bytes. Run drivers, geometry
+    readers, endpoint checkpoints and parallel release no longer re-hash sources. The check in
+    `regional/heat3d.py` remained.
+  - Reuse persists only for declared builds. Fixture and dispatch source digests come from the manifest.
+  - An exact area tie in a plate merge or ridge jump is now refused unless a parent is prescribed. Restore
+    keeps the old rule.
+  - New exact overlap and uncovered-region tests, with a clipping budget, in integration support and bridges.
+    Family-issued cells skip the integer, canonical and convex checks. Straight-transform donor planes and
+    projective carry now use the fragment's measured area. Their equivalence to the old tests is not proved.
+  - The fresh-interval driver gained an optional `--require-heat-pool` gate.
+  - Arc lengths use the chord form `2·atan2(|d|,|s|)`, and the heat update adds its increment directly.
+    Results can differ at rounding level.
+
+### Tools
+
+- Grouped tectonics launchers, checks and reports by purpose and updated the documented commands.
+- Unified quick test discovery around the maintained tectonics layout. Registered slow methods are
+  reported as omitted.
+- Bound adaptive convection resume and reporting to the selected case and reference data. A legacy run
+  keeps its original configuration ID and receipt chain.
+- Reused the assessment receipt binding between the W10 capacity assessment and the W11 reader.
+
+### Optimisations
+
+- Carried the declared solver identity through matching solver contexts and workers. The cache uses a
+  separate key for the new execution identity.
+- Reused the funded regional solve plan for the final two forces in the junction test while keeping all
+  eight solves.
+- Reused the physical heat update when constructing the new temperature and energy change.
+- Reused authenticated support identifiers during single-worker dispatch.
+- Kept the selected source binding through installed Fresh and Prepared startup and removed repeated
+  source-tree scans.
+- Removed readbacks after writing adaptive receipts and the prepared checkpoint copy. Adaptive receipt
+  links use the bytes passed to the atomic write.
+- Removed timed source rescans from overlap idle waits. Initial source loading and live guard checks
+  remain.
+- Removed unused per-tree checkpoint hashes and carried the accepted verdict and adoption digests
+  through the driver. The combined checkpoint digest remains.
+
+### Bugfixes
+
+- Resolved spherical layout ownership after validating the atlas and its boundaries.
+
+## [0.1.0.dev51](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev51) - 2026-11-26
+
+### Optimisations
+
+- Reused the authenticated source identity for the lifetime of a frozen execution context.
+- Reused startup source digests at worker readiness and checked only newly loaded names during face
+  processing. Worker result admission keeps its independent checks.
+- Reused the selected GMP version pair when reporting runtime facts.
+- Reused the profiling row lookup for repeated source paths.
+- Reused the source inventory during heat interval assessment.
+- Carried the source bindings proved by the same heat operation through FINISH.
+- Reused the accepted area and mass calculations in free-surface processing.
+- Reused one funded zero vector during flexure setup.
+- Reused the current residual norm in the mimetic precision solve.
+- Carried the first request digest through regional history processing.
+- Dropped discarded masked-geometry digests and kept the digest used by the evidence record.
+
+
+## Changes recorded 21 to 26 November 2026, released by 0.1.0.dev51
+
+These entries were written without a version and shipped by the `v0.1.0.dev51` tag; earlier version sections may repeat some of them.
+
+### Tools
+
+- Added quick tests that run on every push and pull request. Static checks and the optimised snapshot
+  tests must pass. The older package tier reports its results only.
+- Documented the target folders, module skeleton, file moves and code retirement rules.
+- Extended the public-path check to scan the planned `shared/` folder once it exists.
+- Added a scratch landing command that captures and seals diagnostic END outputs for later comparison.
+- Added a scratch landing command for saved-output comparison. The comparator preserves strict failures
+  and limits a historical exception to its approved pair.
+- Added a scratch landing command that binds the exact source diff and comparison result in a repeatable
+  preparation receipt.
+- Added an optional one-cell finite-stock adoption check for the collar identity path.
+
+### Tectonics
+
+- Moved exact arithmetic selection into `atlas_shared`. Tectonics still chooses the backend at the first
+  request, and issued geometry and heat workers bind it from their selected packages.
+- Declared the existing `gmpy2==2.3.2` requirement in `atlas_shared`.
+
+### Optimisations
+
+#### Dispatch and execution
+
+- Reused shared validation, record-writing, geometry and worker helpers in the optimised snapshot.
+  Caller-specific calculations are retained where sharing would change the route or add work.
+- Reused normalised heat-worker receipts.
+- Reused dispatch input digests.
+- Reused diagnostic sidecar identities.
+- Passed the checked mapped-worker binding into the worker continuation call.
+- Removed a repeated positivity assertion from runtime compatibility checks. Funded scratch stays live
+  through the last evidence read.
+- Reused the two verified native products in W12's direct reports. Graph reporting keeps its own copies.
+
+#### Geometry and transport
+
+- Removed common box values from the differential geometry sort key. Supports within each voxel are
+  ordered by the remaining support fields.
+- Evaluated admitted subduction transport quadrature points directly with the shared basis value
+  routine. Standalone and transport evaluation retain their numerical order.
+- Reused a clipping incidence result within each moving-face and moving-interface cut. The scalar and
+  signed moving-face checks matched outputs and work budgets, with 20 and 32 fewer incidence calls
+  respectively.
+- Reused exact moving-face paths.
+- Reused the active-edge order.
+- Skipped unused rational conversions under the existing work budgets.
+- Reused admitted native face records.
+- Reused belt edge endpoints and lookup maps.
+- Reused spherical face identifiers and projective transforms.
+- Used the verified finite-stock registry identifier in differential geometry without decoding the whole
+  definition.
+- Reused exact operand values for joined finite stocks. Public preparation keeps its eager copies.
+- Decoded the just-issued graph and stock inputs together in legacy finite transport.
+- Borrowed the support's decoded rays for owner-edge identities and the angular proof.
+- Read three vertices per face in end-mesh classifiers and issued the full rings.
+- Reused the issued offer duration, offer ID and outbound volume array in coarse exterior transport.
+- Reused each selected face deviation in geometric circulation's positive transfers and kept separate
+  output lists.
+- Reused the issued wall measure ID across the rigid workflow's ordered flow, geometry and thermal
+  checks.
+- Reused the matched exact-string ID in the unindexed endpoint scan.
+- Used the already admitted initial interval or midpoint in the moving-interface reduced-line caller.
+- Removed a repeated incidence check from exterior mortar issuance.
+- Removed a repeated exact-rate check from coaxial pose rounding.
+- Read the same immutable parent once in spatial enclosure and kept both late owner checks.
+- Reused the producer's positive width in the native cap.
+- Used one index lookup per boundary in END piece construction.
+- Reused immutable inventory coverage for fresh funded partitions.
+- Reused the checked outward width in differential mesh builders and looked up each row once.
+- Reused the exact fractions and paired rows issued by geometry producers in native closure and mimetic
+  moments. Physical identities and workspace checks still apply.
+- Reused derived affine extrema for boxed wall lines.
+- Carried the exponent used to construct the quantum in coaxial rounding.
+- Used the enclosure's terminal two-operand bound in legacy routing diagnostics.
+- Reused the caller's geometry type check in boundary projection.
+- Computed finite-arc invariants once per arc in both package layouts and preserved each point's
+  reduction order.
+- Computed each scalar–endpoint product once in WP23 rational rotation and Bernstein bounds.
+- Shared exact triangle weights through degree eight between static and moving-face moment integrals.
+- Moved the planar geometry cancellation exception import out of its per-check path in both layouts.
+
+#### Regional mechanics and workflow
+
+- Carried decoded material pieces through pressure and strength assembly.
+- Reused radial Picard plan metadata.
+- Reused the first column thickness during temperature recovery in the reference-prism pressure and
+  strength ports.
+- Reused admitted physical fields, inventory and native map descriptors in funded regional evolution.
+- Shared the checked mechanical request descriptors with context and effect checks in both package
+  layouts.
+- Used the volume map's bound source in radial strength.
+- Reused the admitted coefficient digest in the viscosity factor path.
+- Used the validated state descriptor for the first surface rate.
+- Reused the bound map's issued radius and stored patch coverage in radial strength.
+- Used the already capped immutable history when saving a regional workflow.
+- Reused the selected side in regional wall preparation.
+- Reused the issued pose descriptor in regional pose preparation.
+- Reused validated fields in history producers.
+- Carried the issued layout, catalogue, boundary stocks and checked W07 terminal energy through regional
+  runs. Public and restored entry points retain their checks.
+- Carried already admitted inventory bindings through concrete funded owners.
+- Used the validated prefix and its one new receipt in fresh W08 issuance.
+
+#### Storage and restore
+
+- Reused detached metadata during issued-ledger history scans in the optimised snapshot and maintained
+  wheel. External commit implementations retain both independent reads.
+- Removed eight trailing scratch-holder assertions from historical snapshot transfers. The holders still
+  live through transfer or generator close, and source verification stays in place.
+- Removed the write-time decode of newly encoded array chunks. Cold reads, concurrent-write checks and
+  atomic publication retain their checks.
+- Reused admitted chunk metadata.
+- Reused bounded storage reads.
+- Reused history checkpoint keys.
+- Reused raw capture digests.
+- Kept detached arrays in regional history packs and borrowed their same-pack catalogue digests.
+- Carried the verified shape, bytes and digest into issuance during late snapshot restore.
+- Reused the checkpoint ID in the stable history codec.
+- Skipped an unused regional copy in the stable history codec.
+- Borrowed detached arrays and checked catalogue digests in the stable regional pack.
+- Passed the verified shape, bytes and digest to the private issuer in stable W07 restore.
+- Used the shared read-only opener to initialise session verification for both historical roles.
+- Reused the canonical bytes of checked metadata when converting and reopening compact partitions.
+- Fetched bounded metadata and bytes in one query for stable cold chunk reads.
+- Reused the checked manifest body on interval candidate writes.
+- Skipped decoding a raw miss on interval candidate writes only when the admitted payload is the same
+  bytes object.
+- Used one query for each root and index read in the dedicated bounded candidate reader.
+- Built raw chunks from admitted bytes. Transformed candidates retain their verification.
+- Retained the read-only history opener's exact authenticated settings for the live session check.
+- Capped historical admission audit rows once before allocating the owner.
+- Borrowed the already sized sealed subtree in compact record export. Container and memo-subtree bounds
+  still apply.
+- Reused enclosing depth admission for scalar rows. Container and memo-subtree bounds still apply.
+- Removed repeated positive-size assertions from transfer scratch storage. Its reservations stay in
+  place.
+- Verified both pinned historical raw files and decoded only the mapped totals in the q297 END
+  correspondence path. The standalone totals reader retains full decode and validation.
+
+#### Heat
+
+- Removed repeat plan validation at joined heat finish exit. Entry still fully validates the plan, and
+  exit retains live owner and cancellation checks. The focused finish check matched endpoint bytes and
+  preserved four refusal cases.
+- Reused thermal face values.
+- Reused the checked physical-column view from material admission in thermal column assembly.
+- Reused compact mesh metric seals in both indexed heat restore routes.
+- Reused admitted issuer metadata at heat completion. Caller-owned receipt copies and live source checks
+  stay in place.
+- Carried the checked legacy heat fixture selection into lookup.
+- Reused canonical metadata bytes in compact heat saves.
+- Removed the second compact column publishing block bound after minimum-size admission.
+- Removed a redundant heat physical-order count assertion before workspace admission.
+- Reused admitted compact rows in issued heat ordering.
+- Omitted unused HIGH restore energy reads in issued heat ordering.
+- Removed the repeated sparse heat ordering inventory bound.
+- Passed the reference prism's checked boundary shapes directly in both package layouts. Standalone
+  boundary and ordering calls retain their checks.
+- Validated the already parsed physical columns and terminal target in detached heat restore without
+  repeating their encodes.
+- Reused checked dimensions in sparse factor admission.
+- Passed the audit's factor count into the LOW solve.
+- Carried the forward heat issuer's sealed numerical input into projection. Independent projection calls
+  retain the full identity, temperature and face checks.
+- Reused the exact paired rounding widths already measured for the same shapes in endpoint inventory.
+- Reused the returned-string width bounded by earlier scratch admission in decimal inventory.
+- Reused the admitted boundary dictionary and conductivity type checks in heat geometry.
+
+### Bugfixes
+
+- Fixed the hosted quick-test jobs to install their pinned dependencies.
+- Fixed three hosted quick tests that depended on which form of the temporary path the machine reports.
+- Streamed the checked cell identifiers of persisted shared-mesh heat ledgers into the canonical result
+  hash. A bounded save and reopen matched the independent result ID and rejected incorrect or missing
+  mesh bindings.
+
+### Evidence
+
+- Paired checks covered scalar and signed moving-face bounds, thermal mesh closure, pressure and
+  strength, belt line assembly, native-face contact dispatch, array round trips, history restore,
+  capture and worker receipt handling.
+- The installed one-shot mapped worker exited cleanly and returned exactly the serial endpoint bytes in
+  its verified receipt and funded result.
+- The isolated finite-arc kernel matched output bits and reduced warmed kernel medians by 4–43% across
+  six cases with 1–4,096 points and 4 or 96 arcs. Whole-simulation performance, scientific acceptance
+  and production acceptance remain open.
+- Strict graph comparison of the Unit 4 baseline against the preceding snapshot failed on four
+  source-fingerprint pairs. The 1,989 substitutions were accepted for this pair only. Stored
+  identifiers, the full partition and all 2,016 ordered supports matched.
+- The fresh diagnostic chain passed all eight steps on the Unit 4 baseline. Six admitted heat workers
+  computed all 5,315 faces and exited cleanly without fallback.
+- Retained the [bounded i02 timing rerun](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i02-workflow-timing-r13.json) as historical
+  evidence for `dcc1fc4`. Runtime cleanup changed 22 i02 timing bindings. The retired evidence register recorded
+  their historical scope.
+- Retained the [clean Windows installation](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/environment-install-r2.json) as
+  historical evidence for `dcc1fc4`. The install included gmpy2 2.3.2.
+- Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
+  records their historical scope.
+
+## 0.1.0.dev50 - 2026-11-26
+
+### Tectonics
+
+- Moved rolling scheduling for endpoint, wall and interface workers into the shared execution package.
+- Moved single-contact job selection and its cost model into the shared scheduler.
+- Shared the checks and result ownership used to restore joined heat state from cold storage or RAM.
+
+### Optimisations
+
+- Removed a second walk of the budget ancestry when funding a parallel batch owner.
+- Reused the checked catalogue path when reading an interval catalogue image.
+- Reused authenticated producer records when admitting an overlap reader.
+- Read the durable finalisation gate once while checking it against the producer's four recorded pins.
+- Reused the validated root verdict and runner identity when seeding interval one.
+- Reused the authenticated root-runner hash in both stock seal paths.
+- Reused the frozen heat-source identity during restore.
+- Reused the validated packed-array edge span when walking record children.
+- Reused stored enthalpy array views throughout the heat endpoint loop.
+- Used the transported-cell index to reject duplicate cell IDs before field access.
+- Carried the policy, source inventories, manifests and evidence already authenticated at prepared
+  admission into the materialisation receipt.
+- Reused the startup code identity throughout scheduler timing. Timing still checks live runtime and
+  instrumentation changes.
+- Sorted eligible positions once per paying-set search in the shared scheduler.
+- Reused the checked ledger ancestry paths during worker fit preflight.
+- Checked each required interval catalogue path once before using its saved file stat.
+
+### Bugfixes
+
+- Bounded the memory used to read wide maps during cold restore. Cancelled reads now release their
+  temporary allocations.
+- Kept interrupted one-shot worker returns available for retry and cleared each return only after it
+  succeeded.
+- Isolated the heat-plan content identity test so a reused worker cannot load the wrong copy of the
+  tectonics package.
+
+## 0.1.0.dev49 - 2026-11-26
+
+### Tools
+
+- Capture public development source and runtime information once when writing a binding.
+- Fingerprint the same source bytes the public development and R12 loaders compile.
+- Check late public development imports against the verified source list before they execute.
+- Bind each profile result to the requested run and require its status to match the child process exit.
+- Reuse verified loader identities inside each development smoke run.
+
+## 0.1.0.dev48 - 2026-11-26
+
+### Optimisations
+
+- Consolidated the heat FINISH entry into the active implementation. It admits getter allocations
+  before extraction and reuses the maximum operand width for exact equality checks.
+
+## 0.1.0.dev47 - 2026-11-26
+
+### Tectonics
+
+- Removed the unused fixed-Cartesian belt solver from the working snapshot. Its shared solver
+  dependencies and frozen historical implementation remain available.
+
+## 0.1.0.dev46 - 2026-11-26
+
+### Tectonics
+
+- Removed the obsolete first-generation factory, piece assembly and provider adapter for diagnostic
+  END capture. The active second-generation capture route remains in use.
+
+## 0.1.0.dev45 - 2026-11-26
+
+### Documentation
+
+- Clarified what the tools, tectonics features and optimisations do in earlier changelog entries,
+  including how regional models exchange results with the spherical plate network and how supplied
+  plate splits, merges and ridge jumps are recorded.
+
+## [0.1.0.dev44](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev44) - 2026-11-21
+
+### Changed
+
+- Made the graph, partition, owner, funding, bounds and geometry identifiers digests of each record's
+  content. Code changes that move no values leave these identifiers intact. On load, a stored record's
+  digest is still checked against its bytes.
+- Bound a continued state and a solver's starting guess to the code that made them, outside the
+  identifiers. A resumed or warm-started run under changed code is refused.
+- Switched the profiling stack sampler off unless `ATLAS_PROFILE_SAMPLER=1`.
+- Reissued the end pins for the new identity.
+
+### Added
+
+- Added tests that verify content-derived identifiers stay stable when the underlying data stay the
+  same.
+- Added tests for the record that carries content-derived identifiers and their bindings.
+- Added tests of the identity rules for the moved records.
+- Added tests that verify the profiling stack sampler stays off unless enabled.
+- Updated two repository tests to pass the continued state's code identity.
+
+### Notes
+
+- The graph and partition identifiers and every identifier hashed from them move once at this version,
+  affecting 14,582 of 42,126 identifier values in the reference chain. Each maps one to one except the
+  old graph identifier, which was also the digest of its stored bytes. It splits into a content
+  identifier and a byte digest.
+- Decoded results equal dev43's apart from the identifiers and digests. No floating-point value differs.
+- A build differing only by a comment gives the same identifiers.
+- The reference chains took 1,536 s and, after resuming from a stop, 1,263 s plus a reused first step.
+  Dev43 took 1,445 s. The second chain was at least as fast as dev43. Most of the first chain's extra
+  time was in one root build.
+- A resumed run reuses its stored first step under the same code. A changed build is refused before it
+  starts.
+- A changed build with its own valid pins and layout was never used to resume a stopped run, so a run
+  never reached that identity check. The guard tests cover it.
+- Old-store admission remains unproven by a run.
+
+## [0.1.0.dev43](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev43) - 2026-11-20
+
+### Changed
+
+- Left four scheduling-only modules for machine measurement and work placement out of the run identity.
+  A scheduling change alone no longer needs a new capture, new pins or cold caches.
+- Changed the execution module to read the core count itself, so no kernel reads a value from a listed
+  module.
+- Reissued the end provider, end factory, runner and source table pins for the new identity.
+- Removed internal reference numbers from code comments and kept the reasons.
+
+### Added
+
+- Added a test of the arithmetic runtime and the listed modules in the identity record.
+- Added a test that a reuse override is refused in a proof run.
+
+### Notes
+
+- The reference chain took 1,445 s against 1,486 s for dev42 on the same machine.
+- Decoded results equal dev42's apart from known identifiers and digests.
+
+## [0.1.0.dev42](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev42) - 2026-11-20
+
+Covers 21 Sep to 20 Nov 2026 (234 commits).
+
+### Added
+
+- Added the W01 to W08 tectonics chain and its I01 to I05 integration.
+- Added a closed spherical network with shared plate boundaries, moved by supplied rotations while
+  conserving material transfer.
+- Added bridges that pass part of the spherical plate network to a regional model and return results to
+  the same support and forcing.
+- Added support for supplied plate splits, merges and ridge jumps, committed with the intervals they
+  end.
+- Added a matrix-free multigrid option for 3D regional Stokes solves, applying the velocity equations
+  without storing the full matrix.
+- Added the tectonics roadmap (`docs/ATLAS_ROADMAP.md`).
+- Added completion plans 01 to 25 and their reviewed successors. They cover admission generation,
+  preservation guards, heat correctness, comparison and extraction tools, geometry parity and restart
+  validators.
+- Started the optimisation programme to reduce repeated computation and storage work under existing
+  numerical checks.
+- Added measured geometry workers.
+- Added measured heat workers.
+- Added a compiled path for the directed-rounding dot products used in heat certificates. The numerical
+  method and acceptance tolerances stay the same.
+- Reduced heat arithmetic under the optimisation programme.
+- Reduced pressure arithmetic under the optimisation programme.
+- Added bounded lookahead to keep endpoint workers busy while preserving serial adoption order.
+- Added lazy reads of the carried-start fields needed by each spatial operation, with a bounded
+  whole-row fallback.
+- Added optional reuse of verified pages between read batches of the same view, subject to freshness and
+  memory bounds.
+- Added a files query store that the prepared-state constructor declares for the snapshot loader.
+- Added working snapshots of the optimisation package from 13 Nov, with issued pins and source tables
+  for each batch and for the first and second result-moving breaks.
+- Added the differential geometry phase with measured machine resources.
+- Added offline development tools.
+- Added local review tool guidance.
+
+### Changed
+
+- Replaced order-dependent sums with accurate, fixed-order reductions. Results across geometry, heat,
+  cohorts, plates and regional reductions are independent of identifiers, labels and traversal order.
+- Kept root, geometry and heat workers between batches.
+- Ran source checks once per heat worker.
+- Ran the heat predictor beside reconstruction.
+- Moved self-checks and audits that repeated earlier proofs into tests and proof mode.
+- Ran save-time equations only with proofs on.
+- Reused issued rows, registries, trusted inputs, validated fields and fresh history results already
+  computed upstream on the run route.
+- Consolidated the documentation for status and entry points, method guides, the optimisation catalogue
+  and category contracts.
+- Checked out text with LF line endings everywhere.
+
+### Fixed
+
+- Fixed the LF receipt writers after the 28 and 29 Sep reviews.
+- Fixed successor receipts after the 28 and 29 Sep reviews.
+- Fixed the guard that checks candidate bytes against the evidence register before commit, following the
+  28 and 29 Sep reviews.
+- Fixed Windows R5 recovery after the 28 and 29 Sep reviews.
+- Fixed public development defects from the 28 and 29 Sep reviews.
+- Fixed exact heat capacity projection.
+- Fixed decimal representation.
+- Fixed power-plane traces.
+- Fixed cached heat support keys.
+- Fixed allocation refusal so it propagates without changing the numerical method.
+- Fixed force range handling.
+- Fixed history readers.
+- Fixed proposal selection.
+- Fixed junction operand order.
+- Fixed ring edge reductions.
+- Verified the checkpoint partition ID before compact restore.
+
+### Removed
+
+- Retired redundant reports.
+- Removed repeated checks found by the repeated-work sweep.
+- Removed duplicate dispatch checks.
+- Removed duplicate measurement checks.
+- Removed a redundant reconstruction assertion.
+- Removed obsolete experiments.
+- Removed obsolete receipts.
+- Removed duplicate sources.
+- Removed the sanitisation hash catalogue.
+
+### Notes
+
+- Sealed-mesh reuse stays disabled.
+- Plan06 ships with D5 disabled.
+- R4 acceptance is paused.
+
+## [0.1.0.dev41](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev41) - 2026-09-21
+
+- Added a velocity multigrid stage to the variable-viscosity Stokes solve for R4.4.
+
+## [0.1.0.dev40](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev40) - 2026-09-21
+
+- Changed the R4.4 convection settings to shorten the run time.
+- Changed the generator registries to shorten the run time.
+
+## [0.1.0.dev39](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev39) - 2026-09-21
+
+- Added Anderson starts to the R4.4 convection cases.
+- Added nonlinear starts to the R4.4 convection cases.
+- Added cross-step starts to the R4.4 convection cases.
+- Added preconditioner reuse to the R4.4 convection cases.
+- Added source verification to the R4.4 convection cases.
+- Added an R4.4 convection campaign example.
+
+## [0.1.0.dev30](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev30) - 2026-09-19
+
+- Added the R4.1 Stokes cases with review records.
+- Added the R4.2 thermochemical cases with review records.
+- Added the R4.3 variable-viscosity Stokes cases with review records.
+
+## [0.1.0.dev25](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev25) - 2026-09-19
+
+- Added R3 physical closure cases for local rock rheology and retained mechanical memory.
+- Added the tectonics licence.
+- Added the repository licensing page.
+
+## [0.1.0.dev23](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev23) - 2026-09-19
+
+- Changed the optimisation reference to remove repeated material.
+- Added third-party notices.
+- Added test records for the cleanup.
+
+## [0.1.0.dev22](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev22) - 2026-09-18
+
+- Added R1 plate reference data with its use policy.
+- Added R2 precursor cases for plate-independent initial material volumes and temperature sampling.
+- Added an R2 execution case that checks scaling against the original numerical tolerances and
+  whole-request inventories.
+- Optimised R2 execution by pruning candidates conservatively and admitting independent batches. The
+  governing equations stay the same.
+
+## [0.1.0.dev20](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev20) - 2026-09-18
+
+- Added W01 boundary cases.
+- Added W01 cases for the coordinate frames and rotations used to describe geological geometry and
+  motion.
+- Added W01 Earth material cases.
+- Added W01 cases for describing starting geology before running the physical models.
+- Added W01 geometry cases.
+- Added the plate reference case.
+- Extended the tectonics README.
+
+## [0.1.0.dev10](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev10) - 2026-09-17
+
+- Completed W02 material transport.
+- Completed W02 regional transport, including material cohorts and their histories across regional
+  cells.
+- Added W02 optimisation foundations.
+
+## [0.1.0.dev1](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev1) - 2026-09-17
+
+- Added the tectonics plan.
+- Added the optimisation reference covering execution costs, resource accounting and methods for
+  avoiding repeated work.
+- Added bounded, deduplicated array persistence with memory and storage measurements.
+- Changed the remake kernels to validate their inputs.
+
+## [0.1.0.dev0](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev0) - 2026-09-16
+
+- Added the tectonics remake package.
+- Documented its mathematical foundations.
+- Added foundation cases.
+- Added voxel storage notes.

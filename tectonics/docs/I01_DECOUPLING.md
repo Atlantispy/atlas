@@ -1,6 +1,6 @@
 # I01: nonlinear belt-to-boundary motion admission
 
-27 September 2026. WORKING NON-CANON. A bounded extension of the
+27 September 2026. A bounded extension of the
 [reviewed D6 specification](I01_TRANSITIONS.md#3-continental-separation-atlasrift-decoupling-handoffv1).
 Earlier source-bound files and evidence are unchanged. This is one numerical
 prerequisite for a handoff, not a physical rupture law or an implemented world.
@@ -96,7 +96,7 @@ not a world-runtime estimate or a claim to beat every possible solver.
 Run `python -B tectonics/tools/check_i01_decoupling.py --output NEW.json`.
 The output is exclusive, preserves failures, binds tool/case/method/tests before
 and after, and records runtime versions and elapsed time. See the
-[source-bound result](../evidence/i01-decoupling-r1.json).
+[source-bound result at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-decoupling-r1.json).
 
 ## Papers and existing software checked
 

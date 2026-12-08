@@ -1,6 +1,6 @@
 # I01: phase-aware melt delivery into W08
 
-27 September 2026. WORKING NON-CANON. Bounded interface/control, not a world run.
+27 September 2026. Bounded interface/control, not a world run.
 
 ## What this adds
 
@@ -34,7 +34,7 @@ Full depletion of an entirely liquid source gives an empty source with zero
 enthalpy and no temperature. Empty/dry sources yield no payload. A zero-latent
 law cannot establish phase availability and is refused. A W08 transfer plan
 checks a *declared* zero-latent source kind against temperature
-([phase admission](W08_MAGMATISM.md#declared-source-kinds-and-the-supplied-phase-rule));
+([phase admission](W08_JOINED.md#declared-source-kinds-and-the-supplied-phase-rule));
 that does not establish an extractable liquid fraction here. All inputs are borrowed;
 no caller state is mutated. Extreme unresolved arithmetic is refused, not clipped
 into a plausible-looking result.
@@ -71,8 +71,9 @@ iteration, numerical transport, background process, cache or parallel overhead.
 Phase separation performs O(component count) work. No runtime saving is claimed
 against an alternative with different physics.
 
-Actual melt-production/extraction/focusing laws and their pressure/composition
-feedback are still an I01 closure decision. The D6 closed-batch Katz/Brune
+The [selected melt route](I01_MELT_ROUTE.md) owns production, extraction, focusing
+and pressure/composition feedback; its I05/I06 physical integration remains open.
+This W08-law control does not implement that route. The D6 closed-batch Katz/Brune
 inventory cannot simply be passed in as cumulative production or porosity under
 a different thermodynamic law. General two-phase compaction is not added here.
 

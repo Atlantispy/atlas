@@ -1,12 +1,14 @@
-# Connecting the physical processes: I01
+<a id="connecting-the-physical-processes-i01"></a>
+
+# Connecting the physical processes: I01–I05
 
 [Guide contents](../HOW_TECTONICS_IS_MADE.md) · [Physical methods](02-tectonic-processes.md) · [Workflow and delivery](03-coupling-and-reliability.md)
 
-Tectonic processes affect one another. Temperature changes rock strength; strength affects motion; motion changes thickness, heating and the forces driving the next interval. I01 investigates the physical rules needed to connect these effects without losing material, inventing heat or counting a force twice.
+Tectonic processes affect one another. Temperature changes rock strength; strength affects motion; motion changes thickness, heating and the forces driving the next interval. I01 establishes the physical rules needed to connect these effects without losing material, inventing heat or counting a force twice. I02–I05 develop bounded shared-state, spherical-history and coupled-motion routes under those rules.
 
-**I01's method choices, contracts and bounded feasibility are complete; the work remains WORKING NON-CANON.** I02 connects one real finite-strain column through shared state, coupled advancement, atomic state-and-exchange commits, one accepted clock, and saved-state continuation (section 8). I04 Part A (reviewed and locally integrated) adds a declared starting family on the shared network ([New World chapter §3](04-new-worlds.md#3-supply-crust-materials-and-inherited-structure)) and a force balance, with reviewed reduced-belt feedback, that calculates plate rotations from gravitational driving, slab pull and resistance on it (sections 2 and 4 here). I03 places one closed spherical network beside that history and moves it under supplied plate rotations, carrying its rock (sections 1 and 5). Its regional bridges return results only to the support and forcing for which they were calculated. Supplied plate splits, merges and ridge jumps commit with their interval, and explicitly supplied compatible junction paths can generate curved boundary ends. New rock that crosses from ridge to trench within one interval is supplied and consumed without inventing rock at the endpoint. These are joined prescribed-history mechanisms, not a physical motion/event producer. The sections below follow physical dependencies, not implementation dates. Source-bound controls and their successors are listed in [current evidence](../../../docs/CURRENT_EVIDENCE.md); completion and platform coverage live in [current status](../../../docs/CURRENT_STATE.md). The [integration architecture](../INTEGRATION_PLAN.md#4-architecture-one-evolving-physical-state) distinguishes this joined route from later physical-event work. The [experimental dynamics route](05-experimental-dynamics.md) remains separate.
+**I01's method choices, contracts and bounded feasibility are complete; full physical integration remains work for later increments.** I02 connects one real finite-strain column through shared state, coupled advancement, atomic state-and-exchange commits, one accepted clock, and saved-state continuation (section 8). I04 Part A (reviewed and locally integrated) adds a declared starting family on the shared network ([New World chapter §2](04-new-worlds.md#2-supply-crust-materials-and-inherited-structure)) and a force balance, with reviewed reduced-belt feedback, that calculates plate rotations from gravitational driving, slab pull and resistance on it (sections 2 and 4 here). I03 places one closed spherical network beside that history and moves it under supplied plate rotations, carrying its rock (sections 1 and 5). Its regional bridges return results only to the support and forcing for which they were calculated. Supplied plate splits, merges and ridge jumps commit with their interval, and explicitly supplied compatible junction paths can generate curved boundary ends. New rock that crosses from ridge to trench within one interval is supplied and consumed without inventing rock at the endpoint. These are joined prescribed-history mechanisms, not a physical motion/event producer. The sections below follow physical dependencies, not implementation dates. Source-bound controls and their successors were archived in [current evidence at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md) (retired with `tectonics/evidence/` in #111); completion and platform coverage live in [current status](../../../docs/CURRENT_STATE.md). The [integration architecture](../INTEGRATION_PLAN.md#4-architecture-one-evolving-physical-state) distinguishes this joined route from later physical-event work. The [experimental dynamics route](05-experimental-dynamics.md) remains separate.
 
-The research links below come from the existing method records. They explain the chosen methods; this chapter adds no research campaign, numerical run or scientific acceptance.
+The [I01 closure matrix](../I01_CLOSURE_MATRIX.md) binds these physical choices to the promised user routes and owners. The research links below come from the existing method records. They explain the chosen methods; this chapter adds no research campaign, numerical run or scientific acceptance.
 
 ## 1. Start from one declared physical state
 
@@ -47,13 +49,13 @@ rock volume, for example. Mismatched time, units, support, references or ownersh
 are refused.
 
 The record itself is not a calculation. It creates no rock and grants no permission:
-the finite-admission check in section 7 still accepts only states produced by its own
-evolution. Sixteen focused checks preserve the actual starting case, rebuild its
+the finite-admission check in section 7 requires a state issued by its retained
+evolution or restored through the matching trusted I02 ledger. Focused checks preserve the actual starting case, rebuild its
 reference values exactly and deliberately try wrong inputs and caller mutations. They
 pass after correcting an exposed array-descriptor alias and enforcing the existing
 duration limit.
 
-**Continuing from the record (implemented, awaiting review).** A continuation first
+**Continuing from the record.** A continuation first
 rebuilds the column's solvers from the recorded inputs and checks that they reproduce
 every stored reference value exactly, not just a matching label. A changed runtime or
 edited reference therefore stops the history instead of silently continuing it. It
@@ -96,6 +98,21 @@ from the lines rather than accepting them as given. Each plate carries one rotat
 describing how far it has turned since a stated reference time, and each boundary
 records where it came from: the declared starting condition or a named event.
 
+The differential-support route names an ordered edge pair without confusing a
+separator inside either vertex label with the separator between the two labels.
+Ordinary keys keep their exact old spelling; a pair containing `>` receives an
+explicit marker and the first label's separator count. The order and multiplicity
+of the physical directed rays remain; nothing sorts edges or bans punctuation.
+Current/moving writers and the interval/END readers use the same pair rule,
+with their exact source bindings retained.
+
+Legacy readers can recognise the old spelling, but that cannot recover a
+constraint already overwritten by an ambiguous old map. Source/static evidence
+does not supply a final-volume, admission, unchanged-search-order or historic
+repair result. The selected consumer qualification separately compares each
+issued fan literal with its actual independently derived directed plane; missing
+setup/consumer coverage and later support errors cannot count as that result.
+
 The geometry is the closed spherical atlas of the
 [foundations chapter](01-foundations.md#geological-geometry-and-shared-plate-boundaries),
 checked by that atlas's own tests. A gap, an overlap, a face claimed twice, a
@@ -104,6 +121,28 @@ does not close gaps, merge near-identical points or tidy a declaration to make i
 valid. The lines that separate plates are also kept apart from the mesh used for
 bookkeeping: an edge between two faces of the same plate is only a seam of that
 mesh, and it can later be redrawn without touching a plate boundary.
+
+Before building each face's chart, the builder checks cancellation and
+requires tuple rings for the outer boundary and holes. It tests their
+vertex names against the existing lookup's keys and refuses an unregistered
+name before chart construction.
+
+Construction and issued-state verification share the boundary-ownership
+check. Each call reuses one view of the vertex registry's keys across all
+boundaries. It checks that both plates are declared before checking the
+names in the boundary's vertex chain. The shared check verifies edge
+ownership and side agreement and rejects seams within one plate.
+Construction then derives junctions. Verification compares the network's
+junctions with the issued records.
+
+The separate [declared starting family](../I04_CAUSAL_START.md#3-the-starting-family-i041)
+keeps its target-area priority when offering province anchors; equal targets use
+the stored centroid and chart centre. On a face, rounded outline contributions
+are summed once per cohort. If maximum shares tie exactly, independent least
+vertex/centre positions over all positive contributing outlines choose the exact
+remainder's recipient. First-suture order and exact footprints stay unchanged.
+The retained face shows the same physical recipient for a nonzero residual,
+but establishes no generated-world frequency or evolved-world qualification.
 
 Rock is recorded separately from plates. Each face holds one or more pieces, and
 each piece belongs to a cohort: rock with one origin, one formation interval and
@@ -115,7 +154,9 @@ changes no rock. An account that was not declared is reported as unknown, not as
 zero, and so is a formation date that was not given. The pieces of a face must fill
 it: this is checked for every face when a world is declared, after every interval and
 whenever a saved state is reopened. All the pieces together must always cover the
-sphere once.
+sphere once. A fresh declaration takes its exact opening totals from the
+stocks it has just issued. On restore, the saved starting totals, supplies
+and rounding must reconcile with the restored stocks.
 
 The totals are also kept as exact fractions, so "what is stored equals what was
 declared plus what has since been supplied" can be checked exactly rather than
@@ -124,6 +165,52 @@ from its complete contents. A saved history that includes a network binds that
 identity into its own, and reopening rebuilds the network through the same checks
 that created it; a record or array edited in the file no longer matches and is
 refused.
+
+`rotate_frame` expresses the network in a new coordinate frame. The call
+checks the network and rotation, then validates the requested name and
+refuses the current frame. It issues the new frame with that checked name and
+the source network's validated radius. The standalone frame constructor
+validates both its inputs.
+
+The transform applies the same rotation matrix in a fixed order of products
+and sums to every vertex direction and to the vector part of each plate's
+quaternion. The scalar part
+goes with the rotated vector to the existing rotation constructor. The
+transform reads the issued atlas's immutable vertex view and each local
+three-component quaternion vector directly. These finite binary64 arrays
+come from the validated atlas and rotations. The transform works in batches
+of at most 65,536 rows and freezes the result under the existing allowance.
+
+The rotated declaration takes the frozen moved directions and their issued
+vertex IDs in order. It applies the existing direction normalisation and
+signed-zero handling inside the network reservation. Raw vertex mappings
+and independently supplied or restored layouts retain their own validation.
+
+For a fresh declaration, the layout checker constructs the homes and required
+copies before the common checks and uses those derived relations directly.
+Temporary carrier and vertex-use data stays within construction. The checker
+independently verifies eligible home carriers and required copy keys for
+supplied and restored layouts. The registry, frame and ridge records, unit
+directions and copy placement are checked on either path.
+
+Network construction uses the directions from that checked placement.
+The material declaration counts its pieces once and uses face order to find
+their supports. On a mixed face the declared footprints must cover it.
+A starting family writes a face's background as the face less its provinces,
+one province wedge at a time: within each fan triangle's wedge about the
+province centre, the part of the face beyond the outline edge. The region is
+the exact complement, and its cells grow with the triangles that reach the face.
+On a shared face the largest cohort takes the area the others leave, so the
+pieces add up to the face's measured area. A smaller province keeps the area
+of its clipped triangles; a smaller background is booked at the area of its
+own cells, so a thin background sliver closes against its geometry.
+The initial differential partition groups funded patches and components by
+face while keeping their declared traversal order.
+
+Fresh coordinates may round differently from the earlier matrix path and give
+the newly rotated network a different identity. Stored networks retain exact
+recovery from their saved records. The existing physical tolerances and
+topology checks apply.
 
 [These checks](../../tests/test_i03_network.py) build small declared worlds of six
 or eight pole-to-pole sectors, confirm their coverage and boundaries, and
@@ -162,7 +249,7 @@ profile or an effective elastic thickness alone.
 
 [Kelly's plate-theory derivation](https://pkel015.connect.amazon.auckland.ac.nz/SolidMechanicsBooks/Part_II/06_PlateTheory/06_PlateTheory_Complete.pdf)
 provides the assumed smooth shear profile; Wickert/gFlex supplies the retained
-linear plate framework. [Independent pressure and Fourier controls](../../evidence/i01-elastic-core-r1.json)
+linear plate framework. [Independent pressure and Fourier controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-elastic-core-r1.json)
 check that integrating that profile gives the same force correction, with the
 right signs and reference behaviour. The selected branch is one homogeneous
 core in a flat-reference, constant-stiffness model. Curved-plate coupling and
@@ -173,7 +260,7 @@ the flexural extension derived explicitly in Atlas. A known wave-shaped plate
 solution and an independent integration through the pressure profile check the
 result. Shifting or deepening the common reference must preserve the force,
 without erasing a real pressure difference. Tests also reject negative water,
-double loading and a second isostatic correction. The [reviewed controls](../../evidence/i01-water-gpe-r1.json)
+double loading and a second isostatic correction. The [reviewed controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-water-gpe-r1.json)
 cover this periodic planar connection, not yet spherical torque or weak/broken
 plate-boundary assembly.
 
@@ -208,7 +295,7 @@ spherical bending solver.
 which is reproduced exactly and compared bitwise. Its boundary form and
 error formula are derived in the [I04 method](../I04_CAUSAL_START.md#r4-2-gpe-on-the-sphere).
 
-**At the end of a coupled interval (I04.4, candidate).** When motion and the rock's
+**At the end of a coupled interval (I04.4).** When motion and the rock's
 state are solved together, the columns are read from the candidate end state of the
 interval rather than from its start. Where a cell holds several pieces of
 identical layering, I05 gives their enthalpy-consistent mean column, and the
@@ -225,7 +312,7 @@ The [weakening adapter](../I01_WEAKENING.md) carries accumulated plastic deforma
 
 ### Belts that resist plate motion on the shared network (I04.3)
 
-**Candidate, not accepted.** [I04's reduced belt](../I04_CAUSAL_START.md#r4-4-d2-on-the-sphere)
+[I04's reduced belt](../I04_CAUSAL_START.md#r4-4-d2-on-the-sphere)
 ([`integration_strength.py`](../../src/atlas_tectonics/integration_strength.py))
 lets a declared plate boundary resist the plates' relative motion with the
 strength of the rock it crosses.
@@ -250,6 +337,14 @@ strength of the rock it crosses.
 4. **What it returns.** The force on each plate (for the plate balance below),
    how fast that force changes with the motion, the increase of each piece's
    weakening history, and the energy dissipated.
+
+The force bracket asks the existing column kernel for the slope bound it actually
+uses. Rounded area, coverage, torque, tangent and product contributions are summed
+once per quantity without changing their individual products. The retained
+external local checks and killed old-area-sum control do not establish the whole coupled solve: plate
+ordering and the actual returned outer history have their own comparison below.
+The four real product sums and positive-bulge sum still lack a discriminating
+stored-case witness.
 
 **Labels and refusals.** Every result is labelled as a reduced-model claim: the
 thin-sheet assumption behind the belt is not established at these widths. Atlas
@@ -277,6 +372,39 @@ This is a feedback loop: motion weakens rock, and weakened rock changes the moti
 It is closed with the plate balance of section 4 and the history carried in
 section 5.
 
+**What happens.** One interval is solved implicitly at its end
+([`integration_feedback.py`](../../src/atlas_tectonics/integration_feedback.py), route
+`d1d2_endpoint_fixed_point_v1`). A first guess of the plate rotations comes from the
+balance with the belts at the start state. Each iteration moves the network and
+the rock's strain history with the current rotations, evaluates the belt
+resistance at the resulting end state, and solves the balance there again by
+Newton's method with the exact tangent
+([`integration_driving.py`](../../src/atlas_tectonics/integration_driving.py)). The
+interval is accepted when the rotations and strain increments stop changing (relative
+change `1e-8`, at most 40 iterations); it refuses if the change grows twice in a row.
+Nothing is committed on refusal.
+
+**Inputs and outputs.** Inputs are the accepted parent state, the declared forcing and
+belts, the shared datum, the network's supplies and sinks, I05's births and conduction,
+and the parent interval's own record. Outputs are the interval's motion and moving
+advance with its `driving` record for an ordinary I02 commit, the end-state balance and
+a coupling report. Cumulative belt strain is carried from interval to interval and an
+interval that takes it above the unchanged I01 guard of `0.05` refuses. Dissipated
+energy is not yet converted to heat: its pointwise temperature bound is recorded and the
+temperatures are labelled as heat-omitted.
+
+**What the checks establish.** The [Part B controls](../I04_CAUSAL_START.md#part-b-controls-i043-and-i044)
+show that the coupled ports close their power and energy accounts, that a committed
+interval replays bit for bit from its verified parent, that the scheme is first order
+in time on a reduced belt, and that the coupled feedback is resolved under step
+halving on the layered column. They are reduced-model numerical checks. Coupled
+feedback runs only on a one-sided transform belt; symmetric, ridge and trench belts
+refuse by name ([limits](../I04_CAUSAL_START.md#6-limits-and-what-remains)).
+
+**Sources.** All inherited from I01, I03, I04a and I05a; SciPy's DOP853 is used as
+the time reference. No source was newly consulted for this step
+([sources](../I04_CAUSAL_START.md#8-sources)).
+
 ## 4. Solve motion against the calculated resistance
 
 Rock can store part of its deformation elastically, like a very stiff spring.
@@ -293,14 +421,14 @@ to stretching along common axes plus rigid rotation. General shear is refused.
 Independent high-precision integrals, stress relaxation, rotation, subdivision
 and heat/work checks test this [local update](../../tools/check_i01_elastic_memory.py).
 Prepared coefficients are reusable without dropping the initial stress.
-The [receipt](../../evidence/i01-elastic-memory-r1.json) is for that control, not
+The [receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-elastic-memory-r1.json) is for that control, not
 elasticity already coupled into the existing motion/heat columns below. Their
 viscoplastic accounts stay unchanged; the future elastic solver must include
 stored-energy change in its internal-work account.
 
 The [motion connection](../I01_MOTION_COUPLING.md) balances external driving force against drag and the actual layered column's resistance. Speed is an output. As plastic history weakens the column, the same force can drive faster extension. The drag represents a separate process, so its resistance must not duplicate deformation already resolved inside the column.
 
-At each stage, driving work must equal drag dissipation plus column work. Exact linear examples and an independent [SciPy Brent root solver](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.brentq.html) check the nonlinear solution; evolving cases then test time and depth refinement. The [implementation](../../tools/check_i01_motion_coupling.py), [focused tests](../../tests/test_i01_motion_coupling.py) and [recorded control result](../../evidence/i01-motion-coupling-r4.json) make that reasoning inspectable. This is a regional force balance with supplied drive, not an assembled moving sphere.
+At each stage, driving work must equal drag dissipation plus column work. Exact linear examples and an independent [SciPy Brent root solver](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.brentq.html) check the nonlinear solution; evolving cases then test time and depth refinement. The [implementation](../../tools/check/check_i01_motion_coupling.py), [focused tests](../../tests/integration/test_i01_motion_coupling.py) and [historical control result](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-motion-coupling-r4.json) make that reasoning inspectable. Qualification on the regrouped sources is open. This is a regional force balance with supplied drive, not an assembled moving sphere.
 
 ### Balance the plates of the shared network
 
@@ -317,6 +445,16 @@ exactly for curved spherical cells with no sampling rule. The other inputs are:
 
 A missing force refuses; it is never read as zero.
 
+**Keep names out of the arithmetic order.** The same rounded edge, face and force
+terms are summed once per component. A prepared geometric order gathers both
+matrix axes and the matching torques for the ordinary and nonlinear solves,
+then returns rates to the network's original slots. Newton keeps that order
+through its iterations while belt callbacks still use network axes. Partition
+sensitivities reuse the accepted matrix or matrix-plus-tangent and solve each
+new RHS separately. Solver gates, force signs and the original work-residual
+grouping are unchanged; these coordinate keys do not claim bit equality across
+arbitrary rotations of the declared frame.
+
 **Reporting.** Every term is reported separately, as are the torque residual and the
 power account, together with the net rotation. The power account is
 driving power = drag dissipation + interface dissipation + power delivered to the
@@ -324,6 +462,18 @@ moving mantle.
 
 **Interfaces.** A boundary may carry a simple interface resistance or a regional
 model's reaction, never both.
+
+The separate [boundary-reaction torque reader](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#sum-each-owned-reaction-torque-on-both-plate-sides)
+forms each original rounded `R*L*cross(midpoint, traction)` product once and
+keeps left/right incidences in edge order. Finite components use restartable
+accurate reduction; exceptional components and nonplain products retain the
+ordered NumPy paths. Power and the four positional arguments are unchanged.
+Optional admission and cancellation cover the live scratch work; exception
+frames may retain arrays after its lease exits. Local controls accept the
+six-edge optional API fixture, including its caller's 256 KiB traceback
+allowance; the whole belt regression also passes. The two north/south physical input differences,
+general traceback lifetime, production active-parent and coupled-trajectory
+qualification remain open.
 
 **Checks.** The retained I01 two-hemisphere control is repeated on the network's cells,
 covering:
@@ -345,7 +495,7 @@ GPE and mantle-drag methods of
 consulted, but none of their fitted coefficients is adopted. Method:
 [I04 D1 on the sphere](../I04_CAUSAL_START.md#r4-1-d1-on-changing-spherical-geometry).
 
-**With belts (I04.3, candidate).** When boundaries carry belts, their forces depend
+**With belts (I04.3).** When boundaries carry belts, their forces depend
 on the motion, so the balance becomes nonlinear. Atlas solves it by Newton's method
 with the belts' exact rate of change, checks that the belts only ever resist
 motion, and records the work the belts dissipate on its own line of the power
@@ -358,7 +508,7 @@ held fixed, not the result of a large change or later weakening. Where a station
 belt has no supported finite derivative, the sensitivity is marked unavailable,
 rather than treating its resistance as absent.
 
-**Over one interval (I04.4, candidate;
+**Over one interval (I04.4;
 [`integration_feedback.py`](../../src/atlas_tectonics/integration_feedback.py)).**
 Following the [method](../I04_CAUSAL_START.md#r4-7-first-feedback-coupling):
 1. Guess the motion from the start of the interval.
@@ -459,14 +609,13 @@ from viscous heating. That interface does not itself update elastic history.
 The solver prepares its sparse matrix once, reuses factors for changed loads,
 and keeps only one latest result and one motion-response cache.
 
-That stored matrix is what limited resolution. Each velocity unknown is coupled
-to about 180 others, so the matrix and its approximate factor grew so quickly that
-the default memory allowance refused every 7x7x7 box. Correctly counting the
-factorisation library's working storage also refuses a 6x6x6 all-free-slip box
-under 256 MiB (about 271 MiB required), while an all-velocity-prescribed box fits
-(about 216 MiB). The allocation check no longer creates extra copies of both
-factors merely to count them. These changes affect safe admission, not the
-equations. A second solver avoids
+The assembled matrix and its approximate factor grow quickly with resolution.
+Admission depends on the mesh, boundary conditions, solver and current resource
+model; there is no universal six- or seven-cell-per-axis limit. The
+[mechanics method](../REGIONAL_MECHANICS_3D.md) owns the current bounds
+and their retained measurements. The allocation check counts the factorisation
+library's working storage without copying both factors merely to measure them.
+These checks protect admission and leave the equations unchanged. A second solver avoids
 the large assembled velocity matrix. It is integrated locally with the
 automatic choice described below. It applies the same
 equations directly from one shared table for
@@ -486,19 +635,25 @@ MFEM) and what the scratch measurements found.
 Which solver runs is now decided per prepared problem, unless the caller names
 one. Before anything is reserved, Atlas works out how much memory each solver
 would need, and measures how varied the viscosity is, the shape of the cells and
-how many cells there are. The new solver runs whenever it fits the memory
-allowance and the problem lies in the range where it has been shown to converge:
+how many cells there are. Workload features select the new solver inside the
+range where it has been shown to converge:
 - viscosity varying by up to a factor of 100,000 in near-cubic cells, or up to
   1,000 in cells as flat as 4:1;
 - at least 4 cells along every axis.
 
-Outside that range, or when only the original solver fits, the original solver
-runs. If neither fits, the problem is refused. The rule solves nothing to decide
-and takes about a millisecond. Each result records which solver ran and why, and
+Outside that range, features select the original solver. If the selected
+solver does not fit the admitted memory, the problem is refused even if the
+other solver fits. The rule solves nothing to decide. Each result records which
+solver ran and why, and
 a saved run can only be continued with the same selection policy and set of
 admitted solvers. Evolution keeps those admission choices fixed: temporary
 competition for shared memory refuses work rather than silently switching
 solver. Changed viscosity can still change the choice under the recorded rule.
+
+The retained external [selected-method refusal controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#refuse-an-unadmitted-selected-method)
+retain policy v2 and distinguish a changed admission mask from different byte
+limits with the same mask. They do not establish a new whole-interval result.
+The following timing comparison describes the earlier measured source.
 
 On 29 measured problems, the new solver was faster or about equal in 27 and
 passed every check in all of them. Choosing it everywhere took about a quarter
@@ -536,6 +691,20 @@ to a constant, and that constant would shift each plate's torque unless its
 boundary motion carries no net volume flux. Such per-plate torques are therefore
 refused rather than published; totals remain available.
 
+At the regional plate connection, physical row correspondence also follows
+exterior elimination, constrained/global mode projections and reconstruction.
+Mode columns stay authored; published matrices, forces, rates, residuals and work
+bounds return to their declared axes. Temporary gather storage uses the existing
+budget. The retained one-exterior oracle and an eight-iteration, 96-piece
+Strength twin cover their original cases. Three later retained cases also pass
+their positive oracles and mapped outputs on the frozen plate successor:
+global A/B-linked authored modes, a single exterior A-z constraint, and separated
+datum reconstruction at 0, 5 and 1,000,000 Pa with four corruption rejections.
+The actual executed control remains distinct from its unexecuted maintenance
+successor. The cases contain no negative-zero witness and do not qualify a
+two-exterior reversal, current-pose/owned heat, stored two-interval or real
+product/bulge behaviour, or the actual combined package.
+
 An analytical twisting column checks the rotation, returned torque and work
 independently. The mapping is prepared once and reuses the existing solver's
 matrix and motion response. [pyGPlates' velocity documentation](https://www.gplates.org/docs/pygplates/generated/pygplates.calculate_velocities)
@@ -552,8 +721,8 @@ evolving regions and plate motions into one world state remains separate work.
 
 Over each accepted interval, the [network of section 1](#the-shared-spherical-network-one-owner-for-every-point-of-the-sphere)
 is moved by one supplied rotation per plate. In this mode the rotations, and what
-ridges supply and trenches remove, are given to Atlas; calculating them from forces
-is later work. A plate that does not move must be told so. Leaving a plate out is
+ridges supply and trenches remove, are given to Atlas. The separate I04 balance
+in section 4 calculates rotations from forces within its reduced scope. A plate that does not move must be told so. Leaving a plate out is
 refused, because unknown motion is not the same as no motion.
 
 **Faces ride with their plate.** A face away from any plate boundary keeps its
@@ -579,6 +748,14 @@ other plate's cells beside it are sheared and their rock passed along between th
 never across the boundary. It is accepted only when the slip runs exactly along the
 boundary's great circle; a boundary with any opening or closing must be declared a
 ridge or a trench.
+
+On a straight sliding trace with an unchanged far-side face layout, the overlap
+calculation clips material on the original donor plane while keeping the endpoint's
+motion along the trace. The same projected corner is used by every adjoining face
+on that plate. Atlas maps each clipped fragment onto the stored endpoint under the
+existing displacement and area bounds, preserving its material accounts. The
+boundary driving calculation still requires complete, unique material coverage on
+each side of every open trace segment.
 
 **New crust is made as new faces.** When a ridge opens, each plate keeps the edge it
 had, and the strip between that old edge and the ridge's new position becomes new
@@ -618,10 +795,23 @@ few per cent. The cell keeps an allowance of up to twice that, which governs eve
 later check of its rock against its area. A rename keeps the allowance unchanged, and
 a later redraw replaces it rather than adding to it. When a trench cuts a very thin
 cell, the interval can still be refused.
+The [working snapshot](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#source-fixes-after-the-reference) accurately sums each target allowance from the same rounded donor-share, retained-source and receiver-bound terms before applying the existing rename replacement and cap. Its focused issuer/store/restore control covers a constructed rounding edge, not full remapping or real-mesh frequency.
 If a
 source or destination is one of the saved history's
 finite stores, the amount is taken from or added to that store in the same save,
 and an empty store refuses the whole interval.
+
+**Choose a split's physical recipient.** Rounded shares retain their original
+rounding and the exact remainder goes to the maximum-area recipient selected by
+physical geometry, rather than its name. Only actual ties need physical keys.
+Heat and its forward error bound use the same selected recipient and booked
+shares, including material sent to a sink. In the retained earlier external
+qualification package, reversing the old selector changed 19 physical allocations,
+while all 648 original-order amount vectors remained unchanged. The later accepted
+source-only correction has no new numerical run. These are permutation observations,
+not a renamed-world or tied-I05-advance proof. The
+[specialist split description](../I03_SPHERICAL_NETWORK.md#r3-1-conservative-transfer-exact-intersection-first-order)
+keeps the unqualified cache, carried-chart and numerical-consumer routes explicit.
 
 **Junctions must stay closed.** Where three or more boundaries meet, each boundary's
 rule says where the meeting point should go. If they agree, it goes there. If one
@@ -693,6 +883,21 @@ rock. It may still lose old rock at the trench; no zero-area birth is manufactur
 example to merge the narrow strips that many small openings leave behind. Rock is
 transferred by the same measured overlaps. A redraw cannot move a plate boundary,
 give a cell to another plate or change any formation date.
+For a redraw, a temporary index groups changed cells by plate and searches loose
+boxes around their already calculated spherical caps. The original cap comparison
+still decides which pairs are measured, in the same order. Large or unconditioned
+caps use the original scan, as does the whole operation when the extra index cannot
+fit its optional memory reservation. The boxes introduce no area cutoff or new
+physical tolerance. Motion and redraw share classifications, sweep measures,
+donor totals and patch facts; a transfer given no mesh change works it out as before.
+On a fresh redraw the transfer audit does not repeat the cap and angle test for rows
+that test has just made; stored and prepared rows keep it, and the closure sums, plate
+and membership checks and whole-face bounds run on every path. In each transfer step
+a carried patch that is the very object admitted at issue or restore skips the checks
+of its own cells, and a fragment on an imprecise receiver reuses the area just
+measured on the same cells with the same radius. Every check that reads the network
+still runs: area closure, the sampling-face test, stock joins and overlap between
+patches. A patch made again gets the full check.
 When a saved mesh is rebuilt, replay keeps every other field of the original motion,
 including the supplied junction paths, events, returns, sources and destinations.
 Replacing the mesh is not permission to reconstruct an older, shorter version of
@@ -741,10 +946,59 @@ reuse these sources and derivations, without a new literature or physical-valida
 claim. The [specialist source list](../I03_SPHERICAL_NETWORK.md#14-sources) records
 what was actually consulted.
 
+The [spatial producer and consumer](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-geometric-choice-and-transported-fields-physically-paired)
+keep each exterior cell's own canonical bounding half-spaces and sides in a
+stored shape key. Names only retrieve geometry. Equal items are deduplicated
+and encoded in sorted order; the key is local to one graph record and is not
+an identity across intervals. The graph's directed-volume and measure-receipt
+copies omit effort counts, and the mesh header omits its witness-round count.
+Physical integrals, refined lines and the refinement ceiling remain. Some
+effort history is no longer stored, so exports cannot establish equal work.
+Because the mesh header reaches the initial state, the combined joined reference
+starts from its own step 1, even though the interval graph field alone begins
+at step 5.
+
+At the end of the interval the provider still compares the live closed graph and
+partition with its two issued identifiers, but no longer requires the stored
+successor grid and correspondence proof to name the same identifiers. Each
+identifier hashes its record together with the code identity and the names of
+upstream records, so a change of code alone moves it. The two pins can then be
+issued again without rebuilding the grid and the proof: the run driver, which is
+not part of this snapshot, accepts a new issue before launch only when a digest of
+each record's own content equals the reference's. So the two pins bind the closed
+graph's own record and the partition's own record, with the code identity and the
+names of upstream records taken out. They no longer bind which funding, flow,
+mechanical solution, start state, finite inventory and parent partition the graph
+came from. No reader at the end of the interval reads those upstream records: what
+they did to the end mesh is in the graph's own values, which stay bound, and every
+stored step keeps its own identity.
+
+Persistent row positions are preserved while actual physical cells, faces and
+their fields map into solver order and back. Geometric choice dispatches as a
+whole; unresolved rows keep the complete parent method and its validations.
+Only fully matched incoming-terminal symmetries receive the exact
+per-corresponding-flow lift. Missing surfaces do not establish symmetry. The
+public transport constructor keeps every stock in its coupled solve and uses
+prescribed full-state reductions when no unique physical row order exists.
+Native borrows, typed issuer conditions, shared surface/port caches and compulsory
+workspace admission through final cancellation retain their ownership contracts.
+
+External numerical qualification includes 25 bounded controls and one retained
+889-cell, 1,059-face, 44-field comparison. All 985 required observations pass
+across three position permutations at unchanged source identifiers; all four
+stages select the exceptional route with 153 iterations. Historical outputs
+remain observational, with 27 differing fields and 17 matching fields. Those
+fixtures and retained input are external to the public checkout. The whole
+reader/control's observed time and reservations do not supply an isolated
+transport peak, speed-up or zero-ledger claim. Joined qualification, general
+physical uncertainty and scientific acceptance remain separate. Joined sizing
+is one normal post-endpoint-validation transport call with the thermal mesh
+resident; no isolated transport call is added.
+
 ### Carry each cohort's history and heat with the shared network (I05)
 
 **What happens.** Every interval, the network's step carries the extensive amounts of each piece of rock. I05 carries
-everything else the rock holds, in a moving state beside the network. A candidate, not yet reviewed, does this in
+everything else the rock holds, in a moving state beside the network. The I05a route does this in
 three parts:
 - **Transport.** What a cohort's rock carries travels with that cohort: its layering and original profile, its dates,
   its raw plastic history, whether its bonds ever broke, and any compaction or elastic memory. Each piece's heat,
@@ -757,6 +1011,18 @@ three parts:
   - **Lateral exchange.** Heat between neighbouring columns is used only where the geometry supports a simple two-point
     flux across their whole shared boundary, and otherwise refused. It is taken in small explicit steps, each
     followed by the exact downward conduction.
+
+     The working snapshot reduces each row's rounded losses and powers before
+     the stability or energy step. The piece path derives both workspace
+     allowances from one count of pieces, layers and contact incidences.
+     Each flux substep books a fresh workspace on the current budget. The
+     patch stability check sizes its own loss workspace. The
+     [moving-state heat method](../I05_MOVING_STATE.md#6-heat-i052) describes
+     the final projection and the scoped refusal for non-finite power.
+     A physical column with fixed substeps reuses its modal increment factor
+     and the modal projection of an unchanged issued source. Within one
+     patch flux update, the layers share the column's exact capacity calculation.
+     Radiogenic contributions are added in the original order.
   - **No new extremes.** Each of these two operations keeps every temperature between the coldest and hottest of the
     starting and boundary temperatures, so together they do too. Without internal heat sources, a step that would
     leave that range is refused.
@@ -772,8 +1038,14 @@ three parts:
   - a strength state for each piece.
 
   A boundary cell holding pieces of different cohorts gives one column only when the pieces share exactly the same
-  layering. The column is then their heat-weighted cell mean, and it is labelled as such. Their histories are never
+  layering. The column is then their enthalpy-consistent cell mean, and it is labelled as such. Their histories are never
   averaged.
+
+  This is the primary package's labelled cell-mean route. The composed runtime's
+  [property port](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/composed-r2/src/atlas_tectonics/integration_properties.py)
+  instead uses exact material traces by default; its older cell mean requires
+  explicit opt-in. The composed feedback caller supplies that trace support.
+  Source selections and their approximation claims must stay distinct.
 
   Heating rock makes it lighter and its surface higher, while its reference mass stays exactly the same.
 
@@ -789,6 +1061,38 @@ three parts:
   - the next moving state, with exact heat accounts;
   - the boundary columns and per-piece strength state;
   - the carried elastic core.
+
+The spatial heat connection first adds each cell's exact represented component
+masses, projects that total once to binary64, then multiplies by the existing
+binary64 heat capacity per kilogram. Public and private issuer/restore/compact
+readers retain this same order. The collar adopter repeats it from the actual
+transported stocks, compares the issued input capacity and enthalpy, and records
+the exact capacity-projection residual. It does not substitute a sum of already
+rounded component masses; the caloric-rule metadata changes even for pure cells.
+
+Agreement at that adoption boundary does not make every endpoint temperature
+bitwise identical. Collar and native mechanics derive temperature separately
+from the projected binary64 component stocks, using the represented reduction
+below. Represented pressure consumes that endpoint mass and temperature; the
+spatial and differential exact-pressure routes have their own rational-density
+calculations.
+
+For an arithmetic illustration, take masses `[1, 1 + 2^-52, 1 + 2^-52]` kg,
+unit specific heat and enthalpy 3 J. The exact-stock capacity projects once to
+`3 + 2^-51` J/K; sorted binary64 addition gives 3 J/K. Their rounded temperatures
+are 0.9999999999999999 K and 1.0 K, one ULP apart. The exact-stock issuer and
+adopter still agree. This example does not qualify a mixed endpoint near a
+material limit; the existing mixed collar/pressure qualification remains open.
+No arithmetic or tolerance is changed here.
+
+Prospective arithmetic storage uses one order-independent per-cell numerator/
+denominator envelope before decoding the exact stocks. The existing memory cap
+is retained. Scratch tables, output arrays and encoded residuals keep their
+accounting owners while a failed call's traceback retains them, then release
+when that error is dropped. The selected late-refusal/cancellation and reordered
+tight-budget controls exercise these lifetimes and admission values at isolated
+method boundaries. They do not qualify actual issuer/adopter/restore inputs,
+mixed funding, a complete pressure/collar route or a joined scientific run.
 
 **One history per cohort.** Each cohort holds one raw history, so history is never averaged.
 - When the plastic strain added to a cohort differs from place to place, the cohort is first split, in the same
@@ -822,8 +1126,43 @@ Adversarial verifications of the first build, and then the coordinator's review,
 certificates, saved records, property checks and basal transfers. Each was repaired with a test that failed first,
 and their claims were corrected.
 
-The checks do not show convergence over a whole world, coupled feedback with the plate balance, or melting; those are later
-work. The [method document](../I05_MOVING_STATE.md) records the equations, inputs, checks, limits and sources.
+These component checks do not show whole-world convergence or melting. The
+separate reduced I04 feedback connection in section 4 exercises the joined plate
+balance within its stated fixture scope. The [method document](../I05_MOVING_STATE.md)
+records the equations, inputs, checks, limits and sources.
+
+New undirected line poles use physical conditioning ties and a fixed sign/zero
+representation in the declared frame. Original segment data is retained once
+while selecting a shared same-carrier line. Directed suture and material-edge
+operations, old stored frames and declared side roles keep their meanings.
+Retained external qualification accepts 20 formation/stored-pole comparisons
+and 12 reached group/row/RHS/matrix/solve comparisons; eight persisting/tilted
+comparisons remain partial because they reach no advanced reader. Frame
+transport, full-step/event, paths and mixed generation remain unqualified.
+
+Proposal selection and advanced-junction arithmetic use numeric positions and
+velocities in the declared axes, with a deterministic representation only for an
+exact-zero tie. The same adjacent-end order keeps groups, least-squares rows/RHS
+and crossings aligned. Seam and analytic-path exceptions retain their own targets.
+All 20 selected retained external endpoint/diagnostic comparisons pass through
+the six complete issued endpoint sections. This supplies that bounded result,
+with carrier-frame/full-step/analytic/event and mixed-generation scope open.
+
+For a face with holes, the C7 rounding calculation reduces the original edge
+terms across all rings once for reach and once for spread. It keeps each ring's
+successors separate and every existing coefficient/domain test. The reviewed
+source adds no tolerance. Retained external constructor/mesh comparisons agree
+in both physical hole orders through actual support allowance and occupancy;
+old-original differs while old-swapped survives. The event control fails before
+support/material issue, qualifying only its earlier observations. No admission
+crossing, general temporary-memory bound or joined/scientific result is claimed.
+
+In the separate differential/ALE source, an angular pair's physical positive
+side supplies the measure, with its observer, wall keys and inward/outward donors
+kept together. Adjacent fixed voxels use the lower voxel's upper face. Scheduling
+still begins at the original first encounter, retaining ownership and pair
+multiplicity. This reviewed source convention has no new directed-measure
+qualification from the historical visit counts alone.
 
 ### Hand part of the network to a regional model and take it back
 
@@ -851,7 +1190,13 @@ measured on the sphere: the area every amount is counted against.
   special cases with a constant spatial rate. The current port does not inspect
   those cases to admit exceptions or substitute a final rotation for a different
   forcing history. Omitting motion still permits material-only reading for a map
-  or three-dimensional region; a section requires motion.
+  or three-dimensional region; a section requires motion. The forcing preparation
+  records each plate's relative angular rate and, for a planar section, its
+  translation at the section origin. When laying out cells, the workflow compares
+  these accepted coefficients from the sample record. A single planar field
+  requires equality of the full translation and angular rate, including the
+  translation due to an offset pivot. A spherical field compares the angular
+  rates.
 - **Forces and work** are not calculated here. They are passed as unknown, never as
   zero.
 
@@ -1021,6 +1366,25 @@ continuing from the saved state, with each of the four solver choices, and
 require identical results. The
 [method description](../REGIONAL_EVOLUTION_3D.md#heat-and-reuse) gives the counts.
 
+Represented regional component totals use a complete component vector at each
+cell. A private tile copies its original rounded values, or the original rounded
+weighted products, orders them by numeric value and adds them in that fixed
+binary64 order. Original component fields stay paired to their materials. The
+same total supplies mass, temperature and composition readers, native/collar
+quadrature and the assigned pressure inputs; subsequent density divisions,
+constitutive laws and gates remain. This is not an exact-rational sum or `fsum`.
+
+The sort workspace and constructor overlap retain an accounting owner when an
+existing material-temperature refusal leaves their arrays in a traceback. The
+selected constructor and bare-workspace failures now keep the charge until the
+error is dropped. Constructor scratch now appears in `record-workspace` rather
+than `regional-initial-construction` in the existing per-category statistics;
+the total charge and admission stay unchanged. Primitive/native reader
+comparisons distinguish the old sum;
+the old returned limiter slopes and advanced state already agree on that fixture,
+so those outputs are not sensitive negatives. Issued mixed collar/pressure and
+the separate fraction-threshold ordering boundary remain outside these controls.
+
 Known translations in every direction test carriage; exact heating and cooling
 examples test heat accounts; a yielding example checks the three-dimensional
 strain convention; repeated smaller intervals test time accuracy. The connection
@@ -1032,7 +1396,7 @@ transport, so this is not claimed as a resolved fracture calculation.
 
 Prepared geometry, unchanged mechanical operators and heat factors are reused
 without retaining every previous interval. The
-[retained bounded record](../../evidence/regional-evolution3d-r1.json), now historical after the package
+[retained bounded record](https://github.com/Atlantispy/atlas/blob/00b999430240365ba35af5640da940620ad8edc1/tectonics/evidence/regional-evolution3d-r1.json), now historical after the package
 membership changed, measured that reuse separately from physical accuracy; it is not a whole-world speed forecast.
 
 ### Moving geometry, transport and heat limitations
@@ -1084,11 +1448,11 @@ Deformation produces heat, conduction redistributes it, and temperature changes 
 
 Heat must be deposited in the same rock whose work produced it. A corrected column check rejects thermal cells representing 101 km of rock inside a declared 100 km column: an apparently closed energy balance alone had not exposed the extra heat capacity. [ASPECT's heating conventions](https://aspect-documentation.readthedocs.io/en/latest/parameters/Heating_20model.html) inform once-only dissipation accounting, while [Kassam and Trefethen](https://people.maths.ox.ac.uk/trefethen/publication/PDF/2005_111.pdf) support the exponential treatment of conduction.
 
-The coupled column also compares actual reference densities, not just matching identity labels. Otherwise a denser thermal copy can change heat capacity and warming while its own energy account still closes. A preparation digest now checks derived capacities, conductances and reference temperatures before use, rejecting changed arrays carrying old identities. Deliberate property changes require a new preparation and compatible heat operator. Supplied-pressure analytical columns, which have no mechanical density, retain their separately declared thermal density. The [column-heat controls](../../evidence/i01-column-heat-r6.json) cover these guards without changing the supported physics or tolerances.
+The coupled column also compares actual reference densities, not just matching identity labels. Otherwise a denser thermal copy can change heat capacity and warming while its own energy account still closes. A preparation digest now checks derived capacities, conductances and reference temperatures before use, rejecting changed arrays carrying old identities. Deliberate property changes require a new preparation and compatible heat operator. Supplied-pressure analytical columns, which have no mechanical density, retain their separately declared thermal density. The [historical column-heat controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-column-heat-r6.json) exercised these guards at their recorded source bindings.
 
-The [thermomechanical motion connection](../I01_THERMOMECHANICAL_MOTION.md) solves force, temperature and weakening at shared integration stages, including the final accepted state. External drag dissipation is recorded separately from column heating. Feedback-on/off comparisons and independent high-accuracy solutions distinguish physical response from integration error; the [current controls](../../evidence/i01-thermomechanical-motion-r5.json) retain those checks with the corrected thermal admission.
+The [thermomechanical motion connection](../I01_THERMOMECHANICAL_MOTION.md) solves force, temperature and weakening at shared integration stages, including the final accepted state. External drag dissipation is recorded separately from column heating. Feedback-on/off comparisons and independent high-accuracy solutions distinguish physical response from integration error; the [historical thermomechanical controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-thermomechanical-motion-r5.json) exercised those checks with the corrected thermal admission at their recorded source bindings.
 
-The [finite-strain control](../I01_FINITE_STRAIN.md) also lets a closed strip widen and thin while material carries its temperature and history. Thickness changes pressure, resistance and conduction; total rock mass and whole-strip heat capacity stay fixed. [ASPECT's finite-strain formulation](https://aspect-documentation.readthedocs.io/en/latest/user/cookbooks/cookbooks/finite_strain/doc/finite_strain.html) helps distinguish changing geometry from accumulated plastic memory. Its [tests](../../tests/test_i01_finite_strain.py) and [reviewed controls](../../evidence/i01-finite-strain-r6.json) check material transport, geometry scaling, independent solutions and refusal of unsupported steps. The strip has no lateral necking, mantle inflow or rupture.
+The [finite-strain control](../I01_FINITE_STRAIN.md) also lets a closed strip widen and thin while material carries its temperature and history. Thickness changes pressure, resistance and conduction; total rock mass and whole-strip heat capacity stay fixed. [ASPECT's finite-strain formulation](https://aspect-documentation.readthedocs.io/en/latest/user/cookbooks/cookbooks/finite_strain/doc/finite_strain.html) helps distinguish changing geometry from accumulated plastic memory. Its [tests](../../tests/test_i01_finite_strain.py) check material transport, geometry scaling, independent solutions and refusal of unsupported steps. The [historical finite-strain controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-finite-strain-r6.json) record those checks at their original source bindings. The strip has no lateral necking, mantle inflow or rupture.
 
 These equations now have one owner. The finite-strain calculation and everything it
 runs—rock-strength laws, weakening response, heat conduction and deposition, the
@@ -1111,9 +1475,51 @@ That closed strip holds its base at a fixed temperature, so nothing enters or le
 
 This changes the accounts. Constant volume is not constant mass, because dense mantle replaces lighter crust leaving through the sides. Basal inflow equals side outflow only when the surface's net movement is zero. Heat carried by moving rock, heat conducted through each boundary and mechanical work are booked separately, so the pressure work of entering rock is not counted again as heat. The settings follow the example's parameter file and ASPECT's boundary documentation. [Brune et al.](https://www.earthbyte.org/Resources/Pdf/Brune_etal_2014_Rift_migration.pdf) supply the deeper domain, with asthenosphere below the lithosphere. Exact arithmetic and closed-form geometry check the balances, finite supplies, reversed flow and refusals. These are bookkeeping checks on supplied flows, not a solved flow field. The resolved rift (I07) must still test how the neck responds to this boundary and to its depth, and any melting of the rising mantle waits for a melt law. Transport through the strip and chain (I05) then uses the same inflow records.
 
-The [reviewed controls](../../evidence/i01-basal-closure-r1.json) now connect the rock inventory to the box volume, insulating conditions to booked heat, and endpoint records to their source accounts. A shortening strip is refused if its lithosphere would cross the fixed base. For the work signs, a simple exact flow supplies boundary work, gravity work and internal dissipation independently; deliberately reversing signs or counting pressure work twice fails. This checks the boundary specification and accounts, not a simulated rift. I05/I07 must still connect the actual transported states and solved fluxes to one boundary configuration.
+The [reviewed controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-basal-closure-r1.json) now connect the rock inventory to the box volume, insulating conditions to booked heat, and endpoint records to their source accounts. A shortening strip is refused if its lithosphere would cross the fixed base. For the work signs, a simple exact flow supplies boundary work, gravity work and internal dissipation independently; deliberately reversing signs or counting pressure work twice fails. This checks the boundary specification and accounts, not a simulated rift. I05/I07 must still connect the actual transported states and solved fluxes to one boundary configuration.
 
 Neighbouring columns also exchange heat sideways. The [lateral-heat criterion](../I01_LATERAL_HEAT.md) asks how much temperature error ignoring those connections could accumulate. For a supplied whole-interval temperature contrast, it sums each contact's possible heat flow, divides by the cell's heat capacity and accumulates the result over time. It uses the conservative contact law described by [NIST FiPy](https://pages.nist.gov/fipy/en/stable/numerical/discret.html), with the mesh and monotonicity restrictions discussed by [Droniou](https://arxiv.org/html/1407.1567v1). The error inequality is derived in the Atlas method, not a published tectonic calibration. A two-cell exact solution and a small independent matrix solution check the calculation. Endpoint snapshots alone cannot supply the required bound. This selects the thermal criterion, while moving geometry and feedback from changed temperature into rock strength still need the later coupled implementation.
+
+The nondefault snapshot's [mimetic caloric reference](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#choose-the-caloric-reference-from-the-exact-physical-anchor)
+uses the minimum exact physical anchor class. A tie takes exact totals of the
+represented energies and capacities and one half-even binary64 projection;
+a singleton retains native division. Both public methods and fallback targets
+share that datum. Active native IEEE signalling and position ownership through
+failure are preserved in the accepted successor's ordinary/boundary scope.
+The tiny tests cover the producer and early public errors, not downstream
+tiny-temperature solving or general ordering.
+
+Its [power-plane trace successor](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#reconstruct-power-plane-traces-without-choosing-a-twin)
+preserves each exact-class member's own power relation, while a fixed third
+observer receives one Decimal80 contribution from the exact mean power and
+original coefficient. Every face's energy is still booked separately. Static
+class membership belongs to the prepared stencil; a cached stencil keeps its
+single charge through an escaping failed-work frame until the last reference
+dies. The accepted trace and lifetime scope reuses ordinary arithmetic evidence;
+arbitrary support/mirror ordering, exhaustive resource recovery and
+joined/scientific acceptance remain open.
+
+The nondefault snapshot's [Gamma representation correction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#preserve-the-returned-gamma-representation-at-its-readers)
+preserves the exact Decimal80 division's returned tuple at the public KSS
+producer and actual span/minimum readers. A sufficient unique-representation
+condition keeps the accelerated return; other singleton results use the
+existing funded exact path. Inherited exponent limits and trap settings remain.
+Independent acceptance covers the returned representation and selected public
+producer/explicit-reader evidence. The documented pre-existing `Rounded`
+example leaves broader signal/trap/refusal parity open; no corresponding full
+public geometry/trap case was qualified. General replay cost, whole-solver
+ordering and scientific acceptance remain open.
+
+The [exact-remainder support cache](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#key-cached-heat-supports-by-the-exact-remainder)
+uses each cell's current Decimal remainder tuple as its key. Distinct tuples no
+longer share an entry solely because normalisation and binary64 rounding give
+the same direction. Existing certification, decomposition, fallback and funded
+lifetime remain. A retained external 100 K equilibrium fixture observes one
+original cached reuse versus two exact-key decompositions through complete
+preparation and public issuance. All nine arrays, four rational accounts and
+five report scalars agree, including all eight faces and zero transfers,
+residuals and nonlinear iterations. This tests cache behaviour and issued binding;
+it supplies no nonuniform accuracy, performance, global support or general
+ordering result. The retained fixture is external to the public checkout.
 
 ## 6. Produce melt, then account for extraction and delivery
 
@@ -1121,7 +1527,7 @@ The [common-provider connection](../I01_THERMO_PROVIDER_CONTRACT.md) identifies 
 
 Heating rock changes which minerals are stable and how much liquid can exist. Removing some liquid also removes its particular ingredients and heat, leaving chemically different rock behind. The connection calculates those heat accounts from the same chemical potentials used to determine equilibrium. This matters because copying the external software's raw heat fields would mix incompatible conventions. Nested temperature and pressure checks test each phase, including small ones, and reject unresolved changes of phase rather than smoothing through them. Exact two-component mixtures independently test the heat, entropy, volume, extraction and receiving calculations. Installed-model numerical tests and geological calibration remain distinct; see the [method and current results](../I01_THERMO_PROVIDER_CONTRACT.md#8-implemented-common-gibbs-connection).
 
-Recovering temperature from energy or entropy now requires an explicit assumption that one continuous phase branch covers the requested interval. That declaration is bound to the provider, numerical controls, actual ingredients and amounts, pressure, temperature range and expected phases, with its supporting provenance. Both interval endpoints and every sampled intermediate state must retain those phases; matching endpoints alone cannot certify an unsampled interval. Receiving magma needs support for the combined composition. The [corrected native G25 controls](../../evidence/i01-gibbs-provider-r3.json) pass on their declared short branch. This protects a restricted calculation; it neither proves that no narrow transition lies between samples nor implements a moving freezing front.
+Recovering temperature from energy or entropy now requires an explicit assumption that one continuous phase branch covers the requested interval. That declaration is bound to the provider, numerical controls, actual ingredients and amounts, pressure, temperature range and expected phases, with its supporting provenance. Both interval endpoints and every sampled intermediate state must retain those phases; matching endpoints alone cannot certify an unsampled interval. Receiving magma needs support for the combined composition. The [corrected native G25 controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-gibbs-provider-r3.json) pass on their declared short branch. This protects a restricted calculation; it neither proves that no narrow transition lies between samples nor implements a moving freezing front.
 
 The [melting control](../I01_MELTING.md) follows a dry mantle parcel through falling pressure. Melting consumes heat, which feeds back into the amount produced. It uses [Katz, Spiegelman and Langmuir's parameterisation](https://doi.org/10.1029/2002GC000433), with the existing method record explaining the ASPECT and pyMelt source comparisons. Exact limiting cases and a tighter independent integration check the thermal path. The result is retained melt mass, not a supply rate or transported magma.
 
@@ -1133,9 +1539,9 @@ The new [composition-aware energy law](../I01_PHASE_ENERGY.md) now derives phase
 
 The [pressure-change connection](../I01_PHASE_PRESSURE.md) then lets material move to a different pressure while retaining its ingredients and entropy. Melting uses sensible heat; freezing releases it. The code solves the new equilibrium directly rather than storing a long pressure-step history. It distinguishes the change in heat content (enthalpy) from mechanical work on the expanding or contracting material. An analytical half-molten parcel decompresses from 1 GPa and 1720 K to zero pressure and 1600 K; its molten fraction rises from 0.5 to 0.789283. Independent work integrals, a refined binary pressure integral and a receiver-connection check test those accounts. [Cantera's entropy/pressure equilibrium interface](https://cantera.org/stable/python/thermo.html), [pyMelt's mantle source](https://pymelt.readthedocs.io/en/latest/_modules/pyMelt/mantle_class.html) and [Keller-Katz's thermal equations](https://eprints.gla.ac.uk/195948/1/195948.pdf) were checked. The retained constant-volume law does not include single-phase thermal expansion.
 
-The [compatible receiver](../I01_MAGMA_RECEIVER.md) now takes that extracted liquid into a finite body using exactly the same material law and pressure. Adding component masses and enthalpy determines how much crystallises or melts and the resulting temperature. Latent heat is already included, so it is not added a second time. Mixing can produce entropy and change volume: the method also checks the associated pressure-volume work. Independent pure and binary examples give exact reference answers. Parcels arriving together can share one equilibrium solve; the [receiver controls](../../evidence/i01-magma-receiver-r3.json) measure its matched performance. [Cantera's H/P mixing example](https://cantera.org/stable/examples/python/thermo/mixing.html) and the Keller-Katz component/energy equations informed the account structure, not the analytical material calibration.
+The [compatible receiver](../I01_MAGMA_RECEIVER.md) now takes that extracted liquid into a finite body using exactly the same material law and pressure. Adding component masses and enthalpy determines how much crystallises or melts and the resulting temperature. Latent heat is already included, so it is not added a second time. Mixing can produce entropy and change volume: the method also checks the associated pressure-volume work. Independent pure and binary examples give exact reference answers. Parcels arriving together can share one equilibrium solve; the [receiver controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-magma-receiver-r3.json) measure its matched performance. [Cantera's H/P mixing example](https://cantera.org/stable/examples/python/thermo/mixing.html) and the Keller-Katz component/energy equations informed the account structure, not the analytical material calibration.
 
-The separate [delivery interface](../I01_DELIVERY.md) carries sensible and latent energy into W08 emplacement under its different, common-melting-temperature law. The new ideal-mixture receiver does not silently replace either that law or Katz's mantle parameterisation. See the [phase-energy controls](../../evidence/i01-phase-energy-r4.json) and [pressure-work controls](../../evidence/i01-phase-pressure-r3.json) for the underlying bounded law and solver improvements. Numerical transfer proposals do not provide persisted material identity or once-only delivery; those belong to the integration state/transaction layer.
+The separate [delivery interface](../I01_DELIVERY.md) carries sensible and latent energy into W08 emplacement under its different, common-melting-temperature law. The new ideal-mixture receiver does not silently replace either that law or Katz's mantle parameterisation. See the [phase-energy controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-phase-energy-r4.json) and [pressure-work controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-phase-pressure-r3.json) for the underlying bounded law and solver improvements. Numerical transfer proposals do not provide persisted material identity or once-only delivery; those belong to the integration state/transaction layer.
 
 The [selected focusing and cooling route](../I01_MELT_ROUTE.md) connects this material accounting to porous flow, matrix compaction and heat transport. Pressure gradients and buoyancy move liquid through the calculated permeability field. Cooling and crystallisation can reduce that permeability, redirecting or retaining liquid beneath colder rock. Thus a collecting region and its axial depth must follow the evolving material and temperature, rather than a universal depth looked up from spreading speed. Grain size, permeability, rheology, thermal boundaries and finite receiver capacity remain declared case inputs. The method uses the coupled equations in [ASPECT's melt-transport documentation](https://aspect-documentation.readthedocs.io/en/latest/user/methods/melt-transport.html); it does not adopt the simpler approximate-Darcy shortcut that omits matrix mass accommodation.
 
@@ -1150,7 +1556,8 @@ speed relative to the rock is distinguished from the amount crossing a fixed or
 moving receiver; confusing those would transfer the wrong mass. Truly dry cells
 stay dry, and the phase-fraction conversion preserves very small positive liquid
 fractions rather than silently discarding them. Reusing an unchanged pressure
-operator speeds up new load solves without changing their results. These checks
+operator avoids rebuilding its factor for changed loads; no measured saving is
+claimed for that design alone. These checks
 support the method; connecting it to evolving chemistry, heat and receivers is
 the later integration work, not something this column test already performs.
 
@@ -1169,8 +1576,8 @@ proof that a broken bond has healed or its earlier history was valid.
 Closed-form local solutions and focused tests check those distinctions and the
 energy spent weakening the band. A final numerical guard refuses positive energy
 that is too small to represent instead of reporting free breakage. The
-[reviewed controls](../../evidence/i01-separation-law-r1.json) establish that local
-calculation; the spatial rupture law, physical inputs and whole-section event
+[historical controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-separation-law-r1.json) exercised that local
+calculation. Qualification on the regrouped sources is open. The spatial rupture law, physical inputs and whole-section event
 still require their separately specified checks. The method records its PyLith,
 Fei–Choo and Aagaard research basis and exactly which sources were consulted.
 
@@ -1190,14 +1597,14 @@ strip at a fixed physical width. It reconstructs the fixed-length weakening
 field from raw material history and accounts separately for elastic storage,
 creep, cohesion breakdown, friction and overstress dissipation. Exact uniform
 limits, spatial/time refinement, physical sensitivities and negative controls
-now pass in the [bounded campaign](../../evidence/i01-separation-feasibility-r4.json).
+passed in the [historical bounded campaign](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-separation-feasibility-r4.json). Qualification on the regrouped sources is open.
 The first run refused an overly large numerical creep timestep; halving that
 step preserved the same physical inputs and acceptance limits. The strip retains
 contact while losing a bond, so it is neither a free-surface lithosphere neck
 nor a plate-splitting event. Conservative moving-history transport, the full
 mixed-material geometry and whole-window mechanical handoff remain required.
 
-The displacement reported here is imposed shear displacement, not normal opening of a rift. The fixed Helmholtz filter now reuses one Cholesky factor for its changing history inputs instead of decomposing the same matrix repeatedly. A matched [64-cell, 4,000-step measurement](../../evidence/i01-separation-performance-r1.json) fell from 0.4640 to 0.3708 seconds, about 20.1%, with identical event brackets and numerical differences no larger than 7.11e-15 in the compared fields. This is a saving for that control, not a whole-generator forecast; the physical law, refinement gates and event limits are unchanged.
+The displacement reported here is imposed shear displacement, not normal opening of a rift. The fixed Helmholtz filter now reuses one Cholesky factor for its changing history inputs instead of decomposing the same matrix repeatedly. A matched [64-cell, 4,000-step measurement](https://github.com/Atlantispy/atlas/blob/00b999430240365ba35af5640da940620ad8edc1/tectonics/evidence/i01-separation-performance-r1.json) fell from 0.4640 to 0.3708 seconds, about 20.1%, with identical event brackets and numerical differences no larger than 7.11e-15 in the compared fields. This is a saving for that control, not a whole-generator forecast; the physical law, refinement gates and event limits are unchanged.
 
 The [transition contract](../I01_TRANSITIONS.md) covers separation, new sea floor, boundary migration, subduction initiation, collision and junction changes. A proposed event must be located in time, transfer finite inventories once, preserve history and resolve competing demands together. Root-finding limitations documented by [SUNDIALS](https://sundials.readthedocs.io/en/latest/cvode/Mathematics_link.html) inform checks for missed crossings; balance, replay and simultaneous-event controls check transfers.
 
@@ -1224,9 +1631,9 @@ to create a boundary. Real separation/initiation mechanisms, compatible finite
 magma where needed, evolving history, joint timing/transfers and the full
 mechanical handoff remain conditions for physical reorganisation.
 
-The [finite-strain admission](../I01_FINITE_ADMISSION.md) now extends that reasoning to the widening, thinning, heating strip. It bounds resistance using the carried geometry and weakening history, then checks a future interval on the strip's actual cumulative clock. Only states issued by the retained evolution, or restored by the engine from a saved entry of it, can pass, so editing a state's clock in memory cannot recover time already used. Internally owned heat operators also prevent a changed calculation masquerading as the same evolution. Independent closed-form cases, genuine evolved endpoints, aggregate work/displacement and deliberate invalid-state tests check this connection. The mathematical bound covers intermediate stages conditionally; endpoint samples alone do not prove that. [The controls](../../evidence/i01-finite-admission-r8.json) retain non-admission for the strong layered column rather than loosen the tolerance. Goldberg's [floating-point analysis](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html) and Python's [dataclass semantics](https://docs.python.org/3.12/library/dataclasses.html), inspected for the specialist method, inform numerical bounds and state ownership. Reusing a prepared bound saves repeated calculation. In the integrated route of section 8, a saved and reopened accepted state can also be admitted, but only through the engine's own restoration of that saved entry; holding its identity or fingerprint admits nothing. The saved file is trusted rather than authenticated: an entry written into it by other means that satisfies the engine's relations, even one recording later physics under an earlier clock, would be restored and admitted like a calculated one. Physical breakup remains a separate responsibility.
+The [finite-strain admission](../I01_FINITE_ADMISSION.md) now extends that reasoning to the widening, thinning, heating strip. It bounds resistance using the carried geometry and weakening history, then checks a future interval on the strip's actual cumulative clock. Only states issued by the retained evolution, or restored by the engine from a saved entry of it, can pass, so editing a state's clock in memory cannot recover time already used. Internally owned heat operators also prevent a changed calculation masquerading as the same evolution. Independent closed-form cases, genuine evolved endpoints, aggregate work/displacement and deliberate invalid-state tests check this connection. The mathematical bound covers intermediate stages conditionally; endpoint samples alone do not prove that. [The retained controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-finite-admission-r12.json) retain non-admission for the strong layered column rather than loosen the tolerance. Goldberg's [floating-point analysis](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html) and Python's [dataclass semantics](https://docs.python.org/3.12/library/dataclasses.html), inspected for the specialist method, inform numerical bounds and state ownership. Reusing a prepared bound saves repeated calculation. In the integrated route of section 8, a saved and reopened accepted state can also be admitted, but only through the engine's own restoration of that saved entry; holding its identity or fingerprint admits nothing. The saved file is trusted rather than authenticated: an entry written into it by other means that satisfies the engine's relations, even one recording later physics under an earlier clock, would be restored and admitted like a calculated one. Physical breakup remains a separate responsibility.
 
-The [breakup control](../I01_BREAKUP_CLOSURE.md) examines whether a narrowing neck can reach zero thickness in finite time, rather than declaring breakup at an arbitrary thickness. For its precisely stated creep law and quadratic weakness, an exact continuum solution shows when this is possible. The discrete columns agree at the first thinning level; they do not resolve every later, much narrower neck. The [reviewed checks](../../evidence/i01-breakup-closure-r5.json) therefore establish analytical feasibility, not a generated split. They also show why weak resistance alone does not prove separation and why a finite set of gentle slopes cannot justify a law whose limiting neck becomes too steep. The method documents the Hutchinson-Neale and Audoly-Hutchinson necking sources and the Brune/ASPECT rifting comparisons; no new geological calibration is implied. The mixed-creep/plastic lithosphere still needs resolved neck mechanics before an event can be issued.
+The [breakup control](../I01_BREAKUP_CLOSURE.md) examines whether a narrowing neck can reach zero thickness in finite time, rather than declaring breakup at an arbitrary thickness. For its precisely stated creep law and quadratic weakness, an exact continuum solution shows when this is possible. The discrete columns agree at the first thinning level; they do not resolve every later, much narrower neck. The [reviewed checks](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-breakup-closure-r5.json) therefore establish analytical feasibility, not a generated split. They also show why weak resistance alone does not prove separation and why a finite set of gentle slopes cannot justify a law whose limiting neck becomes too steep. The method documents the Hutchinson-Neale and Audoly-Hutchinson necking sources and the Brune/ASPECT rifting comparisons; no new geological calibration is implied. The mixed-creep/plastic lithosphere still needs resolved neck mechanics before an event can be issued.
 
 The [separation decision](../I01_SEPARATION_DECISION.md) defines the checks the future resolved model must report. Crust breaking apart, deeper mantle rock disconnecting, and a simpler boundary reproducing the same motion are different questions. It tracks actual material, including bridges that pass from crust into mantle and back, rather than declaring a split when a coloured cell disappears. Motion must remain close over a declared interval, not just its endpoints. An exact worked example shows why an apparently converging sequence of thinning measurements can still leave unbroken rock. Brune's rift-migration results and ASPECT's material-tracking example inform the distinction; the norm and refusal rules are Atlas design choices, not a new simulated breakup result.
 
@@ -1248,23 +1655,18 @@ I07 still owes the declared resolved plate, history, exterior-sensitivity and
 finite-window force-release experiment. Published reproduction remains an
 optional independent comparison once its missing source definitions are resolved.
 
-The paper's force curves now have a retained, reproducible extraction script and
-raw readings. It reads the original drawn segments, keeps reading bands rather
-than false single-value precision, and preserves the two plates' force signs.
-The research owner's execution reproduced all 28 rounded bands; local review
-checked the source figures and complete method, without reinstalling its parser.
-These readings are comparison material, not new constitutive constants or a
-substitute for the still-missing benchmark definitions and error allowances.
+The [initiation method](../I01_INITIATION_DECISION.md#4-predeclared-comparison-without-claiming-missing-data)
+owns the archival comparison: reproducible graph-reading bands for Gurnis et al.
+(2004), and a separately reconstructed numerical row from Li and Gurnis (2023).
+The [comparison tool](../../tools/check_i01_initiation_inputs.py) checks sourced
+definitions, units, predeclared allowances and complete curves before comparing
+forces and work. Those tool checks are not subduction validation. Missing input
+files, source-case mapping, constitutive conventions and uncertainty remain
+explicit; matching a speed or a figure does not fill them. Published reproduction
+and Atlas's force-release test remain separate. The specialist record retains
+the complete findings, extracted values and reading/execution provenance.
 
-The [initiation comparison tool](../../tools/check_i01_initiation_inputs.py) now checks whether the required definitions have sources and have been reviewed. Unknowns remain unknown. Once those inputs and the comparison rules are ready, it can compare resistance against distance travelled, including peaks between the published sample points, and calculate the work done. The plan fixes the input and tolerance identities before the run; missing coverage, changed plans and incompatible units are refused. Its synthetic tests check the measuring tool, not whether subduction itself is realistic. Published reproduction and Atlas's separate force-release test remain distinct.
-
-For that comparison, the preferred newer source is [Li and Gurnis (2023)](https://doi.org/10.1093/gji/ggac332), keeping the 2004 paper as supporting evidence. Its [archive](https://data.caltech.edu/records/haw6e-eck15) lets us inspect the calculation and use numerical histories instead of reading points from a graph. Inspection found missing case settings and a missing velocity row, so the data cannot yet be used as a completed benchmark. Most importantly, holding a plate still is not the same experiment as letting go of it: Atlas must still test whether sinking continues after the driving force is removed. This source review improves the test plan; it does not claim a new sinking result.
-
-The [source reconstruction](../../cases/i01_li_gurnis_reconstruction_v1.json) now converts one 4 cm/year data row consistently and preserves its original measurements. This resolves the time units and sign of the force measured inside the plate, but that force is not automatically the work done at the model boundary. Reading the actual equations also exposed a temperature-scaling discrepancy and a missing basalt-density file. Eight small tests check the reconstruction without running subduction. We still need the original case settings and a reliable link between data rows and rock-behaviour models before claiming to reproduce the published experiment.
-
-Reading the original benchmark more closely matters here: its older, 40-million-year right-hand plate sinks beneath the younger, 10-million-year left-hand plate. Its published material constants are now recorded, but a complete input recipe is still unavailable. The paper's basal-temperature descriptions disagree, and several boundary and weakening definitions remain missing. The research also recovered approximate graph readings; their line thickness describes how precisely we can read a figure, not how accurately a model represents nature. All 28 readings now have the reproducible extractor and coordinate calibration described above. They remain outside accepted comparisons because complete benchmark inputs, applicability and axis/systematic uncertainty allowances are unresolved. Nor can the paper's weakening-strain number simply be copied: its precise definition must first be related to Atlas's accumulated engineering plastic shear.
-
-Generated breakup, complete melt-derived supply and crust birth, resolved initiation and evolving global geometry still require their later implementation and physical acceptance. The unresolved published benchmark remains separate from the new analytical verification route. The [reviewed transition evidence](../../evidence/i01-transitions-r2.json) supports bounded event machinery, not generated-world acceptance. Existing receipts and source-bound method documents retain their original meaning; explaining their connections does not renew or extend their evidence.
+Generated breakup, complete melt-derived supply and crust birth, resolved initiation and physically generated global geometry still require their later implementation and physical acceptance. The unresolved published benchmark remains separate from the new analytical verification route. The [reviewed transition evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-transitions-r2.json) supports bounded event machinery, not generated-world acceptance. Existing receipts and source-bound method documents retain their original meaning; explaining their connections does not renew or extend their evidence.
 
 ## 8. Accept, save and continue one evolving state
 
@@ -1280,6 +1682,33 @@ coverage are recorded in [current status](../../../docs/CURRENT_STATE.md).** Sec
 within an interval. This section follows one history of the finite-strain column of
 section 5 through the loop that accepts, stores and continues it. The method detail,
 its design choices and its checks are in the [I02 workflow method](../I02_WORKFLOW.md).
+
+On a compact restart, differential pressure reads the adopted exterior cells one
+owned row at a time. It uses the same cell order and exact support and density
+calculations as for inline rows. Both the pressure header check and the region
+calculation use the same carried state record.
+
+**Bind a restart to its source generation.** Before constructing a restart
+profile, the retained assembler authenticates the selected source copies and
+transform outputs, then emits an immutable source manifest. The prepared writer
+binds that manifest, the policy, complete native/helper identities and an explicit
+historical root. Missing store declarations, foreign or linked roots and changed
+pins refuse before output; the selected completed-query store remains `files`.
+
+The [prepared-construction method](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan02/prepared-construction-v2-r3/PREPARED_CONSTRUCTION_V2.md)
+keeps a fresh-v1 primary profile and a separate prepared-v2 companion when both
+entry points are needed. Profiles precede their downstream receipts, avoiding a
+hash cycle. Both construction records bind the companion explicitly; the producer
+and independent reader use the same prepared profile. The operational receiving
+API checks those actual records, complete source/module maps, driver differences
+and per-leg destinations before any exclusive output. A rehearsal or any purpose
+key refuses even if an otherwise permitted status is present.
+
+These source/profile/API checks establish construction compatibility at their
+declared boundary. The component does not require a duplicate per-plan check after
+full assembly. Separately held native publication and cold reopening are not
+supplied by source checks, nor does publication of the completed component
+authorise an interval or accept its science.
 
 **Start from the declared record.** The starting record of section 1 becomes the first
 entry, the root, of a ledger kept in Atlas's existing storage file. The unstretched
@@ -1329,8 +1758,22 @@ from their stored values, which must reproduce every recorded identity exactly, 
 inside the history's limits and obey the step's own relations (for example, the recorded
 displacement must equal the change of width, and the work accounts must balance). Solvers
 are rebuilt from the recorded inputs, never read back as opaque objects, and a new process
-continues from the last entry without recalculating the earlier steps. Reopening
-also exposed a numerical precision bug:
+continues from the last entry without recalculating the earlier steps. The
+nondefault [`tectonics/optimisation/working-snapshot-20261113`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113) carried-predictor
+successor stores only the last accepted predictor, not a later
+refused trial or a complete solved stage. The snapshot checks the stored record
+when it reopens it. A cold continuation then uses the accepted column's own
+immutable values to solve the endpoint once. The public raw input route checks
+and copies its inputs before entering the same solve. Its v2 column record carries one extra array and rate; a v1 record
+refuses without migration or deletion. Source/state identities move, while evaluation and iteration counts remain
+provenance outside physical identity. Retained external continuation,
+fresh-process and persistence controls passed on their selected fixtures; full driver restart, actual joined qualification and
+new capture remain open. Its migrated persistence fixture qualifies that
+snapshot; the canonical `tectonics/src` v1 restore and public tests remain
+unchanged, including cold endpoint reconstruction outside the warm head. A
+genuine v1 successor can fail before the version diagnostic; the retained
+version-message negative only relabels a v2 descriptor.
+Reopening also exposed a numerical precision bug:
 on very stiff rock branches, two neighbouring log-stress values could lie either
 side of the answer but neither was accurate enough. Refining directly in stress
 when that happens now meets the same tolerance, without changing the rock law or
@@ -1375,19 +1818,492 @@ is refused.
 
 **What the checks establish.** Splitting the history into several requests and save
 points within one process gives exactly the same numbers and accounts as one uninterrupted
-run. Continuing in a new process, including after a time budget stops a run, re-solves the
-starting stage and agrees within the existing solver tolerance rather than bit for bit,
-and the conservation identities close. Injected failures and killed writers never expose a
+run. The recorded new-process checks, including time-budget stops, used a cold
+starting-stage solve and agreed within the existing solver tolerance, with the
+conservation identities closed. Those historical results do not establish the
+nondefault carried-predictor snapshot's bitwise continuation contract. The
+canonical route retains its warm/cold parity contract. Injected failures and killed writers never expose a
 partial save, competing writers cannot both extend the history, and on Windows a program
-polling the status while a run saves no longer makes the run fail. The 30 September
-I02 checkpoint passed all 758 I01/I02 tests on Windows. R4 and the subsequent
-checkpoint, recovery, resource and cache fixes are integrated with focused
-regressions and fresh r6 admission/timing receipts. The final Git-normalised
-check passed all three guards, including 759 I01/I02 tests in 164.449 s, with no
-failures or skips. R7 and its follow-up corrections then passed 211 focused checks
-and a fresh Git-normalised guard including 759 I01/I02 tests. The current r7 timing
-comparison records warm bare evolution at 0.06976490 s and the stored workflow at
-0.10974810 s (+0.03998320 s, or 57.31%) for this tiny column. That is a saving/recovery cost, not a physics speedup; the
-[method](../I02_WORKFLOW.md#7-checks-coverage-and-measured-overhead) gives the measured
-seconds. This reviewed, connected and restartable route completes I02 for its
-declared case. Whole-planet integration and Linux platform coverage remain separate.
+polling the status while a run saves no longer makes the run fail. The
+[workflow method](../I02_WORKFLOW.md#7-checks-coverage-and-measured-overhead)
+owns its scoped verification and measured storage/recovery overhead; the
+[current-state page](../../../docs/CURRENT_STATE.md) owns delivery and platform
+coverage. These results complete I02 for its declared bounded case, rather than
+the whole-planet lifecycle. Source integration, current byte-bound evidence,
+installed delivery and scientific acceptance remain separate.
+
+
+### Prepare an independent reader while a private producer runs
+
+This and the remaining subsections of section 8 describe engineering of the interval
+runtime, not physical methods; the general methods they build on are in
+[W11: spend work on changed science](03-coupling-and-reliability.md#w11-spend-work-on-changed-science).
+A reader can prepare while a private producer works, but adoption waits for the
+producer's clean exit, authentication, resource checks and independent verification.
+The [interval-chain method](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md#serial-reader-admission-overlap)
+sets those gates and the measured time/RAM trade-off. A producer-only smoke or
+preparation overlap does not establish full-interval performance or physical acceptance.
+
+### Compile heat certificates and observe the conservative finish
+
+The selected heat route reuses certificate work and retains the original rounding,
+precision and heat accounts. The [Plan13/14 record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans13-14/README.md)
+owns the comparisons. [Plan40 heat](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/heat/FINDINGS.md)
+selects C3 and forward-only C8 while excluding C13; its
+[receiving integration](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/heat/integration-r2/README.md)
+does not establish runtime admission, old-checkpoint migration or whole-interval benefit.
+
+The first heat certificate takes the matrix sizes, column support and observation
+keys that reconstruction has already computed. On issued inputs, the native issuer
+passes sizing, stable owner facts and the first original-row maximum to the next
+consumer, and the sparse solve takes the operator already ordered and checked for
+finite entries and unique rows, with its factor limits and conversion sizes. Cold
+entries, mutable callbacks and later refinement groups keep their own checks. Owner
+points are reused only where a call has no cancellation hook, and a face without a
+saved digest is hashed again. The finisher encodes the canonical bytes once. During
+refinement, a face row from the last complete pass is reused when the whole decimal
+context equals that pass's, so the row and its rounding are those the pass would
+compute again. This applies to an issued, unobserved call whose cancellation hook
+is absent or is the run's own continuation guard, recognised by its exact type;
+any other hook, a cold call or an observed call recomputes every row.
+On the owned route the assembly does not check again the input rows that the owned
+derivation has already refused, and it builds its stage labels only when a step fails.
+The decimal core converts a boundary value once for each weight, and the pinned source
+hashes of the heat files are read once per process, while each pin is
+still compared on every call.
+
+When an incompatible heat stencil expands, the owned reconstruction keeps the
+same polynomial basis and appends observations. Each new row can raise the
+previous exact rank by at most one. If that upper bound is still below the
+number of columns, the Gram matrix is singular at every precision. Removing
+literal zero columns preserves the bound. The exact singleton screen runs first.
+On the callback-free route, the solver retains each rung's memory admission.
+It omits the arithmetic only for standard precisions where the already-sized
+operands also prove sufficient MPFR exponent range through the inverse-defect
+test. Other rungs execute normally. The original rank and target-compatibility
+calculation still decides whether to expand again.
+
+The later [small-cell finite-volume heat rule](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#blend-high-order-heat-rows-by-cell-capacity)
+uses two-point rows where a cell cannot support its fitted row. A capacity-to-low-
+conductance ratio blends between 100 and 10,000; a capacity guard of 1,000 further
+limits the fitted share. Both owners use the same final face flux. The original
+signwise finish is retained. The heat step guarantees its energy exactly and keeps
+every temperature within the field's two bounds. It does not certify how close a
+cell's temperature is to the solution of the heat equation. Where two admissible
+fits differ, a cell's temperature can differ by up to about a five-hundredth of the
+temperature spread over the cells its fitted rows reach; on the stored step that is
+at most `5e-4 K`. Whether that difference comes from the geometric choice of fit
+points or from the conditioning of the fit is being measured. Heat results are
+compared between packages by a declared size, not bit for bit. In one retained
+external 855-cell replay, stored final heat
+and temperature match exactly, while the HIGH predictor has a measured nonzero
+input-range excursion of about `3.56325e-6 K`. Predictor behaviour, final-output
+parity and exact closed-case ledger conservation are separate observations.
+The limited size reader reports a maximum positional corrected-enthalpy
+difference of about `8.46888e-6 J`, without proving physical cell pairing or a
+maximum temperature difference; opaque/blanking and retained diagnostic-failure
+limits remain. The isolated measurement handoff is accepted. Mixed-interface
+accuracy, composed-pool/reference/recovery and scientific acceptance remain open;
+the overlapped chain is not an isolated speed benchmark.
+
+The interval solve of a heat certificate forms each approximate-inverse row's
+dot products against the same right-hand columns. Those columns are read by
+address and classified once for the whole loop. A batch uses the prepared rows
+only when they are the very rows passed, with the same length and precision;
+otherwise it refuses them and the original per-call read runs. The approximate
+inverse updates only the columns right of each pivot, the only ones read again,
+and the physical bounds reuse the solve's converted matrix when it is the same
+matrix. Rounding, directed bounds and accounts are unchanged; only repeated
+reads and conversions are removed.
+
+### Reduce repeated pressure arithmetic while preserving certified bounds
+
+The [Plan40 pressure route](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/pressure/FINDINGS.md)
+reuses bounded worker-local calculations where admitted and retains the original
+fallback, directed bounds and resource controls. Its
+[runtime selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/pressure/implementation/runtime/README.md)
+does not establish a changed default, whole-interval benefit or scientific acceptance.
+The force-trace, traction, pressure and balance steps reuse geometry, projections,
+the pressure product of the same iterate, residuals and response facts. On the
+multigrid path, or where the memory reservation for retained magnitudes is refused,
+they are recomputed as before.
+
+The radial donor pressure calculation carries eligible interval endpoints as integers on a
+common binary grid. Exact fractional constants can stay on this route even when they lie off
+the grid. The calculation rounds outward at the same points and restarts with the original
+endpoints in the exact-fraction calculation when a nonconstant input or intermediate needs
+off-grid representation. Seeded endpoint tests compare exact values, types, ordering flags and returned
+operands. The four synthetic integration fixtures also compare the bounds, leaves and work budgets.
+
+At a wall-worker midpoint, the donor calculation needs only the value interval.
+It multiplies eligible bounds as grid integers, rounds each product outward and
+uses the rounded cube again for the fourth power. Off-grid products use exact
+fractions. Scaling takes the lower floor and upper ceiling directly from the
+exact rational product. Radial tags and constant flags still determine the
+shortcuts. Each retained intermediate is a fraction pair in a worker-owned
+value wrapper. The scratch ledger charges the pair and wrapper at creation and
+releases them together after the attempt. A capacity miss uses the existing
+full-jet fallback.
+
+### Choose rolling geometry workers from an authenticated parent
+
+The [Plan16 selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan16/README.md) sets a successor's
+worker ceiling from authenticated parent measurements and resource limits. Its sampled
+geometry proof and timing are component evidence, not whole-interval performance.
+
+In the [working snapshot](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#attribute-kept-worker-rss-to-the-batch-it-served), a kept worker stamps its post-collection memory report with the batch it served. The parent uses RSS only from that batch; an older report leaves RSS unknown and invokes the existing recycle rule. Live monitoring and thresholds are unchanged. The stale-report and serve controls cover this route with its timing marks retained.
+
+A cold root computes its initial component measurements in serial order, with optional
+batches running ahead. A finished worker can take another batch once the parent has
+funded that batch's full one-shot envelope, predicate allowance and 256 MiB baseline.
+The previous batch keeps its original booking until its first claim or retirement.
+When the parent receives a result without an admitted successor, it stops the worker
+before adopting the result. Unknown or over-baseline worker RSS requires recycling.
+Seeded readers and restart use their existing admission policy. Successor intervals
+skip initial measurements, so this reuse has zero IV2 saving.
+
+### Look ahead across supports to keep endpoint workers busy
+
+[Plan18](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan18/README.md) allows bounded endpoint
+lookahead while retaining serial adoption order, resource admission and refusal on
+mismatched inputs. Its timing comes from a detached endpoint replay, not a run of
+the integrated successor or a whole interval.
+
+The maintained package uses `atlas_shared.execution.schedule` for rolling endpoint,
+wall and interface batches. A restored endpoint advances the same serial position
+as a newly measured endpoint. If that query was already in a speculative batch,
+the scheduler keeps the batch funded until its remaining queries are consumed
+and excludes the affected batch from timing estimates.
+
+The same module also chooses individual contacts for automatic interface
+and non-rolling wall dispatch. The cost model selects eligible serial
+positions whose estimated saving pays for the workers. The dispatcher
+owns admission and adoption.
+
+### Retain only plain support headers on the compact route
+
+[Plan18](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan18/README.md) retains charged plain headers
+instead of live field exports and records the carrier accounting and its limitations.
+The later [combined selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/combined-runtime-r1/README.md)
+adds a separate per-partition carrier allowance while keeping transient reads and
+exports in the fixed budget. Whole-run and machine guards still apply; a capacity
+projection does not prove that a larger interval will complete.
+
+Scratch and routing owners carry the support facts and sizes already issued.
+Scheduling, endpoint and checkpoint lookups reuse existing indices and allowances.
+Wall, collar and moving-interface paths reuse parent identities, adjacent geometry
+and signed wall pairs; walls keep the original member route. A compact support
+rebuilt from the store's stream is hashed once per sealed view, which proves the
+rebuilt bytes and not only the stored files. The view's freshness check still runs
+at every issue, and older views without a proof slot hash every time.
+
+### Choose heat reconstruction workers and prepare exact geometry proofs
+
+[Plan15](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan15/README.md) records the bounded worker
+comparison and its time/RAM trade-off; the global default remains six.
+[Plan17](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan17/README.md) records exact geometry
+proofs and their resource and identity boundaries. Neither establishes a
+whole-interval speed-up or new physical acceptance.
+
+The native and compact-record heat meshes share the geometric order. Cells
+follow their exact interior points. Faces follow centroid and area vector,
+with positive incidence first in the owner list. Each cell lists its faces
+in the shared face order. Oriented rings rotate to their least vertex. The
+mesh rejects duplicate cell or face ordering keys.
+
+Witness preparation collects candidates and orders them by physical point,
+layer radii and chart point before the existing greedy insertion. The END
+provider route bypasses this witness construction when it supplies the mesh.
+
+The indexed heat solve authenticates the support rows and orders its scratch
+cells by exact interior point. It maps the result back to the issued order
+before the existing finish. Both the initial support shell and the full
+ranking break equal squared distances by exact point, then by input position.
+
+In the [later r5 reconstruction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#blend-high-order-heat-rows-by-cell-capacity),
+each face requiring a moment goes through the polygon checks in the shared
+face routine. This includes prescribed-power faces. Workers and their local
+fallback keep the validation and moment counts. The completed reconstruction
+omits the extra assertion over its own validated face set.
+
+For compact thermal geometry, the encoded rational widths, ID widths and
+face incidence feed the same capacity calculation as the dictionary route.
+Once admitted, the scan calculates the fixed face ID width once. It reuses
+each exact integer storage size in the adjacent capacity calculations that
+need it. The scan, retained geometry and validation allocations keep their
+original amounts and lifetimes.
+
+For a reopened mesh backed by ordinary sealed segment columns, the scan
+opens the store set's existing read batch after the scan workspace admits.
+Both profile loops and every deferred incidence read finish inside that
+batch. The capacity pair is returned after the batch and workspace exit,
+before retained geometry and typed-row validation are admitted. Fresh
+arrays, published views retaining their arrays, candidate intervals and
+other backings keep their existing read paths.
+
+The store checks its verified sealed-file tokens on batch entry. Column
+reads retain cancellation, liveness, locks, owned ranges and payload
+checksums and hashes. An ordinary escaping error runs the existing
+failure diagnostic; a clean exit ends batch bookkeeping without another
+physical file-identity sweep. The scope adds no scan-wide segment pin or
+column-page registry. It ends before the scan workspace transfers failure
+custody. This placement supplies no measured constructor speed-up or
+captured-scale fit.
+
+The complete capacity scan checks every incident face index on the same
+compact view used for decoding. Once the retained geometry and validation
+work are funded, the constructor consumes one owned metric row per face
+and cell in source order. It reads the face centres and area vectors, then
+cell volumes, centres and signed links. The typed cell reader supplies
+integer links and signs. The constructor checks the signs and rejects
+duplicate incidences. The standalone face-profile reader retains its index
+and ID-pool checks, and ordinary reopen keeps its existing reader checks.
+
+The native proof checks positive signed distances and exact area-vector
+closure before the first-moment identity. The bounded final comparison
+reads one or two claimed owner indices to match the expected owners
+and probes for a surplus claim. It accepts either order for two distinct
+owners and refuses missing, extra, wrong or duplicate claims. The result
+keeps the compact mesh's logical identity and its scoped view ownership
+for heat preparation and restore. A failed read or proof keeps the charges
+for any row and workspace held by the original traceback.
+
+In diagnostic trees the heat reconstruction pool can save each accepted face
+result to a file, and a later run of the same call can take it. A saved face
+is taken only when the header's shared inputs, runtime and settings, every file
+the workers loaded, and the face's own inputs all compare equal; it then passes
+the same acceptance as a newly arrived result. Each record carries its lengths
+and a SHA-256, and a cut-off last record is dropped. The runner sets the folder
+only for a diagnostic, uncertified installation and never in a Release step, so
+proof and real runs neither save nor take faces. On a guarded chain the
+driver's face count does not admit a taken face, so the read path is not
+exercised there. This route supplies no measured speed-up.
+
+### Set Decimal rounding for shared inputs and heat reconstruction
+
+The support-area, perimeter and transfer-triangle calculations start their
+Decimal work at 80 digits with half-even rounding. The area enclosure keeps
+directed floor and ceiling for its endpoints. Regional readers scale those
+bounds by radius squared for area, then by shell volume per unit area for
+volume. Perimeter in radians still supplies the re-expression allowance.
+Triangle solid angles in steradians still feed spherical overlap and stock
+transfer. The printed material midpoint and conversion of reported values
+and bounds to SI use a local 40-digit half-even context before binary64
+conversion.
+
+Parallel heat reconstruction chooses a local Decimal context before packing
+the shared operands. It uses the caller's precision and half-even rounding.
+Each child installs that context and reports the settings it observes before
+admission. The parent independently derives the expected settings and
+refuses a mismatch before the existing native and resource admissions.
+Serial fallback uses the caller's arithmetic. Assembly and recovery retain
+the caller's actual settings.
+
+The external LOW comparison calculates the stock-scaled residual target in
+joules in a fresh 80-digit half-even context. The forward heat solve takes
+the target already supplied by its caller.
+
+### Order moving-face and interface proofs by their geometry
+
+The later [moving-moment prototype](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#order-moving-moment-and-zero-proofs-by-their-exact-geometry)
+orders active edges, clipping planes and cone-proof candidates by their exact
+constraint numbers and signs. Fixed planes, rotating normals, snapshot rotations
+and fan-adjacent ray paths keep their stored physical meaning. Names and caller
+traversal do not choose the arithmetic or proof search order. The prepared order
+is shared by the moving-face and interface calculations; existing directed
+streams, tolerances, enclosure requirements and resource ceilings remain.
+
+Changing that order can change the last digits of swept-volume bounds and which
+zero certificates are found within the same cap. A lost zero proof takes the
+existing bounded route; a gained proof does not establish wider accuracy.
+Retained component qualification and one isolated eight-step diagnostic completion
+do not supply the outstanding stored-result sizing, lost/gained-proof counts,
+selected large-scale proof coverage, joined/restart or scientific acceptance.
+Per-call key cost and any runtime saving remain unmeasured.
+
+Several geometric steps remember work they would otherwise repeat, without
+changing any bound or work charge. A component volume query retains point poses
+for its own lifetime and replays the work a repeat would spend, in order,
+excluding work for rays already retained by that query.
+When a plane certificate raises the series
+order for the same vertex, endpoint and plane, the projection bound resumes the
+cosine and sinc partial sums where the lower order stopped and keeps the dot and
+cross products; the skipped terms are still charged at the same rate. One
+partition remembers the ordered identity of each fan edge, reusing it only when
+both ray records are the identical objects. Bernstein range bounds for a rotating
+normal compute the interval's basis weights once per degree and apply them to
+every coefficient, and a range scale multiplies by the factor directly. Truncated
+moving-face jet products with only one nonzero coefficient on either side skip
+pairs that are exactly zero, making the same two directed additions per result
+coefficient. One spatial pressure correction rotates each voxel and the owned box
+back into the pose frame once for a given radius, erosion and certified axis, and
+reuses that box on every wall, since it does not depend on the wall's rays; the
+box is keyed by the cell's bounds, origin, basis and the pose values. Rotation
+results can also be shared by the jobs of one worker process: exact rotations
+replay their work charges on a hit, and jet columns built on them are reused for
+the two interval classes whose point and product read no budget. These process
+tables are off until a byte cap is set from a measured Debug peak; while the cap
+is unset nothing is stored. Moving-interface evaluation keeps world-normal
+construction and `t = 0` reduced-line admission in the original literal order,
+while deferring pure chart-line projections and flow lines until a clipping or
+incidence step needs them, and reuses per-pass incidence checks, active-edge
+rearrangements and empty plane-factor lookups. Plain `_Jets` construction
+settles plainness once while budgeted rational convolution and subclassed or
+custom interval algebras keep the general dispatch; plain outward-rounded
+`Decimal` jet addition, negation, subtraction, scaling and division operate
+directly on the interval endpoints without intermediate wrappers, and
+moving-face clipping skips zero-coefficient multiplications and ranks active
+edges by precomputed geometric order for plain jets. Circular disk-moment loops
+tighten rectangle-tagged coordinates in place without list churn and accumulate
+line and arc moments directly. Each result, enclosure and refusal is the same
+as before.
+
+For leaves starting at $t = 0$, carried or snapshot-rotated constraints whose
+initial pose returns an irrational trigonometric enclosure instead of exact
+rationals inspect their exact authored `SO(3)` ray-pose histories through
+`_rays_at_zero` and `_canonical_ray_turns`. Canonicalisation drops zero turns,
+merges adjacent collinear turns (cancelling exact inverses) and strips only a
+leading prefix collinear with the unrotated ray direction without reordering
+noncommuting rotations. Using `_face_box0()` cross-bound certification to prove
+the two interface rays span a nonzero face normal at $t = 0$ (`_face_rays`, with
+failed lookups cached via `_UNCOMPUTED`), `_coincident_start` admits
+homogeneous single-rate cuts whose two rays pair 1-to-1 with both face rays
+(`_coincident_cut_scale`, `_ray_pose_ratio`) into the regularised
+$(n - \text{scale}\cdot N)/t$ chart line without approximating trigonometric
+poses, and `exact_start_zero` certifies exact $f(0) = 0$ coincidence or shared
+boundary-ray incidence (with `_cross_bounds` verifying nondegeneracy) in
+deterministic `ordered_rank` active-edge order. Once $f(0) = 0$ is proved, the
+existing $[0, w]$ derivative enclosure and intersected midpoint Taylor slope
+decide strictly monotone departure signs and return unresolved or tiny
+near-parallel perturbations cleanly to bisection; focused unit checks,
+three-engine parity comparisons across the native, compiled-limb and `Decimal`
+routes, and contact replays establish exact rational enclosure containment,
+deterministic ordering and clean `WorkBudget` release.
+
+An external compiled leaf route in `_private/integration/geometry/`
+(`compiled_leaf_limbs.py` and `compiled_leaf_jets.py`) accelerates moving-interface
+leaf arithmetic behind the single `moving_interface_moments.integrate` driver via
+its `_compiled_leaf_factory` module switch (`None` on plain module import, enabled
+by default for interval producers and eligible moving-interface worker sessions), while
+keeping geometry setup, exact $t = 0$ rational closures, certified event splitting,
+`WorkBudget` charges, fallback recursion, and exact `Decimal` / `_Jets` parity in
+the core driver. When installed, `make_leaf_evaluator` returns `(eval_leaf,
+enclose_leaf)` to replace only the per-leaf jet evaluation and interval enclosure
+work inside `leaf()`, accelerating five leaf-interior operation groups over fixed
+`11`-element little-endian base-$10^9$ `int64` limb vectors (`PREC = 80` digits
+across `[ETINY, EMAX] = [-1000078, 999999]`, `EMIN = -999999`, directed
+`ROUND_FLOOR`/`ROUND_CEILING` rounding, sticky-bit outward tie rounding in
+`_finish_sticky_n`, and Knuth Algorithm D division): scalar/interval primitives
+(`_iszero`, `_rec_eq`, `cmp`, `add_interval`, `sub_interval`, `neg_interval`,
+`mul_interval`, `div_interval`), jet vector arithmetic (`_jet_is_zero`,
+`_zero_jet`, `_copy_jet`, `jet_add`, `jet_sub`, `jet_neg`, `jet_mul`,
+`jet_div`, `jet_scale_pair`), Taylor square-root tails (`_jet_sqrt_tail`), and
+the batched rotated-jet transform (`rotated_limb_jets_kernel` with a bounded
+`256 MiB` `_ROTATION_TABLE` cache). Fixed `int64[11]` arrays represent directed
+`[lo, hi]` intervals without per-operand Python `Decimal` boxing inside Numba,
+while unsupported inputs, non-finite values, exponents outside range, straddling
+predicates, or unsupported `k = 1..12` square-root tails signal a clean per-leaf
+fallback to `Decimal` / `_Jets` (no speculative host pre-conversion when an
+operand overflows or falls outside the limb range).
+
+Cache generation, provenance, and runtime activation stay separate:
+build/qualification uses `prewarm_cache()`, `verify_cache_dir()`, and
+`_self_test()` to populate `<cache_root>/<cache_key>` outside pinned/hashed
+package trees and seal `.nbi`/`.nbc` `artifact_sha256` digests in
+`cache-provenance.json`; producer setup (`_compiled_leaf_jets_route()`) and
+eligible moving-interface sessions (`BatchParallelSession` with `kind == 'interface'`,
+`InterfaceParallelSession`) use `ensure_warm_cache()` over the shared user cache root
+(`default_cache_root()`) to warm a missing generation once per key in a clean
+subprocess and activate `J-3` by default unless `ATLAS_J3_COMPILED_CACHE` is set
+to `'off'`, `'0'`, or `'disabled'`. `BatchParallelSession` selects the immutable
+cache generation once (`_select_leaf_cache_once()`), `worker_bootstrap.clean_child_env()`
+strips ambient `NUMBA_*`/`ATLAS_J3_*` and forwards only explicit verified cache
+variables into moving-interface workers (wall, pressure-wall, and component-volume
+workers never load it), and `compiled_leaf_jets.install()` validates only the cheap path, key, and `.nbi`/`.nbc`
+load boundary via `cache_load_only()` before locking via `disable_compile()` — without
+runtime file hashing, directory walks, or `_self_test()`. By owner decision, the
+compiled generation is outside the run's source binding and is not re-verified after
+build. If worker installation fails, `_compiled_leaf_factory` is cleared to
+`None`, the worker reports a stable path-free fallback code (such as
+`'unavailable:cache_miss'`) as `leaf_route` in `_resource_report`, and
+`BatchParallelSession` records `row['leaf_route']` and increments
+`stats['leaf_route_fallback']`.
+
+### Refine only the geometric bounds that need it
+
+[Plan19](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan19/README.md) uses tighter bounds and an
+alternate quadrature axis in supported cases, preserving directed enclosures,
+resource refusals and ownership. Its comparisons are component results with
+memory trade-offs, not full-interval measurements.
+
+### Save diagnostic operands without changing their logical identity
+
+[Plan20](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan20/README.md) stores bounded, lossless
+captures while preserving raw-byte identity and supporting existing gzip records.
+Its measurements and prepared-entry checks have narrower scope than full prepared
+execution. The [combined selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/combined-runtime-r1/README.md)
+records capture reservation and entry wiring; fold and installed delivery remain
+separate. Historical captures and checkpoints are not silently rebound.
+
+The optional [heat finish recorder](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-the-heat-finish-inputs-for-diagnostic-replay)
+keeps the original incidence values and order supplied by the finish inputs.
+The geometry constructors establish the signs. Replay validates the saved inputs
+before comparing the result with stored enthalpy and temperature.
+
+### Read only the carried-start fields a spatial operation needs
+
+[Plan21](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan21/README.md) selects lazy field reads
+with bounded whole-row fallback, preserving the original physical values,
+refusals and resource contracts. Component comparisons do not establish final
+source parity or whole-interval performance.
+
+### Keep read ownership and incomplete diagnostics correct
+
+[S1A](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan30/s1a/README.md) owns reader-handle lifetime;
+[Tier1](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/tier1/README.md) preserves incomplete
+query classifications. The [combined gate](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan22/gate/README.md)
+passed within its declared S3/L3/S1A scope and rejects missing test coverage or
+failed child exits. It does not qualify the final private generation or authorise
+an interval. [Plan21](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan21/README.md) records the
+selected B route, the inherited SQLite text-length limitation and the uncertain,
+not-enabled A1 result.
+
+### Check identity at publication and worker boundaries
+
+Record producers share canonical JSON encoding and hashing where their byte
+contracts agree. A framed identity hashes its record and then a zero-byte
+separator before each payload. Column loads update their unframed buffers in
+order. The W04 record hashes its JSON concatenated with the single payload.
+Array-bearing ports and the spherical network use the same ordered descriptors
+and C-order payload bytes. The heat worker reaches clone selection with its
+standalone encoder, then loads the selected package.
+
+The separate [rigid-support identity rule](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-funding-out-of-rigid-support-identifiers)
+keeps funding as provenance while omitting it from the wall support and
+`PreparedExteriorOwner` cell hashes. The grid cells, trajectory or source
+key/layer/exclusions still define those identifiers. This leaves the spatial
+owner's different recipe and mesh ordering unchanged. Earlier small-collar
+controls contained no wall rows and used one funding per chain; full-chain and
+mixed-funding cache coverage remain open.
+
+An adopted interface member reuses the result receipt's proof of canonical encoding
+and request when its immutable request token matches the funded claim. The claim
+still decodes the payload for its work, result-shape and certificate checks. Other
+sessions, and a receipt that fails the staging check, take the full validation.
+Each side of the worker hop checks what crosses it once. A worker checks the inputs
+it reads from disk on arrival, and the parent hashes each result where it arrives.
+The parent does not hash again the inputs it has held since launch, the worker does
+not repeat the parent's carry check, a one-job worker decodes its binding once, and
+a request is compared through the token encoded at dispatch.
+
+The [working snapshot](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-the-loaded-heat-inventory-independent-of-recognised-home-paths) maps recognised package and interpreter path constants into their own relative namespaces when constructing the loaded heat inventory. File opening still uses the original constants; unknown absolute paths keep their spelling. Controlled two-home imports agree on the inventory. This affects loaded identities, and supplies no new physical or whole-chain result.
+
+[Plan39](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan39/README.md) sets the selected Release
+policy's publication, source-lifetime and worker-identity checks. Release remains
+non-default; dependency promotion, runner/fold/desktop wiring, measured peaks and
+packaged parity remain outstanding. The policy changes neither the physical model
+nor its numerical tolerances.
+
+The [optimisation reference](../OPTIMISATION_REFERENCE.md) brings the wider methods
+and measurements together. Component selection, installed delivery, default
+activation and scientific acceptance remain separate, and existing holds apply.

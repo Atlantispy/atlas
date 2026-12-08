@@ -1,6 +1,6 @@
 # I01: a compatible finite magma receiver
 
-WORKING NON-CANON. This connects the [ideal-mixture energy provider](I01_PHASE_ENERGY.md)
+This connects the [ideal-mixture energy provider](I01_PHASE_ENERGY.md)
 to a finite receiving body at the **same pressure and with exactly the same law**.
 It does not reinterpret that material through W08's different energy convention.
 
@@ -101,8 +101,8 @@ python -B tectonics/tools/check_i01_magma_receiver.py --output NEW_PATH.json
 ```
 
 The exclusive-create evidence binds this tool, test, method, case and the unchanged
-energy/partition providers and their analytical input. Results belong in the
-[current evidence register](../../docs/CURRENT_EVIDENCE.md), not hand-authored here.
+energy/partition providers and their analytical input. Historical receipts belong
+in the archived [evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md), not hand-authored here.
 All material parameters remain an analytical ideal mixture, not calibrated mantle.
 Pressure transport, extraction rates, compaction/focusing, emplacement geometry and
 thermal embedding remain separate. The API proposes immutable numerical states;

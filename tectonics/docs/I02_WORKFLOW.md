@@ -1,6 +1,6 @@
 # I02.3–I02.8: accept, save, continue and inspect the first physical route
 
-**30 September 2026. WORKING NON-CANON.** Reviewed, corrected, integrated locally
+**30 September 2026.** Reviewed, corrected, integrated locally
 and accepted for the declared supported workflow. The owner released the review
 hold and authorised the benchmark and restart corrections. This is the specialist method document for I02.3–I02.8 of the
 [integration plan](INTEGRATION_PLAN.md#i02--common-state-exchange-transactions-and-accepted-time-controller);
@@ -18,7 +18,6 @@ owns delivery status.
 | Checks and commit | The core's retained refusals, then one store transaction holding the new state, every account, the attached stocks, the transfers and the head change | [`integration_clock`](../src/atlas_tectonics/integration_clock.py), `integration_ledger` |
 | Checkpoint and continuation | Every commit is a checkpoint; reopening rebuilds and checks it, and a fresh process continues from it | `integration_ledger`, `integration_state.restore` |
 | Inspected outputs | Metadata and single physical fields with units, support, time and identity; a small command workflow | `Ledger.describe/field`, [`tools/i02_column_workflow.py`](../tools/i02_column_workflow.py) |
-| Overhead | Same-workload timing of bare physics, the wrapper, commits and reopening | [`tools/measure_i02_workflow.py`](../tools/measure_i02_workflow.py) |
 
 The supported case is [`cases/i02_column_workflow_v1.json`](../cases/i02_column_workflow_v1.json):
 the reviewed layered order-8 column (32 material points) under its extension drive,
@@ -363,13 +362,20 @@ bitwise inside one clock, with the reference balance solved once and two stages 
 accepted step. Savepoint spacing does not change the accepted states: it decides which
 of them are recorded as commits, and so where a history can later be continued (and,
 with transfers, their intervals are declared rather than chosen by the spacing). A new
-clock (in a new process, or after `Clock.continuation` was advanced directly) re-solves
-the head's endpoint cold, and so does the request after one whose accepted steps could
-not be committed (a refused exchange, a stop inside a transfer interval or a failed
-commit), because the warm entry is then ahead of the head. A history continued that way
-agrees with an uninterrupted one within the retained parity (section 5), not bitwise.
-Bitwise identity therefore depends on where process boundaries fall, including where a
-time budget stops a run.
+clock in the nondefault working snapshot (in a new process, or after
+`Clock.continuation` was advanced directly) solves
+the head's endpoint again from its carried accepted predictor (section 5). So does
+the request after a refused exchange, a stop inside a transfer interval or a
+failed commit, when the warm entry is ahead of the head. With identical prepared
+inputs and runtime this uses the uninterrupted endpoint's inputs; a predictor
+from a later refused trial is never substituted. Retained external continuation,
+fresh-process and persistence controls passed on their selected fixtures. Full driver restart, new capture and actual joined-package
+qualification remain open; historical cold-parity results are separate.
+
+The canonical `tectonics/src` route remains unchanged: a new clock or a warm
+entry ahead of the committed head re-solves that endpoint cold, not from a
+stored predictor. It retains the `1e-8` parity contract and matching booked-stage
+counts; bitwise identity can depend on process boundaries on that legacy route.
 
 ### Relative plate-velocity handoff contract (`eps_v`)
 
@@ -419,8 +425,10 @@ external benchmark was used to record the owner's decision.
 
 Saving is the commit. The root stores the reference, initial history and native
 material (and stock) payloads once. A successor stores only its current departure,
-raw history and yield counts, its stocks and transfer index, and small metadata: the
-column record, lineage (parent state and the path of pieces) and transfer records.
+raw history and yield counts, its stocks and transfer index, and small metadata:
+the column record, lineage (parent state and the path of pieces) and transfer
+records. Only the nondefault snapshot additionally stores `endpoint_guess_x`
+and its v2 column record's `endpoint_guess_rate`.
 Content-addressed chunks share every unchanged payload. Prepared operators are never
 stored.
 
@@ -437,11 +445,26 @@ retained step relations (section 2), its column record must be reproduced by its
 values, and its state identity and lineage must equal the recorded ones. Stocks are
 restored by applying the recorded transfers to the parent's
 stored stocks again; the result must reproduce the stored identity and label index.
-A `Continuation` then rebuilds operators from the pinned inputs and re-solves the
-head's endpoint cold (operational work, never booked), so a fresh process continues
-without re-running the accepted prefix. For the supported case its results agree with
-the uninterrupted run within the retained warm/cold parity (`1e-8`), with identical
-booked-stage counts and yield counts. Review found a restart-dependent failure in
+In the nondefault working snapshot, the paired ledger supplies the fourth
+successor array to its v2 engine-owned `restore`, which
+reproduces the canonical record and identity, including the accepted predictor,
+while preserving the effort-counter exclusions. An absent guess is an immutable
+empty binary64 array with rate zero; a present guess has one finite binary64 per
+material point and a finite rate. That v2 route refuses v1 records without
+migration or deletion; the canonical route still reads its own v1 records. A `Continuation` rebuilds operators from the pinned inputs and uses the restored
+column's own immutable inputs for the endpoint solve. Direct calls to public
+`resume` check and capture raw inputs before using that same solve. Endpoint
+reconstruction is unbooked work and never replays the accepted steps. See the [carried-predictor contract](I02_COMMON_STATE.md#9-the-package-owned-solver-i022a-and-its-continuation-i022b).
+A genuine v1 wire shape may fail on missing predictor members or at an earlier
+ledger/source/root boundary; the retained version-message negative only relabels
+a complete v2 descriptor. It does not promise one first legacy diagnostic.
+The canonical `tectonics/src` restore still accepts the original three successor
+arrays, with no `endpoint_guess_x` argument, and re-solves a cold endpoint outside
+the warm head. Its `1e-8` parity contract and public persistence tests remain
+unchanged. The snapshot's seven selected persistence methods and full original
+subcases are external qualification, not a canonical-test migration. The
+earlier cold-restart controls do not qualify this changed snapshot source.
+A restart-dependent failure also occurred in
 the local constitutive solve: near a stiff plastic branch, adjacent representable
 log-stress values could both miss the unchanged residual tolerance. The solver
 now finishes in direct stress when that coordinate stalls, inside the same bracket
@@ -587,22 +610,22 @@ The source identity binds the workflow's own files and the case inputs; the runt
 identity is the package's `ExecutionContext` identity. A changed identity refuses
 continuation and load but still allows inspection. Timings stay in status files and
 are never recorded in a state, but a deadline stop or a separate request ends a
-process, and the next request re-solves its starting stage cold (section 4). This is
-not the I10 project/UI route.
+process. The canonical route re-solves its starting stage cold; the nondefault
+snapshot uses its carried accepted predictor (sections 4–5). This is not the I10 project/UI route.
 
 ## 7. Checks, coverage and measured overhead
 
 **Recorded I02 acceptance checkpoint, 30 September 2026 (before R4):**
 the integrated files passed **758 I01/I02 tests on Windows/CPython 3.12.14**
-in 149.794 s on 30 September 2026. The before-commit guard checked Git-normalised
-candidate bytes: all three guards passed in 154.1 s, including the current-evidence
+in 149.794 s on 30 September 2026. The historical before-commit guard checked Git-normalised
+candidate bytes: all three checks then passed in 154.1 s, including the now-retired current-evidence
 register and LF-digest checks. Nothing was staged or committed. Eight affected
 I01 controls were freshly captured in dependency order; unchanged evidence and
 the shared job/storage checks below were reused. This accepts the declared I02
 workflow, not the entire tectonics generator. Linux is not covered.
 
 R4 and its follow-up reliability/resource fixes are now integrated. Their
-[focused Windows checks](../../docs/CURRENT_EVIDENCE.md#integration-checks) and
+[archived Windows checks at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#integration-checks) and
 the r6 captures below cover the changed boundaries. The final Git-normalised
 integration guard passed all three checks in 169.6 s, including 759 I01/I02 tests
 in 164.449 s with no failures or skips. The following per-module counts are retained
@@ -614,12 +637,11 @@ from the earlier I02 checkpoint.
 | I02.4 requests keep one clock and one numerical path; failures report the last accepted time and cannot reset limits; transfer intervals commit whole; both commit sites retry alike; what a failed commit left is read from the chain; a rival record adopted at a stop keeps the stop's status, and an exchange refused at an event stop stays refused | `test_i02_clock.py` | 36 pass |
 | I02.5 fresh process resumes to the uninterrupted result without repeating the prefix; interruption shows old or new, never mixed; the trusted-store boundary; the engine-enforced step relations on genuine short-step and zero-drive histories and a 256-step schedule, and against records the engine could not have written | `test_i02_persistence.py` | 21 pass |
 | I02.6 one command-level create → advance → save → load → continue → inspect sequence; cancellation keeps accepted progress; every run outcome's JSON line and exit code | `test_i02_workflow.py` | 28 pass |
-| I02.7 direct vs workflow, chunked vs uninterrupted, fresh-process continuation on fields and accounts; measured overhead | `test_i02_joined.py`, `measure_i02_workflow.py` | 7 pass; timings below |
+| I02.7 direct vs workflow, chunked vs uninterrupted, fresh-process continuation on fields and accounts; measured overhead | `test_i02_joined.py` (standalone timing harness retired) | 7 pass; timings below |
 | Shared job seams under Windows concurrent polls | `test_tectonics_job.py` | 16 pass |
 | Budget returns from garbage-collection finalizers | `test_combined_resources.py` | 28 pass |
 | Store paths absent exactly where `pathlib` says so; zero-link sidecars | `test_memory_storage.py` | 44, of which 1 skipped (no symbolic-link privilege) |
 | Cold restart, failed-save recovery and the existing 256-step limit | `test_i02_restart_regressions.py` | 4 pass |
-| Cold/warm/reopened equality, malformed or changed results and source-drift refusal | `test_i02_measurement.py` | 5 pass |
 | I02.8 method text, reader chapter, coverage and acceptance commands | this document, reader chapter section 8 | updated for the reviewed, integrated route |
 
 The failure checks inject errors after every row is written but before `COMMIT`,
@@ -648,7 +670,7 @@ the measurement has finished, and records `FAILED_EQUALITY` with every timing wi
 when any mode (including the fresh-process reopening) did not compute the same accepted
 history.
 
-**Current source-bound measurement:** [i02-workflow-timing-r10](../evidence/i02-workflow-timing-r10.json),
+**Recorded 3 October source-bound measurement:** [i02-workflow-timing-r10](https://github.com/Atlantispy/atlas/blob/00b999430240365ba35af5640da940620ad8edc1/tectonics/evidence/i02-workflow-timing-r10.json),
 3 October 2026; Windows AMD64, CPython 3.12.14, NumPy 2.4.6, SciPy 1.17.1,
 one BLAS thread. It was captured after the I03 N1 change to
 `integration_transfer.py`, which followed the K1–K5 repairs, without a concurrent
@@ -668,7 +690,7 @@ the receipt retains every sample and growth
 measurement. These tiny-case costs are not a general overhead or speedup claim.
 
 **Historical r5 measurement, 30 September 2026:** the table and interpretation
-below describe the unchanged [r5 receipt](../evidence/i02-workflow-timing-r5.json),
+below describe the unchanged [r5 receipt](https://github.com/Atlantispy/atlas/blob/00b999430240365ba35af5640da940620ad8edc1/tectonics/evidence/i02-workflow-timing-r5.json),
 not the current checkout. Earlier timings from the harness with incomplete
 equality checks are not current acceptance evidence. Warm medians of the four
 later r5 repetitions unless marked cold:
@@ -708,7 +730,8 @@ around one small column, not a whole-generator speed.
 New package modules (`integration_ledger`, `integration_clock`) and the edited
 `integration_state`, `storage` and `resources` change the package's execution identity.
 The refreshed finite-admission control binds its restoration dependencies; the
-current timing record also binds the complete package and workflow sources.
+historical [i02 timing receipt r13](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i02-workflow-timing-r13.json)
+records the complete package and workflow source bindings at `dcc1fc4`.
 
 **Paused and saved jobs of other routes.** This integration changes what earlier
 W12 and New World jobs recorded, so they refuse to continue, by design (nothing is
@@ -737,77 +760,24 @@ rebound):
   second cause. The view adapter's own identity also includes `read_tectonics.py`, so
   its view identifiers change.
 
-The finite-admission tool gained `restored()` and now binds, and checks that it
-imports, every package module `restored()` executes: the ledger, its store and the
-restorer (`integration_ledger`, `storage`, `integration_state`) with the helpers they
-call (`_validation`, `materials`, `resources`, `timebase`, and `w08_inventory` with
-`constitutive` when stocks are attached), and `mesh`, which the `Ledger.open` it relies
-on executes; the retained owners it already bound (`integration_evolution` and the
-`_integration_*` modules) are executed too. Its own file and the bound method document
-[`docs/I01_FINITE_ADMISSION.md`](I01_FINITE_ADMISSION.md) changed as well, so
-`i01-finite-admission-r3` no longer matches the implementation. It is now
-**superseded** by the freshly captured passing `i01-finite-admission-r4`, without
-rewriting its bytes. The stress-coordinate correction also required seven upstream
-or dependent captures: weakening r4, column heat r5, motion coupling r3, column
-admission r3, thermomechanical motion r4, finite strain r5 and breakup closure r4.
-All eight passed; unchanged column r2 was reused. The [evidence guide](../../docs/CURRENT_EVIDENCE.md)
-records the dependency order. These source-bound controls retain their existing
-cases and scientific tolerances.
+The finite-admission tool's `restored()` path binds and checks the actual imported
+ledger, store and restorer with their material, resource, time and retained
+column helpers. The stress-coordinate repair required dependency-ordered
+successor captures for weakening, column heat, motion coupling, column admission,
+thermomechanical motion, finite strain, finite admission and breakup closure;
+unchanged column evidence was reused. R1, R4, R7, I03 and later source changes
+then received affected successor captures rather than edits to old receipts.
+Whole-package I02 timing captures renew bounded-column bindings; they do not
+measure spherical or 3-D solver performance.
 
-R1 then changed `timebase` and `w08_inventory`, and strengthened whole-package
-loaded-code/data identity. Fresh finite-admission r5 passed all five controls and
-supersedes r4; timing r2 passed all seven equivalence checks and supersedes r1.
-Their valid prerequisites were reused. Prior receipt bytes remain unchanged.
-
-The 3-D solver scaling (the matrix-free multigrid method and the automatic
-gmres/multigrid choice) then rewrote three 3-D package modules and added two. No
-I01 or I02 control reads them, but timing r2 binds every package source. Timing
-r3 was captured on a first version of the choice that was never committed. Timing
-r4 on the multigrid-first version passed all seven checks with 151 bindings and
-superseded r3, which superseded r2. The subsequent 3-D evolution restart-admission
-correction changed package sources again. Fresh timing r5 passed all seven checks
-over five repetitions with 151 bindings and supersedes r4; r1-r4 remain unchanged.
-This successor checks the bounded column workflow, not 3-D solver speed. No other
-current record binds the changed files.
-
-R4 and its follow-up fixes are integrated locally, changing `storage`,
-`tectonic_history`, `tectonic_history_codec`, `reuse`, resource/solver accounting
-and `tools/tectonics_job.py`. Timing r5 (whole package and `tectonics_job.py`) and
-finite-admission r5 (restoration dependencies) are now superseded by fresh
-[timing r6](../evidence/i02-workflow-timing-r6.json) and
-[finite-admission r6](../evidence/i01-finite-admission-r6.json). All seven timing
-checks and all five admission controls passed with unchanged sources; valid
-upstream receipts were reused. The old receipts were not edited. Final
-Git-normalised integration verification passed as recorded in section 6 above.
-`tectonics_job.py` is one of this workflow's sources, so column-workflow projects saved
-before it refuse `advance` and `load` with `SOURCE_MISMATCH`. Its control files are now
-written as compact JSON; they are read as JSON, so the format alone refuses nothing.
-The ledger's store now also reports a lock that is already held when a `put` starts
-preparing as `StoreError` (previously a raw SQLite error), matching the commit
-contract above.
-
-R7 and its follow-up corrections change the shared package identity again.
-[Timing r7](../evidence/i02-workflow-timing-r7.json) supersedes r6 after passing all
-seven checks over five repetitions; 151 source bindings are renewed without
-rewriting an earlier receipt. Finite-admission r6 and the other unchanged current
-records remain valid and were reused. Earlier saved execution-bound states must
-still satisfy their exact source/runtime contracts; no silent migration is added.
-The current integration checks are in [the evidence guide](../../docs/CURRENT_EVIDENCE.md#integration-checks).
-
-I03's ledger/clock integration and junction extension then required finite-admission
-r7 and timing r8. The final K1–K5 repairs supersede those receipts with
-[finite-admission r8](../evidence/i01-finite-admission-r8.json) and
-[timing r9](../evidence/i02-workflow-timing-r9.json): all five admission controls
-and all seven timing checks passed, with unchanged prerequisite receipts.
-The I03 N1 change to `integration_transfer.py` then superseded timing r9 with
-[timing r10](../evidence/i02-workflow-timing-r10.json), whose seven checks also
-passed; finite-admission r8 does not bind that file and stays current.
-Earlier receipts retain their original bytes. These successors renew the bounded
-column's affected source bindings; they do not measure spherical or 3-D solver
-performance, establish whole-world acceptance or migrate saved execution-bound
-states. The repaired candidate is integrated locally; final promotion checks are
-recorded in the evidence guide.
-
+[The archived evidence guide at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md) recorded earlier receipt classification,
+dependencies and integration checks before `tectonics/evidence/` and the register were retired in #111. The
+[original capture account](https://github.com/Atlantispy/atlas/blob/00b999430240365ba35af5640da940620ad8edc1/tectonics/docs/I02_WORKFLOW.md#8-evidence-effects)
+retains the r1–r10 timing and r3–r8 admission succession and its dated test counts.
+Those historical records keep their original bytes; a receipt described as
+current at one capture is not thereby current for this checkout. Successor
+captures establish their declared controls only, not whole-world acceptance or
+migration of execution-bound saved states.
 ## 9. Acceptance commands after review
 
 The patch and corrections are integrated. These commands identify the relevant
@@ -822,7 +792,6 @@ python -B -m unittest discover -s tectonics/tests -p test_storage_profiles.py
 python -B -m unittest discover -s tectonics/tests -p test_memory_storage.py
 python -B -m unittest discover -s tectonics/tests -p test_execution_reuse.py
 python -B -m unittest discover -s tectonics/tests -p test_kernel_batches.py
-python -B -m unittest discover -s tectonics/tests -p test_source_inventory.py
 python -B -m unittest discover -s tectonics/tests -p test_i02_common_state.py -v
 python -B -m unittest discover -s tectonics/tests -p test_i02_evolution.py -v
 python -B -m unittest discover -s tectonics/tests -p test_i02_exchange.py -v
@@ -836,13 +805,8 @@ python -B -m unittest discover -s tectonics/tests -p test_new_world_job.py
 python -B -m unittest discover -s tectonics/tests -p test_i02_workflow.py -v
 python -B -m unittest discover -s tectonics/tests -p test_i02_joined.py -v
 python -B -m unittest discover -s tectonics/tests -p test_i02_restart_regressions.py -v
-python -B -m unittest discover -s tectonics/tests -p test_i02_measurement.py -v
 python -B -m unittest discover -s tectonics/tests -p "test_i0[12]_*.py"
-python -B tectonics/tools/measure_i02_workflow.py --output <new file outside the repository>
-python -B tools/check_current_evidence.py
-python -B tools/check_coding_safety.py
-python -B -m unittest discover -s tests -p test_coding_safety.py -v
-python -B tools/check_before_commit.py
+python -B tools/check_before_commit.py --staged
 ```
 
 A Linux run of the same focused modules is still needed for platform coverage.

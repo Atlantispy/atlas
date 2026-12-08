@@ -1,19 +1,21 @@
 # W07 Step 5 — geological assembly and recoverable execution
 
-Publication note, 26 September 2026: the linked W07 reports are now
-explicitly redacted historical public copies. Only personal path components,
-publication metadata and affected report-file digests changed; measurements
-and original scientific source/runtime identities did not. The digests below
-identify those public copies, not the original run artefacts. See the
-[before/after trail](../evidence/public-path-redaction-r1.json).
+The linked reports are redacted historical public copies. Publication changed
+personal paths and report digests, not the recorded measurements or scientific
+source/runtime identities; the [redaction record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/public-path-redaction-r1.json)
+retains the boundary.
 
-23 September 2026. WORKING NON-CANON. Step 5 complete for the routes below;
+23 September 2026. Step 5 complete for the routes below;
 assembled acceptance and matched recovery measurement PASS. The [Step 1 design](W07_REGIONAL_MECHANICS.md) and
 [case register](../cases/w07_mechanics.json) are unchanged.
 
+The Step-1 document is an executable frozen design input. Its prospective
+implementation language describes that capture, not outstanding Steps 2–5;
+the linked component records and this workflow describe their delivered scope.
+
 Subsequent 23 September dependency repair: surface projection and variable
-flexure now load SciPy lazily. The [review-fix record](../../docs/REMAKE_REVIEW_FIXES.md#23-september-review-of-5ae74dc--reported-failures-resolved-locally)
-supplies current focused evidence. The combined report, source-byte comparisons,
+flexure now load SciPy lazily. The [review-fix record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#23-september-review-of-5ae74dc--reported-failures-resolved-locally)
+supplies source-scoped focused evidence. The combined report, source-byte comparisons,
 inventory and timings below describe the preceding Step 5 completion snapshot;
 they have not been rebound to the later dependency-only source changes.
 
@@ -26,7 +28,7 @@ datum and source identities. Raw construction of the geological binding refuses.
 Inward-positive source depth becomes upward-positive mechanical z explicitly.
 The external surface pressure has no assumed value: the caller states
 `external_pressure_pa`, zero gauge as an explicit `0.`, and an unstated pressure
-is refused (R7 repair, 1 October 2026 candidate; before it, it silently became 0 Pa).
+is refused (R7 repair, integrated 2 October 2026; before it, it silently became 0 Pa).
 
 Pure ordered horizontal layers supply point viscosity at cell centres and exact
 vertical-series compliance over shear dual intervals. This is a stated series
@@ -77,7 +79,7 @@ mechanical field is unchanged; the heat receipt binds that field's identity,
 transported velocity hashes and maximum correction. This resolves near-rest
 round-off without clipping small physical velocities or relaxing solver gates.
 A restore regenerates that record from the stored mechanical field and requires
-the stored record to equal it (R7 repair, 1 October 2026 candidate; see
+the stored record to equal it (R7 repair, integrated 2 October 2026; see
 [the heat-coupling record on restore](#recovery-storage-and-resource-ownership)).
 
 ## Recovery, storage and resource ownership
@@ -108,7 +110,7 @@ seeds only its validated endpoint into the prepared solver. Initial-state, actua
 force-array, dry-strength linear-origin and surface-history checks also apply on
 restore, including when a corrupted record has internally consistent hashes.
 
-**Heat-coupling record on restore (R7 repair, 1 October 2026 candidate).** A heat
+**Heat-coupling record on restore (R7 repair, integrated 2 October 2026).** A heat
 interval is carried by one mechanical field, its input mechanics: the solve at
 the geological epoch for a first interval, the parent output's endpoint
 mechanics for a later one. The heat receipt's coupling record names that field
@@ -162,8 +164,9 @@ Costs and changes, accepted with the repair:
 
 - Checkpoint content changes. An evolved thermal record without the snapshot is
   refused with a field-set mismatch, and so is a record at the geological epoch
-  that carries one. Records written before the repair are recomputed in any
-  case, because the package execution identity changed.
+  that carries one. The changed package execution identity defines a new
+  invocation: old records are not migrated or rebound, and a new invocation
+  computes its own outputs.
 - Stores grow by up to one mechanics snapshot per evolved output. The store
   keeps each distinct array once, so a later interval's input, which is its
   parent's endpoint, adds no array payload; a first interval's epoch solve adds
@@ -255,7 +258,7 @@ rather than increasing the 2 MiB source-inventory limit. Final inventory is
 must address the bounded representation explicitly; no physical fields were
 removed. No numerical tolerance, grid or physical duration was changed to pass.
 
-**Interrupted dry-strength refill (R7 repair, 1 October 2026 candidate).** The
+**Interrupted dry-strength refill (R7 repair, integrated 2 October 2026).** The
 steady dry-strength route lends the workflow's own regional plan to the C01
 Picard loop, which refills the plan's stress-site viscosity at every iteration.
 A refill that is cancelled or fails between the start of its numeric part and
@@ -335,7 +338,7 @@ validation, calculation, cap or output format changed.
 
 ### Combined evidence
 
-The [current-source report](../evidence/w07-workflow.json) passes all **five**
+The [Step 5 completion-snapshot report](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w07-workflow.json) passed all **five**
 assembled/reference/timing checks in **63.733 s**, on Windows 11, Python 3.12.14,
 NumPy 2.4.6 and SciPy 1.17.1, with one native thread. Report SHA-256:
 `b21b9b38b18a33f74bd8732a436d54baf449e93c3ac97c9a05e19c69255f460f`.
@@ -428,6 +431,6 @@ component validation recorded in Steps 2–4.
 
 ## Delivery
 
-Local changes in Atlas `remake`; no commit, push, installation, R4.4 campaign or
-whole-world generation. Completion handoff: `ATLAS-W07-5-20260923` to GEO
+At the 23 September handoff, the changes were local to Atlas `remake`; no commit,
+push, installation, R4.4 campaign or whole-world generation had occurred. Handoff: `ATLAS-W07-5-20260923` to GEO
 Coordination, Integration & QA. Sending is delivery, not downstream acceptance.

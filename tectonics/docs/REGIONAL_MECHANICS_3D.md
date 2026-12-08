@@ -1,6 +1,6 @@
 # Finite-region three-dimensional mechanics
 
-Status: WORKING NON-CANON. This is an implemented same-time mechanical solver
+Status: This is an implemented same-time mechanical solver
 and finite-mode force connection, not a generated rift or evolved planet.
 
 ## Responsibility and inputs
@@ -250,9 +250,11 @@ there is no growing history cache. Caller-retained snapshots remain caller stora
 
 ## Matrix-free multigrid candidate (I07.2 solver scaling)
 
-Status: optimisation candidate reviewed with benchmark/documentation corrections,
-now applied in the working tree with the automatic choice below; not yet
-accepted. It is used when requested with `method='multigrid'` or chosen by
+Status: reviewed source integration with benchmark/documentation corrections
+and the automatic choice below. Delivery status is kept in
+[current state](../../docs/CURRENT_STATE.md); the scratch comparisons below are
+not scientific acceptance or a new execution receipt. It is used when requested
+with `method='multigrid'` or chosen by
 `method='auto'`. The assembled `gmres` route stays the reference and the
 small-case choice; `direct` stays the bounded oracle. Nothing below changes an equation, coefficient, gate,
 tolerance, iteration ceiling, output field or pressure-gauge rule.
@@ -344,7 +346,7 @@ to the bounded grids measured below.
   boundary pattern and method. With `release=True` the old plan is closed first,
   so its storage and reservations are returned before the new plan is admitted.
   The connected evolution now rebuilds through this path for every method. Its
-  default `gmres` results are bitwise unchanged, because the reused mesh is
+  explicit `gmres` results are bitwise unchanged, because the reused mesh is
   identical.
 - **Admission.** The candidate reserves structure (mesh, B, patterns, transfers,
   level matrices), work (Krylov basis, element and stencil transients, the result
@@ -366,10 +368,12 @@ to the bounded grids measured below.
   allowance is about 494 MB and the complete reservation about 1,970 MB, against
   the saved 553 MB total peak. These comparisons reuse the recorded Windows
   measurements; they are not a new memory campaign or a universal allocator
-  bound. The unchanged 256 MiB default now admits the closed 9x9x9 case at
+  bound. At that 2 October correction the unchanged 256 MiB default admitted the closed 9x9x9 case at
   252.45 MiB, but refuses the formerly admitted closed 10x10x10 case whose
   corrected estimate is 322.92 MiB. Boundary conditions and coarse-grid changes
-  affect admission, so this is not a universal nine-cell limit. Numerical
+  affect admission, so this was not a universal nine-cell limit. The later
+  5 October buffer-accounting change below supersedes that admission example.
+  Numerical
   equations, gates, tolerances and the 2-24 cell interface remain unchanged.
 
 ### Evidence from the literature and software
@@ -480,7 +484,7 @@ The uncoordinated prototype GEMM helper pool was not integrated.
   NumPy 2.4.6, SciPy 1.17.1.
 - Threads: OpenBLAS was imported with 16 threads. Every solver operation ran on
   one thread under the package's native lease.
-- Harness: [`tools/benchmark_regional3d_solvers.py`](../tools/benchmark_regional3d_solvers.py),
+- Harness: the retired regional 3-D benchmark runner (`tests/regional/test_regional_solver_selection3d.py` retains the case definitions),
   one fresh process per case. It ran the unmodified tree's `gmres` and this
   change's `multigrid` on identical inputs, each passing the same fixed gates.
 - Cases: `lithosphere` is an open top over free-slip sides, a 1e23/1e20/1e21
@@ -559,7 +563,8 @@ reference was not run there.
   loses its effect; a line smoother along the thin axis would be needed.
   Semi-coarsening acts only on nested Q1 levels above 3,000 unknowns. Such
   refusals are visible (`3D FGMRES-DR did not converge`), never wrong output.
-  The default `gmres` route remains the choice for these materials.
+  The assembled `gmres` route remains the choice for these materials under
+  the automatic policy when it fits the admitted budget.
 - With a sharp 1e4 inclusion, iterations still grow with resolution: about 680
   at 12 cells and 690 at 16.
 - Some small problems are faster with the assembled reference. The
@@ -575,8 +580,9 @@ reference was not run there.
 
 ## Automatic choice between gmres and multigrid (`method='auto'`)
 
-Status: implemented and focused-tested on 30 September 2026. Not yet reviewed
-or accepted. `auto` is the default for new plans and new 3D evolution runs.
+Status: implemented and focused-tested on 30 September 2026, subsequently reviewed
+and integrated within the bounded source scope recorded in
+[current state](../../docs/CURRENT_STATE.md). `auto` is the default for new plans and new 3D evolution runs.
 Explicit `gmres`, `direct` and `multigrid` requests are honoured exactly as
 before. The choice never changes an equation, coefficient, gate, tolerance,
 iteration ceiling, output field or pressure-gauge rule.
@@ -595,17 +601,17 @@ ms in the measured runs, against preparations of 0.2-10 s.
    prediction equals the actual peak reservation for both methods.
    - If neither method fits the budget's available bytes, the plan is refused
      with `MemoryLimitError` before anything is reserved. No limit is raised.
-   - If only one fits, it is chosen.
+   - Workload features select the method under rules 2 and 3. If that method
+     is not admitted, the plan refuses; the other method is not substituted.
 2. *Multigrid inside its shown range.* Multigrid is chosen when the workload lies
    where it has been shown to meet every gate:
    - viscosity contrast (max/min over all Gauss points) at most 1e5 with brick
      aspect ratio (largest over smallest spacing) at most 2, or contrast at most
      1e3 with aspect at most 4;
    - at least 4 cells along every axis.
-3. *Otherwise the assembled route.* `gmres` is used outside that range. If only
-   multigrid fits the budget there, multigrid is used and the record says it is
-   outside its shown range. Its failure mode is a visible refusal
-   (`3D FGMRES-DR did not converge`), never a wrong answer.
+3. *Otherwise the assembled route.* `gmres` is selected outside that range.
+   If its reservation is not admitted, the plan refuses even if multigrid fits.
+   Neither a budget nor a failed preparation silently selects another method.
 
 The corrected assembled-factor allowance can remove GMRES from the admitted set
 at an unchanged budget; it does not change this multigrid-first rule or any
@@ -625,8 +631,8 @@ method is unchanged, and releases the old structure otherwise. There is no retry
 or fallback: a refused or unconverged solve is reported exactly as for an
 explicit method.
 
-The decision depends only on the inputs, the budget and the policy, not on the
-machine or timings. A 3D evolution plan records `mechanics_method`, and for
+Features and the policy select the method; the budget controls admission.
+Neither machine identity nor timing selects a route. A 3D evolution plan records `mechanics_method`, and for
 `auto` the policy version and admitted-method mask established after fixed
 preparation and allowance for the advance workspace. Evolution pins that
 admission context across rebuilds: later shared-budget pressure may refuse an
@@ -636,6 +642,14 @@ limits admitting the same methods are compatible; raw free-byte counts are not
 part of the identity. To continue a run, pass its recorded `mechanics_method`
 and use a budget supporting the same admission choices. States from before
 this change are refused because the package's execution identity changed.
+
+The [selected-method refusal correction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#refuse-an-unadmitted-selected-method)
+keeps POLICY v2 and both admitted-method booleans in the auto plan identity.
+Three retained external controls refuse a selected method
+when only the other fits, refuse a saved state reopened under a changed mask
+before mechanical preparation, and continue at different byte limits with the
+same mask. Earlier range/timing tables retain their original source attribution;
+these controls are not a new performance comparison or joined qualification.
 
 A continued run reproduces the continuous one bit for bit (R7, 1 October 2026).
 Each mechanical solve of the evolution starts its constitutive iteration from

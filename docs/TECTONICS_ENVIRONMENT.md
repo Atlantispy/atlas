@@ -1,6 +1,6 @@
 # Tectonics environment
 
-26 September 2026. WORKING NON-CANON. Roadmap Phase A5.
+26 September 2026. Roadmap Phase A5.
 
 This page records the tested Windows tectonics environment as reproducible setup
 inputs. Package-version pins are **not** proof of identical native binaries or of
@@ -19,7 +19,7 @@ package's `Requires-Dist`, including extras requested by a parent.
 | --- | --- |
 | Interpreter | CPython 3.12.14, MSC v.1944 64-bit (AMD64), build of 25 August 2026 |
 | Platform | Windows 11 (10.0.26200), AMD64 (`win32`, `win-amd64`) |
-| Installed | 40 distributions: the 39 pinned below and the pip installer, which is not pinned |
+| Installed | 41 distributions: the 40 pinned below and the pip installer, which is not pinned |
 | Origin | pip installed every pinned package from a wheel; compiled ones use cp312 or abi3 `win_amd64` wheels |
 
 ## Pinned routes
@@ -28,35 +28,41 @@ The machine-readable record is
 [windows-amd64-cp312.json](../tectonics/requirements/windows-amd64-cp312.json), with
 one pip input per route beside it. The acceptance and visual inputs each include core.
 
-| Route | Declared in pyproject | pip input | Pins | Tested at these versions |
+| Route | Declared in pyproject | pip input | Pins | Main libraries |
 | --- | --- | --- | ---: | --- |
 | core | `[project] dependencies` | `windows-amd64-cp312-core.txt` | 28 | numpy 2.4.6, scipy 1.17.1, numba 0.65.1 with llvmlite 0.47.0, threadpoolctl 3.7.0, blosc2 4.13.1, shapely 2.1.2 |
 | acceptance | extra `acceptance` | `windows-amd64-cp312-acceptance.txt` | +1 | psutil 7.2.2 |
-| visual | extra `visual` | `windows-amd64-cp312-visual.txt` | +10 | none |
+| visual | extra `visual` | `windows-amd64-cp312-visual.txt` | +10 | matplotlib 3.11.2 stack |
 
-**Tested** means a Windows CPython 3.12.14 receipt in `tectonics/evidence` records
-exactly that version. The record names those receipts, and a test checks that each
-named receipt contains the pinned string. The receipts come from runs of earlier
-source revisions. They do not show that the current code passes in this environment
-today. The 26 September repair checks describe "the existing scientific environment"
-but record no package versions.
+The record (`atlas.tectonics-environment.v1`) has exactly these fields, and the
+checker refuses any other: `schema`; `status`, `observed`, `declared_by` and
+`provenance` (non-empty text); `scope` (`implementation`, `python`, `sys_platform`,
+`machine`, and integer `pointer_bits`); `observation` (`system`, `release`,
+`os_version`, `compiler`, `build`); `not_pinned` and `unpinned_tools` (name to
+reason); `limits` (a list of text); and `routes`. Each route has `requirements`,
+`declared`, `note`, `includes` (other routes that include nothing) and `packages`.
+Each package uses its normalised name, belongs to one route only, and has `version`
+and `wheel`, plus exactly one of `direct: true` or `required_by`.
 
-**Installed only** means the package was present and its exact version is pinned,
-but no Atlas receipt records or tests it. A clean installation of all three routes
-from PyPI has since been verified on Windows (below); that shows the pins install
-and import, not how Atlas behaves with them:
+Historical receipt corroboration (`tectonics/evidence/`) was retired in #111;
+archived records from `1542b8d7` reflected runs of earlier source revisions rather than
+claiming that current code passes in this environment today. A clean installation
+of all three routes from PyPI has been verified on Windows (below); that shows the
+pins install and import, not how Atlas behaves with them:
 
-- **Core:** the other 21 transitive packages, mostly pulled in by blosc2 (numexpr,
-  ndindex, msgpack, and the pydantic, httpx/h2 and rich stacks).
+- **Core:** numpy 2.4.6, scipy 1.17.1, numba 0.65.1, llvmlite 0.47.0, threadpoolctl
+  3.7.0, blosc2 4.13.1, shapely 2.1.2 and their 21 transitive packages (numexpr,
+  ndindex, msgpack, pydantic, httpx/h2 and rich stacks).
+- **Acceptance:** psutil 7.2.2 for process memory metrics in acceptance checks.
 - **Visual:** matplotlib 3.11.2 and its nine requirements. No Windows receipt
-  records a visual run at this version. The only recorded matplotlib, 3.10.8, came
-  from a Linux CPython 3.13.5 environment, so treat the visual pins as untested.
-  One convection test also imports pillow, which this route supplies through
-  matplotlib.
+  recorded a visual run at this version (the earlier recorded matplotlib, 3.10.8,
+  came from a Linux CPython 3.13.5 environment), so visual execution on Windows
+  remains unverified. One convection test also imports pillow, which this route
+  supplies through matplotlib.
 
 **Not covered:**
 
-- `tectonics/tools/import_tosi_case5b.py` imports pdfplumber and pypdf, which are
+- `tectonics/tools/run/import_tosi_case5b.py` imports pdfplumber and pypdf, which are
   neither declared nor installed in the inspected environment. That reference-data
   import route has no pins.
 - The pip installer itself is not pinned.
@@ -86,7 +92,7 @@ installed in turn with the commands above, the cache disabled and the verified r
 additional `--disable-pip-version-check`, `--progress-bar off`, `--report` and `--log`
 options. The scientific environment was only read. Full commands, wheel names and
 SHA-256 digests are in the
-[installation evidence](../tectonics/evidence/environment-install.json).
+[archived installation evidence at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/environment-install.json).
 
 | Step | Result | Time |
 | --- | --- | ---: |
@@ -117,6 +123,10 @@ Run the checker with the interpreter you want to check:
 python -I -B tools/check_tectonics_environment.py [--route core|acceptance|visual] [--all]
 ```
 
+`--route` is repeatable (default `core`; routes it includes are added). `--lock PATH` names another
+repository-relative environment record (default `tectonics/requirements/windows-amd64-cp312.json`), and `--root`
+another repository root (default: the folder containing `tools/`).
+
 It uses only the standard library and `importlib.metadata`. It imports no Atlas or
 numerical package, installs nothing and writes nothing. It exits 1 when:
 
@@ -133,12 +143,12 @@ the checked routes.
 
 ## What pins do not establish
 
-Atlas's native execution identity (`atlas_tectonics.reuse.ExecutionContext`) hashes
-the interpreter executable and selected numpy, SciPy, numba/llvmlite, shapely and
-GEOS binaries. It also records the full `sys.version`, the machine and the platform,
-and, for the numba backend, the CPU name and features. So identical version strings
-can still produce a different identity, for example with another CPython build,
-another wheel build or another CPU.
+Atlas's native execution identity (`atlas_tectonics.integration.reuse.ExecutionContext`)
+records the full `sys.version`, the machine and the platform, the numpy, SciPy, shapely,
+GEOS and decimal versions, the exact-arithmetic backend and, for the numba backend, the
+numba/llvmlite versions and the CPU name and features. It hashes no source or binary
+file. So identical version strings can still produce a different identity on another
+CPU, and another build of the same versions produces the same one.
 
 Pins specify a package set; they do not recreate binaries. A refused continuation
 is never made acceptable by matching pins. Integrity and compatibility refusals
@@ -177,6 +187,5 @@ When the environment changes on purpose:
 2. Update this maintained record and its pip files together, including the
    observation date and provenance. Do not create routine dated copies; Git retains
    committed versions. Preserve any exact record still bound by a run or checkpoint.
-3. Mark a package as tested only when a new receipt records that exact version.
 
 Never edit pins to match an environment nobody has checked.

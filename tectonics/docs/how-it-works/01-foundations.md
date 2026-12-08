@@ -5,12 +5,13 @@
 W01–W04 establish where rock is, what material it contains, how prescribed motion
 moves that material, and how cooling, compaction and loading affect a supported
 column. They provide several connected, bounded methods rather than one unrestricted
-planet simulation. All remain **WORKING NON-CANON**.
+planet simulation.
 
 The test links below describe executable checks. Linked numerical receipts are
 **recorded evidence for their stated source/runtime snapshots**, not current-code
-acceptance. These W01–W04 records are outside the initial
-[current-evidence register](../../../docs/CURRENT_EVIDENCE.md); their omission does
+acceptance. These W01–W04 records and the archived
+[current-evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+left this branch in #111; historical omission does
 not imply acceptance. No numerical tests or simulations were rerun for this guide.
 
 ## W01: describe space, geology and prescribed motion
@@ -22,6 +23,13 @@ angular units and a named time origin. Atlas converts spherical latitude/longitu
 to three-dimensional vectors and supplies local east–north–up axes. On a moving
 frame it subtracts both the origin's velocity and the velocity caused by rotating
 axes. A static change of vector components alone would miss those effects.
+
+For selected unsigned minor arcs between unit directions, Atlas evaluates twice
+`atan2` of the lengths of their difference and sum vectors. The driving minor-arc
+refusal, the Voronoi edge construction threshold and the public ring sampler use
+their original cross-and-dot angles to preserve those decisions. The plain
+longitude/latitude conversions share the Cartesian component expressions and use
+their original scalar or array trigonometry.
 
 Finite rotations move rigid geometry around an axis. Their order matters: rotating
 an object sideways and then turning it over generally differs from reversing those
@@ -66,6 +74,53 @@ edges, then calculate actual surface areas in m² and arc lengths in metres.
 Several patches can form one large or disconnected plate. A complete spherical
 atlas checks opposite edge pairing, junction order, connectivity, Euler's relation
 and an area sum of `4π` steradians. No area rescaling repairs a failed closure.
+
+Construction checks edge-frame geometry once and discards the temporary frame
+vectors. A public frame request returns detached arrays. Atlas and planet
+identifiers use the same ordered coordinate bytes held by the issued object.
+
+In the nondefault working snapshot, the [atlas area producer](https://github.com/Atlantispy/atlas/blob/434ef6c7cae9aae86ed2d1a47fffe8d09a800f0c/tectonics/optimisation/working-snapshot-20261113/atlas_tectonics/spherical_atlas.py)
+chooses the numerically lexicographically smallest original Cartesian vertex
+as each spherical ring's fan anchor. Shells and holes choose separately. This
+keeps that captured anchor when names change the ring's cyclic start, without
+sorting or copying the vertices. The scan uses constant additional storage.
+Distinct physical rows are required; signed-zero equalities do not select a
+second distinct minimum. Original directed edges, signed fan arithmetic,
+shell-minus-holes, positive-area checks and `4π` closure remain unchanged. The
+claim is for renaming in a fixed frame, not rotating or reflecting that frame.
+
+Derived area bytes are not directly part of `geometry_id` or `atlas_id`. An
+unchanged identifier therefore cannot certify an old cached face area. A
+corrected run uses faces measured by the corrected producer or reconstructs
+them. Ordinary descriptor restore recomputes areas under the receiving source,
+but retaining a historical generated descriptor also retains its old ownership
+and fit declarations; this is not historical restore qualification.
+
+The retained external six-plate, 96-patch case with fixed seed 41 preserves the physical
+rows and directed rings under cyclic renaming. All 96 rebuilt patch areas and
+the six actual plate-metric records agree bitwise; the old producer changed
+50 areas and four returned plate areas. Existing cube and filled-hole tests
+also pass.
+The results do not establish cross-frame invariance, historical restart,
+performance, whole-process or geological acceptance.
+
+When neither operand fits the other's chart, the spherical overlay tries one
+joint chart. Its centre sums the individual rounded Cartesian vertex coordinates
+with `math.fsum`. Each polygon shell and hole omits exactly its repeated closing
+sample: that sample stores an edge, not another physical vertex. Hole vertices
+still count positively. Points, line samples and repeated positions belonging to
+different members or operands retain their original multiplicities. No global
+deduplication changes the shapes. A bounded vector buffer is released before the
+joint recharts and geometric operation; existing conditioning, limits, operand
+direction and refusal rules remain.
+
+On two asymmetric triangles, retained external controls reach both original chart
+failures and then successful joint-chart intersection and directed difference,
+under both cyclic starts. They compare the six-edge intersection, three remainder
+triangles, classifications, measures and area partition. The old cycled input
+refuses on conditioning. Positive holes and genuine point/line/member
+multiplicities are covered by source inspection, not by a positive-hole execution.
+These bounded results do not qualify a joined package or all spherical overlays.
 
 An exact intersection can be a mixture: an area, a line where two outlines only
 touch, and single points. Atlas keeps such a mixture as one collection and holds
@@ -123,6 +178,26 @@ concurrent first use checks this. A valid map establishes neither fault
 physics nor plate history. [Shapely's intersection contract](https://shapely.readthedocs.io/en/2.1.2/reference/shapely.intersection.html)
 documents the actual planar dependency.
 
+The nondefault working snapshot's spatial index forms a candidate vertex-mean
+cap by applying `math.fsum` separately to the original rounded x, y and z
+coordinates, then using the existing normalisation. Existing positive-dot and
+hemisphere tests decide whether that candidate is used. Radius and bucket
+formulas, KD-tree capacity checks, classification, limits and refusal rules
+remain unchanged.
+
+The retained external comparison gives the old-sum and corrected-cap arms the same
+corrected area producer. All five physical-input groups match across arms and
+within each arm's cyclic renaming, including the 96 areas, six actual metrics
+and directed rings. Of the old arm's actually used caps, 59 change; all 96
+corrected cap records and the complete mapped query result agree. The real
+query reaches both capacity checks and classification, returning 96 owners
+from 238 candidates against 9,216 exhaustive pairs; the bounded vertex query
+retains its prescribed capacity refusal. This covers the whole index contract
+for the fixed-frame six-plate, seed-41, 96-patch case. Matching
+classifications alone would not qualify it. These are selected source-bound
+controls, not a cross-frame, historical-restore, performance, whole-process or
+geological result.
+
 The integration work keeps one such closed atlas as an evolving
 [shared network](06-physical-integration.md#the-shared-spherical-network-one-owner-for-every-point-of-the-sphere)
 beside its accepted state, adding plate ownership, one record per plate boundary
@@ -135,6 +210,13 @@ supplied or seeded site. Convex-hull relationships construct shared junctions an
 edges; low plate counts have explicit geometric cases. Resolved sites and seed
 provenance are retained. This supplies candidate ownership, not forces that formed
 the plates. Later new-world layout adapters make additional size/shape choices.
+The nondefault [layout generator](https://github.com/Atlantispy/atlas/blob/434ef6c7cae9aae86ed2d1a47fffe8d09a800f0c/tectonics/optimisation/working-snapshot-20261113/atlas_tectonics/plate_layout.py)
+uses the rounded support areas during assignment and fit, before issuing the
+final atlas. Its metrics then read the issued patch areas. Regeneration must
+therefore start before the first area-consuming assignment; an old fit or metric
+verdict cannot stand in for the corrected generation. In the retained external area
+control, the non-area primitives and membership declarations also match the
+old defect case, keeping its source attribution separate from the new area bits.
 
 Geological descriptions then attach ordered sediment, crust and mantle layers,
 material fractions, porosity, initial thermal profiles, faults and weak zones to
@@ -183,7 +265,7 @@ checks cover a fragment's temperature range rather than just a plausible average
 Unknowns remain identified or cause a requested calculation to refuse.
 
 [Sampling code](../../src/atlas_tectonics/precursor_sampling.py), the
-[method](../W01_INITIAL_SAMPLING.md) and
+[method](../W01_REGIONAL_WORKFLOW.md#initial-condition-sampling) and
 [tests](../../tests/test_w01_initial_sampling.py) cover analytical intersections,
 refinement, mixed cells and preserved source descriptions. Constant-depth layers
 and declared body bands are supported; arbitrary three-dimensional interfaces are
@@ -211,7 +293,7 @@ Inflow needs a supplied exterior composition.
 [Forcing tests](../../tests/test_w01_regional_forcing.py) exercise common motion,
 rotated frames, hidden interfaces and incompatible flow. They establish faithful
 conversion of a supported prescription, not the discovery of plate speeds.
-[Method details](../W01_MOTION_FORCING.md) retain the units and restrictions; the
+[Method details](../W01_REGIONAL_WORKFLOW.md#prescribed-motion-to-regional-forcing) retain the units and restrictions; the
 rotation basis is the pyGPlates reference above.
 
 ### Initialising and checking the connected regional workflow
@@ -228,9 +310,9 @@ workflow checks those bindings and the original forcing interval rather than
 inventing further motion. [Workflow tests](../../tests/test_w01_workflow.py) and
 [combined acceptance tests](../../tests/test_w01_acceptance.py) cover inventory
 closure, seam-crossing axial motion, refusal, reuse and restoration. The
-[recorded W01 assessment](../../evidence/w01-stage8-acceptance.md) separates a
+[recorded W01 assessment](../W01_REGIONAL_WORKFLOW.md#obtained-stage-7-and-8-evidence-22-september-2026) separates a
 supported technical workflow from incomplete whole-W01 geological realism.
-[Bounded shape evidence](../../evidence/w01-bounded-validation.md) likewise does
+[Bounded shape evidence](../W01_REGIONAL_WORKFLOW.md#bounded-shape-validation-and-limits) likewise does
 not accept independently generated dynamics. The sampling and kinematic references
 above are the shared scientific basis for this connection.
 
@@ -250,6 +332,16 @@ method reconstructs limited linear profiles inside cells; its two-stage time upd
 reduces smearing while preserving nonnegative amounts under the timestep restriction.
 All cohort profiles are constrained together so their sum follows the total-thickness
 profile. Conserving each cohort alone would not guarantee that consistency.
+
+For joint native reconstruction, the limiter sums a numerically ordered copy
+of the cohort slope contributions with its existing compensated addition. The
+actual cohort slopes and candidates keep their original material mapping. The
+mesh route likewise sorts only a copy of the already-rounded slope-times-width
+terms; it does not reorder the physical cohort data or change its limiter law.
+The six retained external independent-reference methods pass at their existing
+tolerances. In the selected five-cohort case, old and corrected returned groups
+both agree: that case supplies no old-output discriminator or universal exact-bit
+reference proof.
 
 An open boundary uses explicitly supplied composition on inflow and interior
 material on outflow. A closed fixed boundary requires zero normal velocity.
@@ -279,7 +371,7 @@ Face crossings, unresolved motion and intervals containing unsplit events refuse
 
 [Remap and moving-volume tests](../../tests/test_w02_completion.py) check affine
 profiles, constant totals across mixed cohorts, geometry conservation, relative
-inflow and reference/native agreement. The [W02 completion record](../../evidence/w02-completion-measurements.json)
+inflow and reference/native agreement. The [W02 completion record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w02-completion-measurements.json)
 belongs to its recorded snapshot. [Fazio and LeVeque's moving-mesh work](https://www.math.ntnu.no/conservation/1998/020.html)
 is a primary method reference, not an external solver executed by these tests.
 
@@ -331,7 +423,7 @@ reservoir supplies energy. No finite instantaneous surface flux is invented at
 the discontinuous age-zero state.
 
 [Cooling tests](../../tests/test_w03_plate_cooling.py) compare independent series,
-quadrature, finite-volume conduction and heat balance. [Recorded evidence](../../evidence/w03-thermal-columns.md)
+quadrature, finite-volume conduction and heat balance. [Recorded evidence](../W03_THERMAL_COLUMNS.md#obtained-evidence-22-september-2026)
 supports the stated implementation snapshot. [Parsons and Sclater (1977)](https://topex.ucsd.edu/geodynamics/parsons_sclater77.pdf)
 is the primary cooling-model basis. The present column model excludes variable
 properties, internal/latent heating, hydrothermal circulation and moving thickness;
@@ -353,7 +445,7 @@ managed route from applying thermal support both locally and through flexure.
 
 [Tests](../../tests/test_w03_thermal_support.py) check signs, dimensions, unchanged
 fields, gravity cancellation in local support and independent thermal integrals.
-[Evidence](../../evidence/w03-thermal-support.md) retains its snapshot scope.
+[Evidence](../W03_THERMAL_SUPPORT.md#obtained-evidence-22-september-2026) retains its snapshot scope.
 The basis combines Parsons and Sclater with [ASPECT's Boussinesq explanation](https://aspect-documentation.readthedocs.io/en/v3.0.0/user/methods/approximate-equations/ba.html).
 This diagnostic does not solve dynamic topography, shoreline migration or a
 compressible mass balance.
@@ -376,7 +468,7 @@ parcel, so thick parcels require refinement.
 [Law tests](../../tests/test_w03_compaction_law.py) and
 [column tests](../../tests/test_w03_compaction_columns.py) check load–unload cycles,
 grain conservation, area changes, finite water stock and convergence towards an
-independent continuous solution. [Recorded evidence](../../evidence/w03-compaction.md)
+independent continuous solution. [Recorded evidence](../W03_COMPACTION.md#obtained-evidence-22-september-2026)
 is snapshot-specific. [Fowler and Yang (2002)](https://people.maths.ox.ac.uk/fowler/papers/2002.1.pdf)
 informs the history distinction; Atlas's selected law is its own approximation.
 The response assumes saturated, hydrostatic, already-drained pores. It predicts
@@ -390,15 +482,34 @@ column. It verifies each cell's grain/pore inventory and reconciles the initial
 thermal description with the chosen cooling model on the declared depth cells.
 Transported mixtures cannot supply missing layer order or peak-loading history.
 
+The snapshot also keeps the [pore cohort's issued catalogue representation](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-w03-pore-identity-tied-to-its-issued-catalogue)
+after the original wet-origin checks. A same-ID, equal catalogue entry supplies
+the representation used by issuance, descriptors and save/restore; missing or
+conflicting entries still reach the original refusal. The selected signed-zero
+identity case and both named refusal/roundtrip regressions pass. This changes
+stored identity selection, with no new sort, physical input, account or
+universal naming claim.
+
 Each later prescribed load updates compaction, books signed water events once,
 updates the finite reservoir and returns thermal diagnostics. This assembled
 route fixes area and ordering even though the lower-level compaction helper can
 handle area changes. Temperature-dependent compaction, lateral remixing and heat
 carried by pore water remain excluded.
 
+In the nondefault snapshot, each column's cohort thicknesses use one `math.fsum` before the same
+fixed-plate check. W04's reference and current thickness reductions use the
+matching rule before their existing subtraction and sediment/water calculations;
+the paired [sediment-total correction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-reference-and-current-sediment-totals-on-the-same-sum)
+changes no thermal, compaction, load or water limit. The accepted five-cell
+comparison covers all three paired sites in both physical catalogue orders,
+including the actual wet outputs, and passes 41 comparisons; the original sums produce exactly seven predicted differences
+with all 29 physical-input comparisons unchanged and no other or signature
+failure. This is selected local qualification, not general workflow or
+scientific acceptance.
+
 [Workflow checks](../../tests/test_w03_workflow.py) challenge independent accounts,
 incompatible thermal/source inputs, insufficient water, unloading history and
-restored continuation. The [recorded assessment](../../evidence/w03-workflow.md)
+restored continuation. The [recorded assessment](../W03_WORKFLOW.md#obtained-evidence-22-september-2026)
 applies to stationary columns, not a general evolving basin. Its research basis
 is the cooling, buoyancy and compaction work above; the connection introduces no
 new constitutive law.
@@ -414,11 +525,15 @@ declared replacement material. The mass difference per area, multiplied by gravi
 is downward pressure in Pa. Changing replacement density matters as well as changing
 occupied volume.
 
+For the nondefault snapshot's sediment connection, reference and current cohort thicknesses each
+receive one accurate sum over the same rounded inputs, then the original
+current-minus-reference subtraction. This keeps the reference and current thickness calculations paired; it does not change replacement density or the water calculation.
+
 If expelled pore water is replaced by identical water, their weight changes cancel.
 Replacement by air unloads the column. Optional thermal pressure uses fixed coverage
 and actual volume-mean temperatures; the buoyancy anomaly remains separate from
 conserved mass. [Load tests](../../tests/test_w04_column_loads.py) check these
-cancellations, density changes, units and overfill refusals; [evidence](../../evidence/w04-loads.md)
+cancellations, density changes, units and overfill refusals; [evidence](../W04_COLUMN_LOADS.md#obtained-evidence-22-september-2026)
 records the snapshot. The shared research basis for all W04 subsections is
 [Wickert's gFlex paper](https://gmd.copernicus.org/articles/9/997/2016/), especially
 the distinction between imposed load, restoring material and boundary conditions.
@@ -440,7 +555,7 @@ answer. Output is downward displacement in metres.
 
 [Periodic workflow tests](../../tests/test_w04_workflow.py) check independently
 constructed discrete operators, sinusoidal loads, refinement and superposition.
-[Recorded workflow evidence](../../evidence/w04-workflow.md) does not make a
+[Recorded workflow evidence](../W04_COLUMN_LOADS.md#obtained-workflow-and-combined-evidence-22-september-2026) does not make a
 regional crop physically periodic. Repetition must be an explicit assumption.
 
 ### Continuing plates and physical ends
@@ -458,7 +573,7 @@ Physical ends instead add a homogeneous correction satisfying the endpoint rules
 
 [Tests](../../tests/test_w04_finite_region.py) compare independent quadrature,
 analytical controls, source subdivision, endpoint conditions and exterior changes.
-[Evidence](../../evidence/w04-finite-regions.md) is tied to the recorded method.
+[Evidence](../W04_COLUMN_LOADS.md#finite-region-evidence) is tied to the recorded method.
 Uniform-route validity samples centres and faces; it does not certify every
 between-sample extremum. This remains a planar transect with loading invariant in
 the transverse direction, not a finite-width two-dimensional plate.
@@ -491,7 +606,7 @@ when stiffness changes. It does not derive stiffness evolution or viscoelasticit
 [Variable](../../tests/test_w04_variable_flexure.py) and
 [evolving tests](../../tests/test_evolving_flexure.py) check two-material analytical
 solutions, refinement and unchanged-load/changing-rigidity controls. See the
-[variable evidence](../../evidence/w04-variable-rigidity.md) and
+[variable evidence](../W04_COLUMN_LOADS.md#variable-rigidity-evidence) and
 [evolving method/check record](../EVOLVING_MECHANICS.md).
 
 ### Connected support, outputs and acceptance limits
@@ -511,7 +626,7 @@ elevation, sea level or shoreline feedback.
 [Combined tests](../../tests/test_w04_acceptance.py) exercise uniform/variable
 rigidity with periodic, continuing and free/clamped boundaries, independent load
 accounts, reference shifts, restored continuation and reuse. The
-[recorded W04 acceptance](../../evidence/w04-acceptance.md) is explicitly for the
+[recorded W04 acceptance](../W04_COLUMN_LOADS.md#obtained-workflow-and-combined-evidence-22-september-2026) is explicitly for the
 supported stationary planar 1D workflow and its snapshot. Small-deflection limits,
 source checks and conservation do not establish realistic mountains or calibrated
 basins.

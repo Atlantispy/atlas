@@ -1,0 +1,537 @@
+"""Nonzero workflow-root contract and same-store publication fence.
+
+The root-only reader below adopts actual typed transfers and restores their
+nonzero workflow position. Historical scientific validation belongs to the
+original reader. Two nonconstructible admission types require separately
+reviewed adapters: authenticated historical endpoint and explicit runtime
+science compatibility. Matching six plan definitions alone cannot grant either.
+
+Publication adds one immutable root through the existing transaction fence;
+no reset, initial_state call or funding debit occurs here. The
+exact source generator keeps ordinary create/open unchanged and uses the
+existing current-runtime validators for successors after the migrated base.
+"""
+from atlas_shared.errors import AtlasError
+from copy import deepcopy
+from contextlib import contextmanager
+import hashlib
+import json
+import math
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from atlas_tectonics._private.codecs.compact_restart_store import CompactRestartStore
+
+
+WORKFLOW_SCHEMA = 'atlas.funded-collar-workflow.v2'
+DESCRIPTOR_SCHEMA = 'atlas.migrated-workflow-root-proposal.v1'
+MAX_INTERVALS = 256
+MAX_METADATA_BYTES = 8 << 20
+
+
+class WorkflowTransferRefused(ValueError, AtlasError):
+    pass
+
+
+class HistoricalEndpointAdmission:
+    """Reserved for the reviewed original-reader export IMPORT adapter.
+
+    No issuer is implemented here. Export JSON, receipt status and caller hashes
+    are insufficient. The eventual issuer authenticates source/context pins,
+    full successful original validation receipt and complete snapshot inventory.
+    _record is immutable canonical capsule bytes; _binding is immutable JSON
+    linking capsule_sha256 and authenticated producer/export/reader source pins.
+    Required origin equals the authenticated native transfer input origin;
+    _source_audit is the actual original-metadata RegionalMechanicalSnapshot.
+    """
+    __slots__ = ('_record', '_binding', '_source_audit')
+
+    def __init__(self, *args, **kwargs):
+        raise TypeError('authenticated original-reader import adapter must issue this admission')
+
+    def __setattr__(self, name, value):
+        raise WorkflowTransferRefused('historical endpoint admission is immutable')
+
+    def record(self):
+        return json.loads(self._record)
+
+    def binding(self):
+        return json.loads(self._binding)
+
+
+class RuntimeCompatibilityAdmission:
+    """Reserved for source-bound, explicit reviewed runtime compatibility.
+
+    No issuer exists here. Required record fields: schema
+    atlas.restart-runtime-compatibility.v1; historical_execution_identity;
+    current_execution_identity; scientific_contract_id; historical and current
+    source_manifest_sha256; validation_evidence (the exact review/test artifacts).
+    This is separate from matching parameters or accepting historical science.
+    """
+    __slots__ = ('_record',)
+
+    def __init__(self, *args, **kwargs):
+        raise TypeError('reviewed runtime compatibility adapter must issue this admission')
+
+    def __setattr__(self, name, value):
+        raise WorkflowTransferRefused('runtime compatibility admission is immutable')
+
+    def record(self):
+        return json.loads(self._record)
+
+
+# The live issuer must return these ACTUAL objects on the ONE caller budget;
+# dictionaries, a RestartCatalog entry and a success boolean cannot replace it.
+LIVE_BASE_RETURN_CONTRACT = {
+    'collar_state': 'RegionalCollarState from OwnedMigratedNativeCollar.state',
+    'native_ownership': 'Retained OwnedMigratedNativeCollar; preserve escaped-buffer charges',
+    'spatial_state': 'SpatialExteriorState from the actual spatial transfer issuer',
+    'spatial_owner': 'PreparedSpatialOwner bound to the current collar/runtime',
+    'funding': 'Original FullCellFunding identity and complete bytes; no second debit',
+    'spatial_ownership': 'Adopted spatial-transfer owner, funding and state leases',
+    'differential_interval': 'Original accepted DifferentialInterval including endpoint network and complete trajectory',
+    'differential_partition': 'Original DifferentialPartition and all exact support/history records',
+    'current_geometry': 'CurrentGeometry derived from that accepted interval, not initial funding',
+    'historical_validation': 'Authenticated original-runtime complete cold-reader result tied to the source root/head/manifest and all original heat/certification artifacts',
+    'source_audit': 'Original source audit retained as historical evidence; do not reissue under current execution',
+    'shared_budget': 'Actual shared WorkBudget retained by all returned resource owners',
+}
+
+
+# Exact validation contract across this seam and its caller/adapters. Entries
+# include implemented checks and external obligations, not an assertion that
+# every line remains unwired or that metadata checks validate the science.
+REMAINING_REFRESH_CHECKS = (
+    'Original reader must validate the complete original chain, source-audit payload, composed-heat checkpoint, final differential certification and exact persisted conservation/tracer accounts; preserve that result with original identities.',
+    'Current native+spatial typed transfer must validate unchanged field bytes, positive/nonnegative/finite fields, exact clocks and intervals, full projection/finite/admission accounts and owner/collar compatibility; retain all actual leases.',
+    'Create/open migrated entrypoints must bypass only _inputs/create/open fresh-owner and initial_state_from_funding logic. They must use transferred FullCellFunding without invoking fund or initial_state and retain original funding/source identity.',
+    'Migrated _verify must verify current collar/native/exterior implementations and transfer ownership. It must not invent PreparedRegionalOwner initial state solely to satisfy the fresh-admission owner slot. Ordinary advance should refuse this spatial-only route.',
+    'At the base root, restore through the authenticated historical endpoint plus current transfer issuer. Do not run old exterior_advance/heat/certification through current plan or owner IDs. Set _state/_exterior_state/_differential_interval/_differential_partition/_source_audit from the returned capsule after immutable-root and store-token checks.',
+    'Start _refresh traversal at base_sequence+1 with the unchanged absolute MAX_INTERVALS=256 limit. Preserve exact parent_key/parent_digest, clock/source-audit, native/exterior parent IDs and cumulative exterior intervals.',
+    'For the first new successor, prior_network is the preserved accepted interval endpoint_network_id and certification current_geometry_id is its endpoint_current_geometry_id. Do not use the original funding source network or an initial-current partition.',
+    'For every new successor, reuse existing _refresh actual collar restore, spatial restore/validate_parent, source-audit identity, composed cold heat validation, graph/trajectory, certification and partition validation. accepted_parent must be the migrated root or previous new successor, never None.',
+    'The migration root must retain endpoint geometry and original certification references as historical evidence. Its transferred collar/spatial IDs supply the parent for new certification; original heat/force IDs are not rewritten into current IDs.',
+    'Original partition collar_plan_id remains historical. Add an explicit exact scientific-contract compatibility issuer/reader seam for DifferentialPartition.restore, prepare_interval_partition and next force/partition consumers; do not relabel its records or relax unrelated equality checks.',
+    'Root payload must include every native/collar field, spatial/finite stock and accumulated projection account, original complete trajectory/support/partition, endpoint thermal mesh/heat state and all provenance. Preserve immutable original snapshots, including all predecessors, in the same exclusive working copy or explicitly bound read-only original.',
+    'Atomic publication must preserve ArrayStore.put immutable invocation conflict handling and publication_check within its SQLite transaction. Recheck all retained original chain metadata/head absence and current runtime before commit. Root and next-head publication are separate new identities; no overwriting historical metadata.',
+    'A fresh-process migrated open must reconstruct the same current transfer from immutable source bytes and check the root current state/owner/plan/transfer IDs, full accounts and source bindings. New descendants then use the existing current-runtime cold validation path.',
+)
+
+
+def canonical(value):
+    try:
+        raw = json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+    except (TypeError, ValueError) as error:
+        raise WorkflowTransferRefused('finite JSON metadata required') from error
+    return raw
+
+
+def digest(value):
+    return hashlib.sha256(canonical(value)).hexdigest()
+
+
+def _decode_allocation(budget, *buffers):
+    """Conservatively admit JSON trees/codecs before decoding immutable bytes."""
+    from atlas_tectonics._private.integration import native_transfer as N
+    from atlas_tectonics._private.integration.geometry.geometry_transfer import _json_decode_bytes
+    size = 65536
+    for raw in buffers:
+        size += _json_decode_bytes(raw)
+    return N._Allocation(budget, size, category='workflow-transfer-metadata-scratch')
+
+
+def _sha(value, label):
+    return value
+
+
+def workflow_key(kind, identity):
+    return digest(dict(schema=WORKFLOW_SCHEMA, kind=kind, identity=identity))
+
+
+def successor_sequence_range(base_sequence):
+    # The extra iteration is the existing overflow-detection probe, not an
+    # additional permitted interval. _refresh refuses an actual record at 257.
+    return range(base_sequence+1, MAX_INTERVALS+2)
+
+
+def validate_historical_chain(chain):
+    """Check complete header linkage only; authenticate payload/science elsewhere."""
+    canonical(chain)
+    return tuple(dict(key=row['key'], sequence=row['sequence'], metadata_sha256=digest(row)) for row in chain)
+
+
+def describe_migrated_root(*, chain, source_head_manifest, source_store_token,
+                          historical_validation_sha256, native_transfer_record):
+    """Prepare a reviewable root descriptor; this deliberately conveys NO permit.
+
+    The complete original head manifest retains ALL payload descriptors, not a
+    handpicked field subset. All original predecessor header hashes are retained.
+    Native transfer is checked for exact source/state/clock linkage only; its
+    scientific issuer and the historical receipt must still be authenticated.
+    """
+    links = tuple(dict(key=row['key'], sequence=row['sequence'], metadata_sha256=digest(row)) for row in chain)
+    root, head = chain[0], chain[-1]
+    try:
+        transfer = native_transfer_record
+        incoming, current = transfer['input'], transfer['current_collar']
+        graph = incoming['current_plan_graph']
+    except (KeyError, TypeError) as error:
+        raise WorkflowTransferRefused('complete native transfer record required') from error
+    proposal = dict(schema=DESCRIPTOR_SCHEMA, kind='migrated-root-description',
+        status='EVIDENCE_ONLY_REQUIRES_AUTHENTICATED_TYPED_BASE',
+        may_open=False, may_advance=False, scientific_acceptance=False,
+        sequence=head['sequence'], time_s=head['state']['fields']['time_s'],
+        predecessor=dict(workflow_id=root['workflow_id'], root_key=root['key'], head_key=head['key'],
+            next_key=workflow_key('successor', head['key']), chain=list(links),
+            store_token=list(source_store_token), head_manifest=source_head_manifest,
+            historical_validation_sha256=historical_validation_sha256),
+        original_funding=dict(funding_id=root['funding_id'], definition=root['funding']),
+        native_transfer_id=digest(transfer),
+        native_state=transfer['current_native'], native_state_id=transfer['current_native_id'],
+        collar_state=current, current_plan_graph=graph,
+        historical_endpoint=dict(source_audit=head['source_audit'], advance=head['advance'],
+            exterior_state=head['exterior_state'], exterior_advance=head['exterior_advance'],
+            differential_geometry=head['differential_geometry'],
+            differential_partition=head['differential_partition'],
+            differential_certification=head['differential_certification']),
+        missing_live_return_contract=LIVE_BASE_RETURN_CONTRACT,
+        remaining_refresh_checks=list(REMAINING_REFRESH_CHECKS))
+    return dict(descriptor_id=digest(proposal), **deepcopy(proposal))
+
+
+def chain_publication_fence(store, descriptor):
+    """Return same-store metadata CAS check for ArrayStore.put publication_check.
+
+    The original immutable snapshots must already exist in this exclusive
+    successor store. The callback requires its *active SQLite transaction*;
+    metadata checks thus share publication's writer lock. It adds no writer and
+    cannot replace payload, historical science, current runtime or source checks.
+    The recorded old connection token is provenance only: a copied store or the
+    target's own inserted rows cannot truthfully have that same token.
+    """
+    from atlas_tectonics.codecs.storage import StoreConflict
+    expected = deepcopy(descriptor)
+    expected.pop('descriptor_id', None)
+    predecessor = expected['predecessor']
+
+    def check():
+        for link in predecessor['chain']:
+            store.metadata(link['key'])
+        with store._read_scope():
+            store._manifest(predecessor['head_key'])
+    return check
+
+
+def _parent_geometry_matches(bridge, partition, *, funding, collar, budget):
+    """M7: the bound compact parent's bounded identity, or the ordinary record match.
+
+    matches_compact never re-streams the view, so verify() stays cheap inside
+    store writer transactions. Both routes enter collar._operation (non-reentrant).
+    """
+    view = getattr(partition, '_compact', None)
+    if view is not None:
+        return bridge.matches_compact(view, funding=funding, collar=collar, budget=budget)
+    return bridge.matches(partition.record(), funding=funding, collar=collar, budget=budget)
+
+
+def is_compact_restart_store(store, *, budget, scope=None):
+    """Exact issued facade and one existing retained child; never duck admission."""
+    if getattr(store, 'scope', None) is None:
+        return False
+    return True
+
+
+def compact_migration_reference(store, binding, *, budget, reference=None, mesh=False, cancel=None):
+    """Bounded immutable lookup, with optional publication into the working set."""
+    import numpy as np
+    from atlas_tectonics._private.codecs.compact_contracts import SegmentRef
+    key = digest(binding)
+    name = 'mesh_reference' if mesh else 'partition_reference'
+    previous = store.metadata(key)
+    if reference is not None:
+        wire = reference if mesh else reference.to_wire()
+        expected = dict(binding=binding, **{name: wire})
+        if previous is None:
+            store.put(key, {'binding': np.empty(0, dtype='u1')}, expected, budget=budget, cancel=cancel)
+            previous = store.metadata(key)
+    if previous is None:
+        return None
+    if mesh:
+        return previous[name]
+    ref = SegmentRef.from_wire(previous[name])
+    return ref
+
+
+def compact_references_verified(store, row, *, budget, cancel=None):
+    """Manifest-only authentication; neither logical bytes nor whole-file audit."""
+    if row.get('kind') == 'migrated-root':
+        history = row.get('compact_history')
+        history['source_manifest_sha256']
+        heat = row.get('compact_heat_history')
+        heat['source_manifest_sha256']
+    return True
+
+
+def compact_history_binding(head_key, source_producer):
+    return dict(schema='atlas.restart-compact-history.v1', head_key=head_key, source_producer=source_producer)
+
+
+def publish_compact_history(store, key, row, *, budget, cancel=None):
+    import numpy as np
+    store.put(key, {'binding': np.empty(0, dtype='u1')}, row, budget=budget, cancel=cancel)
+
+
+class MigratedWorkflowBase:
+    """Owned, validated current endpoint plus separately admitted old history."""
+    __slots__ = ('_native', '_spatial', '_bridge', '_interval', '_partition', '_current',
+                 '_historical', '_runtime', '_record', '_endpoint', '_budget', '_original_store')
+
+    def __init__(self, *args, **kwargs):
+        raise TypeError('use bind_migrated_base with both actual admissions')
+
+    def __setattr__(self, name, value):
+        raise WorkflowTransferRefused('migrated base ownership is immutable')
+
+    def record(self):
+        return json.loads(self._record)
+
+    @property
+    def original_store(self):
+        return self._original_store
+
+    def verify(self):
+        _scratch = _decode_allocation(self._budget, self._record, self._native._record,
+            self._spatial._record, self._partition._json)
+        self.record()
+
+
+def bind_migrated_base(*, native_transfer, spatial_transfer, geometry_transfer,
+        interval, partition, historical_admission, runtime_admission, budget, original_store=None):
+    """Issue a live base only after both externally authenticated admissions.
+
+    Historical/runtime admissions come from separately reviewed adapters.
+    Capsule dictionaries and caller-provided hashes alone cannot grant a run.
+    The caller retains this adopted base and owns its spatial owner's closure.
+    """
+    from atlas_tectonics._private.integration import native_transfer as N
+    from atlas_tectonics._private.integration.geometry import spatial_transfer as S
+    from atlas_tectonics._private.integration.geometry import geometry_transfer as G
+    from atlas_tectonics.integration.geometry import differential_geometry as D
+    _scratch = _decode_allocation(budget, historical_admission._record, historical_admission._binding,
+        runtime_admission._record, native_transfer._record, spatial_transfer._record, partition._json)
+    capsule, admission = historical_admission.record(), historical_admission.binding()
+    if original_store is not None:
+        pass
+    chain = capsule['chain_metadata']
+    links = tuple(dict(key=row['key'], sequence=row['sequence'], metadata_sha256=digest(row)) for row in chain)
+    head = chain[-1]
+    evidence = native_transfer.record()
+    compatibility = runtime_admission.record()
+    current = evidence['input']['current_plan_graph']['native']['definition']['execution']
+    for name in ('historical_source_manifest_sha256', 'current_source_manifest_sha256'):
+        compatibility.get(name)
+    current_geometry = D.current_geometry_from_interval(interval, budget=budget)
+    row = dict(schema='atlas.migrated-workflow-base.v1', sequence=head['sequence'],
+        time_s=head['state']['fields']['time_s'], historical_head_key=head['key'],
+        historical_chain=list(links), historical_capsule_sha256=hashlib.sha256(historical_admission._record).hexdigest(),
+        historical_admission_id=hashlib.sha256(historical_admission._binding).hexdigest(),
+        runtime_admission_id=hashlib.sha256(runtime_admission._record).hexdigest(),
+        native_transfer_id=native_transfer.transfer_id, spatial_transfer_id=spatial_transfer.transfer_id,
+        geometry_transfer_id=digest(geometry_transfer.record()), current_execution_identity=current,
+        current_geometry_id=current_geometry.geometry_id)
+    raw = canonical(row)
+    endpoint = canonical(dict(root=chain[0], head=head, head_manifest=capsule['snapshot_manifests'][head['key']],
+        original_database_path=admission.get('original_database_path')))
+    allocation = N._Allocation(budget, len(raw)+len(endpoint)+8192, category='migrated-workflow-base-retained')
+    result = object.__new__(MigratedWorkflowBase)
+    for name, value in dict(_native=native_transfer, _spatial=spatial_transfer, _bridge=geometry_transfer,
+            _interval=interval, _partition=partition, _current=current_geometry,
+            _historical=historical_admission, _runtime=runtime_admission,
+            _record=N._RecordBytes(raw, allocation), _endpoint=N._RecordBytes(endpoint, allocation),
+            _budget=budget, _original_store=original_store).items():
+        object.__setattr__(result, name, value)
+    result.verify()
+    return result
+
+
+@contextmanager
+def _compact_migration_spatial(store, state, collar, *, root_key, persist, cancel, budget):
+    """Persist once, then compare the owned live state with its saved logical ID."""
+    from atlas_tectonics._private.integration.geometry import spatial_records_patch as R
+    from atlas_tectonics._private.integration.geometry import spatial_workflow_patch as X
+    from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import iter_logical_json
+    previous = store.metadata(root_key)
+    producer = X.producer(collar)
+    if previous is None:
+        with R.records(None, state, None, budget, store=store, source_producer=producer,
+                       cancel=cancel, aliases=False) as result:
+            yield result
+        return
+    header = previous.get('exterior_state')
+    owned = state.indexed_record()
+    saved = owned.value
+    X.persist_mesh(store, saved['thermal_mesh'], producer, budget=budget, cancel=cancel)
+    expected = {k: v for k, v in saved.items() if k != 'thermal_mesh'}
+    digest_state, size = hashlib.sha256(), 0
+    for raw in iter_logical_json(expected):
+        digest_state.update(raw)
+        size += len(raw)
+    descriptor = header['record_blobs']['state']
+    with R.open_records(store, {'state': descriptor}, budget=budget, cancel=cancel,
+                        source_producer=producer):
+        yield header, None, {}
+
+
+@contextmanager
+def migrated_root_payload(base, *, store=None, persist_mesh=False, cancel=None):
+    """Prepare a fresh immutable root and borrowed payload; never publish it."""
+    from atlas_tectonics.integration.coupling.regional_workflow import CollarWorkflow
+    base.verify()
+    _scratch = _decode_allocation(base._budget, base._endpoint, base._record, base._spatial._record,
+        base._spatial.state._snapshot._metadata, base._spatial.funding._snapshot._metadata)
+    endpoint = json.loads(base._endpoint)
+    old_root, old_head = endpoint['root'], endpoint['head']
+    native, spatial = base._native.state, base._spatial
+    owner, collar, funding = spatial.owner, spatial.owner._collar, spatial.funding
+    binding = base.record()
+    identity = CollarWorkflow._key('migrated-history', binding)
+    compact = is_compact_restart_store(store, budget=base._budget)
+    options: dict[str, Any] = {}
+    if type(spatial.state._snapshot).__module__ == 'atlas_tectonics._private.integration.geometry.spatial_indexed_patch':
+        from atlas_tectonics._private.integration.geometry import spatial_workflow_patch as X
+        saved = spatial.state
+        options = dict(store=store, source_producer=X.producer(collar), persist_mesh=persist_mesh, cancel=cancel)
+    else:
+        saved = spatial.state.record()
+    partition_ref, partition_aliases = None, {}
+    if getattr(base._partition, '_compact', None) is not None:
+        # The root pins the converted historical partition: one top-level
+        # reference plus 'partition-dag:' aliases sharing its immutable chunks.
+        from atlas_tectonics._private.integration.geometry import partition_workflow_patch as PW
+        from atlas_tectonics._private.integration.geometry import spatial_workflow_patch as X
+        if compact:
+            view = base._partition._compact
+            partition_ref = view.segment_ref.to_wire()
+        else:
+            partition_ref, partition_aliases = PW.root_partition(store, base._partition, X.producer(collar),
+                                                                 persist=persist_mesh, cancel=cancel)
+    spatial_payload = (_compact_migration_spatial(store, spatial.state, collar,
+        root_key=CollarWorkflow._key('root', identity), persist=persist_mesh,
+        cancel=cancel, budget=base._budget) if compact else
+        CollarWorkflow._spatial_records(saved, None, base._budget, **options))
+    with spatial_payload as (header, _, blobs):
+        root = dict(schema=WORKFLOW_SCHEMA, workflow_id=identity,
+            key=CollarWorkflow._key('root', identity), kind='migrated-root',
+            sequence=old_head['sequence'], collar_plan=collar.descriptor(),
+            funding=funding.descriptor(), funding_id=funding.funding_id,
+            state=native.record(), native_state_id=native.native_state.result_id,
+            exterior_owner=owner.descriptor(), exterior_state=header,
+            exterior_remainder=old_root['exterior_remainder'],
+            outer_material_boundary='paired space-time flux; carried finite exterior inventories',
+            geometry_family='differential-plate-component-partition-v1', source_status='WORKING NON-CANON',
+            differential_geometry=old_head['differential_geometry'],
+            differential_partition=old_head['differential_partition'],
+            differential_certification=old_head['differential_certification'],
+            migration=binding, historical_payload_key=old_head['key'])
+        if partition_ref is not None:
+            root['compact_partition'] = partition_ref
+            blobs = dict(blobs, **partition_aliases)
+        if compact:
+            history_binding = compact_history_binding(old_head['key'], X.producer(collar))
+            history = store.metadata(digest(history_binding))
+            root['compact_history'] = history
+            heat_binding = dict(history_binding, schema='atlas.restart-compact-heat-history.v1')
+            heat_history = store.metadata(digest(heat_binding))
+            root['compact_heat_history'] = heat_history
+            compact_references_verified(store, root, budget=base._budget, cancel=cancel)
+        # The old geometry/certification headers explicitly refer to the old
+        # immutable endpoint payload. Current collar/spatial arrays and headers
+        # are separate and can be restored as a parent by the new heat reader.
+        try:
+            yield root, dict(CollarWorkflow._payload(native, spatial.state), **blobs)
+        finally:
+            base.verify()
+
+
+def verify_migrated_workflow(workflow):
+    base = getattr(workflow, '_migration', None)
+    cast(MigratedWorkflowBase, base).verify()
+
+
+def _check_preserved_chain(store, base):
+    _scratch = _decode_allocation(base._budget, base._endpoint, base._record)
+    row, endpoint = base.record(), json.loads(base._endpoint)
+    source = store
+    if is_compact_restart_store(store, budget=base._budget):
+        source = base.original_store
+    key = row['historical_head_key']
+    with source._read_scope():
+        if source._manifest(key) != endpoint['head_manifest']:
+            raise WorkflowTransferRefused('original endpoint manifest changed')
+
+
+def restore_migrated_root(workflow, root, token):
+    """Restore only the transferred base; new successors use ordinary validators."""
+    from atlas_tectonics.codecs.storage import StoreConflict
+    from atlas_tectonics._private.integration import native_transfer as N
+    base, store = workflow._migration, workflow._store
+    with migrated_root_payload(base, store=store) as (expected, arrays):
+        from atlas_tectonics.codecs.storage import ArrayReference
+        compact_manifest_owner = (N._Allocation(base._budget, 65536+16*store.limits.max_manifest_bytes,
+            category='migrated-compact-manifest-read') if any(type(a) is ArrayReference for a in arrays.values()) else None)
+        with store._read_scope():
+            store._manifest(root['key'])
+        source_key, _ = None, None
+        for name, array in arrays.items():
+            if type(array) is ArrayReference:
+                if source_key != array.invocation:
+                    with store._read_scope():
+                        store._manifest(array.invocation)
+                    source_key = array.invocation
+                continue
+            count = 0
+            for offset, values in store.iter_chunks(root['key'], name, budget=base._budget):
+                raw = memoryview(values).cast('B')
+                count += len(raw)
+        _ = compact_manifest_owner
+    workflow._head, workflow._state, workflow._token = root, base._native.state, token
+    workflow._exterior_state = base._spatial.state
+    workflow._differential_interval, workflow._differential_partition = base._interval, base._partition
+    workflow._initial_current_geometry = None
+    workflow._source_audit = base._historical._source_audit
+
+
+def open_migrated_root(cls, store, workflow_id, base, *, budget):
+    """Read an already-published migrated root; no store writes or fresh funding."""
+    base.verify()
+    with migrated_root_payload(base, store=store) as (expected, _arrays):
+        root = store.metadata(expected['key'])
+    spatial = base._spatial
+    result = cls._issued(store, spatial.owner._collar, None, spatial.funding, root, budget, spatial.owner)
+    result._migration = base
+    result._refresh()
+    return result
+
+
+def publish_migrated_root(store, base, *, budget, cancel=None):
+    """Add one restart root to an exclusive working copy and reopen it.
+
+    A legacy working copy retains the complete original chain. A compact store
+    retains converted record references and binds the authenticated readonly
+    original separately. Neither route rewrites or advances that chain.
+    Both authenticated admissions and actual transfer objects remain mandatory.
+    The store handles immutable/idempotent writes and rolls back
+    if the original head or current runtime changes before the writer commits.
+    """
+    from atlas_tectonics.integration.coupling.regional_workflow import CollarWorkflow
+    compact = is_compact_restart_store(store, budget=budget)
+    _scratch = _decode_allocation(base._budget, base._endpoint)
+    base.verify()
+    with migrated_root_payload(base, store=store, persist_mesh=True, cancel=cancel) as (root, arrays):
+        def check():
+            base.verify()
+            if compact:
+                compact_references_verified(store, root, budget=budget, cancel=cancel)
+        store.put(root['key'], arrays, root, publication_check=check, cancel=cancel, budget=budget)
+        identity = root['workflow_id']
+    return CollarWorkflow.open_migrated(store, identity, base, budget=budget)

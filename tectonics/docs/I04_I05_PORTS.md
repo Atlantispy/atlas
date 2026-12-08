@@ -1,13 +1,13 @@
 # I04/I05 port record: the values that pass between motion and material state
 
-**WORKING NON-CANON. Record written 3 October 2026 by I04 Part A (single writer); not yet accepted.**
+This is the shared interface contract.
+[Current state](../../docs/CURRENT_STATE.md#current-delivery-and-acceptance)
+owns delivery and acceptance.
 - **Conditions applied.** The coordinator's rulings on the decisions proposal, and its round-1 verification
   (3 October 2026), are written into this record.
-- **Order of work.** I05 codes against this record only after Codex accepts it. Until then I04 Part A tests its own
-  controls against these shapes, using authored, labelled inputs.
 - **Amendments.** Proposed changes from I05 or later stages go in their handoffs as amendments, not into a parallel
   adapter.
-- **I04b amendments (4 October 2026; candidate, coordinator verification pending).** The coupled P5, the endpoint
+- **I04b interface additions.** The coupled P5, the endpoint
   P1/P2 headers, the P6 and P7 types, the new P9 boundary reaction, D-P3 decided for the coupled route, and P8 not
   issued in v1. They follow the coordinator's rulings on the I04b decisions proposal (P1-P7, B5).
 
@@ -103,7 +103,7 @@ consumers (the starting family's producer and the D1 balance) use the same code 
 - `material_id`, `creep_law_id` and `healing_law_id`. The only admitted healing law is the zero-healing selection
   `atlas.i04-healing-none.v1`.
 
-**P2 layout (amendment of 4 October 2026; accepted at coordinator level, Codex to confirm).** I05a codes it as
+**P2 layout.** I05a codes it as
 `integration_properties.strength_port`. P2 is issued with `parameter_id` the I05 moving state's `moving_id`.
 - **Support:** the piece support `atlas.i05-piece-support.v1`. It is the ordered (face, cohort) pieces of one I03
   state, bound to its network and material; `support_id` is its digest.
@@ -253,6 +253,14 @@ trace point whose adjacent face holds several cohort pieces whose material at th
 
 **P1 representation `fv-cell-mean` (amendment of 4 October 2026, coordinator ruling).** For one case only, this
 supersedes "columns are never averaged". I05's `moving_columns` codes it.
+- **Source route.** The primary `tectonics/src` implementation admits this labelled
+  approximation automatically for the equal-structure case. The
+  [composed-r2 successor](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/composed-r2/src/atlas_tectonics/integration_properties.py)
+  instead defaults to exact trace extraction (`allow_cell_mean=False`); its
+  approximation requires explicit `allow_cell_mean=True`. Its published I04
+  feedback uses material-resolved trace support and keeps the exact default;
+  a legacy cell-mean control must opt in explicitly. A default exact-trace
+  refusal must not be described as an automatically averaged column.
 - **When it applies.** A face holding several pieces is admitted when every piece has bitwise-equal layer structure:
   the same material, phase, `rho_ref`, `alpha` and `cp` per sublayer, and identical tuples of sublayer thicknesses
   and depths (not equal within a tolerance).
@@ -301,7 +309,8 @@ I04a's v1 gate applies: the datum must be exactly 3300 kg/m³ at 293.15 K, else 
   I03/I05 from S0 with `omega^k` and `dkappa^k`, evaluates P1/P2 at the candidate endpoint `E^k` and solves D1 with
   the belts there, giving `omega^(k+1)`, `dkappa^(k+1)` (P6) and P7 from the same integration. The interval converges
   when the relative changes fall to `1e-8` (cap 40, the regional-strength precedent); it refuses when the change grows
-  twice running after the second iterate, or when the last contraction is `>= 1`
+  twice running after the second iterate. A converged return already has last
+  contraction below 1 by construction; there is no separate `rho >= 1` refusal
   ([I04_CAUSAL_START.md, R4-7](I04_CAUSAL_START.md#r4-7-first-feedback-coupling)).
 - **Non-convergence.** A nonconverged interval refuses without ageing rock or spending accounts; nothing is
   committed.

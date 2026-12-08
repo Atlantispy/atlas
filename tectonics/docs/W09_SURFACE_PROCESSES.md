@@ -170,7 +170,7 @@ Reuse the actual contracts, not similarly named diagnostic fields:
 | `compaction_columns.py`, `w03_workflow.py` | Grain volume, void ratio, stress memory, drained compaction and finite fluid exchange; ordered deposition/erosion insertion needs an adapter. Time labels drained equilibrium, not pressure diffusion. |
 | `column_loads.py`, `w04_workflow.py` | Fixed-reference complete-column loads and stationary planar 1D support; current W03 adapter refuses moving columns/catalogue changes. |
 | `w08_region.py`, `w08_inventory.py` | Finite component mass and signed enthalpy with origin labels; regional views are diagnostics, not material insertion or applied support. |
-| `engineering/work/topography_r1/{kernels,transport}.py` | Retained finite-layer erosion, settling and heat/water transport are useful precedents; source-bound R31/native inputs and model-year units are not drop-in remake dependencies. |
+| `topography_r1/{kernels,transport}.py` (retired in #111; in `main` history) | Retained finite-layer erosion, settling and heat/water transport are useful precedents; source-bound R31/native inputs and model-year units are not drop-in remake dependencies. |
 
 Step 4 must implement a declared same-frame conservative placement from the
 selected W08 parcels to the W09 support, including exterior stock. Preserve

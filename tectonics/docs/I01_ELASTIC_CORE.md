@@ -1,6 +1,6 @@
 # I01 MC-07: one elastic core for stiffness and load transfer
 
-**28 September 2026. WORKING NON-CANON. Bounded I01 material-closure step for closure-matrix item MC-07
+**28 September 2026. Bounded I01 material-closure step for closure-matrix item MC-07
 (rows CM-04 and CM-15).** The [water-loaded GPE join](I01_WATER_GPE.md) left one material choice open. For
 nonuniform finite rigidity it needs the depth `c` at which the plate's vertical shear hands a column's excess
 weight to the uniform mantle pressure. This step supplies that depth from a declared material model: one
@@ -369,8 +369,9 @@ The result is the join's unchanged dictionary plus an `elastic_core` record cont
 
 ## 8. Controls and what each establishes
 
-The focused tests are in `tests/test_i01_elastic_core.py`. The bounded source-bound campaign is
-`tools/check_i01_elastic_core.py --output NEW.json`. The case `cases/i01_elastic_core_v1.json` freezes tolerances,
+The focused tests are in `tests/plate_physics/test_i01_elastic_core.py` (using the
+helpers in `tools/check/check_i01_elastic_core.py`; its standalone `--output`
+CLI was retired in #111). The case `cases/i01_elastic_core_v1.json` freezes tolerances,
 inputs and a 60 s cooperative budget before execution.
 
 - Every tolerance is copied from the retained join. The executable refuses a copied tolerance that differs from
@@ -556,8 +557,6 @@ No external software was installed or run, and no source is credited with valida
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_elastic_core.py -v
-python -B tectonics/tools/check_i01_elastic_core.py --output NEW_PATH.json
 ```
 
-The CLI creates only a new, exclusive receipt. Results belong in that receipt and the owner record, not in edits
-to this source-bound method after the run.
+(The standalone `check_i01_elastic_core.py --output` receipt CLI was retired in #111.)
