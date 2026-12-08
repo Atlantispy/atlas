@@ -20,7 +20,7 @@ the column chain and Plan39 fixtures; the W06–W09 workflow owners interpret th
 four frozen designs. Mutable owner documents carry current meaning. Documentation
 maintenance does not silently repin those inputs or renew scientific evidence.
 
-Historical export inventories, including `optimisation/MANIFEST.json` and the
+Historical export inventories, including the retired `optimisation/MANIFEST.json` and the
 document rows in the Plan02, Plan22 gate and Plan40 pressure publication records,
 retain publication-time prose identities. They do not authenticate today's
 mutable explanations. Selected implementation payloads retain their actual
