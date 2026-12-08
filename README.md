@@ -199,7 +199,7 @@ To contribute a change as a newcomer:
 
 1. Set up offline from a fresh checkout and pick the profile for the component you are changing, as in [Independent Atlas development](docs/INDEPENDENT_DEVELOPMENT.md#fresh-checkout-no-network-dependencies).
 2. Make one scoped change, then run that profile's focused checks and, for guidance or tool changes, the two static checks listed in [AGENTS.md](AGENTS.md#check-and-report).
-3. Open a pull request against the review branch, not `main`, using the pull request template: say what changed, the exact commands run, their results and what was not tested.
+3. Open a pull request against `remake` (the default branch), using the pull request template (see [CONTRIBUTING.md](CONTRIBUTING.md)): say what changed, the exact commands run, their results and what was not tested.
 
 Proposed improvements and pull requests are welcome. No automatic merging, background simulation, full-world/whole-year run or synchronisation is enabled by this documentation or the public setup.
 

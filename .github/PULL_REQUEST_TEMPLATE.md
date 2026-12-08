@@ -19,4 +19,4 @@ Describe the problem, resulting behaviour and active route.
 
 Report only checks required by the changed boundary; reuse valid unchanged
 evidence. Passing source checks does not establish runtime or scientific
-acceptance. Existing review/run holds and the assigned delivery authority apply.
+acceptance. Maintainer review is required before merging.
