@@ -822,6 +822,10 @@ def _run(args, root, started, *, verify_settings=None):
     temporary = target.with_suffix('.tmp')
     temporary.write_text(json.dumps(summary, indent=1), encoding='utf-8')
     os.replace(temporary, target)
+    # Per-unit logs stay in the temporary run folder: name each failing test where a CI log shows it.
+    for test_id, row in summary['tests'].items():
+        if row['outcome'] in ('failure', 'error', 'unexpected_success'):
+            print(f"{row['outcome'].upper()}: {test_id}\n{(row.get('detail') or '').rstrip()}", file=sys.stderr)
     print(json.dumps(dict(summary=str(target), wall_seconds=round(summary['wall_seconds'], 1),
                           tests_selected=len(tests), counts=counts, passed=summary['passed'],
                           local_bytecode=len(leaked))))
