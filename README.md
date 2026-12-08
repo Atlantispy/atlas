@@ -66,7 +66,7 @@ and physical horizons must be specified before a production-size run. This contr
 
 ## The 18 modelling categories
 
-The following list follows the exact category order in the [snapshot contract](tectonics/tools/run/w12_snapshot.py). The registered operation catalogue of the retired R26–R31 wider generator contained **32 operations spanning all 18 categories**; several operations serve more than one category. Those implementations left this branch with the `engineering/` tree (#111) and remain in `main` history; the table records their scope, and the [tectonics package](tectonics/README.md) is the supported route.
+The following list follows the exact category order in the [snapshot contract](tectonics/tools/run/w12_snapshot.py). The registered operation catalogue of the retired R26–R31 wider generator contained **32 operations spanning all 18 categories**; several operations serve more than one category. Those implementations left this branch with the `engineering/` tree (#111). Older versions remain in `main` history, and the exact pre-retirement tree, including versions not in `main` such as the R26 registry, is [`engineering/` at 6104f852](https://github.com/Atlantispy/atlas/tree/6104f852504beb32a2fa7d41397d11a714fb406b/engineering); the table records their scope, and the [tectonics package](tectonics/README.md) is the supported route.
 
 **Category coverage means implemented component entry points, not 18 finished or scientifically accepted systems.** Most scientific routes still require dependencies or inputs absent from the public development package. The table describes their actual scope rather than promising unrestricted generation.
 

@@ -1479,6 +1479,201 @@
         "tests/test_development.py"
       ],
       "cost_note": "Reuse the digest of the import bytes or the recorded execution digest. Check each selected component once."
+    },
+    {
+      "id": "atlas.w12.cache.wrong-mac",
+      "purpose": "A stored cache row whose authentication code does not match is refused instead of restored.",
+      "module": "tectonics/tools/run/w12_store.py",
+      "process": "W12 graph cache reuse and managed-job resume",
+      "owner": "W12 / tectonics-job owner",
+      "consumers": [
+        "tectonics/tools/run/w12_graph.py",
+        "tectonics/tools/run/tectonics_job.py"
+      ],
+      "classification": "END_CONSUMER_REQUIRED",
+      "classification_refs": [
+        "tectonics/docs/W12_ASSEMBLY.md"
+      ],
+      "affected_by": [
+        "tectonics/tools/run/w12_graph.py",
+        "tectonics/tools/run/w12_executor.py",
+        "tectonics/tools/run/w12_store.py",
+        "tectonics/tools/run/w12_snapshot.py",
+        "tectonics/tools/run/tectonics_job.py"
+      ],
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_w12_graph_kernel -v",
+      "classification_reason": "Cache bytes on disk are external input; a tampered or foreign row would otherwise return wrong tectonic fields.",
+      "execution": {
+        "stages": [
+          "W12 graph runtime"
+        ],
+        "trigger": "On every cache read.",
+        "release_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
+        "debug_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Always on in the W12 graph; no switch."
+      },
+      "on_failure": "CacheError; the stage is not restored from that row.",
+      "evidence": [
+        "tectonics/tests/integration/test_w12_graph_kernel.py#test_wrong_mac_rejected"
+      ],
+      "cost_note": "Focused unit test on synthetic stages; no numerical workload."
+    },
+    {
+      "id": "atlas.w12.cache.namespace-isolation",
+      "purpose": "A row written under one graph binding identity is not readable under another.",
+      "module": "tectonics/tools/run/w12_store.py",
+      "process": "W12 graph cache reuse and managed-job resume",
+      "owner": "W12 / tectonics-job owner",
+      "consumers": [
+        "tectonics/tools/run/w12_graph.py",
+        "tectonics/tools/run/tectonics_job.py"
+      ],
+      "classification": "END_CONSUMER_REQUIRED",
+      "classification_refs": [
+        "tectonics/docs/W12_ASSEMBLY.md"
+      ],
+      "affected_by": [
+        "tectonics/tools/run/w12_graph.py",
+        "tectonics/tools/run/w12_executor.py",
+        "tectonics/tools/run/w12_store.py",
+        "tectonics/tools/run/w12_snapshot.py",
+        "tectonics/tools/run/tectonics_job.py"
+      ],
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_w12_graph_kernel -v",
+      "classification_reason": "A cache hit from another product or context would return fields computed for different inputs.",
+      "execution": {
+        "stages": [
+          "W12 graph runtime"
+        ],
+        "trigger": "On every cache read.",
+        "release_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
+        "debug_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Always on in the W12 graph; no switch."
+      },
+      "on_failure": "Miss; the stage is recomputed.",
+      "evidence": [
+        "tectonics/tests/integration/test_w12_graph_kernel.py#test_distinct_namespace_cannot_reuse"
+      ],
+      "cost_note": "Focused unit test on synthetic stages; no numerical workload."
+    },
+    {
+      "id": "atlas.w12.cache.inner-row-validation",
+      "purpose": "An authenticated cache row whose inner record fails validation is refused before restore, not silently recomputed or restored.",
+      "module": "tectonics/tools/run/w12_executor.py",
+      "process": "W12 graph cache reuse and managed-job resume",
+      "owner": "W12 / tectonics-job owner",
+      "consumers": [
+        "tectonics/tools/run/w12_graph.py",
+        "tectonics/tools/run/tectonics_job.py"
+      ],
+      "classification": "END_CONSUMER_REQUIRED",
+      "classification_refs": [
+        "tectonics/docs/W12_ASSEMBLY.md"
+      ],
+      "affected_by": [
+        "tectonics/tools/run/w12_graph.py",
+        "tectonics/tools/run/w12_executor.py",
+        "tectonics/tools/run/w12_store.py",
+        "tectonics/tools/run/w12_snapshot.py",
+        "tectonics/tools/run/tectonics_job.py"
+      ],
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_w12_graph_kernel -v",
+      "classification_reason": "The store checks only the envelope; inspection checks shape, not content agreement.",
+      "execution": {
+        "stages": [
+          "W12 graph runtime"
+        ],
+        "trigger": "Before restoring each cached stage.",
+        "release_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
+        "debug_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Always on in the W12 graph; no switch."
+      },
+      "on_failure": "ValueError; the graph stops.",
+      "evidence": [
+        "tectonics/tests/integration/test_w12_graph_kernel.py#test_corrupt_cached_rows_are_never_silently_recomputed"
+      ],
+      "cost_note": "Focused unit test on synthetic stages; no numerical workload."
+    },
+    {
+      "id": "atlas.w12.run.live-plan-source-drift",
+      "purpose": "A change of the live plan, context or adapter source during a graph run prevents the stage result being committed.",
+      "module": "tectonics/tools/run/w12_executor.py",
+      "process": "W12 graph cache reuse and managed-job resume",
+      "owner": "W12 / tectonics-job owner",
+      "consumers": [
+        "tectonics/tools/run/w12_graph.py",
+        "tectonics/tools/run/tectonics_job.py"
+      ],
+      "classification": "END_CONSUMER_REQUIRED",
+      "classification_refs": [
+        "tectonics/docs/W12_ASSEMBLY.md"
+      ],
+      "affected_by": [
+        "tectonics/tools/run/w12_graph.py",
+        "tectonics/tools/run/w12_executor.py",
+        "tectonics/tools/run/w12_store.py",
+        "tectonics/tools/run/w12_snapshot.py",
+        "tectonics/tools/run/tectonics_job.py"
+      ],
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_w12_graph_kernel -v",
+      "classification_reason": "A result computed against one plan would be stored and reused under another.",
+      "execution": {
+        "stages": [
+          "W12 graph runtime"
+        ],
+        "trigger": "Before and after each stage commit.",
+        "release_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
+        "debug_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Always on in the W12 graph; no switch."
+      },
+      "on_failure": "ValueError; nothing is committed for that stage.",
+      "evidence": [
+        "tectonics/tests/integration/test_w12_graph_kernel.py#test_producer_source_drift_does_not_commit"
+      ],
+      "cost_note": "Focused unit test on synthetic stages; no numerical workload."
+    },
+    {
+      "id": "atlas.w12.kernel.identity",
+      "purpose": "An edit to any of the three extracted kernel files changes the cache namespace and the managed-job source set.",
+      "module": "tectonics/tools/run/w12_graph.py",
+      "process": "W12 graph cache reuse and managed-job resume",
+      "owner": "W12 / tectonics-job owner",
+      "consumers": [
+        "tectonics/tools/run/w12_graph.py",
+        "tectonics/tools/run/tectonics_job.py"
+      ],
+      "classification": "END_CONSUMER_REQUIRED",
+      "classification_refs": [
+        "tectonics/docs/W12_ASSEMBLY.md"
+      ],
+      "affected_by": [
+        "tectonics/tools/run/w12_graph.py",
+        "tectonics/tools/run/w12_executor.py",
+        "tectonics/tools/run/w12_store.py",
+        "tectonics/tools/run/w12_snapshot.py",
+        "tectonics/tools/run/tectonics_job.py"
+      ],
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_w12_graph_kernel -v",
+      "classification_reason": "Without it, stale cached products or completed jobs would be returned as current after a kernel change.",
+      "execution": {
+        "stages": [
+          "W12 graph runtime"
+        ],
+        "trigger": "Bound once at graph binding; compared at job resume and after execution.",
+        "release_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
+        "debug_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Always on in the W12 graph; no switch."
+      },
+      "on_failure": "Cache miss; job resume refused with SOURCE_MISMATCH.",
+      "evidence": [
+        "tectonics/tests/integration/test_w12_graph_kernel.py#test_kernel_only_edit_changes_cache_namespace_and_job_sources"
+      ],
+      "cost_note": "Focused unit test on synthetic stages; no numerical workload."
     }
   ]
 }

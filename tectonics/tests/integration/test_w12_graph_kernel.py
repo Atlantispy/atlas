@@ -17,7 +17,7 @@ KEY = hashlib.sha256(b'complete invocation').hexdigest()
 
 
 def fixture():
-    ctx = dict(zip(s.FRAME_FIELDS, ('world', 'snapshot', 'calendar', 'frame', 'datum', 'scenario')))
+    ctx = dict(zip(s.FRAME_FIELDS, ('world', 'snapshot', 'calendar', 'frame', 'datum', 'scenario'), strict=True))
     port = {'quantity': 'integer test quantity', 'unit': 'count',
             'support_id': 'cell', 'temporal_support': 'calendar'}
     calls = []
@@ -129,24 +129,21 @@ class KernelTests(unittest.TestCase):
                 cache.get(KEY)
 
     def test_kernel_only_edit_changes_cache_namespace_and_job_sources(self):
-        names = {path.name for path in w12_graph._KERNEL}
-        self.assertEqual(names, {'w12_snapshot.py', 'w12_executor.py', 'w12_store.py'})
         plan = Plan()
         binding = w12_graph._Binding(plan, s)
-        before = w12_graph._source_records(), jobs._sources()
+        before = jobs._sources()
         read = Path.read_bytes
+        for name in ('w12_snapshot.py', 'w12_executor.py', 'w12_store.py'):
+            def edited(path, name=name):
+                data = read(path)
+                return data + b'# kernel-only edit' if path.name == name else data
 
-        def edited(path):
-            data = read(path)
-            return data + b'# kernel-only edit' if path.name == 'w12_executor.py' else data
-
-        with patch.object(Path, 'read_bytes', edited):
-            after = w12_graph._source_records(), jobs._sources()
-            binding.verify()  # bound once: per-stage verify does not re-read the kernel
-            rebound = w12_graph._Binding(plan, s)
-        self.assertNotEqual(before[0], after[0])
-        self.assertNotEqual(binding.identity, rebound.identity)  # Store namespace changes
-        self.assertNotEqual(before[1], after[1])  # job resume -> SOURCE_MISMATCH
+            with self.subTest(kernel=name), patch.object(Path, 'read_bytes', edited):
+                after = jobs._sources()
+                binding.verify()  # bound once: per-stage verify does not re-read the kernel
+                rebound = w12_graph._Binding(plan, s)
+                self.assertNotEqual(binding.identity, rebound.identity)  # Store namespace changes
+                self.assertNotEqual(before, after)  # job resume -> SOURCE_MISMATCH
         plan.plan_id = 'b' * 64  # live plan/context check stays per stage
         with self.assertRaisesRegex(ValueError, 'identity/context changed'):
             binding.verify()
@@ -155,7 +152,7 @@ class KernelTests(unittest.TestCase):
 class Plan:
     def __init__(self):
         self.plan_id = H
-        self.context = dict(zip(s.FRAME_FIELDS, ('w', 's', 'c', 'f', 'd', 'x')))
+        self.context = dict(zip(s.FRAME_FIELDS, ('w', 's', 'c', 'f', 'd', 'x'), strict=True))
 
     def verify(self):
         pass
