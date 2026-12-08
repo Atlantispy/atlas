@@ -24,7 +24,7 @@ This document describes
 checks establish.
 
 The contracts below describe the primary `tectonics/src/atlas_tectonics` route.
-The published `tectonics/optimisation/composed-r2` successor also represents resolved
+The published [`tectonics/optimisation/composed-r2`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/composed-r2) successor (retired in #111) also represents resolved
 material support (`atlas.i03-sphere-material.v3`); its exact material-trace projection
 and explicitly opted-in legacy cell means are distinguished in
 [the shared property ports](I04_I05_PORTS.md). The primary route's uniform-piece

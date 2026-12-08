@@ -84,7 +84,7 @@ Its residual preserves authored layer deficits or excesses; nothing is
 renormalised. In the retained external arithmetic control, all 14 fixed
 comparisons pass and the old sum changes four residuals. Actual interval-run reach
 and universal extent remain unproved.
-See the [phase-row method](../../optimisation/working-snapshot-20261113/README.md#accurately-total-each-authored-phase-row).
+See the [phase-row method](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#accurately-total-each-authored-phase-row).
 
 **A declared successor family (I04.1; not yet wired into New World).** A
 package-owned producer
@@ -225,7 +225,7 @@ final boundary total by one unit in its last place; corrected totals and every
 mapped output agree. These aggregation controls do not establish name-invariance
 of upstream patch-area construction or the separate spatial index.
 
-The nondefault snapshot's [small spherical-diagram centre](../../optimisation/working-snapshot-20261113/README.md#sum-the-same-small-face-vertex-vectors-before-normalising)
+The nondefault snapshot's [small spherical-diagram centre](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#sum-the-same-small-face-vertex-vectors-before-normalising)
 uses `math.fsum` for each Cartesian coordinate of its same three rounded vectors,
 then applies the existing unit-direction calculation. Both local centre forms
 have independent local source/consumer acceptance. The two-site control

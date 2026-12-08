@@ -255,7 +255,7 @@ trace point whose adjacent face holds several cohort pieces whose material at th
 supersedes "columns are never averaged". I05's `moving_columns` codes it.
 - **Source route.** The primary `tectonics/src` implementation admits this labelled
   approximation automatically for the equal-structure case. The
-  [composed-r2 successor](../optimisation/composed-r2/src/atlas_tectonics/integration_properties.py)
+  [composed-r2 successor](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/composed-r2/src/atlas_tectonics/integration_properties.py)
   instead defaults to exact trace extraction (`allow_cell_mean=False`); its
   approximation requires explicit `allow_cell_mean=True`. Its published I04
   feedback uses material-resolved trace support and keeps the exact default;

@@ -33,7 +33,7 @@ current delivery status belongs in the current-state record.
 | Fixed-box 3-D mechanics and evolution | [Solver](docs/REGIONAL_MECHANICS_3D.md), [evolution](docs/REGIONAL_EVOLUTION_3D.md) |
 | Supplied collision, changing inputs and supported histories | [Underthrust](docs/W08_SHORTENING.md#prescribed-collision-and-underthrusting), [evolving mechanics](docs/EVOLVING_MECHANICS.md), [histories](docs/EVOLVING_MECHANICS.md#tectonics-continuation-step-4-supported-dated-histories) |
 | Numerical versus physical validation | [Validation](docs/W10_VALIDATION.md), [I01 closure matrix](docs/I01_CLOSURE_MATRIX.md) |
-| Execution, persistence, exact reuse and optimisation limits | [Execution reference](docs/OPTIMISATION_REFERENCE.md), [optimisation navigation](optimisation/README.md) |
+| Execution, persistence, exact reuse and optimisation limits | [Execution reference](docs/OPTIMISATION_REFERENCE.md), [optimisation navigation](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/README.md) |
 
 Scientific ownership is defined in the [reader guide](docs/HOW_TECTONICS_IS_MADE.md#scientific-ownership-and-maintenance)
 and [module boundaries](docs/TECTONICS_PLAN.md#current-module-boundaries-and-continuation-23-september-2026).

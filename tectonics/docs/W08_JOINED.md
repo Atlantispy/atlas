@@ -70,7 +70,7 @@ latent-heat or radiogenic source. The view is a physical input to the W03/W04/W0
 owners, not a second flexure, thermal PDE or free-surface solve. Host displacement
 or replacement still requires its explicit finite-host Step 5 operation.
 
-The snapshot's [regional placement correction](../optimisation/working-snapshot-20261113/README.md#keep-regional-placement-sums-finite-through-cancellation)
+The snapshot's [regional placement correction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-regional-placement-sums-finite-through-cancellation)
 reduces the original checked thickness words once per placement mode and parcel.
 An overflowing `math.fsum` prefix replays those same immutable words in exact
 binary64 quanta, then projects once; a truly overflowing result retains the
@@ -324,7 +324,7 @@ and is refused unless a separately resolved endpoint law is supplied. Exact
 homogeneous finite-source exhaustion, including competing outlets, is supported;
 continuation beyond it is refused, never silently clamped or extrapolated.
 
-The nondefault snapshot's [donor-diagonal correction](../optimisation/working-snapshot-20261113/README.md#reduce-only-the-magmatic-donor-diagonal)
+The nondefault snapshot's [donor-diagonal correction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#reduce-only-the-magmatic-donor-diagonal)
 sums the original signed rounded coefficients once per eligible donor, preserving
 receiver/edge rows and exact held-feed exclusion. It does not settle numerical
 node-axis permutation of either propagator. The retained external 34-target

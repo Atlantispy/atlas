@@ -316,26 +316,26 @@ savings. Implementation requires the relevant owner's authority and an explicit
 source successor where identities change.
 
 - **CODE-C01 — first: share source construction and guarded publication.**
-  [Combined](../tectonics/optimisation/workbench/combined-runtime-r1/build_selection.py)
-  and [Plan39](../tectonics/optimisation/workbench/plan39/build_selection.py) repeat
-  the same construction skeleton; [Plan18](../tectonics/optimisation/workbench/plan18/build_selection.py),
-  [Plan21](../tectonics/optimisation/workbench/plan21/build_selection.py) and
-  [heat receiving](../tectonics/optimisation/workbench/plan40/heat/integration-r2/build_selection.py)
+  [Combined](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/combined-runtime-r1/build_selection.py)
+  and [Plan39](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan39/build_selection.py) repeat
+  the same construction skeleton; [Plan18](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan18/build_selection.py),
+  [Plan21](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan21/build_selection.py) and
+  [heat receiving](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/heat/integration-r2/build_selection.py)
   repeat staged publication with differing path safeguards.
   Use one source-only module under `tools`, thin versioned route descriptors,
   pure overlay composition and one guarded publication boundary. Begin with
   successor Combined/Plan39 constructors; migrate Plan21 and Plan30/S1A pins and
   source-tool bindings before retiring predecessors. Preserve ordering-sensitive
   identity encodings, public/private base provenance, authority flags and
-  [Plan22's D10 selection](../tectonics/optimisation/workbench/plan22/build_selection.py).
+  [Plan22's D10 selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan22/build_selection.py).
   Parameterise the existing constructor controls; retain route schemas, pin
   refusals, reserved/case-aliased paths, junction/symlink rejection, destination
   races, validated-byte snapshots and failed-write cleanup. Compare complete
   output membership, bytes and provenance; revalidate final publication paths.
 
 - **CODE-C02 — independently, one fully reconstructed mutation family at a time.**
-  Existing [S1 recipes](../tectonics/optimisation/pending/storage/refute/s1/make_mutants.py)
-  and [S2 recipes](../tectonics/optimisation/pending/storage/refute/s2/delta-r8/make_my_mutants.py)
+  Existing [S1 recipes](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/pending/storage/refute/s1/make_mutants.py)
+  and [S2 recipes](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/pending/storage/refute/s2/delta-r8/make_my_mutants.py)
   can generate disposable variants instead of retaining every generated copy.
   Retain necessary selected baselines, pinned recipes, shared tests and minimal
   useful results at their existing owners. Before any deletion, reconstruct the

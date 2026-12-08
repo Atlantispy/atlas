@@ -547,7 +547,7 @@ unsupported. [Keller and Suckale](https://academic.oup.com/gji/article/219/1/185
 provide the distinction between transported energy and phase-reaction energy;
 Atlas is not reproducing their full multiphase continuum model.
 
-The nondefault snapshot's [donor-diagonal correction](../../optimisation/working-snapshot-20261113/README.md#reduce-only-the-magmatic-donor-diagonal)
+The nondefault snapshot's [donor-diagonal correction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#reduce-only-the-magmatic-donor-diagonal)
 sums each donor's already-rounded rate/mass coefficients once, preserving its
 receiver/edge entries, held-feed exclusion and empty positive zero. The retained
 external control distinguishes four old values among 34 targets, while the same
@@ -574,7 +574,7 @@ thermal or structural response. [Thermodynamic tests](../../tests/test_w08_magma
 outlets, exact depletion and component/enthalpy closure. They check supplied
 processes rather than predicting volcano locations or melt-source chemistry.
 
-The [placement view](../../optimisation/working-snapshot-20261113/README.md#keep-regional-placement-sums-finite-through-cancellation)
+The [placement view](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-regional-placement-sums-finite-through-cancellation)
 keeps its rounded mass/density/area thickness words and sums them separately for
 extrusion and underplating. If an intermediate sum overflows, it replays the same
 words exactly before the original float projection; true final overflow keeps
@@ -634,7 +634,7 @@ accepts coincident material, force, boundary and surface-pressure inputs. Their
 time, frame, sampling and physical owners must agree. Changed viscosity rebuilds
 coefficients; changed force can reuse compatible geometry. It produces a
 quasi-static snapshot, not an invented path between supplied states.
-Each immutable body-force view is read once. The [same finite-word reducer](../../optimisation/working-snapshot-20261113/README.md#use-one-body-force-reduction-for-solve-and-restore)
+Each immutable body-force view is read once. The [same finite-word reducer](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#use-one-body-force-reduction-for-solve-and-restore)
 builds both staggered force fields in the working snapshot and reconciles them
 on checkpoint restore. Fresh history steps consume the prepared producer's
 result directly.
@@ -653,7 +653,7 @@ requires separate absolute reference/current equilibria. Preserving these exchan
 boundaries makes the individual methods useful together without claiming a fully
 coupled planet.
 
-Separately, the nondefault snapshot's [translated-region input helper](../../optimisation/working-snapshot-20261113/README.md#reduce-translated-mass-and-fraction-one-cell-at-a-time)
+Separately, the nondefault snapshot's [translated-region input helper](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#reduce-translated-mass-and-fraction-one-cell-at-a-time)
 works on one cohort and target cell at a time: at most256 original rounded
 intersection volumes feed separate sums of volume*density and volume/grid-volume.
 The actual thermomechanical reader receives these mass/fraction fields, without

@@ -78,7 +78,7 @@ Construction checks edge-frame geometry once and discards the temporary frame
 vectors. A public frame request returns detached arrays. Atlas and planet
 identifiers use the same ordered coordinate bytes held by the issued object.
 
-In the nondefault working snapshot, the [atlas area producer](../../optimisation/working-snapshot-20261113/atlas_tectonics/spherical_atlas.py)
+In the nondefault working snapshot, the [atlas area producer](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/atlas_tectonics/spherical_atlas.py)
 chooses the numerically lexicographically smallest original Cartesian vertex
 as each spherical ring's fan anchor. Shells and holes choose separately. This
 keeps that captured anchor when names change the ring's cyclic start, without
@@ -209,7 +209,7 @@ supplied or seeded site. Convex-hull relationships construct shared junctions an
 edges; low plate counts have explicit geometric cases. Resolved sites and seed
 provenance are retained. This supplies candidate ownership, not forces that formed
 the plates. Later new-world layout adapters make additional size/shape choices.
-The nondefault [layout generator](../../optimisation/working-snapshot-20261113/atlas_tectonics/plate_layout.py)
+The nondefault [layout generator](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/atlas_tectonics/plate_layout.py)
 uses the rounded support areas during assignment and fit, before issuing the
 final atlas. Its metrics then read the issued patch areas. Regeneration must
 therefore start before the first area-consuming assignment; an old fit or metric
@@ -481,7 +481,7 @@ column. It verifies each cell's grain/pore inventory and reconciles the initial
 thermal description with the chosen cooling model on the declared depth cells.
 Transported mixtures cannot supply missing layer order or peak-loading history.
 
-The snapshot also keeps the [pore cohort's issued catalogue representation](../../optimisation/working-snapshot-20261113/README.md#keep-w03-pore-identity-tied-to-its-issued-catalogue)
+The snapshot also keeps the [pore cohort's issued catalogue representation](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-w03-pore-identity-tied-to-its-issued-catalogue)
 after the original wet-origin checks. A same-ID, equal catalogue entry supplies
 the representation used by issuance, descriptors and save/restore; missing or
 conflicting entries still reach the original refusal. The selected signed-zero
@@ -498,7 +498,7 @@ carried by pore water remain excluded.
 In the nondefault snapshot, each column's cohort thicknesses use one `math.fsum` before the same
 fixed-plate check. W04's reference and current thickness reductions use the
 matching rule before their existing subtraction and sediment/water calculations;
-the paired [sediment-total correction](../../optimisation/working-snapshot-20261113/README.md#keep-reference-and-current-sediment-totals-on-the-same-sum)
+the paired [sediment-total correction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-reference-and-current-sediment-totals-on-the-same-sum)
 changes no thermal, compaction, load or water limit. The accepted five-cell
 comparison covers all three paired sites in both physical catalogue orders,
 including the actual wet outputs, and passes 41 comparisons; the original sums produce exactly seven predicted differences

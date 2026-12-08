@@ -463,7 +463,7 @@ moving mantle.
 **Interfaces.** A boundary may carry a simple interface resistance or a regional
 model's reaction, never both.
 
-The separate [boundary-reaction torque reader](../../optimisation/working-snapshot-20261113/README.md#sum-each-owned-reaction-torque-on-both-plate-sides)
+The separate [boundary-reaction torque reader](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#sum-each-owned-reaction-torque-on-both-plate-sides)
 forms each original rounded `R*L*cross(midpoint, traction)` product once and
 keeps left/right incidences in edge order. Finite components use restartable
 accurate reduction; exceptional components and nonplain products retain the
@@ -650,7 +650,7 @@ admitted solvers. Evolution keeps those admission choices fixed: temporary
 competition for shared memory refuses work rather than silently switching
 solver. Changed viscosity can still change the choice under the recorded rule.
 
-The retained external [selected-method refusal controls](../../optimisation/working-snapshot-20261113/README.md#refuse-an-unadmitted-selected-method)
+The retained external [selected-method refusal controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#refuse-an-unadmitted-selected-method)
 retain policy v2 and distinguish a changed admission mask from different byte
 limits with the same mask. They do not establish a new whole-interval result.
 The following timing comparison describes the earlier measured source.
@@ -795,7 +795,7 @@ few per cent. The cell keeps an allowance of up to twice that, which governs eve
 later check of its rock against its area. A rename keeps the allowance unchanged, and
 a later redraw replaces it rather than adding to it. When a trench cuts a very thin
 cell, the interval can still be refused.
-The [working snapshot](../../optimisation/working-snapshot-20261113/README.md#source-fixes-after-the-reference) accurately sums each target allowance from the same rounded donor-share, retained-source and receiver-bound terms before applying the existing rename replacement and cap. Its focused issuer/store/restore control covers a constructed rounding edge, not full remapping or real-mesh frequency.
+The [working snapshot](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#source-fixes-after-the-reference) accurately sums each target allowance from the same rounded donor-share, retained-source and receiver-bound terms before applying the existing rename replacement and cap. Its focused issuer/store/restore control covers a constructed rounding edge, not full remapping or real-mesh frequency.
 If a
 source or destination is one of the saved history's
 finite stores, the amount is taken from or added to that store in the same save,
@@ -946,7 +946,7 @@ reuse these sources and derivations, without a new literature or physical-valida
 claim. The [specialist source list](../I03_SPHERICAL_NETWORK.md#14-sources) records
 what was actually consulted.
 
-The [spatial producer and consumer](../../optimisation/working-snapshot-20261113/README.md#keep-geometric-choice-and-transported-fields-physically-paired)
+The [spatial producer and consumer](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-geometric-choice-and-transported-fields-physically-paired)
 keep each exterior cell's own canonical bounding half-spaces and sides in a
 stored shape key. Names only retrieve geometry. Equal items are deduplicated
 and encoded in sorted order; the key is local to one graph record and is not
@@ -1042,7 +1042,7 @@ three parts:
   averaged.
 
   This is the primary package's labelled cell-mean route. The composed runtime's
-  [property port](../../optimisation/composed-r2/src/atlas_tectonics/integration_properties.py)
+  [property port](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/composed-r2/src/atlas_tectonics/integration_properties.py)
   instead uses exact material traces by default; its older cell mean requires
   explicit opt-in. The composed feedback caller supplies that trace support.
   Source selections and their approximation claims must stay distinct.
@@ -1436,7 +1436,7 @@ The [reviewed controls](../../evidence/i01-basal-closure-r1.json) now connect th
 
 Neighbouring columns also exchange heat sideways. The [lateral-heat criterion](../I01_LATERAL_HEAT.md) asks how much temperature error ignoring those connections could accumulate. For a supplied whole-interval temperature contrast, it sums each contact's possible heat flow, divides by the cell's heat capacity and accumulates the result over time. It uses the conservative contact law described by [NIST FiPy](https://pages.nist.gov/fipy/en/stable/numerical/discret.html), with the mesh and monotonicity restrictions discussed by [Droniou](https://arxiv.org/html/1407.1567v1). The error inequality is derived in the Atlas method, not a published tectonic calibration. A two-cell exact solution and a small independent matrix solution check the calculation. Endpoint snapshots alone cannot supply the required bound. This selects the thermal criterion, while moving geometry and feedback from changed temperature into rock strength still need the later coupled implementation.
 
-The nondefault snapshot's [mimetic caloric reference](../../optimisation/working-snapshot-20261113/README.md#choose-the-caloric-reference-from-the-exact-physical-anchor)
+The nondefault snapshot's [mimetic caloric reference](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#choose-the-caloric-reference-from-the-exact-physical-anchor)
 uses the minimum exact physical anchor class. A tie takes exact totals of the
 represented energies and capacities and one half-even binary64 projection;
 a singleton retains native division. Both public methods and fallback targets
@@ -1445,7 +1445,7 @@ failure are preserved in the accepted successor's ordinary/boundary scope.
 The tiny tests cover the producer and early public errors, not downstream
 tiny-temperature solving or general ordering.
 
-Its [power-plane trace successor](../../optimisation/working-snapshot-20261113/README.md#reconstruct-power-plane-traces-without-choosing-a-twin)
+Its [power-plane trace successor](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#reconstruct-power-plane-traces-without-choosing-a-twin)
 preserves each exact-class member's own power relation, while a fixed third
 observer receives one Decimal80 contribution from the exact mean power and
 original coefficient. Every face's energy is still booked separately. Static
@@ -1455,7 +1455,7 @@ dies. The accepted trace and lifetime scope reuses ordinary arithmetic evidence;
 arbitrary support/mirror ordering, exhaustive resource recovery and
 joined/scientific acceptance remain open.
 
-The nondefault snapshot's [Gamma representation correction](../../optimisation/working-snapshot-20261113/README.md#preserve-the-returned-gamma-representation-at-its-readers)
+The nondefault snapshot's [Gamma representation correction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#preserve-the-returned-gamma-representation-at-its-readers)
 preserves the exact Decimal80 division's returned tuple at the public KSS
 producer and actual span/minimum readers. A sufficient unique-representation
 condition keeps the accelerated return; other singleton results use the
@@ -1466,7 +1466,7 @@ example leaves broader signal/trap/refusal parity open; no corresponding full
 public geometry/trap case was qualified. General replay cost, whole-solver
 ordering and scientific acceptance remain open.
 
-The [exact-remainder support cache](../../optimisation/working-snapshot-20261113/README.md#key-cached-heat-supports-by-the-exact-remainder)
+The [exact-remainder support cache](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#key-cached-heat-supports-by-the-exact-remainder)
 uses each cell's current Decimal remainder tuple as its key. Distinct tuples no
 longer share an entry solely because normalisation and binary64 rounding give
 the same direction. Existing certification, decomposition, fallback and funded
@@ -1652,7 +1652,7 @@ binds that manifest, the policy, complete native/helper identities and an explic
 historical root. Missing store declarations, foreign or linked roots and changed
 pins refuse before output; the selected completed-query store remains `files`.
 
-The [prepared-construction method](../../optimisation/workbench/plan02/prepared-construction-v2-r3/PREPARED_CONSTRUCTION_V2.md)
+The [prepared-construction method](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan02/prepared-construction-v2-r3/PREPARED_CONSTRUCTION_V2.md)
 keeps a fresh-v1 primary profile and a separate prepared-v2 companion when both
 entry points are needed. Profiles precede their downstream receipts, avoiding a
 hash cycle. Both construction records bind the companion explicitly; the producer
@@ -1716,7 +1716,7 @@ inside the history's limits and obey the step's own relations (for example, the 
 displacement must equal the change of width, and the work accounts must balance). Solvers
 are rebuilt from the recorded inputs, never read back as opaque objects, and a new process
 continues from the last entry without recalculating the earlier steps. The
-nondefault `tectonics/optimisation/working-snapshot-20261113` carried-predictor
+nondefault [`tectonics/optimisation/working-snapshot-20261113`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113) carried-predictor
 successor stores only the last accepted predictor, not a later
 refused trial or a complete solved stage. The snapshot checks the stored record
 when it reopens it. A cold continuation then uses the accepted column's own
@@ -1797,17 +1797,17 @@ runtime, not physical methods; the general methods they build on are in
 [W11: spend work on changed science](03-coupling-and-reliability.md#w11-spend-work-on-changed-science).
 A reader can prepare while a private producer works, but adoption waits for the
 producer's clean exit, authentication, resource checks and independent verification.
-The [interval-chain method](../../optimisation/drivers/INTERVAL_CHAIN.md#serial-reader-admission-overlap)
+The [interval-chain method](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md#serial-reader-admission-overlap)
 sets those gates and the measured time/RAM trade-off. A producer-only smoke or
 preparation overlap does not establish full-interval performance or physical acceptance.
 
 ### Compile heat certificates and observe the conservative finish
 
 The selected heat route reuses certificate work and retains the original rounding,
-precision and heat accounts. The [Plan13/14 record](../../optimisation/workbench/plans13-14/README.md)
-owns the comparisons. [Plan40 heat](../../optimisation/workbench/plan40/heat/FINDINGS.md)
+precision and heat accounts. The [Plan13/14 record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans13-14/README.md)
+owns the comparisons. [Plan40 heat](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/heat/FINDINGS.md)
 selects C3 and forward-only C8 while excluding C13; its
-[receiving integration](../../optimisation/workbench/plan40/heat/integration-r2/README.md)
+[receiving integration](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/heat/integration-r2/README.md)
 does not establish runtime admission, old-checkpoint migration or whole-interval benefit.
 
 The first heat certificate takes the matrix sizes, column support and observation
@@ -1840,7 +1840,7 @@ operands also prove sufficient MPFR exponent range through the inverse-defect
 test. Other rungs execute normally. The original rank and target-compatibility
 calculation still decides whether to expand again.
 
-The later [small-cell finite-volume heat rule](../../optimisation/working-snapshot-20261113/README.md#blend-high-order-heat-rows-by-cell-capacity)
+The later [small-cell finite-volume heat rule](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#blend-high-order-heat-rows-by-cell-capacity)
 uses two-point rows where a cell cannot support its fitted row. A capacity-to-low-
 conductance ratio blends between 100 and 10,000; a capacity guard of 1,000 further
 limits the fitted share. Both owners use the same final face flux. The original
@@ -1875,10 +1875,10 @@ reads and conversions are removed.
 
 ### Reduce repeated pressure arithmetic while preserving certified bounds
 
-The [Plan40 pressure route](../../optimisation/workbench/plan40/pressure/FINDINGS.md)
+The [Plan40 pressure route](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/pressure/FINDINGS.md)
 reuses bounded worker-local calculations where admitted and retains the original
 fallback, directed bounds and resource controls. Its
-[runtime selection](../../optimisation/workbench/plan40/pressure/implementation/runtime/README.md)
+[runtime selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/pressure/implementation/runtime/README.md)
 does not establish a changed default, whole-interval benefit or scientific acceptance.
 The force-trace, traction, pressure and balance steps reuse geometry, projections,
 the pressure product of the same iterate, residuals and response facts. On the
@@ -1904,11 +1904,11 @@ full-jet fallback.
 
 ### Choose rolling geometry workers from an authenticated parent
 
-The [Plan16 selection](../../optimisation/workbench/plan16/README.md) sets a successor's
+The [Plan16 selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan16/README.md) sets a successor's
 worker ceiling from authenticated parent measurements and resource limits. Its sampled
 geometry proof and timing are component evidence, not whole-interval performance.
 
-In the [working snapshot](../../optimisation/working-snapshot-20261113/README.md#attribute-kept-worker-rss-to-the-batch-it-served), a kept worker stamps its post-collection memory report with the batch it served. The parent uses RSS only from that batch; an older report leaves RSS unknown and invokes the existing recycle rule. Live monitoring and thresholds are unchanged. The stale-report and serve controls cover this route with its timing marks retained.
+In the [working snapshot](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#attribute-kept-worker-rss-to-the-batch-it-served), a kept worker stamps its post-collection memory report with the batch it served. The parent uses RSS only from that batch; an older report leaves RSS unknown and invokes the existing recycle rule. Live monitoring and thresholds are unchanged. The stale-report and serve controls cover this route with its timing marks retained.
 
 A cold root computes its initial component measurements in serial order, with optional
 batches running ahead. A finished worker can take another batch once the parent has
@@ -1921,7 +1921,7 @@ skip initial measurements, so this reuse has zero IV2 saving.
 
 ### Look ahead across supports to keep endpoint workers busy
 
-[Plan18](../../optimisation/workbench/plan18/README.md) allows bounded endpoint
+[Plan18](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan18/README.md) allows bounded endpoint
 lookahead while retaining serial adoption order, resource admission and refusal on
 mismatched inputs. Its timing comes from a detached endpoint replay, not a run of
 the integrated successor or a whole interval.
@@ -1939,9 +1939,9 @@ owns admission and adoption.
 
 ### Retain only plain support headers on the compact route
 
-[Plan18](../../optimisation/workbench/plan18/README.md) retains charged plain headers
+[Plan18](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan18/README.md) retains charged plain headers
 instead of live field exports and records the carrier accounting and its limitations.
-The later [combined selection](../../optimisation/workbench/combined-runtime-r1/README.md)
+The later [combined selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/combined-runtime-r1/README.md)
 adds a separate per-partition carrier allowance while keeping transient reads and
 exports in the fixed budget. Whole-run and machine guards still apply; a capacity
 projection does not prove that a larger interval will complete.
@@ -1956,9 +1956,9 @@ at every issue, and older views without a proof slot hash every time.
 
 ### Choose heat reconstruction workers and prepare exact geometry proofs
 
-[Plan15](../../optimisation/workbench/plan15/README.md) records the bounded worker
+[Plan15](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan15/README.md) records the bounded worker
 comparison and its time/RAM trade-off; the global default remains six.
-[Plan17](../../optimisation/workbench/plan17/README.md) records exact geometry
+[Plan17](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan17/README.md) records exact geometry
 proofs and their resource and identity boundaries. Neither establishes a
 whole-interval speed-up or new physical acceptance.
 
@@ -1977,7 +1977,7 @@ cells by exact interior point. It maps the result back to the issued order
 before the existing finish. Both the initial support shell and the full
 ranking break equal squared distances by exact point, then by input position.
 
-In the [later r5 reconstruction](../../optimisation/working-snapshot-20261113/README.md#blend-high-order-heat-rows-by-cell-capacity),
+In the [later r5 reconstruction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#blend-high-order-heat-rows-by-cell-capacity),
 each face requiring a moment goes through the polygon checks in the shared
 face routine. This includes prescribed-power faces. Workers and their local
 fallback keep the validation and moment counts. The completed reconstruction
@@ -2062,7 +2062,7 @@ the target already supplied by its caller.
 
 ### Order moving-face and interface proofs by their geometry
 
-The later [moving-moment prototype](../../optimisation/working-snapshot-20261113/README.md#order-moving-moment-and-zero-proofs-by-their-exact-geometry)
+The later [moving-moment prototype](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#order-moving-moment-and-zero-proofs-by-their-exact-geometry)
 orders active edges, clipping planes and cone-proof candidates by their exact
 constraint numbers and signs. Fixed planes, rotating normals, snapshot rotations
 and fan-adjacent ray paths keep their stored physical meaning. Names and caller
@@ -2188,40 +2188,40 @@ build. If worker installation fails, `_compiled_leaf_factory` is cleared to
 
 ### Refine only the geometric bounds that need it
 
-[Plan19](../../optimisation/workbench/plan19/README.md) uses tighter bounds and an
+[Plan19](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan19/README.md) uses tighter bounds and an
 alternate quadrature axis in supported cases, preserving directed enclosures,
 resource refusals and ownership. Its comparisons are component results with
 memory trade-offs, not full-interval measurements.
 
 ### Save diagnostic operands without changing their logical identity
 
-[Plan20](../../optimisation/workbench/plan20/README.md) stores bounded, lossless
+[Plan20](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan20/README.md) stores bounded, lossless
 captures while preserving raw-byte identity and supporting existing gzip records.
 Its measurements and prepared-entry checks have narrower scope than full prepared
-execution. The [combined selection](../../optimisation/workbench/combined-runtime-r1/README.md)
+execution. The [combined selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/combined-runtime-r1/README.md)
 records capture reservation and entry wiring; fold and installed delivery remain
 separate. Historical captures and checkpoints are not silently rebound.
 
-The optional [heat finish recorder](../../optimisation/working-snapshot-20261113/README.md#keep-the-heat-finish-inputs-for-diagnostic-replay)
+The optional [heat finish recorder](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-the-heat-finish-inputs-for-diagnostic-replay)
 keeps the original incidence values and order supplied by the finish inputs.
 The geometry constructors establish the signs. Replay validates the saved inputs
 before comparing the result with stored enthalpy and temperature.
 
 ### Read only the carried-start fields a spatial operation needs
 
-[Plan21](../../optimisation/workbench/plan21/README.md) selects lazy field reads
+[Plan21](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan21/README.md) selects lazy field reads
 with bounded whole-row fallback, preserving the original physical values,
 refusals and resource contracts. Component comparisons do not establish final
 source parity or whole-interval performance.
 
 ### Keep read ownership and incomplete diagnostics correct
 
-[S1A](../../optimisation/workbench/plan30/s1a/README.md) owns reader-handle lifetime;
-[Tier1](../../optimisation/workbench/plan31/tier1/README.md) preserves incomplete
-query classifications. The [combined gate](../../optimisation/workbench/plan22/gate/README.md)
+[S1A](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan30/s1a/README.md) owns reader-handle lifetime;
+[Tier1](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/tier1/README.md) preserves incomplete
+query classifications. The [combined gate](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan22/gate/README.md)
 passed within its declared S3/L3/S1A scope and rejects missing test coverage or
 failed child exits. It does not qualify the final private generation or authorise
-an interval. [Plan21](../../optimisation/workbench/plan21/README.md) records the
+an interval. [Plan21](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan21/README.md) records the
 selected B route, the inherited SQLite text-length limitation and the uncertain,
 not-enabled A1 result.
 
@@ -2235,7 +2235,7 @@ Array-bearing ports and the spherical network use the same ordered descriptors
 and C-order payload bytes. The heat worker reaches clone selection with its
 standalone encoder, then loads the selected package.
 
-The separate [rigid-support identity rule](../../optimisation/working-snapshot-20261113/README.md#keep-funding-out-of-rigid-support-identifiers)
+The separate [rigid-support identity rule](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-funding-out-of-rigid-support-identifiers)
 keeps funding as provenance while omitting it from the wall support and
 `PreparedExteriorOwner` cell hashes. The grid cells, trajectory or source
 key/layer/exclusions still define those identifiers. This leaves the spatial
@@ -2253,9 +2253,9 @@ The parent does not hash again the inputs it has held since launch, the worker d
 not repeat the parent's carry check, a one-job worker decodes its binding once, and
 a request is compared through the token encoded at dispatch.
 
-The [working snapshot](../../optimisation/working-snapshot-20261113/README.md#keep-the-loaded-heat-inventory-independent-of-recognised-home-paths) maps recognised package and interpreter path constants into their own relative namespaces when constructing the loaded heat inventory. File opening still uses the original constants; unknown absolute paths keep their spelling. Controlled two-home imports agree on the inventory. This affects loaded identities, and supplies no new physical or whole-chain result.
+The [working snapshot](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-the-loaded-heat-inventory-independent-of-recognised-home-paths) maps recognised package and interpreter path constants into their own relative namespaces when constructing the loaded heat inventory. File opening still uses the original constants; unknown absolute paths keep their spelling. Controlled two-home imports agree on the inventory. This affects loaded identities, and supplies no new physical or whole-chain result.
 
-[Plan39](../../optimisation/workbench/plan39/README.md) sets the selected Release
+[Plan39](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan39/README.md) sets the selected Release
 policy's publication, source-lifetime and worker-identity checks. Release remains
 non-default; dependency promotion, runner/fold/desktop wiring, measured peaks and
 packaged parity remain outstanding. The policy changes neither the physical model

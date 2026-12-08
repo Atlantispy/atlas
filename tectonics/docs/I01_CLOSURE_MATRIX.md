@@ -40,7 +40,7 @@ mirror is [i01_closure_matrix_v1.json](../cases/i01_closure_matrix_v1.json).
   additional force, heat and finite-strain behaviours without widening each old
   control's scope.
 - **Selected fixture specifications.** Plan39's retained
-  [source map](../optimisation/workbench/plan39/SOURCE-MAP.json)
+  [source map](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan39/SOURCE-MAP.json)
   (entries 420/421/422) selects `I01_SEPARATION_DECISION.md`,
   `I01_SEPARATION_FEASIBILITY.md` and `I01_SEPARATION_LAW.md` as runtime
   `_fixtures/docs` payloads with exact source

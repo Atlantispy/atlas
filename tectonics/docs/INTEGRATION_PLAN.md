@@ -116,7 +116,7 @@ Entry points are the [coding route map](../../docs/CODING_SAFETY.md#1-choose-the
 [causal-generation diagnosis](NEW_WORLD_LAYOUT.md#causal-generation-diagnosis-and-replacement-design).
 This inventory is not a fresh acceptance run of those components.
 
-The [review snapshot method record](../optimisation/working-snapshot-20261113/README.md#source-fixes-after-the-reference)
+The [review snapshot method record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#source-fixes-after-the-reference)
 covers a separate assembly route and its published producer and reader
 contracts. Joined qualification follows those selected producers and readers
 from an admissible checkpoint through the actual driver. Use the

@@ -28,7 +28,7 @@ stored descriptors; selecting the issued representative keeps the issuer,
 descriptor, save and restore identities aligned. An absent or conflicting
 catalogue entry retains the original downstream refusal. Physical inputs,
 accounts and the paired thickness correction are unchanged; the
-[accepted local identity scope](../optimisation/working-snapshot-20261113/README.md#keep-w03-pore-identity-tied-to-its-issued-catalogue)
+[accepted local identity scope](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-w03-pore-identity-tied-to-its-issued-catalogue)
 does not establish universal upstream naming or scientific acceptance.
 
 Initial thermal reconciliation checks the named source cooling history, epoch,
@@ -70,7 +70,7 @@ are measured below the sediment top; they are not another isostatic displacement
 
 The nondefault snapshot's prepared cohort-order correction totals each column's original thicknesses
 with one fsum before the same fixed-plate check. It is paired with W04's
-reference/current bulk sums; no limit changes. Its [source and coverage scope](../optimisation/working-snapshot-20261113/README.md#keep-reference-and-current-sediment-totals-on-the-same-sum)
+reference/current bulk sums; no limit changes. Its [source and coverage scope](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-reference-and-current-sediment-totals-on-the-same-sum)
 records independent acceptance of all three paired sites and the complete
 selected five-cell comparison in both physical catalogue orders. The fixed
 case passes all 41 comparisons; the original sums show exactly seven

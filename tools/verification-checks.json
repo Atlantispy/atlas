@@ -94,7 +94,7 @@
       "classification": "UNDETERMINED",
       "classification_reason": "The original path shared validation with public raw input. This removed use is local to already owned state. Raw input and persisted restore each retain a required boundary.",
       "classification_refs": [
-        "tectonics/optimisation/working-snapshot-20261113/README.md#carry-the-accepted-endpoint-predictor-across-a-restart",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#carry-the-accepted-endpoint-predictor-across-a-restart",
         "tectonics/docs/I02_COMMON_STATE.md#9-the-package-owned-solver-i022a-and-its-continuation-i022b",
         "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
       ],
@@ -116,7 +116,7 @@
       ],
       "evidence": [
         "tectonics/docs/I02_COMMON_STATE.md#9-the-package-owned-solver-i022a-and-its-continuation-i022b",
-        "tectonics/optimisation/working-snapshot-20261113/README.md#carry-the-accepted-endpoint-predictor-across-a-restart",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#carry-the-accepted-endpoint-predictor-across-a-restart",
         "tectonics/docs/I02_WORKFLOW.md#5-saving-reopening-and-continuing"
       ],
       "retirement_basis": "Both callers of the endpoint core were reviewed. Issued state supplies immutable arrays and the ordered accounts and diagnostics. The endpoint core solves once with the same deadline.",
@@ -157,7 +157,7 @@
       "evidence": [
         "tectonics/docs/I02_COMMON_STATE.md#9-the-package-owned-solver-i022a-and-its-continuation-i022b",
         "tectonics/docs/I02_WORKFLOW.md#5-saving-reopening-and-continuing",
-        "tectonics/optimisation/working-snapshot-20261113/README.md#carry-the-accepted-endpoint-predictor-across-a-restart"
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#carry-the-accepted-endpoint-predictor-across-a-restart"
       ]
     },
     {
@@ -288,7 +288,7 @@
         "tectonics/tests/test_thermochemical_delivery_r4_2.py",
         ".claude/agents/atlas-lead.md",
         ".github/PULL_REQUEST_TEMPLATE.md",
-        "tectonics/optimisation/drivers/INTERVAL_CHAIN.md",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md",
         "AGENTS.md",
         "docs/ATLAS_ROADMAP.md#assessed-code-consolidation",
         "docs/ATLAS_ROADMAP.md#delivery-order-with-the-i-modules",
@@ -296,7 +296,7 @@
         "tectonics/docs/I01_CLOSURE_MATRIX.md",
         "tectonics/cases/i01_closure_matrix_v1.json",
         "docs/CODING_SAFETY.md#legacy-document-and-format-bindings",
-        "tectonics/optimisation/README.md"
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/README.md"
       ]
     },
     {
@@ -550,14 +550,14 @@
       "affected_by": [
         "tectonics/tests/test_plan05_publication.py",
         "tectonics/tests/test_plan04_publication.py",
-        "tectonics/optimisation/workbench/plan05/SOURCE-MAP.json",
-        "tectonics/optimisation/MANIFEST.json"
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan05/SOURCE-MAP.json",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/MANIFEST.json"
       ],
       "evidence": [
         "tectonics/tests/test_plan05_publication.py",
         "tectonics/tests/test_plan04_publication.py",
-        "tectonics/optimisation/workbench/plan05/SOURCE-MAP.json",
-        "tectonics/optimisation/MANIFEST.json"
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan05/SOURCE-MAP.json",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/MANIFEST.json"
       ]
     },
     {
@@ -575,7 +575,7 @@
       "classification": "UNDETERMINED",
       "classification_reason": "The original shared validator covered immediately produced results and required checkpoint reconciliation. This record identifies only the removed fresh invocation. Checkpoint restore has its own requirement entry.",
       "classification_refs": [
-        "tectonics/optimisation/working-snapshot-20261113/README.md#use-one-body-force-reduction-for-solve-and-restore",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#use-one-body-force-reduction-for-solve-and-restore",
         "tectonics/docs/EVOLVING_MECHANICS.md#recovery-and-optimisation",
         "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
       ],
@@ -596,7 +596,7 @@
         "A new boundary between producer and result consumption"
       ],
       "evidence": [
-        "tectonics/optimisation/working-snapshot-20261113/README.md#use-one-body-force-reduction-for-solve-and-restore",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#use-one-body-force-reduction-for-solve-and-restore",
         "tectonics/docs/EVOLVING_MECHANICS.md#recovery-and-optimisation",
         "tectonics/docs/how-it-works/02-tectonic-processes.md#join-regimes-and-exchange-evolving-mechanical-inputs"
       ],
@@ -618,7 +618,7 @@
       "classification_reason": "A stored result crosses the recovery boundary and must match the admitted inputs before reuse.",
       "classification_refs": [
         "tectonics/docs/EVOLVING_MECHANICS.md#recovery-and-optimisation",
-        "tectonics/optimisation/working-snapshot-20261113/README.md#use-one-body-force-reduction-for-solve-and-restore"
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#use-one-body-force-reduction-for-solve-and-restore"
       ],
       "execution": {
         "stages": [
@@ -638,7 +638,7 @@
       ],
       "evidence": [
         "tectonics/docs/EVOLVING_MECHANICS.md#recovery-and-optimisation",
-        "tectonics/optimisation/working-snapshot-20261113/README.md#use-one-body-force-reduction-for-solve-and-restore",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#use-one-body-force-reduction-for-solve-and-restore",
         "tectonics/docs/how-it-works/02-tectonic-processes.md#join-regimes-and-exchange-evolving-mechanical-inputs"
       ]
     },
@@ -748,12 +748,12 @@
       "on_failure": "unittest failure reports unsupported publication integrity. Existing baseline failures remain failures; they are not repaired by changing unrelated navigation or repinning evidence.",
       "affected_by": [
         "tectonics/tests/test_plan04_publication.py",
-        "tectonics/optimisation/workbench/plan04/SOURCE-MAP.json",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan04/SOURCE-MAP.json",
         "Changed published document bytes"
       ],
       "evidence": [
         "tectonics/tests/test_plan04_publication.py",
-        "tectonics/optimisation/workbench/plan04/SOURCE-MAP.json"
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan04/SOURCE-MAP.json"
       ]
     },
     {
@@ -770,7 +770,7 @@
       "classification": "DEBUG_ONLY",
       "classification_reason": "The selected recorder receives geometry-owned incidence signs through the finish input builder. The prior gate checked an invariant of that producer.",
       "classification_refs": [
-        "tectonics/optimisation/working-snapshot-20261113/README.md#keep-the-heat-finish-inputs-for-diagnostic-replay",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-the-heat-finish-inputs-for-diagnostic-replay",
         "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
       ],
       "execution": {
@@ -790,7 +790,7 @@
         "A new caller boundary for external input"
       ],
       "evidence": [
-        "tectonics/optimisation/working-snapshot-20261113/README.md#keep-the-heat-finish-inputs-for-diagnostic-replay",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-the-heat-finish-inputs-for-diagnostic-replay",
         "tectonics/docs/how-it-works/06-physical-integration.md#save-diagnostic-operands-without-changing-their-logical-identity"
       ],
       "retirement_basis": "Source and caller review traced the original signs to the geometry constructors and the sole finish input builder. Faithful encoding, booking and replay input checks have their existing boundaries.",
@@ -826,18 +826,18 @@
       "on_failure": "unittest failure reports unsupported publication integrity. Existing baseline failures remain failures; they are not repaired by changing unrelated navigation or repinning evidence.",
       "affected_by": [
         "tectonics/tests/test_plan06_publication.py",
-        "tectonics/optimisation/workbench/plan06/SOURCE-MAP.json",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan06/SOURCE-MAP.json",
         "Changed published document bytes"
       ],
       "evidence": [
         "tectonics/tests/test_plan06_publication.py",
-        "tectonics/optimisation/workbench/plan06/SOURCE-MAP.json"
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan06/SOURCE-MAP.json"
       ]
     },
     {
       "id": "atlas.publication.document-inventories",
       "purpose": "Current document publication maps match edited prose and membership while selected implementation payloads and original source/evidence identities remain unchanged. Historical export document rows keep their original snapshot scope. Changed receipt-bound method prose is classified honestly as historical, with register/mirror agreement and preserved receipt bytes; unchanged current records retain their original bindings.",
-      "module": "tectonics/optimisation/MANIFEST.json and affected public document maps; tectonics/evidence/current-evidence.json; tectonics/cases/i01_closure_matrix_v1.json",
+      "module": "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/MANIFEST.json and affected public document maps; tectonics/evidence/current-evidence.json; tectonics/cases/i01_closure_matrix_v1.json",
       "process": "Documentation consolidation and source publication qualification",
       "entry_point": "Owner comparison of each changed JSON row to its parent Git blob, retained/deleted document set and SHA-256 of actual Git-normalised publication bytes",
       "owner": "Atlas documentation/publication owner",
@@ -871,12 +871,12 @@
         "Current-publication versus historical-export role of documentary hash rows"
       ],
       "evidence": [
-        "tectonics/optimisation/MANIFEST.json",
-        "tectonics/optimisation/workbench/plan02/SOURCE-MAP.json",
-        "tectonics/optimisation/workbench/plan04/SOURCE-MAP.json",
-        "tectonics/optimisation/workbench/plan05/SOURCE-MAP.json",
-        "tectonics/optimisation/workbench/plan06/SOURCE-MAP.json",
-        "tectonics/optimisation/workbench/plan40/pressure/PUBLICATION.json",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/MANIFEST.json",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan02/SOURCE-MAP.json",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan04/SOURCE-MAP.json",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan05/SOURCE-MAP.json",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan06/SOURCE-MAP.json",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/pressure/PUBLICATION.json",
         "tectonics/evidence/current-evidence.json",
         "tectonics/cases/i01_closure_matrix_v1.json"
       ]
@@ -960,9 +960,9 @@
       ],
       "evidence": [
         "shared_generator/engine/build_terrain_reference.py",
-        "tectonics/optimisation/docs/release/fold/r4/run_trace_r4.sh",
-        "tectonics/optimisation/workbench/composed-checks/w4r_probe_overhead.py",
-        "tectonics/optimisation/workbench/probes/step9/claude-20261016/heat_control_on_frozen.py",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/docs/release/fold/r4/run_trace_r4.sh",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/composed-checks/w4r_probe_overhead.py",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/probes/step9/claude-20261016/heat_control_on_frozen.py",
         "tectonics/evidence/current-evidence.json"
       ]
     },
@@ -1204,7 +1204,7 @@
       "classification": "DEBUG_ONLY",
       "classification_reason": "The assertion checked coverage of the producer's loop. Actual polygon and moment work belongs to the shared face routine.",
       "classification_refs": [
-        "tectonics/optimisation/working-snapshot-20261113/README.md#blend-high-order-heat-rows-by-cell-capacity",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#blend-high-order-heat-rows-by-cell-capacity",
         "tectonics/docs/how-it-works/06-physical-integration.md#choose-heat-reconstruction-workers-and-prepare-exact-geometry-proofs",
         "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
       ],
@@ -1225,7 +1225,7 @@
         "Polygon or moment ownership and accounting"
       ],
       "evidence": [
-        "tectonics/optimisation/working-snapshot-20261113/README.md#blend-high-order-heat-rows-by-cell-capacity",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#blend-high-order-heat-rows-by-cell-capacity",
         "tectonics/docs/how-it-works/06-physical-integration.md#choose-heat-reconstruction-workers-and-prepare-exact-geometry-proofs"
       ],
       "retirement_basis": "Source review followed the shared face routine through worker and fallback paths. Each non-two-point face performs the actual validation and moment work, including prescribed-power faces. The earlier r1 route has its own source.",
@@ -1384,7 +1384,7 @@
       "classification": "QUALIFICATION_ONLY",
       "classification_reason": "Selected process launch and identity qualification outside ordinary simulation.",
       "classification_refs": [
-        "tectonics/optimisation/drivers/INTERVAL_CHAIN.md"
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md"
       ],
       "execution": {
         "stages": [

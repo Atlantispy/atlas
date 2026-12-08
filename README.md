@@ -154,7 +154,7 @@ Bootstrap refuses an existing environment rather than overwriting it. Changes to
 | [`shared_generator/engine/`](shared_generator/engine/) | Retained shared generator builders, contracts, validators and export tools. |
 | [`development/`](development/) | Public development package, environment/profile declarations and small fixtures. |
 | [`tectonics/`](tectonics/README.md) | Native tectonics package: usage, commands and navigation to scientific methods, tests, tools, cases and source-bound evidence. |
-| [`tectonics/optimisation/`](tectonics/optimisation/README.md) | Optimisation methods, plan navigation and retained source selections; delivery status remains in current state. |
+| [`tectonics/optimisation/`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/README.md) | Retired from this branch (#111): historical optimisation methods, plan records and source selections, pinned at the last commit that held them. Delivery status remains in current state. |
 | [`desktop/`](desktop/README.md) | Windows Electron build of the Atlas UI and its tectonics backend (unsigned development build; a rebuild needs the UI owner's snapshot, which is not in this repository). |
 | [`tectonics/requirements/`](tectonics/requirements/) | [Windows tectonics environment pins and metadata checks](docs/TECTONICS_ENVIRONMENT.md), distinct from the offline public-component environment and exact native restart identity. |
 | [`tools/`](tools/) and [`tests/`](tests/) | Development entry point, repository checks and focused tooling tests. |

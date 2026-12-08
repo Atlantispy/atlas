@@ -320,7 +320,7 @@ booked twice and the retained `1e-8` warm/cold parity contract. Its public
 persistence tests continue to exercise that v1 route.
 
 The predictor/schema/restore changes below belong only to the separate
-`tectonics/optimisation/working-snapshot-20261113` implementation, pairing its
+[`tectonics/optimisation/working-snapshot-20261113`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113) implementation (retired in #111), pairing its
 evolution, state, ledger and clock modules. They do not replace the canonical
 route or migrate its tests.
 

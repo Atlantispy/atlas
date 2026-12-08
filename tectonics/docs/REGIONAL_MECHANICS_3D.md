@@ -643,7 +643,7 @@ part of the identity. To continue a run, pass its recorded `mechanics_method`
 and use a budget supporting the same admission choices. States from before
 this change are refused because the package's execution identity changed.
 
-The [selected-method refusal correction](../optimisation/working-snapshot-20261113/README.md#refuse-an-unadmitted-selected-method)
+The [selected-method refusal correction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#refuse-an-unadmitted-selected-method)
 keeps POLICY v2 and both admitted-method booleans in the auto plan identity.
 Three retained external controls refuse a selected method
 when only the other fits, refuse a saved state reopened under a changed mask

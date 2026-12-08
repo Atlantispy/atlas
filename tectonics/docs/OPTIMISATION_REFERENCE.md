@@ -332,19 +332,19 @@ are exact. This does not rebind or overwrite historical checkpoints/evidence.
 
 The bounded combined-start benchmark had an independent historical source boundary: the retired combined-start benchmark (`source_audit`) required detached base `49c6603fad2ed9a92f6f2a302037dd425f154c3c`, exact source membership and exact runner/case/project/reference bytes, including this document. Later reference edits do not qualify that benchmark or authorise repinning it.
 
-The [working snapshot](../optimisation/working-snapshot-20261113/README.md#source-fixes-after-the-reference)
+The [working snapshot](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#source-fixes-after-the-reference)
 records the producer and reader changes published on the review branch.
 Qualification of the assembled route binds the selected source composition,
 the issued runtime package and the proposed Git tree separately. Bind the
 actual driver, interpreter and saved state to that route. The
-[graph and mesh producer](../optimisation/working-snapshot-20261113/README.md#keep-geometric-choice-and-transported-fields-physically-paired)
+[graph and mesh producer](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-geometric-choice-and-transported-fields-physically-paired)
 changes the initial mesh record before the interval graph. Use the latest
 compatible stored state for the first affected operation. A prefix that
 depends on the previous mesh cannot supply the changed root.
 
 A comparison across source or method changes pairs physical records and
 declares the expected field presence, changed quantities and their producing
-members. The [small-cell heat method](../optimisation/working-snapshot-20261113/README.md#blend-high-order-heat-rows-by-cell-capacity)
+members. The [small-cell heat method](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#blend-high-order-heat-rows-by-cell-capacity)
 keeps its measured cross-method differences separate from its own-input replay.
 An equal-input restart comparison uses one issued package in both arms and
 checks complete stored values and order, including the sign of zero. Component
@@ -642,7 +642,7 @@ algorithm change is introduced here.
 
 **Evaluated feasibility; NOT BUILT OR WIRED.** This is the 16 October 2026 scoped decision, not authority to reopen work. Cross-query keys repeat often, but the projected endpoint saving is small, interface saving zero, and exact record preservation makes hooks invasive. Every cache saving below is an unmeasured upper bound, not an achieved speed-up. Storage would own the cache/quota; geometry would own the hook at the existing per-query reuse site.
 
-Historical source locators use G=geometry-growth-r1; RC1=composed-r1/runtime-src/atlas_tectonics, W6=T/gg/workers6-r6/atlas_tectonics, DG=integration_differential_geometry.py. These private composition names/line numbers identify the inspected source, not a runnable public source selection. The retained [key-census script](../optimisation/workbench/geometry-growth-r1/scripts/wp11_key_census.py) processes JSON without importing runtime or executing geometry; original evidence identifiers remain below.
+Historical source locators use G=geometry-growth-r1; RC1=composed-r1/runtime-src/atlas_tectonics, W6=T/gg/workers6-r6/atlas_tectonics, DG=integration_differential_geometry.py. These private composition names/line numbers identify the inspected source, not a runnable public source selection. The retained [key-census script](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/geometry-growth-r1/scripts/wp11_key_census.py) processes JSON without importing runtime or executing geometry; original evidence identifiers remain below.
 
 #### Candidate facts and exact operands
 
@@ -1462,7 +1462,7 @@ The inspected private_heat_forward_kernel_r13 (r12/r13 issuer kernel) runs LOW.s
 
 That first acceptable vector is not a unique canonical solution. A prior-interval start or lower-precision HIGH factor changes the accepted Decimal80 vector; its temperature/energy/face-flux strings feed FINISH and change certified ledger values. refinements/residual_history are not themselves certified (r9 IV1 scan found neither); the incompatibility concerns accepted values, not optional diagnostic metadata. Changed geometry/conductance makes a new matrix every interval, so factors cannot carry across intervals.
 
-A genuine W4 owner/transport/mesh probe (236 cells, 832 faces; layout g13l0; read-only hook on both solve returns) passes the same-call control. [Retained probe](../optimisation/workbench/probes/step8/claude-20261015/wp25_iteration_counts.py); original result identifiers wp25-iteration-counts-w4.json and wp25-control-w4.json are not bundled runtime evidence here.
+A genuine W4 owner/transport/mesh probe (236 cells, 832 faces; layout g13l0; read-only hook on both solve returns) passes the same-call control. [Retained probe](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/probes/step8/claude-20261015/wp25_iteration_counts.py); original result identifiers wp25-iteration-counts-w4.json and wp25-control-w4.json are not bundled runtime evidence here.
 
 | Solve | Corrections after start | Complete solve | Factor | L+U nonzeros |
 | --- | ---: | ---: | ---: | ---: |
@@ -2918,7 +2918,7 @@ and [psutil process-memory APIs](https://psutil.readthedocs.io/en/latest/).
 
 ### Later endpoint lookahead and geometry/capture selections
 
-The [Plan18 method record](../optimisation/workbench/plan18/README.md) covers four
+The [Plan18 method record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan18/README.md) covers four
 changes:
 - one or two endpoint workers compute across supports, under the scheduler's
   configurable defaults of 512 jobs and 4,096 requests;
@@ -2936,10 +2936,10 @@ interval. The integrated route's evidence is its closure proofs and focused
 tests. Larger-interval capacity under that predecessor's 256 MiB retained cap
 remains open; later combined-source selection has its own paid carrier/support
 allowance and is not bounded by this predecessor-only forecast. The
-[endpoint owner](../optimisation/workbench/plan18/README.md) distinguishes those
+[endpoint owner](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan18/README.md) distinguishes those
 routes. No new research or scientific acceptance is claimed.
 
-The [Plans19–20 source selection](../optimisation/README.md#plans19-20-source-selection)
+The [Plans19–20 source selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/README.md#plans19-20-source-selection)
 combines two accepted geometry changes and the accepted S2 r9 capture helpers,
 preserving later heat/worker choices. The reader chapter explains
 [bounded geometry refinement](how-it-works/06-physical-integration.md#refine-only-the-geometric-bounds-that-need-it)

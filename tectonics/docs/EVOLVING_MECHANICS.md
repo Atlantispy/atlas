@@ -74,7 +74,7 @@ duplicated across force, load and boundary inputs; total gravity has at most one
 owner. These are declared producer contracts, not an inference that two differently
 named physical effects are genuinely independent.
 
-The nondefault snapshot's [force-reduction correction](../optimisation/working-snapshot-20261113/README.md#use-one-body-force-reduction-for-solve-and-restore)
+The nondefault snapshot's [force-reduction correction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#use-one-body-force-reduction-for-solve-and-restore)
 reads the immutable block views once and sums each staggered entry's original
 rounded words. It uses the same shared finite-sum helper as regional emplacement:
 ordinary `fsum` first, then at most one complete same-word replay only on prefix

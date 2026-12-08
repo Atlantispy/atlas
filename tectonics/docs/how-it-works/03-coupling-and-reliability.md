@@ -229,19 +229,19 @@ attention. Per-record rules apply only when their declared preconditions hold.
 
 A changed field-level refusal calls for review. The stage rule is stricter for
 an attributed resource stop in the width arm or a width-gate flip: these fail.
-The [N9 method and limits](../../optimisation/workbench/plan04/README.md) own the
+The [N9 method and limits](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan04/README.md) own the
 specific rules, source and decoder bindings, diagnostics, fault controls and
 remaining proof requirements. Static and synthetic checks are not a scientific
 replay or proof of every downstream field.
 
 The guarded width successor reduces selected integer widths using outward
 rounding and preserved axis and budget checks. Its [bounded results and
-limits](../../optimisation/workbench/plan04/BOUNDED-WIDTH.md) include increased
+limits](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan04/BOUNDED-WIDTH.md) include increased
 sampled memory and unchanged fixed heat inputs; they do not establish a heat
 solution, full coupled propagation or a whole-run speedup. Runtime reader tables
 and the continuation gate remain required.
 
-The [working snapshot's graph and transport route](../../optimisation/working-snapshot-20261113/README.md#keep-geometric-choice-and-transported-fields-physically-paired)
+The [working snapshot's graph and transport route](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-geometric-choice-and-transported-fields-physically-paired)
 gives each exterior row a shape key from its own bounding geometry. The
 graph's measurement copies omit selected effort counts, and the initial mesh
 record omits the count of witness refinement rounds. The retained geometry,
@@ -380,7 +380,7 @@ data, schema, input and stored-record checks are unchanged. Retained historical
 evidence hashes and the inventory pins that admit external evidence are data
 checks, not code checks.
 
-The [explicit final source constructor](../../optimisation/workbench/plan31/final/README.md#explicit-construction-and-data-boundary)
+The [explicit final source constructor](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md#explicit-construction-and-data-boundary)
 can select a manifest-bound fixture route. It authenticates the selected manifest
 with its SHA-256 at context entry, then retains those exact immutable bytes. Each
 subsequent fixture-identity lookup opens the manifest afresh and compares all its
@@ -442,7 +442,7 @@ its recorded version and build string and not by its bytes.
 
 ### Check retained state before reopening
 
-The [Plan26 component](../../optimisation/workbench/plan26/README.md) checks
+The [Plan26 component](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan26/README.md) checks
 prepared and fresh producer/reader accounting independently, including capacity,
 lifetime peaks and complete release. Its conservative multi-pool slack remains;
 it does not increase the resource budget. The source constructor and protected
@@ -452,8 +452,8 @@ A source selection is not a qualified runtime. Folded construction, receiving,
 original-record comparison and installed profile relocation require their actual
 source-bound inputs and separate checks. The Plan26 record describes the private
 contracts that are not supplied in this public snapshot; the
-[final construction record](../../optimisation/workbench/plan31/final/README.md#folded-runtime-construction)
-and [Release policy](../../optimisation/workbench/plan39/README.md) describe the
+[final construction record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md#folded-runtime-construction)
+and [Release policy](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan39/README.md) describe the
 published boundaries and outstanding qualification. Packaging checks preserve
 selected source and fixture bytes but do not establish scientific acceptance.
 
@@ -517,13 +517,13 @@ in addition to the database allowance; referenced histories are dependencies.
 
 ### Carry verified pages between read batches
 
-The optional [L3 selection](../../optimisation/workbench/plan22/README-r4.md)
+The optional [L3 selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan22/README-r4.md)
 reuses bounded verified pages only after read admission, while retaining
 freshness, lifetime and resource checks. Its owner records nested-reader
 boundaries, refusal behaviour and the component time/RAM comparison. The
 comparison and component integration do not qualify the final assembled runtime:
 individual post-assembly L3/L1 verification was cancelled, not passed, and
-existing execution and scientific holds remain. The [13 November working snapshot](../../optimisation/working-snapshot-20261113/README.md#one-identity-check-per-read-batch)
+existing execution and scientific holds remain. The [13 November working snapshot](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#one-identity-check-per-read-batch)
 checks a sealed file's identity once at the start and once at the end of a read
 batch instead of around every read, and still verifies every chunk's checksum
 and content hash. It is published for visibility only; it is not a selected
@@ -531,21 +531,21 @@ route and its checks establish nothing beyond their focused tests.
 
 Five later updates of that snapshot (15 November) each remove repeated work or
 make results independent of run identifiers, without changing what is
-calculated. The [wired set](../../optimisation/working-snapshot-20261113/README.md#the-wired-set-15-november) schedules
+calculated. The [wired set](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#the-wired-set-15-november) schedules
 admission in batches of 64, uses eight heat workers and four geometry workers,
 runs the reader beside its producer and publishes held query and measurement
 records in groups after one strict check each. The
-[recheck removal](../../optimisation/working-snapshot-20261113/README.md#the-recheck-removal-15-november) and the
-[step 6 open](../../optimisation/working-snapshot-20261113/README.md#the-step-6-open-15-november) stop later steps repeating
+[recheck removal](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#the-recheck-removal-15-november) and the
+[step 6 open](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#the-step-6-open-15-november) stop later steps repeating
 checks and proofs an earlier step made on the same bytes or objects. The
-[order fix](../../optimisation/working-snapshot-20261113/README.md#the-order-fix-15-november) builds identifiers from content,
-so results no longer move with the execution identity. [Unit A](../../optimisation/working-snapshot-20261113/README.md#unit-a-the-records-only-reader-15-november)
+[order fix](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#the-order-fix-15-november) builds identifiers from content,
+so results no longer move with the execution identity. [Unit A](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#unit-a-the-records-only-reader-15-november)
 lets the independent reader of a non-review interval read the producer's
 recorded widths instead of measuring again. Each was run only by a diagnostic
 chain: the timings come from those runs, value comparisons found the stored
 numbers unchanged, and none of this is review or scientific acceptance.
 
-A later [batch 2](../../optimisation/working-snapshot-20261113/README.md#batch-2-15-november) of the same snapshot makes the next
+A later [batch 2](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#batch-2-15-november) of the same snapshot makes the next
 producer's open of an adopted head load what the next interval reads without
 proving it again, except in proof mode, in the reader's full core and in the
 tests. It also adds eight root admission workers, keeps geometry workers between
@@ -555,7 +555,7 @@ seed recorded under an earlier profile be reused with its differences recorded.
 It too was run only by a diagnostic chain; it is not review or scientific
 acceptance.
 
-The [next private batch](../../optimisation/working-snapshot-20261113/README.md#the-next-private-batch-15-november) removes work the
+The [next private batch](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#the-next-private-batch-15-november) removes work the
 heat steps repeated: compare-only residual checks in the heat finish and
 correction leave ordinary runs (the one case the issue cannot see keeps its
 check), the snapshot equations at save run only in proof mode, the native issuer
@@ -565,7 +565,7 @@ phases are marked only on the driver's thread. Its chain, compared value by valu
 with the run before it, moved no stored value; it is not review or scientific
 acceptance.
 
-The [first result-moving break](../../optimisation/working-snapshot-20261113/README.md#the-first-result-moving-break-16-november)
+The [first result-moving break](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#the-first-result-moving-break-16-november)
 of 16 November is the first update of that snapshot meant to change stored
 numbers. A plate-network vertex shared by boundary records of equal rank no
 longer takes its home from the smallest record name: the home is chosen once by
@@ -713,11 +713,11 @@ separate face/incidence/orientation correspondence, compares physical inputs,
 then checks all arrays, exact cell accounts and paired-face energy. Remaining
 provenance/resource differences require explicit dispositions.
 
-[Plan05's method and implementation](../../optimisation/workbench/plan05/README.md)
+[Plan05's method and implementation](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan05/README.md)
 record the actual source, checks and limitations. The corrected private pair is
 exact; this is neither general physical validation nor a main-package overlay.
 The scoped correctness decision was accepted and the separately authorised q22
-successor execution completed; their [recorded boundaries](../../optimisation/workbench/plans10-12/README.md#q22-correctness-and-execution)
+successor execution completed; their [recorded boundaries](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans10-12/README.md#q22-correctness-and-execution)
 do not establish full-interval or scientific acceptance. This explanation derives from the retained code and exact replay; no new
 external scientific literature was consulted for the repair.
 
