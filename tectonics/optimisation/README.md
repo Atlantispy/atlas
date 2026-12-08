@@ -25,8 +25,8 @@ every performance-related implementation in Atlas.
 | --- | --- |
 | [`composed-r2/`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/composed-r2) | Historical checkpoint package, helpers and composition pins. |
 | [`drivers/`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers) | Retained launch/reopen drivers and tests for historical source maps. The [continuation method](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md) links the maintained profile-selected entry point. |
-| [`pending/`](pending/) | Retained candidates and predecessors; the name does not establish present selection. |
-| [`workbench/`](workbench/) | Source constructors, component owner records, measurements and predecessor selections. |
+| [`pending/`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/pending) | Retained candidates and predecessors; the name does not establish present selection. |
+| [`workbench/`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench) | Source constructors, component owner records, measurements and predecessor selections. |
 | [`working-snapshot-20261113/`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md) | Historical notes for the later package. Unit 10 promoted its sources into [`tectonics/src/atlas_tectonics`](../src/atlas_tectonics). The [move table](../../docs/SOURCE_MOVES.tsv) maps the former paths. |
 | [`docs/COMPACT_EVERYWHERE_PLAN.md`](docs/COMPACT_EVERYWHERE_PLAN.md) | Compact storage/restart design, ownership, measurement and completion contracts. |
 | [`docs/release/`](docs/release/) | [Check policy](docs/release/RELEASE-CHECKS.md), [fold](docs/release/FOLD.md), [languages](../../docs/CODING_SAFETY.md#7-conditional-compiled-kernel-development) and [landing expectations](../../docs/CODING_SAFETY.md#6-changed-expectations-and-landing-obligations). |
@@ -35,7 +35,7 @@ every performance-related implementation in Atlas.
 The historical export replaced personal paths and contact details in selected
 public files. Those bytes do not authenticate private runs or satisfy original
 runtime pins. Public source maps, including [Plan02](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan02/SOURCE-MAP.json),
-[Plan04](workbench/plan04/SOURCE-MAP.json), [Plan05](workbench/plan05/SOURCE-MAP.json),
+[Plan04](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan04/SOURCE-MAP.json), [Plan05](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan05/SOURCE-MAP.json),
 [Plans10–12](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans10-12/SOURCE-MAP.json), [Plans13–14](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans13-14/SOURCE-MAP.json),
 [Plan15](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan15/SOURCE-MAP.json), [Plan17](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan17/SOURCE-MAP.json),
 [Plan19](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan19/SOURCE-MAP.json) and [Plan20](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan20/SOURCE-MAP.json),
@@ -55,8 +55,8 @@ These links identify subjects and existing owners. Read status in the current-st
 | 01 | [Runner test isolation](#plan-01--runner-test-isolation) |
 | 02 | [By-need start gate](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan02/README.md); [prepared-construction v2](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan02/prepared-construction-v2-r3/README.md) |
 | 03 | [q21 launch environment](#plan-03--child-launch-and-evidence-preservation) |
-| 04 | [N9 comparison tools and width](workbench/plan04/README.md); [bounded-width method](workbench/plan04/BOUNDED-WIDTH.md) |
-| 05 | [Heat correctness](workbench/plan05/README.md) |
+| 04 | [N9 comparison tools and width](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan04/README.md); [bounded-width method](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan04/BOUNDED-WIDTH.md) |
+| 05 | [Heat correctness](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan05/README.md) |
 | 06 | [D5 exact arithmetic](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan06/README.md) |
 | 07 | [Pressure P1–P3](#plan-07--pressure-p1p3) |
 | 08 | [Pressure P4](#plan-08--pressure-p4) |
@@ -78,7 +78,7 @@ These links identify subjects and existing owners. Read status in the current-st
 | 24 | [Segment summaries and buffer pools](#plan-24--segment-summaries-and-buffer-pools) |
 | 25 | [Runtime arithmetic identity](#plan-25--runtime-arithmetic-identity-l4) |
 | 26 | [Fold contract and historical parity](docs/release/FOLD.md); [prepared/fresh receiving](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan26/README.md) |
-| 27–29 | N9 science, shared identity and live integration: [width](workbench/plan04/BOUNDED-WIDTH.md), [L4/C12/X1](#plan-25--runtime-arithmetic-identity-l4), [driver lineage](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md). Separate private plans are not supplied. |
+| 27–29 | N9 science, shared identity and live integration: [width](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan04/BOUNDED-WIDTH.md), [L4/C12/X1](#plan-25--runtime-arithmetic-identity-l4), [driver lineage](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md). Separate private plans are not supplied. |
 | 30 | [B17/item14 and guarded reads](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan30/s1a/README.md) |
 | 31 | [Query reporting](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/tier1/README.md), [final source/emitter](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md), [explicit construction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md#explicit-construction-and-data-boundary) |
 | 32–38 | Booking, query-store decision, reprofile, retests, dispositions, landing and intervals: [assembly](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md#assembly-dependencies-and-unresolved-scope), [compact programme](docs/COMPACT_EVERYWHERE_PLAN.md), [expectations](../../docs/CODING_SAFETY.md#6-changed-expectations-and-landing-obligations), [driver](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md). Separate private plans are not supplied. |
@@ -88,7 +88,7 @@ These links identify subjects and existing owners. Read status in the current-st
 
 ## Plan 01 — runner test isolation
 
-The [test-only successor](workbench/compact-geometry-r1/test_wp10_integration.py)
+The [test-only successor](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/compact-geometry-r1/test_wp10_integration.py)
 and [five-case checker](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/probes/step8/claude-20261015/plan01/plan01_fixture_check.py)
 move candidate setup out of discovery and restore the changed module bindings,
 parent `storage` attribute and `sys.path`, including failed setup and the explicit
@@ -102,12 +102,12 @@ composition.
 ## Plan 03 — child launch and evidence preservation
 
 q21's r3 attempt was **invalid launch environment** after missing shell utilities
-and a failed input copy, not a numerical verdict. The [r5 wrapper](workbench/geometry-growth-r1/scripts/run_dj_rearm_r5.sh)
+and a failed input copy, not a numerical verdict. The [r5 wrapper](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/geometry-growth-r1/scripts/run_dj_rearm_r5.sh)
 confines the PATH correction to its child and refuses failed real copy before
-parity. The [r6 successor](workbench/geometry-growth-r1/scripts/run_dj_rearm_r6.sh)
+parity. The [r6 successor](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/geometry-growth-r1/scripts/run_dj_rearm_r6.sh)
 requires the specifically ruled empty r3 log and matching outer log, refuses changed
 or additional orphans, and rechecks preservation before launch, merge and on copied
-evidence. Its [synthetic regression](workbench/geometry-growth-r1/scripts/test_d08_preservation.py)
+evidence. Its [synthetic regression](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/geometry-growth-r1/scripts/test_d08_preservation.py)
 passed seven cases and detected five expected r5 bypasses. These are launch and
 evidence checks, not scientific parity. [Plan16](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan16/README.md) records
 the later q53 bounded worker/parity proof; that supersedes the old pending-retry

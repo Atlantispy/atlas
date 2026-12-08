@@ -3,7 +3,7 @@
 The operator maintains the queue. The `run` command waits
 `run`, which waits until (1) the ticket is first in the queue, (2) nothing else from the queue
 is running, (3) the cooperative lock is free and (4) free memory covers the ticket's TOTAL
-peak + 1 GiB floor + 4 GiB headroom. It then takes the same lock file as heavy_lock.py,
+peak + 1 GiB floor + 4 GiB headroom. It then takes the shared cooperative heavy-run lock file,
 runs the command and records the outcome. A runner that dies frees its place (its PID is
 checked), so a crash can't block the queue.
 
