@@ -38,7 +38,7 @@ runtime pins. Public source maps, including [Plan02](https://github.com/Atlantis
 [Plan04](workbench/plan04/SOURCE-MAP.json), [Plan05](workbench/plan05/SOURCE-MAP.json),
 [Plans10–12](workbench/plans10-12/SOURCE-MAP.json), [Plans13–14](workbench/plans13-14/SOURCE-MAP.json),
 [Plan15](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan15/SOURCE-MAP.json), [Plan17](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan17/SOURCE-MAP.json),
-[Plan19](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan19/SOURCE-MAP.json) and [Plan20](workbench/plan20/SOURCE-MAP.json),
+[Plan19](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan19/SOURCE-MAP.json) and [Plan20](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan20/SOURCE-MAP.json),
 record their own publication boundaries. Private inputs, profiles, run records and
 runtime assets are not supplied by these exports.
 
@@ -71,19 +71,19 @@ These links identify subjects and existing owners. Read status in the current-st
 | 17 | [Geometry stacked parity](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan17/README.md) |
 | 18 | [Endpoint batching](workbench/plan18/README.md) |
 | 19 | [Geometry candidates](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan19/README.md) |
-| 20 | [Diagnostic captures, measurement and folded-DLL contract](workbench/plan20/README.md) |
+| 20 | [Diagnostic captures, measurement and folded-DLL contract](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan20/README.md) |
 | 21 | [Lazy rows and sealed-mesh identity](workbench/plan21/README.md) |
-| 22 | [Bounded page carry and corrected-reader selection](workbench/plan22/README-r4.md) |
+| 22 | [Bounded page carry and corrected-reader selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan22/README-r4.md) |
 | 23 | [Authenticated sidecar reads](#plan-23--authenticated-sidecar-reads-wp12) |
 | 24 | [Segment summaries and buffer pools](#plan-24--segment-summaries-and-buffer-pools) |
 | 25 | [Runtime arithmetic identity](#plan-25--runtime-arithmetic-identity-l4) |
-| 26 | [Fold contract and historical parity](docs/release/FOLD.md); [prepared/fresh receiving](workbench/plan26/README.md) |
+| 26 | [Fold contract and historical parity](docs/release/FOLD.md); [prepared/fresh receiving](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan26/README.md) |
 | 27–29 | N9 science, shared identity and live integration: [width](workbench/plan04/BOUNDED-WIDTH.md), [L4/C12/X1](#plan-25--runtime-arithmetic-identity-l4), [driver lineage](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md). Separate private plans are not supplied. |
-| 30 | [B17/item14 and guarded reads](workbench/plan30/s1a/README.md) |
-| 31 | [Query reporting](workbench/plan31/tier1/README.md), [final source/emitter](workbench/plan31/final/README.md), [explicit construction](workbench/plan31/final/README.md#explicit-construction-and-data-boundary) |
-| 32–38 | Booking, query-store decision, reprofile, retests, dispositions, landing and intervals: [assembly](workbench/plan31/final/README.md#assembly-dependencies-and-unresolved-scope), [compact programme](docs/COMPACT_EVERYWHERE_PLAN.md), [expectations](../../docs/CODING_SAFETY.md#6-changed-expectations-and-landing-obligations), [driver](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md). Separate private plans are not supplied. |
+| 30 | [B17/item14 and guarded reads](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan30/s1a/README.md) |
+| 31 | [Query reporting](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/tier1/README.md), [final source/emitter](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md), [explicit construction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md#explicit-construction-and-data-boundary) |
+| 32–38 | Booking, query-store decision, reprofile, retests, dispositions, landing and intervals: [assembly](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md#assembly-dependencies-and-unresolved-scope), [compact programme](docs/COMPACT_EVERYWHERE_PLAN.md), [expectations](../../docs/CODING_SAFETY.md#6-changed-expectations-and-landing-obligations), [driver](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md). Separate private plans are not supplied. |
 | 39 | [Release policy source and qualification](workbench/plan39/README.md) |
-| 40 | [Pressure arithmetic](workbench/plan40/pressure/FINDINGS.md) and [heat arithmetic](workbench/plan40/heat/FINDINGS.md), with their linked receiving routes |
+| 40 | [Pressure arithmetic](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/pressure/FINDINGS.md) and [heat arithmetic](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/heat/FINDINGS.md), with their linked receiving routes |
 | 41 | [Compact geometry between intervals](https://github.com/Atlantispy/atlas/issues/3#issuecomment-6439177800): planned after successful IV1/comparison and before a separately authorised longer campaign. |
 
 ## Plan 01 — runner test isolation
@@ -116,7 +116,7 @@ wording without changing q21's disposition or installing the wrapper in a runtim
 ## Plan 07 — pressure P1–P3
 
 P1 parallelises walls while preserving order and exact outputs; P2 reuses per-wall
-preparation; P3 hoists Fraction work. [Pressure findings](workbench/plan40/pressure/FINDINGS.md#retained-measurements)
+preparation; P3 hoists Fraction work. [Pressure findings](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/pressure/FINDINGS.md#retained-measurements)
 record q39 serial/worker/decline/crash comparisons, the q43 two-worker consumer
 and later c2 shutdown-lifetime repair within their stated scopes. P2/P3 pressure
 stage timing of 71.48 → 46.95 s and auto2 46.95 → 38.88 s (sampled tree RSS
@@ -151,7 +151,7 @@ outputs are not replacement authority for a new proof.
 P4 is **implemented, tested and disabled**: q41 exact/null comparisons passed but
 SMALL pressure-stage median rose from 57.12 to 123.025 s (+115.38%), without a
 material RAM benefit. This did not measure the later lifetime-corrected shared
-primitive or establish production adoption. [Pressure findings](workbench/plan40/pressure/FINDINGS.md#retained-measurements)
+primitive or establish production adoption. [Pressure findings](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/pressure/FINDINGS.md#retained-measurements)
 own the measurement and current source details; [Plan06](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan06/README.md)
 owns the repaired shared primitives and D6 disposition.
 
@@ -491,12 +491,12 @@ The [Plans19–20 selection](#plans19-20-source-selection) and [645-member combi
 The predecessor [source map](workbench/plans19-20/SOURCE-MAP.json) selects 637
 public members: 239 native files and 398 helpers. Compared with Plan15 it keeps
 627, replaces seven and adds three. [Plan19](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan19/README.md) supplies
-the accepted shell and alternate-axis geometry; [Plan20](workbench/plan20/README.md)
+the accepted shell and alternate-axis geometry; [Plan20](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan20/README.md)
 supplies S2 r9 captures and consumer changes. The selection retains the Plan15/16
 worker choices, Plan17 geometry, heat/finish markers and later cold-heat binding.
 The binding-only cold-heat delta does not invoke the changed geometry functions;
 the prepared driver retains the selected geometry interface and separate capture
-admission. The later [heat receiving successor](workbench/plan40/heat/integration-r2/README.md)
+admission. The later [heat receiving successor](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/heat/integration-r2/README.md)
 uses this selection through its own consumers.
 
 The map has a new public source identity; private native results apply to their
@@ -508,7 +508,7 @@ or scientific acceptance; those have their own receiving and fold requirements.
 
 ### Later selections and delivery
 
-Plan31's [final source/emitter record](workbench/plan31/final/README.md) distinguishes its public composition from the separate private final component. The [explicit construction route](workbench/plan31/final/README.md#explicit-construction-and-data-boundary) uses a closed authenticated external context; the older context-free r2 API retains its own selection. Construction membership and Release membership differ. Source construction, prepared restart, installed production and desktop delivery retain separate entry points and qualification contracts. Select by actual consumer, inputs and authority, never by highest revision.
+Plan31's [final source/emitter record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md) distinguishes its public composition from the separate private final component. The [explicit construction route](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md#explicit-construction-and-data-boundary) uses a closed authenticated external context; the older context-free r2 API retains its own selection. Construction membership and Release membership differ. Source construction, prepared restart, installed production and desktop delivery retain separate entry points and qualification contracts. Select by actual consumer, inputs and authority, never by highest revision.
 
 Source exports reuse identical public files where import layout permits. Plan02 deliberately retains adjacent `start_gate.py` for preserved callers. Sanitised public bytes do not authenticate private runs. Private inputs, checkpoints, codecs, libraries, profiles, execution receipts and coordination records are excluded; this tree alone is not a runnable historical installation.
 
@@ -533,9 +533,9 @@ Follow the actual command-to-consumer route: entry, imports, implementation, fix
 
 The retained programme order is Plan31 selected-source freeze → Plan26 final fold/parity and Plan31 build acceptance → Plan34 authorised reprofile → Plan35 applicable retests → separately authorised Plan38 outcomes → Plan36 final dispositions → Plan37 authorised landing. Plan32 follows comparable measurements, including later interval peaks. Plan39 is later/separate and does not gate Plans31/35/37/38. Dependencies release no run or landing holds.
 
-A source-bound replay candidate and an accepted final freeze/fold differ. A candidate name is not acceptance; an approved test-only replay route can precede final component integration. R1 development/smoke and ticketed parity retain their explicitly selected input generations. The final X1 generation and mandatory last-stage R1 fold preserve the approved L4 timing fallback in [Plan25](#plan-25--runtime-arithmetic-identity-l4). C18's later rebase amendment remains in the [assembly manifest](workbench/plan31/final/README.md#assembly-dependencies-and-unresolved-scope), superseding its earlier no-rebase statement.
+A source-bound replay candidate and an accepted final freeze/fold differ. A candidate name is not acceptance; an approved test-only replay route can precede final component integration. R1 development/smoke and ticketed parity retain their explicitly selected input generations. The final X1 generation and mandatory last-stage R1 fold preserve the approved L4 timing fallback in [Plan25](#plan-25--runtime-arithmetic-identity-l4). C18's later rebase amendment remains in the [assembly manifest](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md#assembly-dependencies-and-unresolved-scope), superseding its earlier no-rebase statement.
 
-Composition requires justified dispositions and integration of selected work, not enabling every candidate. Preserve the [conditional reprofile list and structural/safety exclusions](workbench/plan31/final/README.md#assembly-dependencies-and-unresolved-scope), including 13A's not-built status; profile scoping is not an implemented cache. WP17 may remain off without making future counts a prerequisite for the first separately authorised run. The [compiler decisions](../../docs/CODING_SAFETY.md#7-conditional-compiled-kernel-development) retain distinct denominators: about 15% residual interface CPU for K1+K2, versus about 10% interval CPU plus 5% projected interval saving per speed-driven group; K4 has a separate capacity/packaging route.
+Composition requires justified dispositions and integration of selected work, not enabling every candidate. Preserve the [conditional reprofile list and structural/safety exclusions](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md#assembly-dependencies-and-unresolved-scope), including 13A's not-built status; profile scoping is not an implemented cache. WP17 may remain off without making future counts a prerequisite for the first separately authorised run. The [compiler decisions](../../docs/CODING_SAFETY.md#7-conditional-compiled-kernel-development) retain distinct denominators: about 15% residual interface CPU for K1+K2, versus about 10% interval CPU plus 5% projected interval saving per speed-driven group; K4 has a separate capacity/packaging route.
 
 Each plan reports its actual outcome, blocker or residual state under its authentic existing identity into the final evidence/disposition record. Coverage reporting is broader than execution dependencies and creates no cyclic prerequisite. Retain unresolved, held, unbuilt, excluded and cancelled states literally. Cancelled individual post-assembly checks are not passes and do not remove assembly/fold owners' necessary checks. [Landing expectations](../../docs/CODING_SAFETY.md#6-changed-expectations-and-landing-obligations) retain bound refusal, successor state-ID and explicit cell-mean-approximation obligations. Reconcile the actual package file by file before an authorised overlay: `composed-r2` and the main package differ in both directions.
 

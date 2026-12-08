@@ -786,26 +786,6 @@
    "kind": "workbench"
   },
   {
-   "path": "workbench/probes/step9/claude-20261016/check_cell_keys.py",
-   "source": "<TASK_ROOT>/fidelity-integration-20261005/continuation-repair-20261013/optimisation-20261014/resumability-r1/probes/step9/claude-20261016/check_cell_keys.py",
-   "kind": "workbench"
-  },
-  {
-   "path": "workbench/probes/step9/claude-20261016/heat_control_on_frozen.py",
-   "source": "<TASK_ROOT>/fidelity-integration-20261005/continuation-repair-20261013/optimisation-20261014/resumability-r1/probes/step9/claude-20261016/heat_control_on_frozen.py",
-   "kind": "workbench"
-  },
-  {
-   "path": "workbench/probes/step9/claude-20261016/run_cell_keys.sh",
-   "source": "<TASK_ROOT>/fidelity-integration-20261005/continuation-repair-20261013/optimisation-20261014/resumability-r1/probes/step9/claude-20261016/run_cell_keys.sh",
-   "kind": "workbench"
-  },
-  {
-   "path": "workbench/probes/step9/claude-20261016/test_cell_keys_fail_closed.py",
-   "source": "<TASK_ROOT>/fidelity-integration-20261005/continuation-repair-20261013/optimisation-20261014/resumability-r1/probes/step9/claude-20261016/test_cell_keys_fail_closed.py",
-   "kind": "workbench"
-  },
-  {
    "path": "pending/pressure/c/full/PS_COMPOSITION.json",
    "source": "<TASK_ROOT>/ps/c/full/PS_COMPOSITION.json",
    "kind": "pending"
@@ -1378,121 +1358,6 @@
   {
    "path": "docs/release/time_verify.py",
    "source": "<TASK_ROOT>/rm/time_verify.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/inventory.py",
-   "source": "<TASK_ROOT>/rm/fold/inventory.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/parity.py",
-   "source": "<TASK_ROOT>/rm/fold/parity.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/pindiff.py",
-   "source": "<TASK_ROOT>/rm/fold/pindiff.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/run_trace.sh",
-   "source": "<TASK_ROOT>/rm/fold/run_trace.sh",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/selftest.py",
-   "source": "<TASK_ROOT>/rm/fold/selftest.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/trace_frozen.py",
-   "source": "<TASK_ROOT>/rm/fold/trace_frozen.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/refute/r01_key_collision.py",
-   "source": "<TASK_ROOT>/rm/fold/refute/r01_key_collision.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/refute/r02_nested_pin.py",
-   "source": "<TASK_ROOT>/rm/fold/refute/r02_nested_pin.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/refute/r03_records_false_fails.py",
-   "source": "<TASK_ROOT>/rm/fold/refute/r03_records_false_fails.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/refute/r04_external_selfid.py",
-   "source": "<TASK_ROOT>/rm/fold/refute/r04_external_selfid.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/refute/r05_bookings_userpaths.py",
-   "source": "<TASK_ROOT>/rm/fold/refute/r05_bookings_userpaths.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/refute/r10_ast_false_pass.py",
-   "source": "<TASK_ROOT>/rm/fold/refute/r10_ast_false_pass.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/refute/r11_ast_false_fail.py",
-   "source": "<TASK_ROOT>/rm/fold/refute/r11_ast_false_fail.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/refute/r20_pins_stale_pyc.py",
-   "source": "<TASK_ROOT>/rm/fold/refute/r20_pins_stale_pyc.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/refute/r21_pins_not_tied.py",
-   "source": "<TASK_ROOT>/rm/fold/refute/r21_pins_not_tied.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/refute/r22_pins_toplevel_shadow.py",
-   "source": "<TASK_ROOT>/rm/fold/refute/r22_pins_toplevel_shadow.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/refute/r30_held.py",
-   "source": "<TASK_ROOT>/rm/fold/refute/r30_held.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/refute/case_pins/src/atlas_tectonics/__init__.py",
-   "source": "<TASK_ROOT>/rm/fold/refute/case_pins/src/atlas_tectonics/__init__.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/refute/case_pins/src/atlas_tectonics/integration_spatial_transport.py",
-   "source": "<TASK_ROOT>/rm/fold/refute/case_pins/src/atlas_tectonics/integration_spatial_transport.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/refute/case_pins/src/atlas_tectonics/_private/user_r1.py",
-   "source": "<TASK_ROOT>/rm/fold/refute/case_pins/src/atlas_tectonics/_private/user_r1.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/refute/case_pyc/src/atlas_tectonics/_private/mod_r1.py",
-   "source": "<TASK_ROOT>/rm/fold/refute/case_pyc/src/atlas_tectonics/_private/mod_r1.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/refute/case_shadow/src/b.py",
-   "source": "<TASK_ROOT>/rm/fold/refute/case_shadow/src/b.py",
-   "kind": "docs"
-  },
-  {
-   "path": "docs/release/fold/refute/case_shadow/src/atlas_tectonics/_private/a.py",
-   "source": "<TASK_ROOT>/rm/fold/refute/case_shadow/src/atlas_tectonics/_private/a.py",
    "kind": "docs"
   },
   {
@@ -2394,24 +2259,6 @@
    "sha256": "ea706ee61e8090fff1467f575e24206a3cf3afbcdcd6d05ef89cf1132b641fb0"
   },
   {
-   "path": "workbench/plan20/README.md",
-   "source": "<REVIEWED_PLANS19_20_PUBLICATION>/workbench/plan20/README.md",
-   "kind": "accepted-source-integration",
-   "sha256": "8efabbd119543f354dfb513d562ea6a2d73ee850d1f10ef01dde85033d813aa5"
-  },
-  {
-   "path": "workbench/plan20/RETAINED-RESULTS.json",
-   "source": "<REVIEWED_PLANS19_20_PUBLICATION>/workbench/plan20/RETAINED-RESULTS.json",
-   "kind": "accepted-source-integration",
-   "sha256": "00d30f55ca780a7c51e8342124fd0fbda7a5876c58ca2920f3f3b685973b7a2c"
-  },
-  {
-   "path": "workbench/plan20/SOURCE-MAP.json",
-   "source": "<REVIEWED_PLANS19_20_PUBLICATION>/workbench/plan20/SOURCE-MAP.json",
-   "kind": "accepted-source-integration",
-   "sha256": "d3346506a1431137ebbef6d3c271e3a3a8e111ee4bd4593dc8da4fbef28ff4bb"
-  },
-  {
    "path": "workbench/plans19-20/README.md",
    "source": "<REVIEWED_PLANS19_20_PUBLICATION>/workbench/plans19-20/README.md",
    "kind": "accepted-source-integration",
@@ -2422,54 +2269,6 @@
    "source": "<REVIEWED_PLANS19_20_PUBLICATION>/workbench/plans19-20/SOURCE-MAP.json",
    "kind": "accepted-source-integration",
    "sha256": "ce77c8f2922e0d8780e241ba9204e775388fa093935968eaee7c577606baaccc"
-  },
-  {
-   "path": "workbench/plan20/source/helpers/capture_store.py",
-   "source": "<REVIEWED_PLANS19_20_PUBLICATION>/workbench/plan20/source/helpers/capture_store.py",
-   "kind": "accepted-source-integration",
-   "sha256": "4664b20599fa9b05d584328aa02d34478ae307a6204216497c637d6fa0804647"
-  },
-  {
-   "path": "workbench/plan20/source/helpers/compact_restart_patch.py",
-   "source": "<REVIEWED_PLANS19_20_PUBLICATION>/workbench/plan20/source/helpers/compact_restart_patch.py",
-   "kind": "accepted-source-integration",
-   "sha256": "5de7d101754f0beee3348ebd3810e8b9ea00acc463a125ee636191341a4e75df"
-  },
-  {
-   "path": "workbench/plan20/source/helpers/fresh_interval_driver.py",
-   "source": "<REVIEWED_PLANS19_20_PUBLICATION>/workbench/plan20/source/helpers/fresh_interval_driver.py",
-   "kind": "accepted-source-integration",
-   "sha256": "310d9848e35f124bd1ee94bf584cedbea8d2b514574b9315a44b98e1223764bd"
-  },
-  {
-   "path": "workbench/plan20/source/helpers/ledger_fresh_interval.py",
-   "source": "<REVIEWED_PLANS19_20_PUBLICATION>/workbench/plan20/source/helpers/ledger_fresh_interval.py",
-   "kind": "accepted-source-integration",
-   "sha256": "7ededbfe43baec57bec5b49771dbf3c215211ad666abbad28077c599aaa8d259"
-  },
-  {
-   "path": "workbench/plan20/source/helpers/prepared_interval_driver.py",
-   "source": "<REVIEWED_PLANS19_20_PUBLICATION>/workbench/plan20/source/helpers/prepared_interval_driver.py",
-   "kind": "accepted-source-integration",
-   "sha256": "21b5874cbab82138285582f895aeab27f7cb77db851f9050b0498dc5a5bdbf80"
-  },
-  {
-   "path": "workbench/plan20/source/helpers/test_s2_route_wiring.py",
-   "source": "<REVIEWED_PLANS19_20_PUBLICATION>/workbench/plan20/source/helpers/test_s2_route_wiring.py",
-   "kind": "accepted-source-integration",
-   "sha256": "d5f6837486d655bf30a15e855aeb22c5ea8e46b57b576fa66c6b88390289b912"
-  },
-  {
-   "path": "workbench/plan20/source/helpers/test_step8_coverage.py",
-   "source": "<REVIEWED_PLANS19_20_PUBLICATION>/workbench/plan20/source/helpers/test_step8_coverage.py",
-   "kind": "accepted-source-integration",
-   "sha256": "59adb1899df26f6002bc04457ec0d2e1cc26728a090ca38bb5ea305f4940da5a"
-  },
-  {
-   "path": "workbench/plan20/source/helpers/test_wp16_preadvance.py",
-   "source": "<REVIEWED_PLANS19_20_PUBLICATION>/workbench/plan20/source/helpers/test_wp16_preadvance.py",
-   "kind": "accepted-source-integration",
-   "sha256": "25e9d8c60df91109101b29eaca83c8205f33ce143384ff8b5a9d44a3cdf54037"
   },
   {
    "path": "workbench/plan18/CHECKS.json",

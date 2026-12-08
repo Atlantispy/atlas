@@ -3,7 +3,7 @@
 The opening sections retain the 16 October 2026 design baseline; their “today”,
 unbuilt statements and line numbers refer to that generation. Later sections
 record scoped tooling and parity outcomes. Current constructor selection and
-postfold qualification belong to [final construction](../../workbench/plan31/final/README.md#folded-runtime-construction)
+postfold qualification belong to [final construction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md#folded-runtime-construction)
 and [current delivery state](../../../../docs/CURRENT_STATE.md). The original
 design capture edited no atlas_tectonics/composed-* source and ran only read-only scans.
 

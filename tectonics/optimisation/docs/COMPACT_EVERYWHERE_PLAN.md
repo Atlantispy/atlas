@@ -445,8 +445,8 @@ The superseded stand-in skip, cancelled/failed cold attempts and initial
 fresh-process invocation refusal remain limitations of their own records.
 
 At that component checkpoint, later reopening work was deferred. Subsequent
-[corrected-reader L3](../workbench/plan22/README-r4.md),
-[guarded-reader S1A](../workbench/plan30/s1a/README.md) and
+[corrected-reader L3](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan22/README-r4.md),
+[guarded-reader S1A](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan30/s1a/README.md) and
 [storage-chain selection](../workbench/plan21/README.md#private-storage-chain-disposition)
 own the later implementations and measurements; they do not qualify a final interval.
 Any further proposal must profile the actual selected reader before choosing
@@ -477,7 +477,7 @@ protection. Its completion requires exact compact identities, manifest-only
 references, bounded post-publication checks, per-operation accounting and a
 fresh-process integration fixture. Source composition, actual migration, real IV2
 and installed delivery retain their separate authority. [Interval-chain methods](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md)
-and [final construction](../workbench/plan31/final/README.md) own their implemented
+and [final construction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md) own their implemented
 routes; [CURRENT_STATE](../../../docs/CURRENT_STATE.md) owns delivery and holds.
 
 ### Work-package contracts
@@ -1133,7 +1133,7 @@ Tests:
 
 Acceptance: identical replay results; smaller captures and faster writes.
 
-**Measured component outcome, 15 October 2026.** WP16 private component was complete and measured; shared integration was pending at that checkpoint. The later [Plan20 owner](../workbench/plan20/README.md) records accepted scoped private integration and its remaining folded-DLL and receiving limits. The owning chat reports 47 focused tests passing and one host-denied hardlink fixture skipped. Exact-byte export and fresh-process saved pressure replay match the historical result. One matched fresh-process pair per class found mesh/bounds/closed-graph transport 11.7–15.7% smaller and writes 24.3–41.4% quicker; reads were 19.7–43.5% slower and no process-RAM saving was demonstrated. At that checkpoint those three formats were eligible for owner integration; the later Plan20 selection and remaining limits are as linked above. Trace, small failure and direct-column captures remain tested but disabled on the measured size/reopen trade-offs. Evidence: WP16 receipt (`diagnostic-captures/wp16-result.json`), SHA256 db9cc5fb914d4ee199d3843d68e221e8c0fe7fae2d6811599c3550b9c6209967. Preserve originals; persisted-v2 failure caller integration must preserve the original exception and make no new admission after budget refusal. No shared codec, runner, frozen source, WP9 freeze or IV2 change was made.
+**Measured component outcome, 15 October 2026.** WP16 private component was complete and measured; shared integration was pending at that checkpoint. The later [Plan20 owner](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan20/README.md) records accepted scoped private integration and its remaining folded-DLL and receiving limits. The owning chat reports 47 focused tests passing and one host-denied hardlink fixture skipped. Exact-byte export and fresh-process saved pressure replay match the historical result. One matched fresh-process pair per class found mesh/bounds/closed-graph transport 11.7–15.7% smaller and writes 24.3–41.4% quicker; reads were 19.7–43.5% slower and no process-RAM saving was demonstrated. At that checkpoint those three formats were eligible for owner integration; the later Plan20 selection and remaining limits are as linked above. Trace, small failure and direct-column captures remain tested but disabled on the measured size/reopen trade-offs. Evidence: WP16 receipt (`diagnostic-captures/wp16-result.json`), SHA256 db9cc5fb914d4ee199d3843d68e221e8c0fe7fae2d6811599c3550b9c6209967. Preserve originals; persisted-v2 failure caller integration must preserve the original exception and make no new admission after budget refusal. No shared codec, runner, frozen source, WP9 freeze or IV2 change was made.
 
 **Conditional re-evaluation.** If an affected producer, codec or selected configuration changes, reassess direct compact columns, continuation trace and small failure captures against the existing matched-work gates and full construction/capture/reopen/export costs. Reuse adequate unchanged evidence; a disabled option is not an instruction to rerun it solely for bookkeeping. No future gain or automatic enablement is claimed.
 
