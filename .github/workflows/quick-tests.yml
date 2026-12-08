@@ -46,6 +46,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -56,6 +57,13 @@ jobs:
         run: python -m pip install --disable-pip-version-check -r "$env:REQUIREMENTS"
       - name: Coding-safety check
         run: python -B "$env:TOOLS/check_coding_safety.py"
+      - name: Check changed Python files for additional Ruff findings
+        env:
+          LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: ruff==0.16.9
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -I -B "$env:TOOLS/check_introduced_ruff.py" "$env:LINT_BASE"
       - name: Public-path check
         run: python -B "$env:TOOLS/check_public_paths.py"
       # The tooling profile's modules run in the next step, through the launcher they need.
@@ -90,6 +98,7 @@ jobs:
         run: python -m pip install --disable-pip-version-check -r "$env:REQUIREMENTS"
       - name: Tectonics tests
         run: |
+          python -I -B -c "import numpy, threadpoolctl; print(threadpoolctl.threadpool_info())"
           python -I -B "$env:TOOLS/run_tests_parallel.py" --ci --python python --workers $env:NUMBER_OF_PROCESSORS --src "$env:PACKAGE_SRC" --tests-dir "$env:PACKAGE_TESTS" --summary summary-package.json
       - name: Counts to the run summary
         if: ${{ !cancelled() }}
