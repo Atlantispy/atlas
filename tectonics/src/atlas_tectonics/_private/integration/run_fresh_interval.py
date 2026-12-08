@@ -1242,6 +1242,16 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
     return budget
 
 
+def qualification_root():
+    """The declared qualification world's evidence root, or None for any other world.
+
+    The fixed interval-1 END table belongs to that world only; every other world's interval 1 takes the
+    standard geometry path, as interval 2 onwards always does.
+    """
+    root = os.environ.get('ATLAS_REAL_INPUT_QUALIFICATION', '').strip()
+    return Path(root) if root else None
+
+
 def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_runner, root_runner_sha256,
              identities, budget, output, catalog, query_directory, store_directory, check, query_store,
              measurements=None, query_stages=None, number=1, lineage=None,
@@ -1253,9 +1263,10 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
     """
     owner_type, declared, query_arguments, limits = query_store
     end_provider_factory = None
-    if lineage is None:
-        from atlas_tectonics._private.integration.geometry.endpoint_factory import make_factory
-        qualification = Path(os.environ['ATLAS_REAL_INPUT_QUALIFICATION'])
+    qualification = qualification_root()
+    if lineage is None and qualification is not None:
+        from atlas_tectonics._private.integration.geometry.endpoint_factory import (
+            CARRY_PROOF_SHA, GRID_SHA, make_factory)
         def note_q297_provider(selection):
             record['q297_end_geometry'].update(selection='issued for actual END mesh', **selection)
             save()
@@ -1263,9 +1274,9 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
             grid_path=qualification/'iv1-diagnostic-prep/landing-gp-r1/successor-grid.json',
             selected_observer=note_q297_provider)
         record['q297_end_geometry'] = dict(selection='configured first-interval END provider',
-            scientific_changes=True, grid_sha256='0afc36b4b7e13d2422b34c02ea1704b099c062101e793344223ed6109939871f',
+            scientific_changes=True, grid_sha256=GRID_SHA,
             sweep_payload_sha256='290d83c1afc94a0917078b01175d0f5aa3ee18edb8561d373a9d311de054accc',
-            carry_proof_sha256='cae83be7428db8c3a7a9a48bfcb0ab9e1c870c9949dbaf585c911c3ded70fc93',
+            carry_proof_sha256=CARRY_PROOF_SHA,
             inherited_witness_refinements=1, qualification_grid_split='-33/8',
             graph_id='not yet issued', scientifically_certified=False)
         save()

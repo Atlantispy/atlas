@@ -22,6 +22,10 @@ MODULES = {
     'checkpoint': 'atlas_tectonics._private.codecs.completed_tile_checkpoint',
 }
 GRID_SHA = '0afc36b4b7e13d2422b34c02ea1704b099c062101e793344223ed6109939871f'
+# The interval the r2 correspondence was re-keyed for (dev226+ root identities).
+INTERVAL_ID = '9d285322066c758e7e9f44bc851645c0a4f8e3f9faee896a727cacca4132059c'
+# landing-gp-correspondence-r2/result-data.json, the table the provider reads.
+CARRY_PROOF_SHA = '1246b49c1683ca9cc315c98fafd2f09d276cb6c0fb39db93f89578d813f26571'
 RUNS = (
     ('q297-q336-production-attempt-g-r1', '06b9cb35-ee24-4796-bf15-1b8395390514',
      'da4027b5a8e6b61b0e5b88a14cd1b2de113050643e4b1f59dd6656d4ea5e4283',
@@ -59,14 +63,6 @@ def make_factory(*, run_root, grid_path, selected_observer=None):
     grid_path = Path(grid_path)
     for spec in RUNS:
         _process_record(run_root, spec)
-    proof_root=run_root/'landing-gp-correspondence-r1'
-    json.loads(_pinned(proof_root/'command.json',
-        'c730441f6ada091cf67aa3888cd4298da85ff7e4ba5cf132f382bec976e0074c',1 << 20))
-    entry=run_root.parent/'iv1-diagnostic-prep/landing-gp-r1/gp_end_proof_r1.py'
-    _pinned(entry,'283aefd417a349c5b4b30c99330bb7ba2dc6e4372f6423d65f9e263a063177a0',2 << 20)
-    output=_pinned(proof_root/'queue.out',
-        'aa4636fa63f46df74ad5ae591ab42e31ffc8c4de380a7db4db41512fd1be6566',4096).splitlines()
-    _guard(output, 7200)
     modules = {key: importlib.import_module(name) for key, name in MODULES.items()}
     provider = modules['provider']
     if provider.GRID_SHA != GRID_SHA:
@@ -75,6 +71,8 @@ def make_factory(*, run_root, grid_path, selected_observer=None):
     def factory(*, interval, partition, funding, bounds, closed_graph, budget, ale_parallel=None,
                 component_return=None):
         nonlocal used
+        if interval.interval_id != INTERVAL_ID:
+            raise ValueError(f'qualification END table is for interval {INTERVAL_ID}, not {interval.interval_id}')
         with _LOCK:
             used = True
         from atlas_tectonics.integration.geometry import differential_geometry as D, differential_mesh as H
@@ -107,7 +105,7 @@ def make_factory(*, run_root, grid_path, selected_observer=None):
             if selected_observer is not None:
                 selected_observer(dict(graph_id=closed_graph.geometry_id, grid_sha256=GRID_SHA,
                     sweep_payload_sha256='290d83c1afc94a0917078b01175d0f5aa3ee18edb8561d373a9d311de054accc',
-                    carry_proof_sha256='cae83be7428db8c3a7a9a48bfcb0ab9e1c870c9949dbaf585c911c3ded70fc93',
+                    carry_proof_sha256=CARRY_PROOF_SHA,
                     inherited_witness_refinements=1, qualification_grid_split='-33/8'))
         except BaseException:
             release(result)

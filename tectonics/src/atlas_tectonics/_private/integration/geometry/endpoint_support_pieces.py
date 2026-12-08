@@ -79,6 +79,10 @@ def build_support_pieces(support, *, endpoint, integration_width, max_leaves, bu
             if unbooked is not None:
                 unbooked.append(logical)
             continue
+        # The frozen correspondence must name every booked cell; fail before this cell's bounds and pieces.
+        nominal = nominal_totals.get(logical)
+        if nominal is None:
+            raise ValueError(f'booked cell {logical} is missing from the frozen correspondence totals')
         cache_key = (support.support_id, logical, endpoint)
         issued_measure = None
         measure = None if measures is None else measures.get(cache_key)
@@ -132,7 +136,7 @@ def build_support_pieces(support, *, endpoint, integration_width, max_leaves, bu
                                 arena.keep((amount, volume), 2)
                             walk.work(scratch.work_units)
                     arena.work(walk.work_units)
-                if volume <= 0 or volume != nominal_totals[logical]:
+                if volume <= 0 or volume != nominal:
                     raise ValueError('candidate nominal total differs from the authenticated full sweep')
                 error = max(abs(volume - lo), abs(volume - hi))
                 metadata = dict(kind='exterior', logical_cell_id=logical, source_key=row['source_key'],

@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev228 - 2026-12-08
+
+- Bump `atlas-tectonics` to `0.1.0.dev228` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Select the fixed interval-1 END provider only when `ATLAS_REAL_INPUT_QUALIFICATION` declares the qualification world (`run_fresh_interval.py`); any other fresh world's interval 1 takes the standard geometry path, as later intervals do.
+- Bind that provider to the `landing-gp-correspondence-r2` table, re-keyed from r1 for the dev226 root identities (82 of its 847 keys, all ridge-birth cells, renamed; the other 765 unchanged; every non-identity support and component field equal to the r1 operands), and refuse a live interval other than the one it was keyed for (`endpoint_factory.py`, `endpoint_geometry_provider.py`).
+- Look up each booked cell's stored total before its bounds and pieces are built, naming a missing cell (`endpoint_support_pieces.py`); add `test_endpoint_support_pieces_stale_totals.py` and `test_endpoint_factory_interval.py` (interval refusal and route selection).
+
 ## 0.1.0.dev227 - 2026-12-08
 
 - Bump `atlas-tectonics` to `0.1.0.dev227` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).

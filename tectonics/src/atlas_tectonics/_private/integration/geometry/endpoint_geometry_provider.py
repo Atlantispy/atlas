@@ -74,7 +74,7 @@ def read_corresponding_totals(*, sweep_output, physical_output, checkpoint, aren
     """
     _pinned_stdout(sweep_output, SWEEP_SHA, arena)
     _pinned_stdout(physical_output, PHYSICAL_SHA, arena)
-    path = Path(sweep_output).parent.parent.parent/'landing-gp-correspondence-r1/result-data.json'
+    path = Path(sweep_output).parent.parent.parent/'landing-gp-correspondence-r2/result-data.json'
     size = path.stat().st_size
     arena._retain(65536 + 16 * size)
     with path.open('rb') as stream:
