@@ -122,7 +122,7 @@ def rows(raw, root, out, notes):
                 if f not in cache:
                     candidates = paths[f]
                     amb[f] = len(candidates)
-                    first = min(candidates, key=len)
+                    first = min(candidates, key=lambda p: ('working-snapshot-20261113' not in p, len(p), p))
                     try:
                         cache[f] = defs(first)
                     except (SyntaxError, OSError):
