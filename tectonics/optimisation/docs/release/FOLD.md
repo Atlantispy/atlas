@@ -808,7 +808,7 @@ are bitwise equal on 236 cells, and the mutants pass 14 of 14 (mt4/mutants.json 
   file is left as it is.
 - **Carried for final assembly** (not a fold item): p20c-r4 does not carry Plan 18's endpoint look-ahead (stage 77;
   the volume auto module moves from 2b9d9fc5 to 96cbf772).
-- **Published:** the r4 tools under fold/r4, and path-free evidence under fold/r4/evidence. The folded package is not
+- **Published:** the r4 tools under fold/r4, and [the six archived evidence files](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/docs/release/fold/r4/evidence). The folded package is not
   published.
 
 ## 15. Landing lineage and dependency obligations
