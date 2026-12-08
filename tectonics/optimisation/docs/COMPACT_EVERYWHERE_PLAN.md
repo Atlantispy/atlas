@@ -447,7 +447,7 @@ fresh-process invocation refusal remain limitations of their own records.
 At that component checkpoint, later reopening work was deferred. Subsequent
 [corrected-reader L3](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan22/README-r4.md),
 [guarded-reader S1A](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan30/s1a/README.md) and
-[storage-chain selection](../workbench/plan21/README.md#private-storage-chain-disposition)
+[storage-chain selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan21/README.md#private-storage-chain-disposition)
 own the later implementations and measurements; they do not qualify a final interval.
 Any further proposal must profile the actual selected reader before choosing
 among repeated traversal/reconstruction, typed batching or immutable validation reuse. The old pre-7B decompression observation (0.000295 s in ten
@@ -1162,7 +1162,7 @@ Every item here must:
 
 WP19 lands in Stage A. Its real per-stage measurements select the order within the scheduled acceleration stages; the package numbers are stable identifiers, not a numerical execution order.
 
-**WP18: Parallelism that actually engages.** The bullets below retain the original candidate inventory. Later [Plan18](../workbench/plan18/README.md) selects 512-job/4,096-request cross-support lookahead with up to two endpoint workers and abandons hardest-first ordering; [Plan16](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan16/README.md) owns the separate geometry worker policy. [Plan15](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan15/README.md) selects eight heat workers in its bounded candidate while retaining the six-worker global default. The old 10–12-worker proposal is not the current selection. Remaining candidates need their own disposition; none is enabled by this inventory.
+**WP18: Parallelism that actually engages.** The bullets below retain the original candidate inventory. Later [Plan18](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan18/README.md) selects 512-job/4,096-request cross-support lookahead with up to two endpoint workers and abandons hardest-first ordering; [Plan16](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan16/README.md) owns the separate geometry worker policy. [Plan15](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan15/README.md) selects eight heat workers in its bounded candidate while retaining the six-worker global default. The old 10–12-worker proposal is not the current selection. Remaining candidates need their own disposition; none is enabled by this inventory.
 - **Endpoint volumes.** Batches currently span only the current support. Workers start only if that one support projects at least 120 s (`integration_parallel_rolling.py` ~468-476, `AutomaticEndpoints._beyond`), so about 2,000 moderate supports stay serial.
   - Let batches span several supports, so the gate uses total remaining work.
   - Schedule hardest first, ordering by learned or estimated cost, so the slow tail starts early.

@@ -69,10 +69,10 @@ These links identify subjects and existing owners. Read status in the current-st
 | 15 | [Heat-worker assessment](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan15/README.md) |
 | 16 | [Geometry-worker assessment](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan16/README.md) |
 | 17 | [Geometry stacked parity](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan17/README.md) |
-| 18 | [Endpoint batching](workbench/plan18/README.md) |
+| 18 | [Endpoint batching](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan18/README.md) |
 | 19 | [Geometry candidates](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan19/README.md) |
 | 20 | [Diagnostic captures, measurement and folded-DLL contract](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan20/README.md) |
-| 21 | [Lazy rows and sealed-mesh identity](workbench/plan21/README.md) |
+| 21 | [Lazy rows and sealed-mesh identity](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan21/README.md) |
 | 22 | [Bounded page carry and corrected-reader selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan22/README-r4.md) |
 | 23 | [Authenticated sidecar reads](#plan-23--authenticated-sidecar-reads-wp12) |
 | 24 | [Segment summaries and buffer pools](#plan-24--segment-summaries-and-buffer-pools) |
@@ -82,7 +82,7 @@ These links identify subjects and existing owners. Read status in the current-st
 | 30 | [B17/item14 and guarded reads](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan30/s1a/README.md) |
 | 31 | [Query reporting](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/tier1/README.md), [final source/emitter](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md), [explicit construction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md#explicit-construction-and-data-boundary) |
 | 32–38 | Booking, query-store decision, reprofile, retests, dispositions, landing and intervals: [assembly](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan31/final/README.md#assembly-dependencies-and-unresolved-scope), [compact programme](docs/COMPACT_EVERYWHERE_PLAN.md), [expectations](../../docs/CODING_SAFETY.md#6-changed-expectations-and-landing-obligations), [driver](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md). Separate private plans are not supplied. |
-| 39 | [Release policy source and qualification](workbench/plan39/README.md) |
+| 39 | [Release policy source and qualification](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan39/README.md) |
 | 40 | [Pressure arithmetic](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/pressure/FINDINGS.md) and [heat arithmetic](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/heat/FINDINGS.md), with their linked receiving routes |
 | 41 | [Compact geometry between intervals](https://github.com/Atlantispy/atlas/issues/3#issuecomment-6439177800): planned after successful IV1/comparison and before a separately authorised longer campaign. |
 
@@ -482,13 +482,13 @@ resource and recovery contracts and the existing cancellation/guard cadence.
 
 ## Read source selections by their role
 
-The [Plans19–20 selection](#plans19-20-source-selection) and [645-member combined snapshot](workbench/combined-runtime-r1/README.md) are historical composition stages, with their own maps and receiving evidence. Neither is a universal current-source pointer. Later constructors authenticate their actual predecessors and write additive successors; they do not rewrite those maps or renew their receipts.
+The [Plans19–20 selection](#plans19-20-source-selection) and [645-member combined snapshot](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/combined-runtime-r1/README.md) are historical composition stages, with their own maps and receiving evidence. Neither is a universal current-source pointer. Later constructors authenticate their actual predecessors and write additive successors; they do not rewrite those maps or renew their receipts.
 
 <a id="plans19-20-source-selection"></a>
 
 ### Plans19–20 source selection
 
-The predecessor [source map](workbench/plans19-20/SOURCE-MAP.json) selects 637
+The predecessor [source map](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans19-20/SOURCE-MAP.json) selects 637
 public members: 239 native files and 398 helpers. Compared with Plan15 it keeps
 627, replaces seven and adds three. [Plan19](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan19/README.md) supplies
 the accepted shell and alternate-axis geometry; [Plan20](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan20/README.md)
@@ -519,7 +519,7 @@ Source exports reuse identical public files where import layout permits. Plan02 
 | Numerical comparison | Exact field/number parity unless a specific approved identity translation or bounded N9 field exception applies; no blanket epsilon. |
 | Tree RSS / free memory | Existing optimisation-run limits: 12 GiB across parent and children, at least 1 GiB free physical memory. Parent-only RSS is insufficient. |
 | Logical accounting | 16 GiB total; applicable 256 MiB scope caps and paid lifetimes remain. This is not virtual-memory size. |
-| Start admission | Existing [by-need gate](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan02/README.md): integer `P + ceil(P / 5) + 2 GiB`, qualifying matching-command observations and prescribed booking fallback; never clip predictions. The separate [Release sizing route](workbench/plan39/README.md#behaviour-and-integration) has its own contract. |
+| Start admission | Existing [by-need gate](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan02/README.md): integer `P + ceil(P / 5) + 2 GiB`, qualifying matching-command observations and prescribed booking fallback; never clip predictions. The separate [Release sizing route](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan39/README.md#behaviour-and-integration) has its own contract. |
 | Record integer limit | 1 MiB = 8,388,608 bits, distinct from D5's `2**27`-bit arithmetic ceiling. |
 | Continuation width | Interval 1 uses `gate()`; N≥2 uses `gate_next()`. W(N+1) ≤50% and W(N+2) ≤100% of the record limit. No 25% gate or override; an old residual is not a successor guarantee. |
 | Accepted steps | 256 is a ceiling, not a convergence target or permission for a truncated interval. |

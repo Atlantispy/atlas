@@ -10,7 +10,7 @@ Thread "Release-mode check policy", 16 Oct 2026. Answers Atlan's request: decide
 packaged **release** build and which run only in **strict** (debug, checkout, tests, scientific evidence).
 This retains the 16 October decision/design baseline for the original composed-r2
 bytes. “Today”, source line numbers and “none started” below refer to that baseline.
-The later [Plan39 source integration](../../workbench/plan39/README.md) implements
+The later [Plan39 source integration](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan39/README.md) implements
 part of this policy with its own selection; packaged parity, closure, runner/fold
 and desktop wiring remain unqualified. Release is not the default. This design
 capture itself changed no source-bound code.
