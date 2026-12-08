@@ -472,5 +472,230 @@ class IntervalTables(unittest.TestCase):
         self.assertEqual(got_seen, want_seen)
 
 
+class WallSetColdParity(unittest.TestCase):
+    """P2: wall_set matches an unshared sequence of cold moving_wall_integrals calls."""
+
+    def test_wall_set_equals_cold_moving_wall_integrals(self):
+        from atlas_tectonics.integration.coupling import pressure_walls as PW
+        from atlas_tectonics.integration.coupling import spatial_pressure as SP
+        from atlas_tectonics.integration.geometry import differential_pressure as DP
+
+        budget = WorkBudget(1 << 34)
+        enc = V._encoded
+        omega = (Q(0), Q(0), Q(1, 10**10))
+        vec = lambda v: [enc(Q(x)) for x in v]
+        ray = lambda d: dict(direction=vec(d), angular_velocity_rad_s=vec(omega), prior_rotations=[])
+        edge = dict(kind='moving-ray-edge', rays=[ray((0, 0, 1)), ray((1, 0, 1))])
+        fixed = dict(kind='fixed-plane', normal=vec((1, 0, 0)), offset=enc(Q(9)))
+        rc, radius = Q(5), Q(10)
+        box = lambda lo, hi: V.CartesianCell(tuple(map(Q, lo)), tuple(map(Q, hi)), budget=budget)
+        cone = tuple(tuple(map(Q, p)) for p in ((2, 1, -1), (1, 2, -1), (1, 2, 1), (2, 1, 1)))
+        regions = [
+            dict(cell=box((5, 1, -1), (6, 2, 1)), cone=(), world_planes=(), _physical_planes=(),
+                 radial=(rc, radius), density=Q(3300), plate_id=None, side=None),
+            dict(cell=box((6, 2, -1), (7, 3, 1)), cone=(), world_planes=(), _physical_planes=(),
+                 radial=(rc, radius), density=Q(3310), plate_id=None, side=None),
+            dict(cell=box((5, Q(-1, 2), 0), (6, Q(1, 2), 1)), cone=(), world_planes=(), _physical_planes=(),
+                 radial=(rc, radius), density=Q(3305), plate_id=None, side=None),
+            dict(cell=box((Q(11, 2), Q(1, 2), -1), (Q(15, 2), 3, 1)), cone=cone, world_planes=(), _physical_planes=(),
+                 radial=(Q(6), Q(8)), density=Q(3250), plate_id=None, side=0),
+            dict(cell=box((Q(11, 2), Q(1, 2), -1), (Q(15, 2), 3, 1)), cone=(),
+                 world_planes=((Q(1), Q(0), Q(0), Q(7)), (Q(0), Q(1), Q(0), Q(5, 2), Q(1, 1000))),
+                 _physical_planes=((fixed, Q(1)), (edge, Q(1))), radial=(Q(6), Q(9)), density=Q(3350), plate_id=None, side=1),
+        ]
+        native = box((5, Q(-1, 2), -2), (Q(15, 2), 3, 1))
+        reservoirs = (box((7, 0, -1), (8, 1, 1)), box((5, Q(5, 2), -1), (6, Q(7, 2), 1)), box((6, 1, 2), (7, 2, 3)))
+        profile = ((rc, radius, Q(3300), Q(0)),)
+        profiles = (profile, profile)
+        eye = ((Q(1), Q(0), Q(0)), (Q(0), Q(1), Q(0)), (Q(0), Q(0), Q(1)))
+        rot = ((Q(24, 25), Q(-7, 25), Q(0)), (Q(7, 25), Q(24, 25), Q(0)), (Q(0), Q(0), Q(1)))
+        poses = (
+            DP._KernelPose(eye, Q(0)),
+            DP._KernelPose(rot, Q(0)),
+            DP._KernelPose(rot, Q(1, 10**4), history=(((0, 0, Q(1, 100)), 1),)),
+            DP._KernelPose(rot, Q(1, 10**4)),
+            DP._KernelPose(eye, Q(1, 10**6), history=(((Q(1, 100), 0, 0), 1),)),
+        )
+        walls = (((1, 0, 0), (0, 1, 0)), ((2, 1, 0), (1, 2, 0)), ((3, 1, 1), (1, 3, -1)))
+        args = dict(gravity=Q(10), support_radius=rc, radius=radius, width=Q(10**9), max_leaves=64, budget=budget)
+        nz = lambda x: any(nz(v) for v in x) if isinstance(x, (tuple, list)) else x != 0
+        saw_nonzero = [False, False, False]
+        for wall in walls:
+            for pose in poses:
+                with self.subTest(wall=wall, error=pose._error, has_history=bool(pose._history)):
+                    force, removed, _, cuts = PW.wall_set(wall, profiles, regions, native, reservoirs, pose, args)
+                    c_force, c_removed, _ = SP.moving_wall_integrals(
+                        *wall, profiles, regions, native, pose, _held=None, _back_boxes=None, **args)
+                    c_cuts = [SP.moving_wall_integrals(
+                        *wall, profiles, regions, rbox, pose, compute_density=False, _held=None, _back_boxes=None, **args)[1]
+                        for rbox in reservoirs]
+                    self.assertEqual(force, c_force)
+                    self.assertEqual(removed, c_removed)
+                    self.assertEqual([cut for cut, _ in cuts], c_cuts)
+                    saw_nonzero = [s or nz(v) for s, v in zip(saw_nonzero, (force, removed, [c for c, _ in cuts]), strict=True)]
+        self.assertTrue(all(saw_nonzero))
+
+
+class PressureCouplingReferenceParity(unittest.TestCase):
+    """P3: wall_integrals, _integrate_radial_shell and _integrate_radial_pressure vs polar Gauss quadrature."""
+
+    @staticmethod
+    def _polar_integrate(poly, a, b, radial_knots, eval_r, extra_polys=()):
+        import numpy as np
+
+        nodes, weights = np.polynomial.legendre.leggauss(16)
+        a_f = np.array([float(q) for q in a])
+        b_f = np.array([float(q) for q in b])
+        n_f = np.cross(a_f, b_f)
+
+        def ray_span(shape, dx, dy):
+            lo, hi = 0.0, math.inf
+            pts = [(float(u), float(v)) for u, v in shape]
+            for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1], strict=True):
+                ex, ey = x1 - x0, y1 - y0
+                num, den = -ey * x0 + ex * y0, -ey * dx + ex * dy
+                if den > 1e-15:
+                    lo = max(lo, num / den)
+                elif den < -1e-15:
+                    hi = min(hi, num / den)
+                elif num > 1e-15:
+                    return 0.0, 0.0
+            return (lo, hi) if hi > lo else (0.0, 0.0)
+
+        angles = set()
+        for shape in (poly, *extra_polys):
+            pts = [(float(u), float(v)) for u, v in shape]
+            angles.update(math.atan2(v, u) for u, v in pts)
+            for (u0, v0), (u1, v1) in zip(pts, pts[1:] + pts[:1], strict=True):
+                x0 = u0 * a_f + v0 * b_f
+                dx = (u1 - u0) * a_f + (v1 - v0) * b_f
+                aa, bb, c0 = float(np.dot(dx, dx)), 2.0 * float(np.dot(x0, dx)), float(np.dot(x0, x0))
+                if aa < 1e-30:
+                    continue
+                for rad in radial_knots:
+                    disc = bb * bb - 4.0 * aa * (c0 - rad * rad)
+                    if disc >= 0.0:
+                        sd = math.sqrt(disc)
+                        for s in ((-bb - sd) / (2.0 * aa), (-bb + sd) / (2.0 * aa)):
+                            if 0.0 <= s <= 1.0:
+                                angles.add(math.atan2(v0 + s * (v1 - v0), u0 + s * (u1 - u0)))
+        thetas = sorted(angles)
+        total = np.zeros(3)
+        for t0, t1 in zip(thetas, thetas[1:], strict=False):
+            if t1 - t0 < 1e-14:
+                continue
+
+            def f_theta(theta):
+                c, s = math.cos(theta), math.sin(theta)
+                l0, l1 = ray_span(poly, c, s)
+                if l1 <= l0:
+                    return np.zeros(3)
+                d_vec = c * a_f + s * b_f
+                d_len = float(np.linalg.norm(d_vec))
+                mom = np.cross(n_f, d_vec)
+                r0, r1 = l0 * d_len, l1 * d_len
+                extra_spans, knots = [], {r0, r1}
+                knots.update(rk for rk in radial_knots if r0 < rk < r1)
+                for ep in extra_polys:
+                    el0, el1 = ray_span(ep, c, s)
+                    extra_spans.append((el0 * d_len, el1 * d_len))
+                    knots.update(rk for rk in (el0 * d_len, el1 * d_len) if r0 < rk < r1)
+                ordered = sorted(knots)
+                r_sum = np.zeros(3)
+                for ra, rb in zip(ordered, ordered[1:], strict=False):
+                    rm, rh = 0.5 * (ra + rb), 0.5 * (rb - ra)
+                    val = sum(float(wi) * (rm + rh * float(xi)) ** 2 * eval_r(rm + rh * float(xi), extra_spans)
+                              for xi, wi in zip(nodes, weights, strict=True))
+                    r_sum += (rh * val) * (mom / (d_len ** 3))
+                return r_sum
+
+            mid, half = 0.5 * (t0 + t1), 0.5 * (t1 - t0)
+            total += half * sum(float(wi) * f_theta(mid + half * float(xi)) for xi, wi in zip(nodes, weights, strict=True))
+        return total
+
+    def _assert_encloses(self, bounds, ref, width):
+        self.assertLessEqual(max(hi - lo for lo, hi in bounds), width)
+        for (lo, hi), target in zip(bounds, ref, strict=True):
+            self.assertLessEqual(float(lo) - 1e-9, float(target))
+            self.assertGreaterEqual(float(hi) + 1e-9, float(target))
+
+    def test_radial_shell_pressure_and_wall_integrals_match_reference(self):
+        from atlas_tectonics.integration.coupling import pressure_coupling as PC
+
+        budget = WorkBudget(1 << 30)
+        a3, b3 = (Q(1), Q(0), Q(0)), (Q(0), Q(0), Q(1))
+        poly = ((Q(3), Q(1, 2)), (Q(4), Q(1, 2)), (Q(4), Q(3, 2)), (Q(3), Q(3, 2)))
+        tri = ((Q(2), Q(0)), (Q(5), Q(0)), (Q(2), Q(3)))
+        rc, outer, g = Q(1), Q(10), Q(10)
+
+        for bot, top, w_shell in ((Q(7, 2), Q(4), Q(1, 10**4)), (Q(1), Q(10), Q(1, 10**3))):
+            got_s, _ = PC._integrate_radial_shell(poly, a3, b3, bot, top, rc, width=w_shell, max_leaves=256, budget=budget)
+            ref_s = self._polar_integrate(
+                poly, a3, b3, [float(bot), float(top)],
+                lambda r, _, lo=float(bot), hi=float(top): (r - 1.0 / (r * r)) if lo <= r <= hi else 0.0)
+            self._assert_encloses(got_s, ref_s, w_shell)
+
+        p0 = ((Q(1), Q(5), Q(3000), Q(1000)), (Q(5), Q(10), Q(2500), Q(0)))
+        p1 = ((Q(1), Q(4), Q(3100), Q(900)), (Q(4), Q(10), Q(2600), Q(0)))
+        profiles = tuple((*row, Q(1, 2)) for prof in (p0, p1) for row in prof)
+        donors = ((tri, Q(3), Q(9, 2), Q(-500)), (poly, Q(1), Q(4), Q(300)))
+        w_press = Q(10)
+        got_p, _ = PC._integrate_radial_pressure(poly, a3, b3, profiles, donors, rc, outer, g,
+                                                width=w_press, max_leaves=400, budget=budget)
+
+        def eval_p(r, spans):
+            if not (1.0 <= r <= 10.0):
+                return 0.0
+            p = sum(float(w) * (float(ptop) + 10.0 * float(rho) * (float(top) - r))
+                    for bot, top, rho, ptop, w in profiles if float(bot) <= r <= float(top))
+            for (_, db, dt, coef), (er0, er1) in zip(donors, spans, strict=True):
+                hi = min(float(dt), er1)
+                lo = max(r, float(db), er0)
+                if hi > lo:
+                    p += float(coef) * (hi - lo)
+            return p
+
+        ref_p = self._polar_integrate(poly, a3, b3, [1.0, 3.0, 4.0, 4.5, 5.0, 10.0], eval_p, extra_polys=(tri, poly))
+        self._assert_encloses(got_p, ref_p, w_press)
+
+        side_cells = [V.CartesianCell((3, 0, 0), (4, 1, 1), budget=budget),
+                      V.CartesianCell((3, -1, 1), (4, 0, 2), budget=budget)]
+        owned = V.CartesianCell((3, -Q(1, 2), 0), (4, Q(1, 2), 2), budget=budget)
+        densities = [3000, Q(5201, 2)]
+        g_w, rc_w, w_wall = Q(98, 10), Q(1, 2), Q(3 * 10**5)
+        delta, removed, _ = PC.wall_integrals(a3, b3, [p0, p1], side_cells, densities, owned,
+                                              gravity=g_w, support_radius=rc_w, width=w_wall, max_leaves=256, budget=budget)
+        ref_delta = [0.0, 0.0, 0.0]
+        active_polys = []
+        for cell, rho_c in zip(side_cells, densities, strict=True):
+            poly_c, side = PC.wall_polygon(cell, a3, b3)
+            active_polys.append((poly_c, float(rho_c), side))
+            prof = [p0, p1][side]
+            knots = sorted({float(x) for row in prof for x in row[:2]})
+            part = self._polar_integrate(
+                poly_c, a3, b3, knots,
+                lambda r, _, pf=prof, rc_v=float(rc_w), rv=float(rho_c), gv=float(g_w):
+                    (-gv * (rv - next(float(rho) for b, t, rho, _ in pf if float(b) <= r <= float(t))) * 0.5 / 3.0)
+                    * (r - (rc_v ** 3) / (r * r)))
+            ref_delta = [a + b for a, b in zip(ref_delta, part, strict=True)]
+        owned_poly, _ = PC.wall_polygon(owned, a3, b3)
+        knots_p = sorted({float(x) for prof in (p0, p1) for row in prof for x in row[:2]})
+
+        def eval_rem(r, spans):
+            p = sum(0.5 * next(float(ptop) + float(g_w) * float(rho) * (float(t) - r)
+                               for b, t, rho, ptop in prof if float(b) <= r <= float(t)) for prof in (p0, p1))
+            for (_, rv, side), (er0, er1) in zip(active_polys, spans, strict=True):
+                for b, t, rho_old, _ in [p0, p1][side]:
+                    lo, hi = max(r, float(b), er0), min(float(t), er1)
+                    if hi > lo and rv != float(rho_old):
+                        p += 0.5 * float(g_w) * (rv - float(rho_old)) * (hi - lo)
+            return -p
+
+        ref_removed = self._polar_integrate(owned_poly, a3, b3, knots_p, eval_rem,
+                                            extra_polys=tuple(p for p, _, _ in active_polys))
+        self._assert_encloses(delta, ref_delta, w_wall)
+        self._assert_encloses(removed, ref_removed, w_wall)
+
+
 if __name__ == '__main__':
     unittest.main()

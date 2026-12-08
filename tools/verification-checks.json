@@ -1674,6 +1674,191 @@
         "tectonics/tests/integration/test_w12_graph_kernel.py#test_kernel_only_edit_changes_cache_namespace_and_job_sources"
       ],
       "cost_note": "Focused unit test on synthetic stages; no numerical workload."
+    },
+    {
+      "id": "atlas.pressure.wall-results-parity",
+      "purpose": "Verify that parallel, declined-wall fallback and crashed-worker fallback execution of pressure_walls.wall_results match serial torque and reservoir-cut forcing exactly and keep non-zero serial forcing.",
+      "module": "tectonics/src/atlas_tectonics/integration/coupling/pressure_walls.py",
+      "process": "Pressure-wall batch dispatch and worker fallback qualification",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_pressure_walls -v",
+      "owner": "Tectonics integration owner",
+      "consumers": [
+        "tectonics/src/atlas_tectonics/integration/geometry/differential_pressure.py"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Multi-arm worker parity qualification on a synthetic wall fixture outside production simulation.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary",
+        "tectonics/docs/how-it-works/06-physical-integration.md#balance-the-plates-of-the-shared-network"
+      ],
+      "execution": {
+        "stages": [
+          "development"
+        ],
+        "trigger": "Serial reference always runs and checks non-zero forcing on all 6 walls. Parallel auto, wall-4 decline and wall-4 crash arms run in a clean -s -P PYTHONHASHSEED=0 child with load_percent=0.0 and busy_cores=0.0 while preserving real host physical_cores and available_bytes; if host capacity causes route=='serial' with reason in {'cpu', 'memory'}, row parity is still checked and only the parallel/worker arms skipTest with an explicit capacity-limit reason.",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Explicit unittest invocation; non-capacity serial fallback fails rather than skipping, and parallel execution requires workers >= 1, adopted > 0 for auto/decline and wall 4 in recomputed for decline/crash."
+      },
+      "on_failure": "Fails on any forcing divergence vs serial, zero serial wall forcing, non-capacity serial fallback or missing decline/crash recomputation.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/integration/coupling/pressure_walls.py",
+        "tectonics/src/atlas_tectonics/integration/parallel/selection.py",
+        "tectonics/src/atlas_tectonics/integration/parallel/dispatch.py",
+        "shared/src/atlas_shared/machine/resources_monitor.py"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_pressure_walls.py#PressureWallParityTests.test_wall_results_match_across_serial_auto_decline_and_crash"
+      ],
+      "cost_note": "Spawns one clean parent child and short-lived batch workers on 6 synthetic walls (~7-28 s depending on worker count)."
+    },
+    {
+      "id": "atlas.pressure.wall-set-cold-parity",
+      "purpose": "Verify that pressure_walls.wall_set with shared _held and _back_boxes state produces exact rational force, removed and reservoir-cut bounds identical to unshared cold moving_wall_integrals calls.",
+      "module": "tectonics/src/atlas_tectonics/integration/coupling/pressure_walls.py",
+      "process": "Per-wall shared preparation qualification",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.geometry.test_geometry_speed_equality.WallSetColdParity -v",
+      "owner": "Tectonics integration owner",
+      "consumers": [
+        "tectonics/src/atlas_tectonics/integration/geometry/differential_pressure.py"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Synthetic exact-rational parity comparison between shared wall_set and cold moving_wall_integrals calls.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary",
+        "tectonics/docs/how-it-works/06-physical-integration.md#balance-the-plates-of-the-shared-network"
+      ],
+      "execution": {
+        "stages": [
+          "development"
+        ],
+        "trigger": "Changes to wall_set preparation sharing, moving_wall_integrals, _back_boxes or posed pressure wall geometry.",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Explicit unittest invocation across 3 walls x 5 poses (exact, uncertain and history-carrying) with non-zero forcing guard."
+      },
+      "on_failure": "Fails on any exact rational mismatch in force, removed or reservoir cuts, or if any output family collapses to all zero.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/integration/coupling/pressure_walls.py",
+        "tectonics/src/atlas_tectonics/integration/coupling/spatial_pressure.py",
+        "tectonics/src/atlas_tectonics/integration/geometry/differential_pressure.py"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/geometry/test_geometry_speed_equality.py#WallSetColdParity.test_wall_set_equals_cold_moving_wall_integrals"
+      ],
+      "cost_note": "In-process exact rational parity over 15 synthetic wall-pose pairs (< 1 s)."
+    },
+    {
+      "id": "atlas.pressure.coupling-gauss-reference-parity",
+      "purpose": "Verify that pressure_coupling._integrate_radial_shell, _integrate_radial_pressure and wall_integrals enclose independent 16-point polar Gauss-Legendre quadrature (with radial and circle-crossing knot splitting) within declared width bounds and 1e-9 enclosure tolerance.",
+      "module": "tectonics/src/atlas_tectonics/integration/coupling/pressure_coupling.py",
+      "process": "Pressure integral quadrature reference qualification",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.geometry.test_geometry_speed_equality.PressureCouplingReferenceParity -v",
+      "owner": "Tectonics coupling owner",
+      "consumers": [
+        "tectonics/src/atlas_tectonics/integration/coupling/spatial_pressure.py",
+        "tectonics/src/atlas_tectonics/integration/geometry/differential_pressure.py"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Independent float polar quadrature reference check on synthetic polygons and density profiles outside simulation runtime.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary",
+        "tectonics/docs/how-it-works/06-physical-integration.md#reduce-repeated-pressure-arithmetic-while-preserving-certified-bounds"
+      ],
+      "execution": {
+        "stages": [
+          "development"
+        ],
+        "trigger": "Changes to radial shell, radial pressure or wall integral enclosure bounds in pressure_coupling.",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Explicit deterministic unittest invocation; independent of production interval state."
+      },
+      "on_failure": "Fails if bound width exceeds requested width or if reported intervals fail to enclose the independent polar Gauss reference within 1e-9.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/integration/coupling/pressure_coupling.py"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/geometry/test_geometry_speed_equality.py#PressureCouplingReferenceParity.test_radial_shell_pressure_and_wall_integrals_match_reference"
+      ],
+      "cost_note": "Single deterministic synthetic quadrature comparison (~2.3 s)."
+    },
+    {
+      "id": "atlas.geometry.pose-rounding-enclosure-width",
+      "purpose": "Verify that ray and quaternion pose rounding preserve rigorous outward error enclosure (added**2 >= |rounded - unrounded|**2, added > 0 when rounding occurs), respect the upper width bound (added < 2**(1-12)*scale without pinning POSE_ROUND_GUARD_{RAY,QUAT}), preserve segment-boundary continuity and retain exact coaxial axes.",
+      "module": "tectonics/src/atlas_tectonics/integration/geometry/wall_measures.py",
+      "process": "Pose-rounding enclosure, width bound and coaxial axis qualification",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_pose_rounding_width.PoseRoundingWidthTests.test_ray_pose_rounding_enclosure_and_width tectonics.tests.integration.test_pose_rounding_width.PoseRoundingWidthTests.test_quat_pose_rounding_enclosure_and_coaxial_axis -v",
+      "owner": "Tectonics geometry owner",
+      "consumers": [
+        "tectonics/src/atlas_tectonics/integration/coupling/exterior_mesh.py",
+        "tectonics/src/atlas_tectonics/integration/coupling/spatial_pressure.py"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Synthetic pose-rounding invariant check guarding against under-enclosing radii, loosened width guards and broken coaxial-axis detection.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "development"
+        ],
+        "trigger": "Changes to _pose_vector, _pose_steps, _representative_pose, _pose_round, _pose_round_axis or _common_axis/_pose_axis.",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Explicit unittest invocation; admits tighter guards (e.g. 16) while catching loosened guards (e.g. 8) via the upper width bound."
+      },
+      "on_failure": "Fails on pose enclosure violation, loosened rounding width bound, zero-error drift, segment-endpoint discontinuity or lost coaxial axis invariance.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/integration/geometry/wall_measures.py",
+        "tectonics/src/atlas_tectonics/integration/coupling/exterior_mesh.py",
+        "tectonics/src/atlas_tectonics/integration/coupling/spatial_pressure.py"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_pose_rounding_width.py#PoseRoundingWidthTests.test_ray_pose_rounding_enclosure_and_width",
+        "tectonics/tests/integration/test_pose_rounding_width.py#PoseRoundingWidthTests.test_quat_pose_rounding_enclosure_and_coaxial_axis"
+      ],
+      "cost_note": "In-process exact rational ray and quaternion prefix sequences (< 0.5 s)."
+    },
+    {
+      "id": "atlas.geometry.differential-mesh-volume-enclosure",
+      "purpose": "Verify that build_differential_mesh reports two-sided enclosure of the exact octant-shell physical volume (91*pi/750) inside both physical_volume_bounds_m3 and [volume_m3 - dev, volume_m3 + dev], rejects false-zero and loosened header deviations, and raises VolumeError below exact_dev.",
+      "module": "tectonics/src/atlas_tectonics/integration/geometry/differential_mesh.py",
+      "process": "Differential thermal mesh volume-deviation enclosure qualification",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_pose_rounding_width.PoseRoundingWidthTests.test_build_differential_mesh_deviation_enclosure -v",
+      "owner": "Tectonics geometry owner",
+      "consumers": [
+        "tectonics/src/atlas_tectonics/integration/coupling/exterior_mesh.py",
+        "tectonics/src/atlas_tectonics/integration/geometry/differential_pressure.py"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Synthetic octant-shell mesh fixture verifying two-sided physical-volume containment and VolumeError enforcement outside production simulation.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "development"
+        ],
+        "trigger": "Changes to differential_mesh.build_differential_mesh, exterior_mesh._round_stored_deviation or physical volume deviation reporting.",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Explicit unittest invocation using tight rational pi bounds (314159265/100000000 < pi < 314159266/100000000)."
+      },
+      "on_failure": "Fails if physical_volume_bounds_m3 or [volume_m3 - dev, volume_m3 + dev] omits either side of true shell volume (including shifted-above intervals), if deviation collapses to zero or exceeds width, or if VolumeError fails to raise below exact_dev.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/integration/geometry/differential_mesh.py",
+        "tectonics/src/atlas_tectonics/integration/coupling/exterior_mesh.py"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_pose_rounding_width.py#PoseRoundingWidthTests.test_build_differential_mesh_deviation_enclosure"
+      ],
+      "cost_note": "Single synthetic octant-shell mesh build and 2 too-tight VolumeError checks (< 0.1 s)."
     }
   ]
 }
