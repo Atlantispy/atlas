@@ -21,8 +21,8 @@ Fast-loop r36 = r33 (ee1224fb) + design interpreter-hash-once-r1 (4e0f2c94; deci
          installed packages' .py files. A copy or disk that does not keep times only loses the saving (N-3).
 
 Fast-loop r33 = r32 (db9e93c8) + requirements 2f05ebed items 4 and 11 (Designer on N-66) and N-65.
-  N-65   the arm's list of saving units is read from M-1 r3's private file atlas_tectonics/_private/
-         q297_end_factory_v2.py (the one SAVING_UNITS line, unchanged form), not the public store file.
+  N-65   the arm's list of saving units is read from atlas_tectonics/_private/integration/geometry/
+         endpoint_factory.py (the one SAVING_UNITS line, unchanged form), not the public store file.
   item 4 at a pause (PAUSED or STEP_LIMIT_REACHED) the completed-heat folder of an interval producer journaled as
          passed is not a leftover whatever keep_query_leftovers says: it stays in place, is not listed as taken and
          does not brand the pause. A package change still moves it aside (r26 F-5); at any other stop the r24 and
@@ -144,11 +144,11 @@ checked and checkpointed as before, then the chain ends STEP_LIMIT_REACHED (exit
 (no resume_from, capture or overlap). Decision 568 (Worker 1's step-1 replay).
 
 Fast-loop r19 = r18 (242ee0a6) + settle() holds every leftover when the last reused step is a producer with no
-checkpoint, except its reader's own units, which are set aside (decision 467, Reviewer K-2; q462 set aside step 5's
-undeclared sealed store member).
+checkpoint, except its reader's own units, which are set aside (decision 467, Reviewer K-2; step 5's
+undeclared sealed store member was set aside).
 
 Fast-loop r18 = r17 (a9ce45a5) + settle() holds a leftover that is an output of a step reused in this journal
-(place 3) instead of refusing it as a passed step's output (decision 458; q460 refused q459's passed, uncheckpointed
+(place 3) instead of refusing it as a passed step's output (decision 458; previously refused a passed, uncheckpointed
 step 5 producer). The refusal stands for every other passed step's output.
 
 Fast-loop r17 = r16 (2818f47d) + the CHECK3 reader pin moved to reader r4 (decision 448; equal reread-bracket
@@ -251,7 +251,7 @@ Fast-loop r9 = r8 (266aed41) + two edits, driver only (driver-save-retry-r1 129d
          saves that had to wait.
   E1     an unexpected exception's stop also journals stop_traceback; a ChainStop gets none.
 
-Fast-loop r8 = r7 (df689a38) + one change, driver only (q405: the job guard kills the tree; the journal stays RUNNING):
+Fast-loop r8 = r7 (df689a38) + one change, driver only (when the job guard kills the tree, the journal stays RUNNING):
   K9     config `resume_release` {path, sha256} (else null): resume_from may name a RUNNING/INTERRUPTED journal only
          with a release record (schema atlas.chain-release.r1: journal_sha256 = resume_from's sha, ticket, killed_utc,
          reason), and only while no live process's command line names the earlier journal directory or the attempt,
@@ -272,7 +272,7 @@ Fast-loop r6 = r5 (1ef9203d) + one fix (Reviewer r5 F1): the all-or-none rule re
 journal, so a resume_key difference or a step-1 reuse failure refuses too (r5 read it from the last reused step's
 checkpoint, None before the first reuse, and would rerun everything and set the retained trees aside).
 
-Fast-loop r5 = r4 (1bb1c489) + one change, driver only (Reviewer F1, q391-continuation-review-r1.md):
+Fast-loop r5 = r4 (1bb1c489) + one change, driver only (Reviewer F1):
   K5     in continuation, once step 5's acceptance and the CHECK3 receive have passed, one checkpoint of the three
          trees (R2's form) marks every retained step passed (`covers` = steps 1-5), so a stop in steps 6-8 leaves a
          journal that resumes by R1/R2 (from step 6) instead of losing the route. A resume uses that checkpoint for
@@ -305,7 +305,7 @@ Fast-loop r2 = r1 (770218b2, reviewed) + W4 and review C1, driver only:
   C1     the resume key must also equal the earlier journal's post_checks (r13 K43: withdrawn); a post_check_failure
          reuses nothing.
 
-Fast-loop r1 (design .atlas-dev/designs/fast-loop-r1.md W1+W2), driver only, on the q389 deferred candidate:
+Fast-loop r1 (W1+W2), driver only:
   F5/F6  before the first launch: disk headroom as run_fresh_interval.py:1122 demands, run B's one heat pool
          setting by the launch rule (r38; check_pool), and each remaining producer entry called without --launch
          (it builds and verifies its command, then returns: run_fresh_interval.py:1549-1552).
@@ -328,10 +328,10 @@ Source/runtime/native clock/bootstrap qualification and final selected input bin
 
 IV1 chain r3b: one admitted ticket, the eight guarded fresh-route steps, fail closed.
 
-    <interpreter root>/python.exe -B -I iv1_chain_r3b.py --config CHAIN-CONFIG.json --config-sha256 SHA
+    <interpreter root>/python.exe -B -I tools/runs/iv1_chain.py --config CHAIN-CONFIG.json --config-sha256 SHA
 
 Order (fresh route; the build has no launcher). Both routes come from the config (r5: producer
-atlas_runtime.py fresh, reader atlas_tectonics/_private/reopen_fresh_restart.py):
+atlas_runtime.py fresh, reader atlas_tectonics/_private/integration/reopen_fresh_restart.py):
   1 root producer   <producer route> --mode root --launch
   2 root reader     <reader route> --mode root --launch
   3 root finalise   <reader route> --mode root --finalise
@@ -646,14 +646,6 @@ def inventory_digest(members):
     return hashlib.sha256(encoded).hexdigest()
 
 
-def bind_interpreter(root):
-    """Bind both identities of the staged interpreter in its existing content walk."""
-    listing = {}
-    _, _, members = tree_inventory(root, listing_members=listing)
-    return {'root': str(root), 'tree_sha256': inventory_digest(members),
-            'listing_sha256': inventory_digest(listing)}
-
-
 def delivery_digest(materialiser, pin, root, *, members=None):
     """The sealed delivery rule: materialiser.delivery_inventory(root), Plan26's encoding (delivery_inventory_r1.py)."""
     raw = Path(materialiser).read_bytes()
@@ -769,7 +761,7 @@ def probe_check(config, environment):
 
 
 def identity_check(config, environment):
-    """q389 preflight: probe and journal the staged package's execution identity (a record, compared with nothing)."""
+    """Preflight: probe and journal the staged package's execution identity (a record, compared with nothing)."""
     done = run_child([config['python'], '-B', '-c', IDENTITY_PROBE], env=environment,
                           cwd=config['interpreter']['root'], capture_output=True, text=True, timeout=120)
     require(done.returncode == 0, f'execution identity probe exited {done.returncode}: {done.stderr[-300:]}')
@@ -3127,7 +3119,7 @@ def load_config(path, pin):
         require(type(value['bytes']) is int and value['bytes'] > 0 and type(value['basis']) is str and
                 value['basis'] and not value['basis'].startswith('-'),
                 f'booking for {stage} is not a positive integer with a basis')
-    # r38: decision 1044's standard count (the binders hold it equal to q540's), compared with nothing; the launch's
+    # r38: decision 1044's standard count, compared with nothing; the launch's
     # own width is in the pool record (check_pool).
     require(type(config['heat_workers']) is int and config['heat_workers'] >= 2, 'heat_workers must be an integer >= 2')
     for name in ('ram_wait_seconds', 'ram_poll_seconds', 'cores_sample_seconds'):

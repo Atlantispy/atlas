@@ -88,7 +88,7 @@
     "pip": "Installer tooling present in the inspected environment; not an Atlas runtime dependency."
   },
   "unpinned_tools": {
-    "tectonics/tools/import_tosi_case5b.py": "Imports pdfplumber and pypdf, which are neither declared in tectonics/pyproject.toml nor installed in the inspected environment. This reference-data import route is not covered by these pins."
+    "tectonics/tools/run/import_tosi_case5b.py": "Imports pdfplumber and pypdf, which are neither declared in tectonics/pyproject.toml nor installed in the inspected environment. This reference-data import route is not covered by these pins."
   },
   "limits": [
     "Setup inputs for Windows AMD64 CPython 3.12.14 only. Linux, macOS and other Python versions are not verified by this record.",

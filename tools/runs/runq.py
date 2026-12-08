@@ -27,10 +27,12 @@ checked), so a crash can't block the queue.
 import argparse
 import ctypes
 import hashlib
+import importlib
 import importlib.util
 import json
 import math
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -54,17 +56,55 @@ GIB = 2 ** 30
 
 
 def machine_modules(folder=None):
-    """The package's monitor and gate, by path from RUNQ_MACHINE_RESOURCES (each imports nothing of the package).
-    Compiled from their bytes so that no bytecode is written into that tree."""
-    folder = (os.environ.get('RUNQ_MACHINE_RESOURCES', '') if folder is None else folder).strip()
+    """The monitor and gate from folder / RUNQ_MACHINE_RESOURCES, else HERE/machine.json's shared_src.
+    Current layout first (atlas_shared/machine, imported as a package, no bytecode written), else the legacy
+    two files, compiled from their bytes so that no bytecode is written into that tree."""
+    if folder is None:
+        folder = os.environ.get('RUNQ_MACHINE_RESOURCES', '').strip()
+        if not folder:
+            try:
+                value = json.loads((HERE / 'machine.json').read_text(encoding='utf8'))['shared_src']
+                folder = value.strip() if isinstance(value, str) else ''
+            except (OSError, ValueError, KeyError, TypeError):
+                folder = ''
+    else:
+        folder = str(folder).strip()
     if not folder:
-        raise SystemExit('RUNQ_MACHINE_RESOURCES is not set: name the folder holding machine_resources_monitor.py '
-                         'and resources_gate.py')
+        raise SystemExit(f"RUNQ_MACHINE_RESOURCES is not set and {HERE / 'machine.json'} names no shared_src")
+    base = Path(folder)
+    abs_base = base.absolute()
+    current = base / 'atlas_shared' / 'machine'
+    import_root = None
+    if all((current / f'{name}.py').is_file() for name in ('resources_monitor', 'resources_gate')):
+        import_root = base
+    elif (abs_base.name == 'machine' and abs_base.parent.name == 'atlas_shared'
+          and all((base / f'{name}.py').is_file() for name in ('resources_monitor', 'resources_gate'))):
+        import_root = abs_base.parent.parent
+    if import_root is not None:
+        prev_dont_write = sys.dont_write_bytecode
+        before = list(sys.path)
+        saved_modules = {k: v for k, v in sys.modules.items()
+                         if k == 'atlas_shared' or k.startswith('atlas_shared.')}
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(import_root))
+        for k in saved_modules:
+            del sys.modules[k]
+        try:
+            return [importlib.import_module('atlas_shared.machine.' + name)
+                    for name in ('resources_monitor', 'resources_gate')]
+        finally:
+            for k in [k for k in sys.modules if k == 'atlas_shared' or k.startswith('atlas_shared.')]:
+                del sys.modules[k]
+            sys.modules.update(saved_modules)
+            sys.path[:] = before
+            sys.dont_write_bytecode = prev_dont_write
+    if not all((base / f'{name}.py').is_file() for name in ('machine_resources_monitor', 'resources_gate')):
+        raise SystemExit(
+            f'machine resources: neither {current}/{{resources_monitor,resources_gate}}.py nor '
+            f'{base}/{{machine_resources_monitor,resources_gate}}.py')
     loaded = []
     for name in ('machine_resources_monitor', 'resources_gate'):
-        path = Path(folder) / (name + '.py')
-        if not path.is_file():
-            raise SystemExit('RUNQ_MACHINE_RESOURCES: %s is not a file' % path)
+        path = base / f'{name}.py'
         module = importlib.util.module_from_spec(importlib.util.spec_from_loader('runq_' + name, None, origin=str(path)))
         module.__file__ = str(path)
         exec(compile(path.read_bytes(), str(path), 'exec'), module.__dict__)
@@ -106,20 +146,27 @@ PEAKS = HERE / 'peaks.json'
 PEAK_HISTORY = 10
 
 
-def cmd_key(command):
+def cmd_key(command, shell=False):
     """Script, flags and existing inputs. A path that doesn't exist yet (a new output folder) is dropped, so a
     rerun of the same job on the same inputs shares the key. Call it before the job runs."""
     def norm(a):
         s = a.replace('\\', '/')
         if '/' in s or s.endswith(('.py', '.sh', '.json')):
-            return s.rstrip('/').rsplit('/', 1)[-1] if os.path.exists(a) else None
+            keep = os.path.exists(a) or (shell and s.endswith(('.py', '.sh')))  # a -c string may cd first
+            return s.rstrip('/').rsplit('/', 1)[-1] if keep else None
         return s
     out = []
-    for a in command:
-        if a.startswith('-') and '=' in a:
+    for i, a in enumerate(command):
+        if i and command[i - 1] == '-c' and ' ' in a:
+            # A shell's -c string is the real command; key by its words, not '-c' alone.
+            try:
+                out.append(cmd_key(shlex.split(a), shell=True))
+            except ValueError:
+                pass
+        elif a.startswith('-') and '=' in a:
             k, v = a.split('=', 1)
             v = norm(v)
-            out.append(k if v is None else '%s=%s' % (k, v))
+            out.append(k if v is None else f'{k}={v}')
         else:
             v = norm(a)
             if v is not None:
@@ -190,6 +237,11 @@ if _K32 is not None:
                     ('process_memory_limit', ctypes.c_size_t), ('job_memory_limit', ctypes.c_size_t),
                     ('peak_process_memory_used', ctypes.c_size_t), ('peak_job_memory_used', ctypes.c_size_t)]
     _K32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+
+    class _JobAccounting(ctypes.Structure):  # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, times in 100 ns
+        _fields_ = [('user', ctypes.c_int64), ('kernel', ctypes.c_int64), ('period_user', ctypes.c_int64),
+                    ('period_kernel', ctypes.c_int64), ('page_faults', wintypes.DWORD),
+                    ('processes', wintypes.DWORD), ('active', wintypes.DWORD), ('terminated', wintypes.DWORD)]
     _K32.SetInformationJobObject.restype = wintypes.BOOL
 
 
@@ -261,6 +313,28 @@ def tracked_rss_gib(job, root, exclude=()):
         except psutil.Error:
             pass
     return total / GIB
+
+
+def cpu_seconds(job, root):
+    """(seconds, basis): user and kernel CPU of the run. With a job, every process ever in it, exited ones
+    included, less this runq process; else the live tree under root."""
+    if job:
+        acc = _JobAccounting()
+        if _K32.QueryInformationJobObject(job, 1, ctypes.byref(acc), ctypes.sizeof(acc), None):
+            own = psutil.Process().cpu_times()
+            return (acc.user + acc.kernel) / 1e7 - own.user - own.system, 'job accounting'
+    total = 0.0
+    try:
+        procs = [root, *root.children(recursive=True)]
+    except psutil.Error:
+        procs = []
+    for proc in procs:
+        try:
+            times = proc.cpu_times()
+            total += times.user + times.system
+        except psutil.Error:
+            pass
+    return total, 'live tree, exited children missed'
 
 
 def free_cores():
@@ -838,9 +912,13 @@ def worker_ticket(tid):
     # The worker refuses a broken provider before a callback is claimed. Only the actual
     # queue interpreter loads those modules, and it verifies the selection again.
     provider = absolute_path(record['environment']['RUNQ_MACHINE_RESOURCES'])
-    for name in ('machine_resources_monitor.py', 'resources_gate.py'):
-        if not (provider / name).is_file():
-            raise SystemExit('selected provider is missing ' + str(provider / name))
+    current = provider / 'atlas_shared' / 'machine'
+    has_current = all((current / f'{name}.py').is_file() for name in ('resources_monitor', 'resources_gate'))
+    has_direct = (provider.name == 'machine' and provider.parent.name == 'atlas_shared'
+                  and all((provider / f'{name}.py').is_file() for name in ('resources_monitor', 'resources_gate')))
+    has_legacy = all((provider / f'{name}.py').is_file() for name in ('machine_resources_monitor', 'resources_gate'))
+    if not (has_current or has_direct or has_legacy):
+        raise SystemExit(f'selected provider is missing monitor/gate modules under {provider}')
     callback = record['callback']
     argv = [callback['launcher_python'], '-B', '-I', callback['launcher'], 'start',
             '--run-dir', callback['directory'], '--owner', callback['owner'],
@@ -1040,10 +1118,20 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
     peak = 0.0
     code = None
     small_max, last_scan = 0, 0.0
+    cpu, cpu_peak, cpu_basis, me = 0.0, 0.0, None, None
+    began = last_at = time.time()
     try:
         proc = subprocess.Popen(command, env=env)
         me = psutil.Process(proc.pid)
         while code is None:
+            if cpu_basis is not None:  # rate since the last pass of this loop, about 2 s
+                seconds, cpu_basis = cpu_seconds(job, me)
+                at = time.time()
+                if at > last_at:
+                    cpu_peak = max(cpu_peak, (seconds - cpu) / (at - last_at))
+                cpu, last_at = max(cpu, seconds), at
+            else:
+                cpu, cpu_basis = cpu_seconds(job, me)
             peak = max(peak, tracked_rss_gib(job, me, exclude={os.getpid()}))
             if time.time() - last_scan > 30:
                 last_scan = time.time()
@@ -1053,22 +1141,34 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
             except subprocess.TimeoutExpired:
                 pass
     finally:
+        if me is not None:  # job accounting keeps exited processes; the live tree has only the last sample
+            seconds, cpu_basis = cpu_seconds(job, me)
+            cpu = max(cpu, seconds)
+        wall = time.time() - began
+        cpu_fields = {'cpu_seconds': round(cpu, 1), 'wall_seconds': round(wall, 1),
+                      'cpu_cores_mean': round(cpu / wall, 2) if wall > 0 else 0.0,
+                      'cpu_cores_peak': round(cpu_peak, 2), 'cpu_basis': cpu_basis}
         unlock()
         with Mutex():
             q = load()
             t = find(q, tid)
-            t.update(status='done' if code == 0 else 'paused' if code == PAUSED_EXIT else 'failed', exit=code, ended=now(),
-                     peak_rss_gib=round(peak, 2), small_jobs_max=small_max)
+            cancelled = t.get('status') == 'cancelled'
+            status = 'cancelled' if cancelled else 'done' if code == 0 else 'paused' if code == PAUSED_EXIT else 'failed'
+            t.update(status=status, exit=code, ended=now(),
+                     peak_rss_gib=round(peak, 2), small_jobs_max=small_max, **cpu_fields)
             if bound is not None and code is not None:
                 t['runner_outcome'] = 'payload_exit'
             save(q)
-            if code == 0:  # a failed run's peak may be partial, so it never lowers a prediction
+            if code == 0 and not cancelled:  # a failed or cancelled run's peak may be partial, so it never lowers a prediction
                 record_peak(key, peak, tid, tracker)
-    print('%s %s exit %s, tree peak RSS %.2f GiB (predicted %.2f, declared %s; tracked by %s)'
-          % (time.strftime('%H:%M:%S'), tid, code, peak, pred, t['gib'], tracker), flush=True)
+    print(f"{time.strftime('%H:%M:%S')} {tid} exit {code}, tree peak RSS {peak:.2f} GiB "
+          f"(predicted {pred:.2f}, declared {t['gib']}; tracked by {tracker})", flush=True)
+    print(f"{time.strftime('%H:%M:%S')} {tid} CPU {cpu_fields['cpu_seconds']:.1f} s over "
+          f"{cpu_fields['wall_seconds']:.1f} s: mean {cpu_fields['cpu_cores_mean']:.2f} cores, "
+          f"peak {cpu_fields['cpu_cores_peak']:.2f}, booked {t.get('cores', 1)} ({cpu_basis})", flush=True)
     if peak + gate.RESERVE_BYTES / GIB > need:
-        print('%s %s WARNING: peak exceeded the prediction by more than its fifth; book from this peak next time'
-              % (time.strftime('%H:%M:%S'), tid), flush=True)
+        print(f"{time.strftime('%H:%M:%S')} {tid} WARNING: peak exceeded the prediction by more than its fifth; "
+              'book from this peak next time', flush=True)
     return code or 0
 
 
@@ -1108,7 +1208,6 @@ def cmd_small(cores, command, gib=None):
             reap(q)
             save(q)
             running = [t for t in q['tickets'] if t['status'] == 'running']
-            held = lock_holder()
             why = None
             if q.get('pause') and cores > PAUSE_SMALL_CORES:
                 why = 'queue paused (%s): small jobs above %d cores wait for resume' % (q['pause'], PAUSE_SMALL_CORES)
@@ -1208,6 +1307,8 @@ def cmd_status(show_all):
             extra = ('[launched] ' if wp and pid_exists(wp) else '[not launched] ') + extra
         elif t['status'] == 'held' and t.get('ticket_hold'):
             extra = '[HELD: %s] ' % t['ticket_hold'] + extra
+        if show_all and 'cpu_cores_mean' in t:
+            extra = f"cpu mean {t['cpu_cores_mean']:.2f} of {t.get('cores', 1)} booked; " + extra
         print('%-5s %-9s %-36s %4.1fG %2sc%s ~%3smin  %s | %s' % (
             t['id'], t['status'], t['owner'][:36], t['gib'], t.get('cores', 1),
             'X' if t.get('exclusive') else ('Q' if t.get('quiet') else ' '),

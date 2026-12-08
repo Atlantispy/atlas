@@ -67,7 +67,7 @@ and import, not how Atlas behaves with them:
 
 **Not covered:**
 
-- `tectonics/tools/import_tosi_case5b.py` imports pdfplumber and pypdf, which are
+- `tectonics/tools/run/import_tosi_case5b.py` imports pdfplumber and pypdf, which are
   neither declared nor installed in the inspected environment. That reference-data
   import route has no pins.
 - The pip installer itself is not pinned.
