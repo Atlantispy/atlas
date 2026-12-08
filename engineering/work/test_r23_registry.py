@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from work.test_r22_registry import recipe as reference_recipe
+from work.registry_fixture import r22_recipe as reference_recipe
 from work.generator_upgrade_r22 import registry as original
 from work.generator_upgrade_r23 import registry
 from work.generator_upgrade_r21 import _snapshot_contract as snapshot

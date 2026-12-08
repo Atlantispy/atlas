@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
-from work.test_r22_registry import recipe as reference_recipe
+from work.registry_fixture import r22_recipe as reference_recipe
 from work.test_r24_registry import bound
 from work.test_r23_registry import science
 from work.generator_upgrade_r24 import registry as previous

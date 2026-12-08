@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from work.test_r22_registry import recipe as reference
+from work.registry_fixture import r22_recipe as reference
 from work.test_r24_registry import bound
 from work.generator_upgrade_r28 import registry as previous
 from work.generator_upgrade_r29 import registry

@@ -28,6 +28,7 @@ class RegistryTests(unittest.TestCase):
             before = previous.run(value,cache_root=root/'old',workers=1)
             after = registry.run(value,cache_root=root/'new',workers=1)
             self.assertEqual(before['graph'],after['graph'])
+            self.assertEqual(after['graph']['state']['rows']['serve']['product']['values']['result']['status'],'COMPLETE')
             self.assertEqual(after['preflight']['authoritative_parse_passes'],1)
             self.assertEqual(after['preflight']['duplicate_parse_passes_avoided'],1)
             timings = {'r27':[], 'r28':[]}
@@ -50,6 +51,7 @@ class RegistryTests(unittest.TestCase):
             rerun = registry.run(changed,cache_root=root/'old',workers=1)
             self.assertEqual(rerun['execution']['computed_stage_ids'],['serve'])
             self.assertEqual(set(rerun['execution']['reused_stage_ids']),{'place','independent'})
+            self.assertFalse(rerun['whole_diadem_year_verified'])
             # Actual native workers, first ready pair, no preliminary local jobs.
             parallel = registry.run(value,cache_root=root/'parallel',expected_seconds=180)
             self.assertEqual(parallel['graph'],before['graph'])

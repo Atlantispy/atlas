@@ -13,7 +13,7 @@ from work.generator_upgrade_r18 import working as old_working
 from work.geology_r1 import working
 from work.generator_upgrade_r29 import registry as old_registry
 from work.generator_upgrade_r30 import registry, region
-from work.test_r22_registry import recipe as social_recipe
+from work.registry_fixture import r22_recipe as social_recipe
 from work.test_r24_registry import bound
 
 RECORD = {}
