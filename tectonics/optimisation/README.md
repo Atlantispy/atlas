@@ -34,7 +34,7 @@ every performance-related implementation in Atlas.
 
 The historical export replaced personal paths and contact details in selected
 public files. Those bytes do not authenticate private runs or satisfy original
-runtime pins. Public source maps, including [Plan02](workbench/plan02/SOURCE-MAP.json),
+runtime pins. Public source maps, including [Plan02](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan02/SOURCE-MAP.json),
 [Plan04](workbench/plan04/SOURCE-MAP.json), [Plan05](workbench/plan05/SOURCE-MAP.json),
 [Plans10–12](workbench/plans10-12/SOURCE-MAP.json), [Plans13–14](workbench/plans13-14/SOURCE-MAP.json),
 [Plan15](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan15/SOURCE-MAP.json), [Plan17](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan17/SOURCE-MAP.json),
@@ -53,11 +53,11 @@ These links identify subjects and existing owners. Read status in the current-st
 | Plan | Public plan or owner record |
 | --- | --- |
 | 01 | [Runner test isolation](#plan-01--runner-test-isolation) |
-| 02 | [By-need start gate](workbench/plan02/README.md); [prepared-construction v2](workbench/plan02/prepared-construction-v2-r3/README.md) |
+| 02 | [By-need start gate](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan02/README.md); [prepared-construction v2](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan02/prepared-construction-v2-r3/README.md) |
 | 03 | [q21 launch environment](#plan-03--child-launch-and-evidence-preservation) |
 | 04 | [N9 comparison tools and width](workbench/plan04/README.md); [bounded-width method](workbench/plan04/BOUNDED-WIDTH.md) |
 | 05 | [Heat correctness](workbench/plan05/README.md) |
-| 06 | [D5 exact arithmetic](workbench/plan06/README.md) |
+| 06 | [D5 exact arithmetic](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan06/README.md) |
 | 07 | [Pressure P1–P3](#plan-07--pressure-p1p3) |
 | 08 | [Pressure P4](#plan-08--pressure-p4) |
 | 09 | [Parallel initial admission](#plan-09--parallel-initial-admission) |
@@ -152,7 +152,7 @@ P4 is **implemented, tested and disabled**: q41 exact/null comparisons passed bu
 SMALL pressure-stage median rose from 57.12 to 123.025 s (+115.38%), without a
 material RAM benefit. This did not measure the later lifetime-corrected shared
 primitive or establish production adoption. [Pressure findings](workbench/plan40/pressure/FINDINGS.md#retained-measurements)
-own the measurement and current source details; [Plan06](workbench/plan06/README.md)
+own the measurement and current source details; [Plan06](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan06/README.md)
 owns the repaired shared primitives and D6 disposition.
 
 The reference `_jet_mul` retains its three-component product: `a0*b0`,
@@ -519,7 +519,7 @@ Source exports reuse identical public files where import layout permits. Plan02 
 | Numerical comparison | Exact field/number parity unless a specific approved identity translation or bounded N9 field exception applies; no blanket epsilon. |
 | Tree RSS / free memory | Existing optimisation-run limits: 12 GiB across parent and children, at least 1 GiB free physical memory. Parent-only RSS is insufficient. |
 | Logical accounting | 16 GiB total; applicable 256 MiB scope caps and paid lifetimes remain. This is not virtual-memory size. |
-| Start admission | Existing [by-need gate](workbench/plan02/README.md): integer `P + ceil(P / 5) + 2 GiB`, qualifying matching-command observations and prescribed booking fallback; never clip predictions. The separate [Release sizing route](workbench/plan39/README.md#behaviour-and-integration) has its own contract. |
+| Start admission | Existing [by-need gate](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan02/README.md): integer `P + ceil(P / 5) + 2 GiB`, qualifying matching-command observations and prescribed booking fallback; never clip predictions. The separate [Release sizing route](workbench/plan39/README.md#behaviour-and-integration) has its own contract. |
 | Record integer limit | 1 MiB = 8,388,608 bits, distinct from D5's `2**27`-bit arithmetic ceiling. |
 | Continuation width | Interval 1 uses `gate()`; N≥2 uses `gate_next()`. W(N+1) ≤50% and W(N+2) ≤100% of the record limit. No 25% gate or override; an old residual is not a successor guarantee. |
 | Accepted steps | 256 is a ceiling, not a convergence target or permission for a truncated interval. |

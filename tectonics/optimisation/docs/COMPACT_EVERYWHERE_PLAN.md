@@ -37,7 +37,7 @@ Every optimisation item is a **planned work item**: the four encodings plus zstd
 
 The following stay unchanged:
 - physics, exactness, provenance and accounting;
-- the guard limits: 12 GiB tree RSS, 1 GiB free floor and 16 GiB logical. The historical fixed 10 GiB start gate was superseded by the [by-need admission contract](../workbench/plan02/ROUTE2_ADMISSION.md#shared-core-and-route1-evidence): integer `P + ceil(P/5) + 2 GiB`, with qualifying measured peaks or explicit booking.
+- the guard limits: 12 GiB tree RSS, 1 GiB free floor and 16 GiB logical. The historical fixed 10 GiB start gate was superseded by the [by-need admission contract](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan02/ROUTE2_ADMISSION.md#shared-core-and-route1-evidence): integer `P + ceil(P/5) + 2 GiB`, with qualifying measured peaks or explicit booking.
 
 **Decided constraints D1-D6 (Atlan, 15 Oct 2026, recorded in WORKFLOW_DECISIONS.md). These are settled; section 5 lists implementation risks, not renewed approval questions:**
 
