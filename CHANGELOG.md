@@ -1,207 +1,7 @@
 # Changelog
 
-Versions of the Atlas tectonics package, newest first. Tagged versions link to their tags. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
+Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
-
-## Unreleased
-
-### Tools
-
-- Added quick tests that run on every push and pull request. Static checks and the optimised snapshot
-  tests must pass. The older package tier reports its results only.
-- Documented the target folders, module skeleton, file moves and code retirement rules.
-- Extended the public-path check to scan the planned `shared/` folder once it exists.
-- Added a scratch landing command that captures and seals diagnostic END outputs for later comparison.
-- Added a scratch landing command for saved-output comparison. The comparator preserves strict failures
-  and limits a historical exception to its approved pair.
-- Added a scratch landing command that binds the exact source diff and comparison result in a repeatable
-  preparation receipt.
-- Added an optional one-cell finite-stock adoption check for the collar identity path.
-
-### Tectonics
-
-- Moved exact arithmetic selection into `atlas_shared`. Tectonics still chooses the backend at the first
-  request, and issued geometry and heat workers bind it from their selected packages.
-- Declared the existing `gmpy2==2.3.2` requirement in `atlas_shared`.
-
-### Optimisations
-
-#### Dispatch and execution
-
-- Reused shared validation, record-writing, geometry and worker helpers in the optimised snapshot.
-  Caller-specific calculations are retained where sharing would change the route or add work.
-- Reused normalised heat-worker receipts.
-- Reused dispatch input digests.
-- Reused diagnostic sidecar identities.
-- Passed the checked mapped-worker binding into the worker continuation call.
-- Removed a repeated positivity assertion from runtime compatibility checks. Funded scratch stays live
-  through the last evidence read.
-- Reused the two verified native products in W12's direct reports. Graph reporting keeps its own copies.
-
-#### Geometry and transport
-
-- Removed common box values from the differential geometry sort key. Supports within each voxel are
-  ordered by the remaining support fields.
-- Evaluated admitted subduction transport quadrature points directly with the shared basis value
-  routine. Standalone and transport evaluation retain their numerical order.
-- Reused a clipping incidence result within each moving-face and moving-interface cut. The scalar and
-  signed moving-face checks matched outputs and work budgets, with 20 and 32 fewer incidence calls
-  respectively.
-- Reused exact moving-face paths.
-- Reused the active-edge order.
-- Skipped unused rational conversions under the existing work budgets.
-- Reused admitted native face records.
-- Reused belt edge endpoints and lookup maps.
-- Reused spherical face identifiers and projective transforms.
-- Used the verified finite-stock registry identifier in differential geometry without decoding the whole
-  definition.
-- Reused exact operand values for joined finite stocks. Public preparation keeps its eager copies.
-- Decoded the just-issued graph and stock inputs together in legacy finite transport.
-- Borrowed the support's decoded rays for owner-edge identities and the angular proof.
-- Read three vertices per face in end-mesh classifiers and issued the full rings.
-- Reused the issued offer duration, offer ID and outbound volume array in coarse exterior transport.
-- Reused each selected face deviation in geometric circulation's positive transfers and kept separate
-  output lists.
-- Reused the issued wall measure ID across the rigid workflow's ordered flow, geometry and thermal
-  checks.
-- Reused the matched exact-string ID in the unindexed endpoint scan.
-- Used the already admitted initial interval or midpoint in the moving-interface reduced-line caller.
-- Removed a repeated incidence check from exterior mortar issuance.
-- Removed a repeated exact-rate check from coaxial pose rounding.
-- Read the same immutable parent once in spatial enclosure and kept both late owner checks.
-- Reused the producer's positive width in the native cap.
-- Used one index lookup per boundary in END piece construction.
-- Reused immutable inventory coverage for fresh funded partitions.
-- Reused the checked outward width in differential mesh builders and looked up each row once.
-- Reused the exact fractions and paired rows issued by geometry producers in native closure and mimetic
-  moments. Physical identities and workspace checks still apply.
-- Reused derived affine extrema for boxed wall lines.
-- Carried the exponent used to construct the quantum in coaxial rounding.
-- Used the enclosure's terminal two-operand bound in legacy routing diagnostics.
-- Reused the caller's geometry type check in boundary projection.
-- Computed finite-arc invariants once per arc in both package layouts and preserved each point's
-  reduction order.
-- Computed each scalar–endpoint product once in WP23 rational rotation and Bernstein bounds.
-- Shared exact triangle weights through degree eight between static and moving-face moment integrals.
-- Moved the planar geometry cancellation exception import out of its per-check path in both layouts.
-
-#### Regional mechanics and workflow
-
-- Carried decoded material pieces through pressure and strength assembly.
-- Reused radial Picard plan metadata.
-- Reused the first column thickness during temperature recovery in the reference-prism pressure and
-  strength ports.
-- Reused admitted physical fields, inventory and native map descriptors in funded regional evolution.
-- Shared the checked mechanical request descriptors with context and effect checks in both package
-  layouts.
-- Used the volume map's bound source in radial strength.
-- Reused the admitted coefficient digest in the viscosity factor path.
-- Used the validated state descriptor for the first surface rate.
-- Reused the bound map's issued radius and stored patch coverage in radial strength.
-- Used the already capped immutable history when saving a regional workflow.
-- Reused the selected side in regional wall preparation.
-- Reused the issued pose descriptor in regional pose preparation.
-- Reused validated fields in history producers.
-- Carried the issued layout, catalogue, boundary stocks and checked W07 terminal energy through regional
-  runs. Public and restored entry points retain their checks.
-- Carried already admitted inventory bindings through concrete funded owners.
-- Used the validated prefix and its one new receipt in fresh W08 issuance.
-
-#### Storage and restore
-
-- Reused detached metadata during issued-ledger history scans in the optimised snapshot and maintained
-  wheel. External commit implementations retain both independent reads.
-- Removed eight trailing scratch-holder assertions from historical snapshot transfers. The holders still
-  live through transfer or generator close, and source verification stays in place.
-- Removed the write-time decode of newly encoded array chunks. Cold reads, concurrent-write checks and
-  atomic publication retain their checks.
-- Reused admitted chunk metadata.
-- Reused bounded storage reads.
-- Reused history checkpoint keys.
-- Reused raw capture digests.
-- Kept detached arrays in regional history packs and borrowed their same-pack catalogue digests.
-- Carried the verified shape, bytes and digest into issuance during late snapshot restore.
-- Reused the checkpoint ID in the stable history codec.
-- Skipped an unused regional copy in the stable history codec.
-- Borrowed detached arrays and checked catalogue digests in the stable regional pack.
-- Passed the verified shape, bytes and digest to the private issuer in stable W07 restore.
-- Used the shared read-only opener to initialise session verification for both historical roles.
-- Reused the canonical bytes of checked metadata when converting and reopening compact partitions.
-- Fetched bounded metadata and bytes in one query for stable cold chunk reads.
-- Reused the checked manifest body on interval candidate writes.
-- Skipped decoding a raw miss on interval candidate writes only when the admitted payload is the same
-  bytes object.
-- Used one query for each root and index read in the dedicated bounded candidate reader.
-- Built raw chunks from admitted bytes. Transformed candidates retain their verification.
-- Retained the read-only history opener's exact authenticated settings for the live session check.
-- Capped historical admission audit rows once before allocating the owner.
-- Borrowed the already sized sealed subtree in compact record export. Container and memo-subtree bounds
-  still apply.
-- Reused enclosing depth admission for scalar rows. Container and memo-subtree bounds still apply.
-- Removed repeated positive-size assertions from transfer scratch storage. Its reservations stay in
-  place.
-- Verified both pinned historical raw files and decoded only the mapped totals in the q297 END
-  correspondence path. The standalone totals reader retains full decode and validation.
-
-#### Heat
-
-- Removed repeat plan validation at joined heat finish exit. Entry still fully validates the plan, and
-  exit retains live owner and cancellation checks. The focused finish check matched endpoint bytes and
-  preserved four refusal cases.
-- Reused thermal face values.
-- Reused the checked physical-column view from material admission in thermal column assembly.
-- Reused compact mesh metric seals in both indexed heat restore routes.
-- Reused admitted issuer metadata at heat completion. Caller-owned receipt copies and live source checks
-  stay in place.
-- Carried the checked legacy heat fixture selection into lookup.
-- Reused canonical metadata bytes in compact heat saves.
-- Removed the second compact column publishing block bound after minimum-size admission.
-- Removed a redundant heat physical-order count assertion before workspace admission.
-- Reused admitted compact rows in issued heat ordering.
-- Omitted unused HIGH restore energy reads in issued heat ordering.
-- Removed the repeated sparse heat ordering inventory bound.
-- Passed the reference prism's checked boundary shapes directly in both package layouts. Standalone
-  boundary and ordering calls retain their checks.
-- Validated the already parsed physical columns and terminal target in detached heat restore without
-  repeating their encodes.
-- Reused checked dimensions in sparse factor admission.
-- Passed the audit's factor count into the LOW solve.
-- Carried the forward heat issuer's sealed numerical input into projection. Independent projection calls
-  retain the full identity, temperature and face checks.
-- Reused the exact paired rounding widths already measured for the same shapes in endpoint inventory.
-- Reused the returned-string width bounded by earlier scratch admission in decimal inventory.
-- Reused the admitted boundary dictionary and conductivity type checks in heat geometry.
-
-### Bugfixes
-
-- Fixed the hosted quick-test jobs to install their pinned dependencies.
-- Fixed three hosted quick tests that depended on which form of the temporary path the machine reports.
-- Streamed the checked cell identifiers of persisted shared-mesh heat ledgers into the canonical result
-  hash. A bounded save and reopen matched the independent result ID and rejected incorrect or missing
-  mesh bindings.
-
-### Evidence
-
-- Paired checks covered scalar and signed moving-face bounds, thermal mesh closure, pressure and
-  strength, belt line assembly, native-face contact dispatch, array round trips, history restore,
-  capture and worker receipt handling.
-- The installed one-shot mapped worker exited cleanly and returned exactly the serial endpoint bytes in
-  its verified receipt and funded result.
-- The isolated finite-arc kernel matched output bits and reduced warmed kernel medians by 4–43% across
-  six cases with 1–4,096 points and 4 or 96 arcs. Whole-simulation performance, scientific acceptance
-  and production acceptance remain open.
-- Strict graph comparison of the Unit 4 baseline against the preceding snapshot failed on four
-  source-fingerprint pairs. The 1,989 substitutions were accepted for this pair only. Stored
-  identifiers, the full partition and all 2,016 ordered supports matched.
-- The fresh diagnostic chain passed all eight steps on the Unit 4 baseline. Six admitted heat workers
-  computed all 5,315 faces and exited cleanly without fallback.
-- Retained the [bounded i02 timing rerun](tectonics/evidence/i02-workflow-timing-r13.json) as historical
-  evidence for `dcc1fc4`. Runtime cleanup changed 22 i02 timing bindings. The evidence register records
-  their historical scope.
-- Retained the [clean Windows installation](tectonics/evidence/environment-install-r2.json) as
-  historical evidence for `dcc1fc4`. The install included gmpy2 2.3.2.
-- Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
-  records their historical scope.
 
 ## 0.1.0.dev226 - 2026-12-08
 
@@ -699,91 +499,91 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - The optional stack sampler writes its final partial window on normal process exit.
 - At chain start or resume, a private interpreter bound with both content and listing hashes can reuse its content hash when the listing matches. Older bindings and changed listings receive a full content check.
 
-## [0.1.0.dev115](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev115) - 2026-12-02
+## 0.1.0.dev115 - 2026-12-02
 
 ### Optimisations
 
 - Overlap parent frontier execution with worker suffixes and harden rolling interface scheduling across `schedule.py`, `dispatch.py`, and `selection.py`: absorb `returned` frontier contacts at `self.position` in `BatchParallelSession.claim` while launching workers on `> self.position` via `Schedule._cuts` pruning (`row[1] == self.position and row[3] not in session.returned`), record `self._head` on handed-back frontier contacts in `Schedule.reached` with `claim_begun` overhead exclusion in `_RollingInterfaces.claim`, and guard `held['batch'] is not None` in `Schedule._choose`; add `Schedule(fill=...)` / `_on_wait` feeding `_RollingInterfaces._fill` during `claim` waits while keeping `_RollingWalls.schedule._fill` unset; release zero-left batches immediately in `BatchParallelSession._receive`; and scope cross-`width_bucket` fallback (`_RollingInterfaces.borrowed` filtered by `RB.expectation` eligibility, separated from local `self.rows`, and superseded once local rows reach `minimum_samples`) plus the `self.total <= lookahead` `ceiling` rule strictly to `_RollingInterfaces` (verified with `verify_dev114_sched.py`, `verify_u8.py`, focused tectonics tests, `preflight_gate.py --full`, and coding-safety checks; controlled full-interval runs remain separate).
 
-## [0.1.0.dev113](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev113) - 2026-12-02
+## 0.1.0.dev113 - 2026-12-02
 
 ### Optimisations
 
 - Bypass redundant `DifferentialSupport` stream materialisation in `partition_routing_patch.exterior_wall` (used by `differential_ale._route_exterior_surfaces`) for proven `_Memory`-backed `PartitionV2` `RecordRef` handles whose verified `(record, cells)` decode is already held in `differential_geometry._support_records` via private `_enclose_v2_kept_wall`, while keeping exact `enclose_component_wall` and `_support_component` signatures, liveness/identity and cancellation checks, per-call transient `WorkBudget` admission (`_admit_bypassed_support`), and full streaming/materialisation on `_Segment`-backed `PartitionV2`, `native-contacts`, and `NodeRef` routes (verified with `verify_dev113.py` dropping eligible `_stream_native_support` renders from `1196` to `64` on a 64-support representative slice, `28/28` focused tests, `preflight_gate.py --full`, and coding-safety checks; controlled full-interval runs remain separate).
 
-## [0.1.0.dev112](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev112) - 2026-12-02
+## 0.1.0.dev112 - 2026-12-02
 
 ### Optimisations
 
 - Consolidate shared exact/formula/memo/schedule helpers into `atlas_shared` (`atlas_shared.exact.accounting`, `atlas_shared.exact.decimal_intervals`, `atlas_shared.formulas.geometry_pose`, `atlas_shared.execution.memo`, and public `atlas_shared.execution.schedule.own_estimate`) and wire compatible callers across `volume.py`, `volume_bounds.py`, `differential_geometry.py` (including `_ComponentRayCache.{retain,pose}`, `_pose_edge_cross`, and `_shape_key`), `wall_measures.py`, `q2_directed.py`, and `selection.py` / `interface_worker_selection.py` (`stage_worker_ceiling`, `effective_available_memory`) while keeping `resources_gate.py`, `resources_monitor.py`, `moving_face_moments._Jets`, and `dispatch.BatchParallelSession` pass accounting in their existing boundaries (`U14a`; verified with `verify_u14a.py`, `135/135` focused tests, `preflight_gate.py --full`, and coding-safety checks; controlled full-interval runs remain separate).
 
-## [0.1.0.dev111](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev111) - 2026-12-02
+## 0.1.0.dev111 - 2026-12-02
 
 ### Optimisations
 
 - Bind `(LogicalIdentity, WG.OptionalScan)` onto exact `LiveRecord` roots across `borrow()`/`detach()` in `live_composite.py` with recursive `MappingProxyType` width-result freezing (`width_gate._freeze_fields`) for reuse in `spatial_record_recipes.value_identity` and `spatial_records_patch.publish_records`; replace duplicate `RecordCodec().pack_record` on `rows['state']` with bounded zero-pack `_stream_value` (`string_parts(text, 49152)` and per-dict `sorted(node)` `Scratch` funding); add two-pass selected-field `Planner._plan`/`resolve` routing eligible `<= 4 MiB` `RecordRef`s (including `dict` branches) to `('direct', slot, ref.index)`; and add live-backing fast paths (`_same_mesh` with support-reader check, `_same_live_ref`, `_check_live_ref`) in `indexed_runtime.compare_spatial_records` while preserving byte-stream comparison for independently opened or projected values (`O3-B`; verified with `verify_u14.py`, `42/42` focused persistence/joined/equivalence suites prior to `#2315`, and coding-safety checks; controlled full-interval runs remain separate).
 
-## [0.1.0.dev110](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev110) - 2026-12-01
+## 0.1.0.dev110 - 2026-12-01
 
 ### Optimisations
 
 - Add column-only `CompactMesh.{cell_logical_id,cell_physical_id,cell_ids_pair,cell_centroid_rationals,cell_support_id}` helpers (`mesh_tables.py`) wired into `mesh_patch.prepare_indexed_inputs` (plus `_descriptor_data` for `native_issuer._bind_indexed_owner_call`), `physical_order._issued_key_reader`, and `indexed_runtime` / `joined_consumer`; pass trusted `mpq` coordinates with on-demand `moment_face` `vertices_m` expansion across `heat_payload_indexed_patch`, `private_heat_functionals_kernel_r5._prepare`, `functionals_parallel`, and `private_heat_polygon_moment_inventory_r4`; bind immutable values and metadata to exact `seal` bytes via `finish_issue_owned._attach_issued_bundle` (`try_reserve` before construction, added to `process_meter.KEPT`) for `blob is bundle.seal` reuse in `native_projection` / `projection_numerics` with `R.decoded` fallback; add `record_tables._ExactRationalPair` and chunked halving reservations in `heat_ledger_issuer_patch.exact_rows` and `live_spatial_patch.CellSink` / `RecordBuilder`; mint `CompactHeatSnapshot._computed_seal` only in `from_components` (`expected_result_id is None`, after `own_field` freezes fields) for `snapshot_store.save`; and pass Pass-1 sorted `float64` `_projected_fields` from `joined_consumer.J.finish` through `SpatialOwner.finish` into `spatial_indexed_patch.issue` (verified with `verify_u13.py`, `65/65` focused suites, and coding-safety checks; controlled full-interval verification and scientific acceptance remain separate).
 
-## [0.1.0.dev109](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev109) - 2026-12-01
+## 0.1.0.dev109 - 2026-12-01
 
 ### Optimisations
 
 - Add shared optional diagnostic-capture gate `atlas_shared.execution.profiling.{DIAGNOSTIC_CAPTURES_ENV,diagnostic_captures_enabled,diagnostic_captures}` (default-OFF on Release and timing-only runs; enabled only by explicit `--diagnostic-captures`, `diagnostic_captures=True` profile/chain opt-in, or `ATLAS_DIAGNOSTIC_CAPTURES=1`) wired into `run_fresh_interval.py`, `run_prepared_restart.py`, `tools/runs/iv1_chain.py`, and all four optional capture producers (`runtime_continuation_control.py`, `partition_routing_patch.py`, `fresh_interval_driver.py`, `prepared_interval_driver.py`, `compact_restart_patch.py`, `private_heat_original_coverage_r2.py`) while keeping `ATLAS_FOCUSED_ARTIFACT_DIR`, failure captures, `differential-proposal-*.json`, and `preheat_gate` coverage intact; move `target_moment` below the `prepared['neumann']` early return in `private_heat_functionals_kernel_r5._face` with lazy observation moments; and reuse `hold()` observation moments (`_try_retain` full-`hold()` reservations with local `_face_result` staging and `held_moments=None` retry fallback) and `_shared_base` / read-only Windows `mmap` inputs (`try_reserve` before allocation with lazy `_stream_shared` pipe fallback) in `functionals_parallel.py` (verified with `verify_u12.py`, `127/127` focused tectonics tests, and coding-safety checks; controlled full-interval verification and scientific acceptance remain separate).
 
-## [0.1.0.dev108](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev108) - 2026-12-01
+## 0.1.0.dev108 - 2026-12-01
 
 ### Optimisations
 
 - Share an outer-arena trajectory `pose_memo` across supports in `differential_geometry._make_mesh_constraint_pose` / `_mesh_posed_support_data` and `differential_mesh.build_differential_mesh`, reuse bounded `8 MiB` `_support_kept` records across `_witness_grid` and `_support_cells` (single decode per support observed on the 176-support fixture), scope `AutomaticEndpoints` CVB workers strictly to the active CVB pass before `_assemble` (`publish_mesh_patch.mesh_options`, `private_heat_original_joined_r8.py`, `joined_endpoint_provider_patch.py`), delete the unread `terms` loop in `exterior_mesh._assemble`, and reuse `(input_size, width_scan)` from `mesh_tables.pack_mesh(..., _defer_freeze=True)` in `CompactMesh.__init__(..., _precomputed_stream=...)` via `live_mesh_patch.finish` while preserving `iter_legacy_json()` for reader and standalone callers (verified with `verify_u11.py` and coding-safety checks; controlled full-interval verification and scientific acceptance remain separate).
 
-## [0.1.0.dev107](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev107) - 2026-12-01
+## 0.1.0.dev107 - 2026-12-01
 
 ### Optimisations
 
 - Restore saved spatial exterior owners on compatible successor intervals in `fresh_interval_driver.py` and `run_fresh_interval.py`, seed full-core successor readers from the pinned root measurement store with `_OptionalSeedUnavailable` diagnostic fallback and exclusive-creation copy cleanup in `reopen_fresh_restart.py` and `_copy_pinned`, parameterise `interface_worker_selection.policy_from_selection` for `stage='pressure'`, and enable `pressure_walls.parallel` with scoped `_kept_back_box` reuse and aligned `PressureWallSession._bind_jobs` in `prepared_interval_driver.py` and `pressure_walls.py` (verified with `verify_u10.py` and coding-safety checks; controlled full-interval verification and scientific acceptance remain separate).
 
-## [0.1.0.dev106](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev106) - 2026-12-01
+## 0.1.0.dev106 - 2026-12-01
 
 ### Optimisations
 
 - Share exact component and triangular token-multiplicity counting in `atlas_shared.formulas.counting.PairQueryCounter`, wire `differential_geometry.py` (`_assemble_partition`, `partition_stream_query_counts`) and `runtime_joined_control.py` (`stream_allowance`), and serialise carried-support partition assembly in `partition_native_patch.py` and `live_partition_patch.py` (verified with `verify_u9.py` and coding-safety checks; controlled full-interval verification and scientific acceptance remain separate).
 
-## [0.1.0.dev105](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev105) - 2026-12-01
+## 0.1.0.dev105 - 2026-12-01
 
 ### Optimisations
 
 - Share one persistent kept-worker `BatchParallelSession` across sequential `endpoint-volumes`, `fixed-walls`, and `moving-interfaces` ALE passes in `dispatch.py`, `selection.py`, `component_volume_auto.py`, `component_volume_parallel.py`, `initial_parallel.py`, and `differential_ale.py` using explicit per-launch `kind`/`width_text`/`batch_seconds`, `_SharedPassSession` keyed `on_wait`/`on_finish` routing and per-pass accounting, live U3 `admit_workers` surplus-worker retirement, observer contention syncing, and confirmed single-contact handoff/fallback while preserving `_enclose` parent visit order and `SpatialALEBounds` canonical issuance (verified on `5/5` `verify_u8.py` suites, `6/6` `test_dispatch_survey_signal.py` + `test_schedule_parent_reasons.py`, and `31/31` coding-safety tests; controlled full-interval verification and scientific acceptance remain separate).
 
-## [0.1.0.dev104](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev104) - 2026-12-01
+## 0.1.0.dev104 - 2026-12-01
 
 ### Optimisations
 
 - Flatten `moving_face_moments._gpy_plain` and `_gpy_mul` Decimal jet multiplication using `_GPY_ROWS` corner dispatch, shared `_gpy_zero_corners` tie handling, live directed-context reads, and `p0`/`p1`-before-add evaluation order preserving `Inexact` trap/flag parity (verified on `1,131` parity cases against `0.1.0.dev103`, `21`-round paired subprocess medians Dense `80.86 -> 65.12 us`, Sparse `19.70 -> 10.92 us`, Single × Dense `18.68 -> 10.86 us`, `10/10` `test_geometry_speed_equality.py`, and `31/31` coding-safety tests; controlled full-interval verification and scientific acceptance remain separate).
 
-## [0.1.0.dev103](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev103) - 2026-12-01
+## 0.1.0.dev103 - 2026-12-01
 
 ### Optimisations
 
 - Carry complete root `_ray_box` triples and `root_ray_charges` into `_moving_interface_chain_leaf`, memoise the root `physical_leaf` result underneath `_cp_gate` (preserving call-65 and unmet-root reuse with exact `arena.work_units` replay), hoist lazy per-contact `prior_rotations` prefixes, cut metadata, constant lines, and unique-identity preordered edge filtering in `moving_interface_moments.integrate` and `moving_face_moments.integrate`, and narrow `q2_directed._Intervals.div` to a single-pair fast path on identical-representation point intervals (verified on `868` `K1` matrix checks, `10` geometry/tight-predicate-budget/`_cp_gate` call-65/duplicate-cut cases, `33/33` unit tests, and `31/31` coding-safety tests; controlled full-interval verification and scientific acceptance remain separate).
 
-## [0.1.0.dev102](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev102) - 2026-12-01
+## 0.1.0.dev102 - 2026-12-01
 
 ### Optimisations
 
 - Decode each support once in `pressure_indexed_patch.current_regions` via `G._posed_support_data` without throwaway `DifferentialMeasure` JSON round-trips or duplicate `support_fields` exports; retain only boundary supports (`retain_compact_by_id`) and evict after each support's last contact in `PreparedDifferentialTrace`; stream compact sizes without materialisation in `SupportRoutingRows.__init__`, cache support-level `constraints_ref` in `_ConstraintRef`, and precompute `_shape_keys` via `D._shape_key(..., memo=...)` during `project_compact`; stream `PartitionV2` `as_native` supports via `_stream_native_support`; and replace `_support_records`'s 4-entry cap with an `8 MiB` detached `BoundedLRUMemo` (verified on 116/116 unit tests and bounded compact/native parity and ledger checks; controlled full-interval verification and scientific acceptance remain separate).
 
-## [0.1.0.dev101](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev101) - 2026-12-01
+## 0.1.0.dev101 - 2026-12-01
 
 ### Optimisations
 
 - Replace `_RotationTable`'s full-wipe eviction with a thread-safe `16 MiB` accounted `BoundedLRUMemo` pool in `wall_measures.py` (`ROTATION_TABLE_CAP_BYTES = 16 << 20`), enable `'a'` and `'b'` rotation reuse by default, and add cross-call reuse with exact `arena.work_units`, `WorkBudget` transient-scope, `arena.keep`, and refusal parity for `T._normal`, `IM._chart` (sharing across `outward_sign`), and proof-order-preserving `IE.zero_area` (`fixed-voxel-wall` after `literals`) and `IE.radial_cap_zero_area` (after `zero_area`), while keeping non-rigid `snapshot-rotated` uncached in `T._normal` (verified on `18/18` unit tests and bounded synthetic parity/tight-budget checks; controlled full-interval verification and scientific acceptance remain separate).
 
-## [0.1.0.dev100](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev100) - 2026-12-01
+## 0.1.0.dev100 - 2026-12-01
 
 ### Optimisations
 
@@ -793,7 +593,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 - Preserve the raw `MON.reading()` in `select_composed` `inputs.machine` alongside `cores` and `effective_available_bytes` under adaptive memory caps, and clear `self.session = None` when `ComponentParallelSession.open()` refuses admission (verified on bounded selection, stage-entry, and 4-gate replay checks; controlled full-interval verification and scientific acceptance remain separate).
 
-## [0.1.0.dev99](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev99) - 2026-12-01
+## 0.1.0.dev99 - 2026-12-01
 
 ### Optimisations
 
@@ -803,7 +603,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 - Credit frozen per-member avoided-parent estimates once on successful adoption (`result is not None`) across both cut and uncut `BatchParallelSession` batches, deliver completions directly via `on_finish` onto open scheduler spans, settle after confirmed `session.close()` in `_Rolling.close()`, and separate probation verdicts from visible `waited_seconds` and `avoided_seconds` totals (verified on focused scheduler, dispatch, and retained profile controls; controlled full-interval verification and scientific acceptance remain separate).
 
-## [0.1.0.dev98](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev98) - 2026-12-01
+## 0.1.0.dev98 - 2026-12-01
 
 ### Bugfixes
 
@@ -1505,7 +1305,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 - Resolved spherical layout ownership after validating the atlas and its boundaries.
 
-## 0.1.0.dev51 - 2026-11-26
+## [0.1.0.dev51](https://github.com/Atlantispy/atlas/releases/tag/v0.1.0.dev51) - 2026-11-26
 
 ### Optimisations
 
@@ -1522,6 +1322,208 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Carried the first request digest through regional history processing.
 - Dropped discarded masked-geometry digests and kept the digest used by the evidence record.
 
+
+## Changes recorded 21 to 26 November 2026, released by 0.1.0.dev51
+
+These entries were written without a version and shipped by the `v0.1.0.dev51` tag; earlier version sections may repeat some of them.
+
+### Tools
+
+- Added quick tests that run on every push and pull request. Static checks and the optimised snapshot
+  tests must pass. The older package tier reports its results only.
+- Documented the target folders, module skeleton, file moves and code retirement rules.
+- Extended the public-path check to scan the planned `shared/` folder once it exists.
+- Added a scratch landing command that captures and seals diagnostic END outputs for later comparison.
+- Added a scratch landing command for saved-output comparison. The comparator preserves strict failures
+  and limits a historical exception to its approved pair.
+- Added a scratch landing command that binds the exact source diff and comparison result in a repeatable
+  preparation receipt.
+- Added an optional one-cell finite-stock adoption check for the collar identity path.
+
+### Tectonics
+
+- Moved exact arithmetic selection into `atlas_shared`. Tectonics still chooses the backend at the first
+  request, and issued geometry and heat workers bind it from their selected packages.
+- Declared the existing `gmpy2==2.3.2` requirement in `atlas_shared`.
+
+### Optimisations
+
+#### Dispatch and execution
+
+- Reused shared validation, record-writing, geometry and worker helpers in the optimised snapshot.
+  Caller-specific calculations are retained where sharing would change the route or add work.
+- Reused normalised heat-worker receipts.
+- Reused dispatch input digests.
+- Reused diagnostic sidecar identities.
+- Passed the checked mapped-worker binding into the worker continuation call.
+- Removed a repeated positivity assertion from runtime compatibility checks. Funded scratch stays live
+  through the last evidence read.
+- Reused the two verified native products in W12's direct reports. Graph reporting keeps its own copies.
+
+#### Geometry and transport
+
+- Removed common box values from the differential geometry sort key. Supports within each voxel are
+  ordered by the remaining support fields.
+- Evaluated admitted subduction transport quadrature points directly with the shared basis value
+  routine. Standalone and transport evaluation retain their numerical order.
+- Reused a clipping incidence result within each moving-face and moving-interface cut. The scalar and
+  signed moving-face checks matched outputs and work budgets, with 20 and 32 fewer incidence calls
+  respectively.
+- Reused exact moving-face paths.
+- Reused the active-edge order.
+- Skipped unused rational conversions under the existing work budgets.
+- Reused admitted native face records.
+- Reused belt edge endpoints and lookup maps.
+- Reused spherical face identifiers and projective transforms.
+- Used the verified finite-stock registry identifier in differential geometry without decoding the whole
+  definition.
+- Reused exact operand values for joined finite stocks. Public preparation keeps its eager copies.
+- Decoded the just-issued graph and stock inputs together in legacy finite transport.
+- Borrowed the support's decoded rays for owner-edge identities and the angular proof.
+- Read three vertices per face in end-mesh classifiers and issued the full rings.
+- Reused the issued offer duration, offer ID and outbound volume array in coarse exterior transport.
+- Reused each selected face deviation in geometric circulation's positive transfers and kept separate
+  output lists.
+- Reused the issued wall measure ID across the rigid workflow's ordered flow, geometry and thermal
+  checks.
+- Reused the matched exact-string ID in the unindexed endpoint scan.
+- Used the already admitted initial interval or midpoint in the moving-interface reduced-line caller.
+- Removed a repeated incidence check from exterior mortar issuance.
+- Removed a repeated exact-rate check from coaxial pose rounding.
+- Read the same immutable parent once in spatial enclosure and kept both late owner checks.
+- Reused the producer's positive width in the native cap.
+- Used one index lookup per boundary in END piece construction.
+- Reused immutable inventory coverage for fresh funded partitions.
+- Reused the checked outward width in differential mesh builders and looked up each row once.
+- Reused the exact fractions and paired rows issued by geometry producers in native closure and mimetic
+  moments. Physical identities and workspace checks still apply.
+- Reused derived affine extrema for boxed wall lines.
+- Carried the exponent used to construct the quantum in coaxial rounding.
+- Used the enclosure's terminal two-operand bound in legacy routing diagnostics.
+- Reused the caller's geometry type check in boundary projection.
+- Computed finite-arc invariants once per arc in both package layouts and preserved each point's
+  reduction order.
+- Computed each scalar–endpoint product once in WP23 rational rotation and Bernstein bounds.
+- Shared exact triangle weights through degree eight between static and moving-face moment integrals.
+- Moved the planar geometry cancellation exception import out of its per-check path in both layouts.
+
+#### Regional mechanics and workflow
+
+- Carried decoded material pieces through pressure and strength assembly.
+- Reused radial Picard plan metadata.
+- Reused the first column thickness during temperature recovery in the reference-prism pressure and
+  strength ports.
+- Reused admitted physical fields, inventory and native map descriptors in funded regional evolution.
+- Shared the checked mechanical request descriptors with context and effect checks in both package
+  layouts.
+- Used the volume map's bound source in radial strength.
+- Reused the admitted coefficient digest in the viscosity factor path.
+- Used the validated state descriptor for the first surface rate.
+- Reused the bound map's issued radius and stored patch coverage in radial strength.
+- Used the already capped immutable history when saving a regional workflow.
+- Reused the selected side in regional wall preparation.
+- Reused the issued pose descriptor in regional pose preparation.
+- Reused validated fields in history producers.
+- Carried the issued layout, catalogue, boundary stocks and checked W07 terminal energy through regional
+  runs. Public and restored entry points retain their checks.
+- Carried already admitted inventory bindings through concrete funded owners.
+- Used the validated prefix and its one new receipt in fresh W08 issuance.
+
+#### Storage and restore
+
+- Reused detached metadata during issued-ledger history scans in the optimised snapshot and maintained
+  wheel. External commit implementations retain both independent reads.
+- Removed eight trailing scratch-holder assertions from historical snapshot transfers. The holders still
+  live through transfer or generator close, and source verification stays in place.
+- Removed the write-time decode of newly encoded array chunks. Cold reads, concurrent-write checks and
+  atomic publication retain their checks.
+- Reused admitted chunk metadata.
+- Reused bounded storage reads.
+- Reused history checkpoint keys.
+- Reused raw capture digests.
+- Kept detached arrays in regional history packs and borrowed their same-pack catalogue digests.
+- Carried the verified shape, bytes and digest into issuance during late snapshot restore.
+- Reused the checkpoint ID in the stable history codec.
+- Skipped an unused regional copy in the stable history codec.
+- Borrowed detached arrays and checked catalogue digests in the stable regional pack.
+- Passed the verified shape, bytes and digest to the private issuer in stable W07 restore.
+- Used the shared read-only opener to initialise session verification for both historical roles.
+- Reused the canonical bytes of checked metadata when converting and reopening compact partitions.
+- Fetched bounded metadata and bytes in one query for stable cold chunk reads.
+- Reused the checked manifest body on interval candidate writes.
+- Skipped decoding a raw miss on interval candidate writes only when the admitted payload is the same
+  bytes object.
+- Used one query for each root and index read in the dedicated bounded candidate reader.
+- Built raw chunks from admitted bytes. Transformed candidates retain their verification.
+- Retained the read-only history opener's exact authenticated settings for the live session check.
+- Capped historical admission audit rows once before allocating the owner.
+- Borrowed the already sized sealed subtree in compact record export. Container and memo-subtree bounds
+  still apply.
+- Reused enclosing depth admission for scalar rows. Container and memo-subtree bounds still apply.
+- Removed repeated positive-size assertions from transfer scratch storage. Its reservations stay in
+  place.
+- Verified both pinned historical raw files and decoded only the mapped totals in the q297 END
+  correspondence path. The standalone totals reader retains full decode and validation.
+
+#### Heat
+
+- Removed repeat plan validation at joined heat finish exit. Entry still fully validates the plan, and
+  exit retains live owner and cancellation checks. The focused finish check matched endpoint bytes and
+  preserved four refusal cases.
+- Reused thermal face values.
+- Reused the checked physical-column view from material admission in thermal column assembly.
+- Reused compact mesh metric seals in both indexed heat restore routes.
+- Reused admitted issuer metadata at heat completion. Caller-owned receipt copies and live source checks
+  stay in place.
+- Carried the checked legacy heat fixture selection into lookup.
+- Reused canonical metadata bytes in compact heat saves.
+- Removed the second compact column publishing block bound after minimum-size admission.
+- Removed a redundant heat physical-order count assertion before workspace admission.
+- Reused admitted compact rows in issued heat ordering.
+- Omitted unused HIGH restore energy reads in issued heat ordering.
+- Removed the repeated sparse heat ordering inventory bound.
+- Passed the reference prism's checked boundary shapes directly in both package layouts. Standalone
+  boundary and ordering calls retain their checks.
+- Validated the already parsed physical columns and terminal target in detached heat restore without
+  repeating their encodes.
+- Reused checked dimensions in sparse factor admission.
+- Passed the audit's factor count into the LOW solve.
+- Carried the forward heat issuer's sealed numerical input into projection. Independent projection calls
+  retain the full identity, temperature and face checks.
+- Reused the exact paired rounding widths already measured for the same shapes in endpoint inventory.
+- Reused the returned-string width bounded by earlier scratch admission in decimal inventory.
+- Reused the admitted boundary dictionary and conductivity type checks in heat geometry.
+
+### Bugfixes
+
+- Fixed the hosted quick-test jobs to install their pinned dependencies.
+- Fixed three hosted quick tests that depended on which form of the temporary path the machine reports.
+- Streamed the checked cell identifiers of persisted shared-mesh heat ledgers into the canonical result
+  hash. A bounded save and reopen matched the independent result ID and rejected incorrect or missing
+  mesh bindings.
+
+### Evidence
+
+- Paired checks covered scalar and signed moving-face bounds, thermal mesh closure, pressure and
+  strength, belt line assembly, native-face contact dispatch, array round trips, history restore,
+  capture and worker receipt handling.
+- The installed one-shot mapped worker exited cleanly and returned exactly the serial endpoint bytes in
+  its verified receipt and funded result.
+- The isolated finite-arc kernel matched output bits and reduced warmed kernel medians by 4–43% across
+  six cases with 1–4,096 points and 4 or 96 arcs. Whole-simulation performance, scientific acceptance
+  and production acceptance remain open.
+- Strict graph comparison of the Unit 4 baseline against the preceding snapshot failed on four
+  source-fingerprint pairs. The 1,989 substitutions were accepted for this pair only. Stored
+  identifiers, the full partition and all 2,016 ordered supports matched.
+- The fresh diagnostic chain passed all eight steps on the Unit 4 baseline. Six admitted heat workers
+  computed all 5,315 faces and exited cleanly without fallback.
+- Retained the [bounded i02 timing rerun](tectonics/evidence/i02-workflow-timing-r13.json) as historical
+  evidence for `dcc1fc4`. Runtime cleanup changed 22 i02 timing bindings. The evidence register records
+  their historical scope.
+- Retained the [clean Windows installation](tectonics/evidence/environment-install-r2.json) as
+  historical evidence for `dcc1fc4`. The install included gmpy2 2.3.2.
+- Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
+  records their historical scope.
 
 ## 0.1.0.dev50 - 2026-11-26
 

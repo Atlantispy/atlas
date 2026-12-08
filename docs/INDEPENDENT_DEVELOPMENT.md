@@ -155,8 +155,9 @@ and documentation edits do not require unrelated simulations. Follow the
 [shared check-scope policy](DEVELOPMENT_TOOLS.md#when-the-full-gate-is-still-required)
 and reuse adequate unchanged evidence.
 
-Use the [scratch landing tools](LANDING_TOOLING.md) for diagnostic capture, saved-output comparison,
-repeatable preparation and the optional finite-stock collar case.
+Use the [optional finite-stock collar case](LANDING_TOOLING.md#optional-finite-stock-reference-case) for a
+quick check of finite-stock adoption. The scratch capture, comparison and preparation commands are retired; see
+[Landing tools](LANDING_TOOLING.md).
 
 ## Troubleshooting
 

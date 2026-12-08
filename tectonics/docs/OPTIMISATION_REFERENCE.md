@@ -532,6 +532,16 @@ interpreter lives in a shared library and not in the resolved executable.
 PETSc explicitly permits preconditioner reuse when matrix values change but warns that iteration counts can increase. Hence a cached factorisation of an unchanged operator, a lagged preconditioner and a cached final answer receive three different acceptance rules. [[PS06][url-007]]
 
 
+**Where the caches are.** Each layer below applies the rules above; this table only says where each one lives.
+
+| Layer | Code | Reused when | Bound and end of life |
+| --- | --- | --- | --- |
+| Kernel result store | `integration/reuse.py`: `ExecutionContext`, `CachePolicy`, `_Flights` | Typed input bytes, resolved parameters, declared package provenance and numerical runtime all match | `CachePolicy` admission: by default `auto` admits results of 256 KiB to 64 MiB; `always` and `off` are separate policies; one creator per key; a changed input is a new key |
+| Completed-query save points | `atlas_shared/execution/save_points.py` (`FramedLog`, `runtime_compat_digest`) with `integration/endpoint_checkpoints.py` | Request, inputs, family contract, numerical runtime and ledger limits match; the package version is provenance, not key | Append-only framed log; a context without declared build provenance opens no durable cache. The reopen decision is #61 |
+| Compiled Numba kernels | `_private/numba_cache.py` | Generation key from source identity, toolchain and target matches: at run time the directory for that key exists, is outside the package trees and holds `cache-provenance.json`, and is loaded without compiling | One directory per key under the cache root. `verify_cache_dir` checks the files against `artifact_sha256` offline, not at run time. A failure to prepare or load falls back to the uncompiled route and records the reason |
+| In-process memos | `atlas_shared/execution/memo.py` `BoundedLRUMemo` (rotation table and support records in `integration/geometry/differential_geometry.py`); `_pose_memo` in `integration/geometry/wall_measures.py` | Same key inside one process; the pose memo keys by vector, vector types, level and history digest | Byte-bounded LRU for process lifetime; pose memo capped at `pose_memo_limit` entries, oldest first, and carried between the processes of one run in a `*.pose-memo.<METHOD>.json` file that no result depends on |
+| Previous-run reader | `_private/integration/reuse_previous_run.py` | Both profiles name the same workspace, inputs and query store, and the stored execution identity equals this run's | Diagnostic only and never adoptable. Changed control case files or another execution identity recompute (unless the identity check is overridden); a different workspace, inputs, query store or a non-diagnostic run refuses |
+
 ### Admission, concurrent creators and publication
 
 `cached_temperature` and `cached_flexure` now default to **automatic admission**,
