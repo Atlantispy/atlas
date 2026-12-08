@@ -6,9 +6,9 @@ Atlas is intended to become a **world-agnostic generator**, developed primarily 
 
 **OpenAI's ChatGPT/Codex and Anthropic's Claude Code do the coding under the project owner's direction.** The owner supplies the worldbuilding requirements, decisions and feedback; AI assistants write the code and carry out much of the technical testing. Vibe-coding describes the development process, not a substitute for source review, reproducible tests or independent scientific validation.
 
-**Current status: experimental** Atlas has implementations across 18 modelling categories, connected execution infrastructure and a runnable public component-development package. It is not yet a complete, independently validated world generator. Mountain and wider terrain realism remain unaccepted.
+**Current status: experimental.** This branch holds the native [tectonics package](tectonics/README.md) (physical methods, seeded initial worlds, coupled-process integration and the interval chain), the retained [shared generator](shared_generator/engine/) builders and a runnable public component-development package. Tectonics is the one category under active development here; the earlier wider generator that connected all 18 categories was retired from this branch (#111), and the other 17 are [planned modules](docs/MODULE_SCOPES.md). Atlas is not yet a complete, independently validated world generator. Mountain and wider terrain realism remain unaccepted.
 
-[Product and scale](#product-and-scale-contract) · [The 18 categories](#the-18-modelling-categories) · [How it works](#how-atlas-works) · [Current state](docs/CURRENT_STATE.md#current-delivery-and-acceptance) · [Outputs](#what-atlas-produces) · [Try it](#try-the-public-development-package) · [Roadmap](#development-direction)
+[Product and scale](#product-and-scale-contract) · [Current capabilities](#current-capabilities) · [How it works](#how-atlas-works) · [Current state](docs/CURRENT_STATE.md#current-delivery-and-acceptance) · [Outputs](#what-atlas-produces) · [Try it](#try-the-public-development-package) · [Roadmap](#development-direction)
 
 ## What Atlas is trying to achieve
 
@@ -44,9 +44,6 @@ separate: generated fine detail is valid worldbuilding but not measured accuracy
 | Scope | Source-defined size or limit | Do not infer |
 | --- | --- | --- |
 | Retained Diadem 100 m terrain interface | **18,600 × 22,000 = 409,200,000 cells** over a **2,200 × 1,860 km** rectangle. A single raw float32 field is **1,636,800,000 bytes (1.52 GiB)**. | Land/active area, a whole-pipeline RAM estimate or a completed world-scale simulation. |
-| Current native R1–R5 common domain | **256 cells** (at most **16 × 16** for a square grid), **2,048 connectors**, **8,192 total layers**. | A production-sized terrain backend or a universal limit for other Atlas routes. |
-| Current native continuation | **256 accepted intervals including predecessor history**. R4/R5 proposal requests are at most **5 years**; the retained case runner targets **1,000 elapsed years**. | Achieved physical duration, a Diadem geological timescale, or permission to raise limits. |
-| Climate transect | **32 cells per transect**. | A global atmospheric-circulation solver. |
 | Existing Diadem 10 m local workflows | Selected footprints; retained local recipes still declare **100 m effective terrain resolution**. | A permanent 10 m product limit, new 10 m evidence, or a ban on feasible 1 m output. |
 
 The contract links each bound to source, uses the Diadem rectangle as an example
@@ -57,39 +54,22 @@ is documentation, not runnable configuration.
 The product is a coherent route through appropriate scientific producers,
 execution infrastructure and spatial delivery machinery—not whichever directory
 has the highest revision. The retained shared builders consume existing terrain
-and water inputs; current bounded native experiments do not yet supply a proven
+and water inputs; the tectonics package does not yet supply a proven
 world-scale replacement. The production connection and its remaining work are tracked in
 [current state](docs/CURRENT_STATE.md). World generalisation and eventual planetary geometry,
 coverage and physics remain additional design requirements. Production hardware,
 RAM/disk/time budgets, requested/selected resolutions, per-process supports, masks
 and physical horizons must be specified before a production-size run. This contract does not authorise one.
 
-## The 18 modelling categories
+## Current capabilities
 
-The following list follows the exact category order in the [snapshot contract](tectonics/tools/run/w12_snapshot.py). The registered operation catalogue of the retired R26–R31 wider generator contained **32 operations spanning all 18 categories**; several operations serve more than one category. Those implementations left this branch with the `engineering/` tree (#111). Older versions remain in `main` history, and the exact pre-retirement tree, including versions not in `main` such as the R26 registry, is [`engineering/` at 6104f852](https://github.com/Atlantispy/atlas/tree/6104f852504beb32a2fa7d41397d11a714fb406b/engineering); the table records their scope, and the [tectonics package](tectonics/README.md) is the supported route.
+Atlas's planned scope spans 18 modelling categories, from plate tectonics to natural hazards. This branch develops one of them actively and retains a few older builders:
 
-**Category coverage means implemented component entry points, not 18 finished or scientifically accepted systems.** Most scientific routes still require dependencies or inputs absent from the public development package. The table describes their actual scope rather than promising unrestricted generation.
+- **Tectonics (active development).** The [tectonics package](tectonics/README.md) supplies the W01–W12 physical methods, seeded initial worlds, [coupled-process integration](tectonics/docs/how-it-works/06-physical-integration.md) and the IV interval chain. It is not yet a completed evolving planet.
+- **Shared runtime support.** The [`atlas-shared`](shared/) package supplies exact arithmetic, compressed byte frames, run layout, save points and resource gates used by the tectonics package and tools.
+- **Retained Diadem builders.** [`shared_generator/engine/`](shared_generator/engine/) still ships the stage 6c terrain builders (100 m and 10 m), the stage 6d population and species builders, a hydrology regeneration pilot and the analytical exports. They are a separate route that the tectonics package does not import, and they are not under active development here.
 
-| # | Category | What the current implementation covers |
-| --- | --- | --- |
-| 1 | **Plate tectonics** (`plate_tectonics`) | The retired R31 route retained structural and motion snapshots from supplied records. The separate [tectonics package](tectonics/README.md) adds W01–W12 physical methods, seeded initial worlds and [I01 coupled-process controls](tectonics/docs/how-it-works/06-physical-integration.md). These additions are not automatically wired into R31 or a completed evolving planet. |
-| 2 | **Geology** (`geology`) | Regional geological interpretation, layered ground columns and material properties that can feed terrain calculations. Results depend on selected source fields and explicit geological assumptions. |
-| 3 | **Topography and topology** (`topography_topology`) | Terrain construction, advancement and derived views, including the relationships used to route water and sediment. The native route remains bounded; realistic mountain formation is not accepted. |
-| 4 | **Hydrology** (`hydrology`) | Surface-water routing and terrain/water interactions using declared runoff, connectors, durations and ground states. Conservation checks do not establish a complete calibrated watershed model. |
-| 5 | **Political borders** (`political_borders`) | Physical district formation followed by political assignment and typed joins. Political rules and exclusions are supplied separately; the model does not invent legitimate ownership or approve a map. |
-| 6 | **Settlements** (`settlements`) | Settlement-candidate construction from explicit candidate, spatial and supporting inputs. Candidate opportunities are not automatically realised settlements or approved world records. |
-| 7 | **Populations** (`populations`) | Reference-population assignment and scenario placement, with supplied weights and capacity limits, exact totals and visible unplaced balances. This is not autonomous demographic history generation. |
-| 8 | **Biomes** (`biomes`) | Cell classification using climate metrics, plant functional-type results and declared classification controls. A classification remains conditional on those inputs and rules. |
-| 9 | **Climate** (`climate`) | Bounded moist-air transport along a transect, driven by prescribed atmospheric conditions. This is not a global atmospheric-circulation model. |
-| 10 | **Precipitation** (`precipitation`) | Precipitation transport and rain/snow partitioning, using explicit temperature and phase laws. It does not independently discover an entire world's weather. |
-| 11 | **Plant and animal ranges** (`plant_animal_ranges`) | Species density, finite stocks, ranges, residence exposure and recruitment, using selected biological parameters and evidenced geographical applications. Natural-history prose is not silently converted into numerical coefficients. |
-| 12 | **Soils and ground conditions** (`soils_ground_conditions`) | Coupled soil heat/water calculations, crop–soil interactions and rooted ground carried through terrain changes. Material and biological inputs remain explicit. |
-| 13 | **Erosion and sediment transport** (`erosion_sediment_transport`) | Incision, material removal, transport and deposition within the terrain/geological routes. Numerical accounting and bounded error checks are separate from empirical acceptance of the erosion laws. |
-| 14 | **Seas and coastal processes** (`seas_coastal_processes`) | Explicit coastal cases and continuation, including flow, sediment and finite river-pulse stores. This is a bounded coastal model, not a complete global ocean simulation. |
-| 15 | **Resources and land suitability** (`resources_land_suitability`) | Resource and suitability arrays built from declared registers and source arrays. Modelled opportunity is not proof of an observed deposit, extractable reserve or productive site. |
-| 16 | **Land use and agriculture** (`land_use_agriculture`) | Land commitments, timed finite irrigation, crops and local food accounting, with distinct reduced and coupled-soil alternatives. The runner does not automatically register actual Diadem farms. |
-| 17 | **Infrastructure and connectivity** (`infrastructure_connectivity`) | Static transport fields and connections between placed people, supplied demand and finite service networks. Placement cannot create missing stocks or route capacity. |
-| 18 | **Natural hazards** (`natural_hazards`) | Bounded shallow-soil stability calculations using supplied slope, material, pore-pressure and root-reinforcement cases. The category is not a general earthquake, volcano or disaster simulator. |
+The other categories are planned modules; the [module scopes](docs/MODULE_SCOPES.md) set out their connected completion. The earlier R26–R31 wider generator, which registered 32 operations across all 18 categories, and the native R1–R5 terrain route were retired from this branch (#111); their final tree is [`engineering/` at 6104f852](https://github.com/Atlantispy/atlas/tree/6104f852504beb32a2fa7d41397d11a714fb406b/engineering).
 
 ## How Atlas works
 
@@ -100,7 +80,7 @@ The [physical integration chapter](tectonics/docs/how-it-works/06-physical-integ
 connects material history, strength, motion, heat, geometry and accepted-state recovery.
 Specialist contracts are linked from that guide and the [package README](tectonics/README.md).
 
-The wider generator uses explicit recipes and identified component ports rather
+The planned wider generator uses explicit recipes and identified component ports rather
 than a universal pipeline that automatically runs every category. The
 [snapshot contract](tectonics/tools/run/w12_snapshot.py) distinguishes
 supplied constraints, modelled products and unknowns. The W12 graph kernel
@@ -116,12 +96,11 @@ Historical measurements live with their owner records, not in this front page.
 
 ## What Atlas produces
 
-The code contains several output families rather than just a rendered map:
+The code produces several output families rather than just a rendered map:
 
-- **Structured component products and receipts:** identified values, units, source/status information, unresolved issues and execution evidence exchanged through the graph.
-- **Physical and spatial state:** geological columns, terrain and water state, numerical arrays, candidate geometries, allocations and related analytical results, depending on the selected route.
-- **Checkpoints and history:** native controls plus their referenced compressed records, with separate source/runtime dependencies needed for continuation.
-- **Review and interchange products:** the retained [shared generator](shared_generator/engine/) includes spatial/database builders and [analytical exports](shared_generator/engine/export_analytical_tables.py), including Parquet and CSV derived from database tables. These are separate retained workflows, not outputs of the small public demonstration.
+- **Tectonics interval products:** the IV interval chain, prepared with `tools/atlas.py prepare-run` (see [saved runs](#saved-runs)), writes interval reports, adopted state and completed geometry queries under each run's save directory.
+- **Checkpoints and restart state:** the tectonics [`CompactRestartStore`](tectonics/src/atlas_tectonics/_private/codecs/compact_restart_store.py) and [`IntervalStoreSet`](tectonics/src/atlas_tectonics/_private/codecs/interval_store_set.py) keep restartable state as Blosc2-compressed (zstd) arrays.
+- **Retained Diadem builder products:** the stage 6c builders in [`shared_generator/engine/`](shared_generator/engine/) produce 100 m and 10 m terrain products, and the stage 6d builders population and species census products. [Analytical exports](shared_generator/engine/export_analytical_tables.py) derive Parquet and CSV from their database tables. These are separate retained workflows, not outputs of the small public demonstration.
 
 The public repository does **not** ship a finished Diadem world or its large generated datasets. It is a source and development repository, not a ready-made world download.
 
@@ -152,6 +131,7 @@ Bootstrap refuses an existing environment rather than overwriting it. Changes to
 | Location | Purpose |
 | --- | --- |
 | [`shared_generator/engine/`](shared_generator/engine/) | Retained shared generator builders, contracts, validators and export tools. |
+| [`shared/`](shared/) | `atlas-shared` runtime support (exact arithmetic, compressed frames, run layout, save points, resource gates), required by the tectonics package, tools and CI. |
 | [`development/`](development/) | Public development package, environment/profile declarations and small fixtures. |
 | [`tectonics/`](tectonics/README.md) | Native tectonics package: usage, commands and navigation to scientific methods, tests, tools and cases (historical [archived evidence at `1542b8d7`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence)). |
 | [`tectonics/optimisation/`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/README.md) | Optimisation methods, plan navigation and retained source selections, retired from this branch (#111); the link pins the complete tree. Delivery status remains in current state. |
@@ -177,11 +157,11 @@ The public scientific source originated in the **15 September 2026 export**, fol
 
 Private coordination and source-owner records, personal tools, credentials, installed libraries, large input datasets, saved checkpoints and generated world data remain excluded. Public copies sanitise local directory names and a private project identifier; **their bytes do not automatically authenticate historical execution hashes**.
 
-The full scientific routes still depend on excluded components, including the recursively sealed scientific bundle and the original bound checkpoint codec. Native compressed history uses a pinned Windows Zstandard library. Copying these source folders to another operating system does not establish compatibility. The public package deliberately does not fabricate replacements for historical dependencies.
+Full tectonics runs depend on the [pinned Windows environment](docs/TECTONICS_ENVIRONMENT.md) and on inputs excluded from this repository. Compressed state uses Blosc2 (zstd chunks) at the version pinned in that environment. Copying these source folders to another operating system does not establish compatibility. The public package deliberately does not fabricate replacements for historical dependencies.
 
 Read [AGENTS.md](AGENTS.md) and the relevant [coding-safety map](docs/CODING_SAFETY.md) before changing code. Preserve unrelated work and provide focused, reproducible evidence. Follow the [public attribution rule](AGENTS.md#public-attribution); the disclosure above applies repository-wide. Keep the following boundaries intact:
 
-- Do not disable hash/source verification, silently repin checkpoints, relax acceptance tolerances or raise the native 256-step ceiling to obtain a pass.
+- Do not disable hash/source verification, silently repin checkpoints, relax acceptance tolerances or raise declared step limits to obtain a pass.
 - Preserve retained predecessors and immutable history dependencies. Backup, restoration, cleanup and migration require explicit scope; a copied control alone is not a restartable delivery.
 - Report what actually ran and what remains untested. Code approval and scientific validation are separate decisions requiring their own review.
 

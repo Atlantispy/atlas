@@ -308,7 +308,7 @@ represents the same area.
 The keys and order come from the existing
 [snapshot contract](../tectonics/tools/run/w12_snapshot.py).
 This table specifies what a selected release must declare; it does not add models.
-Detailed current component scope remains in the [README category table](../README.md#the-18-modelling-categories).
+Current capabilities are summarised in the [README](../README.md#current-capabilities); planned category scope is in the [module scopes](MODULE_SCOPES.md).
 
 | # | Category key | Required product/support | Required temporal meaning; no default horizon implied |
 | --- | --- | --- | --- |
