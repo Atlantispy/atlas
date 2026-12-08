@@ -100,7 +100,7 @@ The source still depends on private selected native layouts and helpers,
 controls, caller sources, pinned scientific environment, queue/checker,
 historical arrays/metadata, manifests, proof receipts and profile hook.
 The wider retained heat sources are available for inspection in
-[`pending/heat`](../../pending/heat/); that directory is not an authenticated
+[`pending/heat`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/pending/heat); that directory is not an authenticated
 replacement for the original runtime. Private captures, logs, receipts, source
 selections, queue records and coordination records are excluded.
 

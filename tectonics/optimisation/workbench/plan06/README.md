@@ -53,7 +53,7 @@ Policy-A/D6 contract, not N9's separate zero-refusal criterion.
 | `SOURCE-MAP.json` | Full original/public digests and every export transformation. |
 
 The historical refuted sources and unchanged r1 refuter remain in
-[`pending/kernels/d5`](../../pending/kernels/d5/). The retained original refuter
+[`pending/kernels/d5`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/pending/kernels/d5). The retained original refuter
 reports failures in its output even when its process exits zero: its exit code
 alone is not a verdict.
 

@@ -23,11 +23,11 @@ every performance-related implementation in Atlas.
 
 | Location | Purpose |
 | --- | --- |
-| [`composed-r2/`](composed-r2/) | Historical checkpoint package, helpers and composition pins. |
-| [`drivers/`](drivers/) | Retained launch/reopen drivers and tests for historical source maps. The [continuation method](drivers/INTERVAL_CHAIN.md) links the maintained profile-selected entry point. |
+| [`composed-r2/`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/composed-r2) | Historical checkpoint package, helpers and composition pins. |
+| [`drivers/`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers) | Retained launch/reopen drivers and tests for historical source maps. The [continuation method](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md) links the maintained profile-selected entry point. |
 | [`pending/`](pending/) | Retained candidates and predecessors; the name does not establish present selection. |
 | [`workbench/`](workbench/) | Source constructors, component owner records, measurements and predecessor selections. |
-| [`working-snapshot-20261113/`](working-snapshot-20261113/README.md) | Historical notes for the later package. Unit 10 promoted its sources into [`tectonics/src/atlas_tectonics`](../src/atlas_tectonics). The [move table](../../docs/SOURCE_MOVES.tsv) maps the former paths. |
+| [`working-snapshot-20261113/`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md) | Historical notes for the later package. Unit 10 promoted its sources into [`tectonics/src/atlas_tectonics`](../src/atlas_tectonics). The [move table](../../docs/SOURCE_MOVES.tsv) maps the former paths. |
 | [`docs/COMPACT_EVERYWHERE_PLAN.md`](docs/COMPACT_EVERYWHERE_PLAN.md) | Compact storage/restart design, ownership, measurement and completion contracts. |
 | [`docs/release/`](docs/release/) | [Check policy](docs/release/RELEASE-CHECKS.md), [fold](docs/release/FOLD.md), [languages](../../docs/CODING_SAFETY.md#7-conditional-compiled-kernel-development) and [landing expectations](../../docs/CODING_SAFETY.md#6-changed-expectations-and-landing-obligations). |
 | [`MANIFEST.json`](MANIFEST.json) | Historical export origins, not a live runtime manifest. |
@@ -62,7 +62,7 @@ These links identify subjects and existing owners. Read status in the current-st
 | 08 | [Pressure P4](#plan-08--pressure-p4) |
 | 09 | [Parallel initial admission](#plan-09--parallel-initial-admission) |
 | 10 | [Initial measurement reuse](workbench/plans10-12/README.md) |
-| 11 | [Reader-admission overlap](drivers/INTERVAL_CHAIN.md#serial-reader-admission-overlap) |
+| 11 | [Reader-admission overlap](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md#serial-reader-admission-overlap) |
 | 12 | [Heat timings/profile](workbench/plans10-12/README.md) |
 | 13 | [H3 certification](workbench/plans13-14/README.md) |
 | 14 | [Heat finish and closure markers](workbench/plans13-14/README.md) |
@@ -78,10 +78,10 @@ These links identify subjects and existing owners. Read status in the current-st
 | 24 | [Segment summaries and buffer pools](#plan-24--segment-summaries-and-buffer-pools) |
 | 25 | [Runtime arithmetic identity](#plan-25--runtime-arithmetic-identity-l4) |
 | 26 | [Fold contract and historical parity](docs/release/FOLD.md); [prepared/fresh receiving](workbench/plan26/README.md) |
-| 27–29 | N9 science, shared identity and live integration: [width](workbench/plan04/BOUNDED-WIDTH.md), [L4/C12/X1](#plan-25--runtime-arithmetic-identity-l4), [driver lineage](drivers/INTERVAL_CHAIN.md). Separate private plans are not supplied. |
+| 27–29 | N9 science, shared identity and live integration: [width](workbench/plan04/BOUNDED-WIDTH.md), [L4/C12/X1](#plan-25--runtime-arithmetic-identity-l4), [driver lineage](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md). Separate private plans are not supplied. |
 | 30 | [B17/item14 and guarded reads](workbench/plan30/s1a/README.md) |
 | 31 | [Query reporting](workbench/plan31/tier1/README.md), [final source/emitter](workbench/plan31/final/README.md), [explicit construction](workbench/plan31/final/README.md#explicit-construction-and-data-boundary) |
-| 32–38 | Booking, query-store decision, reprofile, retests, dispositions, landing and intervals: [assembly](workbench/plan31/final/README.md#assembly-dependencies-and-unresolved-scope), [compact programme](docs/COMPACT_EVERYWHERE_PLAN.md), [expectations](../../docs/CODING_SAFETY.md#6-changed-expectations-and-landing-obligations), [driver](drivers/INTERVAL_CHAIN.md). Separate private plans are not supplied. |
+| 32–38 | Booking, query-store decision, reprofile, retests, dispositions, landing and intervals: [assembly](workbench/plan31/final/README.md#assembly-dependencies-and-unresolved-scope), [compact programme](docs/COMPACT_EVERYWHERE_PLAN.md), [expectations](../../docs/CODING_SAFETY.md#6-changed-expectations-and-landing-obligations), [driver](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md). Separate private plans are not supplied. |
 | 39 | [Release policy source and qualification](workbench/plan39/README.md) |
 | 40 | [Pressure arithmetic](workbench/plan40/pressure/FINDINGS.md) and [heat arithmetic](workbench/plan40/heat/FINDINGS.md), with their linked receiving routes |
 | 41 | [Compact geometry between intervals](https://github.com/Atlantispy/atlas/issues/3#issuecomment-6439177800): planned after successful IV1/comparison and before a separately authorised longer campaign. |
