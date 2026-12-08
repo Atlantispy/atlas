@@ -66,30 +66,30 @@ and physical horizons must be specified before a production-size run. This contr
 
 ## The 18 modelling categories
 
-The following list follows the exact category order in the [snapshot contract](engineering/work/generator_upgrade_r11/snapshot.py). The [registered operation catalogue](engineering/work/generator_upgrade_r26/registry.py), retained by [R31](engineering/work/generator_upgrade_r31/registry.py), contains **32 operations spanning all 18 categories**; several operations serve more than one category.
+The following list follows the exact category order in the [snapshot contract](tectonics/tools/run/w12_snapshot.py). The registered operation catalogue of the retired R26–R31 wider generator contained **32 operations spanning all 18 categories**; several operations serve more than one category. Those implementations left this branch with the `engineering/` tree (#111) and remain in `main` history; the table records their scope, and the [tectonics package](tectonics/README.md) is the supported route.
 
 **Category coverage means implemented component entry points, not 18 finished or scientifically accepted systems.** Most scientific routes still require dependencies or inputs absent from the public development package. The table describes their actual scope rather than promising unrestricted generation.
 
 | # | Category | What the current implementation covers |
 | --- | --- | --- |
-| 1 | **Plate tectonics** (`plate_tectonics`) | The wider R31 route retains [structural and motion snapshots](engineering/work/diadem_tectonics_r3/snapshot.py) from supplied records. The separate [tectonics package](tectonics/README.md) adds W01–W12 physical methods, seeded initial worlds and [I01 coupled-process controls](tectonics/docs/how-it-works/06-physical-integration.md). These additions are not automatically wired into R31 or a completed evolving planet. |
-| 2 | **Geology** (`geology`) | [Regional geological interpretation, layered ground columns and material properties](engineering/work/generator_upgrade_r26/physical.py) that can feed terrain calculations. Results depend on selected source fields and explicit geological assumptions. |
-| 3 | **Topography and topology** (`topography_topology`) | [Terrain construction, advancement and derived views](engineering/work/generator_upgrade_r31/topography.py), including the relationships used to route water and sediment. The native route remains bounded; realistic mountain formation is not accepted. |
-| 4 | **Hydrology** (`hydrology`) | [Surface-water routing and terrain/water interactions](engineering/work/generator_upgrade_r26/physical.py) using declared runoff, connectors, durations and ground states. Conservation checks do not establish a complete calibrated watershed model. |
-| 5 | **Political borders** (`political_borders`) | [Physical district formation followed by political assignment and typed joins](engineering/work/generator_upgrade_r20/pipeline.py). Political rules and exclusions are supplied separately; the model does not invent legitimate ownership or approve a map. |
-| 6 | **Settlements** (`settlements`) | [Settlement-candidate construction](engineering/work/generator_upgrade_r26/human.py) from explicit candidate, spatial and supporting inputs. Candidate opportunities are not automatically realised settlements or approved world records. |
-| 7 | **Populations** (`populations`) | [Reference-population assignment and scenario placement](engineering/work/generator_upgrade_r22/placement.py), with supplied weights and capacity limits, exact totals and visible unplaced balances. This is not autonomous demographic history generation. |
-| 8 | **Biomes** (`biomes`) | [Cell classification](engineering/work/generator_upgrade_r26/environment.py) using climate metrics, plant functional-type results and declared classification controls. A classification remains conditional on those inputs and rules. |
-| 9 | **Climate** (`climate`) | [Bounded moist-air transport along a transect](engineering/work/generator_upgrade_r4/climate.py), driven by prescribed atmospheric conditions. This is not a global atmospheric-circulation model. |
-| 10 | **Precipitation** (`precipitation`) | [Precipitation transport and rain/snow partitioning](engineering/work/generator_upgrade_r26/environment.py), using explicit temperature and phase laws. It does not independently discover an entire world's weather. |
-| 11 | **Plant and animal ranges** (`plant_animal_ranges`) | [Species density, finite stocks, ranges, residence exposure and recruitment](engineering/work/generator_upgrade_r22/species.py), using selected biological parameters and evidenced geographical applications. Natural-history prose is not silently converted into numerical coefficients. |
-| 12 | **Soils and ground conditions** (`soils_ground_conditions`) | [Coupled soil heat/water calculations](engineering/work/generator_upgrade_r26/environment.py), crop–soil interactions and [rooted ground carried through terrain changes](engineering/work/generator_upgrade_r22/moving_roots.py). Material and biological inputs remain explicit. |
-| 13 | **Erosion and sediment transport** (`erosion_sediment_transport`) | [Incision, material removal, transport and deposition](engineering/work/generator_upgrade_r31/topography.py) within the terrain/geological routes. Numerical accounting and bounded error checks are separate from empirical acceptance of the erosion laws. |
-| 14 | **Seas and coastal processes** (`seas_coastal_processes`) | [Explicit coastal cases and continuation](engineering/work/generator_upgrade_r19/driver.py), including flow, sediment and finite river-pulse stores. This is a bounded coastal model, not a complete global ocean simulation. |
-| 15 | **Resources and land suitability** (`resources_land_suitability`) | [Resource and suitability arrays](engineering/work/generator_upgrade_r26/environment.py) built from declared registers and source arrays. Modelled opportunity is not proof of an observed deposit, extractable reserve or productive site. |
-| 16 | **Land use and agriculture** (`land_use_agriculture`) | [Land commitments, timed finite irrigation, crops and local food accounting](engineering/work/generator_upgrade_r21/pipeline.py), with distinct reduced and coupled-soil alternatives. The runner does not automatically register actual Diadem farms. |
-| 17 | **Infrastructure and connectivity** (`infrastructure_connectivity`) | [Static transport fields](engineering/work/generator_upgrade_r26/human.py) and [connections between placed people, supplied demand and finite service networks](engineering/work/generator_upgrade_r22/placement.py). Placement cannot create missing stocks or route capacity. |
-| 18 | **Natural hazards** (`natural_hazards`) | [Bounded shallow-soil stability calculations](engineering/work/generator_upgrade_r26/physical.py) using supplied slope, material, pore-pressure and root-reinforcement cases. The category is not a general earthquake, volcano or disaster simulator. |
+| 1 | **Plate tectonics** (`plate_tectonics`) | The retired R31 route retained structural and motion snapshots from supplied records. The separate [tectonics package](tectonics/README.md) adds W01–W12 physical methods, seeded initial worlds and [I01 coupled-process controls](tectonics/docs/how-it-works/06-physical-integration.md). These additions are not automatically wired into R31 or a completed evolving planet. |
+| 2 | **Geology** (`geology`) | Regional geological interpretation, layered ground columns and material properties that can feed terrain calculations. Results depend on selected source fields and explicit geological assumptions. |
+| 3 | **Topography and topology** (`topography_topology`) | Terrain construction, advancement and derived views, including the relationships used to route water and sediment. The native route remains bounded; realistic mountain formation is not accepted. |
+| 4 | **Hydrology** (`hydrology`) | Surface-water routing and terrain/water interactions using declared runoff, connectors, durations and ground states. Conservation checks do not establish a complete calibrated watershed model. |
+| 5 | **Political borders** (`political_borders`) | Physical district formation followed by political assignment and typed joins. Political rules and exclusions are supplied separately; the model does not invent legitimate ownership or approve a map. |
+| 6 | **Settlements** (`settlements`) | Settlement-candidate construction from explicit candidate, spatial and supporting inputs. Candidate opportunities are not automatically realised settlements or approved world records. |
+| 7 | **Populations** (`populations`) | Reference-population assignment and scenario placement, with supplied weights and capacity limits, exact totals and visible unplaced balances. This is not autonomous demographic history generation. |
+| 8 | **Biomes** (`biomes`) | Cell classification using climate metrics, plant functional-type results and declared classification controls. A classification remains conditional on those inputs and rules. |
+| 9 | **Climate** (`climate`) | Bounded moist-air transport along a transect, driven by prescribed atmospheric conditions. This is not a global atmospheric-circulation model. |
+| 10 | **Precipitation** (`precipitation`) | Precipitation transport and rain/snow partitioning, using explicit temperature and phase laws. It does not independently discover an entire world's weather. |
+| 11 | **Plant and animal ranges** (`plant_animal_ranges`) | Species density, finite stocks, ranges, residence exposure and recruitment, using selected biological parameters and evidenced geographical applications. Natural-history prose is not silently converted into numerical coefficients. |
+| 12 | **Soils and ground conditions** (`soils_ground_conditions`) | Coupled soil heat/water calculations, crop–soil interactions and rooted ground carried through terrain changes. Material and biological inputs remain explicit. |
+| 13 | **Erosion and sediment transport** (`erosion_sediment_transport`) | Incision, material removal, transport and deposition within the terrain/geological routes. Numerical accounting and bounded error checks are separate from empirical acceptance of the erosion laws. |
+| 14 | **Seas and coastal processes** (`seas_coastal_processes`) | Explicit coastal cases and continuation, including flow, sediment and finite river-pulse stores. This is a bounded coastal model, not a complete global ocean simulation. |
+| 15 | **Resources and land suitability** (`resources_land_suitability`) | Resource and suitability arrays built from declared registers and source arrays. Modelled opportunity is not proof of an observed deposit, extractable reserve or productive site. |
+| 16 | **Land use and agriculture** (`land_use_agriculture`) | Land commitments, timed finite irrigation, crops and local food accounting, with distinct reduced and coupled-soil alternatives. The runner does not automatically register actual Diadem farms. |
+| 17 | **Infrastructure and connectivity** (`infrastructure_connectivity`) | Static transport fields and connections between placed people, supplied demand and finite service networks. Placement cannot create missing stocks or route capacity. |
+| 18 | **Natural hazards** (`natural_hazards`) | Bounded shallow-soil stability calculations using supplied slope, material, pore-pressure and root-reinforcement cases. The category is not a general earthquake, volcano or disaster simulator. |
 
 ## How Atlas works
 
@@ -102,13 +102,11 @@ Specialist contracts are linked from that guide and the [package README](tectoni
 
 The wider generator uses explicit recipes and identified component ports rather
 than a universal pipeline that automatically runs every category. The
-[snapshot contract](engineering/work/generator_upgrade_r11/snapshot.py) distinguishes
-supplied constraints, modelled products and unknowns;
-[R31](engineering/work/generator_upgrade_r31/registry.py) connects selected operations,
-while [R12](engineering/work/generator_runtime_r12/) supplies authenticated execution
-and reuse. [Native R5](engineering/work/native_terrain_r5/) shares immutable closed
-history between experiments. Shared stores are dependencies, not disposable caches;
-the [R5 runbook](docs/R5_OPERATIONS.md) covers their operational boundaries.
+[snapshot contract](tectonics/tools/run/w12_snapshot.py) distinguishes
+supplied constraints, modelled products and unknowns. The W12 graph kernel
+([executor](tectonics/tools/run/w12_executor.py) and
+[authenticated store](tectonics/tools/run/w12_store.py)) supplies validated execution
+and reuse for the tectonics producer. Shared stores are dependencies, not disposable caches.
 
 Use [current delivery and acceptance](docs/CURRENT_STATE.md#current-delivery-and-acceptance)
 for implemented scope, reviewed acceptance, evidence and remaining work. Execution,
@@ -127,8 +125,6 @@ The code contains several output families rather than just a rendered map:
 
 The public repository does **not** ship a finished Diadem world or its large generated datasets. It is a source and development repository, not a ready-made world download.
 
-The runnable public example is deliberately small: a [four-node integer graph](development/fixtures/runtime_graph.json) produces `a=2`, `b=3`, `c=3`, `d=11`. Its second execution reuses all four cached products and is checked against independent expected values and the retained graph implementation. This demonstrates execution and reuse, not landscape generation.
-
 ## Try the public development package
 
 Use CPython **3.12 or 3.13** and a fresh writable checkout. From the repository root, the bootstrap creates an isolated, editable public-component environment **offline**, without pip, third-party package downloads, private inputs or the original Windows installation.
@@ -137,7 +133,6 @@ Use CPython **3.12 or 3.13** and a fresh writable checkout. From the repository 
 
 ```powershell
 py -3.13 -I -B tools/develop.py bootstrap
-.\.atlas-dev\venv\Scripts\python.exe -I -B tools/develop.py smoke --binding .atlas-dev/bindings/initial.json
 .\.atlas-dev\venv\Scripts\python.exe -I -B tools/develop.py test --binding .atlas-dev/bindings/initial.json --profile all-public --report .atlas-dev/tests-initial.json
 ```
 
@@ -145,11 +140,10 @@ py -3.13 -I -B tools/develop.py bootstrap
 
 ```sh
 python3.13 -I -B tools/develop.py bootstrap
-.atlas-dev/venv/bin/python -I -B tools/develop.py smoke --binding .atlas-dev/bindings/initial.json
 .atlas-dev/venv/bin/python -I -B tools/develop.py test --binding .atlas-dev/bindings/initial.json --profile all-public --report .atlas-dev/tests-initial.json
 ```
 
-`all-public` runs the three selected `runtime`, `numerics` and `tooling` profiles, **not indiscriminate tests of the entire repository**. These commands exercise bounded public fixtures and component tests; they are not world-generation commands. Windows/macOS commands are documented but were not verified on those systems in the recorded delivery; the tested platform was Linux/CPython 3.13.5.
+`all-public` runs the selected `tooling` profile, **not indiscriminate tests of the entire repository**. These commands exercise the public development harness; they are not world-generation commands. Windows/macOS commands are documented but were not verified on those systems in the recorded delivery; the tested platform was Linux/CPython 3.13.5.
 
 Bootstrap refuses an existing environment rather than overwriting it. Changes to source, runtime or checkout location require an explicit new public binding; do not edit an old binding to make it pass. See the [development guide](docs/INDEPENDENT_DEVELOPMENT.md) for capability checks, new bindings, focused profiles and troubleshooting.
 
@@ -157,18 +151,14 @@ Bootstrap refuses an existing environment rather than overwriting it. Changes to
 
 | Location | Purpose |
 | --- | --- |
-| [`engineering/work/generator_upgrade_r31/`](engineering/work/generator_upgrade_r31/) | Current wider generator integration. Retains earlier implementations; a higher directory number is not a replacement for every predecessor. |
-| [`engineering/work/generator_runtime_r12/`](engineering/work/generator_runtime_r12/) | Execution, cache, source-capture and worker infrastructure. |
-| [`engineering/work/native_terrain_r5/`](engineering/work/native_terrain_r5/) | Latest bounded native terrain storage/session route; depends on R1–R4 and other retained components. |
-| [`engineering/work/`](engineering/work/) | Geological, tectonic, terrain, environmental, biological and human-system implementations and their tests. |
 | [`shared_generator/engine/`](shared_generator/engine/) | Retained shared generator builders, contracts, validators and export tools. |
 | [`development/`](development/) | Public development package, environment/profile declarations and small fixtures. |
 | [`tectonics/`](tectonics/README.md) | Native tectonics package: usage, commands and navigation to scientific methods, tests, tools, cases and source-bound evidence. |
 | [`tectonics/optimisation/`](tectonics/optimisation/README.md) | Optimisation methods, plan navigation and retained source selections; delivery status remains in current state. |
 | [`desktop/`](desktop/README.md) | Windows Electron build of the Atlas UI and its tectonics backend (unsigned development build; a rebuild needs the UI owner's snapshot, which is not in this repository). |
 | [`tectonics/requirements/`](tectonics/requirements/) | [Windows tectonics environment pins and metadata checks](docs/TECTONICS_ENVIRONMENT.md), distinct from the offline public-component environment and exact native restart identity. |
-| [`tools/`](tools/) and [`tests/`](tests/) | Development entry point, source-wiring checks, R5 recovery tools and focused tooling tests. |
-| [`docs/`](docs/) | [Current state](docs/CURRENT_STATE.md), [coding/dependency map](docs/CODING_SAFETY.md), [repository layout and retirement rules](docs/REPOSITORY_LAYOUT.md), [recovery runbook](docs/R5_OPERATIONS.md), [development workflow](docs/INDEPENDENT_DEVELOPMENT.md), [shared engineering index](docs/SHARED_ENGINEERING.md), [development speed tools](docs/DEVELOPMENT_TOOLS.md) and [current evidence register](docs/CURRENT_EVIDENCE.md), with evidence records. |
+| [`tools/`](tools/) and [`tests/`](tests/) | Development entry point, repository checks and focused tooling tests. |
+| [`docs/`](docs/) | [Current state](docs/CURRENT_STATE.md), [coding/dependency map](docs/CODING_SAFETY.md), [repository layout and retirement rules](docs/REPOSITORY_LAYOUT.md), [development workflow](docs/INDEPENDENT_DEVELOPMENT.md), [shared engineering index](docs/SHARED_ENGINEERING.md), [development speed tools](docs/DEVELOPMENT_TOOLS.md) and [current evidence register](docs/CURRENT_EVIDENCE.md), with evidence records. |
 | [`CHANGELOG.md`](CHANGELOG.md) | Changes in each tagged version of the tectonics package, newest first. |
 
 ## Development direction

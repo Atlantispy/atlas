@@ -221,14 +221,14 @@ to SHA-256), `steps`, `completed`, `passed` and `wall_seconds`). Each step recor
 1. equal tree hashes (and `--expect-tree`);
 2. no CR byte in a patch or a changed file; patch paths relative and outside `.atlas-dev/`; the combined patch names
    exactly the chain's changed paths; optional `--forbid-paths` and `--expect-paths` lists;
-3. `check_coding_safety`, `check_public_paths`, the three focused static-check test modules and the default
+3. `check_public_paths`, the two focused static-check test modules and the default
    `check_before_commit`; the latter runs `check_current_evidence` on the Git-normalised candidate export;
 4. one tier through `run_tests_parallel.py`: `quick`, `full`, `impact` or `none`, with `--workers N` (default: CPU
    count minus 2) and `--pattern` (repeatable; default: the candidate's `verify.py` full discovery).
    - `--slow-file` supplies a registry when the candidate tree has none.
    - `impact` needs `--impact-map`. It commits the candidate inside the scratch clone, selects BASE..HEAD, and runs
      the selection one unit per process. It also runs the root `tests/` suite when a change lies outside what the
-     recorded suite covers. In that root-suite branch, the three exact root modules already passed by STATIC are
+     recorded suite covers. In that root-suite branch, the two exact root modules already passed by STATIC are
      reused in the same combined checkout and tested interpreter; the summary names them in
      `root_tests.reused_static_modules`. Remaining modules retain ordinary discovery, package fixtures and import
      failures. With `--skip-static`, root discovery runs in full and the reused list is empty.

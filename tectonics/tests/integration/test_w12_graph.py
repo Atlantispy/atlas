@@ -75,8 +75,7 @@ class W12GraphTests(unittest.TestCase):
         self.assertFalse(result['graph']['production_authorised'])
         self.assertFalse(result['graph']['category_closure']['plate_tectonics']['domain_acceptance_declared'])
         added = set(sys.modules)-before
-        self.assertFalse(any('generator_upgrade_r31' in name or 'native_terrain_r5' in name
-                             or name.endswith('generator_upgrade_r24.registry') for name in added))
+        self.assertFalse(any(name == 'work' or name.startswith('work.') for name in added))
 
     def test_authenticated_warm_restore_verifies_both_native_products_without_physics(self):
         plan = FakePlan()

@@ -77,8 +77,9 @@ python -B tectonics/tools/run_tectonics.py --directory w12-resume --resume
 are the example's admitted workload, not a resolution/realism setting for a
 planet. The driver writes `case.json`, `native.sqlite`, graph-cache files when
 requested, and separately numbered `run-*.json` reports without replacing an
-earlier report. The source-checkout entry point uses the retained `engineering/`
-tree; a wheel containing only `atlas_tectonics` does not include that graph CLI.
+earlier report. The source-checkout entry point uses the W12 graph kernel in
+`tools/run/` (`w12_snapshot.py`, `w12_executor.py`, `w12_store.py`); a wheel
+containing only `atlas_tectonics` does not include that graph CLI.
 
 The default example has three dated outputs on a stationary 4 m by 2 m strip.
 Only the upper 100 m sediment stack is represented in its material columns;
@@ -304,7 +305,7 @@ environments; dropping it changes Python's native runtime identity. Never invent
 an architecture value to make verification pass.
 
 Software reused: `PreparedColumnAssembly`, native cancellation and `ArrayStore`,
-the existing R11/R24/R12 graph/cache, Python JSON/subprocess boundaries, and OS
+the W12 graph kernel (extracted from R11/R24/R12), Python JSON/subprocess boundaries, and OS
 file locking (`msvcrt`/`fcntl`). No new physical method or paper-derived claim.
 
 Backend verification: **13 lifecycle tests pass in 0.299 s; 12 worker tests pass
@@ -485,9 +486,12 @@ and hashes the actual arrays; it is **not a new downstream physics model**.
 
 ## What the graph and recovery actually do
 
-`tools/w12_graph.py` uses the captured R11 graph contract, R24 executor and R12
-authenticated graph cache with an explicitly registered current producer and
-read-only field inspector. It authenticates the executed adapter/runtime bytes.
+`tools/w12_graph.py` uses the W12 graph kernel beside it: the R11 graph contract
+(`w12_snapshot.py`), the R24 serial executor (`w12_executor.py`) and the R12
+authenticated graph cache (`w12_store.py`), extracted in #111, with an explicitly
+registered current producer and read-only field inspector. It authenticates the
+executed adapter bytes and binds the kernel bytes once into the binding identity
+(the cache namespace) and the job source set.
 It does not load R31's scientific registry, redirect its old tectonics recipe,
 clone a new set of scientific globals or relabel a historical R5 checkpoint.
 
@@ -557,7 +561,7 @@ safety checks remain separate from physical acceptance.
 
 ### Software and research basis
 
-Reused software: Atlas R11/R24/R12, native `ArrayStore`/Zstd, existing W01-W08
+Reused software: Atlas R11/R24/R12 (now the W12 graph kernel), native `ArrayStore`/Zstd, existing W01-W08
 producer/checkpoint implementations and the three tectonic-history owners.
 No new scientific equation, solver or physical closure is introduced, so this
 step adds no new paper-derived physical claim. The existing method and paper

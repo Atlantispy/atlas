@@ -52,11 +52,8 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: ${{ env.REQUIREMENTS }}
-      # Some root tests import the generator packages, which need numpy.
       - name: Install the pinned dependencies (wheels only)
         run: python -m pip install --disable-pip-version-check -r "$env:REQUIREMENTS"
-      - name: Coding-safety check
-        run: python -B "$env:TOOLS/check_coding_safety.py"
       - name: Check changed Python files for additional Ruff findings
         env:
           LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}

@@ -347,9 +347,10 @@ source successor where identities change.
   S1 `m01_drop_closed` and S2 r8 `b1_block_1p5_mib`, do not qualify the whole pool.
 
 - **CODE-C03 — later, with C04: an explicit generator execution successor.**
-  [R29](../engineering/work/generator_upgrade_r29/registry.py),
-  [R30](../engineering/work/generator_upgrade_r30/registry.py) and
-  [R31](../engineering/work/generator_upgrade_r31/registry.py) repeat registration,
+  Closed: R29–R31 left this branch with the `engineering/` tree (#111); kept as a record.
+  R29,
+  R30 and
+  R31 repeat registration,
   worker, signature and error-preservation plumbing. Replace the selected R31
   cloning/decorating route with an execution shell taking explicit registration,
   owner, provenance and receipt policies; keep spawn entry points explicit.
@@ -360,10 +361,11 @@ source successor where identities change.
   refusals, combined failures and stop/resume through authorised isolated fixtures.
 
 - **CODE-C04 — share capture mechanics within that same successor boundary.**
-  [R26 provenance](../engineering/work/generator_upgrade_r26/provenance.py) through
-  [R31 provenance](../engineering/work/generator_upgrade_r31/provenance.py) repeat
+  Closed: R26–R31 provenance left with the `engineering/` tree (#111); kept as a record.
+  R26 provenance through
+  R31 provenance repeat
   inventory, checked-byte hashing, stability and loaded-byte verification while
-  already sharing the [R24 reader](../engineering/work/generator_upgrade_r24/verification.py).
+  already sharing the R24 reader.
   Put a small helper beside that machinery and bind its executed bytes explicitly.
   Keep package prefixes, aliases, extra modules, R29 local capture, R30 retained
   R29 capture and R31 nested `retained_r30` identity as caller policies. Check
@@ -381,8 +383,10 @@ source successor where identities change.
   failure modes; do not patch protected module code or collapse recovery scenarios.
 
 - **CODE-C06 — when an affected executor next changes.**
-  [R12](../engineering/work/generator_runtime_r12/executor.py) and
-  [R24](../engineering/work/generator_upgrade_r24/executor.py) have identical
+  Closed by #111: only R24's `_frontiers` survives, in the
+  [W12 executor](../tectonics/tools/run/w12_executor.py); kept as a record.
+  R12 and
+  R24 have identical
   25-line `_frontiers` functions. Share only the pure graph-wave calculation,
   with explicit source capture. Check deterministic waves, repeated-parent
   deduplication, completed prefixes, impossible-frontier refusal and serial/wave

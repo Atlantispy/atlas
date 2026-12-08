@@ -726,13 +726,13 @@ class CandidateVerifierTests(unittest.TestCase):
         '''
         write(root/'tectonics'/'src'/'scheduling_probe.py', marker)
         write(root/'shared'/'src'/'scheduling_shared.py', '')
-        for name in ('check_coding_safety', 'check_public_paths'):
+        for name in ('check_public_paths',):
             write(root/'tools'/(name+'.py'), textwrap.dedent(marker) + f'\nrecord({name!r})\n')
         write(root/'tools'/'check_current_evidence.py', textwrap.dedent(marker) + '''
 record('evidence', binding=(Path(__file__).resolve().parents[1]/'tectonics'/'binding.txt').read_bytes().hex())
 raise SystemExit(int(os.environ.get('ATLAS_TEST_EVIDENCE_EXIT', '0')))
 ''')
-        for name in ('test_coding_safety', 'test_public_paths', 'test_current_evidence'):
+        for name in ('test_public_paths', 'test_current_evidence'):
             write(root/'tests'/(name+'.py'), textwrap.dedent(marker) + f'''
 import unittest
 record('static_import', module={name!r})
@@ -810,7 +810,7 @@ class RemainingLeaf(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             fixture = self.scheduling_fixture(folder)
             impact_map = self.impact_scheduling_map(folder, fixture)
-            modules = ['test_coding_safety', 'test_public_paths', 'test_current_evidence']
+            modules = ['test_public_paths', 'test_current_evidence']
             for name, extra, expected_reuse in (('reuse', (), modules), ('skip', ('--skip-static',), [])):
                 with self.subTest(case=name):
                     code, summary, records = self.run_scheduling_fixture(

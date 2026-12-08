@@ -776,8 +776,8 @@ rerun for this measurement tool.
 At the original B1 capture, `tools/check_current_evidence.py` passed (two current,
 nine historical, one superseded); its checked-in-register test passed in 0.083 s.
 Those counts describe that snapshot; the maintained register owns current status.
-Required `tools/check_coding_safety.py` passes (13 maps/41 paths); its suite has
-30 passes and one existing Windows privilege skip in 0.123 s. The public-path
+The then-required coding-safety check (retired in #111) passed (13 maps/41 paths); its
+suite had 30 passes and one existing Windows privilege skip in 0.123 s. The public-path
 scan passes and its 14 tests pass in 0.756 s. These are source/publication checks,
 not additional physical validation. No native solver, generator, dependency pin
 or existing result was changed by that diagnostic implementation.

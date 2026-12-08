@@ -2,8 +2,7 @@
 
 This isolated package supplies scientific components,
 explicitly bounded connected workflows, command tools and source-bound evidence.
-It imports neither `engineering/work` nor `shared_generator`; those are separate
-Atlas routes. Static spherical geometry, regional evolution and a physically
+It does not import `shared_generator`, a separate Atlas route. Static spherical geometry, regional evolution and a physically
 accepted evolving planet are different capabilities.
 
 The maintained package in `src` uses `0.1.0.dev227`. The composed historical

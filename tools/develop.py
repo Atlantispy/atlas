@@ -23,7 +23,6 @@ sys.pycache_prefix = _cache
 sys._xoptions["pycache_prefix"] = _cache  # Retained spawned workers inherit it.
 _root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_root / "development"))
-sys.path.insert(1, str(_root / "engineering"))
 
 class _SourceLoader(importlib.abc.Loader):
     """Capture the exact public-package bytes executed, ignoring old bytecode."""

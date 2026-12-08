@@ -24,8 +24,9 @@ Git author identity.
 1. Read `README.md`, `docs/CURRENT_STATE.md`, then the relevant section of
    `docs/CODING_SAFETY.md`. Do not repeat a broad audit as a setup step.
 2. Identify the requested route, its retained implementation and injected
-   dependencies before editing. R31 is the wider integration; runtime R12 provides
-   infrastructure; native terrain R5 is only the bounded storage/session route.
+   dependencies before editing. The supported route is the tectonics package and
+   its W12 graph (`tectonics/tools/run/`); the retained R31, runtime R12 and native
+   terrain R5 stacks left with the `engineering/` tree (#111).
 3. Inspect only the affected code, retained imports and named tests. Batch
    independent reads. Reuse verified evidence unless the source changed.
 
@@ -70,8 +71,7 @@ Applies to Atlas implementation, review, integration and generator-engineering c
   updates require focused checks and a non-forced update against the latest state;
   otherwise use a review branch. Preserve unrelated work. Do not synchronise or
   alter the original Windows workspace without instruction.
-- Keep source-only guides/tools outside `engineering/work/` and
-  `shared_generator/`. Adding a Python file inside a source-bound package can
+- Keep source-only guides/tools outside `shared_generator/`. Adding a Python file inside a source-bound package can
   change its identity even without editing an existing function.
 - Do not delete predecessors because a higher revision exists. Follow the active
   route map, not numerical folder ordering.
@@ -79,8 +79,6 @@ Applies to Atlas implementation, review, integration and generator-engineering c
   tolerances or raise the 256 accepted-step ceiling to obtain a pass.
 - Sanitised public bytes do not authenticate historical runs. The original codec,
   pinned libraries, private inputs and checkpoints are not supplied here.
-- For R5 backup/recovery, read `docs/R5_OPERATIONS.md`; tools stay outside the
-  source-bound packages. Never treat a staged byte recovery as a native restart.
 - Shared history stores are dependencies, not disposable caches. No cleanup,
   checkpoint migration, simulation or benchmark is implied by a coding request.
 - Do not publish personal information, credentials, private paths or coordination
@@ -129,8 +127,8 @@ Applies to Atlas implementation, review, integration and generator-engineering c
 ## Public development route
 
 For independent component development, read `docs/INDEPENDENT_DEVELOPMENT.md`.
-`tools/develop.py` provides offline bootstrap, explicit NEW public bindings,
-focused `runtime`/`numerics`/`tooling` profiles and an integer-graph smoke fixture.
+`tools/develop.py` provides offline bootstrap, explicit NEW public bindings
+and a focused `tooling` profile.
 `all-public` does not mean all Atlas tests. Original R11 seals and native R5
 checkpoint/runtime dependencies remain unavailable; never invent them. After a
 reviewed source change, capture a new record rather than updating an old binding.
@@ -150,8 +148,8 @@ results as review aids, not evidence. Their absence is not a failure.
 For source-only guidance/tool changes, run from the repository root:
 
 ```text
-python -B tools/check_coding_safety.py
-python -B -m unittest discover -s tests -p test_coding_safety.py -v
+python -B tools/check_public_paths.py
+python -B -m unittest discover -s tests -p test_public_paths.py -v
 ```
 
 These are standard-library static checks, not generator tests. For generator

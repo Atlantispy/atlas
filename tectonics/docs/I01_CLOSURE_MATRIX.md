@@ -51,6 +51,9 @@ mirror is [i01_closure_matrix_v1.json](../cases/i01_closure_matrix_v1.json).
   and bonded/point-set distinction; [I02](I02_WORKFLOW.md#relative-plate-velocity-handoff-contract-eps_v)
   owns the later `eps_v = 0.01` policy. The old null stays in the frozen case.
   Full lithosphere-event and whole-window certification remain outstanding.
+  The frozen `I01_SEPARATION_LAW.md` command lines, and the frozen
+  `cases/i01_closure_matrix_v1.json`, still run the coding-safety checker. That
+  tool was retired with the `engineering/` tree (#111), so those lines are not runnable.
 - **Remaining items** (section 5) have four classes: **MC** missing I01 choice or
   bounded feasibility; **LS** selected, later-stage implementation; **IN** explicit
   input or calibration; **UR** unsupported route or refusal.
@@ -678,8 +681,8 @@ contract, transitions and breakup documents were unchanged by that original
 documentation-only assignment. Later method consistency repairs are separate
 changes and do not retroactively extend its evidence.
 
-**Checks.** JSON parsing, links, `tools/check_public_paths.py`,
-`tools/check_coding_safety.py` and `tools/check_current_evidence.py`. No scientific
+**Checks.** JSON parsing, links, `tools/check_public_paths.py`
+and `tools/check_current_evidence.py`. No scientific
 rerun applies.
 
 **Not in NA-01.** Selecting a separation mechanism or failure law; admitting elastic
@@ -754,5 +757,4 @@ run the standard static checks:
 ```text
 python -B tools/check_public_paths.py
 python -B tools/check_current_evidence.py
-python -B tools/check_coding_safety.py
 ```

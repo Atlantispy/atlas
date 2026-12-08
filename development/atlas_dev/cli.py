@@ -37,11 +37,6 @@ def _profile(name: str, identity: str) -> dict:
         raise core.DevelopmentError("unsupported profile; inspect doctor for excluded routes")
     sys.path.insert(0, str(core.ROOT))
     sys.path.insert(0, str(core.ROOT / "tests"))
-    if name == "tooling":
-        result = subprocess.run([sys.executable, "-I", "-B", str(core.ROOT / "tools/check_coding_safety.py")],
-                                cwd=core.ROOT, check=False)
-        if result.returncode:
-            raise core.DevelopmentError("source wiring check failed")
     suite = unittest.defaultTestLoader.loadTestsFromNames(config["profiles"][name]["tests"])
     result = unittest.TextTestRunner(verbosity=2, stream=sys.stderr).run(suite)
     report = {"schema": PROFILE_SCHEMA, "scope": SCOPE, "profile": name,
@@ -56,21 +51,20 @@ def _profile(name: str, identity: str) -> dict:
 def main(argv: list[str] | None = None, *, bind_imports=None) -> int:
     parser = argparse.ArgumentParser(description="Atlas offline public development; no historical run adoption.")
     sub = parser.add_subparsers(dest="command", required=True,
-                                metavar="{doctor,bootstrap,capture,check,smoke,test}")
+                                metavar="{doctor,bootstrap,capture,check,test}")
     sub.add_parser("doctor", help="Report supported profiles and exclusions without importing Atlas")
     sub.add_parser("bootstrap", help="Create a NEW package-free venv and NEW initial public binding")
     capture = sub.add_parser("capture", help="Explicitly create a NEW binding after reviewed public edits")
     capture.add_argument("--output", required=True)
     helps = {"check": "Verify a binding against current sources and runtime",
-             "smoke": "Run the four-node integer graph fixture",
              "test": "Run a public test profile (or all-public) in fresh subprocesses"}
-    for name in ("check", "smoke", "test", "_profile"):
+    for name in ("check", "test", "_profile"):
         # The internal _profile command gets no help entry, so it is not listed.
         child = sub.add_parser(name, **({"help": helps[name]} if name in helps else {}))
         child.add_argument("--binding", required=True)
         if name in ("test", "_profile"):
             child.add_argument("--profile", required=True)
-        if name in ("smoke", "test", "_profile"):
+        if name in ("test", "_profile"):
             child.add_argument("--report")
     args = parser.parse_args(argv)
     try:
@@ -104,14 +98,10 @@ def main(argv: list[str] | None = None, *, bind_imports=None) -> int:
         report_path = _check_outside_source(Path(args.report)) if args.report else None
         if report_path is not None and report_path.exists():
             raise core.DevelopmentError("report already exists; no execution begun")
-        if args.command in ("smoke", "_profile"):
+        if args.command == "_profile":
             if bind_imports is None:
                 raise core.DevelopmentError("use the source-captured tools/develop.py launcher")
             bind_imports(inventory)
-        if args.command == "smoke":
-            from .fixture import _smoke
-            report = _smoke(identity, inventory)
-        elif args.command == "_profile":
             report = _profile(args.profile, identity)
         else:
             config = core.profiles()["profiles"]

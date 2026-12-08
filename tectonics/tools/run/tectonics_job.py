@@ -235,6 +235,8 @@ def _path_budget(directory):
 def _sources():
     paths = (Path(__file__), ROOT / 'tools/run/w12_job_worker.py',
              ROOT / 'tools/run/run_tectonics.py', ROOT / 'tools/run/w12_graph.py',
+             ROOT / 'tools/run/w12_snapshot.py', ROOT / 'tools/run/w12_executor.py',
+             ROOT / 'tools/run/w12_store.py',
              ROOT / 'tools/report/read_tectonics.py', ROOT / 'examples/w12_column_case.py')
     return {path.resolve().relative_to(ROOT).as_posix():
             hashlib.sha256(reader._path(path).read_bytes()).hexdigest() for path in paths}

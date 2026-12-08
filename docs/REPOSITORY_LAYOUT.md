@@ -26,7 +26,7 @@ atlas/
   tools/               repository-wide tools; tools/runs/ later holds the run launcher and queue
   tests/               tests of the repository-wide tools
   development/, desktop/                  unchanged
-  engineering/work/, shared_generator/    frozen: no new files; they shrink only by retirement
+  shared_generator/                       frozen: no new files; it shrinks only by retirement
 ```
 
 ## Rules
@@ -117,21 +117,17 @@ For each candidate:
    Removing a check outright is a separate, explicit decision.
 4. **Retire it in one landing:** repoint every caller, then delete the file. Git history is the archive; the
    repository has no `archive/` folder.
-5. **Run the checks:** `python -B tools/check_coding_safety.py`,
-   `python -B -m unittest discover -s tests -p test_coding_safety.py -v`, `tests/test_public_paths.py`,
+5. **Run the checks:** `tests/test_public_paths.py`
    and the focused tests of every repointed caller. If an identity moved, rerun only the affected steps.
 6. **Record it:** one line per retirement in a retirement register (path, commit, replacement, reason).
 
 Each retirement wave is one landing, reviewed and swept for redundant work before it is pushed.
 
-**Never retire:**
-- native terrain R5, while it is the bounded storage and session route;
-- generator runtime R12, while it is the infrastructure for R31;
-- anything a pinned checkpoint or a shared history store depends on: those stores are dependencies, not caches.
+**Never retire** anything a pinned checkpoint or a shared history store depends on: those stores are dependencies, not caches.
 
 ## Checks
 
-After each step: the two coding-safety checks pass, `tests/test_public_paths.py` passes (it scans `shared/`
+After each step: `tests/test_public_paths.py` passes (it scans `shared/`
 once that folder exists), and each moved file's focused tests pass. Once `shared/` exists, a grep confirms that
 `atlas_shared` holds no `import atlas_<module>`, and each module's identity record names the `atlas_shared`
 digest.

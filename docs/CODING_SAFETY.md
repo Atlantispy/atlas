@@ -30,11 +30,13 @@ documentation, while original-source pins and scientific receipts stay intact.
 
 ## 1. Choose the route before reading the stack
 
-Paths below are relative to `engineering/work/` unless stated otherwise.
+Paths below are repository paths. The wider R31 generator, runtime R12 and native
+terrain R1–R5 stacks left this branch with the `engineering/` tree (#111); they remain
+in `main` history and are no longer routes here.
 
 | Requested change | Start here | Retained wiring that matters |
 | --- | --- | --- |
-| Current W12 tectonics assembly | Repository paths `tectonics/src/atlas_tectonics/mechanics/assembly.py`, `workflow_ports.py`, `tectonics/tools/run/w12_graph.py` | Explicit current producer and read-only consumer use the captured R11 contract, R24 executor and R12 cache. They do not load R31's scientific registry or retarget its historical tectonics operation. Run the focused `test_w12_*.py` seams for changes here. |
+| Current W12 tectonics assembly | Repository paths `tectonics/src/atlas_tectonics/mechanics/assembly.py`, `workflow_ports.py`, `tectonics/tools/run/w12_graph.py` | Explicit current producer and read-only consumer use the W12 graph kernel beside it (`w12_snapshot.py`, `w12_executor.py`, `w12_store.py`); the kernel's bytes are part of the binding identity and the job source set. They do not load R31's scientific registry or retarget its historical tectonics operation. Run the focused `test_w12_*.py` seams, including `test_w12_graph_kernel.py`, for changes here. |
 | Read-only saved tectonics result connection | Repository path `tectonics/tools/report/read_tectonics.py` | Uses existing native verification/restoration on a temporary SQLite snapshot, never starts or repins a simulation. Keep presentation adapters outside the source-bound package; `tectonics/tests/integration/test_read_tectonics.py` has small guards and explicitly opted-in retained-result checks. |
 | Managed W12 UI runs and recovery | Repository paths `tectonics/tools/run/tectonics_job.py`, `w12_job_worker.py` | Trusted local CLI paths; one process-locked worker per jobs root, immutable inputs/source/runtime, cooperative cancellation and original native restore. Focused `test_tectonics_job.py` and `test_w12_job_worker.py` use isolated fake seams; a small authorised process test verifies native parity. No detached worker, new numerical scheduler or silent rebind. |
 | Calculated W12 section and saved-time inspection | Repository paths `tectonics/tools/report/view_tectonics.py`, `w12_section_geometry.py` | Read-only native checkpoint catalogue; selected-output restoration and parcel geometry. Preserve source bindings, top-to-bottom compaction order, separate cohort totals, relative depth and signed/masked support curves. Focused `test_view_tectonics.py` and `test_w12_section_geometry.py`; never run a simulation to fill missing saved times. |
@@ -46,60 +48,13 @@ Paths below are relative to `engineering/work/` unless stated otherwise.
 | Combined new-world acceptance | Repository path `tectonics/tools/check/check_new_world_acceptance.py` | Fixed three-case real workflow, fresh-process continuation and independent finite-area/column-weight checks; source-only tool outside native package. `test_new_world_acceptance.py` checks fail-closed reporting without a campaign. Do not retry rejected seeds, rewrite historical receipts or rerun the matrix just for documentation changes. |
 | Portable initial world and regional results | Repository path `tectonics/tools/run/new_world_bundle.py` | New wrapper preserves original source-bound adapters, archive bytes and committed prefixes. `test_new_world_bundle.py` has bounded synthetic archive/lifecycle guards; actual complete/partial portability evidence is separate. Never call submit on import, extract arbitrary member paths, overwrite destinations, copy process locks or repin old jobs. Only the UI owner registers imported job roots. |
 | New/Save/Load World native UI adapter | Repository path `tectonics/tools/run/new_world_session.py` | Explicit bounded candidate generation and lossless reopening; path-free machine responses and actual indexed spherical geometry. UI server owns managed file paths and serves original project bytes. Focused `test_new_world_session.py`; preserve current world on refusals and leave UI rendering/server ownership with the UI task. |
-| Wider connected generator recipes | `generator_upgrade_r31/registry.py`, `__main__.py` | The CLI clones R27's CLI with the R31 registry. The registry clones R30 execution, retains R28 planning/preflight and R26 registration machinery, then overrides six topography operations. Follow the imported modules, not a guessed linear R1-to-R31 chain. |
-| R31 topography integration | `generator_upgrade_r31/topography.py` | Uses `topography_r1/{terrain,kernels,transport,provenance}.py`, `geology_r1/consumer.py`, R26 physical validation, R22 moving roots/evaporation and R12 storage. |
-| Regional job interface | `generator_upgrade_r31/region.py` | Deliberately re-exports R30 `recipes` and `iter_region`. This interface does not acquire a new topography namespace merely because its folder is R31. |
-| Execution, caching and worker lifecycle | `generator_runtime_r12/{__init__,executor,store,parallel}.py` | R31 also retains the R24 executor through predecessor orchestration. Inspect `generator_upgrade_r24/executor.py` when changing connected scheduling; do not assume R12's executor is the only active executor. |
-| Native shared history and session controls | `native_terrain_r5/{history,session,integrity,provenance}.py` | Retains R4 session/integrity and proposal policy, R3 ownership/codec/compression machinery, and R2 numerical evolution. R5 is not the whole generator and not a new solver-speed claim. |
-| Native step CLI and interval proposal | `native_terrain_r5/runner.py`, `native_terrain_r4/scheduling.py` | The R5 CLI adapts R4 `step`; its private proposal wrapper changes latest-row retrieval, not the accepted numerical policy. |
-| Native arithmetic or evolution | `native_terrain_r2/{numerics,evolve}.py` | Read R1 dependencies and the R3–R5 adapters before touching retained numerical code. Treat numerical policy and provenance changes as explicit successors, not incidental cleanups. |
-| Retained shared generator | Repository path `shared_generator/engine/` | A separate retained tree. Do not assume a change to native R5 also updates these builders or their launch controls. |
-
-The R31 topography operation set is exactly `terrain_from_seed`, `terrain_advance`,
-`terrain_view`, `moving_roots`, `geological_terrain_step`, `surface_water_route`.
-The existing R31 tests check those six registrations change and 26 others retain
-identity. That is a test expectation, not a claim that tests ran in this handover.
+| Retained shared generator | Repository path `shared_generator/engine/` | A separate retained tree. Do not assume a change elsewhere also updates these builders or their launch controls. |
 
 ## 2. The non-obvious injected implementations
 
-| Adapter seam | What is actually substituted | Review requirement |
-| --- | --- | --- |
-| R31 `registry.run` → R28 `preflight.clone(prior.run, ...)` | R30's globals receive R31 provenance, registrations, ownership and worker callbacks. | Check serial/worker paths, producer identity, cleanup and warm reuse together. |
-| R31 `topography._terrain_step` | Clones geology `consumer.terrain_step` with `terrain=kernels`. | Do not change only the visible consumer while assuming its original terrain global is active. |
-| R31 `Adapter._moving_module` → R24 `inner._module` | Copies R22 module-owned functions into a private module; injects topography transport and a provenance wrapper. | Preserve private recursion, copied globals, verification and override ownership. Do not patch the original imported module. |
-| R31 private authenticated `terrain_view` validation | Clones `terrain.view` with `verify=accepted` inside a freshly authenticated callback. | This narrower verifier is not a public replacement for full native verification. Preserve its identity/input boundary. |
-| R5 `session` → R3 `_adapt` | R2 numerical validation/sealing/advance and R4 session methods receive R5 provenance, schema, history, validators and copy behaviour. | Read the function's original globals and every override; a source file alone does not show the effective implementation. |
-| R5 `provenance.chunks` | Retains R3 streaming logic with the R5 `History` class. | Preserve logical encoding and the distinct location-independent history commitment. |
-| R5 `integrity` | Retains R4 verification/commitment with R5 history and source checks. | Preserve explicit full-verification forwarding and distinguish scientific hash from storage commitment. |
-| R5 `runner` | Retains R4 step/proposal code with R5 session/provenance and shared-history latest-row access. | Preserve proposal defaults, acceptance policy and no-unrequested-run boundaries. |
-
-### Three helpers that must not be treated as interchangeable
-
-- `generator_upgrade_r28/preflight.clone`: copies globals, code, positional
-  defaults and closure; separately copies keyword-only defaults.
-- `generator_upgrade_r24/inner._function` and `_module`: rebind module-owned
-  functions together to preserve private recursion. `_function` retains
-  keyword-only defaults, annotations, qualified name and documentation; some
-  metadata objects are shared, not deep-copied.
-- `native_terrain_r3/session._adapt`: copies globals, code, positional defaults
-  and closure, but **does not copy keyword-only defaults**. R5 explicitly forwards
-  `full` in `integrity.verify_history` and restores proposal defaults in `runner`.
-  Do not remove these compensations or replace this retained helper as a casual fix.
-
-The static inventory records selected direct imports, adapter call targets,
-keyword overrides and the small helper/default contracts. It is a review
-tripwire, not a proof of semantics or a complete transitive dependency scanner.
-The map, `tools/coding_safety_manifest.json` (`atlas.coding-safety-map.v1`), has
-exactly five fields, and any other field refuses: `schema`;
-`reviewed_public_commit` (a 40-character commit hash); `scope` (non-empty text);
-`required_files` (unique repository paths that must exist); and `source_checks`,
-a non-empty list of entries with exactly `path`, `imports`, `adapters` and
-`anchors`. Each `imports` item is one local import statement (relative, or from
-`work.`), and the file's local imports must match the list in kind and number.
-Each `adapters` item is one call expression to `_adapt`, `clone`, `_module`,
-`_function` or `FunctionType`, matched the same way. Each `anchors` item is one
-statement that must still appear in the file. Comparison is by syntax tree, so
-formatting changes do not count.
+The R31 and native R5 adapter seams, the three clone helpers and the static
+coding-safety inventory that guarded them left with the `engineering/` tree (#111).
+The W12 kernel has no injected implementation: `w12_graph.py` imports it directly.
 
 ## 3. Choose focused tests by the changed boundary
 
@@ -109,14 +64,6 @@ running in the public source-only environment. Do not weaken those checks.
 
 | Changed boundary | Existing focused evidence to inspect/run when authorised and compatible |
 | --- | --- |
-| R31 registrations, worker bindings or connected terrain | `test_r31_registry.py`; relevant predecessor `test_r30_registry.py`, `test_r28_registry.py` |
-| Clone/preflight or copied-module behaviour | `test_r28_preflight.py`, `test_r24_inner.py`; affected route's integration test |
-| Connected executor | `test_r24_executor.py`; R12 `test_executor.py`, `test_parallel.py` only where affected |
-| Cache identity/authentication | `generator_runtime_r12/test_store.py`; affected registry/executor tests |
-| R5 shared frame ownership | `native_terrain_r5/test_history.py` and `test_session.py` |
-| R5 integrity/proposal adapter | R5 session/history tests plus R4 `test_integrity.py`, `test_scheduling.py`, `test_session.py` |
-| Retained archive/codec behaviour | R3 `test_session.py`, `test_compression.py`; relevant R4/R5 continuation tests |
-| Numerical representation or migration | R2 `test_numerics.py`, `test_evolve.py`, `test_migration.py`; affected successor continuation tests |
 | Plan02 public metadata repair | `tectonics/tests/integration/test_plan02_metadata.py`; requires NumPy to import the exported transfer module and skips the module when NumPy is absent |
 | Plan06 public source export | `tectonics/tests/integration/test_plan06_publication.py`; the queue-liveness fixture requires psutil and skips only that test when psutil is absent; the other publication checks use the standard library |
 | Plan19/20 selected source publication | Validate the combined `workbench/plans19-20/SOURCE-MAP.json` against its referenced files. `workbench/plan20/source/helpers/test_s2_route_wiring.py` supplies source-placement checks when the selected helper closure is available. The exported Step8/WP16 tests retain private ancestor-layout dependencies and are not portable public-suite entries. No DLL is shipped; publication does not qualify native capture execution. |
@@ -171,35 +118,14 @@ timings are diagnostics, not scientific acceptance evidence. Existing
 source/runtime compatibility rules still apply: old-version saves are not made
 restartable under new code.
 
-- R31 topography source changes require explicit new recipe identities for the
-  changed operations. Other producers are not automatically re-versioned.
-  Older terrain envelopes require the relevant explicit native import; a copied
-  JSON file with a changed hash is not a migration.
-- Native R3 `import_legacy`, R4 `import_r3` and R5 `import_r4` are explicit
-  predecessor transitions. Read each implementation and prerequisites. Their
-  existence does not authorise migrating a user's saved controls.
-- R4 changes history commitment/proposal meaning. Do not infer full historical
-  body or long-run trajectory equality from bounded active-state/receipt parity.
-- R5 `fork` creates a control sharing immutable objects; `export` creates a separate
-  self-contained store/control directory. Neither supplies missing runtime/source
-  dependencies. Do not treat a branch as an independent backup or delete its store.
-- The source-only export lacks `engineering/outputs/native-terrain-r1/checkpoint_io.py`
-  and the original pinned Windows codec/runtime. No automatic installation,
-  placeholder codec, tolerance relaxation or silent rebind is acceptable.
 - Sanitised public sources cannot be labelled byte-identical to historical private
   execution bindings. A portability implementation needs its own reviewed identity
   and focused evidence. Code approval does not grant scientific acceptance.
 
 ## 5. Source-only check and change procedure
 
-From the repository root, Python 3.10 or later, standard library only:
-
-```text
-python -B tools/check_coding_safety.py
-python -B -m unittest discover -s tests -p test_coding_safety.py -v
-```
-
-For public tectonics evidence/documentation or evidence-writer changes, also run
+From the repository root, Python 3.10 or later, standard library only.
+For public tectonics evidence/documentation or evidence-writer changes, run
 the read-only personal-home-path guard and its focused tests:
 
 ```text
@@ -224,25 +150,6 @@ with the selected pins without importing numerical libraries or installing anyth
 Run that environment check only when the environment or relevant record/checker
 has changed or its verification is missing. A metadata pass is not native restart
 compatibility or scientific acceptance.
-
-The coding-safety commands parse selected source with `ast`; they never import Atlas, load
-libraries/checkpoints or start simulation. The checker also verifies named test
-and dependency files exist. It neither modifies files nor regenerates its map.
-It exits non-zero for missing files, changed direct imports, changed recognised
-adapter calls or changed small helper/default contracts.
-
-It does **not** prove source authenticity, validate the full import graph, detect
-all behavioural edits or determine whether an arbitrary new helper is an adapter.
-A coordinated change to code and inventory can pass. Runtime hash checks remain
-independent and mandatory. No CI workflow or branch protection is installed by
-this change; run the commands explicitly.
-
-When an intended change trips the check: inspect the changed implementation,
-update this explanation and the affected tests, then review the corresponding
-entry in `tools/coding_safety_manifest.json`. Record the new review basis when
-changing that inventory. Do not regenerate every entry or erase a failure simply
-to get green output. Start a separate compatibility/versioned change before
-simplifying source-bound adapters; this guide does not refactor them.
 
 `tools/verification-checks.json` (`verification-checks/v1`) is the check inventory
 named in `AGENTS.md`. No tool reads it; it is a reviewed record. Its `coverage` is

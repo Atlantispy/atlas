@@ -807,8 +807,6 @@ python -B -m unittest discover -s tectonics/tests -p test_i02_joined.py -v
 python -B -m unittest discover -s tectonics/tests -p test_i02_restart_regressions.py -v
 python -B -m unittest discover -s tectonics/tests -p "test_i0[12]_*.py"
 python -B tools/check_current_evidence.py
-python -B tools/check_coding_safety.py
-python -B -m unittest discover -s tests -p test_coding_safety.py -v
 python -B tools/check_before_commit.py
 ```
 

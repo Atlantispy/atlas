@@ -193,7 +193,6 @@ Reproduction, from the repo with the approved scientific Python environment:
 PYTHONPATH=tectonics/src;tectonics/tests
 python -B -m unittest test_w08_inventory test_w08_region test_w08_workflow
 python -B -m unittest test_execution_reuse.IdentityTests
-python -B tools/check_coding_safety.py
 python -B tectonics/tools/check_w08_joined.py --repo . --report NEW_REPORT.json
 ```
 
@@ -414,8 +413,6 @@ python -B -m unittest test_w08_magmatic_transfer test_w08_magmatic_thermodynamic
 python -B -m unittest test_w08_magmatic_transfer -q
 python -B tectonics/tools/check_w08_magmatism.py --report <local-report.json>
 python -B -m unittest test_w08_magmatic_transfer test_execution_reuse.IdentityTests -q
-python -B tools/check_coding_safety.py
-python -B -m unittest discover -s tests -p test_coding_safety.py -q
 ```
 
 ### Papers and software checked

@@ -91,12 +91,12 @@ be discarded merely to make a workflow appear fully generative.
   the retained raster, database, analytical and export workflows. Its Stage 6C
   builder consumes an existing terrain authority, hydrology and registry; it is
   not itself a from-scratch terrain constructor. **Observed:** [builder](../shared_generator/engine/build_stage6c_100m.py).
-- **Scientific producer/reference candidates:** `engineering/work` contains
-  heterogeneous models, including small reference/experimental routes and
-  array-based components. R31 is an orchestration entry point, not a demonstration
-  of a complete world-scale pipeline. **Observed:** [R31 registry](../engineering/work/generator_upgrade_r31/registry.py).
-- **Execution and evidence:** runtime R12 and retained connected orchestration
-  provide source-aware execution and reuse. Preserve useful mechanisms without
+- **Scientific producer/reference candidates:** the retained heterogeneous models,
+  including small reference/experimental routes, array-based components and the R31
+  orchestration entry point, were retired from this branch in #111 and remain in
+  `main` history. None demonstrated a complete world-scale pipeline.
+- **Execution and evidence:** the W12 graph kernel (`tectonics/tools/run/`)
+  provides source-aware execution and reuse. Preserve useful mechanisms without
   requiring production solvers to adopt every reference implementation's data
   structure. **Observed:** [route map](CODING_SAFETY.md).
 - **Integration boundary:** producer selection, exchange schemas and the working
@@ -132,7 +132,7 @@ Private locations and data belong in private manifests, not this public document
 | Execution and acceptance | Selected categories and dependency graph; reproducible seeds where used; immutable numerical/tolerance policy; requested and selected resolutions, detail/coverage strategy and physical endpoints; workload/budget envelope; stopping conditions and explicitly authorised output locations. Changes in resolution require a revised identified plan, not silent fallback. |
 
 Existing mechanisms are starting points, not a claim that all fields above are
-already combined in one release manifest: [snapshot context and ports](../engineering/work/generator_upgrade_r11/snapshot.py),
+already combined in one release manifest: [snapshot context and ports](../tectonics/tools/run/w12_snapshot.py),
 [relative source catalogue](../shared_generator/engine/source_catalogue.py),
 [terrain generation identity](../shared_generator/engine/stage6c_terrain_authority.py).
 
@@ -204,7 +204,7 @@ add finer regions where needed. Support the selection of per-layer/process detai
 regionally generated or cached detail, and streaming where justified. Do not require
 all detailed cells of an entire world to exist in memory or storage simultaneously.
 The implementation strategy remains open; these are requirements for the future
-production design, not features already delivered by the current R5 store.
+production design, not features delivered by the retired R5 store.
 
 Examples—not presets or guarantees—include a coarser planetary context with finer
 continents, detailed regions and 1 m local areas; a small map wholly at 1 m; or a
@@ -306,7 +306,7 @@ represents the same area.
 ## 4. The 18 categories: product support and time meaning
 
 The keys and order come from the existing
-[snapshot contract](../engineering/work/generator_upgrade_r11/snapshot.py).
+[snapshot contract](../tectonics/tools/run/w12_snapshot.py).
 This table specifies what a selected release must declare; it does not add models.
 Detailed current component scope remains in the [README category table](../README.md#the-18-modelling-categories).
 
@@ -353,13 +353,7 @@ Diadem or Earth conventions are not mandatory for unrelated worlds.
 
 | Route and source | Bound | Consequence |
 | --- | --- | --- |
-| [Native common domain](../engineering/work/native_terrain_r1/domain.py), retained by R2 and R5 | **256 cells**, **2,048 connectors**, **8,192 total layers** | At most 16 × 16 for a square domain; physical size depends on declared spacing. Not a 64 × 64 or whole-frame backend. |
-| [Native R2 validation](../engineering/work/native_terrain_r2/evolve.py), retained by [R5 session](../engineering/work/native_terrain_r5/session.py) | **256 accepted intervals including predecessor history** | Migration/branching does not reset the budget. It is not 256 years, and rejected trials still cost work. |
-| [R4 interval proposal](../engineering/work/native_terrain_r4/scheduling.py), retained by [R5 runner](../engineering/work/native_terrain_r5/runner.py) | **5 years maximum requested interval** | Acceptance/error/topology checks may require smaller intervals or refusal. This is the proposal route's bound, not a general limit on every Atlas API. |
-| [Retained R4 case runner](../engineering/work/native_terrain_r4/runner.py), used by R5 | **1,000 years target elapsed time** in this saved-case runner | A case target, not evidence of completion, a Diadem geological requirement or authorisation to execute it. |
-| [Climate transect](../engineering/work/generator_upgrade_r4/climate.py) | **32 cells per transect** | Not a world-scale atmospheric grid. |
-| [Snapshot graph contract](../engineering/work/generator_upgrade_r11/snapshot.py) | **128 stages**, **8 MiB encoded snapshot bound** | Stage/envelope limits, not terrain cell counts or a total dataset/storage allowance. |
-| [Native R2 mass policy](../engineering/work/native_terrain_r2/numerics.py) | **2⁻⁶⁴ kg quantum**, **256-bit** mass/error counts | A representation/accounting rule, not measured physical accuracy or a requirement for every production solver. |
+| [Snapshot graph contract](../tectonics/tools/run/w12_snapshot.py) | **128 stages**, **8 MiB encoded snapshot bound** | Stage/envelope limits, not terrain cell counts or a total dataset/storage allowance. |
 
 The effective domain limit is the tightest limit on the selected execution path,
 not the largest constant found in any predecessor. No 4,096-cell universal ceiling

@@ -89,10 +89,9 @@ without undoing the motion fix. Its matrix is separately classified. Known unbou
 dependency drift requires historical status even when declared bindings match;
 classification is no rerun.
 
-Native R5 performance remains historical original-workspace evidence. The
-[recovery qualification](R5_OPERATIONS.md#obtained-evidence-15-september-2026)
-is synthetic byte-tool evidence, not renewed performance/native restart evidence;
-the runbook already changed at 18dfb1d. Installation evidence binds recorded package
+Native R5 performance remains historical original-workspace evidence. The R5
+recovery tool, its synthetic byte-tool qualification and runbook were retired in
+#111 and remain in branch history. Installation evidence binds recorded package
 versions, not wheels, local smoke script, current package availability or installed
 library bytes. Environment consistency has its own metadata checker.
 

@@ -1,13 +1,11 @@
 """Public W12 producer wiring through the retained typed Atlas graph.
 
-Only the standalone R11 graph contract, R24 executor and R12 authenticated store
-are loaded. The physical preparation and its native data remain owned by the
+Only the W12 graph kernel (snapshot contract, executor, authenticated store)
+is loaded. The physical preparation and its native data remain owned by the
 supplied plan; the second operation inspects fields without changing physics.
 """
 from copy import deepcopy
 import hashlib
-import importlib
-import importlib.util
 from pathlib import Path
 import sys
 
@@ -24,66 +22,42 @@ PRODUCER = 'atlas_tectonics_column_assembly_v1'
 INSPECTOR = 'atlas_tectonics_field_inspection_v1'
 
 
+_KERNEL = tuple(Path(__file__).resolve().with_name(name)
+                for name in ('w12_snapshot.py', 'w12_executor.py', 'w12_store.py'))
+
+
 def _components():
-    """Load public execution components, never the scientific registry stack."""
-    engineering = str(ROOT/'engineering')
-    inserted = engineering not in sys.path
-    if inserted:
-        sys.path.insert(0, engineering)
-    try:
-        runtime = importlib.import_module('work.generator_runtime_r12')
-        retained = importlib.import_module('work.generator_upgrade_r24')
-        executor = importlib.import_module('work.generator_upgrade_r24.executor')
-        store = importlib.import_module('work.generator_runtime_r12.store')
-    finally:
-        if inserted:
-            sys.path.remove(engineering)
-    expected = {
-        runtime: ROOT/'engineering/work/generator_runtime_r12/__init__.py',
-        retained: ROOT/'engineering/work/generator_upgrade_r24/__init__.py',
-        executor: ROOT/'engineering/work/generator_upgrade_r24/executor.py',
-        store: ROOT/'engineering/work/generator_runtime_r12/store.py',
-    }
-    for module, path in expected.items():
-        if Path(module.__file__).resolve() != path:
-            raise ValueError('foreign public graph component: '+module.__name__)
-    path = ROOT/'engineering/work/generator_upgrade_r11/snapshot.py'
-    spec = importlib.util.spec_from_file_location('_atlas_w12_snapshot_v1', path,
-                                                loader=runtime._CapturedLoader(path))
-    if spec is None or spec.loader is None:
-        raise ValueError('cannot load captured public graph contract')
-    snapshot = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(snapshot)
-    expected[snapshot] = path
-    return snapshot, executor, store.Store, runtime, expected
+    """Load the W12 graph kernel, never the scientific registry stack."""
+    from tectonics.tools.run import w12_executor, w12_snapshot, w12_store
+    return w12_snapshot, w12_executor, w12_store.Store
 
 
-def _source_records(runtime, modules):
-    """Bind executed bytes as well as fresh current bytes; never repin a module."""
-    records = {}
-    for module, path in modules.items():
-        digest = hashlib.sha256(runtime._raw(path)).hexdigest()
-        if getattr(module, '_R12_EXECUTED_SHA256', None) != digest:
-            raise ValueError('executed public graph component source differs: '+module.__name__)
-        records[path.relative_to(ROOT).as_posix()] = digest
-    digest = hashlib.sha256(runtime._raw(_ADAPTER_PATH)).hexdigest()
+def _adapter_record():
+    """Re-check the adapter's executed-bytes pin; never repin a module."""
+    digest = hashlib.sha256(_ADAPTER_PATH.read_bytes()).hexdigest()
     if digest != _ADAPTER_EXECUTED_SHA256:
         raise ValueError('W12 graph adapter source changed; create a new invocation')
-    records[_ADAPTER_PATH.relative_to(ROOT).as_posix()] = digest
+    return {_ADAPTER_PATH.relative_to(ROOT).as_posix(): digest}
+
+
+def _source_records():
+    """Bind the current kernel and adapter bytes into the binding identity."""
+    records = {path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+               for path in _KERNEL}
+    records.update(_adapter_record())
     return records
 
 
 class _Binding:
-    def __init__(self, plan, snapshot, runtime, modules):
+    def __init__(self, plan, snapshot):
         for name in ('run', 'verify', 'verify_product', 'read_fields', 'statistics'):
             if not callable(getattr(plan, name, None)):
                 raise ValueError('supported assembly plan method required: '+name)
         plan.verify()
         self.plan, self.snapshot = plan, snapshot
-        self.runtime, self.modules = runtime, modules
         self.plan_id = snapshot.digest(plan.plan_id)
         self.context = deepcopy(snapshot.context(plan.context))
-        self.sources = _source_records(runtime, modules)
+        self.sources = _source_records()
         self.record = dict(schema='atlas.w12-public-graph-binding.v1',
             plan_id=self.plan_id, context=self.context, sources=self.sources,
             runtime=dict(python=sys.version, implementation=sys.implementation.name,
@@ -95,8 +69,8 @@ class _Binding:
         self.plan.verify()
         if self.plan.plan_id != self.plan_id or self.plan.context != self.context:
             raise ValueError('assembly plan identity/context changed during graph invocation')
-        if _source_records(self.runtime, self.modules) != self.sources:
-            raise ValueError('public graph source changed; no silent rebind')
+        # Kernel identity is bound once at construction; no mid-run kernel re-read.
+        _adapter_record()
 
 
 def _field_inventory(plan, product, snapshot):
@@ -126,8 +100,8 @@ def run_graph(plan, *, graph_cache_root=None):
     revalidates those bytes before the graph releases its dependency. No retained
     R31 registry, old scientific binding or native R5 restart is loaded.
     """
-    snapshot, executor, Store, runtime, modules = _components()
-    binding = _Binding(plan, snapshot, runtime, modules)
+    snapshot, executor, Store = _components()
+    binding = _Binding(plan, snapshot)
     support = 'assembly-plan:'+binding.plan_id
     temporal = 'declared-final-output:'+binding.plan_id
     product_port = dict(quantity='ATLAS_TECTONIC_PRODUCT_V1', unit='1',

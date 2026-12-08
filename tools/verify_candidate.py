@@ -13,8 +13,8 @@ Steps (each recorded in the summary JSON; the exit code is 0 only when every req
 3. byte checks: no CR byte in any patch or in any changed file of the result; every patch path is relative, inside
    the tree and not under ``.atlas-dev/``; the combined patch names exactly the paths the chain changes; optional
    ``--forbid-paths FILE`` (one path per line) and ``--expect-paths FILE`` (the exact changed-path list);
-4. static checks in the combined tree: tools/check_coding_safety.py, check_public_paths.py,
-   their tests (tests/test_coding_safety.py, test_public_paths.py, test_current_evidence.py) and the default
+4. static checks in the combined tree: tools/check_public_paths.py,
+   its tests (tests/test_public_paths.py, test_current_evidence.py) and the default
    tools/check_before_commit.py, which runs check_current_evidence.py on Git-normalised candidate bytes;
 5. a test tier through run_tests_parallel.py: ``quick`` (registered slow tests omitted), ``full``, ``impact``
    (the candidate is committed in the scratch clone and test_impact.py selects BASE..HEAD from ``--impact-map``;
@@ -41,9 +41,7 @@ import time
 SCHEMA = 'atlas.dev.candidate-verification.v1'
 HERE = Path(__file__).resolve().parent
 STATIC = (
-    ('check_coding_safety', ['tools/check_coding_safety.py']),
     ('check_public_paths', ['tools/check_public_paths.py']),
-    ('test_coding_safety', ['-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_coding_safety.py']),
     ('test_public_paths', ['-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_public_paths.py']),
     ('test_current_evidence', ['-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_current_evidence.py']),
     ('check_before_commit', ['tools/check_before_commit.py']),

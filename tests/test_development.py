@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "development"))
-from atlas_dev import core, fixture, cli, SCOPE
+from atlas_dev import core, cli, SCOPE
 
 
 class FileTests(unittest.TestCase):
@@ -106,7 +106,7 @@ class BindingTests(unittest.TestCase):
         self.root = Path(folder.name)
         for name in core.SOURCE_ROOTS:
             (self.root / name).mkdir(parents=True, exist_ok=True)
-        self.path = self.root / "engineering/work/example.py"
+        self.path = self.root / "tools/example.py"
         self.path.write_text("VALUE = 1\n")
         fake = patch.object(core, "runtime_identity", return_value={"python": "synthetic runtime gate fixture"})
         fake.start()
@@ -194,60 +194,6 @@ class BindingTests(unittest.TestCase):
             core.source_inventory(self.root)
 
 
-class FixtureTests(unittest.TestCase):
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory(prefix="atlas-dev-oracle-test-")
-        self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
-        self.path = self.root / "development/fixtures/runtime_graph.json"
-        self.path.parent.mkdir(parents=True)
-        self.data = fixture.load_fixture(ROOT)
-        self.write()
-
-    def write(self):
-        self.path.write_bytes(core.canonical(self.data))
-
-    def test_public_fixture_has_independent_expected_values(self):
-        self.assertEqual(fixture.load_fixture(self.root)["expected"], {"a": 2, "b": 3, "c": 3, "d": 11})
-
-    def test_bool_base_is_not_an_integer_quantity(self):
-        self.data["nodes"][0]["base"] = True
-        self.write()
-        with self.assertRaises(core.DevelopmentError):
-            fixture.load_fixture(self.root)
-
-    def test_forward_unknown_and_duplicate_parents_refused(self):
-        for parents in (["d"], ["unknown"], ["a", "a"]):
-            self.data["nodes"][2]["parents"] = parents
-            self.write()
-            with self.subTest(parents=parents), self.assertRaises(core.DevelopmentError):
-                fixture.load_fixture(self.root)
-
-    def test_duplicate_node_refused(self):
-        self.data["nodes"][1]["id"] = "a"
-        self.write()
-        with self.assertRaises(core.DevelopmentError):
-            fixture.load_fixture(self.root)
-
-    def test_missing_expected_value_refused(self):
-        del self.data["expected"]["d"]
-        self.write()
-        with self.assertRaises(core.DevelopmentError):
-            fixture.load_fixture(self.root)
-
-    def test_fixture_size_limit(self):
-        self.data["nodes"] *= 5
-        self.write()
-        with self.assertRaises(core.DevelopmentError):
-            fixture.load_fixture(self.root)
-
-    def test_nonpublic_fixture_refused(self):
-        self.data["scope"] = "CANON"
-        self.write()
-        with self.assertRaises(core.DevelopmentError):
-            fixture.load_fixture(self.root)
-
-
 class EnvironmentAndCommandTests(unittest.TestCase):
     def test_doctor_has_no_native_import_side_effect(self):
         before = {name for name in sys.modules if name.startswith("work.")}
@@ -283,20 +229,18 @@ class EnvironmentAndCommandTests(unittest.TestCase):
 
     def test_profile_names_are_explicit_and_bounded(self):
         config = core.profiles()
-        self.assertEqual(set(config["profiles"]), {"runtime", "numerics", "tooling"})
-        self.assertNotIn("work.native_terrain_r1.test_hillslope.AnalyticalDecayTests",
-                         config["profiles"]["numerics"]["tests"])
+        self.assertEqual(set(config["profiles"]), {"tooling"})
 
     def test_profile_report_matches_selected_binding_and_process_exit(self):
         identity = "1" * 64
-        report = {"schema": cli.PROFILE_SCHEMA, "scope": SCOPE, "profile": "runtime",
+        report = {"schema": cli.PROFILE_SCHEMA, "scope": SCOPE, "profile": "tooling",
                   "binding_sha256": identity, "status": "PASS"}
         with tempfile.TemporaryDirectory(prefix="atlas-dev-report-test-") as directory:
             root = Path(directory)
             (root / ".atlas-dev").mkdir()
             with patch.object(core, "ROOT", root), patch.object(cli, "_binding"), \
                     patch.object(core, "runtime_identity"), patch.object(core, "_verify", return_value=(identity, {})), \
-                    patch.object(core, "profiles", return_value={"profiles": {"runtime": {}}}), \
+                    patch.object(core, "profiles", return_value={"profiles": {"tooling": {}}}), \
                     patch.object(cli.subprocess, "run") as child:
                 def run(command, **kwargs):
                     Path(command[-1]).write_bytes(core.canonical({**report, **changed}))
@@ -309,12 +253,12 @@ class EnvironmentAndCommandTests(unittest.TestCase):
                 for changed, status, expected in cases:
                     with self.subTest(changed=changed, status=status), \
                             redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                        self.assertEqual(cli.main(["test", "--binding", "selected.json", "--profile", "runtime"]), expected)
+                        self.assertEqual(cli.main(["test", "--binding", "selected.json", "--profile", "tooling"]), expected)
                 self.assertEqual(list((root / ".atlas-dev").iterdir()), [])
 
     def test_malformed_profile_test_name_refused(self):
         config = core.profiles()
-        config["profiles"]["runtime"]["tests"] = ["../../private"]
+        config["profiles"]["tooling"]["tests"] = ["../../private"]
         with patch.object(core, "parse", return_value=config), self.assertRaises(core.DevelopmentError):
             core.profiles()
 
@@ -367,7 +311,7 @@ class EnvironmentAndCommandTests(unittest.TestCase):
 
     def test_editable_install_contains_only_explicit_paths(self):
         raw = core.source_link(ROOT)
-        self.assertEqual(raw.decode().splitlines(), [str(ROOT / "development"), str(ROOT / "engineering")])
+        self.assertEqual(raw.decode().splitlines(), [str(ROOT / "development")])
         self.assertNotIn(b"import ", raw)
 
     def test_editable_path_cannot_inject_pth_code(self):

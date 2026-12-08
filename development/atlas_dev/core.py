@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MAX_FILE = 8 * 1024 * 1024
 MAX_TOTAL = 128 * 1024 * 1024
 MAX_FILES = 5000
-SOURCE_ROOTS = ("development", "tools", "tests", "engineering/work", "shared_generator/engine")
+SOURCE_ROOTS = ("development", "tools", "tests", "shared_generator/engine")
 SUFFIXES = {".py", ".json", ".md", ".txt", ".toml", ".yaml", ".yml"}
 
 
@@ -270,7 +270,7 @@ def source_link(root: Path) -> bytes:
     """Plain editable source paths only; never executable .pth statements."""
     if "\n" in str(root) or "\r" in str(root):
         raise DevelopmentError("source path cannot contain newline characters")
-    paths = [str(safe(root) / part) for part in ("development", "engineering")]
+    paths = [str(safe(root) / part) for part in ("development",)]
     if any("\n" in path or "\r" in path for path in paths):
         raise DevelopmentError("source path cannot contain newline characters")
     return ("\n".join(paths) + "\n").encode("utf-8")

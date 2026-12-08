@@ -114,15 +114,12 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | --- | --- |
 | Create a public development environment or inspect capabilities | [`develop.py`](../tools/develop.py) — `bootstrap` or `doctor` |
 | Bind changed development source or verify an existing binding | [`develop.py capture` or `check`](../tools/develop.py) |
-| Run the four-node development fixture | [`develop.py smoke`](../tools/develop.py) |
 | Run a public test profile with an exact binding | [`develop.py`](../tools/develop.py) — `test --binding BINDING --profile PROFILE` |
 | Run the documented quick suite or a caller-selected unittest group | [`run_tests_parallel.py`](../tools/run_tests_parallel.py) |
 | Compare saved parallel test summaries | [`run_tests_parallel.py`](../tools/run_tests_parallel.py) — `--compare A B` |
 | Find affected tests or check a scratch patch | [`test_impact.py`](../tools/test_impact.py) (`select`, `record`), [`verify_candidate.py`](../tools/verify_candidate.py) |
-| Run the pre-commit checks or a particular check | [`check_before_commit.py`](../tools/check_before_commit.py), [`check_coding_safety.py`](../tools/check_coding_safety.py), [`check_current_evidence.py`](../tools/check_current_evidence.py), [`check_public_paths.py`](../tools/check_public_paths.py), [`check_tectonics_environment.py`](../tools/check_tectonics_environment.py) |
+| Run the pre-commit checks or a particular check | [`check_before_commit.py`](../tools/check_before_commit.py), [`check_current_evidence.py`](../tools/check_current_evidence.py), [`check_public_paths.py`](../tools/check_public_paths.py), [`check_tectonics_environment.py`](../tools/check_tectonics_environment.py) |
 | Check one-cell finite-stock adoption | [`e4_collar_finite_adoption.py`](../tools/e4_collar_finite_adoption.py) |
-| Inspect or save an R5 recovery point | [`r5_recovery.py`](../tools/r5_recovery.py) — `inventory` and `backup` |
-| Verify or restore an R5 recovery bundle | [`r5_recovery.py`](../tools/r5_recovery.py) — `verify` and `restore` |
 
 ## Published sphere formulas
 
