@@ -89,7 +89,7 @@ These links identify subjects and existing owners. Read status in the current-st
 ## Plan 01 — runner test isolation
 
 The [test-only successor](workbench/compact-geometry-r1/test_wp10_integration.py)
-and [five-case checker](workbench/probes/step8/claude-20261015/plan01/plan01_fixture_check.py)
+and [five-case checker](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/probes/step8/claude-20261015/plan01/plan01_fixture_check.py)
 move candidate setup out of discovery and restore the changed module bindings,
 parent `storage` attribute and `sys.path`, including failed setup and the explicit
 `--fresh` route. Retained original-environment evidence was 5/5 fixture cases and

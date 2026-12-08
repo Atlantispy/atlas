@@ -786,11 +786,6 @@
    "kind": "workbench"
   },
   {
-   "path": "workbench/probes/step8/claude-20261015/wp25_iteration_counts.py",
-   "source": "<TASK_ROOT>/fidelity-integration-20261005/continuation-repair-20261013/optimisation-20261014/resumability-r1/probes/step8/claude-20261015/wp25_iteration_counts.py",
-   "kind": "workbench"
-  },
-  {
    "path": "workbench/probes/step9/claude-20261016/check_cell_keys.py",
    "source": "<TASK_ROOT>/fidelity-integration-20261005/continuation-repair-20261013/optimisation-20261014/resumability-r1/probes/step9/claude-20261016/check_cell_keys.py",
    "kind": "workbench"
@@ -1538,11 +1533,6 @@
   {
    "path": "workbench/compact-geometry-r1/test_wp10_integration.py",
    "source": "<TASK_ROOT>/fidelity-integration-20261005/continuation-repair-20261013/optimisation-20261014/resumability-r1/compact-geometry-r1/test_wp10_integration.py",
-   "kind": "workbench"
-  },
-  {
-   "path": "workbench/probes/step8/claude-20261015/plan01/plan01_fixture_check.py",
-   "source": "<TASK_ROOT>/fidelity-integration-20261005/continuation-repair-20261013/optimisation-20261014/resumability-r1/probes/step8/claude-20261015/plan01/plan01_fixture_check.py",
    "kind": "workbench"
   },
   {
