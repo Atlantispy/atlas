@@ -1624,13 +1624,13 @@
         "stages": [
           "W12 graph runtime"
         ],
-        "trigger": "Before and after each stage commit.",
+        "trigger": "Before each stage's cache write and again after it.",
         "release_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
         "debug_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
         "actual_enabled": "ON_WHEN_INVOKED",
         "control": "Always on in the W12 graph; no switch."
       },
-      "on_failure": "ValueError; nothing is committed for that stage.",
+      "on_failure": "ValueError and the graph does not complete. Drift found before the write stores nothing for that stage (the case the test covers); drift found after it aborts the run with the row already written, as there is no rollback.",
       "evidence": [
         "tectonics/tests/integration/test_w12_graph_kernel.py#test_producer_source_drift_does_not_commit"
       ],
