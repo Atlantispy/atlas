@@ -393,6 +393,26 @@ class SphericalGeometryTests(unittest.TestCase):
         self.assertTrue(arc_distances.targetoptions['nogil'])
         self.assertNotIn('parallel',arc_distances.targetoptions)
 
+    def test_deterministic_3vec_helpers_and_chart_transform_shapes(self):
+        from atlas_tectonics.planet import spherical_geometry as sg
+        self.assertEqual(sg._dot3(np.array([1e16, 1.0, -1e16]), np.array([1.0, 1.0, 1.0])), 1.0)
+        self.assertEqual(sg._norm3(np.array([3.0, 4.0, 12.0])), 13.0)
+        ch = SphericalChart(S, (0.0, 0.0, 1.0), 1e-3)
+        p1 = ch._project(np.array([0.0, 0.0, 1.0]))
+        self.assertEqual(p1.shape, (2,))
+        self.assertEqual(ch._unproject(p1).shape, (3,))
+        p2 = ch._project(np.array([[0.0, 0.0, 1.0], [0.1, 0.0, float(np.sqrt(1.0 - 0.01))]]))
+        self.assertEqual(p2.shape, (2, 2))
+        self.assertEqual(ch._unproject(p2).shape, (2, 3))
+        p3 = ch._project(np.zeros((2, 3, 3)) + np.array([0.0, 0.0, 1.0]))
+        self.assertEqual(p3.shape, (2, 3, 2))
+        self.assertEqual(ch._unproject(p3).shape, (2, 3, 3))
+        pe = ch._project(np.empty((0, 3)))
+        self.assertEqual(pe.shape, (0, 2))
+        self.assertEqual(ch._unproject(pe).shape, (0, 3))
+        with self.assertRaises(GeometryError):
+            ch._project(np.array([1.0, 0.0, 0.0]))
+
 
 class IndexCoverageStorageTests(unittest.TestCase):
     def test_index_matches_exhaustive_and_stable_order(self):

@@ -332,7 +332,7 @@ class FindingTests(unittest.TestCase):
 
 
 class MergeTieTests(unittest.TestCase):
-    def moved(self, north, *, exact_tie=False):
+    def moved(self, north, *, exact_tie=False, oppose_geometry=False):
         rule = control('merge_tie')
         lons, lats = F.mesh('sector6')
         vertices, rings = F.sector_mesh(lons, lats)
@@ -344,13 +344,45 @@ class MergeTieTests(unittest.TestCase):
             boundaries=(S.Boundary('equator', S.TRANSFORM, north, 'south', tuple(F.vertex(i, 2) for i in range(len(lons))),
                                    F.origin(), closed=True, carrier_side='right'),),
             epoch_id=F.EPOCH, time_s=F.START, reference_time_s=F.START-MYR)
-        if exact_tie:
+        motion = T.Motion(0, 1, {north: F.spin(rule['turn_deg']), 'south': F.IDENTITY})
+        base_state = F.crust(network, cohort_of=lambda face: 'inherited', exteriors=())
+        if exact_tie or oppose_geometry:
+            # Measure the post-advance account gap and rounded-geometry favourite independently of
+            # production _exact_areas, then adjust one untouched polar face so the tie or opposite-sign
+            # booked bias holds at the actual merge input regardless of which hemisphere geometry favours.
+            base_moved = T.advance(base_state, motion, end_time_s=F.START+MYR).state
+            base_accounts = self.accounts(base_moved)
+            delta = base_accounts['south'] - base_accounts['north']
+            target_face = None
+            target_area = None
+            if exact_tie:
+                for name, measured in zip(network.face_ids, network.face_area_m2, strict=True):
+                    if name.split('-')[1] == 'south':
+                        cand = float(Fraction.from_float(float(measured)) - delta)
+                        if (Fraction.from_float(float(measured)) - Fraction.from_float(cand) == delta
+                                and abs(cand - float(measured)) <= RELATIVE * float(measured)):
+                            target_face, target_area = name, cand
+                            break
+                self.assertIsNotNone(target_face)
+            else:
+                base_measured = base_moved.network.plate_area_m2()
+                geo_fav = 'south' if base_measured['south'] >= base_measured[north] else 'north'
+                winner = 'north' if geo_fav == 'south' else 'south'
+                gap_to_overcome = base_accounts[geo_fav] - base_accounts[winner]
+                bump = max(gap_to_overcome, Fraction(0)) + Fraction(1, 256)
+                polar_face = 's00-north' if winner == 'north' else 's00-south'
+                for name, measured in zip(network.face_ids, network.face_area_m2, strict=True):
+                    if name == polar_face:
+                        cand = float(Fraction.from_float(float(measured)) + bump)
+                        self.assertGreater(Fraction.from_float(cand) - Fraction.from_float(float(measured)),
+                                           max(gap_to_overcome, Fraction(0)))
+                        self.assertLessEqual(abs(cand - float(measured)), RELATIVE * float(measured))
+                        target_face, target_area = name, cand
+                        break
+                self.assertIsNotNone(target_face)
             stock = []
             for name, measured in zip(network.face_ids, network.face_area_m2, strict=True):
-                area = float(measured)
-                if name == 's00-south':
-                    area = math.nextafter(area, -math.inf)
-                    self.assertEqual(Fraction(float(measured))-Fraction(area), Fraction(1, 1024))
+                area = target_area if name == target_face else float(measured)
                 stock.append(S.Piece(name, 'inherited', area, (F.D3_MASS_PER_AREA*area,),
                                      (F.D3_THICKNESS*area,), F.INHERITED_ENTHALPY_PER_AREA*area))
             material = S.build_material(network, phases=('crust',), cohorts=(F.cohort('inherited'),),
@@ -359,9 +391,8 @@ class MergeTieTests(unittest.TestCase):
                                                                 F.INHERITED_ENTHALPY_PER_AREA))
             state = S.initial_sphere(network, material)
         else:
-            state = F.crust(network, cohort_of=lambda face: 'inherited', exteriors=())
-        return T.advance(state, T.Motion(0, 1, {north: F.spin(rule['turn_deg']), 'south': F.IDENTITY}),
-                         end_time_s=F.START+MYR).state
+            state = base_state
+        return T.advance(state, motion, end_time_s=F.START+MYR).state
 
     def accounts(self, moved):
         exact = {'north': Fraction(0), 'south': Fraction(0)}
@@ -379,23 +410,23 @@ class MergeTieTests(unittest.TestCase):
         self.assertEqual(dict(merged.frames)['NS'].quaternion, dict(moved.frames)[keeper].quaternion)
 
     def test_the_merged_plate_continues_the_larger_exact_account_whatever_the_names(self):
-        winner = None
         for north in ('north', 'znorth'):
             with self.subTest(north=north):
-                moved = self.moved(north)
+                moved = self.moved(north, oppose_geometry=True)
                 measured = moved.network.plate_area_m2()
-                self.assertEqual(measured[north], measured['south'])                # measured areas tie (p3)
+                geo_fav = 'south' if measured['south'] >= measured[north] else 'north'
+                winner = 'north' if geo_fav == 'south' else 'south'
+                geo_plate = north if geo_fav == 'north' else 'south'
+                winner_plate = north if winner == 'north' else 'south'
+                # Rounded geometry ties or favours geo_plate while the exact booked account favours
+                # the opposite parent, so a merger deciding on plate_area_m2() picks the wrong parent.
+                self.assertGreaterEqual(measured[geo_plate], measured[winner_plate])
                 exact = self.accounts(moved)
-                if winner is None:
-                    winner = max(exact, key=exact.get)
-                other = 'south' if winner == 'north' else 'north'
-                self.assertGreater(exact[winner], exact[other])
-                keeper = north if winner == 'north' else 'south'
+                self.assertGreater(exact[winner], exact[geo_fav])
                 # A tie-only choice cannot override an unequal booked area account.
-                choice = north if keeper == 'south' else 'south'
-                motion = self.propose(moved, north, tie_continuation_plate_id=choice)
+                motion = self.propose(moved, north, tie_continuation_plate_id=geo_plate)
                 step = T.advance(moved, motion, end_time_s=F.START+2*MYR)
-                self.check_continuation(moved.network, step.state.network, keeper)
+                self.check_continuation(moved.network, step.state.network, winner_plate)
 
     def test_an_exact_tie_carries_the_prescribed_parent_under_either_spelling(self):
         first = None

@@ -69,7 +69,7 @@ from atlas_tectonics.kinematics import Rotation, _restore_rotation
 from atlas_tectonics.materials.materials import _json, _name
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.planet.spherical_atlas import _capture_directions
-from atlas_tectonics.planet.spherical_geometry import SphericalChart, _ring_area
+from atlas_tectonics.planet.spherical_geometry import SphericalChart, _dot3, _dots3, _norm3, _ring_area
 from atlas_tectonics.integration.geometry.volume import _cross as _cross
 
 
@@ -406,7 +406,7 @@ def _turns_left(points):
     count = len(points)
     for k in range(count):
         a, b, c = points[k], points[(k+1) % count], points[(k+2) % count]
-        if not float(np.dot(a, np.cross(b-a, c-a))) > 0:
+        if not _dot3(a, np.cross(b-a, c-a)) > 0:
             return False
     return True
 
@@ -1497,7 +1497,7 @@ def _cap(rings):
     """A geodesically convex cap that contains a face: (centre, angular radius)."""
     outer = rings[0]
     centre = np.array([math.fsum(outer[:, axis]) for axis in range(3)])
-    centre = centre/np.linalg.norm(centre)
+    centre = centre/_norm3(centre)
     return centre, float(np.max(_angle(outer, centre)))
 
 
@@ -1508,12 +1508,15 @@ def _separated(first, second):
     every vertex of the other's outer ring lies beyond that band on the outer side. Minor-arc polygons are inside
     the convex hull of their vertices, so such faces cannot overlap.
     """
-    for ring, other in ((first[0], second[0]), (second[0], first[0])):
+    first_rows, second_rows = first[0].tolist(), second[0].tolist()
+    for ring, ring_rows, other_rows in ((first[0], first_rows, second_rows), (second[0], second_rows, first_rows)):
         for a, b in zip(ring, np.roll(ring, -1, axis=0)):
             normal = np.cross(a, b)
-            margin = ATTACHMENT_BAND_RAD*float(np.linalg.norm(normal))
-            if margin > 0 and np.all(ring @ normal >= -margin) and np.all(other @ normal < -margin):
-                return True
+            margin = ATTACHMENT_BAND_RAD*_norm3(normal)
+            if margin > 0:
+                nl = normal.tolist()
+                if np.all(_dots3(ring_rows, nl) >= -margin) and np.all(_dots3(other_rows, nl) < -margin):
+                    return True
     return False
 
 
@@ -1528,7 +1531,7 @@ def _overlap_sr(first, second, sphere, *, budget=None):
     """
     joint = np.vstack([first[0], second[0]])
     centre = np.array([math.fsum(joint[:, axis]) for axis in range(3)])
-    norm = float(np.linalg.norm(centre))
+    norm = _norm3(centre)
     if not norm > 0:
         if _separated(first, second):
             return 0.

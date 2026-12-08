@@ -51,9 +51,39 @@ def _cross3(a,b):
     return np.array([a1*b2-a2*b1,a2*b0-a0*b2,a0*b1-a1*b0])
 
 
+def _dot3(a, b):
+    """Dot product of two binary64 3-vectors in extended precision, independent of BLAS."""
+    return math.sumprod(a.tolist(), b.tolist())
+
+
+def _dots3(rows, vector):
+    """Row-wise dot products of binary64 3-vectors with one 3-vector via math.sumprod."""
+    v = vector.tolist() if isinstance(vector, np.ndarray) else vector
+    seq = rows.tolist() if isinstance(rows, np.ndarray) else rows
+    sp = math.sumprod
+    return np.array([sp(r, v) for r in seq], dtype=np.float64)
+
+
+def _norm3(v):
+    """Euclidean norm of a binary64 3-vector via math.hypot, independent of BLAS."""
+    return math.hypot(*v.tolist())
+
+
+def _transform3(points, matrix):
+    """Multiply (..., 3) binary64 points by a (3, 3) matrix via math.sumprod, independent of BLAS."""
+    arr = np.asarray(points, dtype=np.float64)
+    if arr.size == 0:
+        return np.empty_like(arr)
+    c0, c1, c2 = matrix.T.tolist()
+    flat = arr.reshape(-1, 3).tolist()
+    sp = math.sumprod
+    out = np.array([(sp(r, c0), sp(r, c1), sp(r, c2)) for r in flat], dtype=np.float64)
+    return out.reshape(arr.shape)
+
+
 def _chart_basis(c):
     axis=np.eye(3)[int(np.argmin(np.abs(c)))]
-    e=_cross3(axis,c);e/=np.linalg.norm(e);n=_cross3(c,e)
+    e=_cross3(axis,c);e/=_norm3(e);n=_cross3(c,e)
     return np.array([e,n,c]).tobytes()
 
 
@@ -109,17 +139,19 @@ class SphericalChart:
     def identity(self):return hashlib.sha256(_json(self.descriptor())).hexdigest()
 
     def _project(self, unit):
-        local=unit@self.basis.T
+        local=_transform3(unit,self.basis.T)
         if np.any(local[...,2]<self.min_cosine):
             raise GeometryError('feature crosses chart horizon/conditioning limit; use explicit patches')
         return local[...,:2]/local[...,2,None]
 
     def _unproject(self, xy):
-        # Scale before normalisation, including very large projected coordinates.
+        # math.hypot scales internally without overflow on very large projected coordinates.
         xyz=np.concatenate((xy,np.ones((*xy.shape[:-1],1))),axis=-1)
-        xyz/=np.max(np.abs(xyz),axis=-1,keepdims=True)
-        xyz/=np.sqrt(np.sum(xyz*xyz,axis=-1,keepdims=True))
-        return xyz@self.basis
+        if xyz.size==0:
+            return np.empty_like(xyz)
+        norms=np.array([math.hypot(*r) for r in xyz.reshape(-1,3).tolist()],dtype=np.float64).reshape(*xyz.shape[:-1],1)
+        xyz=xyz/norms
+        return _transform3(xyz,self.basis)
 
 
 def _restore_chart(desc):
@@ -141,15 +173,16 @@ def _rings(g):
 def _ring_area(unit, anchor):
     # Translation inside the determinant avoids subtracting O(1) terms for
     # tiny regions. Signed fans also work for concave rings and exterior anchors.
-    # One row-wise cross product for the ring: the same elementwise subtractions,
-    # products and differences as the former per-edge call, so every row is
-    # bit-identical. Each dot product stays a separate 1-D call per edge (the
-    # same BLAS path and summation order); do not vectorise those.
+    # Dot products use math.sumprod on native Python floats so they run in
+    # extended precision independent of BLAS CPUID kernel dispatch.
     crosses=np.cross(unit[:-1]-anchor,unit[1:]-anchor)
+    al=anchor.tolist()
+    sp=math.sumprod
     pieces=[]
     for a,b,c in zip(unit[:-1],unit[1:],crosses):
-        numerator=float(np.dot(anchor,c))
-        denominator=1+float(np.dot(anchor,a))+float(np.dot(a,b))+float(np.dot(b,anchor))
+        a_l=a.tolist();b_l=b.tolist()
+        numerator=sp(al,c.tolist())
+        denominator=1+sp(al,a_l)+sp(a_l,b_l)+sp(b_l,al)
         pieces.append(2*math.atan2(numerator,denominator))
     return abs(math.fsum(pieces))
 

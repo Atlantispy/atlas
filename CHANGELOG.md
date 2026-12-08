@@ -203,6 +203,13 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev226 - 2026-12-08
+
+- Bump `atlas-tectonics` to `0.1.0.dev226` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Add shared BLAS-independent extended-precision 3-vector helpers (`_dot3`, `_dots3`, `_norm3`, `_transform3`) in `planet/spherical_geometry.py` using `math.sumprod` on native Python floats and `math.hypot`, and route `_chart_basis`, `SphericalChart._project`, `SphericalChart._unproject` (including `math.hypot` normalisation), `_ring_area`, and the spherical geometry/history sites in `integration/geometry/sphere.py` and `integration/transfer.py` through them.
+- Repin `SplitTests.plain.map.map_id` in `test_i03_history_split.py` from `6400d2a45397223a235f09ae6d42408cf97a7a5fa11724df2b9e30b90a47b105` (OpenBLAS SkylakeX kernel) to `4c097fd653fb943d74449b9238a399ebcaff1aaaf93f51b2d9d5447558876974` (identical locally across `SKYLAKEX`, `ZEN`, `HASWELL`, and `PRESCOTT`; L1 face-area error on the 36 moved `sector6` faces against an 80-digit `mpmath` spherical-area reference drops from `0.0558 m²` SkylakeX / `0.0463 m²` Zen to `0.0425 m²`).
+- Update `MergeTieTests` (`test_i03_events.py`) and `merge_tie` in `i03_controls_v3.json` to construct the exact booked-account tie from the actual post-move hemisphere gap independently of production `_exact_areas` and to set the unequal-account discriminator at runtime against whichever parent rounded `plate_area_m2` favours.
+
 ## 0.1.0.dev225 - 2026-12-08
 
 - Bump `atlas-tectonics` to `0.1.0.dev225` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).

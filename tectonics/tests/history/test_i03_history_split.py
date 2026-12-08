@@ -192,7 +192,7 @@ class SplitTests(unittest.TestCase):
         self.assertEqual(shuffled, split)
 
     def test_pre_i05_identities_are_kept_bit_for_bit(self):
-        """Omitted splits preserve the October motion IDs on their original supply declarations."""
+        """Omitted splits preserve the October motion IDs; map_id pins the BLAS-independent geometry baseline."""
         supplies = F.both_sides('boundary-m02', origin_id='tectonics/tests/i03_fixtures.py#ridge-supply')
         moving = F.one_plate_motion(DEGREES, supplies=supplies)
         self.assertEqual(moving.motion_id, 'e9008bd675000efed6160468da0c261c6585b0e700c3bde386b93c3b927b3712')
@@ -201,7 +201,8 @@ class SplitTests(unittest.TestCase):
         later = F.one_plate_motion(.4, step=3, supplies=supplies)
         self.assertEqual(later.motion_id, 'cdb4b86c5811c5436f7072b743d924347e1d3d7cd8dc485d4e6c2fbd7a1ae7b4')
         self.assertEqual(self.plain.motion.motion_id, moving.motion_id)
-        self.assertEqual(self.plain.map.map_id, '6400d2a45397223a235f09ae6d42408cf97a7a5fa11724df2b9e30b90a47b105')
+        # Repinned from historical SkylakeX BLAS map_id to the extended-precision sumprod/hypot geometry baseline.
+        self.assertEqual(self.plain.map.map_id, '4c097fd653fb943d74449b9238a399ebcaff1aaaf93f51b2d9d5447558876974')
         split = F.one_plate_motion(DEGREES, history_splits=(self.split(),))
         self.assertNotEqual(split.motion_id, moving.motion_id)
 

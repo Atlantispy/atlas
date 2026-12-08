@@ -54,7 +54,7 @@ from atlas_tectonics.materials.materials import _json, _name
 from atlas_tectonics.integration.resources import MemoryLimitError, select_budget
 from atlas_tectonics.planet.spherical_atlas import (SphericalAtlas, SphericalPatch, _AREA_TOLERANCE_SR, _capture_directions, _cycle,
                               build_spherical_atlas)
-from atlas_tectonics.planet.spherical_geometry import SphericalChart, _ring_area
+from atlas_tectonics.planet.spherical_geometry import SphericalChart, _dots3, _norm3, _ring_area
 from atlas_tectonics.integration.state import CommonState
 
 
@@ -479,7 +479,7 @@ def _chart(sphere, points, face_id):
     a restored face receives the chart it was built with.
     """
     centre = np.array([math.fsum(points[:, axis]) for axis in range(3)])
-    norm = float(np.linalg.norm(centre))
+    norm = _norm3(centre)
     centre = centre/norm
     return SphericalChart(sphere, tuple(float(x) for x in centre), CHART_MIN_COSINE)
 
@@ -667,7 +667,7 @@ def _junction_ends(junction, records, points, lookup):
 def _stable_pole(a, b):
     """The unit pole of the great circle through two directions, formed stably: normalise((a + b) x (b - a))."""
     pole = np.cross(a+b, b-a)
-    return pole/np.linalg.norm(pole)
+    return pole/_norm3(pole)
 
 
 def _canonical_pole(pole):
@@ -737,7 +737,7 @@ def _end_poles(names, points, boundaries, junctions, *, lookup=None):
             beside = points[lookup[chain[1] if role == 'start' else chain[-2]]]
             a, b = sorted((here, beside), key=_vector_key)
             cross = np.cross(a+b, b-a)
-            norm = float(np.linalg.norm(cross))
+            norm = _norm3(cross)
             pole = _canonical_pole(cross/norm)
             ends.append(((boundary_id, role), beside, norm, pole, a, b))
             poles[boundary_id, role] = pole
@@ -749,7 +749,7 @@ def _end_poles(names, points, boundaries, junctions, *, lookup=None):
                     # Keep the original end data even if an earlier pair has replaced its output pole.
                     a, b = sorted((near, far), key=_vector_key)
                     cross = np.cross(a+b, b-a)
-                    scored = [(float(np.linalg.norm(cross)), a, b, here, None),
+                    scored = [(_norm3(cross), a, b, here, None),
                               (near_norm, near_a, near_b, far, near_pole),
                               (far_norm, far_a, far_b, near, far_pole)]
                     best = max(scored, key=lambda item: item[0])
@@ -817,7 +817,7 @@ def _copies_placed(layout, where):
     index = {name: i for i, name in enumerate(layout.names)}
     frames = dict(layout.frames)
     for (name, plate), value in layout.views:
-        drift = float(np.linalg.norm(_placed(frames[plate], np.asarray(value))[0]-where[index[name]]))
+        drift = _norm3(_placed(frames[plate], np.asarray(value))[0]-where[index[name]])
         if not drift <= ATTACHMENT_BAND_RAD+COPY_ROUNDING:
             raise SphereError("plate %r's copy of vertex %r lies %.3e from the vertex's placement, more than the 64 eps "
                               "band plus 4 eps of rounding (C10); refused" % (plate, name, drift))
@@ -872,7 +872,7 @@ def _rings_of(network, index, lookup=None, order=None):
 
 def _mean_direction(points):
     centre = np.array([math.fsum(points[:, axis]) for axis in range(3)])
-    norm = float(np.linalg.norm(centre))
+    norm = _norm3(centre)
     return centre/norm
 
 
@@ -900,19 +900,25 @@ def _measure_bound(rings):
     of the anchor; otherwise None, and a closure keeps the existing relative criterion alone.
     """
     anchor = _mean_direction(rings[0])
-    totals, spreads, alpha = [], [], abs(float(np.linalg.norm(anchor))-1)
+    totals, spreads, alpha = [], [], abs(_norm3(anchor)-1)
+    al = anchor.tolist()
+    sp = math.sumprod
     for ring in rings:
         ring = np.asarray(ring, dtype=np.float64)
-        projection = ring @ anchor
+        ring_rows = ring.tolist()
+        projection = _dots3(ring_rows, al)
         if np.any(projection < QUARTER_TURN_COSINE):
             return None
-        alpha = max(alpha, float(np.max(np.abs(np.linalg.norm(ring, axis=1)-1))))
+        alpha = max(alpha, max(abs(math.hypot(*r)-1) for r in ring_rows))
         offset = ring-anchor
-        reach = np.linalg.norm(offset, axis=1)
+        reach = np.array([math.hypot(*r) for r in offset.tolist()], dtype=np.float64)
         totals.append(reach*np.roll(reach, -1))
         after = np.roll(ring, -1, axis=0)
-        numerator = np.cross(offset, after-anchor) @ anchor
-        denominator = 1+projection+np.sum(ring*after, axis=1)+after @ anchor
+        after_rows = after.tolist()
+        numerator = _dots3(np.cross(offset, after-anchor), al)
+        after_proj = np.roll(projection, -1)
+        pair_dots = np.array([sp(r0, r1) for r0, r1 in zip(ring_rows, after_rows)], dtype=np.float64)
+        denominator = 1+projection+pair_dots+after_proj
         spreads.append(np.abs(2*np.arctan2(numerator, denominator)))
     total = math.fsum(value for block in totals for value in block)
     spread = math.fsum(value for block in spreads for value in block)
