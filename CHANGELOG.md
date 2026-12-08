@@ -203,6 +203,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev224 - 2026-12-08
+
+- Bump `atlas-tectonics` to `0.1.0.dev224` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Share `_CompiledPackState` in `compiled_record_codec.py` between `pack_canonical_bytes` and a compiled `RecordBuilder` backend opted into explicitly (`pure_json=True`) by `PartitionV2Builder` and `CellSink`, preserving the unchanged Python `_Builder` route for general callers and matching `ContractError` refusals on both enabled and disabled paths.
+- Carry optional funded trusted support digests from `PartitionV2Builder.finish` into `PartitionV2._validate_domain` (falling back to ordinary validation on decline or external records), and check `NUMBA_DISABLE_JIT` before optional Numba imports when wiring/clearing both codec hooks.
+
 ## 0.1.0.dev223 - 2026-12-07
 
 - Bump `atlas-tectonics` to `0.1.0.dev223` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).

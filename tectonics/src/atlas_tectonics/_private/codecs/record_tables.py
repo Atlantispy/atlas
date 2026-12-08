@@ -36,10 +36,11 @@ import sys
 import tempfile
 import weakref
 from types import MappingProxyType
+from typing import Any
 
 import numpy as np
 
-from atlas_tectonics.integration.resources import WorkBudget, _ResizableLease
+from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget, _ResizableLease
 from atlas_tectonics.integration.resources import canonical_json as canonical
 from atlas_tectonics.integration.resources import _arena_init
 from atlas_tectonics._private.codecs.compact_contracts import ContractError, LogicalIdentity, UINT64_MAX
@@ -136,6 +137,10 @@ CONFIRM_CACHE_ENTRIES = 2048
 MEMO_NODE_BYTES = 16 << 10
 MEMO_BYTES = 1 << 20
 _MEMO_ENTRY = 56+_INT_OBJECT         # the (bytes, height) tuple and the index int
+
+
+_compiled_builder_factory = None
+_PURE_JSON_REF_ERROR = 'pure-JSON incremental builder does not accept RecordRef or StreamingRows'
 
 
 @dataclass(frozen=True, slots=True)
@@ -876,8 +881,9 @@ _HASH_BLOCK = 65536
 
 
 class _Builder:
-    def __init__(self, scope, check):
+    def __init__(self, scope, check, *, pure_json=False):
         from atlas_tectonics._private.codecs import record_views as views
+        self._pure_json = bool(pure_json)
         self._ref_type = views.RecordRef
         self._object_ref_type = views._ObjectRecordRef
         self._direct_refs = (views.RecordRef, views.LogicalRecord, views.LogicalExchange)
@@ -1297,6 +1303,7 @@ class _Builder:
 
     def add(self, value, depth=0):
         if type(value) is _BuiltNode:
+            require(value.token is self._build_token and 0 <= value.index < self.n, 'foreign built node')
             # Re-emission reads one bounded block at a time and streams scalar
             # bodies in chunks. This row covers the per-node frame transients;
             # each scalar body books its own chunk workspace where it is
@@ -1310,6 +1317,8 @@ class _Builder:
             self.live.give(work)
             return value.index
         if isinstance(value, self._ref_type):
+            if self._pure_json:
+                raise ContractError(_PURE_JSON_REF_ERROR)
             # Borrowed reads reserve through their own scope, including inside
             # nested field and scalar access. Use the authoritative spill for
             # the remaining build once these reservations can compete.
@@ -1464,6 +1473,8 @@ class _Builder:
         if depth >= self._stack_levels:
             self._deeper(depth)
         is_ref = isinstance(value, self._ref_type)
+        if self._pure_json and (is_ref or type(value) is StreamingRows):
+            raise ContractError(_PURE_JSON_REF_ERROR)
         if is_ref:
             if type(value) in self._direct_refs and value._fields is None:
                 value._live()
@@ -1932,7 +1943,6 @@ class _Builder:
     def finish_record(self, root, record_schema, appended=()):
         """Columns are funded once, directly by the retained scope that keeps them."""
         from atlas_tectonics._private.codecs.record_views import CompactRecord
-        from atlas_tectonics.integration.resources import MemoryLimitError
         self._check_reachable(root, appended)
         self._release_maps()
         dtypes, counts, total = self._plan()
@@ -2034,11 +2044,22 @@ class RecordBuilder:
     packed nodes and only streams their exact spelling into the root digest.
     Finalisation refuses appended nodes that the final root does not reach.
     """
-    def __init__(self, *, scope, check=lambda: None):
+    def __init__(self, *, scope, check=lambda: None, pure_json=False):
         self.scope, self.check = scope, check
-        self._builder, self._busy = _Builder(scope, check), False
+        self._pure_json = bool(pure_json)
         self._appended = array('I')
-        self._batch, self._batch_free = None, 0
+        self._batch, self._batch_free, self._busy = None, 0, False
+        self._builder: Any
+        factory = _compiled_builder_factory if self._pure_json else None
+        if factory is not None:
+            try:
+                self._builder = factory(scope, check)
+                self._is_compiled = True
+                return
+            except MemoryLimitError:
+                pass
+        self._builder = _Builder(scope, check, pure_json=self._pure_json)
+        self._is_compiled = False
 
     def _release_batch(self):
         batch = self._batch
@@ -2070,16 +2091,26 @@ class RecordBuilder:
         return self._batch.acquire()
 
     def append(self, value, *, record_schema):
+        require(self._builder is not None and not self._busy, 'incremental builder is closed or busy')
         LogicalIdentity(record_schema, '0'*64, 0)
         self._busy = True
-        builder = self._builder
+        builder: Any = self._builder
         try:
-            builder.digest, builder.length = sha256(), 0
-            node = builder.add(value)
-            builder._flush()
+            res = builder.append_one(value, has_appended=bool(self._appended)) if self._is_compiled else None
+            if res is None:
+                if self._is_compiled:
+                    builder.release()
+                    self._builder = builder = _Builder(self.scope, self.check, pure_json=self._pure_json)
+                    self._is_compiled = False
+                builder.digest, builder.length = sha256(), 0
+                node = builder.add(value)
+                builder._flush()
+                sha_hex, n_bytes = builder.digest.hexdigest(), builder.length
+            else:
+                node, sha_hex, n_bytes = res
             owner = self._acquire_node_owner(builder.work_budget, 1024+4*len(record_schema))
             result = _BuiltNode(builder._build_token, node,
-                LogicalIdentity(record_schema, builder.digest.hexdigest(), builder.length), owner)
+                LogicalIdentity(record_schema, sha_hex, n_bytes), owner)
             if len(self._appended) % 1024 == 0:
                 # array growth: at most the new and the previous buffer coexist.
                 builder.live.take(8*1024+_ARRAY_OBJECT)
@@ -2096,11 +2127,20 @@ class RecordBuilder:
             self._busy = False
 
     def finish(self, value, *, record_schema):
+        require(self._builder is not None and not self._busy, 'incremental builder is closed or busy')
         LogicalIdentity(record_schema, '0'*64, 0)
         self._busy = True
-        builder = self._builder
+        builder: Any = self._builder
         try:
             self._release_batch()
+            if self._is_compiled:
+                record = builder.finish_all(value, record_schema, self._appended)
+                if record is not None:
+                    builder.release()
+                    return record
+                builder.release()
+                self._builder = builder = _Builder(self.scope, self.check, pure_json=self._pure_json)
+                self._is_compiled = False
             builder.digest, builder.length = sha256(), 0
             root = builder.add(value)
             record = builder.finish_record(root, record_schema, self._appended)
@@ -2119,6 +2159,7 @@ class RecordBuilder:
             self._appended = array('I')
 
     def close(self):
+        require(not self._busy, 'incremental builder is busy')
         self._release_batch()
         if self._builder is not None:
             self._builder.release()

@@ -28,6 +28,7 @@ from numba import njit
 
 from atlas_tectonics._private import numba_cache as _NUMBA_CACHE
 from atlas_tectonics._private.codecs import record_tables as T
+from atlas_tectonics._private.codecs import record_views as V
 from atlas_tectonics._private.codecs.compact_contracts import (
     ContractError,
     LogicalIdentity,
@@ -35,6 +36,10 @@ from atlas_tectonics._private.codecs.compact_contracts import (
 from atlas_tectonics._private.codecs.record_views import CompactRecord
 from atlas_tectonics._private.integration import width_gate as WG
 from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+
+_EMPTY_F64 = np.empty(0, dtype='<f8')
+_EMPTY_F64.flags.writeable = False
+_SCAN_DONE = object()
 
 NONE32 = np.uint32(0xFFFFFFFF)
 SHORT_FLAG = np.uint64(1) << np.uint64(63)
@@ -1335,7 +1340,1369 @@ _ALL_NJITS = (
     _intern_token, _intern_id, _intern_int, _intern_shape, _intern_pair,
     _intern_container_node, _new_scalar_node, _parse_and_pack_step,
 )
-_ENTRYPOINTS = (_rehash, _intern_int, _new_scalar_node, _parse_and_pack_step)
+_ENTRYPOINTS = (
+    _rehash,
+    _intern_int,
+    _intern_token,
+    _intern_shape,
+    _intern_pair,
+    _intern_container_node,
+    _new_scalar_node,
+    _parse_and_pack_step,
+)
+
+
+def _ub_str(s: str) -> int:
+    ln = len(s)
+    return (6 * ln + 2) if s.isascii() else (12 * ln + 2)
+
+
+def _scan_and_prepare(value: Any, check: Any, depth: int = 0) -> tuple[int, int, int]:
+    """O(MAX_DEPTH) cursor-index JSON-domain validator and upper-bound classifier.
+
+    Returns ``(mode, ub_json_bytes, rat_norm_bytes)`` where ``mode`` is:
+    - ``0``: pure JSON (may contain ``_ExactRationalPair`` leaves tracked in ``rat_norm_bytes``)
+    - ``1``: contains ``_BuiltNode`` handles (no ``RecordRef`` or ``StreamingRows``)
+    - ``2``: contains ``RecordRef`` or ``StreamingRows``
+    Uses at most ``MAX_DEPTH`` stack frames regardless of container width.
+    """
+    has_built = False
+    has_rat = False
+    rat_norm_bytes = 0
+    rat_copy_ub = 0
+    ub_bytes = 0
+    _dict = dict
+    _list = list
+    _str = str
+    _int = int
+    _float = float
+    _bool = bool
+    _Built = T._BuiltNode
+    _Rat = T._ExactRationalPair
+    _SR = T.StreamingRows
+    _Ref = V.RecordRef
+
+    # Stack frames have O(MAX_DEPTH) depth:
+    # [0, list_obj, child_depth, idx, count] or [1, iter(dict_obj), dict_obj, child_depth]
+    frames: list[list[Any]] = []
+    cur_val = value
+    cur_d = depth
+    n_seen = 0
+
+    while True:
+        if (n_seen & 15) == 0:
+            check()
+        n_seen += 1
+        t = type(cur_val)
+        if t is _str:
+            ln = len(cur_val)
+            if ln > T.MAX_TOKEN_BYTES:
+                raise ContractError('string exceeds token bound')
+            ub_bytes += (6 * ln + 2) if cur_val.isascii() else (12 * ln + 2)
+        elif t is _int:
+            ub_bytes += (cur_val.bit_length() * 302) // 1000 + 3
+        elif t is _float:
+            # Leave nan/inf refusal exact-matched to json.dumps (ValueError).
+            ub_bytes += 32
+        elif t is _bool or cur_val is None:
+            ub_bytes += 5
+        elif t is _dict:
+            if cur_d >= T.MAX_DEPTH:
+                raise ContractError('record nesting exceeds bound')
+            cnt = len(cur_val)
+            if cnt > T.MAX_ITEMS:
+                raise ContractError('container count exceeds bound')
+            if 3 * T._ARRAY_OBJECT + T._BYTES_OBJECT + 512 + 16 * cnt > T.MAX_ROW_WORK_BYTES:
+                raise ContractError('record row workspace exceeds fixed 32 MiB import bound')
+            ub_bytes += 2 + 2 * cnt
+            rat_copy_ub += cnt * 32 + 256
+            if cnt > 0:
+                frames.append([1, iter(cur_val), cur_val, cur_d + 1])
+        elif t is _list:
+            if cur_d >= T.MAX_DEPTH:
+                raise ContractError('record nesting exceeds bound')
+            cnt = len(cur_val)
+            if cnt > T.MAX_ITEMS:
+                raise ContractError('container count exceeds bound')
+            if T._ARRAY_OBJECT + 256 + 4 * cnt > T.MAX_ROW_WORK_BYTES:
+                raise ContractError('record row workspace exceeds fixed 32 MiB import bound')
+            ub_bytes += 2 + cnt
+            rat_copy_ub += cnt * 8 + 128
+            if cnt > 0:
+                frames.append([0, cur_val, cur_d + 1, 0, cnt])
+        elif t is _Rat:
+            if cur_d >= T.MAX_DEPTH:
+                raise ContractError('record nesting exceeds bound')
+            has_rat = True
+            nb = (abs(cur_val.numerator).bit_length() + 3) // 4 + 4
+            db = (abs(cur_val.denominator).bit_length() + 3) // 4 + 4
+            ub_bytes += nb + db + 8
+            rat_norm_bytes += 256 + 2 * T._STR_OBJECT + nb + db
+        elif t is _Built:
+            has_built = True
+            ub_bytes += 64
+        elif t is _SR or isinstance(cur_val, _Ref):
+            return 2, ub_bytes, 0
+        else:
+            raise ContractError('unsupported JSON-domain type; no coercion')
+
+        while frames:
+            top = frames[-1]
+            if top[0] == 0:
+                idx = top[3]
+                if idx < top[4]:
+                    cur_val = top[1][idx]
+                    cur_d = top[2]
+                    top[3] = idx + 1
+                    break
+                frames.pop()
+            else:
+                k: Any = next(top[1], _SCAN_DONE)
+                if k is _SCAN_DONE:
+                    frames.pop()
+                    continue
+                if type(k) is not _str and not isinstance(k, _str):
+                    len(k)  # raises exact TypeError on bool/float/int/object
+                    raise TypeError('Object of type ' + type(k).__name__ + ' is not JSON serializable')
+                kl = len(k)
+                if kl > T.MAX_TOKEN_BYTES:
+                    raise ContractError('string exceeds token bound')
+                ub_bytes += (6 * kl + 2) if k.isascii() else (12 * kl + 2)
+                cur_val = top[2][k]
+                cur_d = top[3]
+                break
+        else:
+            break
+
+    total_rat = (rat_norm_bytes + rat_copy_ub) if (has_rat and not has_built) else 0
+    return (1 if has_built else 0), ub_bytes, total_rat
+
+
+def _replace_rationals_funded(value: Any) -> Any:
+    t = type(value)
+    if t is T._ExactRationalPair:
+        return [hex(value.numerator), hex(value.denominator)]
+    if t is list:
+        out: list[Any] | None = None
+        for i, item in enumerate(value):
+            nv = _replace_rationals_funded(item)
+            if nv is not item:
+                if out is None:
+                    out = list(value)
+                out[i] = nv
+        return value if out is None else out
+    if t is dict:
+        out_d: dict[Any, Any] | None = None
+        for k, v in value.items():
+            nv = _replace_rationals_funded(v)
+            if nv is not v:
+                if out_d is None:
+                    out_d = dict(value)
+                out_d[k] = nv
+        return value if out_d is None else out_d
+    return value
+
+
+def _check_surrogates(value: Any) -> None:
+    frames: list[list[Any]] = []
+    cur = value
+    while True:
+        tv = type(cur)
+        if tv is str or isinstance(cur, str):
+            if T._SURROGATE_PAIR.search(cur):
+                T._round_trip_refusal()
+        elif tv is dict and cur:
+            frames.append([1, iter(cur), cur])
+        elif tv is list and cur:
+            frames.append([0, cur, 0, len(cur)])
+        while frames:
+            top = frames[-1]
+            if top[0] == 0:
+                idx = top[2]
+                if idx < top[3]:
+                    cur = top[1][idx]
+                    top[2] = idx + 1
+                    break
+                frames.pop()
+            else:
+                k_s: Any = next(top[1], _SCAN_DONE)
+                if k_s is _SCAN_DONE:
+                    frames.pop()
+                    continue
+                if T._SURROGATE_PAIR.search(k_s):
+                    T._round_trip_refusal()
+                cur = top[2][k_s]
+                break
+        else:
+            break
+
+
+def _encode_pure_json(value: Any) -> bytes:
+    try:
+        txt = json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False)
+        raw = txt.encode('ascii')
+        del txt
+    except ValueError as exc:
+        msg = str(exc)
+        if 'Exceeds the limit' in msg or 'integer string conversion' in msg:
+            raise ContractError('integer cannot use the unchanged legacy JSON profile') from exc
+        raise
+    if b'\\ud' in raw:
+        _check_surrogates(value)
+    return raw
+
+
+class _CompiledPackState:
+    """Shared incremental Numba packer state for both ``pack_canonical_bytes`` and ``RecordBuilder``."""
+
+    def __init__(self, *, scope: Any, check: Any = lambda: None, n_bytes_hint: int | None = None) -> None:
+        self.scope = scope
+        self.check = check
+        self.max_items = T.MAX_ITEMS
+        self.max_edges = T.MAX_EDGES
+        self.max_depth = T.MAX_DEPTH
+        self.max_tok_bytes = T.MAX_TOKEN_BYTES
+        self.max_int_bytes = T.MAX_INTEGER_BYTES
+        self.max_build_bytes = T.MAX_BUILD_BYTES
+        self.max_row_work = T.MAX_ROW_WORK_BYTES
+        self.chunk_bytes = T.CHUNK
+        self.obj_row_base = 3 * T._ARRAY_OBJECT + T._BYTES_OBJECT + 512
+        self.arr_row_base = T._ARRAY_OBJECT + 256
+
+        self.work_budget = WorkBudget(self.max_build_bytes, parent=scope.run_budget)
+        self.ba = _BudgetArrays(self.work_budget)
+        ba = self.ba
+
+        if n_bytes_hint is None:
+            est_n, est_t, est_i, est_e = 512, 256, 256, 1024
+            tok_b_cap, int_b_cap, id_b_cap = 8192, 4096, 4096
+            nod_slots, tok_slots, int_slots, id_slots, shp_slots, pair_slots = 1024, 512, 512, 256, 128, 256
+            sch_cap, skey_cap, shp_key_cap, mag_cap = 2048, 512, 256, 4096
+        else:
+            nb = n_bytes_hint
+            est_n = max(1024, min(self.max_items, nb // 1000))
+            est_t = max(512, min(self.max_items, nb // 1500))
+            est_i = max(512, min(self.max_items, nb // 4000))
+            est_e = max(2048, min(self.max_edges, nb // 80))
+            tok_b_cap = max(65536, nb // 24)
+            int_b_cap = max(65536, nb // 40)
+            id_b_cap = max(4096, est_i * 32)
+            nod_slots = _next_pow2(est_n * 2)
+            tok_slots = _next_pow2(est_t * 2)
+            int_slots = _next_pow2(est_i * 2)
+            id_slots = _next_pow2(max(256, est_i * 2))
+            shp_slots = 256
+            pair_slots = _next_pow2(est_i * 2)
+            sch_cap = max(65536, est_e // 4)
+            skey_cap = max(4096, est_t)
+            shp_key_cap = max(4096, est_t)
+            mag_cap = min(self.max_int_bytes, max(65536, nb // 100)) + 16
+
+        self.nod_fps, self.nod_idx, self.nod_mask, self.nod_shift, self.nod_limit = ba.make_table('nod', nod_slots)
+        self.tok_fps, self.tok_idx, self.tok_mask, self.tok_shift, self.tok_limit = ba.make_table('tok', tok_slots)
+        self.int_fps, self.int_idx, self.int_mask, self.int_shift, self.int_limit = ba.make_table('int', int_slots)
+        self.id_fps, self.id_idx, self.id_mask, self.id_shift, self.id_limit = ba.make_table('id', id_slots)
+        self.shp_fps, self.shp_idx, self.shp_mask, self.shp_shift, self.shp_limit = ba.make_table('shp', shp_slots)
+        self.pair_fps, self.pair_idx, self.pair_mask, self.pair_shift, self.pair_limit = ba.make_table('pair', pair_slots)
+
+        self.node_kind = ba.alloc_empty('node.kind', est_n, np.uint8)
+        self.node_payload = ba.alloc_empty('node.payload', est_n, np.uint32)
+        self.node_shape = ba.alloc_empty('node.shape', est_n, np.uint32)
+        self.node_length = ba.alloc_empty('node.length', est_n, np.uint64)
+        self.node_charge = ba.alloc_empty('node.charge', est_n, np.uint64)
+        self.node_offset = ba.alloc_zeros('node.offset', est_n + 1, np.uint64)
+        self.wt_node_is_hex = ba.alloc_zeros('wt.node_hex', est_n, np.uint8)
+        self.wt_node_hex_bits = ba.alloc_zeros('wt.node_bits', est_n, np.int64)
+        self.edges = ba.alloc_empty('edge.child', est_e, np.uint32)
+
+        self.token_offsets = ba.alloc_zeros('token.offset', est_t + 1, np.uint64)
+        self.token_bytes = ba.alloc_empty('token.bytes', tok_b_cap, np.uint8)
+        self.node_of_text = ba.alloc_full('node_of_text', est_t, NONE32, np.uint32)
+
+        self.id_bytes = ba.alloc_empty('id.bytes', id_b_cap, np.uint8)
+        self.node_of_ident = ba.alloc_full('node_of_ident', max(128, est_i), NONE32, np.uint32)
+
+        self.int_offsets = ba.alloc_zeros('int.offset', est_i + 1, np.uint64)
+        self.int_signs = ba.alloc_empty('int.sign', est_i, np.uint8)
+        self.int_modes = ba.alloc_empty('int.mode', est_i, np.uint8)
+        self.int_exponents = ba.alloc_empty('int.exponent', est_i, np.uint64)
+        self.int_bytes = ba.alloc_empty('int.bytes', int_b_cap, np.uint8)
+        self.node_of_int = ba.alloc_full('node_of_int', est_i, NONE32, np.uint32)
+        self.node_of_hex = ba.alloc_full('node_of_hex', est_i, NONE32, np.uint32)
+
+        self.shape_offsets = ba.alloc_zeros('shape.offset', shp_slots + 1, np.uint64)
+        self.shape_keys = ba.alloc_empty('shape.key', shp_key_cap, np.uint32)
+        self.q_num = ba.alloc_empty('q.numerator', est_i, np.uint32)
+        self.q_den = ba.alloc_empty('q.denominator', est_i, np.uint32)
+        self.node_of_rat = ba.alloc_full('node_of_rat', est_i, NONE32, np.uint32)
+
+        self.float_values: list[float] = []
+        self.float_list_booked = sys.getsizeof(self.float_values)
+        self.float_list_cap = (self.float_list_booked - T._LIST_OBJECT) // 8
+        self.float_items_booked = 0
+        ba.live.take(self.float_list_booked)
+        ba.booked['float.values'] = self.float_list_booked
+        self.float_map = T._Map(ba.live)
+        self.float_index = self.float_map.d
+
+        self.cursor = np.zeros(12, dtype=np.int64)
+        self.counts = np.zeros(10, dtype=np.int64)
+        self.st_kind = np.empty(self.max_depth + 1, dtype=np.int64)
+        self.st_start_pos = np.empty(self.max_depth + 1, dtype=np.int64)
+        self.st_cstart = np.empty(self.max_depth + 1, dtype=np.int64)
+        self.st_kstart = np.empty(self.max_depth + 1, dtype=np.int64)
+        self.st_cnt = np.empty(self.max_depth + 1, dtype=np.int64)
+        self.scratch_ch = ba.alloc_empty('scratch_ch', sch_cap, np.uint32)
+        self.scratch_keys = ba.alloc_empty('scratch_keys', skey_cap, np.uint32)
+        self.mag_buf = ba.alloc_empty('mag_buf', mag_cap, np.uint8)
+        self.id_tmp = np.empty(32, dtype=np.uint8)
+        self.fixed_nodes = np.full(4, -1, dtype=np.int64)
+
+        self.wt_cap = 256
+        self.wt_root_tok = np.full(self.wt_cap, -1, dtype=np.int64)
+        self.wt_count = np.zeros(self.wt_cap, dtype=np.int64)
+        self.wt_ints = np.zeros(self.wt_cap, dtype=np.int64)
+        self.wt_max_n = np.zeros(self.wt_cap, dtype=np.int64)
+        self.wt_max_d = np.zeros(self.wt_cap, dtype=np.int64)
+
+        self._height_memo: dict[int, int] = {}
+        self.peak_builder_bytes = 0
+        self.column_bytes_total = 0
+        self._closed = False
+        self._released = False
+
+    def _grow_node_rows(self) -> None:
+        ba = self.ba
+        ncap = self.node_kind.shape[0] * 2
+        self.node_kind = ba.grow('node.kind', self.node_kind, ncap)
+        self.node_payload = ba.grow('node.payload', self.node_payload, ncap)
+        self.node_shape = ba.grow('node.shape', self.node_shape, ncap)
+        self.node_length = ba.grow('node.length', self.node_length, ncap)
+        self.node_charge = ba.grow('node.charge', self.node_charge, ncap)
+        self.node_offset = ba.grow('node.offset', self.node_offset, ncap + 1)
+        self.wt_node_is_hex = ba.grow('wt.node_hex', self.wt_node_is_hex, ncap)
+        self.wt_node_hex_bits = ba.grow('wt.node_bits', self.wt_node_hex_bits, ncap)
+
+    def _handle_rc(self, rc: int, aux: int) -> None:
+        ba = self.ba
+        if rc == RC_GROW_NOD_TBL:
+            self.nod_fps, self.nod_idx, self.nod_mask, self.nod_shift, self.nod_limit = ba.grow_table(
+                'nod', self.nod_fps, self.nod_idx, self.nod_idx.shape[0] * 2)
+        elif rc == RC_GROW_NOD_ROWS:
+            self._grow_node_rows()
+        elif rc == RC_GROW_EDGES:
+            cur = self.edges.shape[0]
+            step = cur * 2 if cur < (64 << 10) else cur + max(cur >> 2, 16384)
+            self.edges = ba.grow('edge.child', self.edges, max(step, int(self.counts[6]) + aux + 1024))
+        elif rc == RC_GROW_TOK_TBL:
+            self.tok_fps, self.tok_idx, self.tok_mask, self.tok_shift, self.tok_limit = ba.grow_table(
+                'tok', self.tok_fps, self.tok_idx, self.tok_idx.shape[0] * 2)
+        elif rc == RC_GROW_TOK_ROWS:
+            tcap = self.node_of_text.shape[0] * 2
+            self.token_offsets = ba.grow('token.offset', self.token_offsets, tcap + 1)
+            self.node_of_text = ba.grow('node_of_text', self.node_of_text, tcap, NONE32)
+        elif rc == RC_GROW_TOK_BYTES:
+            cur = self.token_bytes.shape[0]
+            step = cur * 2 if cur < (256 << 10) else cur + max(cur >> 2, 65536)
+            self.token_bytes = ba.grow(
+                'token.bytes', self.token_bytes, max(step, int(self.token_offsets[self.counts[0]]) + aux + 4096))
+        elif rc == RC_GROW_INT_TBL:
+            self.int_fps, self.int_idx, self.int_mask, self.int_shift, self.int_limit = ba.grow_table(
+                'int', self.int_fps, self.int_idx, self.int_idx.shape[0] * 2)
+        elif rc == RC_GROW_INT_ROWS:
+            icap = self.node_of_hex.shape[0] * 2
+            self.int_offsets = ba.grow('int.offset', self.int_offsets, icap + 1)
+            self.int_signs = ba.grow('int.sign', self.int_signs, icap)
+            self.int_modes = ba.grow('int.mode', self.int_modes, icap)
+            self.int_exponents = ba.grow('int.exponent', self.int_exponents, icap)
+            self.node_of_int = ba.grow('node_of_int', self.node_of_int, icap, NONE32)
+            self.node_of_hex = ba.grow('node_of_hex', self.node_of_hex, icap, NONE32)
+        elif rc == RC_GROW_INT_BYTES:
+            cur = self.int_bytes.shape[0]
+            step = cur * 2 if cur < (256 << 10) else cur + max(cur >> 2, 65536)
+            self.int_bytes = ba.grow(
+                'int.bytes', self.int_bytes, max(step, int(self.int_offsets[self.counts[2]]) + aux + 4096))
+        elif rc == RC_GROW_ID_TBL:
+            self.id_fps, self.id_idx, self.id_mask, self.id_shift, self.id_limit = ba.grow_table(
+                'id', self.id_fps, self.id_idx, self.id_idx.shape[0] * 2)
+        elif rc == RC_GROW_ID_ROWS:
+            new_ic = self.node_of_ident.shape[0] * 2
+            self.node_of_ident = ba.grow('node_of_ident', self.node_of_ident, new_ic, NONE32)
+            self.id_bytes = ba.grow('id.bytes', self.id_bytes, new_ic * 32)
+        elif rc == RC_GROW_SHP_TBL:
+            self.shp_fps, self.shp_idx, self.shp_mask, self.shp_shift, self.shp_limit = ba.grow_table(
+                'shp', self.shp_fps, self.shp_idx, self.shp_idx.shape[0] * 2)
+        elif rc == RC_GROW_SHP_ROWS:
+            self.shape_offsets = ba.grow('shape.offset', self.shape_offsets, self.shape_offsets.shape[0] * 2)
+        elif rc == RC_GROW_SHP_KEYS:
+            self.shape_keys = ba.grow(
+                'shape.key', self.shape_keys, max(self.shape_keys.shape[0] * 2, int(self.shape_offsets[self.counts[3]]) + aux + 1024))
+        elif rc == RC_GROW_PAIR_TBL:
+            self.pair_fps, self.pair_idx, self.pair_mask, self.pair_shift, self.pair_limit = ba.grow_table(
+                'pair', self.pair_fps, self.pair_idx, self.pair_idx.shape[0] * 2)
+        elif rc == RC_GROW_PAIR_ROWS:
+            pcap = self.q_num.shape[0] * 2
+            self.q_num = ba.grow('q.numerator', self.q_num, pcap)
+            self.q_den = ba.grow('q.denominator', self.q_den, pcap)
+            self.node_of_rat = ba.grow('node_of_rat', self.node_of_rat, pcap, NONE32)
+        elif rc == RC_GROW_SCRATCH_KEYS:
+            self.scratch_keys = ba.grow('scratch_keys', self.scratch_keys, self.scratch_keys.shape[0] * 2)
+        elif rc == RC_GROW_SCRATCH_CH:
+            self.scratch_ch = ba.grow('scratch_ch', self.scratch_ch, self.scratch_ch.shape[0] * 2)
+        elif rc == RC_GROW_MAG_BUF:
+            self.mag_buf = ba.grow('mag_buf', self.mag_buf, max(self.mag_buf.shape[0] * 2, aux + 16))
+        elif rc == RC_GROW_WT:
+            new_wt = max(self.wt_cap * 2, aux + 16)
+            self.wt_root_tok = np.concatenate((self.wt_root_tok, np.full(new_wt - self.wt_cap, -1, dtype=np.int64)))
+            self.wt_count = np.concatenate((self.wt_count, np.zeros(new_wt - self.wt_cap, dtype=np.int64)))
+            self.wt_ints = np.concatenate((self.wt_ints, np.zeros(new_wt - self.wt_cap, dtype=np.int64)))
+            self.wt_max_n = np.concatenate((self.wt_max_n, np.zeros(new_wt - self.wt_cap, dtype=np.int64)))
+            self.wt_max_d = np.concatenate((self.wt_max_d, np.zeros(new_wt - self.wt_cap, dtype=np.int64)))
+            self.wt_cap = new_wt
+        elif rc in (-21, -22):
+            raise ContractError(f'record nesting exceeds bound (at byte {aux})')
+        elif rc in (-19, -32):
+            raise ContractError(f'container/record count exceeds bound (at byte {aux})')
+        elif rc in (-30, -31):
+            raise ContractError('record row workspace exceeds fixed 32 MiB import bound')
+        elif rc == -33:
+            raise ContractError('edge count exceeds bound')
+        elif rc == -34:
+            raise ContractError('integer exceeds bound')
+        elif rc < 0:
+            raise ContractError(f'canonical parse error rc={rc} at byte {aux}')
+        else:
+            raise RuntimeError(f'unexpected rc={rc}')
+
+    def _scalar_node_for(self, node_arr: np.ndarray, idx: int, kind: int, logical_len: int, charge: int) -> int:
+        nid = int(node_arr[idx])
+        if nid == int(NONE32):
+            while True:
+                nid = int(_new_scalar_node(
+                    kind, idx, logical_len, charge,
+                    self.node_kind, self.node_payload, self.node_shape, self.node_length,
+                    self.node_charge, self.node_offset, self.counts, self.max_items,
+                ))
+                if nid >= 0:
+                    break
+                if nid == -4:
+                    raise ContractError('record count exceeds bound')
+                self._grow_node_rows()
+            node_arr[idx] = np.uint32(nid)
+            self.wt_node_is_hex[nid] = 0
+        return nid
+
+    def _intern_int_node(self, val_i: int, *, kind: int, logical_len: int, charge: int) -> int:
+        absv = -val_i if val_i < 0 else val_i
+        sign = 1 if val_i < 0 else 0
+        mag_len = (absv.bit_length() + 7) // 8 if absv else 0
+        if mag_len > self.max_int_bytes:
+            raise ContractError('integer exceeds bound')
+        dyadic = mag_len > 8 and (absv & (absv - 1)) == 0
+        if dyadic:
+            mode, exp, mag_bytes = 1, absv.bit_length() - 1, b''
+        else:
+            mode, exp, mag_bytes = 0, 0, absv.to_bytes(mag_len, 'little')
+        del absv
+        if len(mag_bytes) > self.mag_buf.shape[0]:
+            self.mag_buf = self.ba.grow('mag_buf', self.mag_buf, max(self.mag_buf.shape[0] * 2, len(mag_bytes) + 16))
+        if mag_bytes:
+            self.mag_buf[:len(mag_bytes)] = np.frombuffer(mag_bytes, dtype=np.uint8)
+        while True:
+            iid, _ = _intern_int(
+                sign, mode, exp, self.mag_buf, len(mag_bytes),
+                self.int_fps, self.int_idx, self.int_mask, self.int_shift, self.int_limit,
+                self.int_offsets, self.int_signs, self.int_modes, self.int_exponents,
+                self.int_bytes, self.counts, self.node_of_int, self.node_of_hex, self.max_items,
+            )
+            if iid >= 0:
+                break
+            if iid == -4:
+                raise ContractError('record count exceeds bound')
+            self._handle_rc(
+                RC_GROW_INT_TBL if iid == -1 else RC_GROW_INT_ROWS if iid == -2 else RC_GROW_INT_BYTES,
+                len(mag_bytes),
+            )
+        node_arr = self.node_of_hex if kind == T.HEX else self.node_of_int
+        return self._scalar_node_for(node_arr, int(iid), kind, logical_len, charge)
+
+    def _push_scalar_result(self, nid: int, n_end: int) -> None:
+        cs_used = int(self.cursor[3])
+        if self.cursor[1] > 0:
+            if cs_used >= self.scratch_ch.shape[0]:
+                self.scratch_ch = self.ba.grow('scratch_ch', self.scratch_ch, self.scratch_ch.shape[0] * 2)
+            self.scratch_ch[cs_used] = np.uint32(nid)
+            self.cursor[3] = cs_used + 1
+            self.st_cnt[self.cursor[1] - 1] += 1
+        else:
+            self.fixed_nodes[3] = nid
+        self.cursor[0] = n_end
+        self.cursor[4] = 1
+
+    def pack_bytes(
+        self,
+        raw_bytes: bytes | bytearray | memoryview,
+        *,
+        check: Any = None,
+        max_depth: int | None = None,
+        reset_wt: bool = False,
+    ) -> int:
+        """Pack one canonical JSON byte buffer into this shared DAG; return root node index."""
+        if check is None:
+            check = self.check
+        if max_depth is None:
+            max_depth = self.max_depth
+        n_bytes = len(raw_bytes)
+        raw = np.frombuffer(raw_bytes, dtype=np.uint8)
+        if raw.flags.writeable:
+            raw = raw.view()
+            raw.flags.writeable = False
+
+        if reset_wt:
+            self.wt_root_tok.fill(-1)
+            self.wt_count.fill(0)
+            self.wt_ints.fill(0)
+            self.wt_max_n.fill(0)
+            self.wt_max_d.fill(0)
+
+        self.cursor.fill(0)
+        self.cursor[5] = self.chunk_bytes
+        self.fixed_nodes[3] = -1
+
+        numba_cfg: Any = numba.config
+        err_ctx: Any = np.errstate(over='ignore') if bool(getattr(numba_cfg, 'DISABLE_JIT', False)) else nullcontext()
+        with err_ctx:
+            while True:
+                rc, aux = _parse_and_pack_step(
+                    raw, self.cursor, self.counts,
+                    self.st_kind, self.st_start_pos, self.st_cstart, self.st_kstart, self.st_cnt,
+                    self.scratch_ch, self.scratch_keys, self.mag_buf, self.id_tmp, HEX_VAL,
+                    self.tok_fps, self.tok_idx, self.tok_mask, self.tok_shift, self.tok_limit,
+                    self.token_offsets, self.token_bytes, self.node_of_text,
+                    self.id_fps, self.id_idx, self.id_mask, self.id_shift, self.id_limit,
+                    self.id_bytes, self.node_of_ident,
+                    self.int_fps, self.int_idx, self.int_mask, self.int_shift, self.int_limit,
+                    self.int_offsets, self.int_signs, self.int_modes, self.int_exponents,
+                    self.int_bytes, self.node_of_int, self.node_of_hex,
+                    self.shp_fps, self.shp_idx, self.shp_mask, self.shp_shift, self.shp_limit,
+                    self.shape_offsets, self.shape_keys,
+                    self.pair_fps, self.pair_idx, self.pair_mask, self.pair_shift, self.pair_limit,
+                    self.q_num, self.q_den, self.node_of_rat,
+                    self.nod_fps, self.nod_idx, self.nod_mask, self.nod_shift, self.nod_limit,
+                    self.node_kind, self.node_payload, self.node_shape, self.node_length,
+                    self.node_charge, self.node_offset, self.edges,
+                    self.fixed_nodes,
+                    self.wt_root_tok, self.wt_count, self.wt_ints, self.wt_max_n, self.wt_max_d,
+                    self.wt_node_is_hex, self.wt_node_hex_bits,
+                    T.NULL, T.BOOL, T.INTEGER, T.TEXT, T.IDENT, T.HEX, T.ARRAY, T.OBJECT, T.RATIONAL,
+                    self.max_items, self.max_edges, max_depth, self.max_tok_bytes,
+                    self.max_int_bytes, self.chunk_bytes,
+                    self.max_row_work, self.obj_row_base, self.arr_row_base,
+                )
+                if rc == RC_DONE:
+                    break
+                elif rc == RC_CHECK:
+                    check()
+                elif rc == RC_FLOAT:
+                    n_start, n_end = int(self.cursor[0]), int(aux)
+                    try:
+                        val = float(bytes(raw[n_start:n_end]))
+                    except ValueError as exc:
+                        raise ContractError(f'invalid float literal at byte {n_start}') from exc
+                    if not math.isfinite(val):
+                        raise ContractError('non-finite float literal')
+                    raw_f = struct.pack('<d', val)
+                    fp = T._U64.unpack(raw_f)[0]
+                    entry = self.float_index.get(fp)
+                    if entry is None:
+                        if int(self.counts[5]) >= self.max_items:
+                            raise ContractError('record count exceeds bound')
+                        cnt = int(self.counts[5])
+                        if cnt + 2 > self.node_offset.shape[0]:
+                            self._grow_node_rows()
+                        fid = len(self.float_values)
+                        val_size = sys.getsizeof(val)
+                        next_len = fid + 1
+                        grow_list = next_len > self.float_list_cap
+                        if grow_list:
+                            new_cap = next_len + (next_len >> 3) + (3 if next_len < 9 else 6)
+                            next_list_bytes = T._LIST_OBJECT + new_cap * 8
+                            self.ba.live.take(next_list_bytes + val_size)
+                        else:
+                            next_list_bytes = 0
+                            self.ba.live.take(val_size)
+                        self.float_values.append(val)
+                        actual_list = sys.getsizeof(self.float_values)
+                        if grow_list:
+                            if actual_list > next_list_bytes:
+                                self.ba.live.take(actual_list - next_list_bytes)
+                                next_list_bytes = actual_list
+                            delta = self.float_list_booked + next_list_bytes - actual_list
+                            if delta > 0:
+                                self.ba.live.give(delta)
+                            self.float_list_booked = actual_list
+                            self.float_list_cap = max(self.float_list_cap, (actual_list - T._LIST_OBJECT) // 8)
+                        elif actual_list > self.float_list_booked:
+                            self.ba.live.take(actual_list - self.float_list_booked)
+                            self.float_list_booked = actual_list
+                            self.float_list_cap = max(self.float_list_cap, (actual_list - T._LIST_OBJECT) // 8)
+                        self.float_items_booked += val_size
+                        self.ba.booked['float.values'] = self.float_list_booked + self.float_items_booked
+                        nid = cnt
+                        self.float_map.put(fp, (fid, nid), sys.getsizeof(fp) + 56 + 2 * T._INT_OBJECT)
+                        self.node_kind[nid] = T.FLOAT
+                        self.node_payload[nid] = fid
+                        self.node_shape[nid] = 0
+                        self.node_length[nid] = n_end - n_start
+                        self.node_charge[nid] = 4096
+                        self.node_offset[nid + 1] = self.counts[6]
+                        self.wt_node_is_hex[nid] = 0
+                        self.counts[5] = cnt + 1
+                    else:
+                        _, nid = entry
+                    self._push_scalar_result(nid, n_end)
+                elif rc == RC_BIGINT:
+                    n_start, n_end = int(self.cursor[0]), int(aux)
+                    raw_txt = bytes(raw[n_start:n_end])
+                    try:
+                        val_i = int(raw_txt.decode('ascii'))
+                        can = T.canonical(val_i)
+                    except ValueError as exc:
+                        raise ContractError('integer cannot use the unchanged legacy JSON profile') from exc
+                    if can != raw_txt:
+                        raise ContractError('non-canonical integer literal')
+                    nid = self._intern_int_node(
+                        val_i,
+                        kind=T.INTEGER,
+                        logical_len=len(raw_txt),
+                        charge=max(4096, 4096 + 32 * len(raw_txt)),
+                    )
+                    self._push_scalar_result(nid, n_end)
+                else:
+                    self._handle_rc(int(rc), int(aux))
+
+        if int(self.cursor[0]) != n_bytes:
+            raise ContractError(f'trailing bytes at byte {int(self.cursor[0])}')
+        return int(self.fixed_nodes[3])
+
+    def _ensure_token_capacity(self, exact_len: int) -> int:
+        cnt = int(self.counts[0])
+        if cnt >= self.max_items:
+            raise ContractError('token pool exceeds count bound')
+        if cnt >= self.tok_limit:
+            self._handle_rc(RC_GROW_TOK_TBL, 0)
+        if cnt + 2 > self.token_offsets.shape[0] or cnt + 1 > self.node_of_text.shape[0]:
+            self._handle_rc(RC_GROW_TOK_ROWS, 0)
+        cur_end = int(self.token_offsets[cnt])
+        if cur_end + exact_len > self.token_bytes.shape[0]:
+            self._handle_rc(RC_GROW_TOK_BYTES, exact_len + 65536)
+        return cur_end
+
+    def _intern_token_slice(self, raw: np.ndarray | None, a: int, b: int) -> int:
+        is_self = raw is None
+        if is_self:
+            cur_raw = self.token_bytes.view()
+            cur_raw.flags.writeable = False
+        else:
+            cur_raw = raw
+        while True:
+            tid, trc = _intern_token(
+                cur_raw, a, b,
+                self.tok_fps, self.tok_idx, self.tok_mask, self.tok_shift, self.tok_limit,
+                self.token_offsets, self.token_bytes, self.counts, self.node_of_text, self.max_items,
+            )
+            if tid >= 0:
+                return int(tid)
+            if tid == -4:
+                raise ContractError('token pool exceeds count bound')
+            self._handle_rc(
+                RC_GROW_TOK_TBL if tid == -1 else RC_GROW_TOK_ROWS if tid == -2 else RC_GROW_TOK_BYTES,
+                int(trc),
+            )
+            if is_self:
+                cur_raw = self.token_bytes.view()
+                cur_raw.flags.writeable = False
+
+    def _intern_token_streamed(self, value: str) -> tuple[int, int]:
+        chunk_work = 2 * T.CHUNK + 4096
+        self.ba.live.take(chunk_work)
+        exact_len = 0
+        pair_check = False
+        for part in T.string_parts(value):
+            exact_len += len(part)
+            pair_check = pair_check or (b'\\ud' in part)
+        if pair_check and T._SURROGATE_PAIR.search(value):
+            T._round_trip_refusal()
+        T.require(exact_len <= self.max_tok_bytes, 'encoded string exceeds token bound')
+        cur_end = self._ensure_token_capacity(exact_len)
+        at = cur_end
+        for part in T.string_parts(value):
+            n_p = len(part)
+            self.token_bytes[at:at + n_p] = np.frombuffer(part, dtype=np.uint8)
+            at += n_p
+        self.ba.live.give(chunk_work)
+        return self._intern_token_slice(None, cur_end, cur_end + exact_len), exact_len
+
+    def intern_str_piecewise(self, value: str) -> int:
+        if len(value) == 64 and T._ID.match(value):
+            return self.pack_bytes(_encode_pure_json(value))
+        if (len(value) <= 2 * self.max_int_bytes + 4 and T._HEX.fullmatch(value) and value != '-0x0'
+                and T._hex_magnitude_bytes(value) <= self.max_int_bytes):
+            work = 4096 + 2 * len(value)
+            self.ba.live.take(work)
+            num = int(value, 16)
+            logical = len(value) + 2
+            nid = self._intern_int_node(num, kind=T.HEX, logical_len=logical, charge=4096 + 16 * logical)
+            del num
+            self.ba.live.give(work)
+            return nid
+        tid, exact_len = self._intern_token_streamed(value)
+        return self._scalar_node_for(self.node_of_text, tid, T.TEXT, exact_len, 4096 + 16 * exact_len)
+
+    def _intern_token_bytes(self, raw_tok_bytes: bytes) -> int:
+        raw = np.frombuffer(raw_tok_bytes, dtype=np.uint8)
+        if raw.flags.writeable:
+            raw = raw.view()
+            raw.flags.writeable = False
+        return self._intern_token_slice(raw, 0, len(raw_tok_bytes))
+
+    def intern_object_tokens(self, token_ids: list[int], child_ids: list[int]) -> int:
+        count = len(token_ids)
+        T.require(count <= self.max_items, 'container count exceeds bound')
+        T.require(self.obj_row_base + 16 * count <= self.max_row_work,
+                  'record row workspace exceeds fixed 32 MiB import bound')
+        while count > self.scratch_keys.shape[0]:
+            self._handle_rc(RC_GROW_SCRATCH_KEYS, count)
+        while count > self.scratch_ch.shape[0]:
+            self._handle_rc(RC_GROW_SCRATCH_CH, count)
+        if count:
+            ln = 2 + (count - 1) + count
+            for i, tid in enumerate(token_ids):
+                self.scratch_keys[i] = np.uint32(tid)
+                cid = child_ids[i]
+                self.scratch_ch[i] = np.uint32(cid)
+                ln += int(self.token_offsets[tid + 1] - self.token_offsets[tid]) + int(self.node_length[cid])
+        else:
+            ln = 2
+        while True:
+            sid, rc = _intern_shape(
+                self.scratch_keys, 0, count,
+                self.shp_fps, self.shp_idx, self.shp_mask, self.shp_shift, self.shp_limit,
+                self.shape_offsets, self.shape_keys, self.counts, self.max_items,
+            )
+            if sid >= 0:
+                break
+            if sid == -4:
+                raise ContractError('record count exceeds bound')
+            self._handle_rc(
+                RC_GROW_SHP_TBL if sid == -1 else RC_GROW_SHP_ROWS if sid == -2 else RC_GROW_SHP_KEYS,
+                int(rc),
+            )
+        return self._intern_container(T.OBJECT, int(sid), count, ln)
+
+    def _intern_container(self, kind: int, shape_id: int, count: int, ln: int) -> int:
+        while True:
+            nid, nrc = _intern_container_node(
+                kind, shape_id, self.scratch_ch, 0, count, ln,
+                self.nod_fps, self.nod_idx, self.nod_mask, self.nod_shift, self.nod_limit,
+                self.node_kind, self.node_payload, self.node_shape, self.node_length,
+                self.node_charge, self.node_offset, self.edges, self.counts, self.max_items, self.max_edges,
+            )
+            if nid >= 0:
+                self.wt_node_is_hex[nid] = 0
+                return int(nid)
+            if nid == -4:
+                raise ContractError('record count exceeds bound')
+            if nid == -5:
+                raise ContractError('edge count exceeds bound')
+            self._handle_rc(
+                RC_GROW_NOD_TBL if nid == -1 else RC_GROW_NOD_ROWS if nid == -2 else RC_GROW_EDGES,
+                int(nrc),
+            )
+
+    def intern_array(self, child_ids: list[int]) -> int:
+        count = len(child_ids)
+        T.require(count <= self.max_items, 'container count exceeds bound')
+        T.require(self.arr_row_base + 4 * count <= self.max_row_work,
+                  'record row workspace exceeds fixed 32 MiB import bound')
+        while count > self.scratch_ch.shape[0]:
+            self._handle_rc(RC_GROW_SCRATCH_CH, count)
+        if count:
+            ln = 2 + (count - 1)
+            for i, cid in enumerate(child_ids):
+                self.scratch_ch[i] = np.uint32(cid)
+                ln += int(self.node_length[cid])
+        else:
+            ln = 2
+        if count == 2:
+            c0, c1 = int(child_ids[0]), int(child_ids[1])
+            if self.node_kind[c0] == T.HEX and self.node_kind[c1] == T.HEX:
+                while True:
+                    pid = _intern_pair(
+                        c0, c1,
+                        self.pair_fps, self.pair_idx, self.pair_mask, self.pair_shift, self.pair_limit,
+                        self.q_num, self.q_den, self.counts, self.node_of_rat, self.max_items,
+                    )
+                    if pid >= 0:
+                        break
+                    if pid == -4:
+                        raise ContractError('record count exceeds bound')
+                    self._handle_rc(RC_GROW_PAIR_TBL if pid == -1 else RC_GROW_PAIR_ROWS, 0)
+                return self._scalar_node_for(self.node_of_rat, int(pid), T.RATIONAL, ln, 4096)
+        return self._intern_container(T.ARRAY, 0, count, ln)
+
+    def node_height(self, nid: int) -> int:
+        memo = self._height_memo
+        hit = memo.get(nid)
+        if hit is not None:
+            return hit
+        stack: list[tuple[int, int]] = [(nid, 0)]
+        while stack:
+            cur, state = stack[-1]
+            if cur in memo:
+                stack.pop()
+                continue
+            k = int(self.node_kind[cur])
+            if k not in (T.ARRAY, T.OBJECT, T.RATIONAL):
+                memo[cur] = 0
+                stack.pop()
+                continue
+            if k == T.RATIONAL:
+                memo[cur] = 1
+                stack.pop()
+                continue
+            ea = int(self.node_offset[cur])
+            eb = int(self.node_offset[cur + 1])
+            if ea == eb:
+                memo[cur] = 1
+                stack.pop()
+                continue
+            if state == 0:
+                stack[-1] = (cur, 1)
+                for p in range(ea, eb):
+                    ch = int(self.edges[p])
+                    if ch not in memo:
+                        stack.append((ch, 0))
+            else:
+                mx = 0
+                for p in range(ea, eb):
+                    h = memo[int(self.edges[p])]
+                    mx = max(mx, h)
+                memo[cur] = 1 + mx
+                stack.pop()
+        return memo[nid]
+
+    def _bigint_value(self, index: int) -> int:
+        if self.int_modes[index]:
+            val = 1 << int(self.int_exponents[index])
+        else:
+            a = int(self.int_offsets[index])
+            b = int(self.int_offsets[index + 1])
+            val = int.from_bytes(bytes(self.int_bytes[a:b]), 'little')
+        return -val if self.int_signs[index] else val
+
+    def _staging_arrays(self) -> dict[str, Any]:
+        n = int(self.counts[5])
+        e = int(self.counts[6])
+        tokens = int(self.counts[0])
+        integers = int(self.counts[2])
+        ids = int(self.counts[1])
+        shapes = int(self.counts[3])
+        pairs = int(self.counts[4])
+        tok_bytes_len = int(self.token_offsets[tokens])
+        int_bytes_len = int(self.int_offsets[integers])
+        shape_key_len = int(self.shape_offsets[shapes])
+        return {
+            'node.kind': self.node_kind[:n],
+            'node.payload': self.node_payload[:n],
+            'node.shape': self.node_shape[:n],
+            'node.offset': self.node_offset[:n + 1],
+            'edge.child': self.edges[:e],
+            'shape.offset': self.shape_offsets[:shapes + 1],
+            'shape.key': self.shape_keys[:shape_key_len],
+            'token.offset': self.token_offsets[:tokens + 1],
+            'token.bytes': self.token_bytes[:tok_bytes_len],
+            'int.offset': self.int_offsets[:integers + 1],
+            'int.bytes': self.int_bytes[:int_bytes_len],
+            'int.sign': self.int_signs[:integers],
+            'int.mode': self.int_modes[:integers],
+            'int.exponent': self.int_exponents[:integers],
+            'float.value': self.float_values,
+            'id.bytes': self.id_bytes[:ids * 32],
+            'q.numerator': self.q_num[:pairs],
+            'q.denominator': self.q_den[:pairs],
+        }
+
+    def hash_root(self, root: int, *, check: Any = None) -> tuple[str, int]:
+        if check is None:
+            check = self.check
+        arrays = self._staging_arrays()
+        open_hasher = getattr(V._compiled_memory_emitter, 'open_hasher', None)
+        if open_hasher is not None:
+            emitter = open_hasher(arrays, self._bigint_value, self.scope.run_budget)
+            if emitter is not None:
+                try:
+                    return emitter.hash_node(root, check)
+                finally:
+                    emitter.close()
+        float_booked = 0
+        if self.float_values:
+            float_booked = len(self.float_values) * 8 + 128
+            self.ba.live.take(float_booked)
+            arrays['float.value'] = np.asarray(self.float_values, dtype='<f8')
+        else:
+            arrays['float.value'] = _EMPTY_F64
+        stub = object.__new__(CompactRecord)
+        stub._columns = V._Memory(arrays)
+        stub._check = check
+        stub._int = self._bigint_value
+        access = V._Access(stub._columns)
+        emit = stub._renderer(access)
+        digest = sha256()
+        total = 0
+
+        def write(chunk: Any) -> None:
+            nonlocal total
+            digest.update(chunk)
+            total += len(chunk)
+
+        out = bytearray()
+        try:
+            emit(root, 0, out, T.CHUNK, write=write)
+            if out:
+                check()
+                write(out)
+        finally:
+            out.clear()
+        if float_booked:
+            arrays['float.value'] = _EMPTY_F64
+            self.ba.live.give(float_booked)
+        return digest.hexdigest(), total
+
+    def extract_widths(self) -> Any:
+        raw_widths: dict[str, dict[str, int]] = {}
+        for rk in range(self.wt_cap):
+            c = int(self.wt_count[rk])
+            ints_c = int(self.wt_ints[rk])
+            if c == 0 and ints_c == 0:
+                continue
+            if rk == 0:
+                name = '$'
+            else:
+                tid = int(self.wt_root_tok[rk])
+                if tid < 0:
+                    continue
+                ta, tb = int(self.token_offsets[tid]), int(self.token_offsets[tid + 1])
+                name = json.loads(bytes(self.token_bytes[ta:tb]))
+            mn = int(self.wt_max_n[rk])
+            md = int(self.wt_max_d[rk])
+            existing = raw_widths.get(name)
+            if existing is None:
+                raw_widths[name] = {
+                    'count': c,
+                    'integers': ints_c,
+                    'max_numerator_bits': mn,
+                    'max_denominator_bits': md,
+                }
+            else:
+                existing['count'] += c
+                existing['integers'] += ints_c
+                existing['max_numerator_bits'] = max(existing['max_numerator_bits'], mn)
+                existing['max_denominator_bits'] = max(existing['max_denominator_bits'], md)
+        return WG._freeze_fields(raw_widths)
+
+    def drop_build_tables(self) -> None:
+        self._height_memo.clear()
+        self.float_map.clear()
+        del self.nod_fps, self.nod_idx, self.tok_fps, self.tok_idx
+        del self.int_fps, self.int_idx, self.id_fps, self.id_idx
+        del self.shp_fps, self.shp_idx, self.pair_fps, self.pair_idx
+        del self.node_of_text, self.node_of_ident, self.node_of_int, self.node_of_hex, self.node_of_rat
+        del self.scratch_ch, self.scratch_keys, self.wt_node_is_hex, self.wt_node_hex_bits, self.mag_buf
+        for drop_name in ('nod.fps', 'nod.idx', 'tok.fps', 'tok.idx', 'int.fps', 'int.idx',
+                          'id.fps', 'id.idx', 'shp.fps', 'shp.idx', 'pair.fps', 'pair.idx',
+                          'node_of_text', 'node_of_ident', 'node_of_int', 'node_of_hex', 'node_of_rat',
+                          'scratch_ch', 'scratch_keys', 'wt.node_hex', 'wt.node_bits', 'mag_buf'):
+            self.ba.drop(drop_name)
+
+    def _check_reachable(self, root: int, appended: Any, referenced: Any) -> None:
+        """Refuse appended nodes that the final root DAG does not reach."""
+        if not appended or all(idx in referenced for idx in appended):
+            return
+        n = int(self.counts[5])
+        seen: bytearray | None = None
+        self.ba.live.take(T._BYTEARRAY_OBJECT + n + 1)
+        try:
+            seen = bytearray(n)
+            seen[root] = 1
+            for idx in range(root, -1, -1):
+                if not seen[idx]:
+                    continue
+                k = int(self.node_kind[idx])
+                if k == T.RATIONAL:
+                    p = int(self.node_payload[idx])
+                    c0 = int(self.q_num[p])
+                    c1 = int(self.q_den[p])
+                    assert c0 < idx and c1 < idx
+                    seen[c0] = 1
+                    seen[c1] = 1
+                elif k in (T.ARRAY, T.OBJECT):
+                    ea = int(self.node_offset[idx])
+                    eb = int(self.node_offset[idx + 1])
+                    for p in range(ea, eb):
+                        c = int(self.edges[p])
+                        assert c < idx
+                        seen[c] = 1
+            for idx in appended:
+                T.require(seen[idx], 'final root does not reach appended node')
+        finally:
+            if seen is not None:
+                seen.clear()
+                seen = None
+            self.ba.live.give(T._BYTEARRAY_OBJECT + n + 1)
+
+    def finish_record(
+        self,
+        root: int,
+        *,
+        record_schema: str,
+        digest_hex: str,
+        n_bytes: int,
+        appended: Any = (),
+        referenced: Any = (),
+    ) -> CompactRecord:
+        n = int(self.counts[5])
+        e = int(self.counts[6])
+        tokens = int(self.counts[0])
+        integers = int(self.counts[2])
+        floats = len(self.float_values)
+        ids = int(self.counts[1])
+        shapes = int(self.counts[3])
+        pairs = int(self.counts[4])
+        tok_bytes_len = int(self.token_offsets[tokens])
+        int_bytes_len = int(self.int_offsets[integers])
+        shape_key_len = int(self.shape_offsets[shapes])
+
+        if n > self.max_items or tokens > self.max_items or e > self.max_edges:
+            raise ContractError('record count exceeds bound')
+
+        self._check_reachable(root, appended, referenced)
+        self.drop_build_tables()
+
+        refs_dt = np.dtype(T.narrow(max(n, integers, tokens, floats, ids, pairs, shapes)))
+        edge_dt = np.dtype(T.narrow(n))
+        shape_dt = np.dtype(T.narrow(shapes))
+        key_dt = np.dtype(T.narrow(tokens))
+        q_dt = np.dtype(T.narrow(n))
+
+        self.peak_builder_bytes = self.work_budget.peak_reserved_bytes
+
+        dtypes = {
+            'node.kind': 'u1', 'node.payload': refs_dt, 'node.shape': shape_dt,
+            'node.length': '<u8', 'node.charge': '<u8', 'node.offset': '<u8',
+            'edge.child': edge_dt, 'shape.offset': '<u8', 'shape.key': key_dt,
+            'token.offset': '<u8', 'token.bytes': 'u1', 'int.offset': '<u8',
+            'int.bytes': 'u1', 'int.sign': 'u1', 'int.mode': 'u1',
+            'int.exponent': '<u8', 'float.value': '<f8', 'id.bytes': 'u1',
+            'q.numerator': q_dt, 'q.denominator': q_dt,
+        }
+        col_counts = {
+            'node.kind': n, 'node.payload': n, 'node.shape': n, 'node.length': n,
+            'node.charge': n, 'node.offset': n + 1, 'edge.child': e,
+            'shape.offset': shapes + 1, 'shape.key': shape_key_len,
+            'token.offset': tokens + 1, 'token.bytes': tok_bytes_len,
+            'int.offset': integers + 1, 'int.bytes': int_bytes_len,
+            'int.sign': integers, 'int.mode': integers, 'int.exponent': integers,
+            'float.value': floats, 'id.bytes': ids * 32,
+            'q.numerator': pairs, 'q.denominator': pairs,
+        }
+        total = sum(np.dtype(dtypes[nm]).itemsize * col_counts[nm] for nm in dtypes)
+        self.column_bytes_total = total
+
+        identity = LogicalIdentity(record_schema, digest_hex, n_bytes)
+        placeholder = {nm: {'dtype': np.dtype(dtypes[nm]).str, 'shape': [col_counts[nm]], 'sha256': '0' * 64}
+                       for nm in dtypes}
+        bound = len(T.canonical({'schema': T.SCHEMA, 'profile': T.PROFILE, 'features': [], 'root': root,
+                                 'identity': identity.to_wire(), 'arrays': placeholder}))
+        del placeholder
+
+        bufs: dict[str, Any] = {
+            'node.kind': self.node_kind, 'node.payload': self.node_payload, 'node.shape': self.node_shape,
+            'node.length': self.node_length, 'node.charge': self.node_charge, 'node.offset': self.node_offset,
+            'edge.child': self.edges, 'shape.offset': self.shape_offsets, 'shape.key': self.shape_keys,
+            'token.offset': self.token_offsets, 'token.bytes': self.token_bytes,
+            'int.offset': self.int_offsets, 'int.bytes': self.int_bytes, 'int.sign': self.int_signs,
+            'int.mode': self.int_modes, 'int.exponent': self.int_exponents, 'float.values': self.float_values,
+            'id.bytes': self.id_bytes, 'q.numerator': self.q_num, 'q.denominator': self.q_den,
+        }
+        col_specs = (
+            ('node.kind', 'node.kind', n, 'u1'),
+            ('node.payload', 'node.payload', n, refs_dt),
+            ('node.shape', 'node.shape', n, shape_dt),
+            ('node.length', 'node.length', n, '<u8'),
+            ('node.charge', 'node.charge', n, '<u8'),
+            ('node.offset', 'node.offset', n + 1, '<u8'),
+            ('edge.child', 'edge.child', e, edge_dt),
+            ('shape.offset', 'shape.offset', shapes + 1, '<u8'),
+            ('shape.key', 'shape.key', shape_key_len, key_dt),
+            ('token.offset', 'token.offset', tokens + 1, '<u8'),
+            ('token.bytes', 'token.bytes', tok_bytes_len, 'u1'),
+            ('int.offset', 'int.offset', integers + 1, '<u8'),
+            ('int.bytes', 'int.bytes', int_bytes_len, 'u1'),
+            ('int.sign', 'int.sign', integers, 'u1'),
+            ('int.mode', 'int.mode', integers, 'u1'),
+            ('int.exponent', 'int.exponent', integers, '<u8'),
+            ('float.value', 'float.values', None, '<f8'),
+            ('id.bytes', 'id.bytes', ids * 32, 'u1'),
+            ('q.numerator', 'q.numerator', pairs, q_dt),
+            ('q.denominator', 'q.denominator', pairs, q_dt),
+        )
+        ba = self.ba
+
+        def build() -> tuple[bytes, dict[str, np.ndarray]]:
+            arrays: dict[str, np.ndarray] = {}
+            for col_name, buf_key, limit, dt in col_specs:
+                src_arr = bufs.pop(buf_key)
+                src_view = src_arr if limit is None else src_arr[:limit]
+                raw_bytes_col = np.ascontiguousarray(src_view, dtype=dt).tobytes()
+                arrays[col_name] = np.frombuffer(raw_bytes_col, dtype=dt)
+                del src_view
+                if limit is None:
+                    src_arr.clear()
+                del src_arr
+                ba.drop(buf_key)
+            meta_dict = {
+                'schema': T.SCHEMA, 'profile': T.PROFILE, 'features': [], 'root': root,
+                'identity': identity.to_wire(),
+                'arrays': {
+                    nm: {
+                        'dtype': arr.dtype.str, 'shape': list(arr.shape),
+                        'sha256': sha256(memoryview(arr).cast('B')).hexdigest(),
+                    }
+                    for nm, arr in arrays.items()
+                },
+            }
+            return T.canonical(meta_dict), arrays
+
+        try:
+            rec = CompactRecord._from_columns(build, total, scope=self.scope, check=self.check, metadata_bound=bound)
+        except MemoryLimitError as exc:
+            raise MemoryLimitError(
+                f'compact record columns ({total} bytes) do not fit the retained scope; publish large records '
+                'as segments instead of an in-memory CompactRecord') from exc
+        bufs.clear()
+        self.release()
+        try:
+            self.check()
+        except BaseException:
+            rec.close()
+            raise
+        return rec
+
+    def close(self) -> None:
+        self._closed = True
+
+    def release(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        self.close()
+        self._height_memo.clear()
+        for attr in (
+            'nod_fps', 'nod_idx', 'tok_fps', 'tok_idx', 'int_fps', 'int_idx',
+            'id_fps', 'id_idx', 'shp_fps', 'shp_idx', 'pair_fps', 'pair_idx',
+            'node_kind', 'node_payload', 'node_shape', 'node_length', 'node_charge', 'node_offset',
+            'wt_node_is_hex', 'wt_node_hex_bits', 'edges',
+            'token_offsets', 'token_bytes', 'node_of_text',
+            'id_bytes', 'node_of_ident',
+            'int_offsets', 'int_signs', 'int_modes', 'int_exponents', 'int_bytes',
+            'node_of_int', 'node_of_hex', 'shape_offsets', 'shape_keys',
+            'q_num', 'q_den', 'node_of_rat', 'scratch_ch', 'scratch_keys', 'mag_buf',
+            'wt_root_tok', 'wt_count', 'wt_ints', 'wt_max_n', 'wt_max_d',
+        ):
+            if hasattr(self, attr):
+                delattr(self, attr)
+        if hasattr(self, 'float_map'):
+            self.float_map.clear()
+        if hasattr(self, 'float_values'):
+            self.float_values.clear()
+        self.ba.release_all()
+
+
+class _CompiledRecordBuilderBackend:
+    """Backend compatible with ``RecordBuilder`` owning ``_CompiledPackState``."""
+
+    def __init__(self, scope: Any, check: Any = lambda: None) -> None:
+        self.scope = scope
+        self.check = check
+        self.state = _CompiledPackState(scope=scope, check=check)
+        self.work_budget = self.state.work_budget
+        self.live = self.state.ba.live
+        self._build_token = object()
+        self._referenced: set[int] = set()
+        self.memo_hits = 0
+
+    def _ub_peak(self, ub_bytes: int) -> int:
+        return 3 * ub_bytes + 2 * T._STR_OBJECT + T._BYTES_OBJECT + 512
+
+    def _try_pack_pure_json(
+        self,
+        value: Any,
+        ub_bytes: int,
+        rat_norm_bytes: int = 0,
+        *,
+        max_depth: int | None = None,
+        need_digest: bool = False,
+    ) -> tuple[int, str | None, int] | None:
+        """Pre-admit proven upper bound before ``json.dumps``; return ``None`` without encoding if declined."""
+        if ub_bytes > (2 << 20):
+            return None
+        ub_peak = self._ub_peak(ub_bytes)
+        raw_lease = self.work_budget.try_reserve(ub_peak + rat_norm_bytes, category='record-workspace')
+        if not raw_lease.__enter__():
+            raw_lease.__exit__(None, None, None)
+            return None
+        prepared = _replace_rationals_funded(value) if rat_norm_bytes > 0 else value
+        # Leave raw_lease active on exception frames for traceback retention.
+        raw = _encode_pure_json(prepared)
+        del prepared
+        nid = self.state.pack_bytes(raw, check=self.check, max_depth=max_depth)
+        sha_hex = sha256(raw).hexdigest() if need_digest else None
+        n_bytes = len(raw) if need_digest else 0
+        del raw
+        raw_lease.__exit__(None, None, None)
+        return nid, sha_hex, n_bytes
+
+    def _intern_key_tid(self, k: str) -> int:
+        ub = _ub_str(k)
+        if ub <= (2 << 20):
+            lease = self.work_budget.try_reserve(self._ub_peak(ub), category='record-workspace')
+            if lease.__enter__():
+                # Leave lease active on exception frames for traceback retention.
+                raw = _encode_pure_json(k)
+                tid = self.state._intern_token_bytes(raw)
+                del raw
+                lease.__exit__(None, None, None)
+                return tid
+            lease.__exit__(None, None, None)
+        tid, _ = self.state._intern_token_streamed(k)
+        return tid
+
+    def _add_piecewise(
+        self,
+        value: Any,
+        depth: int,
+        pre_scanned: tuple[int, int, int] | None = None,
+    ) -> int:
+        """Bounded piecewise builder reusing ``_intern_*`` with zero whole-value JSON buffer."""
+        mode, ub_bytes, rat_norm = (
+            _scan_and_prepare(value, self.check, depth=depth)
+            if pre_scanned is None
+            else pre_scanned
+        )
+        if mode == 2:
+            raise ContractError(T._PURE_JSON_REF_ERROR)
+        if mode == 0:
+            packed = self._try_pack_pure_json(
+                value, ub_bytes, rat_norm_bytes=rat_norm,
+                max_depth=self.state.max_depth - depth, need_digest=False,
+            )
+            if packed is not None:
+                return packed[0]
+
+        t = type(value)
+        if t is T._BuiltNode:
+            if value.token is not self._build_token:
+                raise ContractError('foreign built node')
+            nid = value.index
+            need = self.state.node_height(nid)
+            T.require(depth + need <= T.MAX_DEPTH, 'record nesting exceeds bound')
+            self._referenced.add(nid)
+            return nid
+        if t is T._ExactRationalPair:
+            T.require(depth < T.MAX_DEPTH, 'record nesting exceeds bound')
+            rat_work = 256 + 2 * ((abs(value.numerator).bit_length() + 3) // 4 + (abs(value.denominator).bit_length() + 3) // 4)
+            self.state.ba.live.take(rat_work)
+            n_id = self.state.intern_str_piecewise(hex(value.numerator))
+            d_id = self.state.intern_str_piecewise(hex(value.denominator))
+            res = self.state.intern_array([n_id, d_id])
+            self.state.ba.live.give(rat_work)
+            return res
+        if t is list:
+            T.require(depth < T.MAX_DEPTH, 'record nesting exceeds bound')
+            cnt = len(value)
+            cont_work = T._LIST_OBJECT + cnt * 8 + 128
+            self.state.ba.live.take(cont_work)
+            cids = [self._add_piecewise(item, depth + 1) for item in value]
+            res = self.state.intern_array(cids)
+            del cids
+            self.state.ba.live.give(cont_work)
+            return res
+        if t is dict:
+            T.require(depth < T.MAX_DEPTH, 'record nesting exceeds bound')
+            cnt = len(value)
+            cont_work = T._LIST_OBJECT + cnt * (2 * 8 + T._INT_OBJECT) + 256
+            self.state.ba.live.take(cont_work)
+            keys = sorted(value)
+            tids = [self._intern_key_tid(k) for k in keys]
+            cids = [self._add_piecewise(value[k], depth + 1) for k in keys]
+            res = self.state.intern_object_tokens(tids, cids)
+            del keys, tids, cids
+            self.state.ba.live.give(cont_work)
+            return res
+        if t is str:
+            return self.state.intern_str_piecewise(value)
+        ub = ((value.bit_length() * 302) // 1000 + 3) if t is int else 32
+        need = 3 * ub + 2 * T._STR_OBJECT + T._BYTES_OBJECT + 64
+        raw_lease = self.work_budget.reserve(need, category='record-workspace')
+        raw_lease.__enter__()
+        # Leave raw_lease active on exception frames for traceback retention.
+        raw = _encode_pure_json(value)
+        nid = self.state.pack_bytes(raw, check=self.check, max_depth=self.state.max_depth - depth)
+        del raw
+        raw_lease.__exit__(None, None, None)
+        return nid
+
+    def _pack_root(self, value: Any, *, has_appended: bool) -> tuple[int, str, int] | None:
+        scanned = _scan_and_prepare(value, self.check, depth=0)
+        mode, ub_bytes, rat_norm = scanned
+        if mode == 2:
+            raise ContractError(T._PURE_JSON_REF_ERROR)
+        if mode == 0:
+            packed = self._try_pack_pure_json(value, ub_bytes, rat_norm_bytes=rat_norm, need_digest=True)
+            if packed is not None:
+                root, sha_hex, n_bytes = packed
+                assert sha_hex is not None
+                return root, sha_hex, n_bytes
+            if not has_appended:
+                return None
+        root = self._add_piecewise(value, 0, pre_scanned=scanned)
+        sha_hex, n_bytes = self.state.hash_root(root, check=self.check)
+        return root, sha_hex, n_bytes
+
+    def append_one(self, value: Any, *, has_appended: bool) -> tuple[int, str, int] | None:
+        return self._pack_root(value, has_appended=has_appended)
+
+    def finish_all(self, value: Any, record_schema: str, appended: Any) -> CompactRecord | None:
+        res = self._pack_root(value, has_appended=bool(appended))
+        if res is None:
+            return None
+        root, sha_hex, n_bytes = res
+        return self.state.finish_record(
+            root,
+            record_schema=record_schema,
+            digest_hex=sha_hex,
+            n_bytes=n_bytes,
+            appended=appended,
+            referenced=self._referenced,
+        )
+
+    def close(self) -> None:
+        self.state.close()
+
+    def release(self) -> None:
+        self._referenced.clear()
+        self.state.release()
 
 
 def pack_canonical_bytes(
@@ -1352,543 +2719,25 @@ def pack_canonical_bytes(
     Returns ``(record, frozen_widths_or_none, peak_builder_bytes, column_bytes_total)``.
     """
     LogicalIdentity(record_schema, '0' * 64, 0)
-    n_bytes = len(raw_bytes)
-    raw = np.frombuffer(raw_bytes, dtype=np.uint8)
-    if raw.flags.writeable:
-        raw = raw.view()
-        raw.flags.writeable = False
-
-    max_items = T.MAX_ITEMS
-    max_edges = T.MAX_EDGES
-    max_depth = T.MAX_DEPTH
-    max_tok_bytes = T.MAX_TOKEN_BYTES
-    max_int_bytes = T.MAX_INTEGER_BYTES
-    max_build_bytes = T.MAX_BUILD_BYTES
-    max_row_work = T.MAX_ROW_WORK_BYTES
-    chunk_bytes = T.CHUNK
-    obj_row_base = 3 * T._ARRAY_OBJECT + T._BYTES_OBJECT + 512
-    arr_row_base = T._ARRAY_OBJECT + 256
-
-    work_budget = WorkBudget(max_build_bytes, parent=scope.run_budget)
-    ba = _BudgetArrays(work_budget)
-
-    est_n = max(1024, min(max_items, n_bytes // 1000))
-    est_t = max(512, min(max_items, n_bytes // 1500))
-    est_i = max(512, min(max_items, n_bytes // 4000))
-    est_e = max(2048, min(max_edges, n_bytes // 80))
-
-    nod_fps, nod_idx, nod_mask, nod_shift, nod_limit = ba.make_table('nod', _next_pow2(est_n * 2))
-    tok_fps, tok_idx, tok_mask, tok_shift, tok_limit = ba.make_table('tok', _next_pow2(est_t * 2))
-    int_fps, int_idx, int_mask, int_shift, int_limit = ba.make_table('int', _next_pow2(est_i * 2))
-    id_fps, id_idx, id_mask, id_shift, id_limit = ba.make_table('id', _next_pow2(max(256, est_i * 2)))
-    shp_fps, shp_idx, shp_mask, shp_shift, shp_limit = ba.make_table('shp', 256)
-    pair_fps, pair_idx, pair_mask, pair_shift, pair_limit = ba.make_table('pair', _next_pow2(est_i * 2))
-
-    node_kind = ba.alloc_empty('node.kind', est_n, np.uint8)
-    node_payload = ba.alloc_empty('node.payload', est_n, np.uint32)
-    node_shape = ba.alloc_empty('node.shape', est_n, np.uint32)
-    node_length = ba.alloc_empty('node.length', est_n, np.uint64)
-    node_charge = ba.alloc_empty('node.charge', est_n, np.uint64)
-    node_offset = ba.alloc_zeros('node.offset', est_n + 1, np.uint64)
-    wt_node_is_hex = ba.alloc_zeros('wt.node_hex', est_n, np.uint8)
-    wt_node_hex_bits = ba.alloc_zeros('wt.node_bits', est_n, np.int64)
-    edges = ba.alloc_empty('edge.child', est_e, np.uint32)
-
-    token_offsets = ba.alloc_zeros('token.offset', est_t + 1, np.uint64)
-    token_bytes = ba.alloc_empty('token.bytes', max(65536, n_bytes // 24), np.uint8)
-    node_of_text = ba.alloc_full('node_of_text', est_t, NONE32, np.uint32)
-
-    id_bytes = ba.alloc_empty('id.bytes', max(4096, est_i * 32), np.uint8)
-    node_of_ident = ba.alloc_full('node_of_ident', max(128, est_i), NONE32, np.uint32)
-
-    int_offsets = ba.alloc_zeros('int.offset', est_i + 1, np.uint64)
-    int_signs = ba.alloc_empty('int.sign', est_i, np.uint8)
-    int_modes = ba.alloc_empty('int.mode', est_i, np.uint8)
-    int_exponents = ba.alloc_empty('int.exponent', est_i, np.uint64)
-    int_bytes = ba.alloc_empty('int.bytes', max(65536, n_bytes // 40), np.uint8)
-    node_of_int = ba.alloc_full('node_of_int', est_i, NONE32, np.uint32)
-    node_of_hex = ba.alloc_full('node_of_hex', est_i, NONE32, np.uint32)
-
-    shape_offsets = ba.alloc_zeros('shape.offset', 256 + 1, np.uint64)
-    shape_keys = ba.alloc_empty('shape.key', max(4096, est_t), np.uint32)
-    q_num = ba.alloc_empty('q.numerator', est_i, np.uint32)
-    q_den = ba.alloc_empty('q.denominator', est_i, np.uint32)
-    node_of_rat = ba.alloc_full('node_of_rat', est_i, NONE32, np.uint32)
-
-    float_values: list[float] = []
-    float_list_booked = sys.getsizeof(float_values)
-    float_list_cap = (float_list_booked - T._LIST_OBJECT) // 8
-    float_items_booked = 0
-    ba.live.take(float_list_booked)
-    ba.booked['float.values'] = float_list_booked
-    float_map = T._Map(ba.live)
-    float_index = float_map.d
-
-    cursor = np.zeros(12, dtype=np.int64)
-    cursor[5] = chunk_bytes
-    counts = np.zeros(10, dtype=np.int64)
-    st_kind = np.empty(max_depth + 1, dtype=np.int64)
-    st_start_pos = np.empty(max_depth + 1, dtype=np.int64)
-    st_cstart = np.empty(max_depth + 1, dtype=np.int64)
-    st_kstart = np.empty(max_depth + 1, dtype=np.int64)
-    st_cnt = np.empty(max_depth + 1, dtype=np.int64)
-    scratch_ch = ba.alloc_empty('scratch_ch', max(65536, est_e // 4), np.uint32)
-    scratch_keys = ba.alloc_empty('scratch_keys', max(4096, est_t), np.uint32)
-    mag_buf = ba.alloc_empty('mag_buf', min(max_int_bytes, max(65536, n_bytes // 100)) + 16, np.uint8)
-    id_tmp = np.empty(32, dtype=np.uint8)
-    fixed_nodes = np.full(4, -1, dtype=np.int64)
-
-    wt_cap = 256
-    wt_root_tok = np.full(wt_cap, -1, dtype=np.int64)
-    wt_count = np.zeros(wt_cap, dtype=np.int64)
-    wt_ints = np.zeros(wt_cap, dtype=np.int64)
-    wt_max_n = np.zeros(wt_cap, dtype=np.int64)
-    wt_max_d = np.zeros(wt_cap, dtype=np.int64)
-
-    def _grow_node_rows() -> None:
-        nonlocal node_kind, node_payload, node_shape, node_length, node_charge, node_offset
-        nonlocal wt_node_is_hex, wt_node_hex_bits
-        ncap = node_kind.shape[0] * 2
-        node_kind = ba.grow('node.kind', node_kind, ncap)
-        node_payload = ba.grow('node.payload', node_payload, ncap)
-        node_shape = ba.grow('node.shape', node_shape, ncap)
-        node_length = ba.grow('node.length', node_length, ncap)
-        node_charge = ba.grow('node.charge', node_charge, ncap)
-        node_offset = ba.grow('node.offset', node_offset, ncap + 1)
-        wt_node_is_hex = ba.grow('wt.node_hex', wt_node_is_hex, ncap)
-        wt_node_hex_bits = ba.grow('wt.node_bits', wt_node_hex_bits, ncap)
-
-    numba_cfg: Any = numba.config
-    err_ctx = np.errstate(over='ignore') if bool(getattr(numba_cfg, 'DISABLE_JIT', False)) else nullcontext()
-    with err_ctx:
-        while True:
-            rc, aux = _parse_and_pack_step(
-                raw, cursor, counts,
-                st_kind, st_start_pos, st_cstart, st_kstart, st_cnt,
-                scratch_ch, scratch_keys, mag_buf, id_tmp, HEX_VAL,
-                tok_fps, tok_idx, tok_mask, tok_shift, tok_limit, token_offsets, token_bytes, node_of_text,
-                id_fps, id_idx, id_mask, id_shift, id_limit, id_bytes, node_of_ident,
-                int_fps, int_idx, int_mask, int_shift, int_limit, int_offsets, int_signs, int_modes, int_exponents, int_bytes, node_of_int, node_of_hex,
-                shp_fps, shp_idx, shp_mask, shp_shift, shp_limit, shape_offsets, shape_keys,
-                pair_fps, pair_idx, pair_mask, pair_shift, pair_limit, q_num, q_den, node_of_rat,
-                nod_fps, nod_idx, nod_mask, nod_shift, nod_limit, node_kind, node_payload, node_shape, node_length, node_charge, node_offset, edges,
-                fixed_nodes,
-                wt_root_tok, wt_count, wt_ints, wt_max_n, wt_max_d, wt_node_is_hex, wt_node_hex_bits,
-                T.NULL, T.BOOL, T.INTEGER, T.TEXT, T.IDENT, T.HEX, T.ARRAY, T.OBJECT, T.RATIONAL,
-                max_items, max_edges, max_depth, max_tok_bytes, max_int_bytes, chunk_bytes,
-                max_row_work, obj_row_base, arr_row_base,
-            )
-            if rc == RC_DONE:
-                break
-            elif rc == RC_CHECK:
-                check()
-            elif rc == RC_FLOAT:
-                n_start, n_end = int(cursor[0]), int(aux)
-                try:
-                    val = float(bytes(raw[n_start:n_end]))
-                except ValueError as exc:
-                    raise ContractError(f'invalid float literal at byte {n_start}') from exc
-                if not math.isfinite(val):
-                    raise ContractError('non-finite float literal')
-                raw_f = struct.pack('<d', val)
-                fp = T._U64.unpack(raw_f)[0]
-                entry = float_index.get(fp)
-                if entry is None:
-                    if int(counts[5]) >= max_items:
-                        raise ContractError('record count exceeds bound')
-                    cnt = int(counts[5])
-                    if cnt + 2 > node_offset.shape[0]:
-                        _grow_node_rows()
-                    fid = len(float_values)
-                    val_size = sys.getsizeof(val)
-                    next_len = fid + 1
-                    grow_list = next_len > float_list_cap
-                    if grow_list:
-                        new_cap = next_len + (next_len >> 3) + (3 if next_len < 9 else 6)
-                        next_list_bytes = T._LIST_OBJECT + new_cap * 8
-                        ba.live.take(next_list_bytes + val_size)
-                    else:
-                        next_list_bytes = 0
-                        ba.live.take(val_size)
-                    float_values.append(val)
-                    actual_list = sys.getsizeof(float_values)
-                    if grow_list:
-                        if actual_list > next_list_bytes:
-                            ba.live.take(actual_list - next_list_bytes)
-                            next_list_bytes = actual_list
-                        delta = float_list_booked + next_list_bytes - actual_list
-                        if delta > 0:
-                            ba.live.give(delta)
-                        float_list_booked = actual_list
-                        float_list_cap = max(float_list_cap, (actual_list - T._LIST_OBJECT) // 8)
-                    elif actual_list > float_list_booked:
-                        ba.live.take(actual_list - float_list_booked)
-                        float_list_booked = actual_list
-                        float_list_cap = max(float_list_cap, (actual_list - T._LIST_OBJECT) // 8)
-                    float_items_booked += val_size
-                    ba.booked['float.values'] = float_list_booked + float_items_booked
-                    nid = cnt
-                    float_map.put(fp, (fid, nid), sys.getsizeof(fp) + 56 + 2 * T._INT_OBJECT)
-                    node_kind[nid] = T.FLOAT
-                    node_payload[nid] = fid
-                    node_shape[nid] = 0
-                    node_length[nid] = n_end - n_start
-                    node_charge[nid] = 4096
-                    node_offset[nid + 1] = counts[6]
-                    wt_node_is_hex[nid] = 0
-                    counts[5] = cnt + 1
-                else:
-                    _, nid = entry
-                cs_used = int(cursor[3])
-                if cursor[1] > 0:
-                    if cs_used >= scratch_ch.shape[0]:
-                        scratch_ch = ba.grow('scratch_ch', scratch_ch, scratch_ch.shape[0] * 2)
-                    scratch_ch[cs_used] = nid
-                    cursor[3] = cs_used + 1
-                    st_cnt[cursor[1] - 1] += 1
-                else:
-                    fixed_nodes[3] = nid
-                cursor[0] = n_end
-                cursor[4] = 1
-            elif rc == RC_BIGINT:
-                n_start, n_end = int(cursor[0]), int(aux)
-                raw_txt = bytes(raw[n_start:n_end])
-                try:
-                    val_i = int(raw_txt.decode('ascii'))
-                    can = T.canonical(val_i)
-                except ValueError as exc:
-                    raise ContractError('integer cannot use the unchanged legacy JSON profile') from exc
-                if can != raw_txt:
-                    raise ContractError('non-canonical integer literal')
-                absv = -val_i if val_i < 0 else val_i
-                sign = 1 if val_i < 0 else 0
-                mag_len = (absv.bit_length() + 7) // 8 if absv else 0
-                if mag_len > max_int_bytes:
-                    raise ContractError('integer exceeds bound')
-                dyadic = mag_len > 8 and (absv & (absv - 1)) == 0
-                if dyadic:
-                    mode, exp, mag_bytes = 1, absv.bit_length() - 1, b''
-                else:
-                    mode, exp, mag_bytes = 0, 0, absv.to_bytes(mag_len, 'little')
-                if len(mag_bytes) > mag_buf.shape[0]:
-                    mag_buf = ba.grow('mag_buf', mag_buf, max(mag_buf.shape[0] * 2, len(mag_bytes) + 16))
-                for k, byte_val in enumerate(mag_bytes):
-                    mag_buf[k] = byte_val
-                while True:
-                    iid, _ = _intern_int(
-                        sign, mode, exp, mag_buf, len(mag_bytes),
-                        int_fps, int_idx, int_mask, int_shift, int_limit,
-                        int_offsets, int_signs, int_modes, int_exponents, int_bytes,
-                        counts, node_of_int, node_of_hex, max_items,
-                    )
-                    if iid >= 0:
-                        break
-                    if iid == -4:
-                        raise ContractError('record count exceeds bound')
-                    if iid == -1:
-                        int_fps, int_idx, int_mask, int_shift, int_limit = ba.grow_table('int', int_fps, int_idx, int_idx.shape[0] * 2)
-                    elif iid == -2:
-                        icap = node_of_hex.shape[0] * 2
-                        int_offsets = ba.grow('int.offset', int_offsets, icap + 1)
-                        int_signs = ba.grow('int.sign', int_signs, icap)
-                        int_modes = ba.grow('int.mode', int_modes, icap)
-                        int_exponents = ba.grow('int.exponent', int_exponents, icap)
-                        node_of_int = ba.grow('node_of_int', node_of_int, icap, NONE32)
-                        node_of_hex = ba.grow('node_of_hex', node_of_hex, icap, NONE32)
-                    else:
-                        int_bytes = ba.grow('int.bytes', int_bytes, max(int_bytes.shape[0] * 2, int(int_offsets[counts[2]]) + len(mag_bytes) + 4096))
-                nid = int(node_of_int[iid])
-                if nid == int(NONE32):
-                    while True:
-                        nid = _new_scalar_node(
-                            T.INTEGER, iid, len(raw_txt), max(4096, 4096 + 32 * len(raw_txt)),
-                            node_kind, node_payload, node_shape, node_length, node_charge, node_offset,
-                            counts, max_items,
-                        )
-                        if nid >= 0:
-                            break
-                        if nid == -4:
-                            raise ContractError('record count exceeds bound')
-                        _grow_node_rows()
-                    node_of_int[iid] = np.uint32(nid)
-                    wt_node_is_hex[nid] = 0
-                cs_used = int(cursor[3])
-                if cursor[1] > 0:
-                    if cs_used >= scratch_ch.shape[0]:
-                        scratch_ch = ba.grow('scratch_ch', scratch_ch, scratch_ch.shape[0] * 2)
-                    scratch_ch[cs_used] = nid
-                    cursor[3] = cs_used + 1
-                    st_cnt[cursor[1] - 1] += 1
-                else:
-                    fixed_nodes[3] = nid
-                cursor[0] = n_end
-                cursor[4] = 1
-            elif rc == RC_GROW_NOD_TBL:
-                nod_fps, nod_idx, nod_mask, nod_shift, nod_limit = ba.grow_table('nod', nod_fps, nod_idx, nod_idx.shape[0] * 2)
-            elif rc == RC_GROW_NOD_ROWS:
-                _grow_node_rows()
-            elif rc == RC_GROW_EDGES:
-                edges = ba.grow('edge.child', edges, max(edges.shape[0] * 2, int(counts[6]) + aux + 1024))
-            elif rc == RC_GROW_TOK_TBL:
-                tok_fps, tok_idx, tok_mask, tok_shift, tok_limit = ba.grow_table('tok', tok_fps, tok_idx, tok_idx.shape[0] * 2)
-            elif rc == RC_GROW_TOK_ROWS:
-                tcap = node_of_text.shape[0] * 2
-                token_offsets = ba.grow('token.offset', token_offsets, tcap + 1)
-                node_of_text = ba.grow('node_of_text', node_of_text, tcap, NONE32)
-            elif rc == RC_GROW_TOK_BYTES:
-                token_bytes = ba.grow('token.bytes', token_bytes, max(token_bytes.shape[0] * 2, int(token_offsets[counts[0]]) + aux + 4096))
-            elif rc == RC_GROW_INT_TBL:
-                int_fps, int_idx, int_mask, int_shift, int_limit = ba.grow_table('int', int_fps, int_idx, int_idx.shape[0] * 2)
-            elif rc == RC_GROW_INT_ROWS:
-                icap = node_of_hex.shape[0] * 2
-                int_offsets = ba.grow('int.offset', int_offsets, icap + 1)
-                int_signs = ba.grow('int.sign', int_signs, icap)
-                int_modes = ba.grow('int.mode', int_modes, icap)
-                int_exponents = ba.grow('int.exponent', int_exponents, icap)
-                node_of_int = ba.grow('node_of_int', node_of_int, icap, NONE32)
-                node_of_hex = ba.grow('node_of_hex', node_of_hex, icap, NONE32)
-            elif rc == RC_GROW_INT_BYTES:
-                int_bytes = ba.grow('int.bytes', int_bytes, max(int_bytes.shape[0] * 2, int(int_offsets[counts[2]]) + aux + 4096))
-            elif rc == RC_GROW_ID_TBL:
-                id_fps, id_idx, id_mask, id_shift, id_limit = ba.grow_table('id', id_fps, id_idx, id_idx.shape[0] * 2)
-            elif rc == RC_GROW_ID_ROWS:
-                new_ic = node_of_ident.shape[0] * 2
-                node_of_ident = ba.grow('node_of_ident', node_of_ident, new_ic, NONE32)
-                id_bytes = ba.grow('id.bytes', id_bytes, new_ic * 32)
-            elif rc == RC_GROW_SHP_TBL:
-                shp_fps, shp_idx, shp_mask, shp_shift, shp_limit = ba.grow_table('shp', shp_fps, shp_idx, shp_idx.shape[0] * 2)
-            elif rc == RC_GROW_SHP_ROWS:
-                shape_offsets = ba.grow('shape.offset', shape_offsets, shape_offsets.shape[0] * 2)
-            elif rc == RC_GROW_SHP_KEYS:
-                shape_keys = ba.grow('shape.key', shape_keys, max(shape_keys.shape[0] * 2, int(shape_offsets[counts[3]]) + aux + 1024))
-            elif rc == RC_GROW_PAIR_TBL:
-                pair_fps, pair_idx, pair_mask, pair_shift, pair_limit = ba.grow_table('pair', pair_fps, pair_idx, pair_idx.shape[0] * 2)
-            elif rc == RC_GROW_PAIR_ROWS:
-                pcap = q_num.shape[0] * 2
-                q_num = ba.grow('q.numerator', q_num, pcap)
-                q_den = ba.grow('q.denominator', q_den, pcap)
-                node_of_rat = ba.grow('node_of_rat', node_of_rat, pcap, NONE32)
-            elif rc == RC_GROW_SCRATCH_KEYS:
-                scratch_keys = ba.grow('scratch_keys', scratch_keys, scratch_keys.shape[0] * 2)
-            elif rc == RC_GROW_SCRATCH_CH:
-                scratch_ch = ba.grow('scratch_ch', scratch_ch, scratch_ch.shape[0] * 2)
-            elif rc == RC_GROW_MAG_BUF:
-                mag_buf = ba.grow('mag_buf', mag_buf, max(mag_buf.shape[0] * 2, aux + 16))
-            elif rc == RC_GROW_WT:
-                new_wt = max(wt_cap * 2, aux + 16)
-                wt_root_tok = np.concatenate((wt_root_tok, np.full(new_wt - wt_cap, -1, dtype=np.int64)))
-                wt_count = np.concatenate((wt_count, np.zeros(new_wt - wt_cap, dtype=np.int64)))
-                wt_ints = np.concatenate((wt_ints, np.zeros(new_wt - wt_cap, dtype=np.int64)))
-                wt_max_n = np.concatenate((wt_max_n, np.zeros(new_wt - wt_cap, dtype=np.int64)))
-                wt_max_d = np.concatenate((wt_max_d, np.zeros(new_wt - wt_cap, dtype=np.int64)))
-                wt_cap = new_wt
-            elif rc in (-21, -22):
-                raise ContractError(f'record nesting exceeds bound (at byte {aux})')
-            elif rc in (-19, -32):
-                raise ContractError(f'container/record count exceeds bound (at byte {aux})')
-            elif rc in (-30, -31):
-                raise ContractError('record row workspace exceeds fixed 32 MiB import bound')
-            elif rc == -33:
-                raise ContractError('edge count exceeds bound')
-            elif rc == -34:
-                raise ContractError('integer exceeds bound')
-            elif rc < 0:
-                raise ContractError(f'canonical parse error rc={rc} at byte {aux}')
-            else:
-                raise RuntimeError(f'unexpected rc={rc}')
-
-    if int(cursor[0]) != n_bytes:
-        raise ContractError(f'trailing bytes at byte {int(cursor[0])}')
-
-    n = int(counts[5])
-    e = int(counts[6])
-    tokens = int(counts[0])
-    integers = int(counts[2])
-    floats = len(float_values)
-    ids = int(counts[1])
-    shapes = int(counts[3])
-    pairs = int(counts[4])
-    tok_bytes_len = int(token_offsets[tokens])
-    int_bytes_len = int(int_offsets[integers])
-    shape_key_len = int(shape_offsets[shapes])
-    root = int(fixed_nodes[3])
-
-    if n > max_items or tokens > max_items or e > max_edges:
-        raise ContractError('record count exceeds bound')
-
-    widths = None
-    if scan_widths:
-        raw_widths: dict[str, dict[str, int]] = {}
-        for rk in range(wt_cap):
-            c = int(wt_count[rk])
-            ints_c = int(wt_ints[rk])
-            if c == 0 and ints_c == 0:
-                continue
-            if rk == 0:
-                name = '$'
-            else:
-                tid = int(wt_root_tok[rk])
-                if tid < 0:
-                    continue
-                ta, tb = int(token_offsets[tid]), int(token_offsets[tid + 1])
-                name = json.loads(bytes(token_bytes[ta:tb]))
-            mn = int(wt_max_n[rk])
-            md = int(wt_max_d[rk])
-            existing = raw_widths.get(name)
-            if existing is None:
-                raw_widths[name] = {
-                    'count': c,
-                    'integers': ints_c,
-                    'max_numerator_bits': mn,
-                    'max_denominator_bits': md,
-                }
-            else:
-                existing['count'] += c
-                existing['integers'] += ints_c
-                existing['max_numerator_bits'] = max(existing['max_numerator_bits'], mn)
-                existing['max_denominator_bits'] = max(existing['max_denominator_bits'], md)
-        widths = WG._freeze_fields(raw_widths)
-
-    float_map.clear()
-    del nod_fps, nod_idx, tok_fps, tok_idx, int_fps, int_idx, id_fps, id_idx, shp_fps, shp_idx, pair_fps, pair_idx
-    del node_of_text, node_of_ident, node_of_int, node_of_hex, node_of_rat
-    del scratch_ch, scratch_keys, wt_node_is_hex, wt_node_hex_bits, mag_buf, float_index, float_map
-    for drop_name in ('nod.fps', 'nod.idx', 'tok.fps', 'tok.idx', 'int.fps', 'int.idx',
-                      'id.fps', 'id.idx', 'shp.fps', 'shp.idx', 'pair.fps', 'pair.idx',
-                      'node_of_text', 'node_of_ident', 'node_of_int', 'node_of_hex', 'node_of_rat',
-                      'scratch_ch', 'scratch_keys', 'wt.node_hex', 'wt.node_bits', 'mag_buf'):
-        ba.drop(drop_name)
-
-    refs_dt = np.dtype(T.narrow(max(n, integers, tokens, floats, ids, pairs, shapes)))
-    edge_dt = np.dtype(T.narrow(n))
-    shape_dt = np.dtype(T.narrow(shapes))
-    key_dt = np.dtype(T.narrow(tokens))
-    q_dt = np.dtype(T.narrow(n))
-
-    peak_builder_bytes = work_budget.peak_reserved_bytes
-
-    dtypes = {
-        'node.kind': 'u1', 'node.payload': refs_dt, 'node.shape': shape_dt,
-        'node.length': '<u8', 'node.charge': '<u8', 'node.offset': '<u8',
-        'edge.child': edge_dt, 'shape.offset': '<u8', 'shape.key': key_dt,
-        'token.offset': '<u8', 'token.bytes': 'u1', 'int.offset': '<u8',
-        'int.bytes': 'u1', 'int.sign': 'u1', 'int.mode': 'u1',
-        'int.exponent': '<u8', 'float.value': '<f8', 'id.bytes': 'u1',
-        'q.numerator': q_dt, 'q.denominator': q_dt,
-    }
-    col_counts = {
-        'node.kind': n, 'node.payload': n, 'node.shape': n, 'node.length': n,
-        'node.charge': n, 'node.offset': n + 1, 'edge.child': e,
-        'shape.offset': shapes + 1, 'shape.key': shape_key_len,
-        'token.offset': tokens + 1, 'token.bytes': tok_bytes_len,
-        'int.offset': integers + 1, 'int.bytes': int_bytes_len,
-        'int.sign': integers, 'int.mode': integers, 'int.exponent': integers,
-        'float.value': floats, 'id.bytes': ids * 32,
-        'q.numerator': pairs, 'q.denominator': pairs,
-    }
-    total = sum(np.dtype(dtypes[nm]).itemsize * col_counts[nm] for nm in dtypes)
-
+    state = _CompiledPackState(scope=scope, check=check, n_bytes_hint=len(raw_bytes))
+    root = state.pack_bytes(raw_bytes, check=check)
+    widths = state.extract_widths() if scan_widths else None
     if digest_hex is None:
         digest_hex = sha256(raw_bytes).hexdigest()
-    identity = LogicalIdentity(record_schema, digest_hex, n_bytes)
-    placeholder = {nm: {'dtype': np.dtype(dtypes[nm]).str, 'shape': [col_counts[nm]], 'sha256': '0' * 64}
-                   for nm in dtypes}
-    bound = len(T.canonical({'schema': T.SCHEMA, 'profile': T.PROFILE, 'features': [], 'root': root,
-                             'identity': identity.to_wire(), 'arrays': placeholder}))
-    del placeholder
-
-    bufs: dict[str, Any] = {
-        'node.kind': node_kind, 'node.payload': node_payload, 'node.shape': node_shape,
-        'node.length': node_length, 'node.charge': node_charge, 'node.offset': node_offset,
-        'edge.child': edges, 'shape.offset': shape_offsets, 'shape.key': shape_keys,
-        'token.offset': token_offsets, 'token.bytes': token_bytes,
-        'int.offset': int_offsets, 'int.bytes': int_bytes, 'int.sign': int_signs,
-        'int.mode': int_modes, 'int.exponent': int_exponents, 'float.values': float_values,
-        'id.bytes': id_bytes, 'q.numerator': q_num, 'q.denominator': q_den,
-    }
-    del node_kind, node_payload, node_shape, node_length, node_charge, node_offset
-    del edges, shape_offsets, shape_keys, token_offsets, token_bytes
-    del int_offsets, int_signs, int_modes, int_exponents, int_bytes, float_values
-    del id_bytes, q_num, q_den
-
-    col_specs = (
-        ('node.kind', 'node.kind', n, 'u1'),
-        ('node.payload', 'node.payload', n, refs_dt),
-        ('node.shape', 'node.shape', n, shape_dt),
-        ('node.length', 'node.length', n, '<u8'),
-        ('node.charge', 'node.charge', n, '<u8'),
-        ('node.offset', 'node.offset', n + 1, '<u8'),
-        ('edge.child', 'edge.child', e, edge_dt),
-        ('shape.offset', 'shape.offset', shapes + 1, '<u8'),
-        ('shape.key', 'shape.key', shape_key_len, key_dt),
-        ('token.offset', 'token.offset', tokens + 1, '<u8'),
-        ('token.bytes', 'token.bytes', tok_bytes_len, 'u1'),
-        ('int.offset', 'int.offset', integers + 1, '<u8'),
-        ('int.bytes', 'int.bytes', int_bytes_len, 'u1'),
-        ('int.sign', 'int.sign', integers, 'u1'),
-        ('int.mode', 'int.mode', integers, 'u1'),
-        ('int.exponent', 'int.exponent', integers, '<u8'),
-        ('float.value', 'float.values', None, '<f8'),
-        ('id.bytes', 'id.bytes', ids * 32, 'u1'),
-        ('q.numerator', 'q.numerator', pairs, q_dt),
-        ('q.denominator', 'q.denominator', pairs, q_dt),
+    rec = state.finish_record(
+        root,
+        record_schema=record_schema,
+        digest_hex=digest_hex,
+        n_bytes=len(raw_bytes),
     )
-
-    def build():
-        arrays = {}
-
-        def pack_col(src_arr, dt):
-            raw_bytes_col = np.ascontiguousarray(src_arr, dtype=dt).tobytes()
-            return np.frombuffer(raw_bytes_col, dtype=dt)
-
-        for col_name, buf_key, limit, dt in col_specs:
-            src_arr = bufs.pop(buf_key)
-            src_view = src_arr if limit is None else src_arr[:limit]
-            arrays[col_name] = pack_col(src_view, dt)
-            del src_view
-            if limit is None:
-                src_arr.clear()
-            del src_arr
-            ba.drop(buf_key)
-
-        meta_dict = {
-            'schema': T.SCHEMA,
-            'profile': T.PROFILE,
-            'features': [],
-            'root': root,
-            'identity': identity.to_wire(),
-            'arrays': {
-                nm: {
-                    'dtype': arr.dtype.str,
-                    'shape': list(arr.shape),
-                    'sha256': sha256(memoryview(arr).cast('B')).hexdigest(),
-                }
-                for nm, arr in arrays.items()
-            },
-        }
-        return T.canonical(meta_dict), arrays
-
-    try:
-        rec = CompactRecord._from_columns(build, total, scope=scope, check=check, metadata_bound=bound)
-    except MemoryLimitError as exc:
-        raise MemoryLimitError(
-            f'compact record columns ({total} bytes) do not fit the retained scope; publish large records '
-            'as segments instead of an in-memory CompactRecord') from exc
-    bufs.clear()
-    ba.release_all()
-    try:
-        check()
-    except BaseException:
-        rec.close()
-        raise
-    return rec, widths, peak_builder_bytes, total
+    return rec, widths, state.peak_builder_bytes, state.column_bytes_total
 
 
 # ---------------------------------------------------------------------------
 # Keyed Numba cache provenance, self-test, compilation locking & hook route
 # ---------------------------------------------------------------------------
 
-_PROVENANCE_SCHEMA = 'atlas.record-codec.numba-cache-provenance.v1'
+_PROVENANCE_SCHEMA = 'atlas.record-codec.numba-cache-provenance.v2'
 _PROVENANCE_FILENAME = _NUMBA_CACHE.PROVENANCE_FILENAME
 _MODULE_PREFIX = 'compiled_record_codec'
 _ROUTE_NAME = 'compiled:numba-canonical-bytes'
@@ -1982,6 +2831,7 @@ def _self_test() -> None:
     raw = T.canonical(sample)
     budget = WorkBudget(64 << 20)
     scope = create_retained_scope(budget, process_epoch='record-codec-self-test')
+    prev_factory = T._compiled_builder_factory
     try:
         scan_ref = WG.OptionalScan()
         scan_ref.feed(raw)
@@ -1997,6 +2847,35 @@ def _self_test() -> None:
         assert got.identity() == ref_id
         assert got_w == ref_w
         got.close()
+
+        T._compiled_builder_factory = _CompiledRecordBuilderBackend
+        rb = T.RecordBuilder(scope=scope, pure_json=True)
+        h0 = rb.append('0x1', record_schema='test.record-codec.row.v1')
+        h1 = rb.append('0x2', record_schema='test.record-codec.row.v1')
+        h2 = rb.append(
+            {'big': 10 ** 19, 'f': -0.0, 'id': 'b' * 64, 'q': T._ExactRationalPair(3, 5)},
+            record_schema='test.record-codec.row.v1',
+        )
+        rb_root = {'pair': [h0, h1], 'row': h2, 'q': T._ExactRationalPair(7, 9), 'txt': 'self-test'}
+        rb_rec = rb.finish(rb_root, record_schema='test.record-codec.root.v1')
+        rb_rec._validate()
+        rb_expected = T.RecordCodec().pack_record(
+            {
+                'pair': ['0x1', '0x2'],
+                'row': {'big': 10 ** 19, 'f': -0.0, 'id': 'b' * 64, 'q': ['0x3', '0x5']},
+                'q': ['0x7', '0x9'],
+                'txt': 'self-test',
+            },
+            record_schema='test.record-codec.root.v1',
+            scope=scope,
+            check=lambda: None,
+        )
+        assert rb_rec.identity() == rb_expected.identity()
+        rb_expected.close()
+        rb_rec.close()
+        del h0, h1, h2, rb_root
+        rb.close()
+
         for fn in _ENTRYPOINTS:
             dispatcher: Any = fn
             sigs = getattr(dispatcher, 'signatures', ())
@@ -2007,12 +2886,13 @@ def _self_test() -> None:
                 else:
                     assert len(sigs) >= 1, f'expected compiled signatures for {dispatcher.__name__}, got 0'
     finally:
+        T._compiled_builder_factory = prev_factory
         scope.close()
     assert budget.reserved_bytes == 0
 
 
 def _load_cached_entrypoints() -> None:
-    """Deserialise all 4 Python-called @njit entrypoints from disk cache with minimal operands."""
+    """Deserialise all 8 Python-called @njit entrypoints from disk cache with minimal operands."""
     old_fps = np.zeros(8, dtype=np.uint64)
     old_idx = np.full(8, NONE32, dtype=np.uint32)
     new_fps = np.zeros(16, dtype=np.uint64)
@@ -2084,6 +2964,34 @@ def _load_cached_entrypoints() -> None:
         1 << 20, 768, 320,
     )
 
+    tok_raw = np.frombuffer(b'"a"', dtype=np.uint8)
+    if tok_raw.flags.writeable:
+        tok_raw = tok_raw.view()
+        tok_raw.flags.writeable = False
+    counts_ep = np.zeros(10, dtype=np.int64)
+    _intern_token(
+        tok_raw, 0, 3,
+        np.zeros(8, dtype=np.uint64), np.full(8, NONE32, dtype=np.uint32), np.uint64(7), 62, 5,
+        np.zeros(5, dtype=np.uint64), np.zeros(8, dtype=np.uint8), counts_ep, np.full(4, NONE32, dtype=np.uint32), 100,
+    )
+    _intern_shape(
+        scratch_u4, 0, 0,
+        np.zeros(8, dtype=np.uint64), np.full(8, NONE32, dtype=np.uint32), np.uint64(7), 62, 5,
+        np.zeros(5, dtype=np.uint64), np.empty(4, dtype=np.uint32), counts_ep, 100,
+    )
+    _intern_pair(
+        0, 1,
+        np.zeros(8, dtype=np.uint64), np.full(8, NONE32, dtype=np.uint32), np.uint64(7), 62, 5,
+        np.zeros(4, dtype=np.uint32), np.zeros(4, dtype=np.uint32), counts_ep, np.full(4, NONE32, dtype=np.uint32), 100,
+    )
+    _intern_container_node(
+        T.ARRAY, 0, scratch_u4, 0, 0, 2,
+        np.zeros(8, dtype=np.uint64), np.full(8, NONE32, dtype=np.uint32), np.uint64(7), 62, 5,
+        np.zeros(4, dtype=np.uint8), np.zeros(4, dtype=np.uint32), np.zeros(4, dtype=np.uint32),
+        np.zeros(4, dtype=np.uint64), np.zeros(4, dtype=np.uint64), np.zeros(5, dtype=np.uint64),
+        np.zeros(4, dtype=np.uint32), counts_ep, 100, 100,
+    )
+
 
 def prewarm_cache(
     cache_root: str | os.PathLike[str],
@@ -2130,10 +3038,11 @@ def _set_hook(enabled: bool) -> None:
     )
 
     XP._compiled_pack_bytes = pack_canonical_bytes if enabled else None
+    T._compiled_builder_factory = _CompiledRecordBuilderBackend if enabled else None
 
 
 def uninstall() -> None:
-    """Clear ``exchange_record_patch._compiled_pack_bytes`` and route state."""
+    """Clear ``exchange_record_patch._compiled_pack_bytes``, ``record_tables._compiled_builder_factory``, and route state."""
     global _INSTALLED_INFO
     with _ROUTE_LOCK:
         _set_hook(False)
@@ -2153,7 +3062,7 @@ def installed_generation() -> str | None:
 
 
 def install(cache_dir: str | os.PathLike[str] | None = None, *, lock: bool = True) -> str:
-    """Install ``exchange_record_patch._compiled_pack_bytes`` under ``CACHE_LOCK``.
+    """Install ``exchange_record_patch._compiled_pack_bytes`` and ``record_tables._compiled_builder_factory`` under ``CACHE_LOCK``.
 
     When ``cache_dir`` (or ``ATLAS_RECORD_CODEC_CACHE``) is supplied, deserialises from disk
     cache under ``cache_load_only()`` and locks via ``disable_compile(require_entrypoints=True)``

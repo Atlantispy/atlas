@@ -345,7 +345,7 @@ class CellSink:
     paid until that traceback is released, like any other pack.
     """
     def __init__(self, scope, check):
-        self._builder = RecordBuilder(scope=scope, check=check)
+        self._builder = RecordBuilder(scope=scope, check=check, pure_json=True)
         self._nodes, self._pending, self._record = [], None, None
 
     def append(self, row):

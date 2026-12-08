@@ -1477,20 +1477,33 @@ def _compiled_leaf_jets_route(*, cache_root=None, enable=True, source_identity=N
 
 
 def _compiled_record_codec_route(*, cache_root=None, enable=True, source_identity=None):
-    """Interval producers only: exchange_record_patch._compiled_pack_bytes compiled record codec route.
+    """Interval producers only: compiled record codec and pure-JSON builder routes.
 
     On by default using a shared keyed cache under ``compiled_record_codec.default_cache_root()``
     (outside pinned/hashed package trees), or an explicit ``ATLAS_RECORD_CODEC_CACHE`` directory.
     When ``source_identity`` is provided (e.g. ``identities['producer_identity']``), cache key
     selection avoids reading or hashing kernel ``.py`` files on warm starts. Set
-    ``ATLAS_RECORD_CODEC_CACHE=off`` (or ``0`` / ``disabled``, or ``enable=False``) to opt out
-    without importing Numba. Stores only path-free route and generation identifiers.
+    ``ATLAS_RECORD_CODEC_CACHE=off`` (or ``0`` / ``disabled``, or ``enable=False``) or
+    ``NUMBA_DISABLE_JIT=1`` to opt out without importing Numba. Stores only path-free route
+    and generation identifiers.
     """
-    configured = os.environ.get('ATLAS_RECORD_CODEC_CACHE')
-    if not enable or (configured is not None and configured.strip().lower() in ('off', '0', 'disabled')):
+    def _clear_hooks() -> None:
+        codec: Any = sys.modules.get('atlas_tectonics._private.codecs.compiled_record_codec')
+        if codec is not None:
+            codec.uninstall()
+            return
         xp: Any = sys.modules.get('atlas_tectonics._private.integration.geometry.exchange_record_patch')
         if xp is not None:
             xp._compiled_pack_bytes = None
+        rt: Any = sys.modules.get('atlas_tectonics._private.codecs.record_tables')
+        if rt is not None:
+            rt._compiled_builder_factory = None
+
+    configured = os.environ.get('ATLAS_RECORD_CODEC_CACHE')
+    if (not enable
+            or (configured is not None and configured.strip().lower() in ('off', '0', 'disabled'))
+            or os.environ.get('NUMBA_DISABLE_JIT') == '1'):
+        _clear_hooks()
         return {'route': 'disabled'}
     codec_mod = None
     try:
@@ -1504,9 +1517,7 @@ def _compiled_record_codec_route(*, cache_root=None, enable=True, source_identit
             route = CODEC.install(cache_dir)
         return {'route': route, 'generation': CODEC.installed_generation()}
     except Exception as error:  # noqa: BLE001 - optional compiled route fallback recorded cleanly
-        xp: Any = sys.modules.get('atlas_tectonics._private.integration.geometry.exchange_record_patch')
-        if xp is not None:
-            xp._compiled_pack_bytes = None
+        _clear_hooks()
         reason = ('unavailable:' + type(error).__name__) if codec_mod is None else codec_mod.fallback_route_reason(error)
         return {'route': reason, 'generation': None}
 

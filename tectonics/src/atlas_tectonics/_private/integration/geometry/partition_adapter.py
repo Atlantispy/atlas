@@ -468,18 +468,19 @@ class PartitionV2:
     def __setattr__(self, name, value):
         object.__setattr__(self, name, value)
 
-    def __init__(self, record, *, expected_partition_id, segment_ref=None, check=lambda: None):
+    def __init__(self, record, *, expected_partition_id, segment_ref=None, check=lambda: None,
+                 _trusted_supports=None):
         from atlas_tectonics._private.codecs import partition_tables as P
         P.M._sha(expected_partition_id)
         self._record, self._segment_ref, self._sealed = record, segment_ref, False
         with record._read_batch():
-            self._validate_domain(expected_partition_id, check)
+            self._validate_domain(expected_partition_id, check, _trusted_supports=_trusted_supports)
         self._carrier_pool = record.scope.partition_carrier_pool(record.identity(), self.support_count)
         # 1 where this process has rebuilt a support from this view and proved its hash.
         self._proven = bytearray(self.support_count)
         self._sealed = True
 
-    def _validate_domain(self, expected_partition_id, check):
+    def _validate_domain(self, expected_partition_id, check, *, _trusted_supports=None):
         from atlas_tectonics._private.codecs import partition_tables as P
         record = self._record
         root = record.root()
@@ -528,7 +529,10 @@ class PartitionV2:
                                     P.M._sha(identity)
                                     sup_node = int(edges[sup_a + i])
                                     actual = None
-                                    if 0 < lengths[sup_node] <= 4 * T.CHUNK and not render_declined:
+                                    entry = _trusted_supports.get(sup_node) if _trusted_supports is not None else None
+                                    if entry is not None:
+                                        actual = LogicalIdentity(P.SUPPORT, *entry)
+                                    elif 0 < lengths[sup_node] <= 4 * T.CHUNK and not render_declined:
                                         if render_scratch is None:
                                             candidate_scratch = _OptionalScratch(
                                                 budget, 5 * T.CHUNK + 65536, 'partition-support-render')
@@ -726,7 +730,7 @@ class PartitionV2Builder:
     """Fresh supports enter the final descriptor DAG once, as they are issued."""
     def __init__(self, *, scope, check=lambda: None):
         self.scope, self.check = scope, check
-        self._builder = T.RecordBuilder(scope=scope, check=check)
+        self._builder = T.RecordBuilder(scope=scope, check=check, pure_json=True)
         self._supports, self._owners = [], []
 
     def add_support(self, row):
@@ -740,7 +744,31 @@ class PartitionV2Builder:
     def finish(self, body, *, expected_partition_id):
         descriptor = dict(body, partition_id=expected_partition_id, supports=self._supports)
         record = self._builder.finish(descriptor, record_schema=DESCRIPTOR)
-        result = PartitionV2(record, expected_partition_id=expected_partition_id, check=self.check)
+        try:
+            with self.scope.run_budget.try_reserve(
+                4096 + 256 * len(self._supports),
+                category='partition-trusted-supports',
+            ) as admitted:
+                trusted: dict[int, tuple[str, int]] | None = None
+                try:
+                    if admitted:
+                        trusted = {
+                            ref.index: (ref.identity.sha256, ref.identity.canonical_bytes)
+                            for ref in self._supports
+                        }
+                    result = PartitionV2(
+                        record,
+                        expected_partition_id=expected_partition_id,
+                        check=self.check,
+                        _trusted_supports=trusted,
+                    )
+                finally:
+                    if trusted is not None:
+                        trusted.clear()
+                        trusted = None
+        except BaseException:
+            record.close()
+            raise
         self.close()
         return result
 
