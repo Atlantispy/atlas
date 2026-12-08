@@ -728,11 +728,7 @@ class CandidateVerifierTests(unittest.TestCase):
         write(root/'shared'/'src'/'scheduling_shared.py', '')
         for name in ('check_public_paths',):
             write(root/'tools'/(name+'.py'), textwrap.dedent(marker) + f'\nrecord({name!r})\n')
-        write(root/'tools'/'check_current_evidence.py', textwrap.dedent(marker) + '''
-record('evidence', binding=(Path(__file__).resolve().parents[1]/'tectonics'/'binding.txt').read_bytes().hex())
-raise SystemExit(int(os.environ.get('ATLAS_TEST_EVIDENCE_EXIT', '0')))
-''')
-        for name in ('test_public_paths', 'test_current_evidence'):
+        for name in ('test_public_paths',):
             write(root/'tests'/(name+'.py'), textwrap.dedent(marker) + f'''
 import unittest
 record('static_import', module={name!r})
@@ -756,12 +752,16 @@ class RemainingLeaf(unittest.TestCase):
         write(tests/'__init__.py', '')
         write(integration/'__init__.py', '')
         write(integration/'test_digest_line_endings.py', '''
+            import os
             from pathlib import Path
             import unittest
+            import scheduling_probe
             class DigestLeaf(unittest.TestCase):
                 def test_binding_is_available(self):
-                    self.assertEqual((Path.cwd()/'tectonics'/'binding.txt').read_bytes().splitlines(),
-                                     [b'normalised'])
+                    data = (Path.cwd()/'tectonics'/'binding.txt').read_bytes()
+                    scheduling_probe.record('evidence', binding=data.hex())
+                    self.assertEqual(data.splitlines(), [b'normalised'])
+                    self.assertEqual(int(os.environ.get('ATLAS_TEST_EVIDENCE_EXIT', '0')), 0)
         ''')
         write(integration/'test_i01_fixture.py', '''
             import os
@@ -810,7 +810,7 @@ class RemainingLeaf(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             fixture = self.scheduling_fixture(folder)
             impact_map = self.impact_scheduling_map(folder, fixture)
-            modules = ['test_public_paths', 'test_current_evidence']
+            modules = ['test_public_paths']
             for name, extra, expected_reuse in (('reuse', (), modules), ('skip', ('--skip-static',), [])):
                 with self.subTest(case=name):
                     code, summary, records = self.run_scheduling_fixture(
@@ -859,19 +859,22 @@ class RemainingLeaf(unittest.TestCase):
             self.assertEqual(code, 0, summary)
             self.assertTrue(summary['completed'])
             self.assertTrue(summary['passed'])
-            self.assertNotIn('static:check_current_evidence', summary['steps'])
+            self.assertNotIn('static:test_current_evidence', summary['steps'])
             self.assertTrue(summary['steps']['static:check_before_commit']['passed'])
             self.assertTrue(summary['steps']['tier']['passed'])
             evidence = [row for row in records if row['kind'] == 'evidence']
             numerical = [row for row in records if row['kind'] == 'numerical']
-            self.assertEqual(len(evidence), 1, records)
             canon = lambda path: Path(os.path.realpath(path))       # TEMP may be an 8.3 path; the runner resolves its root
-            export = canon(evidence[0]['cwd'])
             combined = canon(Path(folder)/'full'/'combined')
+            guard_evidence = [row for row in evidence if canon(row['cwd']) != combined]
+            self.assertEqual(len(guard_evidence), 1, records)
+            export = canon(guard_evidence[0]['cwd'])
             self.assertNotEqual(export, combined)
-            self.assertEqual(canon(evidence[0]['source']).parent.parent, export)
-            self.assertEqual(bytes.fromhex(evidence[0]['binding']), b'normalised\n')
-            self.assertEqual((combined/'tectonics'/'binding.txt').read_bytes(), b'normalised\r\n')
+            self.assertEqual(canon(guard_evidence[0]['source']).parents[2], export)
+            self.assertEqual(bytes.fromhex(guard_evidence[0]['binding']), b'normalised\n')
+            self.assertEqual({canon(row['cwd']) for row in evidence}, {export, combined})
+            worker_evidence = next(row for row in evidence if canon(row['cwd']) == combined)
+            self.assertEqual(bytes.fromhex(worker_evidence['binding']), b'normalised\r\n')
             self.assertEqual({canon(row['cwd']) for row in numerical}, {export, combined})
             self.assertEqual(len(numerical), 2, records)
             for row in numerical:
@@ -923,16 +926,23 @@ class RemainingLeaf(unittest.TestCase):
     def test_none_and_skip_static_preserve_the_requested_scope(self):
         with tempfile.TemporaryDirectory() as folder:
             fixture = self.scheduling_fixture(folder)
+            canon = lambda path: Path(os.path.realpath(path))
             for name, extra, expected_evidence, expected_numerical, expected_tier in (
                     ('none', ('--tier', 'none'), 1, 1, False),
-                    ('worker-only', ('--tier', 'full', '--skip-static'), 0, 1, True),
+                    ('worker-only', ('--tier', 'full', '--skip-static'), 1, 1, True),
                     ('bytes-only', ('--tier', 'none', '--skip-static'), 0, 0, False)):
                 with self.subTest(case=name):
                     code, summary, records = self.run_scheduling_fixture(folder, fixture, name, *extra)
                     self.assertEqual(code, 0, summary)
                     self.assertTrue(summary['completed'])
                     self.assertTrue(summary['passed'])
-                    self.assertEqual(sum(row['kind'] == 'evidence' for row in records), expected_evidence, records)
+                    evidence = [row for row in records if row['kind'] == 'evidence']
+                    self.assertEqual(len(evidence), expected_evidence, records)
+                    combined = canon(Path(folder)/name/'combined')
+                    if '--skip-static' in extra:
+                        self.assertTrue(all(canon(row['cwd']) == combined for row in evidence), evidence)
+                    else:
+                        self.assertTrue(all(canon(row['cwd']) != combined for row in evidence), evidence)
                     self.assertEqual(sum(row['kind'] == 'numerical' for row in records), expected_numerical, records)
                     self.assertEqual('tier' in summary['steps'], expected_tier)
                     if '--skip-static' in extra:
@@ -1021,6 +1031,48 @@ class RemainingLeaf(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 candidate.main(['--repo', str(root), '--base', base, '--combined', str(combined), '--python',
                                 sys.executable, '--tier', 'none', '--work', str(root/'inside')])
+
+    def test_binary_files_with_nul_and_cr_pass_while_text_files_with_cr_fail(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)/'repo'
+            write(root/'note.txt', 'one\n')
+            git(root, 'init', '-q')
+            git(root, 'add', '-A')
+            git(root, 'commit', '-q', '-m', 'base')
+            base = git(root, 'rev-parse', 'HEAD').strip()
+
+            (root/'figure.png').write_bytes(b'\x89PNG\r\n\x1a\n\x00IHDR\r\npayload')
+            git(root, 'add', '-A')
+            binary_patch = Path(folder)/'binary.patch'
+            binary_patch.write_bytes(subprocess.run(
+                ['git', '-c', 'core.autocrlf=false', 'diff', '--cached', '--binary'],
+                cwd=root, capture_output=True, check=True).stdout)
+            git(root, 'reset', '-q', '--hard', base)
+            git(root, 'clean', '-fdq')
+
+            work_bin = Path(folder)/'binary-run'
+            code = candidate.main(['--repo', str(root), '--base', base, '--combined', str(binary_patch),
+                                   '--python', sys.executable, '--tier', 'none', '--skip-static',
+                                   '--work', str(work_bin)])
+            summary_bin = json.loads((work_bin/'summary.json').read_text(encoding='utf-8'))
+            self.assertEqual(code, 0, summary_bin)
+            self.assertTrue(summary_bin['steps']['bytes_and_paths']['passed'], summary_bin)
+
+            write(root/'note.txt', 'two\n')
+            git(root, 'add', '-A')
+            text_patch = Path(folder)/'text-crlf.patch'
+            text_patch.write_bytes(subprocess.run(
+                ['git', '-c', 'core.autocrlf=false', 'diff', '--cached'],
+                cwd=root, capture_output=True, check=True).stdout.replace(b'+two\n', b'+two\r\n'))
+            git(root, 'reset', '-q', '--hard', base)
+
+            work_txt = Path(folder)/'text-run'
+            code = candidate.main(['--repo', str(root), '--base', base, '--combined', str(text_patch),
+                                   '--python', sys.executable, '--tier', 'none', '--skip-static',
+                                   '--work', str(work_txt)])
+            summary_txt = json.loads((work_txt/'summary.json').read_text(encoding='utf-8'))
+            self.assertEqual(code, 1, summary_txt)
+            self.assertIn('CR byte in a changed file: note.txt', summary_txt['steps']['bytes_and_paths']['problems'])
 
 
 if __name__ == '__main__':

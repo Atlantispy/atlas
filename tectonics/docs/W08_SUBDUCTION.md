@@ -58,7 +58,7 @@ numeric output materialisation and close:
 Decision: retain the faster default; keep phase-local as an explicit option when
 operator storage prevents a supported solve fitting the existing budget. No fine
 coupled campaign, mesh substitution or factor-ceiling increase was needed.
-[Raw source-bound evidence](../evidence/w08-transport-lifetime.json) includes every
+[Raw source-bound evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-transport-lifetime.json) includes every
 trial, numerical hashes, direct-byte parity, resource categories and final release.
 The [reproduction tool](../tools/check_w08_transport_lifetime.py) runs with
 `--repo <atlas-root> --report <new-report.json>`; the comparison CLI exposes the
@@ -300,10 +300,10 @@ prepared/reused 0.3701639 s: 0.5214847 s / 58.4855% saved. This includes the
 phase-based solver accounting and lazy thermal geometry. Subsequent cache
 eviction affects different-case requests, not this identical-request workload.
 
-Recorded evidence: [r4 three-level campaign](../evidence/w08-subduction-r4.json),
-[r9 finest case1c](../evidence/w08-subduction-r9-1c.json),
-[r9 timing and retained-result refusal](../evidence/w08-subduction-r9-fine.json),
-and [r10 corrected batch/fine creep comparison](../evidence/w08-subduction-r10-fine.json).
+Recorded evidence: [r4 three-level campaign](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-subduction-r4.json),
+[r9 finest case1c](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-subduction-r9-1c.json),
+[r9 timing and retained-result refusal](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-subduction-r9-fine.json),
+and [r10 corrected batch/fine creep comparison](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-subduction-r10-fine.json).
 Each records exact source identities. The remaining numerical failures are not
 waived or reclassified by 54 distinct passing focused module checks (12 main,
 9 mesh,13 linear,11 retirement,9 transport). The shared identity and coding-safety
@@ -330,11 +330,11 @@ the earlier failed or refused attempts.
 The controlled thermal-factor comparison measured a 94.98% reduction in
 ordering/conversion/factor time on one fine matrix; this was not a whole-run
 speedup or a claim that process RSS fitted the accounted budget. Details and the
-original scope remain in [r14](../evidence/w08-subduction-r14-refined.json),
-[r15](../evidence/w08-subduction-r15-fine.json),
-[r16](../evidence/w08-subduction-r16-creep.json), the
-[thermal-factor comparison](../evidence/w08-subduction-thermal-ordering.json)
-and [r17](../evidence/w08-subduction-r17-monotone.json).
+original scope remain in [r14](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-subduction-r14-refined.json),
+[r15](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-subduction-r15-fine.json),
+[r16](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-subduction-r16-creep.json), the
+[thermal-factor comparison](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-subduction-thermal-ordering.json)
+and [r17](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-subduction-r17-monotone.json).
 
 ## Remaining convergence check corrected by one-pass refinement
 
@@ -397,7 +397,7 @@ bytes. After plan closure407,096 bytes correctly remain leased to returned data;
 after releasing those owners the reservation is zero. The fine campaign was
 not repeated merely for packaging: unchanged operators and bitwise-identical
 selected geometry reuse the existing explicit-point evidence. See the
-[automatic integration record](../evidence/w08-auto-refinement-check.json).
+[automatic integration record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-auto-refinement-check.json).
 
 The investigation first ruled out cheaper alternatives. Cross-mesh frozen-flow
 heat solves give wedge RMS1003.055592C for fine flow/coarse heat, and1004.237816C
@@ -407,8 +407,8 @@ coarse wedge RMS by only+0.026088C, away from the fine result. A viscosity-scale
 grad-div trial with coefficient1 similarly shifts it+0.052511C. Neither is
 adopted into the production equations, and no parameter sweep was used.
 
-Evidence: [r18 comparison](../evidence/w08-subduction-r18-adaptive.json) and its
-[source-bound refinement input](../evidence/w08-mechanical-refinement-dorfler025.json).
+Evidence: [r18 comparison](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-subduction-r18-adaptive.json) and its
+[source-bound refinement input](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-mechanical-refinement-dorfler025.json).
 Together with the retained successful r5 comparisons for1a/1b/1c/2b, all five
 cases now have passing2C/1C numerical comparisons in these explicitly identified
 routes. At r18 the source interpretation remained open; it is resolved below.
@@ -472,9 +472,9 @@ in check_w08_subduction.py; --adapter r2 preserves the former labelled route.
 The solver and its defaults are unchanged. Its original2008_source_exact=False
 continues to mean historical contributor-code equivalence is not claimed.
 
-[Closure evidence](../evidence/w08-subduction-acceptance.json) binds the new
+[Closure evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-subduction-acceptance.json) binds the new
 adapter and the retained reports. It independently recomputes all five numerical
-gates from the selected6/3/1.5km rows: r14+r15 for1a/1b/1c, r14+r16 for2b, r18
+gates (2 °C fine-reference disagreement and 1 °C finest refinement change) from the selected6/3/1.5km rows: r14+r15 for1a/1b/1c, r14+r16 for2b, r18
 for adapted2a. Failed/refused alternative rows are not accepted or erased.
 At Step 4 closure, package bytes matched the final automatic-refinement integration
 record and no solver source changed during closure; no new coupled campaign was
@@ -483,10 +483,13 @@ checks retain their previously recorded evidence. Subsequent
 [magmatism](W08_JOINED.md#w08-step-5-finite-source-magmatism) and [joined workflow](W08_JOINED.md) results retain
 their own scope; Step-4 closure alone does not establish the combined route.
 
-Closure checks:3 focused adapter/evidence/driver tests PASS in1.261s, including
-one small h24 analytic-flow driver invocation (not a convergence campaign).
-The required static coding-safety checker passes13 maps/41 paths; its31 tests
-complete in0.115s with one environmental skip. No full coupled rerun, plots,
+Snapshot closure checks ran 3 focused adapter/evidence/driver tests including
+one small h24 analytic-flow driver invocation (not a convergence campaign) and the
+then-active static coding-safety checker (retired in #111). In the live test suite
+after retiring `tectonics/evidence/` in #111, `test_w08_subduction_acceptance.py`
+retains the `w08_subduction_r3.json` adapter gate and the small `1a --spacing 24`
+driver invocation (`result['refinement'] == {}`); **no executable test covers the
+five-case 1.5 km comparisons until `I07`/`I11`**. No full coupled rerun, plots,
 installation, commit or push was performed for this source-only closure.
 
 ## Papers and software checked

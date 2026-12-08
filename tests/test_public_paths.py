@@ -1,4 +1,4 @@
-"""Synthetic privacy checks and a read-only scan of current public evidence."""
+"""Synthetic privacy checks for the read-only public-path guard."""
 from __future__ import annotations
 
 import contextlib
@@ -20,7 +20,7 @@ class SyntheticPublicPathTests(unittest.TestCase):
         for relative in guard.SCAN_ROOTS:
             (self.root / relative).mkdir(parents=True)
 
-    def write(self, text, relative='tectonics/evidence/example.json'):
+    def write(self, text, relative='tectonics/cases/example.json'):
         path = self.root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding='utf-8')
@@ -65,15 +65,16 @@ class SyntheticPublicPathTests(unittest.TestCase):
         path = self.write('plain text\nC:/Users/SyntheticExample/private/result\n')
         before = path.read_bytes()
         self.assertEqual(guard.check(self.root), [
-            'tectonics/evidence/example.json:2: personal home path; '
+            'tectonics/cases/example.json:2: personal home path; '
             'use LOCAL_USER for the username'])
         self.assertEqual(path.read_bytes(), before)
 
     def test_scan_covers_nested_supported_text_extensions_only(self):
         for suffix in ('.json', '.MD', '.log', '.txt'):
             self.write('/home/SyntheticExample/result', 'tectonics/docs/nested/file' + suffix)
-        self.write('/home/SyntheticExample/result', 'tectonics/docs/ignored.png')
-        self.assertEqual(len(guard.check(self.root)), 4)
+        self.write('/home/SyntheticExample/result', 'tectonics/cases/nested/file.json')
+        self.write('/home/SyntheticExample/result', 'tectonics/docs/figures/ignored.png')
+        self.assertEqual(len(guard.check(self.root)), 5)
 
     def test_missing_expected_root_is_visible_failure(self):
         (self.root / 'tectonics/docs').rmdir()
@@ -90,16 +91,16 @@ class SyntheticPublicPathTests(unittest.TestCase):
                                                   'use LOCAL_USER for the username'])
 
     def test_inaccessible_root_is_visible_without_exception_path(self):
-        error = PermissionError(13, 'denied', str(self.root / 'tectonics/evidence'))
+        error = PermissionError(13, 'denied', str(self.root / 'tectonics/cases'))
         with patch.object(guard.os, 'scandir', side_effect=error):
-            with self.assertRaisesRegex(guard.ScanError, '^tectonics/evidence:0:'):
+            with self.assertRaisesRegex(guard.ScanError, '^tectonics/cases:0:'):
                 guard.check(self.root)
 
     def test_unreadable_file_is_visible_without_exception_content(self):
         self.write('safe')
         with patch.object(Path, 'open', side_effect=PermissionError('SyntheticSecret')):
             with self.assertRaisesRegex(guard.ScanError,
-                                        '^tectonics/evidence/example.json:0: text file unreadable'):
+                                        '^tectonics/cases/example.json:0: text file unreadable'):
                 guard.check(self.root)
 
     def test_invalid_utf8_fails_instead_of_skipping_text(self):
@@ -122,11 +123,6 @@ class SyntheticPublicPathTests(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             self.assertEqual(guard.main(['--root', str(self.root)]), 0)
         self.assertTrue(output.getvalue().startswith('PASS:'))
-
-
-class CurrentEvidenceTests(unittest.TestCase):
-    def test_current_public_evidence_has_no_personal_home_paths(self):
-        self.assertEqual(guard.check(Path(__file__).resolve().parents[1]), [])
 
 
 if __name__ == '__main__':

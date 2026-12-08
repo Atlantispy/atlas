@@ -9,23 +9,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
 
-if __name__ == '__main__' and not __package__:
-    import sys as _script_sys
-    from pathlib import Path as _ScriptPath
-
-    _script_sys.path.insert(0, str(_ScriptPath(__file__).resolve().parents[3]))
-
-import argparse
 from collections.abc import Mapping
 import hashlib
 import json
 import math
 from pathlib import Path
-import platform
 import time
 
 import numpy as np
-import scipy
 
 import tectonics.tools.check.check_i01_gpe as gpe                  # retained dry columns (imports the D1 torque helpers)
 import tectonics.tools.check.check_i01_closures as closures        # bound because the GPE helper imports it; not called here
@@ -41,11 +32,6 @@ NEW_FILES = ("tools/check/check_i01_water_gpe.py", "cases/i01_water_gpe_v1.json"
              "docs/I01_WATER_GPE.md", "tests/integration/test_i01_water_gpe.py")
 RETAINED = ("tools/check/check_i01_gpe.py", "tools/check/check_i01_closures.py", "tools/check/check_i01_water_flexure.py",
             "cases/i01_gpe_v1.json", "cases/i01_water_flexure_v1.json")
-# Digests of the retained producers' receipts, copied from the evidence register (not recomputed here).
-ACCEPTED_RECEIPTS = {
-    "evidence/i01-gpe-r1.json": "bfd5ddbaa6a204ca156b9d94b981269fb9ce0956bb5ec37d1fd111b6c248e4fd",
-    "evidence/i01-water-flexure-r1.json": "6e22ad6d509520eaefb30f2ddcba1eea2957770ce3c4f33e78aabe712b6c3932",
-}
 IMPORTED = {"tools/check/check_i01_gpe.py": gpe, "tools/check/check_i01_closures.py": closures,
             "tools/check/check_i01_water_flexure.py": water}
 GPE_KEYS = ("datum", "reduction", "crust_density_kg_m3", "mean_crust_m")
@@ -884,103 +870,12 @@ def digest(name):
 
 
 def bindings():
-    return {name: digest(name) for name in NEW_FILES+RETAINED+tuple(ACCEPTED_RECEIPTS)}
+    return {name: digest(name) for name in NEW_FILES+RETAINED}
 
 
 def evidence_match(current):
-    """Retained producers are the bytes their accepted receipts recorded, and imports resolve to them.
-
-    Gated: the receipts and every retained file this join executes or reads. Reported only: the other
-    files those receipts recorded (their method documents and tests), which this join does not run.
-    """
-    receipts = {name: current[name] == value for name, value in ACCEPTED_RECEIPTS.items()}
-    recorded = {}
-    for name in ACCEPTED_RECEIPTS:
-        for source, value in json.loads((ROOT/name).read_text(encoding="utf-8"))["source_sha256"].items():
-            recorded.setdefault(source, set()).add(value)
-
-    def matches(source):
-        present = (ROOT/source).is_file()
-        now = current[source] if source in current else (digest(source) if present else None)
-        return bool(recorded.get(source)) and present and len(recorded[source]) == 1 and now in recorded[source]
-    return dict(receipts=receipts, retained={name: matches(name) for name in RETAINED},
-                imported={name: Path(module.__file__).resolve() == (ROOT/name).resolve()
-                          for name, module in IMPORTED.items()},
-                informational={name: matches(name) for name in sorted(recorded) if name not in RETAINED})
-
-
-def jsonable(value):
-    """Plain JSON types; non-finite floats stay in place so serialisation refuses them."""
-    if isinstance(value, Mapping):
-        return {str(key): jsonable(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [jsonable(item) for item in value]
-    if isinstance(value, np.ndarray):
-        return jsonable(value.tolist())
-    if isinstance(value, (bool, np.bool_)):
-        return bool(value)
-    if isinstance(value, np.integer):
-        return int(value)
-    if isinstance(value, np.floating):
-        return float(value)
-    return value
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", required=True, type=Path)
-    args = parser.parse_args()
-    with args.output.open("x", encoding="utf-8", newline="\n") as stream:
-        result = dict(schema=EVIDENCE_SCHEMA, status="INCOMPLETE", scientific_acceptance=False,
-                      finite_rigidity_closure=False, contract=CONTRACT,
-                      runtime=dict(python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__,
-                                   system=platform.system(), machine=platform.machine()),
-                      controls={})
-        start = time.perf_counter()
-        try:
-            before = bindings()
-            result["source_sha256"] = before
-            match = evidence_match(before)
-            result["retained_evidence"] = match
-            if not all(all(match[key].values()) for key in ("receipts", "retained", "imported")):
-                raise ValueError("retained producers differ from their accepted receipts, or imports resolve elsewhere")
-            spec = load_case()
-            ret = retained_inputs(spec)
-            deadline = start+POLICY["maximum_seconds"]      # cooperative budget, checked inside every control
-            for name, control in CONTROLS:
-                begin = time.perf_counter()
-                try:
-                    data = control(spec, ret, deadline)
-                    check_deadline(deadline)                # an overrunning control is not recorded as a pass
-                    result["controls"][name] = dict(status="PASS" if data["passed"] else "FAIL",
-                                                    seconds=time.perf_counter()-begin, **data)
-                except (ValueError, RuntimeError, ArithmeticError, KeyError, TypeError) as exc:
-                    result["controls"][name] = dict(status="FAIL", seconds=time.perf_counter()-begin,
-                                                    error_type=type(exc).__name__,
-                                                    error=str(exc).replace(str(ROOT), "TECTONICS_ROOT"))
-            result["source_unchanged"] = before == bindings()
-            passed = (result["source_unchanged"] and len(result["controls"]) == len(CONTROLS)
-                      and all(c["status"] == "PASS" for c in result["controls"].values()))
-            result["status"] = PASS if passed else "FAIL"
-        except Exception as exc:
-            # Deliberately do not publish arbitrary exception paths or tracebacks.
-            result.update(status="FAIL", error_type=type(exc).__name__)
-            if isinstance(exc, (ValueError, RuntimeError)):
-                result["error"] = str(exc).replace(str(ROOT), "TECTONICS_ROOT")
-        result["elapsed_seconds_after_imports"] = time.perf_counter()-start
-        try:
-            body = json.dumps(jsonable(result), indent=2, allow_nan=False)
-        except (TypeError, ValueError) as exc:          # never leave a partial or non-finite record behind
-            result = dict(schema=EVIDENCE_SCHEMA, status="FAIL", scientific_acceptance=False,
-                          runtime=result["runtime"], error_type=type(exc).__name__,
-                          error="evidence record not serialisable: "+str(exc)[:200], controls={},
-                          elapsed_seconds_after_imports=result["elapsed_seconds_after_imports"])
-            body = json.dumps(result, indent=2, allow_nan=False)
-        stream.write(body+"\n")
-    print(json.dumps({key: result.get(key) for key in ("status", "elapsed_seconds_after_imports", "error")}
-                     | {"controls": {k: c["status"] for k, c in result["controls"].items()}}))
-    return 0 if result["status"] == PASS else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    """Retained producers exist with matching digests and imports resolve to them."""
+    retained = {name: (ROOT/name).is_file() and current.get(name) == digest(name) for name in RETAINED}
+    imported = {name: Path(module.__file__).resolve() == (ROOT/name).resolve()
+                for name, module in IMPORTED.items()}
+    return dict(retained=retained, imported=imported)

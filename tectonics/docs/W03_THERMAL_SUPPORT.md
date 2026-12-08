@@ -180,7 +180,7 @@ before scaling and distinct epochs collapsing to equal ages against ancient
 starts now refuse. Conservative leading-transient underflow remains documented;
 no physical minimum age or tolerance was invented.
 
-[Raw support comparison](../evidence/w03-support-timing.json) uses 2,048 columns,
+[Raw support comparison](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w03-support-timing.json) uses 2,048 columns,
 256 sampled true means, warm-up and three alternating pairs. Sampled depth
 integration 45.518000 ms versus direct integral 0.934000 ms saves 44.584000 ms
 (97.948064%); unchanged reference temperatures are reused in the sampled arm.

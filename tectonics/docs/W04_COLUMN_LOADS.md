@@ -149,7 +149,7 @@ refusals, immutability, source/runtime, cancellation/admission and real cache
 invalidation remain. Review repaired intermediate underflow using checked
 products/quotients with Decimal-backed regressions rather than false zeros.
 
-[Raw load timings](../evidence/w04-load-timing.json) cover 65,536 columns/eight
+[Raw load timings](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w04-load-timing.json) cover 65,536 columns/eight
 phases, three alternating repeats after warm-up, identical immutable snapshots.
 Independent scalar fsum 0.289386600023 s versus batch 0.008304700023 s saves
 0.281081900001 s (97.130240300726%). Shared input construction is separately
@@ -345,7 +345,7 @@ or external cross-solver acceptance, and do not establish finished terrain reali
 
 The 22 September 2026 gate is **PASS_SUPPORTED_STATIONARY_PLANAR_1D_W04** for
 the selected stationary planar 1D W01–W03 route. The original
-[machine result](../evidence/w04-acceptance.json) and
+[machine result](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w04-acceptance.json) and
 [obtained evidence](#obtained-workflow-and-combined-evidence-22-september-2026) retain their source scope;
 this does not accept whole-world terrain, geological calibration or other stages.
 
@@ -403,7 +403,7 @@ cleanup was hardened. Its test then correctly encountered changed-callable refus
 during close rather than the guessed entry message; release passed without
 weakening the source guard.
 
-The [workflow timing record](../evidence/w04-workflow-timing.json) compares four
+The [workflow timing record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w04-workflow-timing.json) compares four
 actual W03 snapshots over 128 columns on a 100 km × 1 km synthetic profile, three
 alternating repetitions after warm comparison. Both include W04 setup/close and
 exclude the same 4.137581199990 s source/surface-input preparation. Separate
@@ -600,7 +600,7 @@ lifetime: output now detaches while both buffers are admitted, with bounded
 exterior hashing. Safe scaling also prevents q/(2K) silently vanishing at extreme
 finite K; q=K=1e308 gives the independent 0.5 m half-line displacement.
 
-[Raw finite timings](../evidence/w04-finite-timing.json) compare 2,048 cells/400 km,
+[Raw finite timings](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w04-finite-timing.json) compare 2,048 cells/400 km,
 twelve solves/repetition and three alternating pairs, signed synthetic loads.
 Both use the same cell-integrated kernel, all centre/face displacements plus
 three derivatives, validation/admission/immutable outputs. Direct superposition
@@ -836,7 +836,7 @@ reflection, while genuine source/material interfaces stay one-sided. Far-load
 nonzero-underflow checks, construction/factor overlap admission, composed budgets
 and cancellation through fresh/cache/mesh paths were corrected.
 
-[Raw factor-reuse timings](../evidence/w04-variable-timing.json) compare twelve
+[Raw factor-reuse timings](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w04-variable-timing.json) compare twelve
 changing loads over 512 cells/400 km/three Te regions (1/2/4 km), three alternating
 repetitions. Both include cold preparation, refinement/validation/diagnostics/
 admission/output/close after the same native warm-up. Rebuild median

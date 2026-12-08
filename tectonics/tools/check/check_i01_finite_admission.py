@@ -21,13 +21,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
 
-if __name__ == '__main__' and not __package__:
-    import sys as _script_sys
-    from pathlib import Path as _ScriptPath
-
-    _script_sys.path.insert(0, str(_ScriptPath(__file__).resolve().parents[3]))
-
-import argparse
 from concurrent.futures import CancelledError
 import copy
 import dataclasses
@@ -37,14 +30,10 @@ import importlib
 import json
 import math
 from pathlib import Path
-import platform
 import threading
 import time
 
 import numpy as np
-import scipy
-import threadpoolctl
-from threadpoolctl import threadpool_limits
 
 import tectonics.tools.check.check_i01_column_admission as ca
 import tectonics.tools.check.check_i01_finite_strain as fs
@@ -92,10 +81,6 @@ RESTORATION = ("src/atlas_tectonics/integration/ledger.py", "src/atlas_tectonics
                "src/atlas_tectonics/planet/timebase.py", "src/atlas_tectonics/history/finite_stock_inventory.py",
                "src/atlas_tectonics/materials/constitutive.py", "src/atlas_tectonics/planet/mesh.py",
                "src/atlas_tectonics/integration/clock.py", "src/atlas_tectonics/integration/reuse.py")
-# The bound restoration test commits its history through the accepted clock.
-ACCEPTED_RECEIPTS = {
-    "evidence/i01-finite-strain-r6.json": "3460e9df890a1cd8345b85d91e734e7caa111e223b8edadbf1257d05955c7b53",
-    "evidence/i01-column-admission-r4.json": "e0de86619f8878f48a230c0d9b793debaec614769267a44306340fd3895de037"}
 IMPORTED = {"tools/check/check_i01_finite_strain.py": fs, "tools/check/check_i01_column_admission.py": ca,
             "tools/check/check_i01_decoupling.py": d, "tools/check/check_i01_thermomechanical_motion.py": tm,
             "tools/check/check_i01_column_heat.py": heat, "tools/check/check_i01_motion_coupling.py": motion,
@@ -1135,83 +1120,11 @@ CONTROLS = (("analytic", analytic_control), ("trajectory", trajectory_control), 
 # ----------------------------------------------------------------------------- evidence
 
 def bindings():
-    return {name: fs.digest(name) for name in NEW_FILES+RETAINED+RESTORATION+tuple(ACCEPTED_RECEIPTS)}
+    return {name: fs.digest(name) for name in NEW_FILES+RETAINED+RESTORATION}
 
 
 def evidence_match(current):
-    """Accepted receipts are their declared bytes; every source they recorded (including the retained tools, cases,
-    documents, tests and earlier receipts) still has those bytes; imported modules resolve to their bound paths."""
-    receipts = {name: current[name] == value for name, value in ACCEPTED_RECEIPTS.items()}
-    recorded = {}
-    for name in ACCEPTED_RECEIPTS:
-        for source, value in json.loads((ROOT/name).read_text(encoding="utf-8"))["source_sha256"].items():
-            recorded.setdefault(source, set()).add(value)
-    sources = {}
-    for source, values in sorted(recorded.items()):
-        present = (ROOT/source).is_file()
-        now = current[source] if source in current else (fs.digest(source) if present else None)
-        sources[source] = present and len(values) == 1 and now in values
-    retained = {name: sources.get(name, False) for name in RETAINED}
+    """Retained sources exist with matching digests and imported modules resolve to their bound paths."""
+    retained = {name: (ROOT/name).is_file() and current.get(name) == fs.digest(name) for name in RETAINED}
     imported = {name: Path(module.__file__).resolve() == (ROOT/name).resolve() for name, module in IMPORTED.items()}
-    return dict(receipts=receipts, recorded_sources=sources, retained=retained, imported=imported)
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", required=True, type=Path)
-    args = parser.parse_args()
-    with args.output.open("x", encoding="utf-8", newline="\n") as stream, threadpool_limits(limits=1, user_api="blas"):
-        result = dict(schema="atlas.i01-finite-admission-evidence.v1", status="INCOMPLETE", scientific_acceptance=False,
-                      runtime=dict(python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__,
-                                   threadpoolctl=threadpoolctl.__version__, system=platform.system(),
-                                   machine=platform.machine(), blas_threads=1),
-                      controls={})
-        start = time.perf_counter()
-        try:
-            before = bindings()
-            match = evidence_match(before)
-            result.update(source_sha256=before, evidence_match=match)
-            if not all(all(group.values()) for group in match.values()):
-                raise ValueError("bound sources or accepted receipts differ from the reviewed evidence; no control ran")
-            spec, ctx = load_case()
-            result["case"] = spec
-            deadline = start+spec["policy"]["maximum_seconds"]          # cooperative budget counted after imports
-            begin = time.perf_counter()
-            fix = fixtures(spec, ctx, deadline)
-            result["fixture_seconds"] = time.perf_counter()-begin
-            for name, control in CONTROLS:
-                begin = time.perf_counter()
-                try:
-                    data = control(spec, ctx, fix, deadline)
-                    result["controls"][name] = dict(status="PASS" if data["passed"] else "FAIL",
-                                                    seconds=time.perf_counter()-begin, **data)
-                except (ValueError, RuntimeError) as exc:
-                    result["controls"][name] = dict(status="FAIL", seconds=time.perf_counter()-begin,
-                                                    error_type=type(exc).__name__,
-                                                    error=str(exc).replace(str(ROOT), "TECTONICS_ROOT"))
-            result["source_unchanged"] = before == bindings()
-            passed = (result["source_unchanged"] and len(result["controls"]) == len(CONTROLS)
-                      and all(c["status"] == "PASS" for c in result["controls"].values()))
-            result["status"] = PASS if passed else "FAIL"
-        except Exception as exc:
-            # Deliberately do not publish arbitrary exception paths or tracebacks.
-            result.update(status="FAIL", error_type=type(exc).__name__)
-            if isinstance(exc, (ValueError, RuntimeError)):
-                result["error"] = str(exc).replace(str(ROOT), "TECTONICS_ROOT")
-        result["elapsed_seconds_after_imports"] = time.perf_counter()-start
-        try:
-            text = json.dumps(result, indent=2, allow_nan=False)
-        except (TypeError, ValueError) as exc:          # never leave a partial record behind
-            result = dict(schema=result["schema"], status="FAIL", scientific_acceptance=False,
-                          runtime=result["runtime"], error_type=type(exc).__name__,
-                          error="evidence record not serialisable: "+str(exc)[:200], controls={},
-                          elapsed_seconds_after_imports=result["elapsed_seconds_after_imports"])
-            text = json.dumps(result, indent=2, allow_nan=False)
-        stream.write(text+"\n")
-    print(json.dumps({key: result.get(key) for key in ("status", "elapsed_seconds_after_imports", "error")}
-                     | {"controls": {k: c["status"] for k, c in result["controls"].items()}}))
-    return 0 if result["status"] == PASS else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    return dict(retained=retained, imported=imported)

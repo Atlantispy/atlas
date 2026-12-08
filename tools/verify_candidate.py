@@ -14,8 +14,8 @@ Steps (each recorded in the summary JSON; the exit code is 0 only when every req
    the tree and not under ``.atlas-dev/``; the combined patch names exactly the paths the chain changes; optional
    ``--forbid-paths FILE`` (one path per line) and ``--expect-paths FILE`` (the exact changed-path list);
 4. static checks in the combined tree: tools/check_public_paths.py,
-   its tests (tests/test_public_paths.py, test_current_evidence.py) and the default
-   tools/check_before_commit.py, which runs check_current_evidence.py on Git-normalised candidate bytes;
+   its tests (tests/test_public_paths.py) and the default
+   tools/check_before_commit.py, which runs test_digest_line_endings.py on Git-normalised candidate bytes;
 5. a test tier through run_tests_parallel.py: ``quick`` (registered slow tests omitted), ``full``, ``impact``
    (the candidate is committed in the scratch clone and test_impact.py selects BASE..HEAD from ``--impact-map``;
    selected units run one per fresh process, as recorded; everything when the selector says so; the
@@ -43,7 +43,6 @@ HERE = Path(__file__).resolve().parent
 STATIC = (
     ('check_public_paths', ['tools/check_public_paths.py']),
     ('test_public_paths', ['-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_public_paths.py']),
-    ('test_current_evidence', ['-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_current_evidence.py']),
     ('check_before_commit', ['tools/check_before_commit.py']),
 )
 
@@ -199,8 +198,10 @@ def main(argv=None):
         changed = [line for line in git(combined, 'diff', '--name-only', '--cached', base).splitlines() if line]
         for path in changed:
             full = combined/path
-            if full.is_file() and b'\r' in full.read_bytes():
-                problems.append('CR byte in a changed file: ' + path)
+            if full.is_file():
+                data = full.read_bytes()
+                if b'\r' in data and b'\0' not in data[:8192]:
+                    problems.append('CR byte in a changed file: ' + path)
         if args.combined and args.chain:
             chain_changed = set(git(clone, 'diff', '--name-only', '--cached', base).splitlines()) - {''}
             named = set(patch_paths(Path(args.combined).read_bytes()))

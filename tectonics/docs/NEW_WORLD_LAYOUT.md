@@ -650,7 +650,7 @@ existing initial world; `assess_motion` can also assess a separately calculated
 candidate. Fractions derive from Euler zero crossings; the mean obliquity is a
 length-weighted midpoint approximation, not a subdivision-invariant statistic.
 The measured normal and shear distributions are descriptive, not a calibration.
-The r2 receipt is historical in the [evidence register](../../docs/CURRENT_EVIDENCE.md)
+The r2 receipt is historical in the [archived evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
 because some project/session and integration dependencies changed. Focused
 fit/frame, assessment and affected integration controls passed at their recorded
 scope; no rerun, Linux coverage or full physical validation is implied.
@@ -711,7 +711,7 @@ independence assumption, p-value or universal realism score.
 
 #### First matched checkpoint: retained seed 42
 
-[The historical comparison](../evidence/boundary-kinematics-r1.json) measured the
+[The historical comparison](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/boundary-kinematics-r1.json) measured the
 existing 13-plate, 1,024-support-cell development world and the paused prototype
 against PB2002 development. Both use the **original saved rotations**. Only
 prototype vertex positions were transferred by matching native vertex IDs; no
@@ -749,11 +749,11 @@ Replay from the repository root with the scientific environment, choosing a
 **new** output path (the tool refuses overwrite):
 
 ```text
-python -B tectonics/tools/assess_boundary_kinematics.py --input tectonics/evidence/boundary-input-original-r1.json --input tectonics/evidence/boundary-input-prototype-r1.json --reference development --run-id B1-retained-input-replay --report NEW-REPORT.json
+python -B tectonics/tools/assess_boundary_kinematics.py --input tectonics/cases/boundary-input-original-r1.json --input tectonics/cases/boundary-input-prototype-r1.json --reference development --run-id B1-retained-input-replay --report NEW-REPORT.json
 ```
 
 The input hashes, tool hash, protocol and reference identities are recorded.
-The [evidence register](../../docs/CURRENT_EVIDENCE.md) checks tool/input bindings;
+The retired [archived evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md) recorded historical tool/input bindings;
 runtime versions are metadata, not a native-binary or transitive-source seal.
 The supplied 25 September Claude baseline used a different world identity and is
 not treated as the numerical baseline for this same-seed comparison. No withheld
@@ -773,9 +773,10 @@ component-retention addition passed in 4.804 seconds (overlapping tests, not 37
 unique tests). No full simulation or existing acceptance campaign is
 rerun for this measurement tool.
 
-At the original B1 capture, `tools/check_current_evidence.py` passed (two current,
+At the original B1 capture, `tools/check_current_evidence.py` (retired in #111
+with `tectonics/evidence/`) passed (two current,
 nine historical, one superseded); its checked-in-register test passed in 0.083 s.
-Those counts describe that snapshot; the maintained register owns current status.
+Those counts describe that historical snapshot.
 The then-required coding-safety check (retired in #111) passed (13 maps/41 paths); its
 suite had 30 passes and one existing Windows privilege skip in 0.123 s. The public-path
 scan passes and its 14 tests pass in 0.756 s. These are source/publication checks,

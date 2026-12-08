@@ -1524,10 +1524,10 @@ These entries were written without a version and shipped by the `v0.1.0.dev51` t
   identifiers, the full partition and all 2,016 ordered supports matched.
 - The fresh diagnostic chain passed all eight steps on the Unit 4 baseline. Six admitted heat workers
   computed all 5,315 faces and exited cleanly without fallback.
-- Retained the [bounded i02 timing rerun](tectonics/evidence/i02-workflow-timing-r13.json) as historical
-  evidence for `dcc1fc4`. Runtime cleanup changed 22 i02 timing bindings. The evidence register records
+- Retained the [bounded i02 timing rerun](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i02-workflow-timing-r13.json) as historical
+  evidence for `dcc1fc4`. Runtime cleanup changed 22 i02 timing bindings. The retired evidence register recorded
   their historical scope.
-- Retained the [clean Windows installation](tectonics/evidence/environment-install-r2.json) as
+- Retained the [clean Windows installation](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/environment-install-r2.json) as
   historical evidence for `dcc1fc4`. The install included gmpy2 2.3.2.
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.

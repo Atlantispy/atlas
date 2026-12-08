@@ -652,8 +652,8 @@ and no output was fitted.
 
 ## 10. Results
 
-The bounded controls and their limits are recorded in the [basal closure receipt](../evidence/i01-basal-closure-r1.json)
-and [evidence register](../../docs/CURRENT_EVIDENCE.md). The receipt is historical after
+The bounded controls and their limits were recorded in the [basal closure receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-basal-closure-r1.json)
+and [archived evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md). The receipt is historical after
 method-prose changes; it has not been recaptured or extended into I07 acceptance.
 
 ## 11. Remaining work and blocked parts

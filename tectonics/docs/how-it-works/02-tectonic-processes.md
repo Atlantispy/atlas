@@ -14,8 +14,9 @@ belongs to the corresponding modules; receiving modules apply tectonic outputs t
 their own state.
 
 The linked numerical receipts describe their original source/runtime snapshots.
-W01–W12 numerical receipts are outside the initial
-[current-evidence register](../../../docs/CURRENT_EVIDENCE.md); they are not current
+W01–W12 numerical receipts and the
+[archived evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+were retired from this branch in #111; they are not current
 code acceptance. This guide-writing pass ran no simulations. Read
 [current state](../../../docs/CURRENT_STATE.md) for present status; a historical
 document's “next step” or “complete” wording does not override it.
@@ -192,7 +193,7 @@ The [W06 workflow](../../src/atlas_tectonics/w06_workflow.py) supports constant
 spreading, staged spreading and inherited-margin cooling as separate scenarios.
 It validates a contiguous saved output sequence and restores the newest required
 payload. [Workflow tests](../../tests/test_w06_workflow.py) and the
-[workflow receipt](../../evidence/w06-workflow-acceptance.json) check all three
+[workflow receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-workflow-acceptance.json) check all three
 routes and recovery without repeated thermal calculation. A shared interface
 does not merge their footprints or grant duplicate access to a finite reservoir.
 
@@ -296,7 +297,7 @@ automatically provide more frequent mechanical feedback.
 Optional thermal buoyancy supplies one total gravitational force; the pressure
 reference is removed only by the mechanical solver. Inventory density remains
 separate. [Interval tests](../../tests/test_w07_thermomechanical.py) and the
-[active-coupling receipt](../../evidence/w07-active-coupling-r3.json) distinguish
+[active-coupling receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w07-active-coupling-r3.json) distinguish
 temperature-sensitive response from stationary conduction and test translated
 coordinates, balances and refinement. Rectangle transport currently requires
 uniform physical motion; the bridge refuses evolving fixed-damage rheology because
@@ -315,7 +316,7 @@ This follows the physical/mesh distinction in
 Atlas advances surface and material inventory together, checks element orientation
 and independently integrates face fluxes. Weak finite-element incompressibility
 does not mean zero divergence at every point. [Surface tests](../../tests/test_w07_free_surface.py)
-and [relaxation evidence](../../evidence/w07-surface.json) compare a small sinusoidal
+and [relaxation evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w07-surface.json) compare a small sinusoidal
 surface with an independently derived finite-depth decay rate and refine space
 and time. The supported surface route remains homogeneous and isothermal;
 moving heterogeneous thermal fields require another compatible transfer.
@@ -340,7 +341,7 @@ three assembled routes are steady mechanics, homogeneous closed-box thermal
 evolution with explicitly constant viscosity, and homogeneous moving surface.
 Lower-level nonlinear thermal capability does not silently extend that assembled
 thermal route. [Workflow tests](../../tests/test_w07_workflow.py) and
-[evidence](../../evidence/w07-workflow.json) cover those joins and exact recovery.
+[evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w07-workflow.json) cover those joins and exact recovery.
 Unsupported mixtures, spherical sections and incompatible evolved columns remain
 integration gaps.
 
@@ -384,7 +385,7 @@ cropped material. Optional specific enthalpy in J/kg remains explicitly unknown
 when absent. The [support bridge](../../src/atlas_tectonics/shortening_support.py)
 turns changed column weight into one W04/W05 flexural response; it does not model
 compressional buckling. [Shortening tests](../../tests/test_w08_shortening.py) and
-[evidence](../../evidence/w08-shortening-r2.json) check finite maps, volume, heat,
+[evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-shortening-r2.json) check finite maps, volume, heat,
 exterior stocks and independent support.
 
 Transform and oblique motion retain both horizontal components. Three implemented
@@ -400,7 +401,7 @@ triangle. Straight-fault opening needs a different creation/deformation closure.
 Exact polygon intersections allocate conserved parcels to receiving regions and
 their exterior. Endpoint exchange accounts describe origin and destination, not
 every intermediate crossing. [Transform tests](../../tests/test_w08_transform.py)
-and [receipt](../../evidence/w08-transform.json) check shear, rotation, frame changes,
+and [receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-transform.json) check shear, rotation, frame changes,
 finite maps and accounts. [SciPy's matrix exponential](https://docs.scipy.org/doc/scipy/reference/generated/scipy.linalg.expm.html)
 is an actual numerical dependency; GPlates comparisons in the method record are
 references, not an executed Atlas dependency.
@@ -427,7 +428,7 @@ Supplied boundary work in joules and gravitational potential-energy change remai
 separate. Their difference is not automatically converted into heat. The
 [underthrust tests](../../tests/test_underthrust.py),
 [method/source discussion](../W08_SHORTENING.md#prescribed-collision-and-underthrusting) and
-[receipt](../../evidence/underthrust-r1.json) cover exact maps, side preservation,
+[receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/underthrust-r1.json) cover exact maps, side preservation,
 path occupancy and finite accounts. This is a structural motion model, not a
 self-consistent collision dynamics calculation.
 
@@ -512,9 +513,12 @@ is not confined to the diagnostic box. It is not a certified error bound or an
 automatic route for every case.
 
 [Refinement tests](../../tests/test_w08_subduction_refinement.py),
-[acceptance tests](../../tests/test_w08_subduction_acceptance.py) and the
-[closure receipt](../../evidence/w08-subduction-acceptance.json) bind the retained
-five-case comparisons, including the adapted diffusion-creep case. These are
+[acceptance tests](../../tests/test_w08_subduction_acceptance.py) and the historical
+[closure receipt at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-subduction-acceptance.json) record the retained
+five-case 2 °C / 1 °C comparisons, including the adapted diffusion-creep case. The
+live acceptance tests check the `w08_subduction_r3.json` adapter gate and a small
+`1a --spacing 24` analytic driver check (`result['refinement'] == {}`); **no
+executable test covers the five-case 1.5 km comparisons until `I07`/`I11`**. These are
 historical snapshot results, separate from the held, incomplete R4.4 campaign.
 They establish neither present-code acceptance nor empirical validity for every
 natural subduction zone.
@@ -626,7 +630,7 @@ that parcels are disjoint runs every time. A stock and its spatial view are the 
 networks, steady wedge diagnostics, explicit host replacement and heat-paid melting
 remain separate component operations rather than arbitrary joined transient
 histories. [Workflow tests](../../tests/test_w08_workflow.py) and the
-[joined receipt](../../evidence/w08-joined.json) test regime transitions, conserved
+[joined receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-joined.json) test regime transitions, conserved
 stocks, interruption before/after commit and recovery without repeated transfers.
 
 The later [evolving-mechanics interface](../../src/atlas_tectonics/evolving_mechanics.py)

@@ -2,7 +2,7 @@
 
 The linked reports are redacted historical public copies. Publication changed
 personal paths and report digests, not the recorded measurements or scientific
-source/runtime identities; the [redaction record](../evidence/public-path-redaction-r1.json)
+source/runtime identities; the [redaction record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/public-path-redaction-r1.json)
 retains the boundary.
 
 23 September 2026. Step 5 complete for the routes below;
@@ -14,7 +14,7 @@ implementation language describes that capture, not outstanding Steps 2–5;
 the linked component records and this workflow describe their delivered scope.
 
 Subsequent 23 September dependency repair: surface projection and variable
-flexure now load SciPy lazily. The [review-fix record](../../docs/CURRENT_EVIDENCE.md#23-september-review-of-5ae74dc--reported-failures-resolved-locally)
+flexure now load SciPy lazily. The [review-fix record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#23-september-review-of-5ae74dc--reported-failures-resolved-locally)
 supplies source-scoped focused evidence. The combined report, source-byte comparisons,
 inventory and timings below describe the preceding Step 5 completion snapshot;
 they have not been rebound to the later dependency-only source changes.
@@ -338,7 +338,7 @@ validation, calculation, cap or output format changed.
 
 ### Combined evidence
 
-The [Step 5 completion-snapshot report](../evidence/w07-workflow.json) passed all **five**
+The [Step 5 completion-snapshot report](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w07-workflow.json) passed all **five**
 assembled/reference/timing checks in **63.733 s**, on Windows 11, Python 3.12.14,
 NumPy 2.4.6 and SciPy 1.17.1, with one native thread. Report SHA-256:
 `b21b9b38b18a33f74bd8732a436d54baf449e93c3ac97c9a05e19c69255f460f`.

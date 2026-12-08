@@ -319,8 +319,8 @@ not a completed generator or an accepted separation law.
 
 The matrix and linked specialist methods own the selected equations, control
 results and scientific limits. [Current state](../../docs/CURRENT_STATE.md) owns
-delivery; [current evidence](../../docs/CURRENT_EVIDENCE.md) owns evidence-status
-rules and the register. The table below retains the integration obligations,
+delivery; the [archived evidence guide at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+recorded earlier receipt-status rules before `tectonics/evidence/` left this branch in #111. The table below retains the integration obligations,
 without copying each method's dated test totals or repair narrative.
 
 | Connection and method owner | Obligation that remains with the receiving stage |

@@ -441,22 +441,60 @@ def source_inventory(root: Path) -> dict[str, str]:
     return result
 
 
+class Measurements(unittest.TextTestResult):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.rows = {}
+        self._starts = {}
+
+    def startTest(self, test):
+        self._starts[test.id()] = time.perf_counter()
+        self.rows[test.id()] = {'status': 'INCOMPLETE'}
+        super().startTest(test)
+
+    def stopTest(self, test):
+        row = self.rows[test.id()]
+        if row['status'] == 'INCOMPLETE' and row.get('skipped_subtests'):
+            row['status'] = 'PASS_WITH_SKIPPED_SUBTESTS'
+        row['seconds'] = time.perf_counter() - self._starts.pop(test.id())
+        super().stopTest(test)
+
+    def addSuccess(self, test):
+        row = self.rows[test.id()]
+        row['status'] = 'PASS_WITH_SKIPPED_SUBTESTS' if row.get('skipped_subtests') else 'PASS'
+        super().addSuccess(test)
+
+    def addFailure(self, test, err):
+        self.rows.setdefault(test.id(), {})['status'] = 'FAIL'
+        super().addFailure(test, err)
+
+    def addError(self, test, err):
+        self.rows.setdefault(test.id(), {})['status'] = 'ERROR'
+        super().addError(test, err)
+
+    def addSkip(self, test, reason):
+        self.rows.setdefault(test.id(), {}).update(status='SKIPPED', reason=reason)
+        # unittest sends a skipped subtest without startTest(subtest). Keep its
+        # separate record and disclose the gap on the enclosing successful test.
+        parent = getattr(test, 'test_case', None)
+        if parent is not None and parent.id() in self.rows:
+            self.rows[parent.id()].setdefault('skipped_subtests', []).append(test.id())
+        super().addSkip(test, reason)
+
+    def addSubTest(self, test, subtest, err):
+        if err is not None:
+            status = 'FAIL' if issubclass(err[0], test.failureException) else 'ERROR'
+            if self.rows[test.id()]['status'] != 'ERROR':
+                self.rows[test.id()]['status'] = status
+        super().addSubTest(test, subtest, err)
+
+
 def main() -> int:
-    if sys.argv[1:] == ['--w10']:
-        sys.dont_write_bytecode = True
-        source_inventory(ROOT)
-        sys.path[:0] = [str(ROOT / 'src'), str(ROOT.parent / 'shared' / 'src'), str(ROOT.parent)]
-        from atlas_tectonics.integration import reuse
-        if Path(reuse.__file__).resolve() != ROOT / 'src/atlas_tectonics/integration/reuse.py':
-            raise ValueError('imported tectonics package is not this checkout')
-        sys.path.insert(0,str(ROOT/'tools'/'check'))
-        from check_w10 import main as w10_main
-        return w10_main([])
     allowed = ('--core', '--native', '--acceptance', '--w01', '--w04', '--w05', '--w06',
                *('--' + name for name in FOCUSED_PATTERNS))
     parsed = parse_options(sys.argv[1:])
     if parsed is None:
-        print('Usage: python -I -B tectonics/verify.py [' + ' | '.join((*allowed, '--w10')) + ']'
+        print('Usage: python -I -B tectonics/verify.py [' + ' | '.join(allowed) + ']'
               ' (or [--ci] alone or with one of: ' + ' '.join('--' + n for n in FOCUSED_PATTERNS)
               + '; --quick is an alias for --ci)',
               file=sys.stderr)

@@ -1,7 +1,6 @@
 """Focused I01 breakup-closure tests: exact invariants, analytical feasibility and its preconditions, refusals, the
 regularised-plastic asymptote, retained regime, deadline and quadrature guards, and case guards.
-No world generation, native import or bounded campaign run; two controls are called directly for their new records and
-the CLI is exercised only for exclusive creation.
+No world generation or native import.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 import copy
@@ -9,7 +8,6 @@ import json
 import math
 from pathlib import Path
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
@@ -471,7 +469,9 @@ class CaseTests(unittest.TestCase):
                  (("parallel_plastic", "stress_multiples"), [100.0, 10.0], False),
                  (("parallel_plastic", "stress_multiples"), [0.5, 10.0], False),
                  (("retained", "stretches"), [1.0, 1.6], False),
-                 (("retained", "creep_rate_sensitivity"), [0.5, 0.25], False))
+                 (("retained", "creep_rate_sensitivity"), [0.5, 0.25], False),
+                 (("retained", "velocity_start_m_s"), 0.0, False),
+                 (("retained", "column_force_start_n_m"), -1.0, False))
         for path, value, policy in cases:
             with self.subTest(path=path, value=value):
                 par, pol = copy.deepcopy(PAR), copy.deepcopy(POL)
@@ -486,18 +486,9 @@ class CaseTests(unittest.TestCase):
 
 class BindingTests(unittest.TestCase):
     def test_bound_files_exist_and_imports_resolve(self):
-        for name in b.NEW_FILES+b.RETAINED+(b.FAULT_CASE,)+tuple(b.ACCEPTED_RECEIPTS):
+        for name in b.NEW_FILES+b.RETAINED+(b.FAULT_CASE,):
             self.assertTrue((b.ROOT/name).is_file(), name)
         self.assertTrue(all(b.evidence_match(b.bindings())["imported"].values()))
-
-    def test_cli_refuses_to_overwrite(self):
-        with tempfile.TemporaryDirectory() as folder:
-            existing = Path(folder)/"receipt.json"
-            existing.write_text("{}", encoding="utf-8")
-            argv = ["check_i01_breakup_closure.py", "--output", str(existing)]
-            with mock.patch.object(sys, "argv", argv), self.assertRaises(FileExistsError):
-                b.main()
-            self.assertEqual(existing.read_text(encoding="utf-8"), "{}")
 
 
 if __name__ == "__main__":

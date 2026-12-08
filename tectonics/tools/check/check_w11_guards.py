@@ -26,8 +26,7 @@ def main():
         os.environ[name] = '1'
     root = args.repo/'tectonics'
     sys.path[:0] = [str(root), str(root/'src'), str(root/'tests'), str(root/'tools')]
-    from verify import source_inventory
-    from tectonics.tools.check.check_w10 import Measurements
+    from verify import Measurements, source_inventory
     modules = ['tests.integration.test_source_verification_r4_4',
                'tests.integration.test_execution_reuse.IdentityTests', 'tests.integration.test_foundations',
                'tests.integration.test_w01_workflow.RegionalWorkflowTests.test_cold_restore_and_continuation_match_without_resampling',

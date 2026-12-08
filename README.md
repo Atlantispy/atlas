@@ -153,12 +153,12 @@ Bootstrap refuses an existing environment rather than overwriting it. Changes to
 | --- | --- |
 | [`shared_generator/engine/`](shared_generator/engine/) | Retained shared generator builders, contracts, validators and export tools. |
 | [`development/`](development/) | Public development package, environment/profile declarations and small fixtures. |
-| [`tectonics/`](tectonics/README.md) | Native tectonics package: usage, commands and navigation to scientific methods, tests, tools, cases and source-bound evidence. |
+| [`tectonics/`](tectonics/README.md) | Native tectonics package: usage, commands and navigation to scientific methods, tests, tools and cases (historical [archived evidence at `1542b8d7`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence)). |
 | [`tectonics/optimisation/`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/README.md) | Optimisation methods, plan navigation and retained source selections, being retired from this branch in reviewed groups (#111); the link pins the complete tree. Delivery status remains in current state. |
 | [`desktop/`](desktop/README.md) | Windows Electron build of the Atlas UI and its tectonics backend (unsigned development build; a rebuild needs the UI owner's snapshot, which is not in this repository). |
 | [`tectonics/requirements/`](tectonics/requirements/) | [Windows tectonics environment pins and metadata checks](docs/TECTONICS_ENVIRONMENT.md), distinct from the offline public-component environment and exact native restart identity. |
 | [`tools/`](tools/) and [`tests/`](tests/) | Development entry point, repository checks and focused tooling tests. |
-| [`docs/`](docs/) | [Current state](docs/CURRENT_STATE.md), [coding/dependency map](docs/CODING_SAFETY.md), [repository layout and retirement rules](docs/REPOSITORY_LAYOUT.md), [development workflow](docs/INDEPENDENT_DEVELOPMENT.md), [shared engineering index](docs/SHARED_ENGINEERING.md), [development speed tools](docs/DEVELOPMENT_TOOLS.md) and [current evidence register](docs/CURRENT_EVIDENCE.md), with evidence records. |
+| [`docs/`](docs/) | [Current state](docs/CURRENT_STATE.md), [coding/dependency map](docs/CODING_SAFETY.md), [repository layout and retirement rules](docs/REPOSITORY_LAYOUT.md), [development workflow](docs/INDEPENDENT_DEVELOPMENT.md), [shared engineering index](docs/SHARED_ENGINEERING.md) and [development speed tools](docs/DEVELOPMENT_TOOLS.md) (retired [evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)). |
 | [`CHANGELOG.md`](CHANGELOG.md) | Changes in each tagged version of the tectonics package, newest first. |
 
 ## Development direction

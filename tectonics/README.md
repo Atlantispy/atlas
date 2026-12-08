@@ -181,8 +181,8 @@ are not qualified morphology or geological acceptance.
 | Steady 2-D mechanics | — | `python -I -B tectonics/tools/report/visual_stokes_r4_1.py --output /new/path` |
 | Thermal/composition evolution | — | `python -I -B tectonics/tools/report/visual_thermochemical_r4_2.py --output /new/path` |
 | Variable mechanics | [Execution contract](docs/OPTIMISATION_REFERENCE.md#3cr4-3-execution) | `python -I -B tectonics/tools/report/visual_variable_stokes_r4_3.py --output /new/path` |
-| W05 extension | Motion, load/support and save/reopen/resume historical [record](evidence/w05-acceptance.json) (standalone timing scripts retired) | |
-| W06 spreading | Historical cooling/history/margin/workflow records ([cooling](evidence/w06-cooling-timing.json), [history](evidence/w06-history-timing.json), [margin](evidence/w06-margin-timing.json), [workflow](evidence/w06-workflow-acceptance.json); standalone timing scripts retired) | |
+| W05 extension | Motion, load/support and save/reopen/resume historical [record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w05-acceptance.json) (standalone timing scripts retired) | |
+| W06 spreading | Historical cooling/history/margin/workflow records ([cooling](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-cooling-timing.json), [history](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-history-timing.json), [margin](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-margin-timing.json), [workflow](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-workflow-acceptance.json); standalone timing scripts retired) | |
 | W07 coupling | Thermal/mechanical coupling refinement on a synthetic case: `tectonics/tools/check/check_w07_coupling.py` (no evidence record) | |
 | New-world layout | Fixed small step-2 plate-layout assessment, no fitting or seed retries: `tectonics/tools/check/check_new_world_layout.py` (tested by `tests/test_new_world_layout_report.py`) | |
 
@@ -190,7 +190,7 @@ These cards are not full benchmark campaigns. The timing and diagnostic scripts 
 measurements, not scientific acceptance; each takes the arguments its docstring states. Visuals require the optional
 `visual` extra, inspected outputs and new destinations. The thermal example
 (`tectonics/tools/run/thermochemical_example.py`, recorded in the
-[R4.2 measurements](evidence/3cr4-2-measurements.json)) advances an authored 48×48 box for 40 steps; endpoint velocity is recomputed from
+[R4.2 measurements](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr4-2-measurements.json)) advances an authored 48×48 box for 40 steps; endpoint velocity is recomputed from
 the accepted endpoint, rather than an intermediate stage. This is not calibration.
 
 ### Bounded R4.4 studies
@@ -228,7 +228,7 @@ triplet and not a guarantee of a mature state by the selected terminal time.
 `--seconds` requests a cooperative per-invocation bound. A genuine physical refusal
 needs investigation, not an automatic retry under weaker controls. Successful
 finite-schedule completion means only that the predeclared steps were accepted.
-The [W04 acceptance record](evidence/w04-acceptance.json) also cites
+The [W04 acceptance record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w04-acceptance.json) also cites
 `probe_convection_r4_4.py`, a frozen-temperature resolution study rather than coupled
 benchmark acceptance.
 
@@ -610,10 +610,11 @@ The verifier writes test details to stderr and a new versioned record to stdout.
 It refuses pre-existing local `.pyc` files: `-B` prevents writes, not reads.
 Missing required dependencies block verification rather than silently skipping it.
 [Focused profiles](#focused-regression-selections) do not establish full-suite or
-physical acceptance. Consult [current evidence](../docs/CURRENT_EVIDENCE.md), its
-[register](evidence/current-evidence.json) and [full-suite status](../docs/CURRENT_STATE.md#current-delivery-and-acceptance).
-Dated receipts describe bound sources, workload, runtime and platform; a README
-edit does not refresh them. Original records remain in [`evidence/`](evidence/),
+physical acceptance. Consult the archived [evidence guide](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md), its
+[register](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/current-evidence.json) and [full-suite status](../docs/CURRENT_STATE.md#current-delivery-and-acceptance).
+Dated receipts describe bound sources, workload, runtime and platform; `tectonics/evidence/`
+and `CURRENT_EVIDENCE.md` were retired from this active tree in #111, and historical records
+remain at [`evidence/` at `1542b8d7`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence),
 including the [first delivery](docs/FOUNDATIONS.md#first-remake-evidence-and-limits). Historical optimisation
 ratios are not whole-generator speedups or world-scale forecasts.
 

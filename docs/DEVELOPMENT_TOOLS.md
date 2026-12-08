@@ -43,8 +43,8 @@ python -I -B tectonics/verify.py --ci
 python -I -B tectonics/verify.py --ci --i02
 ```
 
-`--ci` refuses to combine with `--core`, `--native`, `--acceptance`, `--w01`, `--w04`, `--w05`, `--w06` and
-`--w10`; acceptance selections are exact and stay whole. A registry entry whose module the selection covers must name
+`--ci` refuses to combine with `--core`, `--native`, `--acceptance`, `--w01`, `--w04`, `--w05` and
+`--w06`; acceptance selections are exact and stay whole. A registry entry whose module the selection covers must name
 a discovered test or class exactly, or the run refuses as stale; an entry for a module outside the selection is not
 judged. An empty quick partition refuses. The full run, `_checks_passed` (no skips) and the local-bytecode refusal are
 unchanged.
@@ -222,7 +222,7 @@ to SHA-256), `steps`, `completed`, `passed` and `wall_seconds`). Each step recor
 2. no CR byte in a patch or a changed file; patch paths relative and outside `.atlas-dev/`; the combined patch names
    exactly the chain's changed paths; optional `--forbid-paths` and `--expect-paths` lists;
 3. `check_public_paths`, the two focused static-check test modules and the default
-   `check_before_commit`; the latter runs `check_current_evidence` on the Git-normalised candidate export;
+   `check_before_commit`; the latter runs `tectonics/tests/integration/test_digest_line_endings.py` on the Git-normalised candidate export;
 4. one tier through `run_tests_parallel.py`: `quick`, `full`, `impact` or `none`, with `--workers N` (default: CPU
    count minus 2) and `--pattern` (repeatable; default: the candidate's `verify.py` full discovery).
    - `--slow-file` supplies a registry when the candidate tree has none.
@@ -239,9 +239,9 @@ scratch run is created. A completed pass is evidence for those commands only; ev
 `verify.py` gate and is not scientific acceptance.
 
 Tree/byte failures finish as a completed rejection before static execution. Static failures finish as a completed
-rejection before the test tier. The summary retains the actual failure and executed steps. The standalone checkout
-evidence-check invocation is consolidated into the existing mandatory commit guard; its export, checks and I01/I02
-selection are unchanged. Guard and parallel-tier numerical tests remain separate because their import environments,
+rejection before the test tier. The summary retains the actual failure and executed steps. Check-before-commit runs
+its line-ending digest check and default I01/I02 selection on a Git-normalised export (the standalone evidence-register
+check was retired with `tectonics/evidence/` in #111). Guard and parallel-tier numerical tests remain separate because their import environments,
 temporary folders and process isolation differ. No numerical test result is cached or substituted across them.
 
 ## Measured at `30a79e6`

@@ -21,7 +21,7 @@ atlas/
       exact/           exact arithmetic backend, filtered predicates
     tests/             one focused test file per subpackage
     docs/              one page per subpackage: what it is, who calls it
-  tectonics/           src, tests, tools, docs, cases, evidence, reference_data
+  tectonics/           src, tests, tools, docs, cases, reference_data
   <module>/            each later module, named after its science (hydrology/, not c04/)
   tools/               repository-wide tools; tools/runs/ later holds the run launcher and queue
   tests/               tests of the repository-wide tools
@@ -61,10 +61,12 @@ Every new module starts with this; tectonics moves to it in a later rename-only 
   cases/               inputs, one folder per case family
   reference_data/      third-party data, one folder per source
   docs/
+    figures/           documentation plots and figures
     how-it-works/      the reader guide
     methods/           specialist method documents
-  evidence/            sealed and append-only; new records in dated folders (evidence/YYYY-MM/)
 ```
+
+(`tectonics/evidence/` was retired in #111 and archived at [`1542b8d7`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence).)
 
 Group by science stage, never by work-package number or revision. Tests mirror `src`, so a stage's focused
 tests sit in one folder.

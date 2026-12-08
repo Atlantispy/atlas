@@ -105,7 +105,7 @@
     "parallel_plastic": {"exponent": 3.0, "scaled_creep": 1e-4, "stress_multiples": [10.0, 100.0, 1000.0, 10000.0]},
     "decoupling_share": 0.01,
     "hypergeometric_deltas": [0.25, 0.5, 0.8],
-    "retained": {"order": 64, "stretches": [1.0, 1.2, 1.4], "rate_multipliers": [1.0, 10.0, 100.0, 1000.0], "plastic_share_max": 0.1, "creep_rate_sensitivity": [0.25, 0.5]}
+    "retained": {"order": 64, "stretches": [1.0, 1.2, 1.4], "rate_multipliers": [1.0, 10.0, 100.0, 1000.0], "plastic_share_max": 0.1, "creep_rate_sensitivity": [0.25, 0.5], "velocity_start_m_s": 9.236889212108228e-11, "column_force_start_n_m": 15381555393945.887}
   },
   "parameter_provenance": {
     "chain": "H = 100 km is the accepted finite-strain strip thickness; drive 2e13 N/m and drag 5e22 Pa s are the reviewed motion-case values, checked against the retained context at run time; L = 300 km, ell = 600 km and the initial belt share 1/2 are authored",
@@ -113,7 +113,7 @@
     "fixed_neck_width_m": "equals physical_length_m of cases/i01_fault2d_v1.json (authored D2 fixture), read and compared at run time",
     "slender_thickness_m": "authored: a belt 100 times thinner than the control belt, whose sampled n = 5 neck slopes all stay inside the bound; it tests that n > 4 is refused from the asymptotics, not from sampled slopes",
     "parallel_plastic": "authored scaled point law r = k sigma^n + max(sigma - 1, 0) of the retained additive creep plus regularised-plastic form; a mathematical counterexample independent of the mantle fixture, whose coefficients are not extrapolated; not a physical state",
-    "retained": "order 64 is the accepted finite-strain reference order; stretches lie inside the frozen [0.6, 1.4] window; the rate ladder and classification thresholds are authored",
+    "retained": "order 64 is the accepted finite-strain reference order; stretches lie inside the frozen [0.6, 1.4] window; velocity_start_m_s and column_force_start_n_m are the initial finite-strain reference scalars from i01-finite-strain-r6; the rate ladder and classification thresholds are authored",
     "gates": "authored numerical gates frozen before execution; reasons are given in section 9 of the method document; none is a geological constant"
   },
   "acceptance_claim": "Passing demonstrates only the reduced mathematical slice and its refusals: the exact continuum solution of the declared fixed power law with a non-degenerate quadratic minimum is analytically feasible for 2 < n <= 4, the time-stepped chain matches the exact discrete chain at the first detection level, and the other regimes are refused or not established. No resolved connectivity-loss event is certified; general event certification is UNRESOLVED and not implemented. It does not accept generated breakup in any world, brittle rupture, ocean birth or calibration; the retained layered column is classified at sampled states, not run in the chain, and its eventual breakup is unresolved."

@@ -10,25 +10,15 @@ points. No elastic, pore-fluid, healing or large-strain law is represented.
 """
 from __future__ import annotations
 
-if __name__ == '__main__' and not __package__:
-    import sys as _script_sys
-    from pathlib import Path as _ScriptPath
-
-    _script_sys.path.insert(0, str(_ScriptPath(__file__).resolve().parents[3]))
-
-import argparse
 import hashlib
 import json
 import math
 from pathlib import Path
-import platform
 import time
 
 import numpy as np
-import scipy
 from scipy.fft import fft2, ifft2
 from scipy.integrate import solve_ivp
-from threadpoolctl import threadpool_limits
 
 import tectonics.tools.check.check_i01_strength as strength
 
@@ -600,57 +590,3 @@ def bindings():
              Path(strength.__file__), Path(base.__file__), ROOT/"cases/i01_strength_v1.json",
              ROOT/"tests/integration/test_i01_strength.py", ROOT/"tests/integration/test_i01_fault2d.py"]
     return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
-
-
-def reviewed_helpers(current):
-    """Compare imported helper bytes with the hashes their own receipts recorded."""
-    out = {}
-    for receipt in ("evidence/i01-strength-r1.json", "evidence/i01-fault2d-r1.json"):
-        recorded = json.loads((ROOT/receipt).read_text(encoding="utf-8"))["source_sha256"]
-        for path in ("tools/check/check_i01_strength.py", "tools/check/check_i01_fault2d.py"):
-            if path in recorded:
-                out[receipt+":"+path] = recorded[path] == current[path]
-    return out
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", required=True, type=Path)
-    args = parser.parse_args()
-    with args.output.open("x", encoding="utf-8", newline="\n") as stream, threadpool_limits(limits=1, user_api="blas"):
-        result = dict(schema="atlas.i01-thermal-evidence.v1", status="INCOMPLETE", scientific_acceptance=False,
-                      runtime=dict(python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__,
-                                   system=platform.system(), machine=platform.machine(), blas_threads=1),
-                      controls={})
-        start = time.perf_counter()
-        try:
-            before = bindings(); spec = load_case()
-            result.update(source_sha256=before, helper_bytes_match_reviewed_receipts=reviewed_helpers(before), spec=spec)
-            deadline = time.perf_counter()+spec["policy"]["maximum_seconds"]
-            for name, run, timed in CONTROLS:
-                begin = time.perf_counter()
-                try:
-                    data = run(spec, deadline) if timed else run(spec)
-                    result["controls"][name] = dict(status="PASS" if data["passed"] else "FAIL",
-                                                    seconds=time.perf_counter()-begin, **data)
-                except (ValueError, RuntimeError) as exc:
-                    result["controls"][name] = dict(status="FAIL", seconds=time.perf_counter()-begin,
-                                                    error_type=type(exc).__name__, error=str(exc))
-            result["source_unchanged"] = before == bindings()
-            passed = (result["source_unchanged"] and all(result["helper_bytes_match_reviewed_receipts"].values())
-                      and all(c["status"] == "PASS" for c in result["controls"].values()))
-            result["status"] = "PASS_BOUNDED_THERMAL_HISTORY_ONLY" if passed else "FAIL"
-        except Exception as exc:
-            # Deliberately do not publish arbitrary exception paths or tracebacks.
-            result.update(status="FAIL", error_type=type(exc).__name__)
-            if isinstance(exc, (ValueError, RuntimeError)):
-                result["error"] = str(exc).replace(str(ROOT), "TECTONICS_ROOT")
-        result["elapsed_seconds"] = time.perf_counter()-start
-        json.dump(result, stream, indent=2, allow_nan=False); stream.write("\n")
-    print(json.dumps({key: result.get(key) for key in ("status", "elapsed_seconds", "error")}
-                     | {"controls": {k: v["status"] for k, v in result["controls"].items()}}))
-    return 0 if result["status"] == "PASS_BOUNDED_THERMAL_HISTORY_ONLY" else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

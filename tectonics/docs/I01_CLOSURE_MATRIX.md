@@ -14,9 +14,11 @@ mirror is [i01_closure_matrix_v1.json](../cases/i01_closure_matrix_v1.json).
 - **Routes.** G is generated (`coupled_generated_candidate_v1`). P is prescribed or
   reference (`prescribed_history_v1`). X is an explicit required input. P and X never
   satisfy a promised G route.
-- **Evidence.** Names are records in the [evidence register](../evidence/current-evidence.json);
-  each receipt is `tectonics/evidence/<name>.json`. *Current* describes source
-  freshness: the recorded bytes and declared bindings still match. Every cited I01
+- **Evidence.** Historical receipt names refer to archived records in the retired
+  [evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/current-evidence.json)
+  and [`tectonics/evidence/` at `1542b8d7`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence),
+  which left the active tree in #111. *Current* described historical source
+  freshness: the recorded bytes and declared bindings still matched at that snapshot. Every cited I01
   receipt is a bounded control: it records `scientific_acceptance` false or a
   `PASS_BOUNDED_..._ONLY` status. The B1 and New World receipts are descriptive or
   historical. None is generated-world acceptance. The JSON mirror carries the
@@ -52,8 +54,11 @@ mirror is [i01_closure_matrix_v1.json](../cases/i01_closure_matrix_v1.json).
   owns the later `eps_v = 0.01` policy. The old null stays in the frozen case.
   Full lithosphere-event and whole-window certification remain outstanding.
   The frozen `I01_SEPARATION_LAW.md` command lines, and the frozen
-  `cases/i01_closure_matrix_v1.json`, still run the coding-safety checker. That
-  tool was retired with the `engineering/` tree (#111), so those lines are not runnable.
+  `cases/i01_closure_matrix_v1.json`, still reference the coding-safety checker
+  (retired with `engineering/` in #111), and frozen `I01_SEPARATION_DECISION.md`
+  / `I01_SEPARATION_LAW.md` links to `../evidence/i01-basal-closure-r1.json` and
+  `../../docs/CURRENT_EVIDENCE.md` refer to archived receipts at `1542b8d7`, so those
+  frozen lines are not active local targets.
 - **Remaining items** (section 5) have four classes: **MC** missing I01 choice or
   bounded feasibility; **LS** selected, later-stage implementation; **IN** explicit
   input or calibration; **UR** unsupported route or refusal.
@@ -255,7 +260,7 @@ Feedback ownership and exchange rules not repeated here are in
     extensive accounts and failure semantics. Its experimental G25/MAGEMin adapter
     now supplies common-Gibbs phase H/S/V, finite extraction and same-pressure
     receiving. Sixteen analytical tests and the 25.097 s Windows native campaign
-    pass ([retained receipt](../evidence/i01-gibbs-provider-r3.json)); this dry software
+    pass ([retained receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-gibbs-provider-r3.json)); this dry software
     reference is not withheld calibration. The [selected melt route](I01_MELT_ROUTE.md)
     now specifies compatible porous flow, focusing and a solved cooling barrier,
     including its restrictions. The [segregation control](I01_MELT_SEGREGATION.md)
@@ -424,12 +429,12 @@ work. Selection does not certify the later coupled application.
 | ID | Priority | Item | Exact reason | Interim | Builder | Source |
 | --- | --- | --- | --- | --- | --- | --- |
 | MC-01 | Selected; bounded resolved feasibility | Cohesion loss of bonded connectivity with irreversible cohort history; elastic memory retained | [Resolved-strip controls and focused tests](I01_SEPARATION_FEASIBILITY.md) support the choice; full mixed-lithosphere event acceptance still needs the original section 6 comparison and supported physical inputs | Supported strip mechanics; prescribed separation only until full admission | I05, I07; I02/I03 event integration | [selected method](I01_SEPARATION_FEASIBILITY.md); [contract](I01_PHYSICAL_CONTRACT.md) §§4, 8; [elastic memory](I01_ELASTIC_MEMORY.md) |
-| MC-04 | Selected bounded specification | Basal closure of thinning lithosphere: mechanical base condition, incoming temperature or enthalpy and composition, material and domain-volume balance with the moving free surface | [Reviewed specification](I01_BASAL_CLOSURE.md) and [bounded accounts](../evidence/i01-basal-closure-r1.json); independent exact work control. Inflow equals side outflow only at constant domain volume | Closed-strip runtime unchanged; open-base transport and resolved sensitivity remain later work | I05, I07 | [method and sources](I01_BASAL_CLOSURE.md#9-sources) |
+| MC-04 | Selected bounded specification | Basal closure of thinning lithosphere: mechanical base condition, incoming temperature or enthalpy and composition, material and domain-volume balance with the moving free surface | [Reviewed specification](I01_BASAL_CLOSURE.md) and [bounded accounts](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-basal-closure-r1.json); independent exact work control. Inflow equals side outflow only at constant domain volume | Closed-strip runtime unchanged; open-base transport and resolved sensitivity remain later work | I05, I07 | [method and sources](I01_BASAL_CLOSURE.md#9-sources) |
 | MC-02 | Selected; bounded verification | Resolve initiation rather than fit `R(state)` | [Independent analytical route](I01_INITIATION_VERIFICATION.md) verifies gravity-flow, force release versus clamping, and energy ownership. Original archives remain incomplete; I07 needs the full supported case and event tests | Prescribed initiation; declared initial slabs until I07 acceptance | I07 | [decision and sources](I01_INITIATION_DECISION.md); transitions §§6, 10, 11 |
 | MC-05 | Selected; bounded regional feasibility | Physical junction reorganisation | [Eight real 3D mechanical solves](I01_JUNCTION_FEASIBILITY.md) verify the selected multidirectional route. Shared failure/initiation/magma histories and full event acceptance remain outstanding; contact or mechanical response alone is not a birth law | Supported regional mechanics; no generated reorganisation certificate | I07, I03, I09; I02 commit | [physical rule](I01_JUNCTION_REORGANISATION.md); [controls](I01_JUNCTION_FEASIBILITY.md); transitions §§5, 9, 10 |
 | MC-03 | Selected; bounded feasibility | Corrected-G25 compatible provider, porous flow/focusing and solved axial cooling barrier | Retained G25 checks, [nine segregation controls and twenty-one tests](I01_MELT_SEGREGATION.md), and the [flow/thermal contract](I01_MELT_ROUTE.md) support selection. Segregation is instantaneous mechanics, not a live provider-to-receiver advance; full phase-front/source-to-crust and empirical acceptance remain I05/I06 | Supplied finite magma (IN-06): X only; no generated crust or validated lid from these controls | I05, I06 | [melt route](I01_MELT_ROUTE.md); [provider contract](I01_THERMO_PROVIDER_CONTRACT.md); plan I01 |
-| MC-07 | Selected bounded branch | Pressure/load join and its material shear-transfer depth | [One declared homogeneous core](I01_ELASTIC_CORE.md) produces rigidity and shear depth together; [six controls](../evidence/i01-elastic-core-r1.json) support the existing planar join. Core depth and properties are explicit inputs, not inferred from effective elastic thickness or D2 strength | Compensated limits and the supported single-core branch; no arbitrary curved-reference, spherical or weak/broken-boundary acceptance | I04, I08 | [elastic-core method and sources](I01_ELASTIC_CORE.md); [water-loaded GPE](I01_WATER_GPE.md) |
-| MC-06 | Selected conditional criterion | Error criterion for omitting lateral conduction | [Exact residual bound](I01_LATERAL_HEAT.md) with [bounded controls](../evidence/i01-lateral-heat-r1.json); requires whole-window contrast bounds and the same prescribed thermal operator/forcing | Coupled-neck omission remains uncertified; no automatic solver switch | I05, I06 | breakup §§5, 8; [method and sources](I01_LATERAL_HEAT.md) |
+| MC-07 | Selected bounded branch | Pressure/load join and its material shear-transfer depth | [One declared homogeneous core](I01_ELASTIC_CORE.md) produces rigidity and shear depth together; [six controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-elastic-core-r1.json) support the existing planar join. Core depth and properties are explicit inputs, not inferred from effective elastic thickness or D2 strength | Compensated limits and the supported single-core branch; no arbitrary curved-reference, spherical or weak/broken-boundary acceptance | I04, I08 | [elastic-core method and sources](I01_ELASTIC_CORE.md); [water-loaded GPE](I01_WATER_GPE.md) |
+| MC-06 | Selected conditional criterion | Error criterion for omitting lateral conduction | [Exact residual bound](I01_LATERAL_HEAT.md) with [bounded controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-lateral-heat-r1.json); requires whole-window contrast bounds and the same prescribed thermal operator/forcing | Coupled-neck omission remains uncertified; no automatic solver switch | I05, I06 | breakup §§5, 8; [method and sources](I01_LATERAL_HEAT.md) |
 
 ### LS: selected, later-stage implementation
 
@@ -590,7 +595,7 @@ retained elastic stress memory with the logarithmic-objective direction below.
   al. (2017) and ASPECT's actual stress-history source, without equating the two laws.
 - *Bounded evidence:* an exact coaxial Maxwell update checks relaxation, rotation,
   independent stored-energy/work/heat accounts and coefficient reuse in
-  [nine controls](../evidence/i01-elastic-memory-r1.json) and twelve tests.
+  [nine controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-elastic-memory-r1.json) and twelve tests.
   Constructed deformation history fixes the shared axes; general shear is refused.
 - *Later implementation:* I02 persists stress; I05 transports it; I07 implements
   the general logarithmic spin and nonlinear creep/plastic coupling. The control
@@ -605,7 +610,7 @@ retained elastic stress memory with the logarithmic-objective direction below.
   includes the moving free surface. The I05 strip or chain accounts and the I07
   resolved domain both need all three.
 - *I01 selection:* the [reviewed specification](I01_BASAL_CLOSURE.md) supplies all
-  three parts and the [bounded receipt](../evidence/i01-basal-closure-r1.json)
+  three parts and the [bounded receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-basal-closure-r1.json)
   checks their accounts, inventory/geometry and boundary guards, endpoint matching
   and an independent exact mechanical-work solution. The I01 choice is selected;
   the resolved comparison is not completed. An inflow inventory alone is not a boundary closure.
@@ -681,8 +686,7 @@ contract, transitions and breakup documents were unchanged by that original
 documentation-only assignment. Later method consistency repairs are separate
 changes and do not retroactively extend its evidence.
 
-**Checks.** JSON parsing, links, `tools/check_public_paths.py`
-and `tools/check_current_evidence.py`. No scientific
+**Checks.** JSON parsing, links and `tools/check_public_paths.py`. No scientific
 rerun applies.
 
 **Not in NA-01.** Selecting a separation mechanism or failure law; admitting elastic
@@ -692,8 +696,8 @@ MC-05 to MC-07. Current guide/matrix/status links only record this documentation
 ## 7. Sources
 
 **Read for this matrix (repository):** `AGENTS.md`, `CLAUDE.md`, `README.md`,
-`docs/CURRENT_STATE.md`, `docs/CODING_SAFETY.md`, `docs/CURRENT_EVIDENCE.md`, the
-evidence register, [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md),
+`docs/CURRENT_STATE.md`, `docs/CODING_SAFETY.md`, the retired `docs/CURRENT_EVIDENCE.md`
+and evidence register at `1542b8d7`, [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md),
 [I01_PHYSICAL_CONTRACT.md](I01_PHYSICAL_CONTRACT.md),
 [I01_BREAKUP_CLOSURE.md](I01_BREAKUP_CLOSURE.md) and its case, the retained-control
 section of `i01-breakup-closure-r4`, [I01_TRANSITIONS.md](I01_TRANSITIONS.md),
@@ -743,7 +747,8 @@ successor selected at that repair boundary. The 3 November documentation-only
 reclassification changes freshness, not those selections or original observations.
 The register and mirror retain the actual current/historical classifications; no
 receipt, scientific threshold or result was rewritten.
-The regression in `tests/test_current_evidence.py` checks mirror paths, digests,
+The historical regression in `tests/test_current_evidence.py` (retired in #111
+with `tectonics/evidence/`) checked mirror paths, digests,
 classifications and stale active references; it does not infer physical acceptance.
 Physical event requirements are unchanged; 592 I01 tests passed at that repair;
 see [current status](../../docs/CURRENT_STATE.md) for I02.
@@ -756,5 +761,5 @@ run the standard static checks:
 
 ```text
 python -B tools/check_public_paths.py
-python -B tools/check_current_evidence.py
+python -B tools/check_before_commit.py --staged
 ```

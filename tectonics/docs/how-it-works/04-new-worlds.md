@@ -449,7 +449,7 @@ The [combined acceptance tool](../../tools/check_new_world_acceptance.py) exerci
 fixed cases through creation, saving, reopening, evolution and fresh-process
 continuation. The [r2 record](https://github.com/Atlantispy/atlas/blob/00b999430240365ba35af5640da940620ad8edc1/tectonics/evidence/new-world-s7-r2.json) reports all nine
 phases passing for its three-case repair snapshot. The native source inventory
-then changed: the [current-evidence register](../../../docs/CURRENT_EVIDENCE.md)
+then changed: the retired [current-evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
 correctly treats that numerical receipt as historical. Its current case matrix
 is a test definition, not a current passing run. No simulations were rerun to
 write this guide.

@@ -7,8 +7,8 @@ atlas-i01-d6-20260926.** This refines D6 of the
 controls. [Current state](../../docs/CURRENT_STATE.md) owns progress and the
 [integration plan](INTEGRATION_PLAN.md) owns I06/I07 scope. The machine-readable
 [design record](../cases/i01_transitions_v1.json) is not production configuration;
-the [bounded controls](../tools/check_i01_transitions.py) write the
-[reviewed transition evidence](../evidence/i01-transitions-r2.json).
+the [bounded controls](../tools/check/check_i01_transitions.py) historically wrote the
+[reviewed transition evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-transitions-r2.json).
 
 No native solver, shared status file or earlier receipt is changed by this
 document or its controls. A passing control demonstrates only its stated reduced
@@ -500,7 +500,7 @@ Codex reviewed the actual delivery, reusing Claude's matching 25-test and six-
 control record where unchanged. Review found the sub-tolerance missed crossing,
 sampled-touch false event, invalid component transfers cancelling in an aggregate,
 and frame-dependent junction residual. Focused regressions reproduce these gaps;
-the corrected runner produces r2 without editing [Claude's r1](../evidence/i01-transitions-r1.json).
+the corrected runner produces r2 without editing [Claude's r1](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-transitions-r1.json).
 The derivative-only handoff overclaim and melt/work labels are corrected above;
 no numerical acceptance tolerance or physical fixture was loosened.
 

@@ -754,7 +754,7 @@ Per-chart spherical boxes are broad phase only. Final exact predicates retain ev
 
 Stable short-arc normals use (a+b)×(b−a), scaled before norm, without enlarging physical corridors; finite-arc membership still precedes endpoint fallback. Independent 90-digit captured-endpoint products cover short lengths, offsets, orientation and reversal. Native loops retain strict arithmetic and bounded scratch.
 
-Import checks every individual sequence/component after native parsing: adjacent duplicates refuse, legitimate closure/equal endpoints in separate components remain valid. Interior zero distance is applied before conversion to metres; unrepresentable outputs refuse while representable extreme radii remain supported. Empty queries also check cancellation before allocation/return. These corrections do not change valid WKB definitions or existing geometric tolerances; formerly admitted invalid definitions may now refuse restore. [Geometry science](FOUNDATIONS.md#w01-geometry) owns predicate definitions; [correction evidence](../evidence/w01-stage2-corrections.json) retains the original probes.
+Import checks every individual sequence/component after native parsing: adjacent duplicates refuse, legitimate closure/equal endpoints in separate components remain valid. Interior zero distance is applied before conversion to metres; unrepresentable outputs refuse while representable extreme radii remain supported. Empty queries also check cancellation before allocation/return. These corrections do not change valid WKB definitions or existing geometric tolerances; formerly admitted invalid definitions may now refuse restore. [Geometry science](FOUNDATIONS.md#w01-geometry) owns predicate definitions; [correction evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w01-stage2-corrections.json) retains the original probes.
 
 
 <a id="w01-stage3-delivery"></a>
@@ -1886,22 +1886,22 @@ These are separate workloads, **not additive or multiplicative savings**.
 | 10 MiB contiguous checkpoint, raw profile | 0.042769 | 0.035934 | 0.006835 | 15.98% |
 | 10 MiB contiguous checkpoint, default Zstd | 0.043690 | 0.040015 | 0.003675 | 8.41% |
 
-[Early evidence](../evidence/w11-module-wide-early.json): 2,154 saved arrays,
+[Early evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w11-module-wide-early.json): 2,154 saved arrays,
 complete scientific metadata and within-version result identities agree. Across
 source revisions, only explicitly identified execution-derived IDs are mapped;
 physical/material/owner IDs are retained. An omitted intermediate W02 parent ID
 was corrected in the comparator against saved outputs, without repeating timings.
-[Later summary](../evidence/w11-module-wide-late.json): all 48 timed sequences
+[Later summary](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w11-module-wide-late.json): all 48 timed sequences
 agree on declared complete scientific arrays and explicit physical metadata;
 this is not a full metadata/execution-ID equality claim. Large raw signatures
-remain in the hash-bound local receipt. [W07 evidence](../evidence/w11-module-wide-w07.json)
+remain in the hash-bound local receipt. [W07 evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w11-module-wide-w07.json)
 instead compares the exact archived previous caller with the new caller, both
 using the same current scientific dependencies: **all IDs, descriptors and array
 bytes agree without filtering**. Thus its percentages isolate the caller-context
 change, not the combined source-reader gain. The extra retained context is 4 MiB
 of explicit accounting, not measured RSS; all owners close without reservations.
 
-[Storage/execution evidence](../evidence/w11-module-wide-storage.json): every
+[Storage/execution evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w11-module-wide-storage.json): every
 paired SQLite chunk row and restored byte agrees. Encoded size is unchanged.
 Strided controls use the unchanged path and show no attributable saving. Existing
 automatic execution, not a new improvement, still saves 20.30% for cooling and
@@ -1922,10 +1922,12 @@ also caught the missing parent-subtest status and was corrected. Both failed
 receipts remain local evidence; successful physics was not replayed. No full
 3,565-test suite, Linux pass or multi-hour campaign is claimed by this pass.
 
-`check_w11_guards.py` lives in `tectonics/tools/` (the standalone W11 benchmark runners
-have been retired). Portable path/report guards were packaged after measurement, not called a new
-simulation. The older `check_w11.py` deliberately still refuses stale W10/source
-bindings; it is not silently redirected to claim a new physical acceptance.
+`check_w11_guards.py` and `check_w11_scale.py` live in `tectonics/tools/check/`
+(the standalone W11 benchmark runners and the stale `check_w11.py` assessment CLI
+at [`1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/tools/check/check_w11.py)
+have been retired in #111). Portable path/report guards were packaged after measurement,
+not called a new simulation; `check_w11.py` had deliberately refused stale W10/source
+bindings rather than silently redirecting to claim a new physical acceptance.
 
 Methods/software consulted: [PETSc profiling](https://petsc.org/release/manual/profiling/)
 for application/setup costs, [Python 3.12 file status](https://docs.python.org/3.12/library/os.html#os.lstat)
@@ -1943,10 +1945,10 @@ mechanical route, not a replacement for the historical PF/PT planning definition
 below. No production equation, backend, tolerance, timestep or checkpoint identity
 changes. W10's bounded evidence is retained; its unresolved physical claims remain.
 
-Result: [bounded W11 assessment](../evidence/w11-assessment-r1.json)
+Result: [bounded W11 assessment](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w11-assessment-r1.json)
 `PASS_BOUNDED_W11`. Fourteen selected execution safeguards pass in 9.596 s,
 with zero skips; the receipt including source/evidence checks takes 10.666212 s.
-The [recorded scale study](../evidence/w11-scale-r2.json) retains all 90 computed
+The [recorded scale study](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w11-scale-r2.json) retains all 90 computed
 outputs' checks and exact within-case parity across five pairs at each size.
 
 | Regional grid | Fresh-owner median, three outputs | Prepared median, three outputs | Saved seconds | Saved time |
@@ -1988,18 +1990,18 @@ checks and report writing are reported separately. Medians and raw ranges are
 retained; these ratios must not be multiplied into older claimed savings.
 
 The first study completed its solves but failed to save its detailed receipt due
-to the shell's destination permissions. `evidence/w11-scale-r1.json` preserves the
+to the shell's destination permissions. [`w11-scale-r1.json`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w11-scale-r1.json) preserves the
 failure and surviving stdout summaries; it is NOT full passing evidence. The
 runner now claims its exclusive output writer before scientific work. Existing
 reports refuse, incomplete output remains visibly incomplete, and one justified
-repeat supplies `evidence/w11-scale-r2.json`. No numerical retry/tolerance change.
+repeat supplies [`w11-scale-r2.json`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w11-scale-r2.json). No numerical retry/tolerance change.
 
-`tools/check_w11.py --report evidence/w11-assessment-NEW.json` authenticates that
-scale receipt, reuses W10's unchanged recorded files and exact production
-membership, and runs 14 explicitly selected execution/storage safeguards. Added
-W11-only source files receive a separate current inventory; old evidence is never
-repinned. Run both tools from the repository root with the `tectonics/` prefix
-on tool and evidence paths. No automatic benchmark replay or whole suite occurs.
+Historically, `tools/check/check_w11.py` (retired in #111) authenticated that
+scale receipt, reused W10's unchanged recorded files and exact production
+membership, and ran 14 explicitly selected execution/storage safeguards.
+`tools/check/check_w11_scale.py` remains available for the scale harness (run from
+the repository root with the `tectonics/` prefix); no automatic benchmark replay
+or whole suite occurs.
 
 
 ### W11 candidate decisions and check coverage
@@ -2028,7 +2030,7 @@ or a claim that every possible optimisation has been exhausted.
 
 #### Scoped PT coverage
 
-The exact methods in `tools/check_w11.py` cover selected threaded kernel parity
+The exact historical methods in `check_w11.py` (archived at [`1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/tools/check/check_w11.py)) covered selected threaded kernel parity
 (PT01), source/parameter/backend invalidation (PT03/PT13), four-thread same-key
 coalescing (PT04), detached immutable inputs/outputs (PT05), queue/shared-memory
 pressure (PT06), changed-versus-fresh solves and valid factor retention (PT08),
@@ -2084,7 +2086,7 @@ claim across other platforms or every admitted input.
 
 These are prepared-operation medians, not startup-inclusive campaign timings.
 Ranges and preparation/first-call costs are retained in
-`../evidence/3cr4-4-dev33-measurements.json`. Small initial-grid gains have overlapping
+[3cr4-4-dev33-measurements.json](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr4-4-dev33-measurements.json). Small initial-grid gains have overlapping
 repeat ranges; their median differences are not treated as established universal
 speedups. Compilation costs are paid during preparation and no disk JIT cache is
 used. Larger bare-operator gains must not be substituted for complete-step gains.
@@ -2121,7 +2123,7 @@ case 2 falls from 11 to 6 stage-1 Picard iterations. Case-1 Picard counts remain
 1/1, although the supplied linear guess reduces some GMRES work. Repeat ranges are retained
 for each route; small single-host differences are not universal speedups or
 whole-campaign forecasts. Preparation, first-call and independent cold
-endpoint timings are in `../evidence/3cr4-4-dev34-measurements.json`.
+endpoint timings are in [3cr4-4-dev34-measurements.json](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr4-4-dev34-measurements.json).
 
 Independent scalar-root, full coupled ODE/time-refinement, failure/cancellation,
 source/policy refusal and self-contained saved-input tests passed. All 26 Tosi
@@ -2186,8 +2188,8 @@ has measured shallow size **51,968 bytes**, sharing captured tokens, plus one
 private shallow copy while checking. Python/JIT/database/native allocator headroom
 is separate; none of these observations is a total-process RSS cap.
 
-See `../evidence/3cr4-4-dev35-tests.json` and
-`../evidence/3cr4-4-dev35-measurements.json` for the source-bound results. Matching
+See [3cr4-4-dev35-tests.json](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr4-4-dev35-tests.json) and
+[3cr4-4-dev35-measurements.json](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr4-4-dev35-measurements.json) for the source-bound results. Matching
 arrays and passing component/workflow tests do not complete mature convection,
 mesh/time/nonlinear adequacy, outstanding references or R4.4 campaign acceptance.
 
@@ -2434,7 +2436,7 @@ MINRES iterations remained sufficient in that specific geometry. The 64-by-64
 comparison was faster after correction, but these timings are not a universal
 speedup claim. The extra SI-output adequacy check is retained rather than
 sacrificing accuracy for the smaller timing. All repetitions and setup costs
-are in [the review record](../evidence/3cr4-1-review-measurements.json).
+are in [the review record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr4-1-review-measurements.json).
 The two ordinary workloads have exactly matching old/new force, velocity and
 pressure arrays; divergence diagnostics and source-bound result identities
 are intentionally updated. A genuine dev26 snapshot also restores unchanged,
@@ -2459,8 +2461,8 @@ and 0.065 s**, and prepared calls **0.019–0.025 s**; these are small-case cost
 not a universal speedup or proof of planetary capacity. The combined check's
 peak **accounted** reservation was 22,231,138 bytes including storage work, not
 measured peak RSS. Exact values, source hashes and runtime are in
-[`3cr2-sampling-evidence.json`](../evidence/3cr2-sampling-evidence.json).
-[`3cr2-tests.json`](../evidence/3cr2-tests.json) and its log record the actual
+[`3cr2-sampling-evidence.json`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr2-sampling-evidence.json).
+[`3cr2-tests.json`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr2-tests.json) and its log record the actual
 complete regression. A Linux/CPython 3.13 execution does not establish Windows,
 other runtimes or general physical adequacy. The broad baseline programme remains
 unperformed, as instructed.
@@ -2468,7 +2470,7 @@ unperformed, as instructed.
 
 ### Spherical partition generation
 
-[Fresh regression evidence](../evidence/w01-stage3c-tests.json): **915 passes,
+[Fresh regression evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w01-stage3c-tests.json): **915 passes,
 847 preceding checks plus 68 new checks**, no failures/errors/skips. All prior
 test sources, fixtures and tolerances are unchanged. The new suite checks direct
 nearest-site predictions, analytical whole-sphere/hemisphere/lune and symmetric
@@ -2476,7 +2478,7 @@ areas, coverage/junction invariants, patch changes, native/reference geometry
 comparison, deterministic order, invalid inputs, failure/cancellation, shared
 budgets, immutable metadata and compressed/fresh-process/backup restoration.
 
-[Focused measurements](../evidence/w01-stage3c-measurements.json), five warmed
+[Focused measurements](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w01-stage3c-measurements.json), five warmed
 observations per operation, one native-library thread. Full generation includes
 the seeded candidate and complete atlas validation, not merely the hull:
 
@@ -2499,7 +2501,7 @@ caller-owned plans, returned atlas data and indexes must retain owner reservatio
 
 ### Shared atlas queries
 
-[The fresh verification record](../evidence/w01-stage3b-tests.json) reports
+[The fresh verification record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w01-stage3b-tests.json) reports
 **847 passing checks: all 756 previous tests and 91 new tests**, no failures,
 errors or skips. It records 67 source/test/case hashes before and after execution.
 Previous fixture/test sources and their tolerances are unchanged. New coverage
@@ -2513,7 +2515,7 @@ development. It was corrected and three successive restitch/rebuild tests now ke
 the canonical coordinate and shared-edge bytes stable. This did not require changing
 old angular tolerances or widening the source-attachment band.
 
-[Focused measurements](../evidence/w01-stage3b-measurements.json) compare the same
+[Focused measurements](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w01-stage3b-measurements.json) compare the same
 ownership query on **216 spherical patches and 2,048 query directions**, five
 paired alternating-order warmed repetitions, without other test runs in progress:
 
@@ -2537,7 +2539,7 @@ synthetic geometry workload, not a new general benchmark programme.
 
 ### Shared boundary batching
 
-[Focused measurements](../evidence/w01-stage3-measurements.json) use 96 rectangular
+[Focused measurements](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w01-stage3-measurements.json) use 96 rectangular
 regions, 212 unique edges and 172 interplate edges. Five paired warmed comparisons
 of the same velocity diagnostics gave median 17.112 ms through individual diagnostic
 calls and 2.537 ms through the new batch interface, with identical compared output
@@ -2557,8 +2559,8 @@ The result includes candidate counts and exact hit equality; it is not a forecas
 for overlapping global plates. Native/internal allocations are not fully captured
 by Python allocation tracking. Spherical metric checks measure finite arcs against
 independent equatorial expectations, recording first compilation separately.
-[Measurements](../evidence/w01-stage2-measurements.json) and
-[full regression record](../evidence/w01-stage2-tests.json) report actual outcomes.
+[Measurements](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w01-stage2-measurements.json) and
+[full regression record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w01-stage2-tests.json) report actual outcomes.
 
 **Not adopted:** dense all-pairs cell/feature tables, maximum compression in hot
 loops, persistent predicate-result caches for these cheap queries, a separate geometry
@@ -2579,17 +2581,17 @@ source/default changes, case binding, saved libraries/cases and cold independent
 restoration. All earlier tests/fixtures/tolerances remain unchanged. No broad
 performance pass, simulator run, dependency installation or Windows test is implied.
 
-The [coverage record](../evidence/w01-earth-materials-coverage.json) reports actual
+The [coverage record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w01-earth-materials-coverage.json) reports actual
 payload/table/store sizes and the complete capability/missing-field map; they are
 not a whole-run RAM estimate or a claimed physical error bound. The method is
 native table gathering by construction; no unmeasured speed-up percentage is claimed.
-See [tests](../evidence/w01-earth-materials-tests.json) and
+See [tests](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w01-earth-materials-tests.json) and
 [reference equations/source interpretation](FOUNDATIONS.md#w01-earth-materials).
 
 
 ### Regional transport accuracy/cost and negative scheduling result
 
-The [measurement record](../evidence/w02-regional-measurements.json) uses a compact
+The [measurement record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w02-regional-measurements.json) uses a compact
 sin^4 pulse with exact translated cell averages. Speed is 1 m/s, duration 0.1 s,
 unit interval; these are synthetic values. Upwind used nominal Courant 0.8,
 MUSCL 0.4, so the cheaper method received its larger admissible step.
@@ -2658,7 +2660,7 @@ its own consistent interface, not a reuse claim based solely on this comparison.
 
 ### Remap and ALE comparisons
 
-[Recorded measurements](../evidence/w02-completion-measurements.json) compare the
+[Recorded measurements](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w02-completion-measurements.json) compare the
 same selected higher-order models on synthetic arrays, one native inner thread.
 Five alternating-order warm comparisons; native import/compilation is separate.
 
@@ -2693,7 +2695,7 @@ parallel splitting of one physically coupled domain.
 
 ### Buffer and periodic transport comparison
 
-[Focused measurements](../evidence/copy-transport-measurements.json) used five
+[Focused measurements](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/copy-transport-measurements.json) used five
 rotated-order warmed repetitions on Linux/CPython 3.13.5/NumPy 2.3.5, Numba 0.65.1
 and llvmlite 0.47.0. At 65,536 cells, transport went from 5.498 ms to 0.713 ms;
 at 262,144 cells, from 25.682 ms to 3.292 ms: approximately 87% less elapsed time
@@ -2736,8 +2738,8 @@ extrapolated to a world run. BLAS backend and thread count can change performanc
 and last-bit rounding. Windows/macOS, other builds, large worlds and physical
 realism are not newly verified.
 
-[Full test record](../evidence/kernel-batch-tests.json) and
-[measurements including samples and first use](../evidence/kernel-batch-measurements.json)
+[Full test record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/kernel-batch-tests.json) and
+[measurements including samples and first use](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/kernel-batch-measurements.json)
 are obtained evidence, not additional planning documents. The bounded
 measurement (standalone script retired)
 verified the relevant prior-delivery source hashes. The new regression cases
@@ -2790,8 +2792,8 @@ thread-limit ownership, source/default/alias changes, prepared identities, cache
 policy, same-key contention, creator failure/retry, waiter cancellation/timeout,
 corruption, transactional cancellation and OS-lock recovery after process death.
 
-[Full test evidence](../evidence/execution-reuse-tests.json) and
-[focused measurements](../evidence/execution-reuse-measurements.json) are obtained
+[Full test evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/execution-reuse-tests.json) and
+[focused measurements](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/execution-reuse-measurements.json) are obtained
 records; older evidence remains unchanged. Reproduce tests with the usual `verify.py`
 (the standalone measurement script has been retired).
 These original measurements do not establish Windows/macOS, other native builds, power-loss recovery, full-world resources or later unbuilt physical mechanisms.
@@ -2835,9 +2837,9 @@ already encodes those fields well. Re-saving an unchanged snapshot added no payl
 replacing one chunk added one new payload. A reference still has O(chunk-count)
 metadata/verification bookkeeping: this is not a constant-time world snapshot.
 
-[Test results](../evidence/storage-profiles-tests.json) ·
-[compression/dictionary sweep](../evidence/storage-tuning.json) ·
-[whole-store comparisons](../evidence/storage-comparisons.json).
+[Test results](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/storage-profiles-tests.json) ·
+[compression/dictionary sweep](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/storage-tuning.json) ·
+[whole-store comparisons](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/storage-comparisons.json).
 The standalone measurement script has been retired; historical measurements used warmed
 imports on Linux/CPython 3.13.5, NumPy 2.3.5, Blosc2 4.3.3 / Zstd 1.5.7 and SQLite
 from that Python build. No dependency was installed, no filesystem cache was
@@ -2853,7 +2855,7 @@ implementation; the obtained evidence above is Atlas's own bounded testing.
 
 #### Obtained checks and bounded combinations
 
-The [verification record](../evidence/combined-resource-acceptance.json) records
+The [verification record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/combined-resource-acceptance.json) records
 **280 passing checks: all 254 previous checks plus 26 new combined-resource cases**,
 with no failures/errors/skips. New challenges cover sibling/parent budgets, failed
 admission, cancellation, active preparations, concurrent encoder/executor work,
@@ -2961,7 +2963,7 @@ Execution optimisation cannot change the evidence population or scientific quest
 
 prepare_reference_use() checksum-loads originals and runs the unchanged strict report, admitting 16 MiB additional workspace alongside its report reservation; returned data/indexes remain caller-owned. A frozen shared report tree backs indexes without per-query payload copies, exact boundary keys build once, and selection/candidate distribution work uses bounded native arrays plus a 256 KiB metadata envelope. Concurrent reads share immutable setup; cancellation/refusal releases work, returned reports detach.
 
-Qualified identity binds policy/source/strict report, reference split/scale/phase, area basis, exclusions and actual values. Persist the unchanged strict report through existing lossless ArrayStore; separate receipts name policy/assessment and cold reuse rechecks both. No timestamp/mutable-array-address cache or source exemption is introduced. [Foundations](FOUNDATIONS.md#3c-r1-reviewed-source-use-contract-18-september-2026) and [policy](../cases/plate_reference_use_policy.json) own scientific eligibility and source restrictions. [Assessment](../evidence/3cr1-reference-use-assessment.json), [coverage](../evidence/3cr1-reference-use-coverage.json) and [tests](../evidence/3cr1-reference-use-tests.json) retain original results; the raw [strict report](../evidence/3cr1-complete-reference-checks.json) is not replaced by scoped success.
+Qualified identity binds policy/source/strict report, reference split/scale/phase, area basis, exclusions and actual values. Persist the unchanged strict report through existing lossless ArrayStore; separate receipts name policy/assessment and cold reuse rechecks both. No timestamp/mutable-array-address cache or source exemption is introduced. [Foundations](FOUNDATIONS.md#3c-r1-reviewed-source-use-contract-18-september-2026) and [policy](../cases/plate_reference_use_policy.json) own scientific eligibility and source restrictions. [Assessment](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr1-reference-use-assessment.json), [coverage](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr1-reference-use-coverage.json) and [tests](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr1-reference-use-tests.json) retain original results; the raw [strict report](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr1-complete-reference-checks.json) is not replaced by scoped success.
 
 ### Purpose correction and exposure boundary
 
@@ -2978,11 +2980,11 @@ All 52 published areas are exposed calibration; Cocos and the first 12 AF–AN m
 
 The PB2002-conditioned connected candidate is area-calibrated, not a certified Earth-like default or causal formation model. For N<52 the largest-N published areas are renormalised; N>52 requires another declared prior. Global L1 and per-plate relative area checks refuse unresolved small plates; finer generating support changes the prior, not display zoom. Three sparse shortest-path solves per cut, compact dual adjacency and bounded connectedness reuse existing native generator, shared coverage and ownership budgets. Parent support geometry stays admitted while building derived atlas. No new scheduler/cache or hidden accuracy fallback.
 
-[Plate-layout tests](../evidence/plate-layout-tests.json) record 1,134 passes (1,091 prior+43), zero failures/errors/skips, 84 unchanged verification files. [Comparisons](../evidence/plate-layout-comparisons.json) use three preselected seeds, 12 plates, 512 support cells: median rank-area L1 error is 0.32368058 for Voronoi and 0.00784261 for the candidate against the declared largest-12 prior. This is calibration improvement, not geological realism. Each case was timed once per seed; finer construction is slower and retains more geometry, without robust speed claims. Coarse 52-plate requests refuse if relative bounds fail.
+[Plate-layout tests](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/plate-layout-tests.json) record 1,134 passes (1,091 prior+43), zero failures/errors/skips, 84 unchanged verification files. [Comparisons](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/plate-layout-comparisons.json) use three preselected seeds, 12 plates, 512 support cells: median rank-area L1 error is 0.32368058 for Voronoi and 0.00784261 for the candidate against the declared largest-12 prior. This is calibration improvement, not geological realism. Each case was timed once per seed; finer construction is slower and retains more geometry, without robust speed claims. Coarse 52-plate requests refuse if relative bounds fail.
 
 The Cocos ring has 157 edges plus closure; area 0.072230194879 sr agrees with printed 0.07223 sr. The largest AF/AN 12-step difference is 0.06247472 mm/a within its source-specific 0.2 mm/a rounding allowance. Cocos/motion samples are previously exposed development evidence; R7 corrected older held-out labels in writers, while original comparison receipts retain historical labels/digests. Those probes verify source signs/geometry, not arbitrary generated motion or the complete morphology population. Outline metrics refuse pinches and unsupported conditioned hemispheres rather than choose arbitrary continuations; global area/perimeter/adjacency and same-owner seam exclusion retain their definitions in [Foundations](FOUNDATIONS.md).
 
-Actual model-data plots: [Voronoi](../evidence/plate-layout-voronoi.png), [candidate](../evidence/plate-layout-candidate.png), [area prior](../evidence/plate-layout-area-spectrum.png). Recorded platform Linux/CPython 3.13.5; Windows, full morphology, physical histories and world-scale performance remain unverified. PB2002 numerical provenance is Peter Bird; curated conversion Hugo Ahlenius/Nordpil, GeoJSON preparation csterling, ODC Attribution 1.0. Original source/blob selectors remain in plate_reference.py; no third-party implementation was copied.
+Actual model-data plots: [Voronoi](figures/plate-layout-voronoi.png), [candidate](figures/plate-layout-candidate.png), [area prior](figures/plate-layout-area-spectrum.png). Recorded platform Linux/CPython 3.13.5; Windows, full morphology, physical histories and world-scale performance remain unverified. PB2002 numerical provenance is Peter Bird; curated conversion Hugo Ahlenius/Nordpil, GeoJSON preparation csterling, ODC Attribution 1.0. Original source/blob selectors remain in plate_reference.py; no third-party implementation was copied.
 
 
 <a id="plate-formation-evidence-20260918"></a>

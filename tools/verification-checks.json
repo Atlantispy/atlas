@@ -39,7 +39,7 @@
       ],
       "cost_note": "Small synthetic repositories and standard-library checks; no Atlas numerical workload.",
       "id": "atlas.dev.candidate.normalised-evidence-scheduling",
-      "purpose": "The real commit guard remains the single authoritative current-evidence invocation on its Git-normalised export; a failing evidence checker still rejects the candidate.",
+      "purpose": "The real commit guard remains the single authoritative digest and line-ending invocation on its Git-normalised export; a failing digest guard still rejects the candidate.",
       "entry_point": "python -B -m unittest discover -s tests -p test_development_tools.py -k CandidateVerifierTests -v"
     },
     {
@@ -292,7 +292,6 @@
         "AGENTS.md",
         "docs/ATLAS_ROADMAP.md#assessed-code-consolidation",
         "docs/ATLAS_ROADMAP.md#delivery-order-with-the-i-modules",
-        "docs/CURRENT_EVIDENCE.md",
         "tectonics/docs/I01_CLOSURE_MATRIX.md",
         "tectonics/cases/i01_closure_matrix_v1.json",
         "docs/CODING_SAFETY.md#legacy-document-and-format-bindings",
@@ -301,7 +300,7 @@
     },
     {
       "id": "atlas.publication.personal-paths",
-      "purpose": "Refuse personal home paths in public tectonics evidence and method documentation. This declared scan excludes other entry-point documents.",
+      "purpose": "Refuse personal home paths in public tectonics cases and documentation. This declared scan excludes other entry-point documents.",
       "module": "tools/check_public_paths.py",
       "process": "Documentation consolidation and source publication qualification",
       "entry_point": "python -B tools/check_public_paths.py",
@@ -373,7 +372,7 @@
     },
     {
       "id": "atlas.publication.normalised-candidate",
-      "purpose": "Export exact Git-normalised candidate bytes from a private index and run evidence, line-ending and declared regression coverage; refuse external filters/hooks/submodules.",
+      "purpose": "Export exact Git-normalised candidate bytes from a private index and run line-ending and declared regression coverage; refuse external filters/hooks/submodules.",
       "module": "tools/check_before_commit.py",
       "process": "Documentation consolidation and source publication qualification",
       "entry_point": "python -B tools/check_before_commit.py --staged [--tests PATTERN]",
@@ -444,48 +443,9 @@
       ]
     },
     {
-      "id": "atlas.publication.current-evidence",
-      "purpose": "Match declared current receipt/source digests and retain honest historical/superseded/invalid statuses. Byte identity does not qualify runtime or science. Classification does not require permanent retention: obsolete entries may be explicitly retired after consumer review, without altering retained/current receipts.",
-      "module": "tools/check_current_evidence.py",
-      "process": "Documentation consolidation and source publication qualification",
-      "entry_point": "tools/check_before_commit.py -> python -B tools/check_current_evidence.py",
-      "owner": "Atlas documentation/publication owner",
-      "consumers": [
-        "Repository users",
-        "Change reviewers"
-      ],
-      "classification": "QUALIFICATION_ONLY",
-      "classification_reason": "Required documentation/publication qualification under AGENTS.md and CODING_SAFETY; not an enabled scientific or end-user runtime check.",
-      "classification_refs": [
-        "AGENTS.md",
-        "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
-      ],
-      "execution": {
-        "stages": [
-          "development"
-        ],
-        "trigger": "Final candidate guard; registered evidence or its supporting claims change.",
-        "release_state": "NOT_APPLICABLE",
-        "debug_state": "NOT_APPLICABLE",
-        "actual_enabled": "ON_WHEN_INVOKED",
-        "control": "Explicit owner invocation; no hook, automatic CI or runtime enabling is added."
-      },
-      "on_failure": "Nonzero on invalid register or mismatched required binding; never repin a historical receipt to clear failure.",
-      "affected_by": [
-        "tools/check_current_evidence.py",
-        "tectonics/evidence/current-evidence.json",
-        "docs/CURRENT_EVIDENCE.md"
-      ],
-      "evidence": [
-        "tools/check_current_evidence.py",
-        "tectonics/evidence/current-evidence.json",
-        "docs/CURRENT_EVIDENCE.md"
-      ]
-    },
-    {
       "id": "atlas.publication.digest-line-endings",
-      "purpose": "Reject CRLF-rendered evidence digests and platform-newline receipt writers in the Git-normalised export. Scan all remaining text records; obsolete historical correction-file exemptions are retired with those files.",
-      "module": "tectonics/tests/test_digest_line_endings.py",
+      "purpose": "Reject CRLF-rendered digests and platform-newline receipt writers in the Git-normalised export. Scan all remaining text records; obsolete historical correction-file exemptions are retired with those files.",
+      "module": "tectonics/tests/integration/test_digest_line_endings.py",
       "process": "Documentation consolidation and source publication qualification",
       "entry_point": "tools/check_before_commit.py -> unittest discover -s tectonics/tests -p test_digest_line_endings.py",
       "owner": "Atlas documentation/publication owner",
@@ -511,11 +471,11 @@
       },
       "on_failure": "unittest failure rejects the line-ending check.",
       "affected_by": [
-        "tectonics/tests/test_digest_line_endings.py",
+        "tectonics/tests/integration/test_digest_line_endings.py",
         "tools/check_before_commit.py"
       ],
       "evidence": [
-        "tectonics/tests/test_digest_line_endings.py",
+        "tectonics/tests/integration/test_digest_line_endings.py",
         "tools/check_before_commit.py"
       ]
     },
@@ -836,8 +796,8 @@
     },
     {
       "id": "atlas.publication.document-inventories",
-      "purpose": "Current document publication maps match edited prose and membership while selected implementation payloads and original source/evidence identities remain unchanged. Historical export document rows keep their original snapshot scope. Changed receipt-bound method prose is classified honestly as historical, with register/mirror agreement and preserved receipt bytes; unchanged current records retain their original bindings.",
-      "module": "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/MANIFEST.json and affected public document maps; tectonics/evidence/current-evidence.json; tectonics/cases/i01_closure_matrix_v1.json",
+      "purpose": "Current document publication maps match edited prose and membership while selected implementation payloads and original source identities remain unchanged. Historical export document rows keep their original snapshot scope; method prose and the closure matrix keep consistent historical source citations.",
+      "module": "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/MANIFEST.json and affected public document maps; tectonics/cases/i01_closure_matrix_v1.json",
       "process": "Documentation consolidation and source publication qualification",
       "entry_point": "Owner comparison of each changed JSON row to its parent Git blob, retained/deleted document set and SHA-256 of actual Git-normalised publication bytes",
       "owner": "Atlas documentation/publication owner",
@@ -861,12 +821,12 @@
         "actual_enabled": "NOT_APPLICABLE",
         "control": "Manual owner review of explicit changed scope"
       },
-      "on_failure": "Reject a missing/mismatched current document member or any unreviewed runtime/source/receipt change; historical receipt digests are not regenerated.",
+      "on_failure": "Reject a missing/mismatched current document member or any unreviewed runtime/source change.",
       "affected_by": [
         "Changed Markdown paths/bytes",
         "Affected publication-map rows",
         "Global descriptive inventory membership",
-        "Edited method documents and current-evidence classification",
+        "Edited method documents",
         "Live frozen fixture and prerequisite source guards",
         "Current-publication versus historical-export role of documentary hash rows"
       ],
@@ -877,7 +837,6 @@
         "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan05/SOURCE-MAP.json",
         "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan06/SOURCE-MAP.json",
         "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/pressure/PUBLICATION.json",
-        "tectonics/evidence/current-evidence.json",
         "tectonics/cases/i01_closure_matrix_v1.json"
       ]
     },
@@ -927,7 +886,7 @@
     },
     {
       "id": "atlas.cleanup.source-retirement",
-      "purpose": "Remove only unused finished public source/probe/receipt copies; preserve selected import, constructor, qualification, original-source and current-evidence consumers. Descriptive inventory or historical hash membership alone is not a retention requirement.",
+      "purpose": "Remove only unused finished public source/probe/receipt copies; preserve selected import, constructor, qualification and original-source consumers. Descriptive inventory or historical hash membership alone is not a retention requirement.",
       "module": "Reviewed probes, exact duplicate families, historical receipts and public terrain helper selection",
       "process": "Authorised repository retention cleanup",
       "entry_point": "Owner exact Git-tree family/path comparison, source-selector/import/fixture and publication-map review, retained-byte/AST comparison, removal-boundary and logical-size assertions",
@@ -962,47 +921,7 @@
         "shared_generator/engine/build_terrain_reference.py",
         "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/docs/release/fold/r4/run_trace_r4.sh",
         "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/composed-checks/w4r_probe_overhead.py",
-        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/probes/step9/claude-20261016/heat_control_on_frozen.py",
-        "tectonics/evidence/current-evidence.json"
-      ]
-    },
-    {
-      "id": "atlas.publication.current-evidence-controls",
-      "purpose": "Qualify strict evidence-register parsing, binding/refusal behaviour and the current closure-matrix mirror; changed retention must not bypass current binding failures.",
-      "module": "tests/test_current_evidence.py",
-      "process": "Documentation consolidation and source publication qualification",
-      "entry_point": "python -B -m unittest discover -s tests -p test_current_evidence.py -v",
-      "owner": "Atlas documentation/publication owner",
-      "consumers": [
-        "Repository users",
-        "Change reviewers"
-      ],
-      "classification": "QUALIFICATION_ONLY",
-      "classification_reason": "Required documentation/publication qualification under AGENTS.md and CODING_SAFETY; not an enabled scientific or end-user runtime check.",
-      "classification_refs": [
-        "AGENTS.md",
-        "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
-      ],
-      "execution": {
-        "stages": [
-          "development"
-        ],
-        "trigger": "Checker/schema/fixture contracts change, or substantive register/mirror retirement requires its existing repository control.",
-        "release_state": "NOT_APPLICABLE",
-        "debug_state": "NOT_APPLICABLE",
-        "actual_enabled": "ON_WHEN_INVOKED",
-        "control": "Explicit owner invocation; no hook, automatic CI or runtime enabling is added."
-      },
-      "on_failure": "unittest failure rejects this guard qualification.",
-      "affected_by": [
-        "tools/check_current_evidence.py",
-        "tests/test_current_evidence.py",
-        "tectonics/evidence/current-evidence.json",
-        "tectonics/cases/i01_closure_matrix_v1.json"
-      ],
-      "evidence": [
-        "tests/test_current_evidence.py",
-        "tools/check_current_evidence.py"
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/probes/step9/claude-20261016/heat_control_on_frozen.py"
       ]
     },
     {
@@ -1303,8 +1222,7 @@
       "evidence": [
         "tools/verify_candidate.py",
         "tests/test_development_tools.py",
-        "tests/test_current_evidence.py",
-        "tectonics/tests/test_digest_line_endings.py",
+        "tectonics/tests/integration/test_digest_line_endings.py",
         "shared_generator/engine/tests/test_terrain_reference_integration.py"
       ]
     },
@@ -1354,11 +1272,15 @@
       "process": "Component geometry candidate qualification",
       "entry_point": "tools/run_tests_parallel.py --only tests.integration.geometry.test_geometry_speed_equality.ComponentPoseMemory",
       "owner": "Atlas tectonics geometry",
-      "consumers": ["Candidate implementation reviewers"],
+      "consumers": [
+        "Candidate implementation reviewers"
+      ],
       "classification": "QUALIFICATION_ONLY",
       "classification_reason": "Synthetic parity comparison outside the simulation runtime.",
       "execution": {
-        "stages": ["development"],
+        "stages": [
+          "development"
+        ],
         "trigger": "Changes to component point-pose reuse or its ray and work accounting.",
         "release_state": "NOT_APPLICABLE",
         "debug_state": "NOT_APPLICABLE",
@@ -1366,8 +1288,15 @@
         "control": "Run the focused ComponentPoseMemory comparison and confirm that replaying retained ray work reproduces the historical mismatch."
       },
       "on_failure": "The selected comparison fails qualification on a changed pose, charge or set of retained rays.",
-      "affected_by": ["Point-pose callers", "Ray retention", "Pose charge recording and replay", "Synthetic operands"],
-      "evidence": ["tectonics/tests/integration/geometry/test_geometry_speed_equality.py#ComponentPoseMemory"],
+      "affected_by": [
+        "Point-pose callers",
+        "Ray retention",
+        "Pose charge recording and replay",
+        "Synthetic operands"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/geometry/test_geometry_speed_equality.py#ComponentPoseMemory"
+      ],
       "cost_note": "Five small call sequences with exact rational operands and no full component run."
     },
     {

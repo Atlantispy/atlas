@@ -849,7 +849,7 @@ The focused counts:
 | `test_i03_history_split` | 10 |
 
 All passed. Every test of the I01–I05 regression set also passed, the 2 historical I03 expected failures apart. The
-affected receipt succession is recorded in the [evidence guide](../../docs/CURRENT_EVIDENCE.md).
+affected receipt succession is archived in the [evidence guide at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md).
 The candidate counts are not a new run or a current-source receipt.
 
 ## 12. Limits and what remains

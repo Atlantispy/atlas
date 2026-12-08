@@ -15,7 +15,7 @@ import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
 # reference_data keeps exact upstream bytes (-text) and is deliberately not scanned.
-SCANNED=('cases','docs','evidence','src','tests','tools')
+SCANNED=('cases','docs','src','tests','tools')
 HEX=re.compile(rb'(?<![0-9a-fA-F])[0-9a-f]{64}(?![0-9a-fA-F])')
 LF,CRLF=b'\n',b'\r\n'
 

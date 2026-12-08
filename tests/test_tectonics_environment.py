@@ -27,14 +27,12 @@ LOCK = {
     'routes': {
         'core': {'requirements': 'req/core.txt', 'declared': 'dependencies', 'includes': [],
                  'note': 'core', 'packages': {
-                     'alpha': {'version': '1.0', 'wheel': 'cp312-cp312-win_amd64', 'status': 'tested',
-                               'direct': True, 'evidence': ['evidence.json']},
+                     'alpha': {'version': '1.0', 'wheel': 'cp312-cp312-win_amd64', 'direct': True},
                      'beta-lib': {'version': '2.0.post1', 'wheel': 'py3-none-any',
-                                  'status': 'installed', 'required_by': ['alpha']}}},
+                                  'required_by': ['alpha']}}},
         'visual': {'requirements': 'req/visual.txt', 'declared': 'extra visual', 'includes': ['core'],
                    'note': 'visual', 'packages': {
-                       'gamma': {'version': '3.0', 'wheel': 'py2.py3-none-any', 'status': 'installed',
-                                 'direct': True}}}},
+                       'gamma': {'version': '3.0', 'wheel': 'py2.py3-none-any', 'direct': True}}}},
     'not_pinned': {'pip': 'installer'},
     'unpinned_tools': {},
     'limits': ['synthetic only'],
@@ -91,11 +89,11 @@ class TectonicsEnvironmentTests(unittest.TestCase):
         found = guard.installed(metadata.distributions(path=[str(self.site), *map(str, paths)]))
         return guard.check(self.lock, selected, self.facts, found, files)
 
-    def test_matching_environment_passes_with_tested_and_installed_counts(self):
+    def test_matching_environment_passes_with_pinned_distribution_counts(self):
         failures, notes, lines = self.run_check()
         self.assertEqual(failures, [])
-        self.assertIn('core       matched 2 pinned distributions (1 tested, 1 installed only)', lines)
-        self.assertIn('visual     matched 1 pinned distribution (0 tested, 1 installed only)', lines)
+        self.assertIn('core       matched 2 pinned distributions', lines)
+        self.assertIn('visual     matched 1 pinned distribution', lines)
         self.assertTrue(lines[0].startswith('scope      cpython 3.12.14, win32, AMD64, 64-bit'))
         self.assertEqual(notes, ['1 other installed distribution outside the checked routes, not checked'])
         self.assertEqual(guard.selected_routes(self.lock, ['visual']), ['core', 'visual'])
@@ -186,12 +184,11 @@ class TectonicsEnvironmentTests(unittest.TestCase):
             'unknown field': lambda lock: lock.update(repin=True),
             'scope key': lambda lock: lock['scope'].pop('machine'),
             'pointer bits text': lambda lock: lock['scope'].update(pointer_bits='64'),
-            'tested without evidence': lambda lock: alpha(lock).pop('evidence'),
-            'installed with evidence': lambda lock: beta(lock).update(evidence=['evidence.json']),
+            'unexpected status': lambda lock: alpha(lock).update(status='tested'),
+            'unexpected evidence': lambda lock: beta(lock).update(evidence=['evidence.json']),
             'direct and required_by': lambda lock: alpha(lock).update(required_by=['beta-lib']),
             'neither direct nor required_by': lambda lock: beta(lock).pop('required_by'),
             'direct false': lambda lock: alpha(lock).update(direct=False),
-            'unknown status': lambda lock: alpha(lock).update(status='verified'),
             'unnormalised name': lambda lock: core(lock)['packages'].update(Beta_Lib=beta(lock)),
             'pinned twice': lambda lock: lock['routes']['visual']['packages'].update(alpha=alpha(lock)),
             'unknown include': lambda lock: lock['routes']['visual'].update(includes=['gpu']),
@@ -246,7 +243,7 @@ class TectonicsEnvironmentTests(unittest.TestCase):
         self.assertEqual(snapshot(), before)
         self.assertIn('Nothing was installed, upgraded or repinned', errors.getvalue())
 
-    def test_checked_in_record_matches_pyproject_evidence_and_privacy(self):
+    def test_checked_in_record_matches_pyproject_and_privacy(self):
         repository = Path(__file__).resolve().parents[1]
         lock = guard.load_lock(repository)
         routes = guard.selected_routes(lock, list(lock['routes']))
@@ -265,10 +262,6 @@ class TectonicsEnvironmentTests(unittest.TestCase):
             names = {guard.normal(re.match(r'[A-Za-z0-9._-]+', text).group()) for text in declared[route]}
             direct = {name for name, pin in spec['packages'].items() if pin.get('direct')}
             self.assertEqual(direct, names, route)
-            for name, pin in spec['packages'].items():
-                for evidence in pin.get('evidence', ()):
-                    text = (repository / evidence).read_text(encoding='utf-8')
-                    self.assertIn(f'"{name}": "{pin["version"]}"', text, f'{name} in {evidence}')
         for relative in [guard.DEFAULT_LOCK] + [spec['requirements'] for spec in lock['routes'].values()]:
             text = (repository / relative).read_text(encoding='utf-8')
             self.assertIsNone(re.search(r'[A-Za-z]:[\\/]|\\\\|/home/|/Users/', text), relative)

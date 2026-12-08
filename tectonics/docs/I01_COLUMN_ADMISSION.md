@@ -99,13 +99,11 @@ Commands from the repository root:
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_column_admission.py
-python -B tectonics/tools/check_i01_column_admission.py --output NEW_RECEIPT.json
 ```
 
-The exclusive-create receipt binds new sources/case/tests/method, retained kernels
-and reviewed prerequisite receipts before/after. Existing evidence is not rewritten.
-Measured results belong in that receipt and CURRENT_STATE, not post-run edits of
-this source-bound method.
+The standalone `check_i01_column_admission.py --output` CLI was retired in #111;
+helper definitions and `test_i01_column_admission.py` remain active, and
+execution status belongs in `CURRENT_STATE`.
 
 ## Research and existing software checked
 

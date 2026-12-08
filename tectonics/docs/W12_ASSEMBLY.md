@@ -6,7 +6,7 @@ the existing plan's W12, not a new scientific model or a competing roadmap.
 26 September correction: signed-zero bytes, initial-surface policy consistency
 and owner-thread closure are repaired. All 33 publishing/assembly/ports/graph
 checks pass on the corrected source; details are in the
-[repair record](../../docs/CURRENT_EVIDENCE.md#external-review-first-batch-26-september-2026). Earlier execution receipts remain
+[repair record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#external-review-first-batch-26-september-2026). Earlier execution receipts remain
 historical after the native source change; no checkpoint was silently repinned.
 
 **Integration completion correction, 26 September:** the delivery below is a
@@ -465,7 +465,7 @@ column list and keeps its name, as do the other fourteen routes. The owner
 requirement above applies to the two renamed routes exactly as before. No tool
 in this repository reads an exported ocean product: the reader, the view adapter
 and the section geometry accept only `w04-support.v1`. The historical
-[w12-assembly-r1.json](../evidence/w12-assembly-r1.json) lists the `.v1` names
+[w12-assembly-r1.json](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w12-assembly-r1.json) lists the `.v1` names
 it measured and is left as recorded. Other mixed-unit arrays (for example
 `support.face_centre_response` and `state.heat_accounts_j`) still give a `units`
 list with the column meaning in `support` and carry no `columns`; that is
@@ -523,7 +523,7 @@ identity; earlier source-bound W10/W11 receipts remain historical.
 
 ## Verification and resources
 
-The original bounded Windows observation is [w12-assembly-r1.json](../evidence/w12-assembly-r1.json).
+The original bounded Windows observation is [w12-assembly-r1.json](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w12-assembly-r1.json).
 That record separates native direct-versus-assembled calculations, clean-versus-resumed
 results, cross-route export round trips, graph reuse and refusal/resource checks.
 The tests compare complete fields and identities, not merely one plotted value.

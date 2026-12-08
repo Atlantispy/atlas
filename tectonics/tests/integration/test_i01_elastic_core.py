@@ -1,15 +1,12 @@
 """Focused MC-07 elastic-core tests: stiffness and transfer depth from one declared interval, independent quadrature of
 the core's shear density, the smooth through-core profile against the unchanged join for both signs of B, force
 balance, a physical core shift against datum changes, the dry and uniform limits, zero rigidity refused as a core, and
-atomic refusals. The bounded controls are called directly; no receipt is written and the CLI is exercised only for
-exclusive creation.
+atomic refusals. The bounded controls are called directly; no receipt is written.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from pathlib import Path
 import sys
-import tempfile
 import unittest
-from unittest import mock
 
 import numpy as np
 
@@ -351,7 +348,7 @@ class CaseAndCliTests(unittest.TestCase):
         self.assertEqual(spec["policy"], k.POLICY)
         ret = k.retained_inputs(spec)
         self.assertEqual((ret["control_shear_depth_m"], ret["rho_w_kg_m3"]), (7500, 1000.))
-        for name in k.NEW_FILES+k.RETAINED+tuple(k.ACCEPTED_RECEIPTS):
+        for name in k.NEW_FILES+k.RETAINED:
             self.assertTrue((k.ROOT/name).is_file(), name)
         match = k.evidence_match(k.bindings())
         self.assertTrue(all(match["imported"].values()))
@@ -373,15 +370,6 @@ class CaseAndCliTests(unittest.TestCase):
             with self.subTest(control=name):
                 data = control(spec, ret)
                 self.assertTrue(data["passed"], {key: value for key, value in data["checks"].items() if not value})
-
-    def test_cli_refuses_to_overwrite(self):
-        with tempfile.TemporaryDirectory() as folder:
-            existing = Path(folder)/"receipt.json"
-            existing.write_text("{}", encoding="utf-8")
-            argv = ["check_i01_elastic_core.py", "--output", str(existing)]
-            with mock.patch.object(sys, "argv", argv), self.assertRaises(FileExistsError):
-                k.main()
-            self.assertEqual(existing.read_text(encoding="utf-8"), "{}")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only home-path guard for public tectonics evidence and documentation.
+"""Read-only home-path guard for public tectonics cases and documentation.
 
 Scans regular UTF-8 JSON, Markdown, log and text files. This is a narrow privacy
 tripwire, not general secret detection or historical evidence authentication.
@@ -14,7 +14,7 @@ import re
 import stat
 import sys
 
-SCAN_ROOTS = ('tectonics/evidence', 'tectonics/docs')
+SCAN_ROOTS = ('tectonics/docs', 'tectonics/cases')
 # Planned by docs/REPOSITORY_LAYOUT.md: scanned once the folder exists, so today's tree passes and fails as before.
 OPTIONAL_ROOTS = ('shared',)
 TEXT_SUFFIXES = frozenset({'.json', '.md', '.log', '.txt'})
@@ -97,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
     if findings:
         print('\n'.join(findings))
         return 1
-    print('PASS: no personal home paths in public tectonics evidence or docs')
+    print('PASS: no personal home paths in public tectonics cases or docs')
     return 0
 
 

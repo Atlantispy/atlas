@@ -116,7 +116,7 @@ and [Step 4](#history-numerical-evidence); these are not rerun for reassurance.
 The selected profile passed all 20 checks in 44.148 s with no skips, failures,
 errors or source drift: eight combined workflow checks, nine shared identity
 checks and three acceptance-profile checks. Five focused ocean codec checks also
-have passing evidence. See the [acceptance record](../evidence/w06-workflow-acceptance.json)
+have passing evidence. See the [acceptance record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-workflow-acceptance.json)
 and [retained workflow measurements](#retained-workflow-measurements).
 
 The existing empirical challenge remains separate: independently reconstructed
@@ -148,7 +148,7 @@ durability is unnecessary. These gains cannot be added to Step 3/4 kernel gains.
 
 All 36 timed results exactly matched complete typed-state/array/account/provenance
 signatures; 97 benchmark source bindings matched before/after. The
-[original samples](../evidence/w06-workflow-timing.json) retain raw data and
+[original samples](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-workflow-timing.json) retain raw data and
 conditions; no rerun selected better numbers.
 
 | Route | Snapshots | Encoded payload, B | Database, B | Peak accounted, B |
@@ -165,7 +165,7 @@ retains tiny temperature changes to prevent cancellation on restore.
 
 ## Retained recovery controls and limits
 
-The [unchanged acceptance JSON](../evidence/w06-workflow-acceptance.json) retains
+The [unchanged acceptance JSON](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-workflow-acceptance.json) retains
 20/20 in 44.148151 s, no errors/failures/skips/source drift: eight workflow, nine
 identity and three profile/status controls. Separate static symlink skipping
 does not affect that strict profile. Coverage includes all three typed routes,
@@ -317,7 +317,7 @@ against established mass-scale roundoff, not relative zero. Frozen 1e-7 m geomet
 1 s age and 128-epsilon W02 mass gates were unchanged. Nine shared identity checks
 passed; the static suite's Windows symlink skip was a separate platform limit.
 
-[Original timing and source record](../evidence/w06-birth-timing.json) retains
+[Original timing and source record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-birth-timing.json) retains
 three alternating repetitions / four outputs / 4000 cells / two phases, imports excluded:
 
 | Scope | Median | Interpretation |
@@ -469,7 +469,7 @@ of 0.646369 s for independent scalar integration (84.37% less time). Reusing one
 preparation across four 4000-cell outputs takes 0.658347 s instead of 1.273474 s
 with fresh preparation each time (48.30% less, setup included). These are separate
 three-repetition median comparisons, with no approximate physical shortcuts;
-the [raw evidence](../evidence/w06-history-timing.json) retains raw timings,
+the [raw evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-history-timing.json) retains raw timings,
 numerical errors, source bindings and admission accounting.
 
 The accepted-request ceiling remains 256; semantic events also have a finite 256
@@ -506,7 +506,7 @@ birth-age interval instead of resetting old crust or smoothing the discontinuity
 The 256-event no-export case fits 128 MiB by avoiding unneeded quadratic export work,
 not by relaxing limits.
 
-[Original raw timing](../evidence/w06-history-timing.json) retains the two separate
+[Original raw timing](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-history-timing.json) retains the two separate
 three-alternation comparisons above: matched 256-cell independent-reference output
 and setup-inclusive four 4000-cell preparation reuse. An identical endpoint took
 0.023533 s with current source checks. Prepared reuse gave exactly equal fields,

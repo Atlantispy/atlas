@@ -9,8 +9,9 @@ planet simulation.
 
 The test links below describe executable checks. Linked numerical receipts are
 **recorded evidence for their stated source/runtime snapshots**, not current-code
-acceptance. These W01–W04 records are outside the initial
-[current-evidence register](../../../docs/CURRENT_EVIDENCE.md); their omission does
+acceptance. These W01–W04 records and the archived
+[current-evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+left this branch in #111; historical omission does
 not imply acceptance. No numerical tests or simulations were rerun for this guide.
 
 ## W01: describe space, geology and prescribed motion
@@ -370,7 +371,7 @@ Face crossings, unresolved motion and intervals containing unsplit events refuse
 
 [Remap and moving-volume tests](../../tests/test_w02_completion.py) check affine
 profiles, constant totals across mixed cohorts, geometry conservation, relative
-inflow and reference/native agreement. The [W02 completion record](../../evidence/w02-completion-measurements.json)
+inflow and reference/native agreement. The [W02 completion record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w02-completion-measurements.json)
 belongs to its recorded snapshot. [Fazio and LeVeque's moving-mesh work](https://www.math.ntnu.no/conservation/1998/020.html)
 is a primary method reference, not an external solver executed by these tests.
 

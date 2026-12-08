@@ -3,23 +3,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
 
-if __name__ == '__main__' and not __package__:
-    import sys as _script_sys
-    from pathlib import Path as _ScriptPath
-
-    _script_sys.path.insert(0, str(_ScriptPath(__file__).resolve().parents[3]))
-
-import argparse
 from dataclasses import dataclass
 from fractions import Fraction
 import hashlib
-import json
 from pathlib import Path
-import platform
-import time
 
 import numpy as np
-from threadpoolctl import threadpool_limits
 
 import tectonics.tools.check.check_i01_decoupling as d
 import tectonics.tools.check.check_i01_motion_coupling as m
@@ -27,7 +16,6 @@ import tectonics.tools.check.check_i01_motion_coupling as m
 w = m.w
 ROOT = Path(__file__).resolve().parents[2]
 CASE = ROOT / "cases/i01_column_admission_v1.json"
-PRIOR = ROOT / "evidence/i01-motion-coupling-r4.json"
 POLICY = dict(maximum_seconds=30., repetitions=10, batches=3,
               oracle_relative=1e-8, inequality_relative=1e-9)
 
@@ -217,44 +205,7 @@ def campaign(spec, deadline):
 def bindings():
     paths = [Path(__file__), CASE, ROOT/"docs/I01_COLUMN_ADMISSION.md",
         ROOT/"tests/integration/test_i01_column_admission.py", Path(d.__file__), Path(m.__file__),
-        Path(w.__file__), Path(w.column.__file__), w.CASE, w.COLUMN_CASE, PRIOR,
-        ROOT/"evidence/i01-decoupling-r1.json",
+        Path(w.__file__), Path(w.column.__file__), w.CASE, w.COLUMN_CASE,
         Path(m._integration_motion.__file__), Path(m._integration_weakening.__file__),
         Path(m._integration_column.__file__)]
     return {p.resolve().relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-    with args.output.open("x", encoding="utf-8", newline="\n") as stream, threadpool_limits(limits=1, user_api="blas"):
-        start = time.perf_counter()
-        result = dict(schema="atlas.i01-column-admission-evidence.v1", status="INCOMPLETE",
-            scientific_acceptance=False, runtime=dict(python=platform.python_version(), system=platform.system(),
-            numpy=np.__version__, blas_threads=1))
-        try:
-            before = bindings()
-            result["source_sha256"] = before
-            spec = json.loads(CASE.read_text(encoding="utf-8"))
-            if spec["schema"] != "atlas.i01-column-admission-case.v1" or spec["policy"] != POLICY:
-                raise ValueError("case schema/policy mismatch")
-            for source in (PRIOR, ROOT/"evidence/i01-decoupling-r1.json"):
-                prior = json.loads(source.read_text(encoding="utf-8"))
-                for name, digest in prior["source_sha256"].items():
-                    if hashlib.sha256((ROOT/name).read_bytes()).hexdigest() != digest:
-                        raise ValueError("retained reviewed prerequisite changed")
-            result.update(case=spec, controls=campaign(spec, start+POLICY["maximum_seconds"]))
-            result["source_unchanged"] = before == bindings()
-            result["status"] = "PASS_BOUNDED_COLUMN_ADMISSION_ONLY" if result["controls"]["passed"] and result["source_unchanged"] else "FAIL"
-        except Exception as exc:
-            result.update(status="FAIL", error_type=type(exc).__name__, error=str(exc).replace(str(ROOT), "TECTONICS_ROOT"))
-        result["elapsed_seconds"] = time.perf_counter()-start
-        json.dump(result, stream, indent=2, allow_nan=False)
-        stream.write("\n")
-    print(json.dumps({k: result.get(k) for k in ("status", "elapsed_seconds", "error_type", "error")}))
-    return 0 if result["status"] == "PASS_BOUNDED_COLUMN_ADMISSION_ONLY" else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

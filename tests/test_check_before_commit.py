@@ -13,11 +13,16 @@ import unittest
 
 from tools import check_before_commit as guard
 
-RECEIPT = b'{\n  "status": "PASS"\n}\n'
-# Stand-ins for the three guards. The checker fails on any CR in the receipt or on an unexpected record.
-CHECKER = b'''import pathlib, sys
-evidence = pathlib.Path(__file__).resolve().parents[1] / "tectonics" / "evidence"
-sys.exit(1 if b"\\r" in (evidence / "receipt.json").read_bytes() or (evidence / "unexpected.json").exists() else 0)
+CASE_FILE = b'{\n  "status": "PASS"\n}\n'
+# Stand-ins for the two guards. The digest guard fails on any CR in the case file or on an unexpected file.
+DIGEST_GUARD = b'''import pathlib, unittest
+
+
+class Fixture(unittest.TestCase):
+    def test_line_endings(self):
+        cases = pathlib.Path(__file__).resolve().parents[2] / "cases"
+        self.assertNotIn(b"\\r", (cases / "receipt.json").read_bytes())
+        self.assertFalse((cases / "unexpected.json").exists())
 '''
 PASSING = b'import unittest\n\n\nclass Fixture(unittest.TestCase):\n    def test_passes(self):\n        pass\n'
 # A program Git must never start here. It creates its marker file, then copies stdin to stdout as a clean filter
@@ -45,7 +50,7 @@ class DocumentationSelectionTests(unittest.TestCase):
                    ('M docs/I01_MELT_SEGREGATION.md',), ('M tectonics/docs/I01_MELT_SEGREGATION.md',),
                    ('A docs/NEW_METHOD.md',), ('M engineering/work/README.md',),
                    ('M README.md', 'M tectonics/src/atlas_tectonics/integration/parallel/execution.py'),
-                   ('M README.md', 'M tectonics/evidence/current-evidence.json')]
+                   ('M README.md', 'M tectonics/cases/i01_closure_matrix_v1.json')]
         for changed in changes:
             with self.subTest(changed=changed):
                 self.assertFalse(guard.documentation_only(self.snapshot(changed)))
@@ -53,9 +58,9 @@ class DocumentationSelectionTests(unittest.TestCase):
         self.assertFalse(guard.documentation_only(self.snapshot(('M README.md',),
                                                                  skipped=('120000 tectonics/link.md',))))
 
-    def test_omitting_the_suite_keeps_both_mandatory_guards(self):
+    def test_omitting_the_suite_keeps_the_mandatory_guard(self):
         steps = guard.checks(Path('candidate'), None)
-        self.assertEqual([name for name, _, _ in steps], ['current-evidence register', 'digest line endings'])
+        self.assertEqual([name for name, _, _ in steps], ['digest line endings'])
 
 
 @unittest.skipIf(shutil.which('git') is None, 'git is not on PATH; the guard itself requires Git')
@@ -73,15 +78,14 @@ class CandidateTests(unittest.TestCase):
             self.git('config', key, value)
         self.write('.gitattributes', b'*.json text eol=lf\n')
         self.write('.gitignore', b'tectonics/private/\n')
-        self.write('tectonics/evidence/receipt.json', RECEIPT)
+        self.write('tectonics/cases/receipt.json', CASE_FILE)
         self.write('tectonics/tools/tool.py', b'VALUE = 1\n')
         self.write('tectonics/tests/__init__.py', b'')
         self.write('tectonics/tests/integration/__init__.py', b'')
-        self.write('tectonics/tests/integration/test_digest_line_endings.py', PASSING)
+        self.write('tectonics/tests/integration/test_digest_line_endings.py', DIGEST_GUARD)
         self.write('tectonics/tests/integration/test_i01_fixture.py', PASSING)
         self.write('shared/src/atlas_shared/__init__.py', b'')
         self.write('docs/SOURCE_MOVES.tsv', b'previous_path\treceiving_path\n')
-        self.write('tools/check_current_evidence.py', CHECKER)
         self.write('README.md', b'# Guard fixture\n')
         self.git('add', '--all')
         self.git('commit', '-q', '--no-verify', '-m', 'fixture')
@@ -124,9 +128,9 @@ class CandidateTests(unittest.TestCase):
                 self.fail('the candidate was built')
 
     def test_a_crlf_working_copy_is_checked_as_the_lf_bytes_git_stores(self):
-        self.write('tectonics/evidence/receipt.json', RECEIPT.replace(b'\n', b'\r\n'))
+        self.write('tectonics/cases/receipt.json', CASE_FILE.replace(b'\n', b'\r\n'))
         with guard.candidate(self.root) as snapshot:
-            self.assertEqual((snapshot.root / 'tectonics/evidence/receipt.json').read_bytes(), RECEIPT)
+            self.assertEqual((snapshot.root / 'tectonics/cases/receipt.json').read_bytes(), CASE_FILE)
             self.assertEqual(snapshot.changed, ())
         self.assertEqual(self.main()[0], 0)
 
@@ -145,18 +149,18 @@ class CandidateTests(unittest.TestCase):
         self.write('tectonics/tools/tool.py', b'VALUE = 2\n')
         self.git('add', 'tectonics/tools/tool.py')
         self.write('tectonics/tools/tool.py', b'VALUE = 3\n')
-        self.write('tectonics/evidence/unexpected.json', b'{}\n')
+        self.write('tectonics/cases/unexpected.json', b'{}\n')
         with guard.candidate(self.root, staged=True) as snapshot:
             self.assertEqual((snapshot.root / 'tectonics/tools/tool.py').read_bytes(), b'VALUE = 2\n')
-            self.assertFalse((snapshot.root / 'tectonics/evidence/unexpected.json').exists())
+            self.assertFalse((snapshot.root / 'tectonics/cases/unexpected.json').exists())
             self.assertEqual(set(snapshot.excluded), {'unstaged tectonics/tools/tool.py',
-                                                      'untracked tectonics/evidence/unexpected.json'})
-        code, output = self.main()                     # the default candidate includes the untracked record
+                                                      'untracked tectonics/cases/unexpected.json'})
+        code, output = self.main()                     # the default candidate includes the untracked file
         self.assertEqual(code, 1)
-        self.assertIn('FAIL current-evidence register', output)
+        self.assertIn('FAIL digest line endings', output)
         code, output = self.main('--staged')           # left out, and reported as left out
         self.assertEqual(code, 0)
-        self.assertIn('NOT IN CANDIDATE: untracked tectonics/evidence/unexpected.json', output)
+        self.assertIn('NOT IN CANDIDATE: untracked tectonics/cases/unexpected.json', output)
 
     def test_added_and_modified_regular_documents_select_only_mandatory_checks(self):
         self.write('README.md', b'# Updated guard fixture\n')
@@ -168,7 +172,6 @@ class CandidateTests(unittest.TestCase):
         code, output = self.main()
         self.assertEqual(code, 0)
         self.assertIn('reviewed documentation-only changes', output)
-        self.assertIn('PASS current-evidence register', output)
         self.assertIn('PASS digest line endings', output)
         self.assertNotIn('I01/I02 tests (', output)
         self.write('tectonics/docs/NEW_METHOD.md', b'# Unreviewed method\n')
@@ -213,22 +216,6 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn(f'PASS I01/I02 tests ({guard.TESTS})', output)
 
-    def test_document_change_cannot_bypass_failed_evidence_binding(self):
-        self.write('tectonics/docs/TECTONICS_PLAN.md', b'bound document\n')
-        self.write('tools/check_current_evidence.py', b'''import pathlib, sys
-root = pathlib.Path(__file__).resolve().parents[1]
-sys.exit(0 if (root / "tectonics/docs/TECTONICS_PLAN.md").read_bytes() == b"bound document\\n" else 1)
-''')
-        self.git('add', '--all')
-        self.git('commit', '-q', '--no-verify', '-m', 'bind document fixture')
-        self.write('tectonics/docs/TECTONICS_PLAN.md', b'changed document\n')
-        code, output = self.main()
-        self.assertEqual(code, 1)
-        self.assertIn('reviewed documentation-only changes', output)
-        self.assertIn('FAIL current-evidence register', output)
-        self.assertIn('PASS digest line endings', output)
-        self.assertNotIn('I01/I02 tests (', output)
-
     def test_document_change_cannot_bypass_failed_line_ending_guard(self):
         self.write('tectonics/tests/integration/test_digest_line_endings.py', b'''import unittest
 class Fixture(unittest.TestCase):
@@ -241,7 +228,6 @@ class Fixture(unittest.TestCase):
         code, output = self.main()
         self.assertEqual(code, 1)
         self.assertIn('reviewed documentation-only changes', output)
-        self.assertIn('PASS current-evidence register', output)
         self.assertIn('FAIL digest line endings', output)
         self.assertNotIn('I01/I02 tests (', output)
 
@@ -346,11 +332,10 @@ class Fixture(unittest.TestCase):
 
     def test_the_existing_guards_run_on_the_export_with_its_own_package(self):
         steps = guard.checks(self.root)
-        self.assertEqual(steps[0][1][-1], str(self.root / 'tools' / 'check_current_evidence.py'))
-        self.assertIn('test_digest_line_endings.py', steps[1][1])
-        self.assertEqual(steps[2][1][-1], guard.TESTS)
-        self.assertIn(str(self.root / 'tectonics'), steps[2][1])
-        self.assertEqual(steps[2][2], {'PYTHONPATH': os.pathsep.join(
+        self.assertIn('test_digest_line_endings.py', steps[0][1])
+        self.assertEqual(steps[1][1][-1], guard.TESTS)
+        self.assertIn(str(self.root / 'tectonics'), steps[1][1])
+        self.assertEqual(steps[1][2], {'PYTHONPATH': os.pathsep.join(
             (str(self.root / 'tectonics' / 'src'), str(self.root / 'shared' / 'src')))})
         with guard.candidate(self.root, staged=True) as candidate:
             self.assertTrue((candidate.root / 'shared/src/atlas_shared/__init__.py').is_file())

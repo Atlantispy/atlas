@@ -502,7 +502,7 @@ output/grid, independently averaged basin/footwall extrema, inventories, physica
 envelopes, partition/domain sensitivity and exact recovery are covered. Maximum
 fine-grid support error including quadrature uncertainty is 1.0164 mm against the
 smooth reference. Production equations and frozen thresholds were unchanged.
-The final [JSON](../evidence/w05-acceptance.json) records every case and source hash.
+The final [JSON](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w05-acceptance.json) records every case and source hash.
 Existing matched timing was reused after source checks, not measured again.
 The [combined acceptance design](#combined-acceptance-contract) records the exact
 claim, analogue challenge plan and papers/software actually checked this step.
@@ -540,10 +540,10 @@ strain <= 0.001997166, including exterior/inter-sample uncertainty.
 Nine support tests, three reference controls and 18 affected motion/identity
 regressions passed. The Hc0 = 1e12 m case proves arithmetic preservation of small
 moving loads against a large fixed baseline, not a supported planetary geology.
-[Motion raw samples](../evidence/w05-motion-timing.json) retain 99.0434% analytical-
+[Motion raw samples](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w05-motion-timing.json) retain 99.0434% analytical-
 kernel saving against scalar quadrature and 8.6130% native-reduction sequence saving
 excluding setup; setup reverses this short comparison (0.4237254 → 0.4812860 s).
-[Support samples](../evidence/w05-support-timing.json) retain direct/FFT
+[Support samples](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w05-support-timing.json) retain direct/FFT
 0.0138066 → 0.0016364 s and setup-inclusive three-output 0.5016300 → 0.3770274 s
 (24.8395% less). Prepared operator arrays total 1,179,728 B with higher conservative
 admission. These are bounded method comparisons, not release/world benchmarks.
@@ -560,7 +560,7 @@ Only the compact layout's affected checks were rerun; no physical sweep followed
 SQLite DELETE/FULL durability was retained. Rollback used an injected transaction
 exception, not a power-cut/network/sync guarantee; use existing backup APIs.
 
-The [original workflow timing](../evidence/w05-workflow-timing.json) retains three
+The [original workflow timing](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w05-workflow-timing.json) retains three
 setup-inclusive repetitions on 3200 cells / two cohorts / 250, 500, 1000 m outputs:
 no-store 0.767235100 s, first durable 0.857438100 s, warm reopen 0.365163300 s,
 partial continuation 0.757400200 s. Warm means fresh SQLite connection, not OS cache
@@ -576,7 +576,7 @@ No process pool, second cache or new lossless codec is justified by these timing
 
 ### Retained combined acceptance evidence
 
-The [unchanged JSON record](../evidence/w05-acceptance.json) records 37/37 checks
+The [unchanged JSON record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w05-acceptance.json) records 37/37 checks
 in 31.807493 s, source inventory unchanged, no skips/errors/failures. Windows-only
 execution covered every crop face/centre at each output/grid, 1,921 unique
 coordinates/output and 5,763 nonzero smooth-reference evaluations. The separate

@@ -7,22 +7,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
 
-if __name__ == '__main__' and not __package__:
-    import sys as _script_sys
-    from pathlib import Path as _ScriptPath
-
-    _script_sys.path.insert(0, str(_ScriptPath(__file__).resolve().parents[3]))
-
-import argparse
 import hashlib
 import json
 from pathlib import Path
-import platform
-import time
 
 import numpy as np
 import scipy
-from threadpoolctl import threadpool_limits
 
 from atlas_tectonics.integration import _column as _integration_column, _motion as _integration_motion, _weakening as _integration_weakening
 # The package-owned motion root, re-exported: these are the same objects, not copies.
@@ -32,10 +22,6 @@ import tectonics.tools.check.check_i01_weakening as w
 
 ROOT = Path(__file__).resolve().parents[2]
 CASE = ROOT / "cases/i01_motion_coupling_v1.json"
-RECEIPT = ROOT / "evidence/i01-weakening-r5.json"
-# Retained helper sources, their package owners included, whose bytes the reviewed receipt must have recorded.
-REVIEWED_HELPERS = ("tools/check/check_i01_weakening.py", "tools/check/check_i01_column.py", "cases/i01_weakening_v1.json",
-                    "src/atlas_tectonics/integration/_weakening.py", "src/atlas_tectonics/integration/_column.py")
 
 
 def evolve(prep, law, kappa0, drive, *, duration_s, steps, strain_bound=.05,
@@ -165,39 +151,6 @@ def bindings():
     # I02.2a: the executed package owners are bound where they were imported from, outside ROOT refusing.
     paths = [Path(__file__), CASE, ROOT / "docs/I01_MOTION_COUPLING.md",
              ROOT / "tests/integration/test_i01_motion_coupling.py", Path(w.__file__), Path(w.column.__file__),
-             w.CASE, RECEIPT, Path(_integration_motion.__file__), Path(_integration_weakening.__file__),
+             w.CASE, Path(_integration_motion.__file__), Path(_integration_weakening.__file__),
              Path(_integration_column.__file__)]
     return {p.resolve().relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-    with args.output.open("x", encoding="utf-8", newline="\n") as stream, threadpool_limits(limits=1, user_api="blas"):
-        start = time.perf_counter()
-        result = dict(schema="atlas.i01-motion-coupling-evidence.v1", status="INCOMPLETE",
-                      scientific_acceptance=False, runtime=dict(python=platform.python_version(),
-                      numpy=np.__version__, scipy=scipy.__version__, system=platform.system(), blas_threads=1))
-        try:
-            before, spec = bindings(), load_case()
-            reviewed = json.loads(RECEIPT.read_text(encoding="utf-8"))["source_sha256"]
-            match = {p: reviewed.get(p) == before[p] for p in REVIEWED_HELPERS}
-            if not all(match.values()):
-                raise ValueError("retained helper differs from reviewed evidence")
-            result.update(source_sha256=before, reviewed_helper_match=match, case=spec,
-                          controls=campaign(spec, start + spec["maximum_seconds"]))
-            result["source_unchanged"] = before == bindings()
-            result["status"] = ("PASS_BOUNDED_MOTION_COUPLING_ONLY" if result["source_unchanged"]
-                                and result["controls"]["passed"] else "FAIL")
-        except Exception as exc:
-            result.update(status="FAIL", error_type=type(exc).__name__)
-        result["elapsed_seconds"] = time.perf_counter() - start
-        json.dump(result, stream, indent=2, allow_nan=False)
-        stream.write("\n")
-    print(json.dumps({k: result.get(k) for k in ("status", "elapsed_seconds", "error_type")}))
-    return 0 if result["status"] == "PASS_BOUNDED_MOTION_COUPLING_ONLY" else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

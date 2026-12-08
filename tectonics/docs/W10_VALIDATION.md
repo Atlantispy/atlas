@@ -65,12 +65,12 @@ one remaining output. These regressions are retained in `test_validation_gaps.py
 
 | Run | Result | Measured duration |
 | --- | --- | ---: |
-| [Original comprehensive baseline](../evidence/comprehensive-baseline-r1.json) | 3,565 tests; 2 failures, 6 error records, 11 skips; source unchanged | 1,729.674 s (28 min 49.674 s) |
-| [Corrected W01/W02/W05 integration and new flexure/recovery controls](../evidence/remap-v2-integration-r1.json) | 137/137 pass, no skips; source unchanged | 124.359 s including loading the selection; unittest body 123.441 s |
+| [Original comprehensive baseline](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/comprehensive-baseline-r1.json) | 3,565 tests; 2 failures, 6 error records, 11 skips; source unchanged | 1,729.674 s (28 min 49.674 s) |
+| [Corrected W01/W02/W05 integration and new flexure/recovery controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/remap-v2-integration-r1.json) | 137/137 pass, no skips; source unchanged | 124.359 s including loading the selection; unittest body 123.441 s |
 | Reference-policy test repair | 45/45 pass; source/test/report/policy inventory unchanged | 7.135 s |
 | Four Windows fixture modules | 174 collected; 172 pass, 2 explicit symlink-privilege skips; no errors/failures | 10.310 s |
-| [Public active-coupling diagnostic, corrected source](../evidence/w07-active-coupling-r3.json) | 10/10 gates pass; all work reservations released | 71.364 s |
-| [Combined resource drill](../evidence/comprehensive-resource-r1.json) | All 3 configurations pass; identical outputs, five warm cycles each | 20.391 s summed monitored case duration |
+| [Public active-coupling diagnostic, corrected source](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w07-active-coupling-r3.json) | 10/10 gates pass; all work reservations released | 71.364 s |
+| [Combined resource drill](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/comprehensive-resource-r1.json) | All 3 configurations pass; identical outputs, five warm cycles each | 20.391 s summed monitored case duration |
 | Required source-safety checks | 13 maps/41 paths; 30 tests pass, 1 environmental symlink skip | 0.124 s test body |
 
 The full baseline ran once before the approved correction. It is retained as
@@ -92,7 +92,7 @@ has a near-180-degree turning branch sensitive to round-off. Qualification is no
 checked against the same execution's raw report, exactly; a separate test replays
 the actual historical nonphysical value and proves it remains unclipped. MS stays
 excluded at every phase. No observations, historical bytes, policy or threshold
-were changed. The [completion receipt](../evidence/comprehensive-review-r1.json)
+were changed. The [completion receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/comprehensive-review-r1.json)
 binds the focused repairs and retained logs.
 
 The independent changed-rigidity oracle has maximum displacement discrepancies
@@ -109,7 +109,7 @@ USS is recorded separately and PSS is unavailable on this platform.
 
 ### Cost of the numerical correction
 
-[Three-cohort, 256-cell complete-call measurements](../evidence/remap-v2-timing-r1.json)
+[Three-cohort, 256-cell complete-call measurements](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/remap-v2-timing-r1.json)
 use one warm-up and three measured calls per route. Ambient host activity was not
 controlled; these are descriptive measurements, not a reliable speedup forecast.
 
@@ -135,9 +135,9 @@ All 50 heat-flow predictions are below their observational medians; the retained
 mean bias is −8.782888 mW/m². The plotted interquartile spread is not a confidence
 interval. No model parameters were fitted to conceal the discrepancy.
 
-![Unchanged cooling prediction and observational residuals](../evidence/comprehensive-heatflow.png)
+![Unchanged cooling prediction and observational residuals](figures/comprehensive-heatflow.png)
 
-![Saved active coupling fields and convergence](../evidence/comprehensive-coupling-fields.png)
+![Saved active coupling fields and convergence](figures/comprehensive-coupling-fields.png)
 
 The coupling figure was made from R2 saved fields; the final public R3 field
 archive is byte-identical (SHA-256 `cf46738dee3538e509d2317137b574ae8d33cc06c5354b0603db2968a04c0eca`).
@@ -160,25 +160,21 @@ Production physics, parameters, source budget and campaign holds are unchanged.
 
 ## Result and use
 
-[Original assessment](../evidence/w10-assessment-r1.json): `ASSESSMENT_COMPLETE`.
+[Original assessment](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w10-assessment-r1.json): `ASSESSMENT_COMPLETE`.
 At that assessment, all 26 selected implementation checks passed with no skips
 and unchanged source bytes.
 The unchanged synthetic oceanic cooling parameters also pass the predeclared
 observational **dispersion screen**. This is a bounded physical consistency result,
 not a calibrated confidence statement or blanket acceptance of tectonic dynamics.
 
-Run from the repository root with the existing scientific environment:
-
-```text
-python -I -B tectonics/tools/check_w10.py --report tectonics/evidence/w10-assessment-NEW.json
-```
-
-An existing report is never overwritten. `python -I -B tectonics/verify.py --w10`
-emits the same assessment to stdout. Required dependencies are the committed
-surface report, history report, retained subduction reports and local observation
-fixture; no downloading, fitting, plotting or broad discovery occurs at runtime.
-Stale required evidence refuses rather than silently rerunning or repinning it.
-Regenerate only the affected bounded evidence when its source/runtime changes.
+The original W10 CLI ([`check_w10.py` at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/tools/check/check_w10.py)
+and `tectonics/verify.py --w10`) and its static output template were retired from
+this branch in #111; `Measurements` remains active in `tectonics/verify.py` for
+`check_w11_guards.py`, and active test selection uses `tectonics/verify.py`.
+Historically, the assessment checked committed
+surface, history and subduction reports against the local observation
+fixture without fitting or downloading, refusing stale required evidence rather than
+silently rerunning or repinning it.
 
 ## Independent observational challenge
 
@@ -234,7 +230,7 @@ ocean cooling, independent age-depth behaviour or arbitrary planetary conditions
 
 ## Numerical coverage and honest evidence reuse
 
-The exact [26-method profile](../cases/w10_tectonics_r1.json) has no all-tests
+The historical [26-method profile at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/cases/w10_tectonics_r1.json) (retired in #111 with `check_w10.py`) had no all-tests
 fallback. It covers T01 rotation, T02 frames/traces, T03 translation/extension,
 T04 birth/migration/retirement, T05 heat/conduction, T06 compaction accounts,
 T07 elastic support, T08 regional mechanics, T09 strength/surface conservation,
@@ -242,7 +238,7 @@ T10 shortening/shear/underthrust, T11 retained subduction comparisons, T14 joine
 accounts and T15 source refusal/recovery. Manufactured conduction, flexure and
 mechanics tests include refinement; they are not geological observations.
 
-T09 additionally had a [B09 surface convergence run](../evidence/w10-free-surface-r1.json):
+T09 additionally had a [B09 surface convergence run](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w10-free-surface-r1.json):
 12 checks, ten trajectories, Q2 grids 4x2/8x4/16x8, 16/32/64 steps and both frozen
 small amplitudes. Finest maximum amplitude errors are 0.00368764%/0.00368756%;
 time-difference ratios are 4.11201/4.11201. Its independent finite-depth BVP oracle,
@@ -304,7 +300,7 @@ No whole-world, production-ready or calibrated-uncertainty flag is set.
 These measurements are from Windows and the existing Python 3.12.14,
 NumPy 2.4.6 / SciPy 1.17.1 environment. No new Linux execution is claimed.
 The production package remains 124/128 source files; no numerical laws changed.
-The later [A3 capacity repair](../../docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
+The later [A3 capacity repair](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
 raised the 128-file ceiling to 512; the count above is this checkpoint's.
 
 ## Papers and existing software consulted

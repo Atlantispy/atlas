@@ -126,7 +126,7 @@ No persistent result cache or restart interface is claimed in this step.
 - Process parallelism and persistent caching are not added to these subsecond
   cases. Source-validated prepared reuse already removes worthwhile repeated work.
 
-The [recorded benchmark](../evidence/w06-cooling-timing.json) compares identical
+The [recorded benchmark](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-cooling-timing.json) compares identical
 256-cell field/centre/account outputs with independent scalar quadrature: 0.3553722
 to 0.0949111 seconds, saving 0.2604611 seconds / 73.29%. It is not a comparison to
 an older production cooling adapter, which did not exist. Separately, the protected
@@ -161,8 +161,8 @@ The affected methods were rerun, not relabelled as a clean original batch or
 used to weaken scientific gates. Ordinary command-discovery mistakes created
 no production/result change.
 
-[Ocean raw timing](../evidence/w06-cooling-timing.json) and
-[margin timing](../evidence/w06-margin-timing.json) retain the distinct three-
+[Ocean raw timing](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-cooling-timing.json) and
+[margin timing](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-margin-timing.json) retain the distinct three-
 repetition scopes described above. Ocean preparation is excluded only from the
 matched 256-cell comparison, not the separate 4000-cell sequence; both regenerate
 matched fields/accounts without saved-result lookup. Margin comparison includes

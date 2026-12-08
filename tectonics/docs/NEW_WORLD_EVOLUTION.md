@@ -2,8 +2,9 @@
 
 The r1 timings and outputs below bind earlier motion/adapters. The later
 [r2 combined workflow receipt](#current-rerun-26-september-2026) also remains
-historical after subsequent source repairs. [Current evidence](../../docs/CURRENT_EVIDENCE.md)
-owns receipt classification; [current state](../../docs/CURRENT_STATE.md) owns
+historical after subsequent source repairs. The
+[archived evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+owned earlier receipt classification; [current state](../../docs/CURRENT_STATE.md) owns
 delivery and holds. Historical numerical results were not repinned.
 
 This producer connects a saved S2/S3/S4 world to actual
@@ -276,9 +277,9 @@ test the prescribed regional model, not empirical forcing or plate morphology.
 
 This incoming anchor names the tested r2 snapshot, **not the present sources**.
 The [r2 receipt](https://github.com/Atlantispy/atlas/blob/00b999430240365ba35af5640da940620ad8edc1/tectonics/evidence/new-world-s7-r2.json) predates the same-day
-[A3 repair](../../docs/CURRENT_EVIDENCE.md#a3-follow-on-bounded-source-inventory-capacity)
-and is historical. The [historical matrix declaration](../evidence/new-world-s7-r2-matrix.json)
-records the cases, times and attempt policy for r2. The [regrouped tool's declaration](../evidence/2026-11/new-world-s7-regroup-matrix.json)
+[A3 repair](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#a3-follow-on-bounded-source-inventory-capacity)
+and is historical. The [historical matrix declaration](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/new-world-s7-r2-matrix.json)
+records the cases, times and attempt policy for r2. The [regrouped tool's declaration](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/2026-11/new-world-s7-regroup-matrix.json)
 matches those fields. All nine fresh-process r2 phases passed
 in 46.767698 s with matching source/runtime bindings. Corrected motion gave mean
 100,000-year regional surface changes of 181.254509 / 119.939201 / 1.644192 m for
@@ -564,4 +565,4 @@ are historical after later source repairs. They recorded save, inspect, load and
 saved-output access, including foreign-identity refusal on resume, for their
 bounded Windows examples. They are not present-source timing, Linux compatibility
 or scientific acceptance. Current receipt classification belongs to the
-[evidence register](../../docs/CURRENT_EVIDENCE.md).
+[archived evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md).

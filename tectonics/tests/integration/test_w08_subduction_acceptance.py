@@ -32,35 +32,6 @@ class SubductionAcceptanceTests(unittest.TestCase):
         self.assertFalse(new['source_resolution']['scientific_operator_changed'])
         self.assertFalse(new['source_resolution']['numerical_gates_changed'])
 
-    def test_retained_five_case_evidence_is_bound_and_passes_unchanged_gates(self):
-        acceptance=read(ROOT/'evidence/w08-subduction-acceptance.json')
-        fixture=read(ROOT/'cases/w08_subduction_r3.json')
-        self.assertEqual(acceptance['adapter_sha256'],sha(ROOT/'cases/w08_subduction_r3.json'))
-        self.assertEqual(set(acceptance['accepted_cases']),set(fixture['reference_rows']))
-        self.assertEqual(acceptance['historical_contributor_code_equivalence'],'NOT_VERIFIED')
-        self.assertFalse(acceptance['new_coupled_campaign'])
-        reports={}
-        for name,digest in acceptance['report_sha256'].items():
-            path=ROOT/'evidence'/name
-            self.assertEqual(sha(path),digest)
-            reports[name]=read(path)
-        for case,summary in acceptance['accepted_cases'].items():
-            rows=summary['rows']
-            self.assertEqual([r['spacing_km'] for r in rows],[6.,3.,1.5])
-            for row in rows:
-                raw=[r for r in reports[row['report']]['rows']
-                     if r['case']==case and r['spacing_km']==row['spacing_km']]
-                self.assertEqual(len(raw),1)
-                self.assertEqual(raw[0]['status'],'COMPUTED')
-                self.assertEqual(raw[0]['identity'],row['result_identity'])
-                self.assertEqual(raw[0]['diagnostics_C'],row['diagnostics_C'])
-            error=max(abs(a-b) for a,b in zip(rows[-1]['diagnostics_C'],fixture['reference_rows'][case]))
-            change=max(abs(a-b) for a,b in zip(rows[-1]['diagnostics_C'],rows[-2]['diagnostics_C']))
-            self.assertEqual(error,summary['finest_error_max_C'])
-            self.assertEqual(change,summary['finest_change_max_C'])
-            self.assertLessEqual(error,fixture['diagnostic_comparison_error_max_C'])
-            self.assertLessEqual(change,fixture['finest_comparison_change_max_C'])
-
     def test_new_driver_binds_resolved_adapter_without_claiming_historical_replay(self):
         spec=importlib.util.spec_from_file_location('subduction_comparison_driver',ROOT/'tools/check/check_w08_subduction.py')
         driver=importlib.util.module_from_spec(spec)

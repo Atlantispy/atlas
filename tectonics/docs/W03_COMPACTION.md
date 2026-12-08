@@ -176,7 +176,7 @@ Review repaired copying malformed shapes before admission, incomplete component/
 text metadata charges and duplicated scalar stock across columns. Save/restore
 fixture store limits were corrected separately. No tolerance was relaxed.
 
-[Raw batching measurements](../evidence/w03-compaction-timing.json) compare 1,024
+[Raw batching measurements](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w03-compaction-timing.json) compare 1,024
 columns × 64 parcels, one warm-up/three alternating pairs: per-column 81.860500 ms
 versus batch 2.343700 ms, saving 79.516800 ms (97.136959%). Results/history are
 bit-identical. This measures call-overhead batching for the same new law, not old

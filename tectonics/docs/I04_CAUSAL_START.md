@@ -1195,7 +1195,7 @@ All four pass the unchanged 3% limit. The peak increment was
 iterations. Actual times were 934.645081 and 1826.100926 s, 2760.770 s for the
 focused test overall. The original coarse failed assertion remains unchanged.
 
-The [observational refinement report](../evidence/i04-resolved-refinement-r1.json)
+The [observational refinement report](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i04-resolved-refinement-r1.json)
 records the results and reuse boundary. No complete launch source manifest was
 captured. Its test/case/fixture were fixed before execution; later changes were
 an issuance guard, a ridge/transform corner path absent from this twin, and a
@@ -1284,10 +1284,10 @@ not a claim that the long test executed the final package's exact bytes.
 ## 7. Evidence effects
 
 - Adding three package modules changes the whole-package execution identity.
-- At I04a: `i02-workflow-timing-r10` binds the existing package files. Its execution identity is not checked by
-  `check_current_evidence.py`, so adding new modules did **not** make that check fail; its staleness was proposed as
+- At I04a: `i02-workflow-timing-r10` binds the existing package files. Its execution identity was not checked by
+  `check_current_evidence.py` (retired with `tectonics/evidence/` in #111), so adding new modules did **not** make that check fail; its staleness was proposed as
   an explicit register reclassification. `i01-finite-admission-r8` was unaffected at I04a.
-- **Original integrated delivery (with I05a and I04b):** `check_current_evidence.py` failed both `i01-finite-admission-r8` and
+- **Original integrated delivery (with I05a and I04b):** `check_current_evidence.py` (retired in #111) failed both `i01-finite-admission-r8` and
   `i02-workflow-timing-r10`, through I05a's edits to `integration_clock.py`, `integration_ledger.py` and
   `integration_transfer.py` (I04b changes none of them).
 - New World `current=True` regeneration of older saves reports `SOURCE_MISMATCH`. Plain loading is unaffected.

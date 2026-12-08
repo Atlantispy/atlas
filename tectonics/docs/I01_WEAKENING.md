@@ -5,12 +5,11 @@ atlas-i01-weakening-20260927.** This connects the reviewed
 [nonlinear column law](I01_COLUMN.md) to evolving plastic history. The column
 kernel is imported read-only; its bytes and package owner are bound and compared
 with the column receipt named in the tool. Each weakening receipt binds the
-[case](../cases/i01_weakening_v1.json), [tool](../tools/check_i01_weakening.py) and
-focused tests. The [column r1](../evidence/i01-column-r1.json) and
-[weakening r2](../evidence/i01-weakening-r2.json) receipts bind the layout before the
-I02.2a package move, so they cannot vouch for the moved code. Their designated
-successors `i01-column-r2` and `i01-weakening-r3` are evidence only once captured,
-reviewed and listed as current in the [evidence register](../../docs/CURRENT_EVIDENCE.md).
+[case](../cases/i01_weakening_v1.json), [tool](../tools/check/check_i01_weakening.py) and
+focused tests. Historically, the [column r1](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-column-r1.json) and
+[weakening r2](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-weakening-r2.json) receipts bound the layout before the
+I02.2a package move (and `i01-column-r2`/`i01-weakening-r3`+ in the archived
+[evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)).
 D2/D4/D6 context is in the
 [I01 contract](I01_PHYSICAL_CONTRACT.md).
 
@@ -360,13 +359,10 @@ From the repository root, using the existing scientific environment:
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_weakening.py -v
-python -B tectonics/tools/check_i01_weakening.py --output NEW_PATH.json
 ```
 
-The receipt binds this document, the tool, case and tests, the imported
-`check_i01_column.py`, the reviewed column case it reads, and the column receipt
-whose recorded kernel hashes it compares, both before and after execution.
-Timings exclude imports.
+(The standalone `check_i01_weakening.py --output` receipt CLI and its historical
+column-receipt check were retired in #111; helper functions and unit tests remain active.)
 
 **Not done:**
 

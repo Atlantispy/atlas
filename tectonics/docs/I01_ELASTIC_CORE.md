@@ -369,8 +369,9 @@ The result is the join's unchanged dictionary plus an `elastic_core` record cont
 
 ## 8. Controls and what each establishes
 
-The focused tests are in `tests/test_i01_elastic_core.py`. The bounded source-bound campaign is
-`tools/check_i01_elastic_core.py --output NEW.json`. The case `cases/i01_elastic_core_v1.json` freezes tolerances,
+The focused tests are in `tests/plate_physics/test_i01_elastic_core.py` (using the
+helpers in `tools/check/check_i01_elastic_core.py`; its standalone `--output`
+CLI was retired in #111). The case `cases/i01_elastic_core_v1.json` freezes tolerances,
 inputs and a 60 s cooperative budget before execution.
 
 - Every tolerance is copied from the retained join. The executable refuses a copied tolerance that differs from
@@ -556,8 +557,6 @@ No external software was installed or run, and no source is credited with valida
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_elastic_core.py -v
-python -B tectonics/tools/check_i01_elastic_core.py --output NEW_PATH.json
 ```
 
-The CLI creates only a new, exclusive receipt. Results belong in that receipt and the owner record, not in edits
-to this source-bound method after the run.
+(The standalone `check_i01_elastic_core.py --output` receipt CLI was retired in #111.)

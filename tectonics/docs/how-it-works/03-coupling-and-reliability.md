@@ -7,8 +7,9 @@ implemented equations, numerical verification, geological credibility and
 practical integration are different achievements.
 
 All numerical measurements below describe their recorded source/runtime snapshots.
-The W01–W12 numerical receipts are outside the initial
-[current-evidence register](../../../docs/CURRENT_EVIDENCE.md); their existence or
+The W01–W12 numerical receipts and the
+[archived evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+left this branch in #111; their existence or
 recorded pass does not establish current-checkout acceptance. The
 [current state](../../../docs/CURRENT_STATE.md) takes precedence over older
 implementation documents' “next step” or “current” labels.
@@ -37,7 +38,7 @@ then accumulates downstream as discharge, stopping at pits and declared outlets.
 This instantaneous network calculation does not model channel storage or a flood
 wave. [Drainage tests](../../tests/test_w09_drainage.py) check flats, closed pits,
 alternative saddles, invalid geometry and changed beds; the
-[water receipt](../../evidence/w09-water.json) records the frozen water controls.
+[water receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w09-water.json) records the frozen water controls.
 Those establish routing and accounting on the selected supports, not a calibrated
 catchment or a rainfall model.
 
@@ -92,7 +93,7 @@ origin, formation time and signed enthalpy relative to its declared reference.
 A release has not yet travelled to the sea. The
 [river tests](../../tests/test_w09_erosion.py) check changing cover, updated
 receiver heights, material interfaces, tiny releases and restart without paying
-the same transfer twice. [Recorded controls](../../evidence/w09-erosion.json)
+the same transfer twice. [Recorded controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w09-erosion.json)
 compare the discrete implicit answer and temporal refinement against independent
 formulae. [Landlab's SPACE component](https://landlab.readthedocs.io/en/latest/generated/api/landlab.components.space.space_large_scale_eroder.html)
 is a method/interface reference, not an Atlas dependency or executed comparator.
@@ -154,9 +155,9 @@ linear-solver residual alone answers none of them completely. This follows
 [NASA's code/calculation verification distinction](https://www.grc.nasa.gov/WWW/wind/valid/tutorial/verassess.html).
 
 The [W10 coverage record](../W10_VALIDATION.md) maps those checks across W01–W09.
-Its [free-surface receipt](../../evidence/w10-free-surface-r1.json) records 12
+Its [free-surface receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w10-free-surface-r1.json) records 12
 checks over ten small-amplitude trajectories and independent spatial/time
-refinement. The [active-coupling receipt](../../evidence/w07-active-coupling-r3.json)
+refinement. The [active-coupling receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w07-active-coupling-r3.json)
 instead uses a 16×16 grid with 8/16/32 mechanical intervals and a separately
 resolved heat step. Decreasing temperature, velocity and viscosity differences
 support that time-splitting calculation; they do not establish a continuum or
@@ -164,7 +165,7 @@ field solution.
 
 The retained comprehensive baseline ran 3,565 tests and recorded failures, errors
 and skips. It is not a passing full-suite result. A
-[137-check targeted successor](../../evidence/remap-v2-integration-r1.json)
+[137-check targeted successor](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/remap-v2-integration-r1.json)
 addresses joint-material remapping and missing integration controls.
 [Validation-gap tests](../../tests/test_validation_gaps.py) include independent
 changed-rigidity flexure and interruption after a committed snapshot but before
@@ -201,7 +202,7 @@ Integration evidence asks whether compatible components exchange real fields,
 retain units and recover consistently. W12 supplies bounded examples below.
 Scale evidence asks whether changing resolution or workload preserves the
 quantities of interest within resources. The
-[W11 scale receipt](../../evidence/w11-scale-r2.json) compares 8×8, 16×16 and
+[W11 scale receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w11-scale-r2.json) compares 8×8, 16×16 and
 24×24 steady affine-shear cases against an independent solution, with all 90
 computed outputs checked. That supports this synthetic problem's transfer across
 three grids; it cannot establish heterogeneous geological histories, adaptive
@@ -510,7 +511,7 @@ another writer has changed the database, the saved output is verified again;
 matching output names alone cannot hide damaged data or justify continuing it.
 [Storage-profile tests](../../tests/test_storage_profiles.py) exercise malformed
 encodings, changed dependencies, staging, rollback and restoration. The
-[recorded comparisons](../../evidence/storage-comparisons.json) include a slower
+[recorded comparisons](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/storage-comparisons.json) include a slower
 first-write path alongside faster repeated reads: compression and staging do
 not guarantee every operation improves. Journals, spools and backups need space
 in addition to the database allowance; referenced histories are dependencies.
@@ -807,7 +808,7 @@ Queue bounds, worker allowances, native-thread controls, cancellation and owner
 closure prevent accidental unbounded execution. Accounted memory is not process
 RSS: interpreters, libraries and caller-retained results require additional room.
 [Combined-resource tests](../../tests/test_combined_resources.py) and the
-[recorded drill](../../evidence/comprehensive-resource-r1.json) distinguish the two.
+[recorded drill](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/comprehensive-resource-r1.json) distinguish the two.
 
 The [module-wide W11 measurements](../OPTIMISATION_REFERENCE.md#w11-module-wide-linked-workflow-pass--24-september-2026)
 compare complete matched requests: W01→W02 construction fell from 1.237829 to
@@ -847,9 +848,9 @@ last. Resume validates the committed prefix and computes missing outputs only;
 gaps or missing dependencies refuse, including on graph-cache hits.
 [Assembly](../../tests/test_w12_assembly.py) and
 [graph tests](../../tests/test_w12_graph.py) compare complete direct, assembled,
-clean and resumed results. The [assembly receipt](../../evidence/w12-assembly-r1.json)
+clean and resumed results. The [assembly receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w12-assembly-r1.json)
 records that historical integration evidence. The
-[subsequent repair record](../../../docs/CURRENT_EVIDENCE.md#historical-repair-qualification) separately covers
+[subsequent repair record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#historical-repair-qualification) separately covers
 signed-zero export, initial-surface policy and ownership corrections.
 
 ### Export compatible fields without inventing a physical bridge

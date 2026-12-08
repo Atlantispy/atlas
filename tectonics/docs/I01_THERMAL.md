@@ -6,8 +6,9 @@ atlas-i01-thermal-20260927.** This advances the reviewed
 [2D localisation probe](I01_FAULT2D.md) in time. Their tools are imported read-only
 and bound by bytes; nothing in them is changed. D2/D4 context is in the
 [I01 contract](I01_PHYSICAL_CONTRACT.md). The [case](../cases/i01_thermal_v1.json),
-[tool](../tools/check_i01_thermal.py) and focused tests are bound by the
-[reviewed thermal evidence](../evidence/i01-thermal-r2.json).
+[tool](../tools/check/check_i01_thermal.py) and focused tests were historically bound by the
+[reviewed thermal evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-thermal-r2.json)
+(the standalone `check_i01_thermal.py --output` CLI was retired in #111; helper functions and `test_i01_thermal.py` remain active).
 
 This is not a native component, a finite-strain model, a lithosphere column or a
 calibrated planetary law. Section 6 lists the scientific closures that remain open.
@@ -255,8 +256,9 @@ and additional mechanics laws are refused. Two added regression tests cover thes
 cases (13 focused tests total). The separate translation control remains a
 transport-only check, not evidence of finite-strain coupled advection.
 
-The [original r1 receipt](../evidence/i01-thermal-r1.json) is retained as historical
+The archived [original r1 receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-thermal-r1.json) is retained as historical
 evidence. R2 bound the corrected tool, tests and then-current explanation at capture;
-it is now historical after later documentation changes, as the [evidence register](../../docs/CURRENT_EVIDENCE.md) records.
+it was historical after later documentation changes, as the archived
+[evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md) recorded (`tectonics/evidence/` left the active tree in #111).
 No constitutive law, case input or numerical acceptance tolerance changed.
 The unchanged strength/fault helper checks are reused, not rerun for handoff.

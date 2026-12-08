@@ -123,7 +123,7 @@ accepted intervals, including internal variable-mass integration steps. The
 tagged-history metadata is bounded to 512 KiB. Accounted work is not process RSS.
 Only the latest live output is retained; caller-retained older outputs require
 their own allowance. Source membership remains bounded to 128 files (115 now).
-The later [A3 capacity repair](../../docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
+The later [A3 capacity repair](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
 raised that bound to 512 files; the count above is this checkpoint's.
 
 ## Acceptance and timing
@@ -141,7 +141,7 @@ owners, atomic failure, corruption and missing history. Static safety remains
 13 selected source maps and 41 required paths. No Linux execution or whole-world
 campaign is claimed by this Windows run.
 
-The [joined timing report](../evidence/w08-joined.json) separately measures cold
+The [joined timing report](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-joined.json) separately measures cold
 preparation/execution/materialisation, a prepared latest-result hit, first write,
 verified restore and interrupted continuation, with three rotated repeats. It
 also measures three identical requests with and without preparation reuse,
@@ -193,8 +193,10 @@ Reproduction, from the repo with the approved scientific Python environment:
 PYTHONPATH=tectonics/src;tectonics/tests
 python -B -m unittest test_w08_inventory test_w08_region test_w08_workflow
 python -B -m unittest test_execution_reuse.IdentityTests
-python -B tectonics/tools/check_w08_joined.py --repo . --report NEW_REPORT.json
 ```
+
+(The standalone `check_w08_joined.py` milestone CLI at [`1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/tools/check/check_w08_joined.py)
+was retired in #111; `test_w08_workflow.py` covers the `A07`/joined route.)
 
 On Linux the two `PYTHONPATH` entries use `:` rather than `;`.
 
@@ -402,7 +404,7 @@ These are medians, not a first-ever-process import or whole-generator speedup.
 Both routes share immutable scenario inputs; the baseline rebuilds the plan and
 execution context for each output. The largest measured operation reservation
 was231808bytes, excluding separately owned inputs/context/interpreter baseline.
-The [raw timing report](../evidence/w08-magmatism-timing.json) retains every trial,
+The [raw timing report](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-magmatism-timing.json) retains every trial,
 full source digests, fixture identity and output identities.
 
 Commands run from the repository root with `PYTHONPATH=tectonics/src;tectonics/tests`

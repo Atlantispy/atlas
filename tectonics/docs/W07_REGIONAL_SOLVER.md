@@ -2,7 +2,7 @@
 
 The linked reports are redacted historical public copies. Publication changed
 personal paths and report digests, not the recorded measurements or scientific
-source/runtime identities; the [redaction record](../evidence/public-path-redaction-r1.json)
+source/runtime identities; the [redaction record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/public-path-redaction-r1.json)
 retains the boundary.
 
 Implementation and acceptance record, 22 September 2026.
@@ -198,12 +198,12 @@ source drift or any failed gate remains visible. No long convection run is neede
 
 ### Obtained evidence
 
-The [initial combined report](../evidence/w07-regional-mechanics-check.json)
+The [initial combined report](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w07-regional-mechanics-check.json)
 preserves 230 passing checks and two failed FE boundary-adapter invocations.
 Those failures returned a zero-dimensional array where the reference's scalar
 callback contract requires a real scalar; no numerical tolerance was involved.
 The runner adapter is corrected separately; successful checks and timings are
-retained without rerunning them. The [focused correction report](../evidence/w07-regional-mechanics-controls.json)
+retained without rerunning them. The [focused correction report](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w07-regional-mechanics-controls.json)
 passes all eight assertions, resolving both failed invocations with unchanged
 production, oracle, FE and case identities. Couette/hydrostatic-traction maximum
 field errors are 2.645e-13/7.105e-14. The original report deliberately retains its
@@ -511,7 +511,7 @@ before copying; the targeted checks above cover these final changes.
 
 ### Measured reuse
 
-[Machine-readable timing](../evidence/w07-material-timing.json), produced by
+[Machine-readable timing](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w07-material-timing.json), produced by
 the retired material-benchmark runner, records three rotating
 samples per mode. Workload: three complete 32x32 layered mechanical outputs,
 including setup, source verification, sampling, solves, validation/hashing and

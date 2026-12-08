@@ -414,10 +414,9 @@ The cooperative budget is 60 s after imports (hard ceiling 120 s).
 
 ## 10. Results
 
-Measured results and review status are kept in the
-[current evidence register](../../docs/CURRENT_EVIDENCE.md) and current-state record,
-not this source-bound method specification. A receipt is captured only after the
-focused tests and bounded campaign; neither this document nor completed execution
+Measured status lives in [CURRENT_STATE](../../docs/CURRENT_STATE.md); historical
+records and the retired [evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+left this branch in #111. Neither this document nor completed execution
 alone establishes acceptance.
 
 ## 11. Sources
@@ -444,19 +443,13 @@ not attributed to these sources as a published rupture or admission criterion.
 
 ## 12. Commands and bindings
 
-From `tectonics`, with the existing compatible scientific environment:
+From the repository root, with the existing compatible scientific environment:
 
 ```text
-python -B -m unittest discover -s tests -p test_i01_finite_admission.py -v
-python -B tools/check_i01_finite_admission.py --output NEW_PATH.json
+python -B -m unittest discover -s tectonics/tests -p test_i01_finite_admission.py -v
 ```
 
-The exclusive-create receipt binds, before and after execution, the four new files,
-the retained tools, cases and package modules listed in the tool, and the
-finite-strain and column-admission receipts that the tool pins, at their accepted
-SHA-256 values. The designated successors for the package-owned code were
-`i01-finite-strain-r6` and `i01-column-admission-r4`. The column-admission receipt is historical after the regroup. A current admission claim requires a qualifying successor listed in the
-[evidence register](../../docs/CURRENT_EVIDENCE.md). Before any control the tool
-verifies that every source the pinned receipts recorded
-still has its bytes and that each imported module resolves to its bound path.
-Timings exclude imports. The reuse comparison is one small matched observation.
+The standalone `check_i01_finite_admission.py --output` CLI was retired in #111;
+helper functions and `test_i01_finite_admission.py` remain active. Historically,
+the [evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+listed `i01-finite-strain-r6` and `i01-column-admission-r4`.

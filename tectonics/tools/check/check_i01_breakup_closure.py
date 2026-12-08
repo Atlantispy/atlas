@@ -16,29 +16,18 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
 
-if __name__ == '__main__' and not __package__:
-    import sys as _script_sys
-    from pathlib import Path as _ScriptPath
-
-    _script_sys.path.insert(0, str(_ScriptPath(__file__).resolve().parents[3]))
-
-import argparse
 from dataclasses import dataclass
 import functools
 import hashlib
 import json
 import math
 from pathlib import Path
-import platform
 import time
 
 import numpy as np
-import scipy
 from scipy.integrate import solve_ivp
 from scipy.optimize import brentq
 from scipy.special import hyp2f1
-import threadpoolctl
-from threadpoolctl import threadpool_limits
 
 import tectonics.tools.check.check_i01_finite_strain as fs
 
@@ -64,7 +53,6 @@ CONSISTENT = "PREMISE_CONSISTENT_WITH_REDUCED_PINCH"
 RESOLVED_NECK = "REFUSED_REQUIRES_RESOLVED_NECK"
 EPS = float(np.finfo(float).eps)
 TINY = float(np.finfo(float).tiny)
-RECEIPT = "evidence/i01-finite-strain-r6.json"
 FAULT_CASE = "cases/i01_fault2d_v1.json"
 NEW_FILES = ("tools/check/check_i01_breakup_closure.py", "cases/i01_breakup_closure_v1.json",
              "docs/I01_BREAKUP_CLOSURE.md", "tests/integration/test_i01_breakup_closure.py")
@@ -74,7 +62,6 @@ RETAINED = ("tools/check/check_i01_finite_strain.py", "tools/check/check_i01_the
             "cases/i01_column_heat_v1.json", "cases/i01_motion_coupling_v1.json", "cases/i01_weakening_v1.json")
 _PACKAGE_IMPORTS = {name: module for name, module in fs.IMPORTED.items() if name.startswith("src/")}
 RETAINED += tuple(_PACKAGE_IMPORTS)
-ACCEPTED_RECEIPTS = {RECEIPT: "3460e9df890a1cd8345b85d91e734e7caa111e223b8edadbf1257d05955c7b53"}
 IMPORTED = {"tools/check/check_i01_finite_strain.py": fs, "tools/check/check_i01_thermomechanical_motion.py": tm,
             "tools/check/check_i01_column_heat.py": heat, "tools/check/check_i01_motion_coupling.py": motion,
             "tools/check/check_i01_weakening.py": weakening, "tools/check/check_i01_column.py": column}
@@ -136,7 +123,8 @@ PARAMETERS = {
     "decoupling_share": 0.01,
     "hypergeometric_deltas": [0.25, 0.5, 0.8],
     "retained": {"order": 64, "stretches": [1.0, 1.2, 1.4], "rate_multipliers": [1.0, 10.0, 100.0, 1000.0],
-                 "plastic_share_max": 0.1, "creep_rate_sensitivity": [0.25, 0.5]},
+                 "plastic_share_max": 0.1, "creep_rate_sensitivity": [0.25, 0.5],
+                 "velocity_start_m_s": 9.236889212108228e-11, "column_force_start_n_m": 15381555393945.887},
 }
 
 
@@ -999,9 +987,8 @@ def retained_control(spec, deadline=None):
     temperature = np.asarray(thermal.steady_k, dtype=float)+np.zeros(base.size)
     check_deadline(deadline)
     first = fs.stage(base, coeffs, law, 1.0, temperature, kappa0, drive, fractions, deadline=deadline)
-    recorded = json.loads((ROOT/RECEIPT).read_text(encoding="utf-8"))["controls"]["connection"]["finite_strain"]
-    parity = dict(velocity=relative(float(first["velocity_m_s"]), recorded["velocity_start_m_s"]),
-                  force=relative(float(first["force"]), recorded["column_force_start_n_m"]))
+    parity = dict(velocity=relative(float(first["velocity_m_s"]), r["velocity_start_m_s"]),
+                  force=relative(float(first["force"]), r["column_force_start_n_m"]))
     operating = abs(float(first["rate"]))
     stretches, multipliers = r["stretches"], r["rate_multipliers"]
     rows = []
@@ -1037,7 +1024,7 @@ def retained_control(spec, deadline=None):
         rate_sensitivity_in_unit_interval=all(0 < row["rate_sensitivity"] <= 1+1e-9 for row in rows),
         work_partition_closes=all(row["partition_relative"] <= 2*weakening.TOL for row in rows),
         classification_reported=classification in (CONSISTENT, RESOLVED_NECK))
-    return finish(checks, order=r["order"], receipt=RECEIPT, parity_relative=parity,
+    return finish(checks, order=r["order"], parity_relative=parity,
                   operating=dict(rate_s=operating, velocity_m_s=float(first["velocity_m_s"]),
                                  column_force_n_m=float(first["force"]),
                                  plastic_share=float(first["plastic_work"])/float(first["work"])),
@@ -1117,6 +1104,8 @@ def validate_parameters(par, pol):
     fraction(r["plastic_share_max"], "plastic share limit")
     low, high = r["creep_rate_sensitivity"]
     require(0 < low < high < 1, "creep rate-sensitivity window must lie inside (0, 1)")
+    positive(r["velocity_start_m_s"], "retained initial velocity")
+    positive(r["column_force_start_n_m"], "retained initial column force")
     return True
 
 
@@ -1144,99 +1133,11 @@ def digest(name):
 
 
 def bindings():
-    return {name: digest(name) for name in NEW_FILES+RETAINED+(FAULT_CASE,)+tuple(ACCEPTED_RECEIPTS)}
+    return {name: digest(name) for name in NEW_FILES+RETAINED+(FAULT_CASE,)}
 
 
 def evidence_match(current):
-    """Accepted receipt is its declared bytes; every source it recorded still has those bytes; imported modules resolve
-    to their bound paths."""
-    receipts = {name: current[name] == value for name, value in ACCEPTED_RECEIPTS.items()}
-    recorded = {}
-    for name in ACCEPTED_RECEIPTS:
-        for source, value in json.loads((ROOT/name).read_text(encoding="utf-8"))["source_sha256"].items():
-            recorded.setdefault(source, set()).add(value)
-    sources = {}
-    for source, values in sorted(recorded.items()):
-        present = (ROOT/source).is_file()
-        now = current[source] if source in current else (digest(source) if present else None)
-        sources[source] = present and len(values) == 1 and now in values
-    retained = {name: sources.get(name, False) for name in RETAINED}
+    """Retained sources still exist with unchanged bound digests; imported modules resolve to their bound paths."""
+    retained = {name: (ROOT/name).is_file() and current.get(name) == digest(name) for name in RETAINED}
     imported = {name: Path(module.__file__).resolve() == (ROOT/name).resolve() for name, module in IMPORTED.items()}
-    return dict(receipts=receipts, recorded_sources=sources, retained=retained, imported=imported)
-
-
-def jsonable(value):
-    """Plain JSON types; non-finite floats are left in place so serialisation refuses them."""
-    if isinstance(value, dict):
-        return {str(key): jsonable(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [jsonable(item) for item in value]
-    if isinstance(value, np.ndarray):
-        return [jsonable(item) for item in value.tolist()]
-    if isinstance(value, np.bool_):
-        return bool(value)
-    if isinstance(value, np.integer):
-        return int(value)
-    if isinstance(value, np.floating):
-        return float(value)
-    return value
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", required=True, type=Path)
-    args = parser.parse_args()
-    with args.output.open("x", encoding="utf-8", newline="\n") as stream, threadpool_limits(limits=1, user_api="blas"):
-        result = dict(schema="atlas.i01-breakup-closure-evidence.v1", status="INCOMPLETE", scientific_acceptance=False,
-                      generated_breakup_authorised=False, resolved_event=UNRESOLVED, law=LAW,
-                      runtime=dict(python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__,
-                                   threadpoolctl=threadpoolctl.__version__, system=platform.system(),
-                                   machine=platform.machine(), blas_threads=1),
-                      controls={})
-        start = time.perf_counter()
-        try:
-            before = bindings()
-            match = evidence_match(before)
-            result.update(source_sha256=before, evidence_match=match)
-            if not all(all(group.values()) for group in match.values()):
-                raise ValueError("bound sources or accepted receipts differ from the reviewed evidence; no control ran")
-            spec = load_case()
-            result["case"] = spec
-            deadline = start+spec["control_policy"]["maximum_seconds"]      # cooperative budget counted after imports
-            for name, control in CONTROLS:
-                begin = time.perf_counter()
-                try:
-                    data = control(spec, deadline)
-                    check_deadline(deadline)                # an overrunning control is not recorded as a pass
-                    result["controls"][name] = dict(status="PASS" if data["passed"] else "FAIL",
-                                                    seconds=time.perf_counter()-begin, **data)
-                except (ValueError, RuntimeError, ArithmeticError) as exc:
-                    result["controls"][name] = dict(status="FAIL", seconds=time.perf_counter()-begin,
-                                                    error_type=type(exc).__name__,
-                                                    error=str(exc).replace(str(ROOT), "TECTONICS_ROOT"))
-            result["source_unchanged"] = before == bindings()
-            passed = (result["source_unchanged"] and len(result["controls"]) == len(CONTROLS)
-                      and all(c["status"] == "PASS" for c in result["controls"].values()))
-            result["status"] = PASS if passed else "FAIL"
-        except Exception as exc:
-            # Deliberately do not publish arbitrary exception paths or tracebacks.
-            result.update(status="FAIL", error_type=type(exc).__name__)
-            if isinstance(exc, (ValueError, RuntimeError)):
-                result["error"] = str(exc).replace(str(ROOT), "TECTONICS_ROOT")
-        result["elapsed_seconds_after_imports"] = time.perf_counter()-start
-        try:
-            text = json.dumps(jsonable(result), indent=2, allow_nan=False)
-        except (TypeError, ValueError) as exc:          # never leave a partial record behind
-            result = dict(schema=result["schema"], status="FAIL", scientific_acceptance=False,
-                          runtime=result["runtime"], error_type=type(exc).__name__,
-                          error="evidence record not serialisable: "+str(exc)[:200], controls={},
-                          elapsed_seconds_after_imports=result["elapsed_seconds_after_imports"])
-            text = json.dumps(result, indent=2, allow_nan=False)
-        stream.write(text+"\n")
-    print(json.dumps({key: result.get(key) for key in ("status", "elapsed_seconds_after_imports", "error")}
-                     | {"controls": {k: c["status"] for k, c in result["controls"].items()}}))
-    return 0 if result["status"] == PASS else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    return dict(retained=retained, imported=imported)

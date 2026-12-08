@@ -166,11 +166,9 @@ order gate for the coupled integrator.
 
 ## 7. Results
 
-The coding handoff was prepared without execution. The coordinator runs the
-focused tests and bounded campaign before accepting this connection. Consult
-the [current evidence register](../../docs/CURRENT_EVIDENCE.md) for the reviewed
-receipt and measured results; an unregistered file is not acceptance. Keeping
-results there avoids changing this source-bound specification after a run.
+Historical review receipts and the retired [evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+left this branch in #111; active execution status lives in [CURRENT_STATE](../../docs/CURRENT_STATE.md).
+Keeping results outside prevents post-run edits to this source-bound specification.
 
 ## 8. Sources
 
@@ -218,20 +216,10 @@ From the repository root, with the existing compatible scientific environment:
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_thermomechanical_motion.py -v
-python -B tectonics/tools/check_i01_thermomechanical_motion.py --output NEW_PATH.json
 ```
 
-The exclusive-create receipt binds, before and after execution:
-
-- the four new files and the package module that now owns the stage;
-- the imported tools and loaded cases;
-- the column-heat and motion-coupling receipts that the tool pins. The designated
-  successors for the package-owned code are `i01-column-heat-r6` and
-  `i01-motion-coupling-r4`. The motion-coupling receipt is historical after the regroup.
-  A current claim that depends on it requires a qualifying successor listed in the [evidence register](../../docs/CURRENT_EVIDENCE.md).
-
-The receipts must equal their accepted SHA-256 values. Every retained tool and
-case must equal the bytes those receipts recorded, and each imported module
-must resolve to its bound path. Timings exclude imports; the budget is 120 s
-after them. The reuse comparison is one matched observation, not a generator
-forecast.
+(The standalone `check_i01_thermomechanical_motion.py --output` receipt CLI and
+its historical receipt-hash guards were retired in #111; helper functions and
+unit tests remain active. Historical prerequisite receipts `i01-column-heat-r6`
+and `i01-motion-coupling-r4` are archived in the
+[retired evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md).)

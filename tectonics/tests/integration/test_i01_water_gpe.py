@@ -1,15 +1,12 @@
 """Focused MC-07 tests: dry parity, structural compensated limits, the conditional finite-rigidity join against
 closed forms and an independent pressure quadrature, a tiny support that no amount of uniform water may hide,
 datum/units/sign, layer splitting, reference mass, the traction operator and atomic refusals, including negative
-depth. The bounded controls are called directly; no receipt is written and the CLI is exercised only for
-exclusive creation.
+depth. The bounded controls are called directly; no receipt is written.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from pathlib import Path
 import sys
-import tempfile
 import unittest
-from unittest import mock
 
 import numpy as np
 
@@ -414,7 +411,7 @@ class CaseAndCliTests(unittest.TestCase):
         ret = j.retained_inputs(spec)
         self.assertEqual(ret["datum"].mantle_density_kg_m3, water.Plate((4, 4), 1., 1., 1.).rho_m_kg_m3)
         self.assertEqual(ret["datum"].gravity_m_s2, water.Plate((4, 4), 1., 1., 1.).gravity_m_s2)
-        for name in j.NEW_FILES+j.RETAINED+tuple(j.ACCEPTED_RECEIPTS):
+        for name in j.NEW_FILES+j.RETAINED:
             self.assertTrue((j.ROOT/name).is_file(), name)
         match = j.evidence_match(j.bindings())
         self.assertTrue(all(match["imported"].values()))
@@ -432,15 +429,6 @@ class CaseAndCliTests(unittest.TestCase):
             with self.subTest(control=name):
                 data = control(spec, ret)
                 self.assertTrue(data["passed"], {k: v for k, v in data["checks"].items() if not v})
-
-    def test_cli_refuses_to_overwrite(self):
-        with tempfile.TemporaryDirectory() as folder:
-            existing = Path(folder)/"receipt.json"
-            existing.write_text("{}", encoding="utf-8")
-            argv = ["check_i01_water_gpe.py", "--output", str(existing)]
-            with mock.patch.object(sys, "argv", argv), self.assertRaises(FileExistsError):
-                j.main()
-            self.assertEqual(existing.read_text(encoding="utf-8"), "{}")
 
 
 if __name__ == "__main__":

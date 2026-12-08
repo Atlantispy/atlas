@@ -2114,8 +2114,8 @@ That column timing is not a measurement of spherical transfer speed. The exact
 fallback comparison and its limitations are reported separately in section 11,
 with controls in [test_i03_sweep_repair.py](../tests/test_i03_sweep_repair.py).
 
-[Current evidence](../../docs/CURRENT_EVIDENCE.md) is the register of which records
-are current.
+The [archived evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+lists the historical receipts captured prior to #111.
 
 ## 14. Sources
 

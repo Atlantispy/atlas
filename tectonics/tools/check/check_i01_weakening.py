@@ -11,25 +11,15 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
 
-if __name__ == '__main__' and not __package__:
-    import sys as _script_sys
-    from pathlib import Path as _ScriptPath
-
-    _script_sys.path.insert(0, str(_ScriptPath(__file__).resolve().parents[3]))
-
-import argparse
 import copy
 import hashlib
 import json
 import math
 from pathlib import Path
-import platform
 import time
 
 import numpy as np
-import scipy
 from scipy.integrate import solve_ivp
-from threadpoolctl import threadpool_limits
 
 from atlas_tectonics.integration import _column as _integration_column, _weakening as _integration_weakening
 # The package-owned response, re-exported: these are the same objects, not copies.
@@ -43,7 +33,6 @@ import tectonics.tools.check.check_i01_column as column
 ROOT = Path(__file__).resolve().parents[2]
 CASE = ROOT/"cases/i01_weakening_v1.json"
 COLUMN_CASE = ROOT/"cases/i01_column_v1.json"
-COLUMN_RECEIPT = ROOT/"evidence/i01-column-r2.json"
 SCHEMA = "atlas.i01-weakening-case.v1"
 REPRESENTATION = {
     "geometry": "laterally uniform column; coaxial plane-strain pure shear; material depth coordinates; small strain",
@@ -759,64 +748,6 @@ CONTROLS = (("kernel", kernel_control), ("homogeneous", homogeneous_control), ("
 def bindings():
     # I02.2a: the executed package owners are bound where they were imported from, outside ROOT refusing.
     paths = [Path(__file__), CASE, ROOT/"docs/I01_WEAKENING.md", ROOT/"tests/integration/test_i01_weakening.py",
-             Path(column.__file__), COLUMN_CASE, COLUMN_RECEIPT,
+             Path(column.__file__), COLUMN_CASE,
              Path(_integration_weakening.__file__), Path(_integration_column.__file__)]
     return {p.resolve().relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
-
-
-def reviewed_helper(current):
-    """Imported kernel bytes must equal those its reviewed receipt recorded.
-
-    The package kernel file is compared too: a receipt that never recorded it cannot vouch for it.
-    """
-    recorded = json.loads(COLUMN_RECEIPT.read_text(encoding="utf-8"))["source_sha256"]
-    return {name: recorded.get(name) == current[name]
-            for name in ("tools/check/check_i01_column.py", "cases/i01_column_v1.json",
-                         "src/atlas_tectonics/integration/_column.py")}
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", required=True, type=Path)
-    args = parser.parse_args()
-    with args.output.open("x", encoding="utf-8", newline="\n") as stream, threadpool_limits(limits=1, user_api="blas"):
-        result = dict(schema="atlas.i01-weakening-evidence.v1", status="INCOMPLETE", scientific_acceptance=False,
-                      runtime=dict(python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__,
-                                   system=platform.system(), machine=platform.machine(), blas_threads=1),
-                      controls={})
-        start = time.perf_counter()
-        try:
-            before = bindings()
-            spec = load_case()
-            result.update(source_sha256=before, kernel_bytes_match_reviewed_receipt=reviewed_helper(before),
-                          kernel_policy=column.POLICY, spec=spec)
-            deadline = time.perf_counter()+spec["policy"]["maximum_seconds"]
-            for name, control in CONTROLS:
-                begin = time.perf_counter()
-                try:
-                    data = control(spec, deadline)
-                    result["controls"][name] = dict(status="PASS" if data["passed"] else "FAIL",
-                                                    seconds=time.perf_counter()-begin, **data)
-                except (ValueError, RuntimeError) as exc:
-                    result["controls"][name] = dict(status="FAIL", seconds=time.perf_counter()-begin,
-                                                    error_type=type(exc).__name__,
-                                                    error=str(exc).replace(str(ROOT), "TECTONICS_ROOT"))
-            result["source_unchanged"] = before == bindings()
-            passed = (result["source_unchanged"] and all(result["kernel_bytes_match_reviewed_receipt"].values())
-                      and all(c["status"] == "PASS" for c in result["controls"].values()))
-            result["status"] = "PASS_BOUNDED_COLUMN_WEAKENING_ONLY" if passed else "FAIL"
-        except Exception as exc:
-            # Deliberately do not publish arbitrary exception paths or tracebacks.
-            result.update(status="FAIL", error_type=type(exc).__name__)
-            if isinstance(exc, (ValueError, RuntimeError)):
-                result["error"] = str(exc).replace(str(ROOT), "TECTONICS_ROOT")
-        result["elapsed_seconds"] = time.perf_counter()-start
-        json.dump(result, stream, indent=2, allow_nan=False)
-        stream.write("\n")
-    print(json.dumps({key: result.get(key) for key in ("status", "elapsed_seconds", "error")}
-                     | {"controls": {k: v["status"] for k, v in result["controls"].items()}}))
-    return 0 if result["status"] == "PASS_BOUNDED_COLUMN_WEAKENING_ONLY" else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

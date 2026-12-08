@@ -4,16 +4,14 @@
 atlas-i01-column-heat-20260927.** This makes temperature evolve inside the
 reviewed [layered weakening column](I01_WEAKENING.md) and feed back into its
 resistance and history. The reviewed helpers `check_i01_weakening.py` and
-`check_i01_column.py` are imported read-only; their bytes are bound and compared
-with the weakening receipt named by `WEAKENING_RECEIPT`. The
-[weakening r2 receipt](../evidence/i01-weakening-r2.json) binds the layout before the
-I02.2a package move; its designated successor `i01-weakening-r3` is evidence only
-once captured, reviewed and listed as current in the
-[evidence register](../../docs/CURRENT_EVIDENCE.md). The
-[case](../cases/i01_column_heat_v1.json), [tool](../tools/check_i01_column_heat.py) and focused
-tests as first delivered are bound by the [column-heat r1 evidence](../evidence/i01-column-heat-r1.json).
+`check_i01_column.py` are imported read-only. Historically, the
+[weakening r2 receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-weakening-r2.json)
+bound the layout before the I02.2a package move (and `i01-weakening-r3`+ in the
+retired [evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)). The
+[case](../cases/i01_column_heat_v1.json), [tool](../tools/check/check_i01_column_heat.py) and focused
+tests as first delivered were bound by the [column-heat r1 evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-column-heat-r1.json).
 Review corrections (section 10) changed the tool, tests and this document. The
-[reviewed r2 receipt](../evidence/i01-column-heat-r2.json) records the corrected
+[reviewed r2 receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-column-heat-r2.json) recorded the corrected
 controls and volume-weighted means; r1 is historical, not rebound.
 D4 context is in section 6 of the [I01 contract](I01_PHYSICAL_CONTRACT.md).
 
@@ -362,18 +360,11 @@ From the repository root, using the existing scientific environment:
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_column_heat.py -v
-python -B tectonics/tools/check_i01_column_heat.py --output NEW_PATH.json
 ```
 
-The receipt binds, before and after execution:
-
-- this document, the tool, case and tests;
-- the imported `check_i01_weakening.py` and `check_i01_column.py`;
-- the weakening case, document and tests;
-- the column case and the column receipt listed in the tool;
-- the weakening receipt named by `WEAKENING_RECEIPT`, whose recorded hashes the
-  imported helper bytes and their package owners must match. The designated
-  successors for the package-owned code are `i01-column-r2` and `i01-weakening-r3`.
+(The standalone `check_i01_column_heat.py --output` receipt CLI and its historical
+prerequisite receipt guards were retired in #111; helper functions and focused
+unit tests remain active.)
 
 Timings exclude imports. The reuse comparison is one matched observation, not a
 generator speedup. No existing helper, native source, shared status or receipt was
@@ -411,9 +402,8 @@ that a freshly prepared different heat capacity remains admissible while its
 old propagator is refused.
 
 No physics, case input, physical tolerance, step or strain ceiling, campaign
-parameter or reviewed constitutive helper changed. The
-[r1 receipt](../evidence/i01-column-heat-r1.json) and
-[r2 receipt](../evidence/i01-column-heat-r2.json) remain unchanged evidence for
-their original snapshots. The preparation correction changes this tool's source
-identity and therefore its downstream bindings. Fresh results belong in a new
-receipt and the current evidence register; no old binding is rewritten.
+parameter or reviewed constitutive helper changed. The archived
+[r1 receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-column-heat-r1.json) and
+[r2 receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-column-heat-r2.json) remain unchanged historical records for
+their original snapshots; the `tectonics/evidence/` directory and evidence
+register were retired from this branch in #111.

@@ -75,7 +75,7 @@ Bounds remain 256 nodes, 2048 connectors, 128 MiB shared accounted work and 256
 cumulative accepted subintervals. No ceiling was increased. Source membership is
 now 117 Python files, below the unchanged 128-file cap; both W09 modules join the
 existing loaded-code/source identity. Old checkpoint identities are not repinned.
-The later [A3 capacity repair](../../docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
+The later [A3 capacity repair](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
 raised that cap to 512 files; the count above is this checkpoint's.
 
 ## Verification and measured efficiency
@@ -96,7 +96,7 @@ The first evidence write exposed a NumPy-bool JSON serialisation error; the chec
 was corrected, the incomplete local file preserved, and a new complete report
 produced. These were fixed failures, not accepted exceptions.
 
-[Source-bound evidence](../evidence/w09-water.json) records all four frozen water
+[Source-bound evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w09-water.json) records all four frozen water
 controls (41 numerical/account observations), every timing sample, output hashes,
 runtime and budgets. The complete control/timing run took **16.3237191 s**.
 Three rotated cold/prepared pairs per workload include preparation, source checks,
@@ -244,7 +244,7 @@ identity, and keep only one latest complete-request cache entry. Changed forcing
 or initial state computes new physics while reusing preparation. Both new modules
 joined the loaded-code identity; the package then had 119 Python source files under
 the 128-file bound. Old reports/checkpoints are not repinned.
-The later [A3 capacity repair](../../docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
+The later [A3 capacity repair](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
 raised that bound to 512 files; the count above is this checkpoint's.
 
 The river path uses ordered scalar solves rather than a general global nonlinear
@@ -295,7 +295,7 @@ runtime installation or held R4.4 campaign is needed for this increment.
 
 ### Measured preparation reuse
 
-[Source-bound control and timing evidence](../evidence/w09-erosion.json): all five
+[Source-bound control and timing evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w09-erosion.json): all five
 frozen controls and 45 numerical/account/refinement observations pass. Three
 rotated cold/prepared pairs per workload include fixture construction, setup,
 source checks, initialisation, full evolution, complete arrays/metadata handling,

@@ -148,9 +148,9 @@ replace conservation or resolution checks.
 **Reading evidence status:** a test file defines a check; it is not a passing-run
 receipt. A recorded pass applies to the code, inputs, runtime and configuration
 named in that record. Receipts linked from these chapters are dated records of
-those runs. Only receipts that the [current-evidence register](../../docs/CURRENT_EVIDENCE.md)
-lists as current still match the files they bind; treat every other linked receipt,
-including all W01–W12 records, as historical or unclassified, not as evidence
+those runs. Historical receipts and the retired [current-evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+left this branch in #111; treat linked archived receipts,
+including all W01–W12 records, as historical records of their stated snapshots, not as live evidence
 about today's code. Most checks compare the code with analytical cases, its own
 refinements, conservation accounts or warm/cold parity. Those are V1/V2 evidence
 that the implementation is consistent, not V3 validation against independent

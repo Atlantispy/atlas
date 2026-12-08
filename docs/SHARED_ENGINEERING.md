@@ -118,7 +118,7 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Run the documented quick suite or a caller-selected unittest group | [`run_tests_parallel.py`](../tools/run_tests_parallel.py) |
 | Compare saved parallel test summaries | [`run_tests_parallel.py`](../tools/run_tests_parallel.py) — `--compare A B` |
 | Find affected tests or check a scratch patch | [`test_impact.py`](../tools/test_impact.py) (`select`, `record`), [`verify_candidate.py`](../tools/verify_candidate.py) |
-| Run the pre-commit checks or a particular check | [`check_before_commit.py`](../tools/check_before_commit.py), [`check_current_evidence.py`](../tools/check_current_evidence.py), [`check_public_paths.py`](../tools/check_public_paths.py), [`check_tectonics_environment.py`](../tools/check_tectonics_environment.py) |
+| Run the pre-commit checks or a particular check | [`check_before_commit.py`](../tools/check_before_commit.py), [`check_public_paths.py`](../tools/check_public_paths.py), [`check_tectonics_environment.py`](../tools/check_tectonics_environment.py) |
 | Check one-cell finite-stock adoption | [`e4_collar_finite_adoption.py`](../tools/e4_collar_finite_adoption.py) |
 
 ## Published sphere formulas

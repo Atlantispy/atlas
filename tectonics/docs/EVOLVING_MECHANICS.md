@@ -204,7 +204,7 @@ Actual W03 advancement also checks unchanged inventory/thermal/water accounting.
 No existing benchmark threshold, source cap or R4.4 hold is relaxed. Historical
 reports are not rebound; the two new modules participate in current loaded-code
 identity. The production inventory was then 122 files under the 128-file cap; the
-later [A3 capacity repair](../../docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
+later [A3 capacity repair](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
 raised that cap to 512 files.
 
 The bounded runner is `tectonics/tools/check_evolving_inputs.py --report NEW.json`.
@@ -216,7 +216,7 @@ overwrite and source changes during measurement refuse.
 
 ### Measured preparation reuse
 
-[Original Windows evidence](../evidence/evolving-inputs-r1.json) passes
+[Original Windows evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/evolving-inputs-r1.json) passes
 complete output/identity hash parity for both routes. Medians of three alternating
 cold/prepared pairs (three changed outputs each):
 
@@ -336,7 +336,7 @@ entire accumulated output sequence into every new checkpoint: each record has on
 parent link, with only the latest output kept live. Existing factor/preparation
 reuse remains active for missing outputs. Native thread, 128 MiB accounted work
 and 256-output limits are unchanged. The
-[A3 capacity repair](../../docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
+[A3 capacity repair](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
 raised the original 128 source-file limit to the current 512. Accounted bytes are
 not RSS.
 
@@ -418,7 +418,7 @@ known/unknown signed heat, pressure and signed-zero handling, malformed/nonfinit
 records, immutable payloads and bounded cancellation/resource release.
 
 The reproducible timing driver is `tools/check_tectonic_history.py`; the original
-report is `evidence/tectonic-history-r1.json`. It compares three already-completed outputs
+report is archived at [`tectonic-history-r1.json` (`1542b8d7`)](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/tectonic-history-r1.json). It compares three already-completed outputs
 with latest-checkpoint recovery on the same prepared producer. It includes fresh
 history ownership, source verification, complete result hashing and store reopen
 for recovery. Upstream producer-input construction and borrowed preparation are

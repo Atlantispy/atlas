@@ -125,7 +125,7 @@ restartable under new code.
 ## 5. Source-only check and change procedure
 
 From the repository root, Python 3.10 or later, standard library only.
-For public tectonics evidence/documentation or evidence-writer changes, run
+For public tectonics documentation, cases or figure changes, run
 the read-only personal-home-path guard and its focused tests:
 
 ```text
@@ -137,10 +137,10 @@ Use the explicit `LOCAL_USER` placeholder for published home paths. Redacting a
 historical report requires an old/new publication digest trail; it must not alter
 scientific measurements, repin source/runtime identities or claim a rerun.
 
-For edits to registered evidence or files supporting its current claims, run
-`python -B tools/check_current_evidence.py`. The [bounded register](CURRENT_EVIDENCE.md)
-checks declared byte bindings only; known native/runtime drift still requires
-honest reclassification. Do not rerun numerical campaigns just to obtain a label.
+The historical `tectonics/evidence/` receipts, `tools/check_current_evidence.py`
+and the [archived register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+were retired from this branch in #111. Known native/runtime drift still requires
+honest documentation; do not rerun numerical campaigns just to obtain a label.
 
 For changes to the [tectonics environment record](TECTONICS_ENVIRONMENT.md), pip
 inputs or their checker, run `python -B -m unittest discover -s tests -p
@@ -170,7 +170,7 @@ acknowledgement loop is needed.
 
 A Windows working copy can hold CRLF bytes for files that Git stores with LF, so a
 check run in place can pass on bytes that no clone receives. Before committing
-tectonics code, evidence or the documentation its receipts bind, run from the
+tectonics code, cases or documentation, run from the
 repository root with the tested tectonics interpreter (the I01/I02 modules need
 NumPy, SciPy and threadpoolctl):
 
@@ -187,8 +187,8 @@ dependencies, configuration and external bindings are demonstrably identical.
 If they differ, check the affected final candidate.
 
 Both forms copy the index to a temporary file, export
-the Git-normalised candidate bytes and always run `tools/check_current_evidence.py`
-and `tectonics/tests/integration/test_digest_line_endings.py` on that export. The I01/I02
+the Git-normalised candidate bytes and always run
+`tectonics/tests/integration/test_digest_line_endings.py` on that export. The I01/I02
 test modules also run unless every candidate change only adds or modifies a
 regular file in this reviewed navigation/planning-document list:
 
@@ -203,8 +203,7 @@ some method documents as inputs. Extend the list only after reviewing consumers;
 do not infer independence from a `.md` suffix. `--full` forces the I01/I02 suite;
 an explicit `--tests PATTERN` runs that requested selection. The printed scope
 states which checks actually ran. Documentation-only changes still require their
-relevant content/link and source-only checks above, and bound-source drift still
-fails the evidence check.
+relevant content/link and source-only checks above.
 
 The real index, working tree and Git settings are not changed; like
 `git add`, the tool may store Git objects for changed files. It is not an installed
@@ -212,8 +211,8 @@ hook and never commits. Qualify changes to the guard or its relevant environment
 with `python -B -m unittest discover -s tests -p test_check_before_commit.py -v`.
 Those tests use throwaway repositories; reuse adequate unchanged qualification
 instead of rerunning it for every documentation edit. A failure names the file:
-fix the writer or source, or capture a
-successor receipt. Never repin a recorded digest to make the guard pass.
+fix the writer or source line endings rather than editing a recorded digest to
+make the guard pass.
 
 Git must not start other programs while the candidate is built. Every Git call,
 from the first, disables the fsmonitor hook or daemon and finds hook files only in

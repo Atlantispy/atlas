@@ -624,7 +624,7 @@ python -B tools/check_coding_safety.py
 
 The campaign would write its output exclusively and bind the four new files and the retained separation-decision
 case and method before and after execution. It records `scientific_acceptance: false` and reports raw timings only.
-Any reviewed receipt belongs in the [current evidence register](../../docs/CURRENT_EVIDENCE.md), not here.
+Any reviewed receipt belongs in the [current evidence register](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md), not here.
 
 ## 12. Remaining blockers and the smallest next step
 

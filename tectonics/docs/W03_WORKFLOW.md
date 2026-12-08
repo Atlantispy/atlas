@@ -169,7 +169,7 @@ budgets/cancellation and nonaccumulating reference queries were checked.
 Import/backend and typed-JSON restoration defects were repaired before the final
 run without relaxing tolerances.
 
-[Raw sequence timings](../evidence/w03-workflow-timing.json) compare six sequential
+[Raw sequence timings](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w03-workflow-timing.json) compare six sequential
 load/unload steps, 256 columns × 128 parcels (196,608 updates), three alternating
 repetitions after equivalence warm-up. Separate setup 3.261035100 s versus shared
 sequence setup 2.181135000 s saves 1.079900100 s (33.115255%), with identical final

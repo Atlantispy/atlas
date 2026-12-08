@@ -50,15 +50,16 @@ Three generated-world realism problems have been identified:
 The saved boundary correction is a **prototype**, not completed integration. The tracked [new_world_boundary.py](../tectonics/tools/new_world_boundary.py) contains coalescing and area-constrained spherical smoothing, but its existence alone does not establish that generation uses it or that it passes final acceptance.
 
 Delivery and outstanding review findings belong in [current state](CURRENT_STATE.md).
-The [evidence guide](CURRENT_EVIDENCE.md) distinguishes current bindings from
-historical results; a result can remain valid for its original source version
-without supporting a claim about today's code.
+The historical [archived evidence guide at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+recorded earlier receipt bindings before `tectonics/evidence/` was retired in #111;
+a result can remain valid for its original source version without supporting a claim
+about today's code.
 
 ## 4. Phase A — make the repository and its evidence dependable
 
 The table defines Phase A's obligations. Consult [current state](CURRENT_STATE.md)
-for their delivery and the [evidence guide](CURRENT_EVIDENCE.md) for the retained
-repair results, publication digest trails and source-capacity consequences.
+for their delivery and the [archived evidence guide at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
+for the historical repair results, publication digest trails and source-capacity consequences.
 [Environment qualification](TECTONICS_ENVIRONMENT.md) owns platform and install
 coverage. Resolve blocking correctness and evidence issues before producing new
 acceptance claims; completed repairs do not require another campaign merely to

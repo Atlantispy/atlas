@@ -617,15 +617,15 @@ snapshot uses its carried accepted predictor (sections 4–5). This is not the I
 
 **Recorded I02 acceptance checkpoint, 30 September 2026 (before R4):**
 the integrated files passed **758 I01/I02 tests on Windows/CPython 3.12.14**
-in 149.794 s on 30 September 2026. The before-commit guard checked Git-normalised
-candidate bytes: all three guards passed in 154.1 s, including the current-evidence
+in 149.794 s on 30 September 2026. The historical before-commit guard checked Git-normalised
+candidate bytes: all three checks then passed in 154.1 s, including the now-retired current-evidence
 register and LF-digest checks. Nothing was staged or committed. Eight affected
 I01 controls were freshly captured in dependency order; unchanged evidence and
 the shared job/storage checks below were reused. This accepts the declared I02
 workflow, not the entire tectonics generator. Linux is not covered.
 
 R4 and its follow-up reliability/resource fixes are now integrated. Their
-[focused Windows checks](../../docs/CURRENT_EVIDENCE.md#integration-checks) and
+[archived Windows checks at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#integration-checks) and
 the r6 captures below cover the changed boundaries. The final Git-normalised
 integration guard passed all three checks in 169.6 s, including 759 I01/I02 tests
 in 164.449 s with no failures or skips. The following per-module counts are retained
@@ -730,7 +730,7 @@ around one small column, not a whole-generator speed.
 New package modules (`integration_ledger`, `integration_clock`) and the edited
 `integration_state`, `storage` and `resources` change the package's execution identity.
 The refreshed finite-admission control binds its restoration dependencies; the
-historical [i02 timing receipt r13](../evidence/i02-workflow-timing-r13.json)
+historical [i02 timing receipt r13](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i02-workflow-timing-r13.json)
 records the complete package and workflow source bindings at `dcc1fc4`.
 
 **Paused and saved jobs of other routes.** This integration changes what earlier
@@ -770,8 +770,8 @@ then received affected successor captures rather than edits to old receipts.
 Whole-package I02 timing captures renew bounded-column bindings; they do not
 measure spherical or 3-D solver performance.
 
-[The evidence guide](../../docs/CURRENT_EVIDENCE.md) explains classification,
-dependencies and integration checks; its linked register owns each receipt's status. The
+[The archived evidence guide at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md) recorded earlier receipt classification,
+dependencies and integration checks before `tectonics/evidence/` and the register were retired in #111. The
 [original capture account](https://github.com/Atlantispy/atlas/blob/00b999430240365ba35af5640da940620ad8edc1/tectonics/docs/I02_WORKFLOW.md#8-evidence-effects)
 retains the r1–r10 timing and r3–r8 admission succession and its dated test counts.
 Those historical records keep their original bytes; a receipt described as
@@ -806,8 +806,7 @@ python -B -m unittest discover -s tectonics/tests -p test_i02_workflow.py -v
 python -B -m unittest discover -s tectonics/tests -p test_i02_joined.py -v
 python -B -m unittest discover -s tectonics/tests -p test_i02_restart_regressions.py -v
 python -B -m unittest discover -s tectonics/tests -p "test_i0[12]_*.py"
-python -B tools/check_current_evidence.py
-python -B tools/check_before_commit.py
+python -B tools/check_before_commit.py --staged
 ```
 
 A Linux run of the same focused modules is still needed for platform coverage.

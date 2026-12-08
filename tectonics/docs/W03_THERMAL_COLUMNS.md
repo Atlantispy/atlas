@@ -169,7 +169,7 @@ from 1−mean(erfc), preserving a unit-temperature mean near 2.8209479177e−18.
 Unrepresentable depth ratios refuse instead of becoming the surface. No
 time-marching campaign or tolerance relaxation occurred.
 
-[Raw timing/source record](../evidence/w03-cooling-timing.json):
+[Raw timing/source record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w03-cooling-timing.json):
 1,024 ages × 256 points/cells, warm-up plus three pairs, one thread. The
 vectorised 100-mode reference versus direct-age medians were 31.204800 →
 8.972800 ms (points, 71.2454%) and 35.854900 → 21.850300 ms (cell means, 39.0591%).

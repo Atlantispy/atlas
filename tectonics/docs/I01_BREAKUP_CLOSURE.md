@@ -544,9 +544,8 @@ No external software was installed or run, and no model output was fitted.
 
 ## 12. Results
 
-None are recorded here. The coordinator runs the focused tests and the bounded
-campaign. Any reviewed receipt belongs in the [current evidence register](../../docs/CURRENT_EVIDENCE.md),
-not in this source-bound document.
+None are recorded here. Execution status lives in [CURRENT_STATE](../../docs/CURRENT_STATE.md); historical
+records are archived in the [evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md).
 
 ## 13. Remaining I05/I06/I07 work
 
@@ -585,20 +584,13 @@ From the repository root, with the existing compatible scientific environment:
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_breakup_closure.py -v
-python -B tectonics/tools/check_i01_breakup_closure.py --output NEW_PATH.json
 ```
 
-**What the receipt binds.** It is created exclusively. Before and after execution it
-binds:
-
-- the four new files;
-- the retained imported tools and cases;
-- the fault2d case (read for its length);
-- the package modules those tools execute;
-- the finite-strain receipt that the tool pins, at its accepted SHA-256. The
-  designated successor for the package-owned code is `i01-finite-strain-r6`,
-  evidence only once captured, reviewed and listed as current in the
-  [evidence register](../../docs/CURRENT_EVIDENCE.md).
+The standalone `check_i01_breakup_closure.py --output` CLI was retired in #111;
+its retained analytical helpers, parameters (`cases/i01_breakup_closure_v1.json`)
+and `test_i01_breakup_closure.py` suite remain active. Historical reference
+`i01-finite-strain-r6` is archived at [`1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-finite-strain-r6.json)
+(see the [retired evidence register](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)).
 
 **Before any control runs,** the tool verifies two things: every source recorded by
 that receipt still has its bytes, and each imported module resolves to its bound path.

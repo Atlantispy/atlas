@@ -62,7 +62,7 @@ identities refuse rather than being repinned. Loaded callable/default/constant
 and runtime checks remain, including the two new shortening modules.
 
 At this W08 checkpoint the 128-file membership limit stayed fixed; the later
-[A3 repair](../../docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
+[A3 repair](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
 raises it to 512 without changing the 2 MiB bound. That bound applies to the
 complete encoded inventory, not raw source text; this is a representation change,
 not a claim that the former raw-text limit still applies. A single 64 KiB buffer
@@ -85,7 +85,7 @@ integrals, continuous physical bounds and the narrow-parcel support-height case.
 Nine source-inventory and nine shared identity tests also passed in a focused
 19-test run (5.367 s, including the corrected cancellation test).
 
-The final source-bound [r2 report](../evidence/w08-shortening-r2.json) compares the
+The final source-bound [r2 report](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-shortening-r2.json) compares the
 support response against independently integrated continuum loads at 17 fixed
 positions. For the declared two-cohort, 100 km patch with 2% shortening:
 
@@ -230,7 +230,7 @@ world run, plotting, installation, commit or push is part of this increment.
 
 ### Verification and measurement
 
-The [final source-bound report](../evidence/w08-transform.json) passes. The bounded
+The [final source-bound report](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-transform.json) passes. The bounded
 bend challenge compares the supplied smooth displacement derivative against
 4/8/16-subdivision piecewise-affine fields. Its dimensionless Jacobian RMS errors
 are 0.06860255, 0.03570791 and 0.01804426 respectively, decreasing at every level
@@ -386,7 +386,7 @@ and underflowing nonzero accounts refuse rather than disappear. The unchanged
 128-file source limit now covers 120 production files. Live identity includes
 the new defining classes and methods; existing source-bound evidence/checkpoints
 are not silently rebound to changed code.
-The later [A3 capacity repair](../../docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
+The later [A3 capacity repair](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
 raised the source limit to 512 files; the count above is this checkpoint's.
 
 ### Focused evidence and measured optimisation
@@ -399,7 +399,7 @@ drift, immutable outputs, cancellation and budget release.
 Required static checks also pass: 13 source maps / 41 paths and 31 tests in
 0.107 s (one environmental skip). No whole-world campaign was run.
 
-[Source-bound evidence](../evidence/underthrust-r1.json) also passes an independent
+[Source-bound evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/underthrust-r1.json) also passes an independent
 six-vertex ramp control and closed-form whole-block centroid integration. It
 records complete source/tool/contract hashes, literal inputs, runtime, all raw
 timings and full-output hash parity. Reproduce from the repository root with a

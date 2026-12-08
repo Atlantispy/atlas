@@ -319,8 +319,9 @@ call leaves no partial state.
 
 ## 8. Controls and what each establishes
 
-The fast focused tests are in `tests/test_i01_water_gpe.py`. The bounded source-bound
-campaign is `tools/check_i01_water_gpe.py --output NEW.json`. The case
+The fast focused tests are in `tests/plate_physics/test_i01_water_gpe.py` (using the
+helpers in `tools/check/check_i01_water_gpe.py`; its standalone `--output` CLI was
+retired in #111). The case
 `cases/i01_water_gpe_v1.json` freezes tolerances, inputs and a 60 s cooperative budget
 before execution.
 
@@ -460,8 +461,6 @@ implementation.
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_water_gpe.py -v
-python -B tectonics/tools/check_i01_water_gpe.py --output NEW_PATH.json
 ```
 
-The CLI creates only a new exclusive receipt. Results belong in that receipt and the owner
-record, not in edits to this source-bound method after the run.
+(The standalone `check_i01_water_gpe.py --output` receipt CLI was retired in #111.)

@@ -131,7 +131,7 @@ class QuickOptionTests(unittest.TestCase):
                     option = '--' + name
                     self.assertEqual(profile.parse_options([flag, option]), (option, True))
                     self.assertEqual(profile.parse_options([option, flag]), (option, True))
-                for option in ('--w01', '--w04', '--w05', '--w06', '--core', '--native', '--acceptance', '--w10'):
+                for option in ('--w01', '--w04', '--w05', '--w06', '--core', '--native', '--acceptance'):
                     self.assertIsNone(profile.parse_options([flag, option]))
                 self.assertIsNone(profile.parse_options([flag, flag]))
                 self.assertIsNone(profile.parse_options([flag, '--i01', '--i02']))

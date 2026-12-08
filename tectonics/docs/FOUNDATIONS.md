@@ -115,7 +115,7 @@ historical restart seal, physical acceptance or a performance benchmark.
 
 The 16 September 2026 first-remake run on Linux x86_64/CPython 3.13.5/NumPy 2.3.5,
 with one numerical thread, passed 53 actual-kernel mathematical tests with no
-failures/errors/skips. [foundation-tests.json](../evidence/foundation-tests.json)
+failures/errors/skips. [foundation-tests.json](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/foundation-tests.json)
 retains the structured environment and before/after source inventory; it is not
 a signature or performance record. A fresh relocated copy without bytecode
 produced the identical structured record and no bytecode. CPython 3.12 grammar
@@ -1388,8 +1388,8 @@ identify this publication contract; old snapshots retain their historical checks
 source identities and bytes without being relabelled as newly validated.
 
 The correction is registered in [stokes_r4_1_review.json](../cases/stokes_r4_1_review.json).
-[Original review tests](../evidence/3cr4-1-review-tests.json) and
-[measurements](../evidence/3cr4-1-review-measurements.json) retain the old failures
+[Original review tests](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr4-1-review-tests.json) and
+[measurements](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr4-1-review-measurements.json) retain the old failures
 and corrected scope; this is implementation evidence, not geological validation.
 
 ### R4.1: verification and visual scope

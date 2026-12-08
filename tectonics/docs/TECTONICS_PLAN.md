@@ -20,8 +20,8 @@ explanation. Specialist methods retain their detailed contracts and obtained
 results; [OPTIMISATION_REFERENCE](OPTIMISATION_REFERENCE.md) owns execution,
 cache/storage/language decisions and matched-error measurements. Case contracts
 and tests remain beside implementation. Reading editions are not extra authorities.
-The [evidence register](../../docs/CURRENT_EVIDENCE.md) classifies only declared
-byte bindings; unlisted W01–W12 receipts keep their original source/runtime scope.
+The retired [evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md) classified declared
+byte bindings before `tectonics/evidence/` left this branch in #111; historical W01–W12 receipts keep their original source/runtime scope.
 Git history retains superseded progress prose. Moving an explanation neither
 repins historical results nor makes them current.
 
