@@ -37,8 +37,8 @@ public files. Those bytes do not authenticate private runs or satisfy original
 runtime pins. Public source maps, including [Plan02](workbench/plan02/SOURCE-MAP.json),
 [Plan04](workbench/plan04/SOURCE-MAP.json), [Plan05](workbench/plan05/SOURCE-MAP.json),
 [Plans10–12](workbench/plans10-12/SOURCE-MAP.json), [Plans13–14](workbench/plans13-14/SOURCE-MAP.json),
-[Plan15](workbench/plan15/SOURCE-MAP.json), [Plan17](workbench/plan17/SOURCE-MAP.json),
-[Plan19](workbench/plan19/SOURCE-MAP.json) and [Plan20](workbench/plan20/SOURCE-MAP.json),
+[Plan15](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan15/SOURCE-MAP.json), [Plan17](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan17/SOURCE-MAP.json),
+[Plan19](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan19/SOURCE-MAP.json) and [Plan20](workbench/plan20/SOURCE-MAP.json),
 record their own publication boundaries. Private inputs, profiles, run records and
 runtime assets are not supplied by these exports.
 
@@ -66,11 +66,11 @@ These links identify subjects and existing owners. Read status in the current-st
 | 12 | [Heat timings/profile](workbench/plans10-12/README.md) |
 | 13 | [H3 certification](workbench/plans13-14/README.md) |
 | 14 | [Heat finish and closure markers](workbench/plans13-14/README.md) |
-| 15 | [Heat-worker assessment](workbench/plan15/README.md) |
-| 16 | [Geometry-worker assessment](workbench/plan16/README.md) |
-| 17 | [Geometry stacked parity](workbench/plan17/README.md) |
+| 15 | [Heat-worker assessment](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan15/README.md) |
+| 16 | [Geometry-worker assessment](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan16/README.md) |
+| 17 | [Geometry stacked parity](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan17/README.md) |
 | 18 | [Endpoint batching](workbench/plan18/README.md) |
-| 19 | [Geometry candidates](workbench/plan19/README.md) |
+| 19 | [Geometry candidates](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan19/README.md) |
 | 20 | [Diagnostic captures, measurement and folded-DLL contract](workbench/plan20/README.md) |
 | 21 | [Lazy rows and sealed-mesh identity](workbench/plan21/README.md) |
 | 22 | [Bounded page carry and corrected-reader selection](workbench/plan22/README-r4.md) |
@@ -109,7 +109,7 @@ requires the specifically ruled empty r3 log and matching outer log, refuses cha
 or additional orphans, and rechecks preservation before launch, merge and on copied
 evidence. Its [synthetic regression](workbench/geometry-growth-r1/scripts/test_d08_preservation.py)
 passed seven cases and detected five expected r5 bypasses. These are launch and
-evidence checks, not scientific parity. [Plan16](workbench/plan16/README.md) records
+evidence checks, not scientific parity. [Plan16](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan16/README.md) records
 the later q53 bounded worker/parity proof; that supersedes the old pending-retry
 wording without changing q21's disposition or installing the wrapper in a runtime.
 
@@ -490,7 +490,7 @@ The [Plans19–20 selection](#plans19-20-source-selection) and [645-member combi
 
 The predecessor [source map](workbench/plans19-20/SOURCE-MAP.json) selects 637
 public members: 239 native files and 398 helpers. Compared with Plan15 it keeps
-627, replaces seven and adds three. [Plan19](workbench/plan19/README.md) supplies
+627, replaces seven and adds three. [Plan19](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan19/README.md) supplies
 the accepted shell and alternate-axis geometry; [Plan20](workbench/plan20/README.md)
 supplies S2 r9 captures and consumer changes. The selection retains the Plan15/16
 worker choices, Plan17 geometry, heat/finish markers and later cold-heat binding.

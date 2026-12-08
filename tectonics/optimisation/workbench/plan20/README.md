@@ -20,7 +20,7 @@ The accepted source delta changes five helpers and adds three. Its private
 selection contains 239 native files and 398 helpers, preserving 629 selected
 members. [SOURCE-MAP.json](SOURCE-MAP.json) records this eight-member overlay,
 its original and public digests, explicit new public identity, and the
-[Plan15 predecessor map](../plan15/SOURCE-MAP.json) supplying unchanged sources.
+[Plan15 predecessor map](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan15/SOURCE-MAP.json) supplying unchanged sources.
 The complete selected dependency mapping is distinct from a ready-to-run
 installation. The original private composition and runtime identities remain
 unchanged.

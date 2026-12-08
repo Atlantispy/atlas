@@ -52,7 +52,7 @@ candidate fresh driver; the global helper default remains six. This examination
 does not retune workers or activate H3.
 
 Retained evidence is reused from [Plans10–12](../../plans10-12/README.md),
-[Plans13–14](../../plans13-14/README.md) and [Plan15](../../plan15/README.md).
+[Plans13–14](../../plans13-14/README.md) and [Plan15](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan15/README.md).
 The original q10 failure, q32 historical NOT_REPRODUCED, q06 loaded-identity
 failure and q52 admission failure remain historical failures. The later successful
 proofs do not rewrite them. The strict saved Heat comparison covers five arrays,
