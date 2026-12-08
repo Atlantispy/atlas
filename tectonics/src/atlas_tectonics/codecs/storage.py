@@ -245,6 +245,8 @@ def _path(path, *, sidecar=False):
             if isinstance(exc, PermissionError) and sidecar and p == path:
                 continue
             raise
+        if stat.S_ISLNK(st.st_mode) or getattr(st, 'st_file_attributes', 0) & 0x400:
+            raise StoreError('linked/reparse store paths are forbidden')
         if p == path and stat.S_ISREG(st.st_mode) and st.st_nlink != 1:
             if sidecar and st.st_nlink == 0:
                 continue

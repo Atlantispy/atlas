@@ -617,7 +617,8 @@ class EndpointVolumeScheduleTests(unittest.TestCase):
             sess.close()
 
     def test_initial_parallel_session_keep_workers_must_not_be_killed_by_check(self):
-        budget, sess = self._make_batch_session(cls=InitialParallelSession, keep_workers=True)
+        with patch('atlas_tectonics.integration.parallel.initial_parallel.initial_ceiling', return_value=2):
+            budget, sess = self._make_batch_session(cls=InitialParallelSession, keep_workers=True)
         try:
             self.assertTrue(sess.keep)
             self.assertTrue(sess._immediate_reuse)

@@ -203,6 +203,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Runtime cleanup changed the shared heat source bound by three I01 controls. The evidence register
   records their historical scope.
 
+## 0.1.0.dev225 - 2026-12-08
+
+- Bump `atlas-tectonics` to `0.1.0.dev225` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Restore the `S_ISLNK` / Windows reparse-point (`0x400`) refusal in `codecs/storage.py:_path` so linked store paths are rejected before opening SQLite.
+- Pin `initial_ceiling` to `2` in `test_schedule_parent_reasons.py` for the kept-worker check so the test stays host-core-count independent on 2-physical-core CI runners.
+
 ## 0.1.0.dev224 - 2026-12-08
 
 - Bump `atlas-tectonics` to `0.1.0.dev224` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
