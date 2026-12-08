@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev227 - 2026-12-08
+
+- Bump `atlas-tectonics` to `0.1.0.dev227` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
+- Route 3-vector norms and dot products in `tectonics/tools/run/new_world_arcs.py` (`_arc_frame`, `_parameter`, `_edge_partition`) through the shared BLAS-independent `spherical_geometry` helpers (`_dot3`, `_dots3`, `_norm3`), evaluate coincident arc endpoints with the crossing branch's exact rational endpoint rules and two-span branch-cut unwrapping without `2*pi` round-trip drift, add rotated, tilted and branch-cut coincident regression checks in `test_new_world_arcs.py`, and compare `gradient_s[:, 0]` directly to `delta/40000.` in `test_new_world_native.py` without non-power-of-two round-trip loss.
+- Update `test_optimisation_kernels.py` to match the `math.hypot` / `math.sumprod` scalar expressions in `spherical_geometry._chart_basis` and `_ring_area` and add direct bit-equivalence controls for `_dot3`, `_dots3`, `_norm3` and `_transform3`.
+- Update `thin_merge.advance_deg` from `5e-05` to `3e-05` (with updated `expects` and `revision` note) in `tectonics/cases/i03_controls_v2.json` and `tectonics/src/atlas_tectonics/_fixtures/cases/i03_controls_v2.json` so the merged strip matches the documented ~3 m width and keeps its pre-C7 discrepancy (`1.03e-11`, backed by 80-digit `mpmath`) above `1e-12` under extended-precision `_ring_area`.
+
 ## 0.1.0.dev226 - 2026-12-08
 
 - Bump `atlas-tectonics` to `0.1.0.dev226` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).

@@ -296,17 +296,18 @@
     },
     "thin_merge": {
       "part": "1, after approval of C7 and D7",
-      "advance_deg": 5e-05,
+      "advance_deg": 3e-05,
       "rides": 10,
       "first_strip": "boundary-m02|right|1|0002",
       "second_strip": "boundary-m02|right|1|0003",
       "rule": "plate A turns by advance_deg per interval between fixed neighbours, which leaves strips about 3 m wide; after rides intervals two neighbouring strips of one side are merged end to end by a mesh change, ride one more interval, and are split back",
-      "expects": "before C7 the merge is refused (the merged face's own measure differs from its parts' sum by about 1.2e-12, its evaluation error). With C7 the merge, the ride and the split are accepted with every exact account closing; the merged face's pieces stay within its stored occupancy allowance, which is above 1e-12 of its area and at most its derived bound; the same merge with one of its rows enlarged by four times that bound is refused",
+      "expects": "before C7 the merge is refused (the merged face's own measure differs from its parts' sum by about 1.0e-11, its evaluation error). With C7 the merge, the ride and the split are accepted with every exact account closing; the merged face's pieces stay within its stored occupancy allowance, which is above 1e-12 of its area and at most its derived bound; the same merge with one of its rows enlarged by four times that bound is refused",
       "tolerances": [
         "relative",
         "C7",
         "D7"
-      ]
+      ],
+      "revision": "8 December 2026: after switching spherical_geometry._ring_area to extended-precision math.sumprod dot products in 0.1.0.dev226, the strip rounding error dropped below the 1e-12 pre-C7 threshold at advance_deg = 5e-05 (about 5.6 m wide, relative discrepancy 6.48e-13 vs the prior ~1.2e-12). Updating advance_deg to 3e-05 matches the documented ~3 m strip width (3.34 m at the equator) and yields a 1.03e-11 relative discrepancy (~10x above 1e-12 and 6.19e-4 of occupancy_allowance_m2, verified against an 80-digit mpmath reference)."
     },
     "hemispheres": {
       "part": "2, after approval (3 October 2026)",

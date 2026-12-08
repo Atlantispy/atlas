@@ -137,6 +137,58 @@ class ArcCrustTests(unittest.TestCase):
         np.testing.assert_allclose([(r.start_fraction,r.end_fraction) for r in spans],
                                     [(0,1/3),(1/3,2/3),(2/3,1)], atol=2e-14, rtol=0)
 
+    def test_rotated_tilted_and_branch_cut_coincident_arcs(self):
+        q = math.sqrt(.5)
+        polar = np.array([[q, -q, 0.], [0., 0., -1.], [q, q, 0.]])
+        angle = math.radians(135.)
+        seam = np.array([[math.cos(angle), -math.sin(angle), 0.],
+                         [math.sin(angle), math.cos(angle), 0.], [0., 0., 1.]])
+        for name, rotation in (('polar', polar), ('seam', seam)):
+            with self.subTest(rotation=name):
+                atlas, structure = world(((30., 0.), (60., 0.), (45., 20.)), rotation=rotation)
+                spans = [r for r in edge_rows(atlas, arcs.crust_intervals(atlas, structure))
+                         if r.start_fraction < r.end_fraction]
+                self.assertEqual([r.column_ids for r in spans], [('continent',), ('ocean', 'continent'), ('continent',)])
+                np.testing.assert_allclose([(r.start_fraction, r.end_fraction) for r in spans],
+                                            [(0, 1/3), (1/3, 2/3), (2/3, 1)], atol=2e-14, rtol=0)
+        # Exact 45-degree tilted plane y == z (non-equatorial, exact rational coplanarity).
+        ta, tb = np.array([1., 0., 0.]), np.array([0., q, q])
+        tc = np.array([.5, math.sqrt(.375), math.sqrt(.375)])
+        td = np.array([-.5, math.sqrt(.375), math.sqrt(.375)])
+        tlen, tnorm, ttang = arcs._arc_frame(tc, td)
+        tang, tintervals, _ = arcs._edge_partition(
+            ta, tb, np.asarray([tc]), np.asarray([td]),
+            np.asarray([tnorm]), np.asarray([ttang]), np.asarray([tlen]), ['tilted'])
+        tspans = [(lo/tang, hi/tang, keys) for lo, hi, keys in tintervals if lo < hi]
+        self.assertEqual([keys for _, _, keys in tspans], [set(), {'tilted'}])
+        np.testing.assert_allclose([(lo, hi) for lo, hi, _ in tspans], [(0., 2/3), (2/3, 1.)], atol=2e-14, rtol=0)
+        # Branch-cut coincident arcs across -a (+40 <-> -150 deg), paired with an
+        # adjacent crossing edge at +40 deg, plus exact endpoints (d == a, c == b).
+        a, b = point(0.), point(90.)
+        adj = point(40., 20.)
+        cases = (
+            ('forward-branch-cut', point(40.), point(-150.), point(40.), adj, 4/9),
+            ('reverse-branch-cut', point(-150.), point(40.), point(40.), adj, 4/9),
+            ('endpoint-a', point(-30.), a, a, point(45., 20.), None),
+            ('endpoint-b', b, point(120.), point(45., 20.), b, None),
+        )
+        for label, c, d, e0, e1, expected_start in cases:
+            with self.subTest(case=label):
+                l0, n0, t0 = arcs._arc_frame(c, d)
+                l1, n1, t1 = arcs._arc_frame(e0, e1)
+                ang, intervals, _ = arcs._edge_partition(
+                    a, b, np.asarray([c, e0]), np.asarray([d, e1]),
+                    np.asarray([n0, n1]), np.asarray([t0, t1]), np.asarray([l0, l1]), [label, label])
+                spans = [(lo/ang, hi/ang, keys) for lo, hi, keys in intervals if lo < hi]
+                if expected_start is not None:
+                    self.assertEqual([keys for _, _, keys in spans], [set(), {label}])
+                    np.testing.assert_allclose([spans[0][1], spans[1][0], spans[1][1]],
+                                                [expected_start, expected_start, 1.], atol=2e-14, rtol=0)
+                else:
+                    self.assertEqual([keys for _, _, keys in spans], [set()])
+                    contacts = [lo/ang for lo, hi, keys in intervals if lo == hi and label in keys]
+                    self.assertEqual(contacts, [0.] if label == 'endpoint-a' else [1.])
+
     def test_native_edge_subdivision_preserves_angular_column_measure(self):
         totals = []
         for subdivide in (False, True):

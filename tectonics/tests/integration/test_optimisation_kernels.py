@@ -69,7 +69,7 @@ class BitwiseKernelTests(unittest.TestCase):
             self.assertBits(spherical._cross3(first, last), np.cross(first, last))
             centre = spherical._directions(first)
             axis = np.eye(3)[int(np.argmin(np.abs(centre)))]
-            east = np.cross(axis, centre); east /= np.linalg.norm(east)
+            east = np.cross(axis, centre); east /= math.hypot(*east.tolist())
             north = np.cross(centre, east)
             self.assertEqual(spherical._chart_basis(centre), np.array([east, north, centre]).tobytes())
         expected = np.array([2*np.arctan2(np.linalg.norm(x-y, axis=-1),
@@ -80,12 +80,33 @@ class BitwiseKernelTests(unittest.TestCase):
         unit = spherical._directions(np.array([[1., .2, .1], [1., .8, .1],
                                               [1., .7, .6], [1., .1, .5], [1., .2, .1]]))
         for anchor in (unit[0], spherical._directions(np.array([1., -.1, -.2]))):
+            al = anchor.tolist()
             pieces = []
             for a, b in zip(unit[:-1], unit[1:]):
-                numerator = float(np.dot(anchor, np.cross(a-anchor, b-anchor)))
-                denominator = 1+float(np.dot(anchor, a))+float(np.dot(a, b))+float(np.dot(b, anchor))
+                a_l, b_l = a.tolist(), b.tolist()
+                numerator = math.sumprod(al, np.cross(a-anchor, b-anchor).tolist())
+                denominator = 1+math.sumprod(al, a_l)+math.sumprod(a_l, b_l)+math.sumprod(b_l, al)
                 pieces.append(2*math.atan2(numerator, denominator))
             self.assertEqual(spherical._ring_area(unit, anchor).hex(), abs(math.fsum(pieces)).hex())
+
+    def test_three_vector_helpers_keep_sumprod_and_hypot_bits(self):
+        rng = np.random.default_rng(827)
+        a = rng.normal(size=(32, 3)); b = rng.normal(size=(32, 3))
+        a[0] = (1e16, 1., -1e16); b[0] = (1., 1., 1.)
+        a[1] = (1., -0., 0.); b[1] = (-0., 0., -0.)
+        for x, y in zip(a, b, strict=True):
+            self.assertEqual(spherical._dot3(x, y).hex(), math.sumprod(x.tolist(), y.tolist()).hex())
+            self.assertEqual(spherical._norm3(x).hex(), math.hypot(*x.tolist()).hex())
+        v = b[2]
+        self.assertBits(spherical._dots3(a, v),
+                        np.array([math.sumprod(row, v.tolist()) for row in a.tolist()], dtype=np.float64))
+        matrix = rng.normal(size=(3, 3))
+        cols = matrix.T.tolist()
+        for pts in (a[0], a, a[:8].reshape(4, 2, 3), np.empty((0, 3))):
+            expected = np.empty_like(pts) if pts.size == 0 else np.array(
+                [[math.sumprod(row, c) for c in cols] for row in pts.reshape(-1, 3).tolist()],
+                dtype=np.float64).reshape(pts.shape)
+            self.assertBits(spherical._transform3(pts, matrix), expected)
 
     def test_exact_positive_sum_does_not_change_caller_writeability(self):
         values = np.array([1., 2.**-54, 2.**-54, 2.**-53, 0., 1e-300])

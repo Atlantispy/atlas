@@ -47,7 +47,7 @@ class NativeInputTests(unittest.TestCase):
         self.assertEqual(md['column_id'], 'province-0')
         self.assertLess(r['gradient_s'][0][0], 0)
         delta = np.asarray(md['right_velocity_m_s'])-md['left_velocity_m_s']
-        np.testing.assert_array_equal(np.asarray(r['gradient_s'])[:, 0]*40000., delta)
+        np.testing.assert_array_equal(np.asarray(r['gradient_s'])[:, 0], delta/40000.)
         np.testing.assert_array_equal(r['velocity_m_s'],
             (np.asarray(md['right_velocity_m_s'])+md['left_velocity_m_s'])/2)
         samples = md['native_samples']

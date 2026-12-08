@@ -22,6 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
+from atlas_tectonics.planet.spherical_geometry import _dot3, _dots3, _norm3
 from tectonics.tools.run.new_world_contract import ContractError
 
 _FILE = Path(__file__).resolve()
@@ -53,11 +54,11 @@ def _arc_frame(a, b):
     a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
     if (a.shape != (3,) or b.shape != (3,) or not np.isfinite(a).all()
             or not np.isfinite(b).all()
-            or abs(float(np.linalg.norm(a))-1) > _ROUND
-            or abs(float(np.linalg.norm(b))-1) > _ROUND):
+            or abs(_norm3(a)-1) > _ROUND
+            or abs(_norm3(b)-1) > _ROUND):
         _fail('Finite native unit directions required.')
-    cross = np.cross(a, b); sine = float(np.linalg.norm(cross))
-    angle = math.atan2(sine, float(a@b))
+    cross = np.cross(a, b); sine = _norm3(cross)
+    angle = math.atan2(sine, _dot3(a, b))
     # Plane normal conditioning scales as 1/sin(angle). Refuse the ill-
     # conditioned end regimes instead of manufacturing a preferred great circle.
     if min(angle, math.pi-angle) <= _MIN_ARC_ANGLE:
@@ -68,7 +69,7 @@ def _arc_frame(a, b):
 
 
 def _parameter(point, start, tangent):
-    return math.atan2(float(point@tangent), float(point@start))
+    return math.atan2(_dot3(point, tangent), _dot3(point, start))
 
 
 def _exact_planes(a, b, c, d):
@@ -78,15 +79,19 @@ def _exact_planes(a, b, c, d):
     the sign/equality without a geometry tolerance; only its resulting direction
     is converted back to binary64 for angle evaluation.
     """
-    a, b, c, d = [tuple(Fraction.from_float(float(x)) for x in v) for v in (a,b,c,d)]
-    def cross(x, y):
-        return (x[1]*y[2]-x[2]*y[1], x[2]*y[0]-x[0]*y[2], x[0]*y[1]-x[1]*y[0])
-    def dot(x, y): return sum(first*last for first,last in zip(x,y))
-    first, second = cross(a,b), cross(c,d)
-    determinants = (dot(a,second), dot(b,second), dot(c,first), dot(d,first))
+    def to_fraction(v): return tuple(Fraction.from_float(float(x)) for x in v)
+    def cross(x, y): return (x[1]*y[2]-x[2]*y[1], x[2]*y[0]-x[0]*y[2], x[0]*y[1]-x[1]*y[0])
+    def dot(x, y): return sum(first*last for first, last in zip(x, y, strict=True))
+    def same_ray(u, v): return cross(u, v) == (0, 0, 0) and dot(u, v) > 0
+    af, bf, cf, df = to_fraction(a), to_fraction(b), to_fraction(c), to_fraction(d)
+    first, second = cross(af, bf), cross(cf, df)
+    determinants = (dot(af, second), dot(bf, second), dot(cf, first), dot(df, first))
     signs = tuple((v > 0)-(v < 0) for v in determinants)
-    q = cross(first,second); scale = max(map(abs,q))
-    return signs, None if scale == 0 else np.asarray([float(x/scale) for x in q])
+    q = cross(first, second); scale = max(map(abs, q))
+    if scale != 0:
+        return signs, np.asarray([float(x/scale) for x in q]), ()
+    tags = tuple('a' if same_ray(p, af) else ('b' if same_ray(p, bf) else None) for p in (cf, df))
+    return signs, None, tags
 
 
 def _edge_partition(a, b, starts, ends, normals, tangents, lengths, owners):
@@ -101,8 +106,9 @@ def _edge_partition(a, b, starts, ends, normals, tangents, lengths, owners):
 
     if len(starts):
         intersections = np.cross(normal, normals)
-        magnitude = np.linalg.norm(intersections, axis=1)
-        determinants = np.column_stack((normals@a, normals@b, starts@normal, ends@normal))
+        magnitude = np.array([_norm3(v) for v in intersections], dtype=np.float64)
+        determinants = np.column_stack((_dots3(normals, a), _dots3(normals, b),
+                                        _dots3(starts, normal), _dots3(ends, normal)))
         # Exact broad phase over the same values the loop below reads. A row
         # can add an event only on the exact-predicate fallback (small cross
         # magnitude or any determinant inside its band) or when its four signs
@@ -123,17 +129,23 @@ def _edge_partition(a, b, starts, ends, normals, tangents, lengths, owners):
             band = _ROUND*(1/math.sin(angle)+1/math.sin(float(lengths[i])))
             point = intersections[i]
             signs = tuple(int(x) for x in np.sign(determinants[i]))
+            endpoints = ()
             if magnitude[i] <= math.sqrt(np.finfo(float).eps) or np.any(np.abs(determinants[i]) <= band):
-                signs, point = _exact_planes(a,b,c,d)
+                signs, point, endpoints = _exact_planes(a, b, c, d)
             if point is None:
-                # Parameter unwraps along the query's oriented plane. Test all
-                # possible 2*pi shifts; each arc is shorter than pi.
-                first = _parameter(c, a, tangent)
-                direction = 1. if float(normal@normals[i]) > 0 else -1.
-                last = first+direction*float(lengths[i])
-                low, high = sorted((first, last))
-                for shift in (-2*math.pi, 0., 2*math.pi):
-                    lo, hi = max(0., low+shift), min(angle, high+shift)
+                # Match the crossing branch's exact endpoint rules and unwrap
+                # across the -a branch cut without +/-2*pi round-trip drift.
+                first, last = (0. if tag == 'a' else (angle if tag == 'b' else _parameter(pt, a, tangent))
+                               for pt, tag in zip((c, d), endpoints, strict=True))
+                direction = 1. if _dot3(normal, normals[i]) > 0 else -1.
+                if direction > 0 and last < first:
+                    spans = ((first-2*math.pi, last), (first, last+2*math.pi))
+                elif direction < 0 and last > first:
+                    spans = ((last-2*math.pi, first), (last, first+2*math.pi))
+                else:
+                    spans = (tuple(sorted((first, last))),)
+                for low, high in spans:
+                    lo, hi = max(0., low), min(angle, high)
                     if hi < lo:
                         continue
                     event(lo, owner); event(hi, owner)
