@@ -7,7 +7,7 @@ from unittest import mock
 import numpy as np
 
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.subduction.mesh import P2Mesh, _triangle_geometry, basis, quadrature
 from atlas_tectonics.subduction.transport import (PreparedSubductionTransport,
     _potential_gradient, _p3_derivatives, _P2_BARY)

@@ -11,7 +11,7 @@ import unittest
 from atlas_tectonics.integration.geometry import differential_geometry as DG
 from atlas_tectonics.integration.geometry import wall_measures as W
 from atlas_tectonics.integration.geometry.volume_bounds import _Arena
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 
 
 def _rows(n, shift=0):

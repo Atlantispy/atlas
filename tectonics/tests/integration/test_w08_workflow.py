@@ -12,7 +12,7 @@ import numpy as np
 
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.planet.geometry import PlanarGeometry
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.codecs.storage import ArrayStore,Compression,StoreLimits,StoreError
 from atlas_tectonics.history.finite_stock_inventory import W08Inventory
 from atlas_tectonics.history.regional_stock_observations import W08Region

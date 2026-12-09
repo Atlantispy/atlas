@@ -25,8 +25,7 @@ import gmpy2 as G
 
 HERE = Path(__file__).resolve().parent
 # Runtime package selection belongs to the explicit source fence.
-from atlas_tectonics.integration.coupling.spatial_transport import _preserve_workspace
-from atlas_tectonics.integration.resources import _ResizableLease
+from atlas_shared.execution.budgets import _preserve_workspace, _ResizableLease
 
 
 def _count(value, name):

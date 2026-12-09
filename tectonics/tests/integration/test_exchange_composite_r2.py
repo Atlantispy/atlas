@@ -13,7 +13,7 @@ from atlas_tectonics._private.codecs.content_cache import create_retained_scope 
 from atlas_tectonics._private.codecs.record_tables import RecordCodec  # noqa: E402
 from atlas_tectonics._private.codecs.record_views import LogicalExchange  # noqa: E402
 from atlas_tectonics._private.integration.geometry import exchange_record_patch as XP  # noqa: E402
-from atlas_tectonics.integration.resources import WorkBudget  # noqa: E402
+from atlas_shared.execution.budgets import WorkBudget  # noqa: E402
 
 BODY = {'graph': {'nodes': [{'id': 'n%d' % i, 'x': i/7} for i in range(400)]},
         'transport': ['t'*300, 'u'*70000, 12, None, True], 'note': 'exchange'}

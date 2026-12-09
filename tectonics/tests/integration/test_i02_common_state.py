@@ -24,7 +24,7 @@ from atlas_tectonics.integration import state as I
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.materials.materials import MaterialCohort, MaterialState
 from atlas_tectonics.planet.mesh import ColumnGrid1D
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.history.finite_stock_inventory import W08Inventory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"tools"))

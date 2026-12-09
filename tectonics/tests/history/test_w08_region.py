@@ -9,7 +9,7 @@ from unittest import mock
 import numpy as np
 
 from atlas_tectonics.planet.geometry import PlanarGeometry
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.history.finite_stock_inventory import W08Inventory
 from atlas_tectonics.history.regional_stock_observations import W08Region
 

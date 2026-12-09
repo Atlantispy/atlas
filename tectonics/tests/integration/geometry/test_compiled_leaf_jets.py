@@ -270,7 +270,7 @@ from atlas_tectonics.integration.geometry import (
     moving_interface_moments as IM,
     volume_bounds as B,
 )
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics._private.integration.geometry import compiled_leaf_jets as J3
 
 def _dvec(v):
@@ -392,7 +392,7 @@ print(json.dumps({
 from fractions import Fraction as Q
 from atlas_tectonics.integration.geometry import differential_geometry as D, volume as V
 from atlas_tectonics.integration.parallel import dispatch as P
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.reuse import ExecutionContext
 
 budget = WorkBudget(1 << 30, max_predicate_work_units=1 << 34)
@@ -491,7 +491,7 @@ from atlas_tectonics.integration.geometry import (
     moving_interface_moments as IM,
     volume_bounds as B,
 )
-from atlas_tectonics.integration.resources import (
+from atlas_shared.execution.budgets import (
     MemoryLimitError,
     PredicateWorkLimitError,
     WorkBudget,

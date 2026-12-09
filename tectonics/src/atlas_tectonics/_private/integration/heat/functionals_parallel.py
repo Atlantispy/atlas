@@ -1774,7 +1774,7 @@ def _moment_shard(kernel, records, fids, held_moments, precomputed):
     A polygon whose moment cannot be computed here is left in ``records``: the face that asks for it meets the
     same error as before, and a polygon no face asks for raises nothing, as before.
     """
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     stats, computed = _moment_stats(), []
     entries = None if held_moments is None else held_moments['entries']
     for fid in fids:
@@ -1901,8 +1901,7 @@ def _run_worker_face(kernel, worker_ledger, prepared, records, moments, fid, ent
                      ladder, held_moments, memory_limit_error, ledger_limit=WORKER_LEDGER, moment_stats=None,
                      precomputed=None):
     """Run ``_face_result`` and on ``MemoryLimitError`` evict held moments and retry with retention off."""
-    from atlas_tectonics.integration.resources import WorkBudget
-    from atlas_tectonics.integration.coupling.spatial_transport import _drop_preserved_workspaces
+    from atlas_shared.execution.budgets import WorkBudget, _drop_preserved_workspaces
     face_budget = (WorkBudget(ledger_limit) if worker_ledger is None
                    else WorkBudget(ledger_limit, parent=worker_ledger))
     try:
@@ -2394,7 +2393,7 @@ def _worker():
         own, caller = psutil.Process(), psutil.Process(hello['caller'])
         threading.Thread(target=_watch, args=(psutil, caller), daemon=True).start()
         kernel, admitted = _select(hello)
-        from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+        from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
         if hello.get('hold'):
             worker_ledger = WorkBudget(WORKER_LEDGER)
             held_moments = _held_store(worker_ledger)

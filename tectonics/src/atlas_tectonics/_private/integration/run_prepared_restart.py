@@ -832,7 +832,7 @@ def run_prepared_restart(profile, *, sources, guard, record, save, stop_before_a
     inspect.signature(driver).bind(**{k: None for k in
         ('case', 'workflow', 'base', 'execution', 'guard', 'record', 'save', 'artifacts',
          'query_checkpoints')})
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     from atlas_tectonics.integration.reuse import ExecutionContext
     from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, Compression
     from atlas_tectonics.integration.endpoint_checkpoints import EndpointCheckpoints

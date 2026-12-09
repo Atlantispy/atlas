@@ -13,7 +13,7 @@ import numpy as np
 from numpy.testing import assert_array_equal
 from atlas_tectonics import (PreparedStokes2D,StokesSolvePolicy,StokesSolution,
     reference_rheology,save_stokes_solution,load_stokes_solution,TectonicsError)
-from atlas_tectonics.integration.resources import WorkBudget,MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits
 from atlas_tectonics.mechanics import stokes_execution
 from tests.fixtures.stokes_fixtures import unit_box,unit_scales,request,analytic

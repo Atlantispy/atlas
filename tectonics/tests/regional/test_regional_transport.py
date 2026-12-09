@@ -22,7 +22,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from atlas_tectonics import (RegionalGrid1D,TransportBoundary,advect_regional,
     transport_timestep_limit,PeriodicGrid1D,advect_thickness,TectonicsError)
 from atlas_tectonics.regional.regional import pack_regional_result
-from atlas_tectonics.integration.resources import WorkBudget,MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.parallel.execution import KernelExecutor,ExecutionPolicy
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits,StoreError
 from atlas_tectonics.integration.reuse import (cached_regional_transport,CachePolicy,

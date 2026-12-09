@@ -14,7 +14,7 @@ from atlas_tectonics import (ColumnGrid1D, ListricGeometry, MaterialCohort,
     PreparedListricExtension, ExtensionSupportPolicy, FlexureParameters,
     PreparedExtensionWorkflow)
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.reuse import ExecutionContext
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, Compression, StoreError
 

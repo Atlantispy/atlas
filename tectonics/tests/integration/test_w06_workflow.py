@@ -14,7 +14,7 @@ import unittest
 import numpy as np
 
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.codecs.storage import ArrayStore, StoreError
 from atlas_tectonics.integration.workflows.spreading_and_margin_workflow import PreparedW06Workflow
 from tests.spreading.test_w06_spreading_cooling import cooling_parameters, field_errors
@@ -152,7 +152,7 @@ class W06WorkflowTests(unittest.TestCase):
     def test_fresh_process_history_and_inherited_margin_continuation(self):
         script = '''
 import json, sys
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.workflows.spreading_and_margin_workflow import PreparedW06Workflow
 from tests.fixtures.w06_workflow_case import CASE, CALLER_ALLOWANCE, route_fixture, open_store, checkpoint_signature
 budget = WorkBudget(CASE['work_budget_bytes'])

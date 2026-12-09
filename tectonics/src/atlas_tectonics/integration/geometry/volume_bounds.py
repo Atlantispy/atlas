@@ -25,7 +25,8 @@ from atlas_tectonics._exact_runtime import BACKEND
 from . import volume as V
 from .volume import _BOX_RINGS, _ScalarSum, _keep_bytes
 from . import volume_overlap as O
-from atlas_tectonics.integration.resources import select_budget, WorkBudget, _GrowingLease, _GrowingPredicateLease
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget, _GrowingLease, _GrowingPredicateLease
 
 
 METHOD = 'quadratic-radius-rational-polyhedral-enclosure-v1'

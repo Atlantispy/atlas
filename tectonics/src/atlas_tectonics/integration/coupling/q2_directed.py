@@ -17,7 +17,7 @@ from math import comb, isqrt
 from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.geometry import volume_bounds as B
 from atlas_tectonics.regional.heat3d import _cancel
-from atlas_tectonics.integration.resources import WorkBudget, _GrowingLease
+from atlas_shared.execution.budgets import WorkBudget, _GrowingLease
 from atlas_tectonics._validation import _arithmetic_sub
 
 # A fixed even order, independent of the caller's outcome. Root events are

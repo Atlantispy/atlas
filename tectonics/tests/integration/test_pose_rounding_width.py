@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 
 from atlas_tectonics._private.codecs import partition_tables as P
-from atlas_tectonics.integration import resources as R
+from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration.coupling import exterior_mesh as E
 from atlas_tectonics.integration.coupling import spatial_pressure as SP
 from atlas_tectonics.integration.geometry import differential_geometry as D

@@ -12,7 +12,7 @@ from atlas_tectonics.regional.execution import RegionalMechanicsScales
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.regional.execution3d import SIDES
 from atlas_tectonics.regional.evolution3d import PreparedRegionalEvolution3D
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 
 
 def prepare(profile=None, cells=(2, 2, 2), heating=False, **kwargs):

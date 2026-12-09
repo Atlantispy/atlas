@@ -84,7 +84,7 @@ def main(args):
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(root/'src'), str(root/'tools')]
     import atlas_tectonics as atlas
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     from tectonics.tools.run.run_convection_r4_4 import read_scientific_inputs, Cancellation
     from tectonics.tools.report.analyse_convection_r4_4 import compare_table
 

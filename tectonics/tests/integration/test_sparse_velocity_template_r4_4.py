@@ -10,7 +10,7 @@ import numpy as np
 from scipy.sparse import diags
 
 import atlas_tectonics as at
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.mechanics.variable_stokes import _StressMACOperator, check_variable_support
 from atlas_tectonics.mechanics import _mechanics_native
 from tests.fixtures.variable_stokes_fixtures import unit_box, unit_scales, analytic_variable, request

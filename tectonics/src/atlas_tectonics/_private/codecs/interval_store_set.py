@@ -27,7 +27,7 @@ from typing import cast
 import numpy as np
 
 from atlas_tectonics.codecs import storage as native
-from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+from atlas_shared.execution.budgets import _workspace
 from atlas_tectonics._private.codecs.compact_contracts import (CATALOG_BYTES, ContractError, MAX_OPEN_FILES, NATIVE_CHUNK_BYTES,
                                ROOT_METADATA_MAX, SEGMENT_MANIFEST_BYTES,
                                SnapshotLocator, _sha)

@@ -35,14 +35,14 @@ import tectonics.tools.run.new_world_thermal as thermal
 from atlas_tectonics.integration.coupling import driving as D
 from atlas_tectonics.integration import family as F
 from atlas_tectonics.integration import ports as P
-from atlas_tectonics.integration import resources as R
+from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration import support as Q
 from atlas_tectonics.integration.geometry import sphere as S
 from atlas_tectonics.integration import transfer as T
 from atlas_tectonics.planet.coordinates import SphericalFrame
 from atlas_tectonics.planet.parameters import PlateCoolingParameters, ThermalParameters
 from atlas_tectonics.plates.cooling import finite_plate_temperature
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.planet.spherical_geometry import SphericalChart
 
 

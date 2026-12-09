@@ -7,7 +7,7 @@ from pathlib import Path
 import inspect,json,os,shutil,subprocess,sys,tempfile,unittest
 import numpy as np
 import atlas_tectonics as at
-from atlas_tectonics.integration.resources import WorkBudget,MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits
 from tests.fixtures.variable_stokes_fixtures import coupled_problem,independent_nonlinear_two_cell_rhs
 from tests.fixtures.thermochemical_fixtures import initial

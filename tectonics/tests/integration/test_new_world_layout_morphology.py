@@ -14,7 +14,7 @@ from atlas_tectonics import SphericalFrame, PlateLayoutSettings, generate_plate_
 from atlas_tectonics.plates.reference import AREA_ROWS
 from atlas_tectonics.plates.reference_dataset import EARTH_REFERENCE_RADIUS_M
 from atlas_tectonics.plates.reference_use import ReferenceUsePlan, reference_use_policy
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 
 
 TOOL = Path(__file__).resolve().parents[2] / 'tools/check/assess_plate_layout_morphology.py'

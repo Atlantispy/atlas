@@ -20,7 +20,8 @@ import math
 import numpy as np
 
 from atlas_tectonics._validation import TectonicsError, input_shape, read_array, scalar
-from atlas_tectonics.integration.resources import WorkBudget, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import check_event
 
 _MAX_NODES = 64

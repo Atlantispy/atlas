@@ -13,7 +13,7 @@ from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.planet.parameters import PlateCoolingParameters, ThermalParameters
 from atlas_tectonics.plates.cooling import finite_plate_temperature
 from atlas_tectonics.plates.integrals import plate_cooling_deficit_change
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 
 
 P = PlateCoolingParameters(ThermalParameters('integral-test', 'synthetic analytic',

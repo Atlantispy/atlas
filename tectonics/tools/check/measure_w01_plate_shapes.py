@@ -29,7 +29,7 @@ from atlas_tectonics.plates.reference_acceptance import (
 from atlas_tectonics.plates.reference_dataset import (
     EARTH_REFERENCE_RADIUS_M, load_pb2002, lonlat_vectors,
     multiscale_ring_measures)
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 
 
 class Deadline:

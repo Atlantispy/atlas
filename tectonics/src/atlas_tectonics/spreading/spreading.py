@@ -16,12 +16,13 @@ from atlas_tectonics._validation import TectonicsError, scalar, frozen
 from atlas_tectonics._validation import within_budget
 from atlas_tectonics.materials.materials import _name, _json, _immutable_bytes, _account, _ROUNDOFF
 from atlas_tectonics.planet.mesh import ColumnGrid1D
-from atlas_tectonics.integration.resources import select_budget, reserve_budgets
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import reserve_budgets
 from atlas_tectonics.regional.regional import _cancelled
 from atlas_tectonics.integration.resources import check_event
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 if TYPE_CHECKING:
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
 
 
 MAX_SPREADING_INTERVALS = 256

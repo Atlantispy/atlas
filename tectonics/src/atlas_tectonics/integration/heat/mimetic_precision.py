@@ -19,7 +19,7 @@ from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.regional.heat3d import _cancel
 from atlas_tectonics.regional.multigrid3d import _native_factor_bytes
-from atlas_tectonics.integration.resources import MemoryLimitError
+from atlas_shared.execution.budgets import MemoryLimitError
 from . import mimetic_newton as N
 from atlas_tectonics.mechanics import _mimetic_newton_factor as J
 

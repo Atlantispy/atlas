@@ -12,7 +12,7 @@ from threadpoolctl import threadpool_limits
 from atlas_tectonics.integration.coupling.spatial_reservoir import PreparedFiniteStocks
 from atlas_tectonics.integration.coupling.spatial_transport import PreparedSpatialTransport
 from atlas_tectonics.integration.heat.mimetic_heat import _enc
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 
 NAMES = ('component_mass_kg:0', 'component_mass_kg:1', 'enthalpy_j', 'tracer:damage', 'tracer:accumulated_strain_ii')
 NONNEGATIVE = tuple(name for name in NAMES if name != 'enthalpy_j')

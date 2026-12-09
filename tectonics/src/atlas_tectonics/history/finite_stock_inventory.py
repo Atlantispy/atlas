@@ -17,7 +17,8 @@ import numpy as np
 from atlas_tectonics._validation import TectonicsError, fsum_checked, read_array, scalar
 from atlas_tectonics.thermal.magmatic_transfer import MagmaticInventory, PreparedMagmaticTransfer
 from atlas_tectonics.materials.materials import MaterialCohort, _json, _name
-from atlas_tectonics.integration.resources import DEFAULT_BUDGET, WorkBudget, select_budget
+from atlas_tectonics.integration.resources import DEFAULT_BUDGET, select_budget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import check_event_or_callable
 from atlas_tectonics.subduction.materials import (
     DESTINATIONS, PreparedSubductionRetirement, SubductionInventory)

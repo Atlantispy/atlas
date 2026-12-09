@@ -25,7 +25,8 @@ from scipy import sparse
 from scipy.sparse.linalg import splu
 
 from atlas_tectonics._validation import TectonicsError, frozen, input_shape, scalar
-from atlas_tectonics.integration.resources import select_budget, MemoryLimitError
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 from atlas_tectonics.mechanics.stokes_execution import _native_lease
 

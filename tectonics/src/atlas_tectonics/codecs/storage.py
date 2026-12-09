@@ -27,7 +27,8 @@ from typing import Mapping, NamedTuple, cast
 
 import numpy as np
 
-from atlas_tectonics.integration.resources import WorkBudget, select_budget, reserve_budgets, _admit_budgets, _release
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget, reserve_budgets, _admit_budgets, _release
 from atlas_tectonics.history import _stock_funding as _history
 
 

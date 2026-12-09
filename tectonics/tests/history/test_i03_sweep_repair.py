@@ -15,7 +15,7 @@ import numpy as np
 import tests.fixtures.i03_fixtures as F
 from atlas_tectonics.integration.geometry import sphere as S
 from atlas_tectonics.integration import transfer as T
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 
 CONTROL = json.loads((F.CASES/'i03_controls_v4.json').read_text(encoding='utf-8'))['controls']['sweep_repair']
 

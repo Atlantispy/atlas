@@ -27,7 +27,7 @@ from atlas_tectonics import (SphericalFrame, Rotation, GeometryError, GeometryLi
 from atlas_tectonics.plates.reference import (AREA_ROWS, COCOS_COORDINATES, STEP_ROWS,
     plate_reference_record, outline_reference_record, reference_area_fractions,
     reference_motion_sample, spherical_ring_metrics, lonlat_directions)
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, StoreError
 
 SPHERE=SphericalFrame(2.,'synthetic-reference-revision')

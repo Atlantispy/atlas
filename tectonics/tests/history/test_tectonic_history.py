@@ -19,7 +19,7 @@ from numpy.testing import assert_array_equal
 
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.mechanics.evolving_flexure import PreparedEvolvingW04Support
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.codecs.storage import ArrayStore,Compression,StoreLimits,StoreError
 from atlas_tectonics.history.tectonic_history import PreparedTectonicHistory, W04HistoryInput
 from atlas_tectonics.integration.workflows.drained_column_workflow import advance_w03_columns

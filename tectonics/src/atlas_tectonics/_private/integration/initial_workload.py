@@ -94,7 +94,7 @@ def initial_workload_state(*, original_store, admission, collar, budget, check):
     from atlas_tectonics._private.integration import historical_admission as H
     from atlas_tectonics._private.integration import workflow_transfer as W
     from atlas_tectonics.regional.collar3d import PreparedRegionalCollar3D
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     scratch = W._decode_allocation(budget, admission._record, admission._binding)
     capsule, _ = admission.record(), admission.binding()
     root = capsule['chain_metadata'][0]

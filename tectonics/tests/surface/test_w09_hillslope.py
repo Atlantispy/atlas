@@ -10,7 +10,7 @@ from unittest.mock import patch
 import numpy as np
 
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.surface.hillslope import PreparedHillslope, SoilTag, roering_flux
 
 

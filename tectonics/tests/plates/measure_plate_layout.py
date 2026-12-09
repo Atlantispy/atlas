@@ -22,7 +22,7 @@ def main():
         PlateLayoutSettings,generate_plate_layout,layout_metrics,evaluate_plate_kinematics,plate_outline_cycles)
     from atlas_tectonics.plates.reference import (plate_reference_record,reference_area_fractions,
         reference_motion_sample,COCOS_COORDINATES,lonlat_directions,spherical_ring_metrics,outline_reference_record)
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     targets=reference_area_fractions(12);sphere=SphericalFrame(6371000.,'comparison-not-Earth-reconstruction')
     rows=[];maps=[]
     for seed in (41,42,43):

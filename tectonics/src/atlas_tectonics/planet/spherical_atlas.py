@@ -31,7 +31,8 @@ from atlas_tectonics._validation import read_array, scalar
 from atlas_tectonics._validation import unit_rows
 from atlas_tectonics.planet.geometry import (GeometryError, _limits, _label, _json, _point_shape,
                        _check_cancel, GeometryLimits)
-from atlas_tectonics.integration.resources import select_budget, reserve_budgets, elements
+from atlas_tectonics.integration.resources import select_budget, elements
+from atlas_shared.execution.budgets import reserve_budgets
 from atlas_tectonics.integration.resources import _immutable_deepcopy
 from atlas_tectonics.integration.resources import require_sha256
 from atlas_tectonics.integration.reuse import content_record

@@ -8,7 +8,7 @@ import unittest
 
 import numpy as np
 
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, Compression
 from atlas_tectonics.surface.erosion import (PreparedErosion, ErosionTag,
     ErosionExhaustionError, cover_rates)

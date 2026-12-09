@@ -25,7 +25,8 @@ from atlas_tectonics.plates.reference_acceptance import (
 from atlas_tectonics.plates.reference_dataset import (
     ReferenceDataError, multiscale_ring_measures)
 from atlas_tectonics.plates.reference_use import ReferenceUsePlan
-from atlas_tectonics.integration.resources import MemoryLimitError, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.planet.spherical_atlas import SphericalAtlas, build_spherical_atlas
 
 

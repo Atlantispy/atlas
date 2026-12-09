@@ -17,7 +17,7 @@ class LoopExits(unittest.TestCase):
 
     def test_q2_leaf_ceiling(self):
         from atlas_tectonics.integration.geometry import native_projection as N
-        from atlas_tectonics.integration.resources import WorkBudget
+        from atlas_shared.execution.budgets import WorkBudget
         with self.assertRaisesRegex(Exception, 'leaf ceiling'):
             N._directed_q2_bounds({(1, 0): Fraction(1), (0, 0): Fraction(-1, 3)}, Fraction(1),
                                   max_width=Fraction(0), max_leaves=1, budget=WorkBudget(1 << 26))
@@ -33,7 +33,7 @@ class LoopExits(unittest.TestCase):
             M._interior_cloud(1e-4, None, 'interface-r3')
 
     def test_reentrant_revoke_refused(self):
-        from atlas_tectonics.integration.parallel.owner import RevocableOwner
+        from atlas_shared.execution.owner import RevocableOwner
         seen = []
         def stop():
             try:

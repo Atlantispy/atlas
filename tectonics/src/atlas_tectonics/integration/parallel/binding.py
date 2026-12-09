@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from concurrent.futures import Future
 
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import canonical_json as canonical
 from atlas_tectonics.integration.resources import is_sha256 as _digest
 

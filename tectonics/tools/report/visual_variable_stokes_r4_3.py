@@ -11,7 +11,7 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode=True;sys.path[:0]=[str(ROOT/'src'),str(ROOT),str(ROOT)]
 from atlas_tectonics import (PreparedVariableStokes2D,PreparedThermochemical2D,
                             boussinesq_response,face_force_from_density)
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from tests.fixtures.variable_stokes_fixtures import forcing,request,refinement,coupled_problem
 from tests.fixtures.thermochemical_fixtures import initial
 

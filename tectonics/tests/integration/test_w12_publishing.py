@@ -9,7 +9,7 @@ import numpy as np
 from atlas_tectonics.mechanics.assembly import (publish_workflow_output, read_product,
                                      _native_frame_binding, _canonical)
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.reuse import ExecutionContext
 from atlas_tectonics.codecs.storage import ArrayStore, Compression, StoreLimits
 from atlas_tectonics.integration.workflows.workflow_ports import describe_workflow_output

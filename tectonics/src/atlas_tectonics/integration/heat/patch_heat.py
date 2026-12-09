@@ -7,7 +7,7 @@ import math
 from atlas_tectonics.integration import support as S
 from atlas_tectonics.integration import transfer as T
 from atlas_tectonics.integration.ledger import _exact, _exact_text
-from atlas_tectonics.integration.resources import MemoryLimitError
+from atlas_shared.execution.budgets import MemoryLimitError
 
 
 RATIONAL_CODEC = 'signed-hex-over-positive-hex-v1'

@@ -14,7 +14,7 @@ import numpy as np
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.planet.geometry import PlanarGeometry
 from atlas_tectonics.materials.materials import MaterialCohort
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.subduction.underthrust import (
     UnderthrustInterface, UnderthrustParcel, UnderthrustInterval,
     PreparedUnderthrust,

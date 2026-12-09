@@ -18,7 +18,8 @@ from atlas_tectonics._validation import TectonicsError, input_shape, read_array,
 from atlas_tectonics._validation import _PLANAR_MAP_ERROR as MAP_ERROR
 from atlas_tectonics.planet.geometry import PlanarGeometry, GeometryLimits, geometry_runtime
 from atlas_tectonics.materials.materials import MaterialCohort, _catalogue, _name, _json, _immutable_bytes
-from atlas_tectonics.integration.resources import WorkBudget, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import check_event
 from atlas_tectonics.integration.resources import record_id
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record

@@ -79,7 +79,7 @@ def make_factory(*, run_root, grid_path, selected_observer=None):
         from atlas_tectonics.integration.geometry import wall_measures as W, volume as V
         from atlas_tectonics.integration.geometry import volume_bounds as B
         from atlas_tectonics.integration.coupling import exterior_mesh as E
-        from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+        from atlas_shared.execution.budgets import _workspace
         dependencies = MappingProxyType({key: modules[key] for key in
             ('pieces', 'piece_builder', 'rays', 'family', 'start', 'checkpoint')})
         # Grid bytes are read only when the shared budget exists; the provider

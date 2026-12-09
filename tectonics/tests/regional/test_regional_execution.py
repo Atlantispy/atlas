@@ -9,7 +9,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from atlas_tectonics.regional import stokes as regional_stokes
 from atlas_tectonics.regional.execution import (PreparedRegionalStokes2D,
     RegionalMechanicsScales, RegionalReferencePressure)
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics._validation import TectonicsError
 from tests.fixtures.w07_reference_fields import fields, boundaries, dimensions
 

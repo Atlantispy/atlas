@@ -12,7 +12,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/'examples'), str(ROOT/'tools')]
 from atlas_tectonics.mechanics.assembly import PreparedColumnAssembly, read_product
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.integration.workflows.drained_column_workflow import advance_w03_columns

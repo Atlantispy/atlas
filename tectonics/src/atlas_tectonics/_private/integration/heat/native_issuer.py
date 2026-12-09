@@ -50,7 +50,8 @@ from atlas_tectonics._private.integration.heat import issuer_resources as RESOUR
 from atlas_tectonics._private.integration.heat import forward_kernel as F
 from atlas_tectonics.integration.heat.mimetic_heat import MimeticGeometry, _enc, _hash, _json, _q
 from atlas_tectonics.integration.coupling.regional_inventory import _project
-from atlas_tectonics.integration.coupling.spatial_transport import _json_encoding_capacity, _workspace
+from atlas_tectonics.integration.coupling.spatial_transport import _json_encoding_capacity
+from atlas_shared.execution.budgets import _workspace
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics._exact_runtime import selected
 

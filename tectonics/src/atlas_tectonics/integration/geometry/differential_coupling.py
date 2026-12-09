@@ -35,7 +35,7 @@ from atlas_tectonics.integration.transfer import Motion
 from atlas_tectonics.kinematics import Rotation
 from atlas_tectonics.regional.collar3d import PreparedRegionalCollar3D, RegionalCollarState
 from atlas_tectonics.regional.execution3d import SIDES, _digest_array, _cancel
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.resources import canonical_json
 from atlas_tectonics._validation import effort_paths as _paths, without_effort as _without
 

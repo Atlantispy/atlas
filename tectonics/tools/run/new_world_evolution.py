@@ -204,7 +204,7 @@ class PreparedEvolution:
         import numpy as np
         from atlas_tectonics.planet.geometry import PlanarGeometry
         from atlas_tectonics.materials.materials import MaterialCohort
-        from atlas_tectonics.integration.resources import WorkBudget
+        from atlas_shared.execution.budgets import WorkBudget
         from atlas_tectonics.plates.transform import AffineMotionInterval, PreparedAffineMotion, PreparedPlanarMaterials
         self.initial = json.loads(encode(check_initial(initial)))
         self._adapter_sources = self.initial['source_binding'].get('adapters')

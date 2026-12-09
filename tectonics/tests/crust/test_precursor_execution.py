@@ -24,7 +24,7 @@ from atlas_tectonics import (
     SphericalFrame, SphericalChart, SphericalGeometry,
 )
 from atlas_tectonics.crust.precursor import _precursor_snapshot, restore_precursor_state
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits,StoreError
 from tests.fixtures.precursor_fixtures import state,case,mixed_case,rectangle,cell,REQUEST,SOURCE
 from tests.crust.test_precursor_sampling import prior_state

@@ -347,7 +347,7 @@ def generate_motion(plan, candidate, structure, *, cancel=None):
     from tectonics.tools.run.new_world_structure import check_structure
     from tectonics.tools.run.new_world_arcs import crust_intervals
     from atlas_tectonics.plates.layout import evaluate_plate_kinematics
-    from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+    from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
     from atlas_tectonics.integration.reuse import ExecutionContext
     from atlas_tectonics.mechanics.stokes_execution import _native_lease
     atlas = candidate.atlas

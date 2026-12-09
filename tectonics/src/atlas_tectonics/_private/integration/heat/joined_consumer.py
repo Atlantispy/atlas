@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, cast
 import weakref
 
 if TYPE_CHECKING:
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
 
 from atlas_tectonics._private.integration.heat import native_issuer as I
 from atlas_tectonics._private.integration.heat import checkpoint_consumer as CAS
@@ -31,7 +31,7 @@ from atlas_tectonics._private.integration.heat import heat_ledger_issuer_patch a
 from atlas_tectonics._private.integration.heat import heat_cold_patch as HEAT_COLD
 from atlas_tectonics._private.integration.geometry import exchange_record_patch as EXCHANGE_RECORD
 from atlas_tectonics._private.integration.heat import indexed_runtime as INDEXED
-from atlas_tectonics.integration.resources import MemoryLimitError
+from atlas_shared.execution.budgets import MemoryLimitError
 
 R = I.RESOURCES
 METHOD = 'private-uniform-k-composed'

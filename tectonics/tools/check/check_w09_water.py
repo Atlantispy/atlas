@@ -45,7 +45,7 @@ def api_for(repo):
     sys.path.insert(0, str(repo / 'tectonics/src'))
     import numpy as np
     from threadpoolctl import threadpool_info
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     from atlas_tectonics.mechanics.stokes_execution import _native_lease
     from atlas_tectonics.surface.water import PreparedWater
     return dict(np=np, WorkBudget=WorkBudget, PreparedWater=PreparedWater,

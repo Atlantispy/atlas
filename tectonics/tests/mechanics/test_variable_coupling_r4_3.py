@@ -15,7 +15,7 @@ import numpy as np
 from atlas_tectonics import (PreparedThermochemical2D,ThermochemicalProblem,
     NonlinearStokesPolicy,PreparedVariableStokes2D,save_thermochemical_state,
     load_thermochemical_state,tosi_endpoint_flow,TectonicsError)
-from atlas_tectonics.integration.resources import WorkBudget,MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits
 from atlas_tectonics.thermal import thermochemical_execution as tx
 from tests.fixtures.variable_stokes_fixtures import coupled_problem,independent_nonlinear_two_cell_rhs

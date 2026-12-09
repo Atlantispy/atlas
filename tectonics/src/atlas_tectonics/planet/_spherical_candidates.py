@@ -26,7 +26,8 @@ from shapely.strtree import STRtree
 from atlas_shared.formulas import sphere
 from atlas_tectonics.planet.geometry import _check_cancel
 from atlas_tectonics.planet.spherical_geometry import SphericalGeometry
-from atlas_tectonics.integration.resources import select_budget, reserve_budgets
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import reserve_budgets
 
 # Outward guard on dimensionless enclosure arithmetic, not a polygon/area tolerance.
 # Use a plain float so the existing loaded-constant provenance inventory covers it.

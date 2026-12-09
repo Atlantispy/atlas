@@ -16,7 +16,8 @@ from atlas_tectonics.materials.constitutive import _json
 from atlas_tectonics.regional.execution import (PreparedRegionalStokes2D, RegionalMechanicalSnapshot,
     RegionalMechanicsScales, RegionalReferencePressure, _name, _hash)
 from atlas_tectonics.regional.stokes import boundary_coordinates
-from atlas_tectonics.integration.resources import WorkBudget, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import check_event_or_callable
 
 

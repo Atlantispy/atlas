@@ -25,7 +25,7 @@ from atlas_tectonics.mechanics.compaction import CompactionParameters
 from atlas_tectonics.mechanics.compaction_columns import DrainedCompactionConditions
 from atlas_tectonics.planet.parameters import FlexureParameters
 from atlas_tectonics.regional.workflow import PoreFluidCohort, PreparedRegionalWorkflow
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.workflows.drained_column_workflow import initialise_w03_columns
 from atlas_tectonics.integration.workflows.prescribed_support_workflow import W04SurfaceInputs, W04SupportPolicy
 

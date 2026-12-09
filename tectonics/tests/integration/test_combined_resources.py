@@ -23,8 +23,8 @@ import numpy as np
 
 from atlas_tectonics import (PeriodicFlexure, PeriodicGrid1D, FlexureParameters,
                             ThermalParameters, half_space_temperature)
-from atlas_tectonics.integration.resources import (WorkBudget, MemoryLimitError, reserve_budgets,
-                                      DEFAULT_BUDGET)
+from atlas_tectonics.integration.resources import DEFAULT_BUDGET
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError, reserve_budgets
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, StoreError, Compression
 from atlas_tectonics.integration.parallel.execution import KernelExecutor, ExecutionPolicy
 from atlas_tectonics.integration.parallel import execution

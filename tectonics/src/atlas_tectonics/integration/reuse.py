@@ -25,7 +25,8 @@ from concurrent.futures import Future, CancelledError, TimeoutError as FutureTim
 import numpy as np
 
 from atlas_tectonics._validation import snapshot as array, frozen, input_shape, TectonicsError
-from atlas_tectonics.integration.resources import elements, select_budget, MemoryLimitError
+from atlas_tectonics.integration.resources import elements, select_budget
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.integration.resources import check_event
 from atlas_tectonics.integration.resources import canonical_json as _json
 from atlas_tectonics.codecs.storage import ArrayStore

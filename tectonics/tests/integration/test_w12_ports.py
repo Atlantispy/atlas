@@ -7,7 +7,7 @@ from unittest.mock import patch
 import numpy as np
 
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.workflows.workflow_ports import describe_workflow_output
 from atlas_tectonics.integration.workflows.prescribed_support_workflow import PreparedW04Support
 from atlas_tectonics.integration.workflows.spreading_and_margin_workflow import PreparedW06Workflow

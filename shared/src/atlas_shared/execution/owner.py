@@ -10,7 +10,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 import threading
 
-from atlas_tectonics.integration.resources import WorkBudget, _BudgetLocks
+from atlas_shared.execution.budgets import WorkBudget, _BudgetLocks
 
 
 def nodes_for(budgets):

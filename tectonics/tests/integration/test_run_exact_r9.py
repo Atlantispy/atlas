@@ -11,7 +11,7 @@ import unittest
 import numpy as np
 import psutil
 
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics._private.integration.heat import functionals_kernel_owned as KERNEL
 from atlas_tectonics._private.integration.heat import functionals_parallel as PARALLEL
 from atlas_tectonics._private.integration.heat import process_meter as METER

@@ -68,7 +68,7 @@ from atlas_tectonics._private.integration.heat import process_meter as METER
 from atlas_tectonics._private.integration.heat import physical_order as ORDER
 from atlas_tectonics._private.integration.heat import door as DOOR
 from atlas_tectonics._private.integration.heat import small_cell_rule as SMALL
-from atlas_tectonics.integration.coupling.spatial_transport import _drop_preserved_workspaces
+from atlas_shared.execution.budgets import _drop_preserved_workspaces
 
 # What a returned stage leaves that is in no result graph: tuple and other free
 # lists of the interpreter (at most about 5.5 MB), the exact library's object

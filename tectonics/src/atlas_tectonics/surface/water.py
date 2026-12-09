@@ -17,7 +17,8 @@ from atlas_tectonics._validation import TectonicsError, scalar, frozen, input_sh
 from atlas_tectonics._validation import _check_owner_thread
 from atlas_tectonics._validation import within_budget
 from atlas_tectonics.materials.materials import _name, _json
-from atlas_tectonics.integration.resources import WorkBudget, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import _budget_statistics
 from atlas_tectonics.integration.resources import _operation as _prepared_operation
 from atlas_tectonics.integration.resources import check_event_or_callable

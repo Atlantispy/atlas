@@ -9,7 +9,7 @@ from concurrent.futures import CancelledError
 import numpy as np
 
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.regional.surface_stokes import PreparedSurfaceStokes2D
 
 

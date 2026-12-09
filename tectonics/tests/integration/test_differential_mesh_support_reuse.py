@@ -9,7 +9,7 @@ from unittest.mock import patch
 from atlas_tectonics._private.codecs import partition_tables as P
 from atlas_tectonics._private.codecs.content_cache import create_retained_scope
 from atlas_tectonics._private.integration.geometry import partition_adapter as PA
-from atlas_tectonics.integration import resources as R
+from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration.geometry import differential_geometry as D
 from atlas_tectonics.integration.geometry import differential_mesh as H
 from atlas_tectonics.integration.geometry import volume as V

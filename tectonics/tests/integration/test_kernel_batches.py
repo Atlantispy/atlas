@@ -17,7 +17,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from atlas_tectonics import (Rotation, PeriodicFlexure, PeriodicGrid1D,
     FlexureParameters, ThermalParameters, half_space_temperature, TectonicsError)
 from atlas_tectonics._validation import frozen
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.thermal.thermal import cooling_work_bytes
 from atlas_tectonics.integration.reuse import CachePolicy
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits

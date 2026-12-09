@@ -13,7 +13,7 @@ import unittest
 from atlas_tectonics.integration.geometry import circular_moments as C
 from atlas_tectonics.integration.geometry.moving_face_moments import _Jets, _Branch
 from atlas_tectonics.integration.geometry.volume_bounds import _Arena
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 
 
 def _old_roots(a,b,r2,J):

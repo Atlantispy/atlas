@@ -50,7 +50,7 @@ def reference(store, key, *, geometry_id, source_producer, budget):
     shape and chunk IDs), not a copy of its chunk list: the reference is carried
     in link, migrated-root and successor metadata under the 1 MiB manifest limit.
     """
-    from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+    from atlas_shared.execution.budgets import _workspace
     with _workspace(budget, 65536+8*store.limits.max_manifest_bytes, 'compact-workflow-reference-read'):
         adapter = CompactMeshStore(store, budget=budget)
         manifest, record = adapter._root(key)
@@ -76,7 +76,7 @@ def verify_reference(store, expected, *, budget):
 
 
 def existing_mesh(store, geometry_id, source_producer, *, budget):
-    from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+    from atlas_shared.execution.budgets import _workspace
     binding = _link_record(geometry_id, source_producer)
     key = sha256(N._json(binding)).hexdigest()
     with _workspace(budget, 65536+8*store.limits.max_manifest_bytes, 'compact-workflow-link-read'):
@@ -174,7 +174,7 @@ def records(cls, state, exchange, budget, *, store, source_producer, persist=Tru
                 aliases=aliases, scope=scope, support_source=support_source) as result:
             yield result
         return
-    from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+    from atlas_shared.execution.budgets import _workspace
     if scope is None:
         scope = getattr(store, 'scope', None)
     owned = state.indexed_record()
@@ -210,7 +210,7 @@ def restore_records(cls, state_header, exchange_header, arrays, budget, *, store
                 store=store, scope=scope, support_source=support_source) as result:
             yield result
         return
-    from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+    from atlas_shared.execution.budgets import _workspace
     expected = state_header['compact_mesh']
     scope = getattr(store, 'scope', None) if scope is None else scope
     if expected['schema'] == 'atlas.compact-mesh-store.v3':
@@ -247,7 +247,7 @@ def restore_records(cls, state_header, exchange_header, arrays, budget, *, store
 
 def workflow_arrays(store, key, *, budget):
     """Read non-geometry operands; geometry aliases authenticate, not duplicate."""
-    from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+    from atlas_shared.execution.budgets import _workspace
     with _workspace(budget, 65536+8*store.limits.max_manifest_bytes, 'compact-workflow-manifest'):
         with store._read_scope(budget=budget):
             manifest = store._manifest(key)

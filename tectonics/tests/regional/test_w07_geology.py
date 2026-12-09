@@ -19,7 +19,7 @@ from atlas_tectonics.regional.geology import (GeologicalMaterialLaw,
 from atlas_tectonics.regional.forcing import RegionalReduction
 from atlas_tectonics.regional.workflow import PreparedRegionalWorkflow
 from atlas_tectonics.regional.workflow_geometry import RegionalColumnSupport
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from tests.planet.test_w01_geological_description import SOURCE, ROCK, TEMP, column, layer
 from tests.planet.test_w01_initial_sampling import initial
 from tests.regional.test_w01_regional_forcing import box, definition, motion, planar

@@ -14,7 +14,7 @@ import atlas_tectonics as at
 from atlas_tectonics.mechanics import _velocity_multigrid as mg
 from atlas_tectonics.mechanics.variable_stokes import _StressMACOperator
 from atlas_tectonics.mechanics.variable_stokes_execution import _diagnostics
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from tests.fixtures.stokes_fixtures import unit_box, unit_scales, request
 from tests.fixtures.variable_stokes_fixtures import analytic_variable
 

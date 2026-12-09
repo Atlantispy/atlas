@@ -17,7 +17,7 @@ from tectonics.tools.run.new_world_layout import generate_layout_candidate
 from tectonics.tools.run.new_world_structure import generate_structure
 from tectonics.tools.run.new_world_motion import generate_motion
 from tectonics.tools.run.new_world_project import SavedProject
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from tests.integration.test_new_world_project import small_plan
 from tests.integration.test_new_world_arcs import world, point
 

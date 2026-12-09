@@ -8,7 +8,7 @@ from atlas_tectonics.integration.geometry import differential_geometry as G
 from atlas_tectonics.integration.geometry import differential_mesh as H
 from atlas_tectonics.integration.geometry import wall_measures as W
 from atlas_tectonics.integration.geometry.dual_measures import policy_record
-from atlas_tectonics.integration.resources import MemoryLimitError
+from atlas_shared.execution.budgets import MemoryLimitError
 
 def initial_metrics(case, partition, *, physical_volume_error_m3,
                     thermal_volume_error_m3, max_leaves, thermal_subdivisions=1,

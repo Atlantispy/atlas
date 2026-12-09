@@ -18,7 +18,7 @@ from atlas_tectonics.materials.materials import MaterialCohort
 from atlas_tectonics.planet.mesh import ColumnGrid1D
 from atlas_tectonics.planet.parameters import FlexureParameters
 from atlas_tectonics.regional.regional import RegionalGrid1D
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.reuse import ExecutionContext
 from tests.fixtures.w05_support_reference import (
     piecewise_constant_cell_mean, smooth_listric_response, smooth_listric_cell_mean,

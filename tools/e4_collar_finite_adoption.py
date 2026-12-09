@@ -28,7 +28,7 @@ class FiniteCollarAdoption(unittest.TestCase):
             from atlas_tectonics.integration.coupling.spatial_transport import PreparedSpatialTransport
             from atlas_tectonics.regional.collar3d import PreparedRegionalCollar3D
             from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-            from atlas_tectonics.integration.resources import WorkBudget
+            from atlas_shared.execution.budgets import WorkBudget
         else:
             from atlas_tectonics import integration_spatial_ale as ale
             from atlas_tectonics.integration_mimetic_heat import _enc

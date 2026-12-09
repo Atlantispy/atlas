@@ -14,7 +14,7 @@ import numpy as np
 
 from atlas_tectonics import ColumnGrid1D, SpreadingPhase
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.integration.reuse import ExecutionContext
 from atlas_tectonics.spreading.history import PlateReassignment, PreparedSpreadingHistory, RidgeHistoryEvent
 from atlas_tectonics.spreading.history_cooling import PreparedHistoryCooling

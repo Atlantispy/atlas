@@ -447,7 +447,7 @@ def main():
                 raise SourceChanged('frozen W07 design binding differs; no automatic repin')
             import numpy as np
             import scipy
-            from atlas_tectonics.integration.resources import WorkBudget
+            from atlas_shared.execution.budgets import WorkBudget
             from atlas_tectonics.mechanics.stokes_execution import _native_lease
             from threadpoolctl import threadpool_info
             report['runtime'].update(numpy=np.__version__,scipy=scipy.__version__)

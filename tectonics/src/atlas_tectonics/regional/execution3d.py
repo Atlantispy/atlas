@@ -30,7 +30,8 @@ from . import multigrid3d as multigrid3d
 from . import solver_selection3d as selection3d
 from atlas_tectonics._validation import TectonicsError, scalar, frozen
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-from atlas_tectonics.integration.resources import select_budget, MemoryLimitError
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 from atlas_tectonics.mechanics.stokes_execution import _native_lease, _factored_scale
 

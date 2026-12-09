@@ -30,7 +30,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [str(ROOT/'tools'), str(ROOT/'src'), str(ROOT.parent)]
 import numpy as np
 import atlas_tectonics as atlas
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 
 SCHEMA = 'atlas.convection-run-r4-4.v1'

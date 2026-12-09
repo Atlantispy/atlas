@@ -3551,7 +3551,7 @@ class ProtectedTransitionOwner:
         from atlas_tectonics._private.integration import interval_admission
         from atlas_tectonics._private.codecs import interval_catalog
         from atlas_tectonics._private.codecs.content_cache import create_retained_scope
-        from atlas_tectonics.integration.resources import WorkBudget
+        from atlas_shared.execution.budgets import WorkBudget
 
         planned = intent['disposition']
         archive = interval_catalog.safe_path(planned['archive'])

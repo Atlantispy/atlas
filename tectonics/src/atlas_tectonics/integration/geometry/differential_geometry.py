@@ -48,7 +48,7 @@ from . import sphere_quadrature as SQ
 from atlas_tectonics.integration.geometry.cone_intervals import _cone_cross_bounds, _cone_dot_bounds
 from . import wall_measures as W
 from atlas_tectonics.planet.geometry import _limits
-from atlas_tectonics.integration.resources import MemoryLimitError
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.integration.resources import canonical_json
 from atlas_tectonics._validation import effort_paths as _paths, without_effort as _without
 from atlas_tectonics.integration.reuse import content_record
@@ -5749,7 +5749,7 @@ def _component_cube_from_poly(kernel, poly, layer, cell, literals, posed, mask, 
     keep that lease open until the cube either retains its result or declines.
     A failure transfers the already held lease, without a new reservation.
     """
-    from atlas_tectonics.integration.coupling.spatial_transport import _preserve_workspace
+    from atlas_shared.execution.budgets import _preserve_workspace
     with ExitStack() as admitted:
         centre = vertices = None
         if kernel is B:
@@ -5784,7 +5784,7 @@ def _component_interior_cube(layer, cell, literals, posed, mask, arena, centre):
     Its exact volume is 8*r^3 and its exact vertex barycentre is the centre.
     A failed strict test declines; neither contact nor a missed sliver is zero.
     """
-    from atlas_tectonics.integration.coupling.spatial_transport import _preserve_workspace
+    from atlas_shared.execution.budgets import _preserve_workspace
     values = (*cell._geometry(), *centre, layer.bottom_radius_m, layer.top_radius_m,
               *(q for normal, error, offset in posed.values() for q in (*normal, error, offset)))
     arena.work(160+64*len(literals))
@@ -6011,7 +6011,7 @@ def _padded_box_contained(cell, normal, error, offset, sign, arena):
     # Max(-sign*n.x) <= -sign*offset-padding therefore proves the TRUE
     # halfspace contains the entire box. Every descendant is a subset of it;
     # the bit records this geometric fact, not equality of rounded poses.
-    from atlas_tectonics.integration.coupling.spatial_transport import _preserve_workspace
+    from atlas_shared.execution.budgets import _preserve_workspace
     arena.work(128)
     with ExitStack() as admitted:
         n = local = absolute = maximum = threshold = None
@@ -6161,7 +6161,7 @@ class _ComponentVolumeStorage:
     the byte ledger. Predicate work remains cumulative on the original arena.
     """
     def __init__(self, arena):
-        from atlas_tectonics.integration.resources import _ResizableLease
+        from atlas_shared.execution.budgets import _ResizableLease
         self.arena = arena
         self.local = {'cell': 0, 'answer': 0}
         self.queue = arena.stack.enter_context(_ResizableLease(
@@ -6235,7 +6235,7 @@ def _component_longest_side(cell, arena, depth=None, _query=None):
             code = (_query.split_axis_bits >> (2*cast(int, depth))) & 3
             if code:
                 return code-1
-    from atlas_tectonics.integration.coupling.spatial_transport import _preserve_workspace
+    from atlas_shared.execution.budgets import _preserve_workspace
     arena.work(16)
     with ExitStack() as admitted:
         widths = None

@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 import numpy as np
 from atlas_tectonics.regional.execution import PreparedRegionalStokes2D,RegionalMechanicsScales
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from tests.fixtures.w07_interface_reference import layered_sites,layered_velocity
 from atlas_tectonics._validation import TectonicsError
 

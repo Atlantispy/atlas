@@ -23,7 +23,7 @@ from atlas_tectonics.regional.forcing import (PrescribedPlateMotion, PlanarRegio
     SphericalRegionalSection, RegionalReduction, RegionalMotionDefinition,
     PreparedRegionalForcing, MotionReductionError, save_regional_forcing, load_regional_forcing)
 from atlas_tectonics.history.geological_records import GeologySource
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 import atlas_tectonics.regional.forcing as rf
 

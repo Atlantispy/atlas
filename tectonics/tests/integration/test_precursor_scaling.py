@@ -27,7 +27,7 @@ from atlas_tectonics import (
 )
 import atlas_tectonics.integration.parallel.execution as execution
 from atlas_tectonics.integration.parallel.execution import ExecutionPolicy, KernelExecutor, _AdmittedCall
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.planet._spherical_candidates import SphericalCandidateIndex, spherical_cap
@@ -354,7 +354,7 @@ import scipy.special
 import atlas_tectonics.integration.parallel.execution as execution
 from atlas_tectonics import PreparedPrecursor,PrecursorExecutionPolicy
 from atlas_tectonics.integration.parallel.execution import ExecutionPolicy,KernelExecutor
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from tests.fixtures.precursor_fixtures import state,mixed_case,REQUEST
 def native():return sorted((x['filepath'],x['num_threads']) for x in threadpool_info())
 out={};b=WorkBudget(64<<20)

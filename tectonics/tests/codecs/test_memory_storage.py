@@ -25,7 +25,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from atlas_tectonics import (Rotation, boundary_motion, ThermalParameters,
     FlexureParameters, PeriodicGrid1D, PeriodicFlexure, half_space_temperature,
     advect_thickness, TectonicsError)
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, Compression, StoreError, StoreConflict
 
 THERMAL = ThermalParameters('synthetic', 'test only', 300, 1300, 1)

@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from atlas_tectonics.codecs import storage as N
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics._private.codecs import compact_restart_store as CRS
 from atlas_tectonics._private.codecs.content_cache import create_retained_scope
 

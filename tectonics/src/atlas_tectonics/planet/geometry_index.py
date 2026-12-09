@@ -152,7 +152,7 @@ class GeometryIndex:
             # Native result capacity, snapshots and concatenation are all charged.
             required=64*maximum+64*n+1024*batch+16384
             policy=self.budget if budget is None else select_budget(budget)
-            from atlas_tectonics.integration.resources import reserve_budgets
+            from atlas_shared.execution.budgets import reserve_budgets
             with reserve_budgets(required, *((policy,) if _prepaid else (self.budget, policy)), category='geometry-index-query'):
                 p=(_directions(points) if self.spherical else read_array(points,'points')).reshape(-1,dim)
                 rows=[];candidate_count=0;hit_count=0

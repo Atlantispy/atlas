@@ -18,7 +18,7 @@ import unittest
 from unittest import mock
 import numpy as np
 import atlas_tectonics as atlas
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tools'))

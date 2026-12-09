@@ -159,7 +159,7 @@ def generate_structure(plan):
         MaterialCohort, CohortDescription, GeologicalLayer, LayerComponent,
         ColumnDescription, ThermalInitialProfile, PrecursorState, InputOrigin,
         CoolingHistory, earth_material_library)
-    from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+    from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
     from atlas_tectonics.integration.reuse import ExecutionContext
     from tectonics.tools.run.new_world_thermal import ocean_profile, continental_profile
     radius = inputs['radius_m']

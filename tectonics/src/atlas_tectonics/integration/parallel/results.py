@@ -18,7 +18,7 @@ import weakref
 from typing import cast
 
 from atlas_tectonics.integration.coupling.routing_views import _decoded_json_capacity as decoded_capacity
-from atlas_tectonics.integration.parallel.owner import nodes_for
+from atlas_shared.execution.owner import nodes_for
 from atlas_tectonics.integration.parallel.binding import REQUEST_FIELDS, WALL_KIND, WALL_REQUEST_FIELDS, request_fields, VOLUME_SCHEMA, VOLUME_REQUEST_FIELDS
 from atlas_tectonics.integration.resources import canonical_json
 

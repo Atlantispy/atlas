@@ -10,7 +10,7 @@ from unittest import mock
 import numpy as np
 import atlas_tectonics as at
 from atlas_tectonics.mechanics import anderson as aa, variable_stokes_execution as vx
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 from tests.fixtures.stokes_fixtures import unit_box,unit_scales,request
 from tests.fixtures.variable_stokes_fixtures import forcing,independent_two_cell_amplitude,coupled_problem,independent_nonlinear_two_cell_rhs

@@ -30,7 +30,7 @@ from atlas_tectonics import (GeologySource, MaterialDefinition,
     SphericalFrame, BoundaryRegion, build_boundary_network, PlanetPartitionSettings,
     generate_planetary_partition, GeometryLimits, TectonicsError)
 from atlas_tectonics.history.geological_case import _snapshot, restore_geological_case
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits,StoreError
 
 SOURCE = GeologySource('synthetic','synthetic','Synthetic case; no Earth calibration.')

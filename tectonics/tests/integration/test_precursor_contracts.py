@@ -17,7 +17,7 @@ from atlas_tectonics import (
     earth_material_library,
 )
 from atlas_tectonics import ColumnDescription
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from tests.fixtures.precursor_fixtures import (case, state, ingredients, rectangle, column, layer,
     REQUEST, FRAME, SOURCE, ROCK_B, OLD, YOUNG, TEMP)
 

@@ -17,7 +17,7 @@ from atlas_tectonics.crust.extension import (
 from atlas_tectonics.materials.materials import MaterialBoundary, MaterialCohort, MaterialState
 from atlas_tectonics.planet.mesh import ColumnGrid1D
 from atlas_tectonics.planet.remapping import advect_ale
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.reuse import ExecutionContext, CachePolicy, ReuseController
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 from tests.fixtures.w05_reference import (

@@ -9,7 +9,7 @@ import numpy as np
 from numpy.testing import assert_array_equal
 
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.integration.reuse import ExecutionContext
 from atlas_tectonics.codecs.spreading_checkpoint import pack_ocean, restore_ocean
 from atlas_tectonics.spreading.cooling import PreparedSpreadingCooling, _state as constant_state

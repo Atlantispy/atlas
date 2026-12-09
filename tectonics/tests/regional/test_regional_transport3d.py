@@ -12,7 +12,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 
 from atlas_tectonics.regional import transport3d as transport
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 
 
 def prepare(**kwargs):

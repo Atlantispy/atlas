@@ -18,7 +18,7 @@ from atlas_tectonics.mechanics.compaction_columns import DrainedCompactionCondit
 from atlas_tectonics.regional.forcing import RegionalReduction
 from atlas_tectonics.regional.workflow import PoreFluidCohort, PreparedRegionalWorkflow
 from atlas_tectonics.regional.workflow_geometry import RegionalColumnSupport
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.integration.reuse import CachePolicy
 from atlas_tectonics.codecs.storage import ArrayStore
 from atlas_tectonics.integration.workflows.drained_column_workflow import (initialise_w03_columns, advance_w03_columns,

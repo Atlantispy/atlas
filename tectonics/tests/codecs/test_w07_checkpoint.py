@@ -15,7 +15,7 @@ import numpy as np
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.codecs.regional_checkpoint import _resources, pack_regional_snapshots, restore_regional_snapshots
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 
 
 def encoded(value):

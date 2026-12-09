@@ -30,7 +30,7 @@ from atlas_tectonics.integration import resources
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.planet.geometry import GeometryLimits
 from atlas_tectonics.kinematics import Rotation
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tests.fixtures.i03_fixtures as F

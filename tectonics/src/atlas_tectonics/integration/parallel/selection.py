@@ -39,9 +39,9 @@ from atlas_tectonics._private.integration.parallel.interface_worker_selection im
 from . import dispatch as D
 from . import profile as PF
 from atlas_shared.execution import schedule as RB
-from atlas_tectonics.integration import resources as R
+from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration.parallel.binding import BATCH_LIMIT
-from atlas_tectonics.integration.parallel.owner import nodes_for
+from atlas_shared.execution.owner import nodes_for
 from atlas_tectonics.integration.parallel.results import MOMENTS, raw_capacity
 from atlas_shared.machine import resources_monitor as MON
 from atlas_shared.machine import resources_gate as RG

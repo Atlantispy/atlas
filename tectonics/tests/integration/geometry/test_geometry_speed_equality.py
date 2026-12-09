@@ -14,7 +14,7 @@ from atlas_tectonics.integration.geometry import moving_face_moments as MFM
 from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.geometry import volume_bounds as B
 from atlas_tectonics.integration.geometry import wall_measures as W
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 
 
 def _vec(*v):

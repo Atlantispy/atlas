@@ -19,7 +19,8 @@ from atlas_tectonics._validation import within_budget
 from . import _stock_funding as _history
 from atlas_tectonics.materials.materials import _json, _name
 from atlas_tectonics.planet.geometry import PlanarGeometry
-from atlas_tectonics.integration.resources import WorkBudget, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import _budget_statistics
 from atlas_tectonics.integration.resources import check_event_or_callable
 from atlas_tectonics.integration.resources import json_sha256

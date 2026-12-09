@@ -31,7 +31,7 @@ from atlas_tectonics.regional.workflow import (
     load_regional_workflow, save_regional_workflow,
 )
 from atlas_tectonics.regional.workflow_geometry import RegionalColumnSupport
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.integration.reuse import CachePolicy
 from atlas_tectonics.codecs.storage import ArrayStore
 from tests.planet.test_w01_geological_description import ROCK, SOURCE, TEMP, WATER, column, layer

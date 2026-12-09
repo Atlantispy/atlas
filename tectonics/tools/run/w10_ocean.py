@@ -15,7 +15,7 @@ import numpy as np
 
 from atlas_tectonics.planet.parameters import ThermalParameters, PlateCoolingParameters, identity
 from atlas_tectonics.plates.cooling import finite_plate_temperature
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 
 ROOT = Path(__file__).resolve().parents[2]
 CASE_PATH = ROOT / 'cases/w10_ocean_heatflow_r1.json'

@@ -20,7 +20,7 @@ from decimal import (Decimal as D, Context, DecimalException, MAX_EMAX, MIN_EMIN
                      ROUND_FLOOR, ROUND_CEILING, ROUND_HALF_EVEN, getcontext,
                      localcontext, InvalidOperation, DivisionByZero, Overflow)
 from fractions import Fraction as Q
-from atlas_tectonics.integration.resources import MemoryLimitError
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.integration.resources import check_event_or_callable
 
 

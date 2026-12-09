@@ -10,7 +10,7 @@ import numpy as np
 
 from atlas_tectonics.plates.fault_slip import PreparedFaultSlip, SlipInterval
 from atlas_tectonics.planet.geometry import GeometryError, GeometryLimits, PlanarGeometry
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 
 
 def parcels(frame='slip-frame'):

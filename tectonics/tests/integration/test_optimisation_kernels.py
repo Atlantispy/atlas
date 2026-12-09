@@ -19,7 +19,7 @@ from atlas_tectonics.planet import spherical_geometry as spherical
 from atlas_tectonics.plates import cooling as cooling
 from atlas_tectonics.materials.materials import _positive_total
 from atlas_tectonics.plates.integrals import _deficit
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from tests.planet.test_w01_spherical_atlas import SPHERE, octants
 
 

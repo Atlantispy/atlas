@@ -22,7 +22,7 @@ from atlas_tectonics import (PreparedRheology, RheologyProfile, reference_rheolo
     DamageLengthScale, PreparedDamageRegularisation, TectonicsError)
 import atlas_tectonics.integration.parallel.execution as execution
 from atlas_tectonics.integration.parallel.execution import ExecutionPolicy, KernelExecutor
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 
 
@@ -236,7 +236,7 @@ import scipy.special
 import atlas_tectonics.integration.parallel.execution as execution
 from atlas_tectonics import PreparedRheology,reference_rheology,ConstitutiveLimits
 from atlas_tectonics.integration.parallel.execution import ExecutionPolicy,KernelExecutor
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 def native():return sorted((x['filepath'],x['num_threads']) for x in threadpool_info())
 out={};b=WorkBudget(32<<20)
 p=PreparedRheology(reference_rheology('bf23-memory'),budget=b,

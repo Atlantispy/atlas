@@ -10,7 +10,7 @@ from atlas_tectonics import (StokesSolvePolicy,PreparedStokes2D,
     BoussinesqMaterial,boussinesq_response,TectonicsError)
 from atlas_tectonics.mechanics.stokes import _MACOperator,_SeparableVelocityInverse,_scaling
 from atlas_tectonics.mechanics.stokes_execution import _residual_fields
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from tests.fixtures.stokes_fixtures import unit_box,unit_scales,request,analytic,errors
 
 

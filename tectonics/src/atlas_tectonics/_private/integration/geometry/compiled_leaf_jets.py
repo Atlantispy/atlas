@@ -3892,7 +3892,7 @@ def _self_test(backend: FastLimbBackend | None = None) -> None:
     _assert_equal_jets(be.arr_to_jet(be.jet_sqrt(ja_arr)), C._sqrt(ja, J), 'jet_sqrt')
     assert is_owning_jet(ja_arr) and is_owning_jet(clone_owning_jet(ja_arr))
 
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
 
     vec = ((Q(1), Q(1)), (Q(0), Q(0)), (Q(0), Q(0)))
     omega = (Q(1, 10), Q(-1, 12), Q(1, 15))

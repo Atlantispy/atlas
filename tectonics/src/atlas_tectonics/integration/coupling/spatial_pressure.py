@@ -685,7 +685,7 @@ def spatial_pressure_correction(sphere, moving, support, base_port, funding, col
     from atlas_tectonics.integration.coupling.radial_pressure import RadialPressureTrace
     from atlas_tectonics.integration.coupling.spatial_owner import SpatialExteriorState
     from atlas_tectonics.regional.collar3d import PreparedRegionalCollar3D, RegionalCollarState
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     M.bound_moving(moving, sphere)
     # The immutable snapshot sizes admit their record/array copies. Per-cell
     # exact arithmetic is charged separately, one live operation at a time.

@@ -198,7 +198,7 @@ def render(output):
     import matplotlib.pyplot as plt
     from matplotlib.collections import LineCollection
     from atlas_tectonics import (PreparedPrecursor, SphericalFrame, PlateLayoutSettings, generate_plate_layout)
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     from atlas_tectonics.plates.reference_dataset import load_pb2002
     sys.path.insert(0, str(ROOT/'tools')); sys.path.insert(0, str(ROOT))
     from tectonics.tools.run.prepare_precursor_example import build_example

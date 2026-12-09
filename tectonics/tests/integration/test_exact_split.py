@@ -12,7 +12,7 @@ import random
 import unittest
 
 from atlas_tectonics._exact_runtime import BACKEND
-from atlas_tectonics.integration import resources as R
+from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration.geometry import volume as V, volume_bounds as B
 
 

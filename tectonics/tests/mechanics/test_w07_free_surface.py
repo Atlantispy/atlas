@@ -11,7 +11,7 @@ import numpy as np
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.mechanics.free_surface import PreparedFreeSurface2D
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot, RegionalMechanicsScales
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.planet.surface_geometry import cell_volume_and_flux
 
 

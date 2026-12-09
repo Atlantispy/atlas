@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/'src'),str(ROOT)]
 import numpy as np
 import scipy
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.history.tectonic_history import PreparedTectonicHistory
 from atlas_tectonics.codecs.tectonic_history_codec import pack_history_result
 from tests.history.test_tectonic_history import make_history_case,open_store,SOURCE,ROUTES

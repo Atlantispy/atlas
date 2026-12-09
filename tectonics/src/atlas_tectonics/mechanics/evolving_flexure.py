@@ -18,7 +18,8 @@ import numpy as np
 from atlas_tectonics._validation import TectonicsError, snapshot
 from atlas_tectonics.mechanics.compaction_columns import _cancel, _divide
 from atlas_tectonics.integration.parallel.execution import _acquire_native_limit, _release_native_limit
-from atlas_tectonics.integration.resources import WorkBudget, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.reuse import cached_variable_flexure, content_record
 from atlas_tectonics.mechanics.stokes_execution import _factored_scale
 from atlas_tectonics.mechanics.variable_flexure import RigidityProfile1D, VariableRigidityFlexure

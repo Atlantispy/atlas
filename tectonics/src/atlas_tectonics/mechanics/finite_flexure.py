@@ -18,7 +18,7 @@ from atlas_tectonics.integration.resources import select_budget
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
 
 
 @dataclass(frozen=True, slots=True)

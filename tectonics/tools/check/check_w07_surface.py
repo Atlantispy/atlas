@@ -24,7 +24,7 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT/'src'),str(ROOT),str(ROOT/'tools')]
 import numpy as np
 from atlas_tectonics import PreparedFreeSurface2D, RegionalMechanicsScales
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.mechanics.stokes_execution import _native_lease
 from atlas_tectonics.planet.surface_geometry import q2, cell_volume_and_flux
 from tests.fixtures.w07_surface_reference import decay_rate, traction_bvp_rate

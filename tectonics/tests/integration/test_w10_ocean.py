@@ -9,7 +9,7 @@ import unittest
 import numpy as np
 from numpy.testing import assert_allclose
 
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 
 SPEC = importlib.util.spec_from_file_location('w10_ocean', Path(__file__).resolve().parents[2]/'tools/run/w10_ocean.py')
 w10 = importlib.util.module_from_spec(SPEC)

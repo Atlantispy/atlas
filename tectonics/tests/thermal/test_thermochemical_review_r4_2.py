@@ -18,7 +18,7 @@ from atlas_tectonics import (PreparedThermochemical2D, ThermochemicalState,
 from atlas_tectonics.thermal import thermochemical as tc
 from atlas_tectonics.thermal.thermochemical import _Diffusion2D, _weighted_source
 from atlas_tectonics.thermal.thermochemical_execution import _endpoint_time
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from tests.fixtures.thermochemical_fixtures import problem, initial, rest, circulation, dense_diffusion
 
 

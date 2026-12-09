@@ -17,7 +17,7 @@ from atlas_tectonics import (
     save_precursor_state, load_precursor_state, repatch_planetary_partition, build_boundary_network,
 )
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from tests.planet.test_w01_geological_description import ingredients, column, layer, ROCK, WATER, TEMP
 from tests.integration.test_precursor_scaling import policy
 

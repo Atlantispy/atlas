@@ -10,7 +10,7 @@ sys.path.insert(0,str(ROOT/'tools'))
 import tectonics.tools.run.thermochemical_example as example
 import tectonics.tools.report.visual_thermochemical_r4_2 as visual
 from atlas_tectonics import PreparedThermochemical2D,TectonicsError
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from tests.fixtures.thermochemical_fixtures import problem,initial,circulation
 
 

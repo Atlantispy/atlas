@@ -11,7 +11,7 @@ from numpy.testing import assert_allclose
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.regional import heat3d as regional_heat3d
 from atlas_tectonics.regional.heat3d import PreparedRegionalHeat3D, SIDES
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 
 
 def insulated():

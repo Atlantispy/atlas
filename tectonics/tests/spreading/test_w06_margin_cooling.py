@@ -17,7 +17,7 @@ from atlas_tectonics.spreading.margin_cooling import PreparedMarginCooling
 import atlas_tectonics.spreading.margin_cooling as margin_module
 from atlas_tectonics.planet.parameters import ThermalParameters, PlateCoolingParameters
 from atlas_tectonics.crust.precursor import InitialConditionState, InitialScalarField
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.reuse import ExecutionContext
 from atlas_tectonics.thermal.thermal_support import ThermalSupportParameters
 import tests.fixtures.precursor_fixtures as fixture

@@ -13,7 +13,7 @@ import unittest
 
 from atlas_tectonics._exact_runtime import BACKEND
 from atlas_tectonics.integration.geometry import volume as V, wall_measures as W
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 
 KERNEL = 'atlas_tectonics._private.integration.geometry.compiled_clip'
 rng = random.Random(20261114)   # the trial's seed and generator (numba-clip-r3/test_clip_kernel.py)

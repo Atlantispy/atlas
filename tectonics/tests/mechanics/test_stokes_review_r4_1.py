@@ -19,7 +19,7 @@ from atlas_tectonics import (
     DiffusiveScales, PreparedStokes2D, StokesSolvePolicy, StokesSolution,
     reference_rheology, TectonicsError, save_stokes_solution, load_stokes_solution, face_force_from_density,
 )
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 from atlas_tectonics.mechanics.stokes_execution import _factored_scale
 from tests.fixtures.stokes_fixtures import unit_box, unit_scales, request, analytic

@@ -35,7 +35,7 @@ from atlas_tectonics import (earth_material_library, EarthMaterialLibrary,
     save_geological_case, load_geological_case, TectonicsError)
 from atlas_tectonics.materials.material_library import (restore_material_library,
     MAX_CATALOGUE_BYTES, PROPERTIES)
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, StoreError
 from atlas_tectonics.integration.reuse import ExecutionContext
 from tests.planet.test_w01_geological_description import regional

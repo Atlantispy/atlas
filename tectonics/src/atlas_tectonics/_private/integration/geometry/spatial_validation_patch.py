@@ -18,7 +18,7 @@ import re
 from atlas_tectonics._private.codecs.compact_contracts import ContractError
 from atlas_tectonics._private.codecs.record_views import RecordRef
 from atlas_tectonics._private.codecs import record_views as _RV
-from atlas_tectonics.integration.resources import MemoryLimitError
+from atlas_shared.execution.budgets import MemoryLimitError
 
 SMALL_BYTES = 4 << 20
 ROW_BYTES = 4 << 20

@@ -27,7 +27,7 @@ import numpy as np
 from scipy import sparse
 from scipy.sparse.linalg import splu
 
-from atlas_tectonics.integration.resources import MemoryLimitError
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.integration.resources import check_event_or_callable
 from atlas_tectonics.regional.multigrid3d import _native_factor_bytes
 

@@ -20,7 +20,8 @@ from atlas_tectonics._validation import read_array, scalar
 from atlas_tectonics._validation import _PLANAR_ROUNDOFF as _ROUND
 from atlas_tectonics.planet.geometry import (GeometryError, PlanarGeometry, _check_cancel, _json,
                        _label, _limits, geometry_runtime)
-from atlas_tectonics.integration.resources import WorkBudget, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import record_id
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 from atlas_tectonics.plates.deformation_network import NetworkState

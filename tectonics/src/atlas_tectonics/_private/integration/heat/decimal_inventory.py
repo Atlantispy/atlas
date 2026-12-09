@@ -175,7 +175,7 @@ def derive(system, old, capacity, dt, source, boundary, target, *, budget, cance
     Observe/cancel callback allocations remain caller-owned.
     """
     _check(cancel)
-    from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+    from atlas_shared.execution.budgets import _workspace
     with _workspace(budget, METADATA_WORK_BYTES, category='heat-decimal-inventory-metadata'):
         _runtime(cancel)
         return _derive(system, old, capacity, dt, source, boundary, target, cancel)

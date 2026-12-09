@@ -29,7 +29,7 @@ from atlas_tectonics import (SphericalFrame, PlanetPartitionSettings, PlanetaryP
     save_spherical_atlas as save, load_spherical_atlas as load)
 from atlas_tectonics.planet.geometry import _json
 from atlas_tectonics.planet.planetary_generation import _draw_sites
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits,StoreError
 import sqlite3
 

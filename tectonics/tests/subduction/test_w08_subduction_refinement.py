@@ -8,7 +8,7 @@ import numpy as np
 
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.materials.constitutive import CancelledError
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.subduction.mesh import build_mesh
 
 from atlas_tectonics.subduction import refinement as candidate

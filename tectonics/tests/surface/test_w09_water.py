@@ -10,7 +10,7 @@ import unittest
 import numpy as np
 
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.codecs.storage import ArrayStore, Compression, StoreLimits
 from atlas_tectonics.surface.water import PreparedWater
 

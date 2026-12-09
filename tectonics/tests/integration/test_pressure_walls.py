@@ -35,7 +35,7 @@ from atlas_shared.machine import resources_monitor as MON
 from atlas_tectonics.integration.coupling import pressure_walls as PW
 from atlas_tectonics.integration.geometry import differential_pressure as DP, volume as V
 from atlas_tectonics.integration.parallel import selection as SEL
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.reuse import ExecutionContext
 
 enc = V._encoded

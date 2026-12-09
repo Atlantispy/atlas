@@ -13,7 +13,7 @@ from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.mechanics.finite_flexure import FlexureBoundary1D, FiniteRegionFlexure
 from atlas_tectonics.planet.parameters import FlexureParameters
 from atlas_tectonics.regional.regional import RegionalGrid1D
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.mechanics.variable_flexure import (
     RigidityProfile1D, VariableFlexureAccuracy, VariableRigidityFlexure, _one_norm_estimate,
 )

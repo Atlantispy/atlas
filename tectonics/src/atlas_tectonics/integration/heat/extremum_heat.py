@@ -782,7 +782,7 @@ def solve(geometry, conductivity, old, capacity, dt, source, boundary, reference
         kinds[fi] = entry
     fixed = frozenset(fi for fi, (kind, _) in kinds.items() if kind == 'temperature')
     begin = perf_counter()
-    from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+    from atlas_shared.execution.budgets import _workspace
     with localcontext() as context, _workspace(budget, 0, 'extremum-heat-owned-stencil') as owned:
         context.prec, context.rounding = _PRECISION, ROUND_HALF_EVEN
         if prepared is None:

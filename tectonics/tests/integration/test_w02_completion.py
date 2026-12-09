@@ -23,7 +23,7 @@ from atlas_tectonics.planet.topology import (PlateRecord,BlockRecord,BoundaryRec
     advance_plate_state,regrid_plate_state,apply_plate_material_event,save_tectonic_state,load_tectonic_state)
 from atlas_tectonics.planet.markers import MaterialMarkers1D,move_material_markers
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits
-from atlas_tectonics.integration.resources import WorkBudget,MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.reuse import cached_material_remap,cached_ale_transport,CachePolicy
 from atlas_tectonics.integration.parallel.execution import KernelExecutor,ExecutionPolicy
 

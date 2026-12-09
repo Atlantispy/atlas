@@ -49,7 +49,7 @@ def _native():
     # Keep imports out of manager startup and the source-bound package itself.
     sys.path[:0] = [str(ROOT/'src'), str(ROOT/'examples'), str(ROOT/'tools')]
     from atlas_tectonics.mechanics.assembly import PreparedColumnAssembly
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
     from w12_column_case import make_column_case
     from tectonics.tools.run.w12_graph import run_graph

@@ -41,7 +41,7 @@ from atlas_tectonics.regional.execution import RegionalMechanicsScales
 
 from atlas_tectonics.regional.execution3d import SIDES
 
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 
 def capture_ale_replay(path, *, partition, interval, native, projection, directed,
                        width, stream_width, max_leaves, budget, max_native_mask_leaves=None):

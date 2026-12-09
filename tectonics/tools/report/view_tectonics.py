@@ -65,7 +65,7 @@ def _inputs(directory, report_name):
 
 @contextmanager
 def _store(directory):
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
     budget = WorkBudget(128 << 20)
     limits = StoreLimits(4096, 8 << 20, reader.MAX_STORE, decoded_cache_bytes=65536,

@@ -247,7 +247,7 @@ def _prepared(record, thickness, dt, cache, *, budget=None, fixed_step=False):
                 thermal = _radial_thermal(record, thickness, budget=budget)
                 cache[key] = thermal, _heat._prepare_modes(thermal, dt, fixed_step=fixed_step)
             except (ValueError, RuntimeError) as exc:
-                from atlas_tectonics.integration.resources import MemoryLimitError
+                from atlas_shared.execution.budgets import MemoryLimitError
                 if isinstance(exc, MemoryLimitError):
                     raise
                 raise ThermalRefused('radial column preparation refused: '+str(exc), 'unsupported',
@@ -467,7 +467,7 @@ def _lateral_workspace(contacts, budget, kind, byte_count):
     """Fresh workspace using the caller-selected byte count."""
     from contextlib import nullcontext
     from atlas_tectonics.integration.resources import select_budget
-    from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+    from atlas_shared.execution.budgets import _workspace
     if not contacts:
         return nullcontext()
     return _workspace(select_budget(budget), byte_count, 'thermal-lateral-'+kind)

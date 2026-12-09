@@ -24,10 +24,11 @@ import numpy as np
 from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from atlas_tectonics.integration.geometry.sphere import Face
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
 
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration.resources import _integer_storage, select_budget, MemoryLimitError
+from atlas_tectonics.integration.resources import _integer_storage, select_budget
+from atlas_shared.execution.budgets import MemoryLimitError
 
 SCHEMA = 'atlas.i03-material-support.v1'
 DENSITY_SCHEMA = 'atlas.i03-material-support.v2'

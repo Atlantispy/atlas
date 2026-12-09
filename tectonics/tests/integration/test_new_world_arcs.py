@@ -18,7 +18,7 @@ from tectonics.tools.run.new_world_structure import WorldStructure
 from atlas_tectonics import (SphericalFrame, SphericalChart, SphericalGeometry,
     build_spherical_atlas, FeatureGeometry, GeologicalProvince, SurfaceSelector,
     FeaturePrecedence)
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from tests.planet.test_w01_spherical_atlas import octants
 import tests.fixtures.precursor_fixtures as native
 

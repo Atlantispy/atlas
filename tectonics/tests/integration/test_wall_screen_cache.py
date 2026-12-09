@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 import weakref
 
-from atlas_tectonics.integration import resources as R
+from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration.coupling import routing_views as RV
 from atlas_tectonics.integration.geometry import differential_geometry as G
 from atlas_tectonics.integration.geometry import volume as V

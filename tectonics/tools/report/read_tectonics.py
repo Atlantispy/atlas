@@ -218,7 +218,7 @@ def read_run(directory, report_name='run-00001.json'):
             or report.get('status') not in ('PASS_SUPPORTED_NATIVE_PREFIX','PASS_SUPPORTED_SYNTHETIC_ASSEMBLY')
             or report.get('configuration') != configuration):
         raise ReadError('INVALID_REPORT', 'A matching completed native run report is required.')
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
     budget = WorkBudget(128<<20)
     limits = StoreLimits(4096,8<<20,MAX_STORE,decoded_cache_bytes=65536,
@@ -258,7 +258,7 @@ def response(directory, report_name='run-00001.json'):
         # Preserve failure, not a fabricated result. Do not expose arbitrary
         # local paths, SQL text or a traceback through the browser contract.
         from atlas_tectonics._validation import TectonicsError
-        from atlas_tectonics.integration.resources import MemoryLimitError
+        from atlas_shared.execution.budgets import MemoryLimitError
         from atlas_tectonics.codecs.storage import StoreError
         if isinstance(exc,MemoryLimitError):
             code,message = 'RESOURCE_LIMIT','The saved result exceeds the reader resource budget.'

@@ -20,7 +20,8 @@ from scipy.linalg import expm
 
 from atlas_tectonics._validation import TectonicsError, frozen, fsum_checked, read_array, scalar
 from atlas_tectonics.materials.materials import _name, _json
-from atlas_tectonics.integration.resources import WorkBudget, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import check_event_or_callable
 from atlas_tectonics.mechanics.stokes_execution import _native_lease
 from atlas_tectonics.planet.timebase import interval_end

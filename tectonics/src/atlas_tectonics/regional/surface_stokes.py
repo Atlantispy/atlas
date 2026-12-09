@@ -30,7 +30,8 @@ from scipy import sparse
 from scipy.sparse.linalg import LinearOperator, gmres, spilu, splu
 
 from atlas_tectonics._validation import TectonicsError, scalar, read_array, frozen
-from atlas_tectonics.integration.resources import WorkBudget, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import check_event_or_callable
 from atlas_tectonics.mechanics.stokes_execution import _native_lease
 

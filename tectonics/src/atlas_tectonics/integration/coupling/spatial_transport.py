@@ -29,7 +29,7 @@ from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
 from atlas_tectonics.integration.coupling.regional_inventory import _width, _project
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.regional.heat3d import _cancel
-from atlas_tectonics.integration.resources import _GrowingLease
+from atlas_shared.execution.budgets import _GrowingLease, _preserve_workspace, _workspace
 from atlas_tectonics.integration.resources import _difference_bits
 from atlas_tectonics.integration.resources import _integer_storage
 from atlas_tectonics.integration.resources import canonical_json as _json
@@ -71,62 +71,6 @@ class SpatialTransportResult:
 
     def arrays(self):
         return {name: self._snapshot.array(name) for name in self._snapshot.array_names}
-
-
-class _EscapingWorkspace:
-    """Keep admitted work charged while a failed frame retains its objects."""
-    def __init__(self, stack):
-        self._finalizer = weakref.finalize(self, stack.close)
-
-
-def _preserve_workspace(error, stack):
-    """Transfer existing leases without a new admission on the failure path."""
-    owner = _EscapingWorkspace(stack.pop_all())
-    previous = getattr(error, '_integration_workspace_owners', ())
-    error._integration_workspace_owners = previous + (owner,)
-    return owner
-
-
-def _drop_preserved_workspaces(error):
-    """Release what _preserve_workspace kept for ``error``, its causes and its contexts.
-
-    For a caller that has handled the failure and goes on using the budget: the
-    frames are cleared and each escaped workspace is closed now, not when the
-    error is collected.
-    """
-    import traceback
-    pending, seen = [error], set()
-    while pending:
-        current = pending.pop()
-        if current is None or id(current) in seen:
-            continue
-        seen.add(id(current))
-        if current.__traceback__ is not None:
-            traceback.clear_frames(current.__traceback__)
-            current.__traceback__ = None
-        for owner in current.__dict__.pop('_integration_workspace_owners', ()):
-            owner._finalizer()
-        pending += (current.__cause__, current.__context__)
-
-
-class _workspace:
-    """Scoped leases survive an escaping exception or separately held traceback."""
-    def __init__(self, budget, count, category):
-        self.stack = ExitStack()
-        self.budget, self.count, self.category = budget, count, category
-
-    def __enter__(self):
-        self.stack.enter_context(self.budget.reserve(self.count, category=self.category))
-        return self.stack
-
-    def __exit__(self, kind, error, traceback):
-        if error is None:
-            self.stack.close()
-            return False
-        # Explicit re-raise keeps this owner-bearing frame in a separately
-        # retained traceback; contextlib's generator wrapper trims its frame.
-        failure_owner = _preserve_workspace(error, self.stack)
-        raise error.with_traceback(traceback)
 
 
 def _hex_pair_bits(pair):

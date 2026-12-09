@@ -194,7 +194,7 @@ class MemoryDecoder:
     def __init__(self, view, budget):
         from atlas_tectonics._private.codecs import record_tables as T
         from atlas_tectonics._private.codecs import record_views as RV
-        from atlas_tectonics.integration.resources import _GrowingLease
+        from atlas_shared.execution.budgets import _GrowingLease
         self.T, self.budget, self.capacity, self._free = T, budget, 0, 0
         self._lease, self._row, self._row_free = _GrowingLease(budget), None, 0
         self._tokens, self._keys, self._hex, self._ids, self._ints = {}, {}, {}, {}, {}
@@ -354,7 +354,7 @@ class MemoryDecoder:
 
     def begin(self):
         """Start a new row: the last one's charge ends, and what decode() builds next is charged afresh."""
-        from atlas_tectonics.integration.resources import _GrowingLease
+        from atlas_shared.execution.budgets import _GrowingLease
         self.release()
         self.capacity, self._row = 0, _GrowingLease(self.budget)
 

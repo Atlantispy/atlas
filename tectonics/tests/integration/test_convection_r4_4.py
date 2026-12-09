@@ -11,7 +11,7 @@ import unittest
 import numpy as np
 import atlas_tectonics as a
 from atlas_tectonics.thermal.convection_benchmark import _METRICS
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 
 
 def fields(n):

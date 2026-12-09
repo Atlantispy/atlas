@@ -40,7 +40,7 @@ from typing import Any
 
 import numpy as np
 
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget, _ResizableLease
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget, _ResizableLease
 from atlas_tectonics.integration.resources import canonical_json as canonical
 from atlas_tectonics.integration.resources import _arena_init
 from atlas_tectonics._private.codecs.compact_contracts import ContractError, LogicalIdentity, UINT64_MAX

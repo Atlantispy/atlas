@@ -20,7 +20,8 @@ from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.regional.execution3d import SIDES
 from atlas_tectonics.regional.transport3d import FiniteBoundaryStock3D
-from atlas_tectonics.integration.resources import WorkBudget, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import canonical_json
 from atlas_tectonics.integration.reuse import content_record
 from atlas_tectonics.integration.geometry.volume import _encoded as _encoded

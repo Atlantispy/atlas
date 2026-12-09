@@ -20,9 +20,8 @@ from atlas_tectonics._private.codecs.compact_restart_patch import member_span
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
 from atlas_tectonics.integration.coupling.regional_inventory import _width
-from atlas_tectonics.integration.coupling.spatial_transport import (_json_encoding_capacity,
-    _workspace, _preserve_workspace)
-from atlas_tectonics.integration.resources import _ResizableLease
+from atlas_tectonics.integration.coupling.spatial_transport import _json_encoding_capacity
+from atlas_shared.execution.budgets import _workspace, _preserve_workspace, _ResizableLease
 from atlas_tectonics.integration.resources import canonical_json as _json
 from atlas_tectonics.integration.reuse import content_record
 from atlas_tectonics.integration.coupling.routing_views import _decoded_json_capacity, _decode_workspace

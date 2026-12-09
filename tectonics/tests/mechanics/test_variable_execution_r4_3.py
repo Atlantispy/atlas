@@ -11,7 +11,7 @@ from unittest import mock
 import numpy as np
 from atlas_tectonics import (PreparedVariableStokes2D,NonlinearStokesPolicy,
     save_variable_stokes_solution,load_variable_stokes_solution,TectonicsError)
-from atlas_tectonics.integration.resources import WorkBudget,MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits
 from atlas_tectonics.mechanics import variable_stokes_execution as ve
 from tests.fixtures.variable_stokes_fixtures import *

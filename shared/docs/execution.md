@@ -1,10 +1,22 @@
 # `atlas_shared.execution`
 
-How a run executes, independent of any science: saved stage results and their keys, worker batch
-scheduling, bounded memoisation, compressed byte files, run directories, the run journal and
+How a run executes, independent of any science: the byte and work ledger, saved stage results and
+their keys, worker batch scheduling, bounded memoisation, compressed byte files, run directories, the run journal and
 opt-in profiling. Nothing here imports a domain package.
 
 ## Public names
+
+[`budgets.py`](../src/atlas_shared/execution/budgets.py): the byte and work ledger
+
+- `WorkBudget(max_bytes, ...)`: a parent-aware ledger of admitted bytes and work units; `reserve` charges every distinct ancestor once.
+- `reserve_budgets`: one admission charged against several budgets together.
+- `MemoryLimitError`, `PredicateWorkLimitError`: a reservation the ledger refuses.
+- `SCOPE_ADMISSION`: the admission scope a measured-memory caller looks up beside `WorkBudget`.
+- `_workspace`, `_preserve_workspace`, `_drop_preserved_workspaces`: scoped leases that stay charged while an escaping error holds their frame, and their release once that error is handled.
+
+[`owner.py`](../src/atlas_shared/execution/owner.py)
+
+- `RevocableOwner`: revocable ownership of funded optional work; `nodes_for(budgets)`: a budget set's unique ancestry in the ledger's lock order.
 
 [`save_points.py`](../src/atlas_shared/execution/save_points.py)
 
@@ -47,6 +59,9 @@ opt-in profiling. Nothing here imports a domain package.
 
 ## Callers
 
+- Tectonics admits all estimated work through `budgets`; `DEFAULT_BUDGET`, `select_budget` and the record
+  helpers stay in [`resources.py`](../../tectonics/src/atlas_tectonics/integration/resources.py).
+  [`dispatch.py`](../../tectonics/src/atlas_tectonics/integration/parallel/dispatch.py) owns optional work through `RevocableOwner`.
 - [`run_fresh_interval.py`](../../tectonics/src/atlas_tectonics/_private/integration/run_fresh_interval.py) and
   [`endpoint_checkpoints.py`](../../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py) save stage results.
 - [`selection.py`](../../tectonics/src/atlas_tectonics/integration/parallel/selection.py) schedules worker batches;
@@ -55,6 +70,9 @@ opt-in profiling. Nothing here imports a domain package.
 
 ## Invariants and limits
 
+- `WorkBudget` admits estimated allocations, not process RSS. `WorkBudget`, `SCOPE_ADMISSION`,
+  `_ResizableLease` and `MemoryLimitError` share one module, because a measured-memory caller
+  finds them through `type(budget).__module__`.
 - A saved result is keyed by what can change it: request, inputs, family contract, numerical
   runtime and ledger limits. The package version is not part of a key; callers record the
   producing build beside the result as provenance.

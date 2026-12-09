@@ -13,7 +13,7 @@ import tempfile
 import unittest
 import numpy as np
 import atlas_tectonics as at
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 from atlas_tectonics.mechanics.variable_stokes_execution import VariableStokesSolution
 from tests.fixtures.variable_stokes_fixtures import (forcing, independent_two_cell_amplitude,

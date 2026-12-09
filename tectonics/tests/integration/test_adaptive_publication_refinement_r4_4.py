@@ -12,7 +12,7 @@ import numpy as np
 ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT/'src'),str(ROOT/'tests')]
 import atlas_tectonics as at
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.mechanics.variable_stokes_execution import (
     VariableStokesSolution, _PublicationRefinementRequired)
 from tests.fixtures.stokes_fixtures import unit_box,unit_scales

@@ -510,7 +510,7 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
     from atlas_tectonics._private.codecs import interval_store_set as IS
     from atlas_tectonics._private.integration import width_gate as WG
     from atlas_tectonics._private.integration import workflow_transfer as W
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     from atlas_tectonics.integration.reuse import execution_identity
     from atlas_tectonics._private.codecs.compact_contracts import SegmentRef
     if not records:
@@ -1294,7 +1294,7 @@ def adopt(profile, *, mode, verdict_sha256, approval_sha256=None, interval=None)
     verdict, runner, sealed = adoption_inputs(store_directory, interval, verdict_sha256, approval_sha256)
     entry = sealed['entry']
     from atlas_tectonics._private.codecs import interval_store_set as IS
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     from atlas_tectonics._private.codecs.compact_contracts import SegmentRef
     from atlas_tectonics._private.codecs.content_cache import create_retained_scope
     budget = WorkBudget(MONITOR.machine_memory())

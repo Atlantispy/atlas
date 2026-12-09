@@ -15,7 +15,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from atlas_tectonics import (FlexureBoundary1D, PreparedW04Support, RegionalGrid1D,
     RigidityProfile1D, VariableFlexureAccuracy, W03ExecutionContext)
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.reuse import CachePolicy
 from atlas_tectonics.codecs.storage import ArrayStore
 from atlas_tectonics.integration.workflows.drained_column_workflow import (advance_w03_columns, save_w03_columns,

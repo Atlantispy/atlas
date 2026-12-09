@@ -8,7 +8,7 @@ import numpy as np
 
 from atlas_tectonics.subduction.subduction import (corner_flow, corner_streamfunction,
     benchmark_viscosity, PreparedSubduction, diagnostic_points_km, _flow_boundary, _Wedge)
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.subduction.mesh import build_mesh
 
 

@@ -15,7 +15,7 @@ import sys
 
 from atlas_tectonics.integration.geometry.volume_bounds import _Arena
 from atlas_tectonics.integration.coupling.regional_inventory import _width
-from atlas_tectonics.integration.resources import _GrowingLease
+from atlas_shared.execution.budgets import _GrowingLease
 from atlas_tectonics.integration.resources import _retain_failure
 
 

@@ -167,7 +167,7 @@ def main():
     import scipy
     from atlas_tectonics.subduction.subduction import PreparedSubduction
     from atlas_tectonics.integration.reuse import ExecutionContext
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
 
     fixture_path = tectonics / "cases" / "w08_subduction_r3.json"
     fixture_bytes = fixture_path.read_bytes()

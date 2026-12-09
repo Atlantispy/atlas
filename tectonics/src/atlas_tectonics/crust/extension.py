@@ -11,7 +11,7 @@ import math
 import numpy as np
 from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
 
 from atlas_tectonics._validation import TectonicsError, scalar, frozen, read_array
 from atlas_tectonics._validation import within_budget
@@ -19,7 +19,8 @@ from atlas_tectonics.materials.materials import (MaterialCohort, MaterialState, 
                         _json, _immutable_bytes, _account)
 from atlas_tectonics.planet.mesh import ColumnGrid1D
 from atlas_tectonics.planet.remapping import _inventories, _publish, ale_timestep_limit
-from atlas_tectonics.integration.resources import select_budget, reserve_budgets
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import reserve_budgets
 from atlas_tectonics.integration.resources import check_event
 from atlas_tectonics.integration.reuse import ExecutionContext, cached_ale_transport, content_record
 from atlas_tectonics.spreading.spreading import PreparedRidgeSpreading

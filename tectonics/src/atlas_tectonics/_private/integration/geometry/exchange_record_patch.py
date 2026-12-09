@@ -106,7 +106,7 @@ def finish_proposal(proposal, budget, inputs, *, spatial_graph=None, origin=None
     if type(encoded) is bytes:
         from atlas_tectonics._private.codecs.mesh_tables import _decode_charge_funded
         from atlas_tectonics.integration.coupling.routing_views import _decode_workspace
-        from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+        from atlas_shared.execution.budgets import _workspace
         source = getattr(proposal, '_graph_origin', None)
         span = getattr(proposal, '_graph_span', None)
         spans = getattr(proposal, '_delta_spans', None)

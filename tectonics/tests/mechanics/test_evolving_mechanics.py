@@ -21,7 +21,7 @@ from atlas_tectonics.regional.execution import (
 )
 from atlas_tectonics.regional.stokes import boundary_coordinates
 from atlas_tectonics.regional.thermomechanical import RegionalThermalBodyForce
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 
 
 SIDES = ('left', 'right', 'bottom', 'top')

@@ -71,7 +71,7 @@ def main():
                       status='INCOMPLETE', scientific_acceptance=False)
         start = time.perf_counter()
         try:
-            from atlas_tectonics.integration.resources import WorkBudget
+            from atlas_shared.execution.budgets import WorkBudget
             from atlas_tectonics.plates.reference_use import prepare_reference_use
             from tectonics.tools.run.new_world_contract import new_request, resolve_request
             from tectonics.tools.run.new_world_layout import generate_layout_candidate

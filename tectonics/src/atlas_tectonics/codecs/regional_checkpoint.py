@@ -12,7 +12,8 @@ import numpy as np
 
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot, content_metadata
-from atlas_tectonics.integration.resources import WorkBudget, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import _sha256_pattern as _SHA
 from atlas_tectonics.integration.resources import check_event_or_callable
 

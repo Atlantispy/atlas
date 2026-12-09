@@ -21,7 +21,7 @@ from atlas_tectonics.integration.parallel.results import (
     _interface_facts, raw_capacity, validation_capacity,
 )
 from atlas_tectonics.integration.geometry.component_volume_batch import _QueryArena, _QueryFailureOwner
-from atlas_tectonics.integration.resources import WorkBudget, _ResizableLease
+from atlas_shared.execution.budgets import WorkBudget, _ResizableLease
 
 
 HEADER = struct.Struct('<8sII32s32s')

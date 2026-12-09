@@ -9,7 +9,7 @@ import numpy as np
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.materials.materials import MaterialState, MaterialCohort
 from atlas_tectonics.planet.mesh import ColumnGrid1D
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.reuse import ExecutionContext
 from atlas_tectonics.crust.shortening import (PreparedShortening, ShorteningInterval,
                                        boundary_flux_kg_s)

@@ -18,7 +18,8 @@ from atlas_tectonics.materials.materials import MaterialCohort, _json as _materi
 from atlas_tectonics.codecs.regional_checkpoint import (pack_regional_snapshots, restore_regional_snapshots,
     _json, _parse, _keys, _sha, _hash)
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.resources import check_event_or_callable
 from atlas_tectonics.integration.resources import record_id
 from atlas_tectonics.regional.stokes import boundary_coordinates

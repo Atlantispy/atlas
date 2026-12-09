@@ -10,7 +10,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.mechanics.evolving_flexure import (W04RigidityState, W04AbsoluteReferenceLoad,
     PreparedEvolvingW04Support, project_evolving_w04_support)
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.mechanics.variable_flexure import VariableRigidityFlexure
 from atlas_tectonics.integration.workflows.drained_column_workflow import advance_w03_columns
 from atlas_tectonics.integration.workflows.prescribed_support_workflow import PreparedW04Support

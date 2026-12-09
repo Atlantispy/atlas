@@ -10,7 +10,7 @@ from numpy.testing import assert_array_equal
 import tests.integration.test_foundations as foundations
 from atlas_tectonics import advect_thickness, PeriodicGrid1D, TectonicsError
 from atlas_tectonics._validation import frozen
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.crust._transport_native import positive_sum, advance
 
 

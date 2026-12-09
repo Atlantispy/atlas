@@ -27,7 +27,8 @@ from atlas_tectonics.regional.regional import (advect_regional, regional_work_by
 from atlas_tectonics._validation import scalar
 from atlas_tectonics.materials.materials import (MaterialState, advect_materials, material_work_bytes,
                         _definition as _material_definition)
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError, elements, select_budget
+from atlas_tectonics.integration.resources import elements, select_budget
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 
 
 def process_cpus():

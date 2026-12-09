@@ -23,7 +23,8 @@ import math
 import numpy as np
 
 from atlas_tectonics._validation import TectonicsError, scalar, read_array, frozen, input_shape
-from atlas_tectonics.integration.resources import select_budget, WorkBudget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.thermal.thermochemical import _reference_transfers
 from atlas_tectonics.planet.timebase import interval_end, interval_partition
 

@@ -6,7 +6,7 @@ from atlas_tectonics import (PreparedRegionalStokes2D,RegionalMechanicsScales,Re
     RectangularTransportGrid,PreparedHeatTransport,HeatBoundary,MaterialRegion2D,
     RegionalThermalBodyForce,advance_regional_thermomechanics,temperature_stress_sites,TectonicsError)
 from atlas_tectonics.materials.constitutive import DiffusiveScales,RheologyProfile
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 
 
 def fixture(*,velocity=0.,shear=0.,reference=None,budget=None):

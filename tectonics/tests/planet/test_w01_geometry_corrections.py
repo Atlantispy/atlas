@@ -14,7 +14,7 @@ from atlas_tectonics.planet.coordinates import SphericalFrame
 from atlas_tectonics.planet.geometry import PlanarGeometry as PG, GeometryError, GeometryLimits
 from atlas_tectonics.planet.spherical_geometry import SphericalChart, SphericalGeometry as SG
 from atlas_tectonics.planet.geometry_index import GeometryIndex,GeometryFeature,audit_coverage
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from concurrent.futures import CancelledError
 
 

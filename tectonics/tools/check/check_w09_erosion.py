@@ -50,7 +50,7 @@ def api_for(repo):
     import scipy
     from threadpoolctl import threadpool_info, threadpool_limits
     from atlas_tectonics._validation import TectonicsError
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     from atlas_tectonics.surface.erosion import (PreparedErosion, ErosionTag,
         ErosionExhaustionError, cover_rates)
     from atlas_tectonics.surface.hillslope import PreparedHillslope, SoilTag, roering_flux

@@ -16,7 +16,7 @@ from atlas_tectonics import ColumnGrid1D, PreparedRidgeSpreading, RidgeMotion, S
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.materials.constitutive import BoussinesqMaterial
 from atlas_tectonics.planet.parameters import PlateCoolingParameters, ThermalParameters
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.integration.reuse import ExecutionContext
 from atlas_tectonics.spreading.cooling import OceanCoolingParameters, PreparedSpreadingCooling
 from atlas_tectonics.thermal.thermal_support import ThermalSupportParameters

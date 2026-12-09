@@ -15,7 +15,7 @@ from atlas_tectonics._private.codecs.partition_tables import CompactPartition
 from atlas_tectonics._private.codecs.compact_store import _cancel, descriptor_digest
 from atlas_tectonics._private.integration.geometry.spatial_workflow_patch import _OwnedReference, _token
 from atlas_tectonics.codecs.storage import StoreError
-from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+from atlas_shared.execution.budgets import _workspace
 
 SCHEMA = 'atlas.compact-partition-store.v1'
 AUTHORITY = 'storage integrity only; scientific admission required'

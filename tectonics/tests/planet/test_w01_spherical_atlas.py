@@ -29,7 +29,7 @@ from atlas_tectonics import (SphericalFrame, SphericalChart, SphericalGeometry,
     stitch_spherical_networks as stitch, save_spherical_atlas as save,
     load_spherical_atlas as load, Rotation, GeometryError, GeometryLimits, TectonicsError,
     BoundaryRegion, build_boundary_network)
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, StoreError
 from atlas_tectonics.planet.spherical_atlas import _restore_atlas
 

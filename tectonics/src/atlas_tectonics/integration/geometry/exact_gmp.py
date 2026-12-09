@@ -53,7 +53,7 @@ from itertools import product
 import sys
 
 from atlas_tectonics._exact_runtime import selected
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from . import volume as V
 from . import volume_overlap as O
 from .volume import _BOX_RINGS, NATIVE_RETAINED, _ScalarSum, _keep_bytes
@@ -107,7 +107,7 @@ class _Plane:
 
 # Certified sign filters never construct or return rounded geometry.
 from atlas_shared.exact import filtered_predicates as _filtered
-from atlas_tectonics.integration.coupling.spatial_transport import _workspace as _filter_workspace
+from atlas_shared.execution.budgets import _workspace as _filter_workspace
 
 # Performance routing only: every declined/unsupported case stays exact.
 FILTER_PLANE_BITS = 1024
@@ -390,7 +390,7 @@ class _NativeRetained:
         if error is None:
             self.stack.close()
             return False
-        from atlas_tectonics.integration.coupling.spatial_transport import _preserve_workspace
+        from atlas_shared.execution.budgets import _preserve_workspace
 
         # Keep the lease in this frame when only the traceback survives.
         failure_owner = _preserve_workspace(error, self.stack)
@@ -939,7 +939,7 @@ def _mesh_closure_fails(terms, volume, budget):
     mpz conversion; a native refusal propagates, never selecting another route.
     The native working set is temporary; an escaping failure retains its charge.
     """
-    from atlas_tectonics.integration.coupling.spatial_transport import _preserve_workspace
+    from atlas_shared.execution.budgets import _preserve_workspace
 
     bits, count, native_bytes = _mesh_closure_allowance(terms, volume)
     with ExitStack() as admitted:
@@ -1005,7 +1005,7 @@ def _mimetic_moment_fails(vectors, centres, indexes, volume, budget):
     The caller retains both preceding Python face-distance and area-closure
     checks. Failure leases survive any escaping callback traceback.
     """
-    from atlas_tectonics.integration.coupling.spatial_transport import _preserve_workspace
+    from atlas_shared.execution.budgets import _preserve_workspace
 
     bits, count, native_bytes = _mimetic_moment_allowance(vectors, centres, indexes, volume)
     with ExitStack() as admitted:

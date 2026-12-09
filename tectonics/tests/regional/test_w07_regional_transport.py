@@ -12,7 +12,7 @@ from threading import Event
 import numpy as np
 
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.regional.transport import (
     RectangularTransportGrid, HeatBoundary, PreparedHeatTransport,
     MaterialRegion2D, translate_material_regions)

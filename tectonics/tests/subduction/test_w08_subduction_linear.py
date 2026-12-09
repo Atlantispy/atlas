@@ -11,7 +11,7 @@ import numpy as np
 from scipy import sparse
 
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.subduction.linear import solve_stokes, _bfbt
 
 

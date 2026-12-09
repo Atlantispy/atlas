@@ -20,8 +20,7 @@ from threading import RLock
 
 import numpy as np
 
-from atlas_tectonics.integration.coupling.spatial_transport import _workspace
-from atlas_tectonics.integration.resources import MemoryLimitError
+from atlas_shared.execution.budgets import _workspace, MemoryLimitError
 from atlas_tectonics.integration.resources import canonical_json as canonical
 
 from atlas_tectonics._private.codecs.compact_contracts import (BindingIndexRef, ContractError, SnapshotLocator, SegmentRef, SEGMENT_REF_SCHEMA, BINDING_INDEX_SCHEMA,

@@ -63,10 +63,10 @@ import time
 from atlas_tectonics.integration.parallel import dispatch as D
 from . import spatial_pressure as P
 from atlas_tectonics.integration.geometry import volume as V
-from atlas_tectonics.integration import resources as R
+from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration.parallel.binding import (batch_worker_complete, canonical,
     interpreter_seed)
-from atlas_tectonics.integration.parallel.owner import nodes_for
+from atlas_shared.execution.owner import nodes_for
 from atlas_tectonics.integration.parallel.results import SlotLease, raw_capacity
 from atlas_tectonics.integration.resources import is_sha256 as _digest
 

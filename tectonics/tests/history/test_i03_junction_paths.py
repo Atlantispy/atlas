@@ -23,7 +23,7 @@ from atlas_tectonics.integration import transfer as T
 from atlas_tectonics.integration import clock as K, ledger as L
 from atlas_tectonics.integration.geometry import junction_paths as P
 from atlas_tectonics.planet.geometry import GeometryLimits
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 
 CONTROL = json.loads((F.CASES/'i03_controls_v4.json').read_text(encoding='utf-8'))['controls']['junction_paths']
 

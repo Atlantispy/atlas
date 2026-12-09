@@ -757,7 +757,7 @@ def _restore_moving(record, arrays, sphere, *, budget):
     """Rebuild a stored moving state through its constructors; its identity must reproduce, and the stored moving
     arrays must be exactly the rebuilt ones, byte for byte, with no other moving array (restore_sphere's exclusive
     check): an edit is refused, never sliced away."""
-    from atlas_tectonics.integration.resources import MemoryLimitError
+    from atlas_shared.execution.budgets import MemoryLimitError
     try:
         schema = record.get('schema') if type(record) is dict else None
         if schema not in (LEGACY_SCHEMA, PATCH_SCHEMA, SCHEMA, RADIAL_SCHEMA):

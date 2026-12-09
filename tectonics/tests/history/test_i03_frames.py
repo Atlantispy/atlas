@@ -335,7 +335,7 @@ class SubBandRidgeTests(unittest.TestCase):
 
 class RestoreDiagnosisTests(unittest.TestCase):
     def test_restoration_keeps_the_cause_of_a_refusal(self):
-        from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+        from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
         network = F.three_plates()
         with self.assertRaises(MemoryLimitError):
             S.restore_network(network.descriptor(), network.arrays(), budget=WorkBudget(1024))

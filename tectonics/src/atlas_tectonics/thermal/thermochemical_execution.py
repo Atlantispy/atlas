@@ -20,7 +20,8 @@ from typing import cast
 import numpy as np
 from atlas_tectonics._validation import TectonicsError, scalar, read_array
 from atlas_tectonics._validation import _stored_array
-from atlas_tectonics.integration.resources import select_budget, MemoryLimitError
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.integration.resources import check_event_or_callable
 from atlas_tectonics.materials.constitutive import _json
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record

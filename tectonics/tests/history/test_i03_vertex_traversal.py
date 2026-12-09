@@ -18,7 +18,7 @@ import tests.history.test_i03_junction_paths as P
 import tests.history.test_i03_transient as D5
 from atlas_tectonics.integration.geometry import sphere as S
 from atlas_tectonics.integration import transfer as T
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 
 CONTROLS = json.loads((F.CASES/'i03_controls_v4.json').read_text(encoding='utf-8'))['controls']
 CONTROL = CONTROLS['vertex_traversal']

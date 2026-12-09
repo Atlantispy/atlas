@@ -23,7 +23,7 @@ from atlas_tectonics._validation import TectonicsError, _float_quanta, scalar
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.regional.heat3d import _cancel
-from atlas_tectonics.integration.resources import _ResizableLease
+from atlas_shared.execution.budgets import _ResizableLease
 from atlas_tectonics.mechanics.stokes_execution import _native_lease
 
 ALGEBRA = 1e-11                    # same linear/energy gate as native 3-D heat
@@ -135,7 +135,8 @@ def _minimum_reference_positions(geometry):
 
 def _prepare_reference_positions(geometry, budget):
     """Admit the exact-key scan, then retain only its minimum member positions."""
-    from atlas_tectonics.integration.coupling.spatial_transport import _integer_storage, _preserve_workspace
+    from atlas_tectonics.integration.coupling.spatial_transport import _integer_storage
+    from atlas_shared.execution.budgets import _preserve_workspace
     largest = faces = 1
     for row in geometry._cells:
         faces = max(faces, len(row[2]))
@@ -167,7 +168,8 @@ def _reference_temperature(old, capacity, positions, budget, cancel):
     try:
         if len(positions) == 1:
             return float(old[positions[0]]/capacity[positions[0]])
-        from atlas_tectonics.integration.coupling.spatial_transport import _integer_storage, _workspace
+        from atlas_tectonics.integration.coupling.spatial_transport import _integer_storage
+        from atlas_shared.execution.budgets import _workspace
         bits = 2098+(len(positions)-1).bit_length()
         # Both totals and their prior generations, term shifts/ratios, division
         # workspace, quotient/remainder/tie test and the final small conversion.
@@ -188,8 +190,8 @@ def _reference_temperature(old, capacity, positions, budget, cancel):
 
 def _stream_encoding_capacity(record, budget):
     """Canonical bytes plus only the active iterencode path/token workspace."""
-    from atlas_tectonics.integration.coupling.spatial_transport import _json_encoding_capacity, _workspace
-    from atlas_tectonics.integration.resources import _GrowingLease
+    from atlas_tectonics.integration.coupling.spatial_transport import _json_encoding_capacity
+    from atlas_shared.execution.budgets import _workspace, _GrowingLease
     encoded, _ = _json_encoding_capacity(record, budget)
     active = set()
     largest = 32
@@ -232,7 +234,7 @@ def _stream_encoding_capacity(record, budget):
 
 def _stream_json(record, encoded_capacity, scratch, budget):
     """Same canonical bytes, without the C encoder's all-chunk accumulation."""
-    from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+    from atlas_shared.execution.budgets import _workspace
     with _workspace(budget, scratch, 'mimetic-metric-encoding'):
         output = bytearray(encoded_capacity-64)
         view = memoryview(output)
@@ -249,8 +251,9 @@ def _stream_json(record, encoded_capacity, scratch, budget):
 def _metric_profile_capacity(cell_count, face_count, cells, faces, budget,
                              *, read_context=nullcontext):
     """The shared exact metric capacity arithmetic, over projected widths."""
-    from atlas_tectonics.integration.coupling.spatial_transport import (_workspace,
-        _rational_storage, _difference_bits, _sum_profile_bits, _add_profile)
+    from atlas_tectonics.integration.coupling.spatial_transport import (_rational_storage, _difference_bits,
+        _sum_profile_bits, _add_profile)
+    from atlas_shared.execution.budgets import _workspace
     with _workspace(budget, 65536+2048*face_count, 'mimetic-metric-capacity-scan'):
         with read_context():
             profiles = {}
@@ -421,7 +424,7 @@ class MimeticGeometry:
         # Borrowed source provenance is already owned by the caller. Only
         # the immutable encoding, decoded metrics and real work are admitted.
         # Lazy imports avoid transport's existing import of this module's _q.
-        from atlas_tectonics.integration.coupling.spatial_transport import _workspace, _preserve_workspace
+        from atlas_shared.execution.budgets import _workspace, _preserve_workspace
         encoded_capacity, encoding_scratch = _stream_encoding_capacity(record, budget)
         metric_retained, metric_scratch = _metric_allocation_capacity(record, budget)
         retained = ExitStack()
@@ -498,7 +501,7 @@ class MimeticGeometry:
         this entrypoint still performs every native metric/ownership check.
         Neither operation certifies physical coverage or a heat solution.
         """
-        from atlas_tectonics.integration.coupling.spatial_transport import _workspace, _preserve_workspace
+        from atlas_shared.execution.budgets import _workspace, _preserve_workspace
         metric_retained, metric_scratch = _compact_metric_allocation_capacity(view, budget)
         self = object.__new__(cls)
         retained = ExitStack()
@@ -842,7 +845,7 @@ class PreparedMimeticHeat3D:
     def _advance_extremum(self, enthalpy_j, capacity_j_k, dt, state_id, source_w, boundary, cancel):
         """The same issued result and accounts, from the cell-centred discretisation."""
         from . import extremum_heat as X
-        from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+        from atlas_shared.execution.budgets import _workspace
         with self._operation(cancel), self._budget.reserve(2*1024**2+1024*self._n, category='mimetic-heat-step'):
             def cells(value, label, positive=False):
                 result = np.broadcast_to(np.asarray(value, dtype=float), (self._nc,)).copy()

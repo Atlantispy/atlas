@@ -20,7 +20,7 @@ from atlas_tectonics import (ColumnGrid1D, ListricGeometry, MaterialCohort,
 from atlas_tectonics.crust.extension_support import ContinuousCellMeanFlexure
 from atlas_tectonics.mechanics.finite_flexure import FiniteRegionFlexure, FlexureBoundary1D
 from atlas_tectonics.regional.regional import RegionalGrid1D
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.reuse import ExecutionContext
 from tests.fixtures.w05_reference import hanging_wall_means, footwall_means, boundary_exchanges
 from tests.fixtures.w05_support_reference import smooth_listric_response, smooth_listric_cell_mean

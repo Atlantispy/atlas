@@ -61,7 +61,7 @@ def build_example(*,budget=None,cancel=None):
 
 def main(argv=None):
     from atlas_tectonics import PreparedPrecursor, InitialSamplingCell, save_precursor_state,save_initial_samples
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--save-store',type=Path,help='explicitly create a new local store; existing destinations are refused')

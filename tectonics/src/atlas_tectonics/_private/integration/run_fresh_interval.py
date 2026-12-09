@@ -897,7 +897,7 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
     bound = {name: sources.module(name) for name in (DRIVER, *FRESH_MODULES)}
     FRESH, CRS, PRESEAL = bound[DRIVER], bound['compact_restart_store'], bound['bounded_preseal']
     from atlas_tectonics.integration.endpoint_checkpoints import EndpointCheckpoints
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     declared = sources.query_store()
     query_arguments = dict(query_store_arguments(EndpointCheckpoints, declared), **(earlier_saves or {}))
     record['completed_query_store'] = {'declared': declared, 'arguments': query_arguments}

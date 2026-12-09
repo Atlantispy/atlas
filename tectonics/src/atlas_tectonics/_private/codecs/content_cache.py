@@ -16,7 +16,7 @@ from typing import Generic, TypeVar, cast
 import uuid
 import weakref
 
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics._private.codecs.compact_contracts import (FACT_CACHE_BYTES, PAGE_CACHE_BYTES, RETAINED_BYTES,
                                SUPPORT_CACHE_BYTES, ContractError)
 

@@ -20,7 +20,7 @@ import tempfile
 from types import MappingProxyType, SimpleNamespace
 from typing import BinaryIO, cast
 
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics._private.integration.historical_input_contract import _identity
 
 FORMAT = 'atlas.diagnostic-capture.v1'

@@ -133,7 +133,7 @@ def generate_layout_candidate(plan, *, policy=None, cancel=None):
     import numpy as np
     from atlas_tectonics import SphericalFrame
     from atlas_tectonics.planet.geometry import GeometryError, _check_cancel
-    from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+    from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
     from atlas_tectonics.planet.planetary_generation import PlanetPartitionSettings, generate_planetary_partition, _runtime
     from atlas_tectonics.plates.layout import _graph, _assign
     from atlas_tectonics.planet.spherical_atlas import build_spherical_atlas

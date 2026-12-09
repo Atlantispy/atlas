@@ -24,7 +24,8 @@ except ImportError:
     LinearOperator = gmres = spilu = splu = None
 from atlas_tectonics._validation import TectonicsError, scalar, input_shape, read_array
 from atlas_tectonics._validation import _stored_array
-from atlas_tectonics.integration.resources import select_budget, MemoryLimitError
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.integration.resources import check_event_or_callable
 from . import anderson as _aa
 from . import preconditioner_reuse as _pr

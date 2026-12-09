@@ -14,7 +14,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from atlas_tectonics import (ColumnGrid1D, PreparedRidgeSpreading, RidgeMotion,
                              SpreadingPhase, ridge_cell_geometry)
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.integration.reuse import ExecutionContext
 from tests.fixtures.w06_spreading_reference import (parcel_position_m, reference_accounts,
                                      reference_birth_moments, reference_geometry)

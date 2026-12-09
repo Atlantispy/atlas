@@ -10,7 +10,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from atlas_tectonics import PreparedVariableStokes2D, NonlinearStokesPolicy
 from atlas_tectonics.mechanics import _mechanics_native as native
 from atlas_tectonics.mechanics.variable_stokes import _StressMACOperator
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from tests.fixtures.variable_stokes_fixtures import unit_box, unit_scales, analytic_variable, request
 
 

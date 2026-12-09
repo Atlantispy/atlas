@@ -34,7 +34,7 @@ For worker admission, read the machine limits before selecting a width. Use the 
 
 | Task | Implementation |
 | --- | --- |
-| Account for support workspace on fresh and restored transfer paths | [`_step_workspace`](../tectonics/src/atlas_tectonics/integration/transfer.py), [`reserve`](../tectonics/src/atlas_tectonics/integration/resources.py), [`try_reserve`](../tectonics/src/atlas_tectonics/integration/resources.py), [`reserve_budgets`](../tectonics/src/atlas_tectonics/integration/resources.py), [`_admit_budgets`](../tectonics/src/atlas_tectonics/integration/resources.py) |
+| Account for support workspace on fresh and restored transfer paths | [`_step_workspace`](../tectonics/src/atlas_tectonics/integration/transfer.py), [`reserve`](../shared/src/atlas_shared/execution/budgets.py), [`try_reserve`](../shared/src/atlas_shared/execution/budgets.py), [`reserve_budgets`](../shared/src/atlas_shared/execution/budgets.py), [`_admit_budgets`](../shared/src/atlas_shared/execution/budgets.py) |
 | Reuse a point pose inside one component-volume query | [`differential_geometry.py`](../tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py), [`_Charges`](../tectonics/src/atlas_tectonics/integration/geometry/wall_measures.py), [`_replay`](../tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py), [`measure_leaf`](../tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py) |
 | Carry a journal-local bytecode cache into child interpreters | [`worker_bootstrap.py`](../tectonics/src/atlas_tectonics/integration/parallel/worker_bootstrap.py) |
 | Clip an ordered convex 2D polygon against a half-plane | [`_clip2`](../tectonics/src/atlas_tectonics/integration/geometry/wall_measures.py), [`_wall_leaf`](../tectonics/src/atlas_tectonics/integration/geometry/wall_measures.py), [`wall_measures.py`](../tectonics/src/atlas_tectonics/integration/geometry/wall_measures.py) |
@@ -49,7 +49,9 @@ For worker admission, read the machine limits before selecting a width. Use the 
 
 | Task | Implementation |
 | --- | --- |
-| Admit work against a byte ledger | [`WorkBudget`](../tectonics/src/atlas_tectonics/integration/resources.py), [`select_budget`](../tectonics/src/atlas_tectonics/integration/resources.py), [`reserve_budgets`](../tectonics/src/atlas_tectonics/integration/resources.py) |
+| Admit work against a byte ledger | [`WorkBudget`](../shared/src/atlas_shared/execution/budgets.py), [`reserve_budgets`](../shared/src/atlas_shared/execution/budgets.py), [`select_budget`](../tectonics/src/atlas_tectonics/integration/resources.py) |
+| Keep leases charged while an escaping error holds their frame | [`_workspace`, `_preserve_workspace`, `_drop_preserved_workspaces`](../shared/src/atlas_shared/execution/budgets.py) |
+| Own funded optional work that can be revoked | [`RevocableOwner`, `nodes_for`](../shared/src/atlas_shared/execution/owner.py) |
 | Prevent a prepared operation from re-entering | [`_operation`](../tectonics/src/atlas_tectonics/integration/resources.py) |
 | Keep a result or failed frame funded | [`_retain_result`](../tectonics/src/atlas_tectonics/integration/resources.py), [`_retain_failure`](../tectonics/src/atlas_tectonics/integration/resources.py) |
 | Manage an owned charge or consumed stack | [`_retained_charge`](../tectonics/src/atlas_tectonics/integration/resources.py), [`_release_retained_charge`](../tectonics/src/atlas_tectonics/integration/resources.py), [`_close_consumed_stack`](../tectonics/src/atlas_tectonics/integration/resources.py) |

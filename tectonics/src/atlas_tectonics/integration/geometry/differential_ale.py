@@ -32,7 +32,7 @@ from atlas_tectonics.integration.geometry.collar_geometry import FullCellFunding
 from atlas_tectonics.integration.coupling.spatial_reservoir import FiniteStockState
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.integration.coupling.routing_views import RoutingArena, SupportRoutingRows
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import canonical_json
 
 

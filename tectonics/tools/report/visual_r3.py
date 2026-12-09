@@ -23,7 +23,7 @@ sys.dont_write_bytecode=True
 sys.path.insert(0,str(ROOT/'src'))
 from atlas_tectonics import (reference_rheology,PreparedRheology,DamageLengthScale,
     PreparedDamageRegularisation,BoussinesqMaterial,boussinesq_response)
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 
 
 def data_curves():

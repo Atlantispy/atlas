@@ -17,7 +17,7 @@ import unittest
 
 import numpy as np
 import atlas_tectonics as at
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.mechanics.stokes import face_force_from_density
 
 
@@ -192,7 +192,7 @@ class SnapshotTests(unittest.TestCase):
             code = '''import json,sys,numpy as np
 from pathlib import Path
 import atlas_tectonics as at
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 p=Path(sys.argv[1]); budget=WorkBudget(128<<20)
 with np.load(p/'state.npz',allow_pickle=False) as data:
     s=at.ThermochemicalState.restore(json.loads((p/'state.json').read_text()),dict(data),budget=budget)

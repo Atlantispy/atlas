@@ -13,7 +13,7 @@ import sys
 import unittest
 from unittest import mock
 
-from atlas_tectonics.integration import resources as RES
+from atlas_shared.execution import budgets as RES
 from atlas_tectonics._private.integration.heat import closed_owned as CL
 from atlas_tectonics._private.integration.heat import correction_owned as O
 from atlas_tectonics._private.integration.heat import finish_arithmetic as A
@@ -512,7 +512,7 @@ class IssuedBundleTemperatureReservation(unittest.TestCase):
         from types import SimpleNamespace
         from atlas_tectonics._private.integration.heat import issuer_resources as R4
         from atlas_tectonics._private.integration.heat import finish_issue_owned as FI
-        from atlas_tectonics.integration.resources import WorkBudget
+        from atlas_shared.execution.budgets import WorkBudget
 
         old_f, cap_f, src_f, dt = [300.0, 620.0], [1.0, 2.0], [0.0, 0.0], 1.0
         old, cap = [G.mpq(v) for v in old_f], [G.mpq(v) for v in cap_f]

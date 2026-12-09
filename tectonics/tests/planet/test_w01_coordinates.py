@@ -27,7 +27,7 @@ from atlas_tectonics import (
     TimeUnit, TimeAxis, EpochOffset, SECOND, JULIAN_YEAR, JULIAN_MEGAYEAR,
     advance_time, Rotation, rigid_velocity, TectonicsError,
 )
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics._validation import frozen
 from atlas_tectonics.planet.timebase import interval_end, interval_partition
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits

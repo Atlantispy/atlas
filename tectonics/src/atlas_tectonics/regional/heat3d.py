@@ -21,7 +21,8 @@ from scipy.sparse.linalg import splu
 from atlas_tectonics._validation import TectonicsError, scalar, input_shape, snapshot
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from . import execution3d as mechanics3d
-from atlas_tectonics.integration.resources import select_budget, MemoryLimitError
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.integration.reuse import content_record
 from atlas_tectonics.mechanics.stokes_execution import _native_lease, _factored_scale
 

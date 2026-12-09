@@ -32,7 +32,7 @@ from atlas_tectonics import (GeometryError, TectonicsError, GeometryLimits,
     PlanarGeometry as PG, SphericalGeometry as SG, SphericalChart, SphericalFrame,
     GeometryFeature as Feature, GeometryIndex, audit_coverage, save_geometry,
     load_geometry, Rotation, geometry_runtime)
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits,StoreError
 from atlas_tectonics.integration.reuse import ExecutionContext
 from atlas_tectonics.planet._geometry_native import arc_distances

@@ -8,10 +8,11 @@ from unittest.mock import patch
 from atlas_shared.execution.schedule import Schedule
 from atlas_shared.machine import resources_monitor as MON
 from atlas_tectonics.integration import resources as R
+from atlas_shared.execution import budgets as BUDGETS
 from atlas_tectonics.integration.parallel import dispatch as D
 from atlas_tectonics.integration.parallel.binding import OwnedBatchDispatch, VOLUME_SCHEMA
 from atlas_tectonics.integration.parallel.initial_parallel import InitialParallelSession
-from atlas_tectonics.integration.parallel.owner import RevocableOwner
+from atlas_shared.execution.owner import RevocableOwner
 from atlas_tectonics.integration.parallel.results import FitWitness, SlotLease
 
 
@@ -501,7 +502,7 @@ class EndpointVolumeScheduleTests(unittest.TestCase):
         self.assertEqual(wall_sess.check_calls, calls_before)
 
     def _make_batch_session(self, *, cls=D.BatchParallelSession, keep_workers=True, kind='volume', **extra):
-        budget = R.WorkBudget(4 << 30, max_predicate_work_units=1 << 40)
+        budget = BUDGETS.WorkBudget(4 << 30, max_predicate_work_units=1 << 40)
         if cls is InitialParallelSession:
             sess = InitialParallelSession(
                 budget=budget, max_width_m3=Q(1), max_leaves=8, workers=2,
@@ -518,9 +519,9 @@ class EndpointVolumeScheduleTests(unittest.TestCase):
         return budget, sess
 
     def _attach_batch(self, sess, *, index=0, kind='volume', rss=64 << 20, batch_seconds=None, token=None):
-        fit = FitWitness.attempt(R, sess.budget, sess.child_bytes, sess.units)
+        fit = FitWitness.attempt(BUDGETS, sess.budget, sess.child_bytes, sess.units)
         worker = _FakeWorker(slot=index, rss=rss)
-        worker.baseline = SlotLease.attempt(R, sess.budget, D.CHILD_BASELINE)
+        worker.baseline = SlotLease.attempt(BUDGETS, sess.budget, D.CHILD_BASELINE)
         sess.kept.append(worker)
         child = _FakeServed(worker)
         child.done.set()

@@ -10,7 +10,7 @@ from fractions import Fraction as Q
 from atlas_tectonics.integration.coupling.routing_views import (
     _measure_decode_size, _decode_workspace,
 )
-from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+from atlas_shared.execution.budgets import _workspace
 
 
 def _actual_planes(row, component, rays, context, *, D, W):

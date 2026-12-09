@@ -12,7 +12,8 @@ from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.integration.coupling.spatial_transport import (_integer_storage,
     _hex_pair_bits, _exact_bits, _rational_storage, _rational_encoding_storage,
-    _difference_bits, _sum_profile_bits, _add_profile, _workspace)
+    _difference_bits, _sum_profile_bits, _add_profile)
+from atlas_shared.execution.budgets import _workspace
 
 B_NAME = 'material_quadrature_m3'
 _LIMITS = ('initial_relative_error', 'max_initial_width_m3',

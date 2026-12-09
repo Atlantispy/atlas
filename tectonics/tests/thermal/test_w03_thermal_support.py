@@ -15,7 +15,7 @@ from atlas_tectonics import (ThermalParameters, PlateCoolingParameters, Boussine
     thermal_support_columns, finite_plate_temperature, boussinesq_response, TectonicsError,
     CoolingHistory, GeologicalCase)
 from atlas_tectonics.integration.reuse import cached_plate_thermal_response, CachePolicy, ReuseController
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 from tests.planet.test_w01_geological_description import ingredients
 from tests.planet.test_w01_initial_sampling import initial, regional_case

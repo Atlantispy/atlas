@@ -26,7 +26,8 @@ from atlas_tectonics.planet.geometry import (PlanarGeometry, GeometryError, DEFA
                        _label, _json, _check_cancel, _overlay_budget, _validate_shape)
 from atlas_tectonics.history.planar_projection import PreparedPlanarProjection, _sum
 from atlas_tectonics.planet.geometry import _json as _projection_json
-from atlas_tectonics.integration.resources import WorkBudget, DEFAULT_BUDGET, select_budget
+from atlas_tectonics.integration.resources import DEFAULT_BUDGET, select_budget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import record_id
 
 

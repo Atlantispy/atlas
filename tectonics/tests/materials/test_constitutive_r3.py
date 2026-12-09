@@ -15,7 +15,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from atlas_tectonics import (ConstitutiveLimits, DiffusiveScales, RheologyProfile,
     reference_rheology, evaluate_rheology, advance_memory, strain_rate_invariant,
     BoussinesqMaterial, boussinesq_response, stress_and_dissipation, TectonicsError)
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 
 
 def variant(profile,**updates):

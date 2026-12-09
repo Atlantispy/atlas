@@ -941,7 +941,7 @@ cast(Any, emit_memory_record_to_sink).open_hasher = _ArraysEmitter.try_open
 def warm_signature():
     """Exercise the production signature, including readonly byte views of packed indices, before locking dispatch."""
     from atlas_tectonics._private.codecs.content_cache import create_retained_scope
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
 
     scope = create_retained_scope(
         WorkBudget(8 << 20), process_epoch="record-emitter-warm"

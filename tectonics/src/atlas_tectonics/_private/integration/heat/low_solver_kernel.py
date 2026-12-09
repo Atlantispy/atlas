@@ -301,7 +301,7 @@ def _solve(prepared, old, capacity, dt, source, *, target, budget, workspace,
                 if type(error) is not ValueError or str(error) != 'High predictor failed unchanged algebraic residual target':
                     raise
                 # Release r1's escaping workspace and frames before r2 runs on the same budget.
-                from atlas_tectonics.integration.coupling.spatial_transport import _drop_preserved_workspaces
+                from atlas_shared.execution.budgets import _drop_preserved_workspaces
                 _drop_preserved_workspaces(error)
                 fallback = error
             if fallback is not None:

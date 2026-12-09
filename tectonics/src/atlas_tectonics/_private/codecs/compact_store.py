@@ -17,7 +17,7 @@ import numpy as np
 
 from atlas_tectonics.integration.resources import _retained_charge, _release_retained_charge
 from atlas_tectonics.codecs.storage import StoreError, _json
-from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+from atlas_shared.execution.budgets import _workspace
 from atlas_tectonics._private.codecs.mesh_tables import CompactMesh, MAX_SUPPORT_BYTES
 
 

@@ -25,7 +25,7 @@ import shapely
 
 from atlas_tectonics.planet.geometry import PlanarGeometry, geometry_runtime
 from atlas_tectonics.materials.materials import MaterialCohort
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.mechanics.stokes_execution import _native_lease
 from atlas_tectonics.subduction.underthrust import (
     PreparedUnderthrust, UnderthrustInterface, UnderthrustInterval,

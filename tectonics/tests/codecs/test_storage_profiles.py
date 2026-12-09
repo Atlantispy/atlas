@@ -20,7 +20,7 @@ from numpy.testing import assert_array_equal
 
 from atlas_tectonics.codecs.storage import (ArrayStore, ArrayReference, StoreLimits,
     Compression, StoreError, StoreConflict, storage_profile)
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 
 
 def key(text):

@@ -12,7 +12,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.mechanics.compaction import CompactionParameters, compaction_response, compaction_work_bytes
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 
 
 PARAMETERS = CompactionParameters("synthetic", "analytic test only", .1, .02, 1e5, 1e8, 0., .8)

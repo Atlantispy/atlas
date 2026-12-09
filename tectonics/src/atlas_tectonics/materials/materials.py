@@ -17,7 +17,8 @@ from atlas_tectonics._validation import (FloatArray, TectonicsError, input_shape
                           read_array, frozen, scalar)
 from atlas_tectonics.regional.regional import (RegionalGrid1D, TransportBoundary, _reference,
                        unpack_regional_result, _METRICS)
-from atlas_tectonics.integration.resources import select_budget, MemoryLimitError
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.integration.resources import _immutable_deepcopy
 from atlas_tectonics.integration.resources import check_event
 from atlas_tectonics.planet.mesh import ColumnGrid1D

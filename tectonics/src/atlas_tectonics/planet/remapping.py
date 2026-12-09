@@ -10,7 +10,8 @@ import hashlib
 import math
 import numpy as np
 from atlas_tectonics._validation import TectonicsError, input_shape, snapshot, scalar
-from atlas_tectonics.integration.resources import select_budget, MemoryLimitError
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.integration.resources import _immutable_deepcopy
 from atlas_tectonics.integration.resources import check_event
 from atlas_tectonics.planet.mesh import ColumnGrid1D

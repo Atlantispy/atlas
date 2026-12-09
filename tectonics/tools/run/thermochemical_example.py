@@ -13,7 +13,7 @@ from atlas_tectonics import (StokesBox2D,BoussinesqMaterial,DiffusiveScales,refe
     ThermalBoundary2D,ThermochemicalProblem,ThermochemicalState,PreparedThermochemical2D,
     PreparedStokes2D,face_force_from_density)
 from atlas_tectonics.thermal.thermochemical import _check_fields
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 
 
 def build_initial_state(n=None,budget=None):

@@ -18,7 +18,7 @@ if __name__ == '__main__':
     sys.path.insert(0, sys.argv.pop(1))
 
 from atlas_tectonics._exact_runtime import BACKEND  # noqa: E402
-from atlas_tectonics.integration import resources as R  # noqa: E402
+from atlas_shared.execution import budgets as R  # noqa: E402
 from atlas_tectonics.integration.geometry import volume as V, volume_bounds as B  # noqa: E402
 
 OLD = '''\

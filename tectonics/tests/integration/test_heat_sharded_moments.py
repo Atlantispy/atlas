@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 
 from atlas_tectonics._private.integration.heat import functionals_parallel as FP
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 
 
 class _FakeOwnedMoment:

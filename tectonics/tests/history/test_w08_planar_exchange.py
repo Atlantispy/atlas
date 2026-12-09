@@ -10,7 +10,7 @@ import shapely
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.planet.geometry import PlanarGeometry, GeometryError
 from atlas_tectonics.history.planar_exchange import planar_exchange
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 
 
 def polygon(vertices, frame='synthetic-planar-metres'):

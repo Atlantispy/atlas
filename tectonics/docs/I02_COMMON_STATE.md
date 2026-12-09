@@ -181,7 +181,7 @@ descriptor and exact binary64 bytes, including the sign of zero. `reference_id`,
 can therefore share an unchanged reference and settings without rehashing them.
 
 Construction reserves only transient capture workspace in the caller's
-[`WorkBudget`](../src/atlas_tectonics/resources.py); this is not an RSS limit, and
+[`WorkBudget`](../../shared/src/atlas_shared/execution/budgets.py); this is not an RSS limit, and
 retained payloads remain the caller's to account. Metadata is bounded at 512 KiB.
 There is no fixed element limit beyond the retained route's own 64-layer,
 128-point-order limit.

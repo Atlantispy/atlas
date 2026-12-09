@@ -9,7 +9,7 @@ import sys
 import unittest
 from unittest import mock
 
-from atlas_tectonics.integration import resources as RES
+from atlas_shared.execution import budgets as RES
 from atlas_tectonics._private.integration.heat import closed_owned as CL
 from atlas_tectonics._private.integration.heat import finish_arithmetic as A
 from atlas_tectonics._private.integration.heat import gmp_resources as GMP

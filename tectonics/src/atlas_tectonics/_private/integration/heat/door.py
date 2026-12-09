@@ -28,7 +28,7 @@ from contextlib import ExitStack
 from atlas_shared.execution import save_points
 
 from atlas_tectonics._private.integration.heat import finish_arithmetic as ARITHMETIC
-from atlas_tectonics.integration.resources import MemoryLimitError
+from atlas_shared.execution.budgets import MemoryLimitError
 
 SCHEMA = 'atlas.private.heat-door-record.r1'
 NAME = 'heat-door-record.json'

@@ -241,7 +241,7 @@ def assemble_input(saved_project, options:dict, *, cancel=None):
     import numpy as np
     from atlas_tectonics import PreparedPrecursor, InitialSamplingCell
     from atlas_tectonics.planet.geometry import _check_cancel
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     from tectonics.tools.run.new_world_project import SavedProject
     from tectonics.tools.run.new_world_structure import check_structure
     from tectonics.tools.run.new_world_motion import check_motion

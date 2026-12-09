@@ -27,7 +27,7 @@ import scipy
 
 from atlas_tectonics.regional.execution import RegionalMechanicsScales
 from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D, SIDES
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from tectonics.tools.run.regional_plate_coupling import PreparedPlateBoundary3D
 from tectonics.tools.check.check_i01_ridge_junction import PreparedCandidate, fixture as ridge_fixture
 

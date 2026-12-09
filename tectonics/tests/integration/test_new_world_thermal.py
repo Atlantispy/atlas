@@ -9,7 +9,7 @@ from unittest import mock
 
 import numpy as np
 
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 
 
 TOOL = Path(__file__).resolve().parents[2] / 'tools/run/new_world_thermal.py'

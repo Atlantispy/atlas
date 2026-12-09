@@ -393,7 +393,7 @@ def _alias_reference(metadata):
 
 def workflow_arrays(store, key, *, budget):
     """Read non-geometry operands; partition/mesh aliases authenticate, not duplicate."""
-    from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+    from atlas_shared.execution.budgets import _workspace
     with _workspace(budget, 65536+8*store.limits.max_manifest_bytes, 'compact-partition-workflow-manifest'):
         with store._read_scope(budget=budget):
             manifest = store._manifest(key)
@@ -413,7 +413,7 @@ def workflow_arrays(store, key, *, budget):
 
 
 def _aliased_arrays(store, key, manifest, budget):
-    from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+    from atlas_shared.execution.budgets import _workspace
     metadata = manifest['metadata']
     ref = _alias_reference(metadata)
     PS.CompactPartitionStore(store, budget=budget).verify_reference(ref, expected_partition_id=ref.get('partition_id'))

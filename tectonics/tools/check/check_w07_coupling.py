@@ -118,7 +118,7 @@ def main():
                 RectangularTransportGrid, PreparedHeatTransport, HeatBoundary,
                 advance_regional_thermomechanics)
             from atlas_tectonics.materials.constitutive import DiffusiveScales, RheologyProfile
-            from atlas_tectonics.integration.resources import WorkBudget
+            from atlas_shared.execution.budgets import WorkBudget
             from atlas_tectonics.mechanics.stokes_execution import _native_lease
 
             report['runtime'] = dict(numpy=np.__version__, scipy=scipy.__version__,

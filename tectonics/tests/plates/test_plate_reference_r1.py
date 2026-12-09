@@ -35,7 +35,7 @@ from atlas_tectonics.plates.reference_acceptance import (
     write_report_snapshot,read_report_snapshot,
     compare_distributions,_vertex_key,
 )
-from atlas_tectonics.integration.resources import WorkBudget,MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits,Compression,StoreError
 
 ROOT=Path(__file__).resolve().parents[2]

@@ -51,7 +51,8 @@ from atlas_tectonics.planet.geometry import _check_cancel, _limits
 from atlas_tectonics.integration.ledger import LedgerError, _exact, _exact_text
 from atlas_tectonics.kinematics import Rotation, _restore_rotation
 from atlas_tectonics.materials.materials import _json, _name
-from atlas_tectonics.integration.resources import MemoryLimitError, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.planet.spherical_atlas import (SphericalAtlas, SphericalPatch, _AREA_TOLERANCE_SR, _capture_directions, _cycle,
                               build_spherical_atlas)
 from atlas_tectonics.planet.spherical_geometry import SphericalChart, _dots3, _norm3, _ring_area

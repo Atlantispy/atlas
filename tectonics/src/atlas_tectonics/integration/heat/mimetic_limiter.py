@@ -19,7 +19,7 @@ from collections import namedtuple
 from decimal import Decimal as D, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, localcontext, getcontext
 from fractions import Fraction as Q
 from typing import cast
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.resources import check_event_or_callable
 from atlas_tectonics.mechanics import _mimetic_enclosure as _gamma
 from atlas_tectonics.mechanics._mimetic_enclosure import dot_exact as _dot

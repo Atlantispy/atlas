@@ -11,7 +11,7 @@ from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.mechanics.evolving_flexure import PreparedEvolvingW04Support
 from atlas_tectonics.mechanics.evolving_mechanics import RegionalMechanicalRequest
 from atlas_tectonics.codecs.regional_checkpoint import _hash, _json
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.codecs.tectonic_history_codec import (
     pack_history_result, restore_history_result, history_result_id, history_result_nbytes,
 )

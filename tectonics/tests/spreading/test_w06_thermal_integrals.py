@@ -12,7 +12,7 @@ from scipy.integrate import quad
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.planet.parameters import PlateCoolingParameters, ThermalParameters
 from atlas_tectonics.plates.cooling import finite_plate_temperature, plate_cooling_heat
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.spreading.integrals import spreading_thermal_means
 
 

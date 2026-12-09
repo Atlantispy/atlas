@@ -24,7 +24,7 @@ from threadpoolctl import threadpool_limits
 from atlas_tectonics.materials.materials import MaterialCohort, MaterialState
 from atlas_tectonics.planet.mesh import ColumnGrid1D
 from atlas_tectonics.planet.parameters import FlexureParameters
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.crust.shortening import PreparedShortening, ShorteningInterval
 from atlas_tectonics.crust.shortening_support import PreparedShorteningSupport, ShorteningSupportPolicy
 from tests.fixtures.w05_support_reference import piecewise_constant_response

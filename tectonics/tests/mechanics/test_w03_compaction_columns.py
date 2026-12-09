@@ -16,7 +16,7 @@ from atlas_tectonics import (CompactionParameters, GrainComponent, CompactionPar
     compaction_from_geological_column, save_compaction_state, load_compaction_state,
     MaterialCohort, TectonicsError, GeologicalCase)
 from atlas_tectonics.integration.reuse import cached_compaction_response, ReuseController, CachePolicy
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 from tests.planet.test_w01_initial_sampling import initial
 from tests.planet.test_w01_geological_description import ingredients, column, layer, ROCK, WATER

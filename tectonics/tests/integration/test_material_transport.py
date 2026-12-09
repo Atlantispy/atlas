@@ -30,7 +30,7 @@ from atlas_tectonics.materials.materials import (material_work_bytes,
 from atlas_tectonics.regional.regional import advect_regional
 from atlas_tectonics._validation import frozen
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits,Compression,StoreError
-from atlas_tectonics.integration.resources import WorkBudget,MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.reuse import cached_material_transport, CachePolicy, PreparedInput
 from atlas_tectonics.integration.parallel.execution import KernelExecutor,ExecutionPolicy
 

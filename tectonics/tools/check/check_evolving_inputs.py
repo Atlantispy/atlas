@@ -27,7 +27,7 @@ from atlas_tectonics.mechanics.evolving_flexure import (W04RigidityState, W04Abs
 from atlas_tectonics.integration.workflows.prescribed_support_workflow import W04SurfaceInputs, W04SupportPolicy
 from atlas_tectonics.planet.parameters import FlexureParameters
 from atlas_tectonics.mechanics.variable_flexure import RigidityProfile1D, VariableFlexureAccuracy
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.mechanics.stokes_execution import _native_lease
 # Reuse only the real typed W01-W03 producer fixture, not its test oracle.
 # Every imported test-helper file is bound below along with all production files.

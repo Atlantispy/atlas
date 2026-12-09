@@ -28,7 +28,7 @@ from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.regional.elements3d import TaylorHoodBox
 from atlas_tectonics.regional.execution import RegionalMechanicsScales
 from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D, SIDES
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 
 
 _ORIGINAL_PREPARE = reference.prepare

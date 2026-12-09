@@ -15,7 +15,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal, assert_array_max_ulp
 
 from atlas_tectonics import stress_and_dissipation, TectonicsError
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 
 
 def oracle(eta, tensor):

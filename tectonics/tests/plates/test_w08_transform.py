@@ -8,7 +8,7 @@ import numpy as np
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.planet.geometry import PlanarGeometry
 from atlas_tectonics.materials.materials import MaterialCohort
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.reuse import ExecutionContext
 from atlas_tectonics.plates.transform import (AffineMotionInterval, PreparedAffineMotion,
     PreparedPlanarMaterials, boundary_flux_kg_s, reframe_vectors)

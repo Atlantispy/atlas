@@ -10,7 +10,7 @@ import numpy as np
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.thermal.magmatic_thermodynamics import MagmaticThermodynamics
 from atlas_tectonics.thermal.magmatic_transfer import MagmaticExhaustionError
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.reuse import ExecutionContext
 from atlas_tectonics.subduction.materials import RetirementExhaustionError, SECTION_POLICY
 from atlas_tectonics.history.finite_stock_inventory import (

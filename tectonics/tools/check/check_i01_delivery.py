@@ -24,7 +24,8 @@ from atlas_tectonics.thermal.magmatic_thermodynamics import (
     MagmaticThermodynamics, MagmaticThermalState, invert_enthalpy, reheat)
 from atlas_tectonics.thermal.magmatic_emplacement import (
     MagmaticPayload, EmplacementTarget, emplace_magma, accounting_entries)
-from atlas_tectonics.integration.resources import WorkBudget, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget
 
 POLICY = {"relative_tolerance": 1e-12, "max_components": 64,
           "max_cells": 64, "work_bytes": 131072}

@@ -14,7 +14,7 @@ from atlas_tectonics.regional.execution import (PreparedRegionalStokes2D,
     RegionalMechanicsScales, RegionalReferencePressure)
 from atlas_tectonics.regional.strength import (DryStrengthProfile, evaluate_dry_strength,
     solve_regional_strength, _vertices)
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 
 MEASUREMENTS = []
 

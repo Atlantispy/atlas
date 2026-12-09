@@ -25,7 +25,7 @@ from atlas_tectonics.integration import material as M     # noqa: E402
 from atlas_tectonics.integration import ports as P        # noqa: E402
 from atlas_tectonics.integration import properties as R   # noqa: E402
 from atlas_tectonics.integration.coupling import strength as G     # noqa: E402
-from atlas_tectonics.integration.resources import WorkBudget   # noqa: E402
+from atlas_shared.execution.budgets import WorkBudget   # noqa: E402
 from atlas_tectonics.integration import transfer as T     # noqa: E402
 
 

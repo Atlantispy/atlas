@@ -33,7 +33,8 @@ from scipy.spatial import Delaunay, QhullError
 
 from atlas_tectonics._validation import TectonicsError, scalar, input_shape, read_array
 from atlas_tectonics._validation import frozen_asarray
-from atlas_tectonics.integration.resources import WorkBudget, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import check_event_or_callable
 
 

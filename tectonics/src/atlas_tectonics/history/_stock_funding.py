@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 import weakref
 
-from atlas_tectonics.integration.resources import _ResizableLease
+from atlas_shared.execution.budgets import _ResizableLease
 
 
 GRAPH = 626688

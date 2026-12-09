@@ -11,7 +11,7 @@ import numpy as np
 from atlas_tectonics.thermal.magmatic_transfer import MagmaticInventory, PreparedMagmaticTransfer
 from atlas_tectonics.thermal.magmatic_thermodynamics import MagmaticThermodynamics, invert_enthalpy
 from atlas_tectonics.thermal.magmatic_emplacement import EmplacementTarget, emplace_magma, accounting_entries
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 
 
 def inputs(owner):

@@ -98,7 +98,8 @@ from atlas_tectonics.materials.materials import _name
 from atlas_tectonics.materials.materials import _json as _material_json
 from atlas_tectonics.planet.parameters import PlateCoolingParameters, ThermalParameters
 from atlas_tectonics.plates.cooling import finite_plate_temperature
-from atlas_tectonics.integration.resources import MemoryLimitError, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.planet.spherical_geometry import SphericalChart
 
 

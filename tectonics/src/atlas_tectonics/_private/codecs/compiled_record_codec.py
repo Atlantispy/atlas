@@ -35,7 +35,7 @@ from atlas_tectonics._private.codecs.compact_contracts import (
 )
 from atlas_tectonics._private.codecs.record_views import CompactRecord
 from atlas_tectonics._private.integration import width_gate as WG
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 
 _EMPTY_F64 = np.empty(0, dtype='<f8')
 _EMPTY_F64.flags.writeable = False

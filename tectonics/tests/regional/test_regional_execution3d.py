@@ -20,7 +20,7 @@ from atlas_tectonics.regional import execution3d as regional_execution3d
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.regional.execution import RegionalMechanicsScales
 from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D, SIDES
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 
 
 def pattern():
@@ -598,7 +598,7 @@ import gc, json
 from tectonics.tests.regional.test_regional_execution3d import _process_memory as process_memory
 from atlas_tectonics.regional.execution import RegionalMechanicsScales
 from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D, SIDES
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 def run(cells, budget):
     with PreparedRegionalStokes3D(cells, (1., 1., 1.), 2., {s: ('velocity',)*3 for s in SIDES},
             scales=RegionalMechanicsScales(1., 1.), reference_viscosity_pa_s=2., frame_id='f', vertical_datum='d',

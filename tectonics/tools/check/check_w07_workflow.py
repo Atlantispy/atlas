@@ -66,7 +66,7 @@ def thermal_reference(nz, steps):
     constant, testing the assembled space/time discretisation together.
     """
     import numpy as np
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     from tests.integration.test_w07_workflow import make_workflow_fixture
     duration = .02/(3./2000.)
     owner = WorkBudget(128*1024**2)
@@ -99,7 +99,7 @@ def thermal_reference(nz, steps):
 
 
 def recovery_timing():
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     from tests.integration.test_w07_workflow import make_workflow_fixture, open_store
     from threadpoolctl import threadpool_info
     rows = []

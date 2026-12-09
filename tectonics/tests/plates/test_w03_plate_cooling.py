@@ -16,7 +16,7 @@ from atlas_tectonics import (ThermalParameters, PlateCoolingParameters, Tectonic
     finite_plate_temperature, half_space_temperature, plate_cooling_heat,
     plate_cooling_columns, CoolingHistory, GeologicalCase)
 from atlas_tectonics.planet.parameters import identity
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.reuse import cached_plate_temperature, CachePolicy, ReuseController
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 from tests.planet.test_w01_geological_description import ingredients

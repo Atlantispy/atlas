@@ -12,7 +12,7 @@ from numpy.testing import assert_array_equal,assert_allclose
 from atlas_tectonics import (ThermalBoundary2D,ThermochemicalProblem,ThermochemicalPolicy,
     ThermochemicalState,PreparedThermochemical2D,PrescribedMACVelocity,ThermochemicalStep,
     save_thermochemical_state,load_thermochemical_state,TectonicsError)
-from atlas_tectonics.integration.resources import WorkBudget,MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits
 from atlas_tectonics.thermal import thermochemical,thermochemical_execution as tx
 from tests.fixtures.thermochemical_fixtures import problem,initial,rest,circulation

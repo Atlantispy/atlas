@@ -10,7 +10,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics._private.codecs.content_cache import create_retained_scope
 from atlas_tectonics._private.codecs.interval_store_set import IntervalStoreSet
 from atlas_tectonics._private.codecs.record_tables import RecordCodec, canonical

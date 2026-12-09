@@ -433,7 +433,7 @@ def _shared_bytes(value, renderers=None, *, budget=None):
             from atlas_tectonics._private.codecs import record_tables as T
             limit = min(size, T.CHUNK)
             if limit >= 256:
-                from atlas_tectonics.integration import resources as R
+                from atlas_shared.execution import budgets as R
                 run_budget = record.scope.run_budget
                 budgets = (run_budget,) if budget is None or budget is run_budget else (run_budget, budget)
                 out_need = 2 * size + 4096

@@ -14,7 +14,7 @@ import weakref
 import numpy as np
 
 from atlas_tectonics._validation import frozen, read_array
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.subduction.mesh import basis, quadrature
 from atlas_tectonics.integration.resources import check_event_or_callable
 

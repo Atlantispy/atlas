@@ -11,7 +11,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from atlas_tectonics import (BoussinesqMaterial, DiffusiveScales, PreparedStokes2D,
     PreparedThermochemical2D, StokesBox2D, ThermochemicalProblem, ThermochemicalState,
     ThermalBoundary2D, ThermochemicalPolicy, reference_rheology)
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.mechanics.stokes import _MACOperator, _SeparableVelocityInverse
 from atlas_tectonics.thermal.thermochemical_execution import _courant_arrays
 from tests.fixtures.stokes_fixtures import analytic, request, unit_box, unit_scales

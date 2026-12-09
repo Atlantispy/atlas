@@ -19,7 +19,7 @@ from atlas_tectonics.integration.coupling import pressure_coupling as C
 from . import volume as V, volume_overlap as O
 from . import wall_measures as W
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import canonical_json
 
 

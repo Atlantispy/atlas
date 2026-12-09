@@ -16,7 +16,8 @@ import numpy as np
 from atlas_tectonics._validation import TectonicsError, input_shape, snapshot, read_array, frozen, scalar
 from atlas_tectonics._validation import banded_solvers
 from atlas_tectonics.regional.regional import RegionalGrid1D
-from atlas_tectonics.integration.resources import select_budget, reserve_budgets
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import reserve_budgets
 from atlas_tectonics.integration.resources import check_event
 from atlas_tectonics.integration.resources import canonical_json as _json
 

@@ -25,7 +25,7 @@ sys.dont_write_bytecode=True
 sys.path[:0]=[str(ROOT/'src'),str(ROOT/'tools')]
 import numpy as np
 import atlas_tectonics as atlas
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits
 from atlas_tectonics.thermal.convection_benchmark import _METRICS
 from tectonics.tools.run.run_convection_r4_4 import encode,digest,safe_path,source_record,read_receipts,atomic_new,input_identities,read_scientific_inputs

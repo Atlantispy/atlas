@@ -17,7 +17,7 @@ import weakref
 import numpy as np
 
 from atlas_shared.errors import AtlasError
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics._private.codecs.compact_contracts import ContractError, LogicalIdentity
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec, OwnedStream, VerifiedCacheKey, get_content_cache
 from atlas_tectonics._private.codecs import record_tables as T

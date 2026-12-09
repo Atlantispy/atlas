@@ -74,7 +74,7 @@ def main():
     import scipy
     import shapely
     from atlas_tectonics import MaterialBoundary, PreparedRegionalWorkflow
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, help='write evidence exclusively; refuses an existing file')
     args = parser.parse_args()

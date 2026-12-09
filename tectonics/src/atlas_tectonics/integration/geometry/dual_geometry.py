@@ -549,7 +549,7 @@ def select_geometry(record, *, budget, preferred_starts=None, physical_surfaces=
     from atlas_tectonics.integration.coupling import spatial_ale as A
     from . import volume_bounds as B
     from atlas_tectonics.integration.coupling.regional_inventory import _width
-    from atlas_tectonics.integration.coupling.spatial_transport import _workspace
+    from atlas_shared.execution.budgets import _workspace
 
     rows, faces = record['cells'], record['face_intervals']
     keys = [r['cell_id'] for r in rows]
@@ -882,7 +882,7 @@ def cached_initial_component(support, cell_id, *, relative_error, absolute_width
     from . import differential_geometry as G
     from . import volume as V
     from . import wall_measures as W
-    from atlas_tectonics.integration.resources import WorkBudget
+    from atlas_shared.execution.budgets import WorkBudget
     from atlas_tectonics.integration.reuse import ExecutionContext
     from atlas_tectonics.codecs.storage import ArrayStore
 

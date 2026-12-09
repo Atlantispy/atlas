@@ -32,7 +32,7 @@ from atlas_tectonics import (PlanarGeometry as PG, SphericalGeometry as SG,
     SphericalChart, SphericalFrame, BoundaryRegion as Region, BoundaryNetwork,
     build_boundary_network as build, save_boundary_network, load_boundary_network,
     GeometryError, GeometryLimits, boundary_motion, Rotation, rigid_velocity)
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits,StoreError
 
 ROOT = Path(__file__).resolve().parents[2]

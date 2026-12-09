@@ -15,7 +15,7 @@ import sys
 import threading
 
 from atlas_tectonics.integration.geometry import volume_overlap as O
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 
 _ZERO, _ONE, _HALF, _THIRD, _QUARTER, _MINUS_QUARTER = Q(0), Q(1), Q(1, 2), Q(1, 3), Q(1, 4), Q(-1, 4)
 _ZERO_PAIR = (_ZERO, _ZERO)

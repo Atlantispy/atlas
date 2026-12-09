@@ -13,7 +13,7 @@ from atlas_tectonics.mechanics.column_loads import (
     LoadSupport, LoadPhase, ColumnLoadState, column_load_change,
 )
 from atlas_tectonics.materials.constitutive import BoussinesqMaterial
-from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 
 
 SOURCE = 'authored analytic fixture; arbitrary SI values, not Earth defaults'

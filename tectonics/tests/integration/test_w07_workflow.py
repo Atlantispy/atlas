@@ -24,7 +24,7 @@ from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot, Regio
 from atlas_tectonics.regional.geology import bind_regional_geology
 from atlas_tectonics.regional.strength import DryStrengthProfile
 from atlas_tectonics.regional.transport import HeatBoundary
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.codecs.storage import ArrayStore, Compression, StoreError, StoreLimits
 from atlas_tectonics.planet.surface_geometry import cell_volume_and_flux
 from atlas_tectonics.integration.workflows.regional_mechanics_workflow import PreparedW07Workflow, W07BoundaryMotion

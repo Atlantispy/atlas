@@ -19,7 +19,7 @@ import sys
 
 from atlas_tectonics._private.integration.heat import gmp_resources as R
 from atlas_tectonics.regional.multigrid3d import _native_factor_bytes
-from atlas_tectonics.integration.resources import MemoryLimitError
+from atlas_shared.execution.budgets import MemoryLimitError
 
 INT32_MAX = (1 << 31)-1
 MIB = 1 << 20

@@ -20,7 +20,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
 
 from atlas_tectonics.mechanics.evolving_flexure import PreparedEvolvingW04Support
-from atlas_tectonics.integration.resources import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.codecs.storage import ArrayStore
 from atlas_tectonics.history.tectonic_history import PreparedTectonicHistory
 from tests.mechanics.test_evolving_flexure import PERIODIC, datum, supplied

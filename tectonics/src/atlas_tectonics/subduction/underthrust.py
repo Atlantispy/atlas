@@ -24,7 +24,8 @@ from atlas_tectonics.planet.geometry import (PlanarGeometry, GeometryError, _lim
                        _check_cancel, _validate_shape, geometry_runtime)
 from atlas_tectonics.materials.materials import MaterialCohort, _json
 from atlas_tectonics.history.planar_exchange import _area_shape
-from atlas_tectonics.integration.resources import WorkBudget, select_budget
+from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import record_id
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 from atlas_tectonics.plates.deformation_network import _check_parcel_overlap

@@ -11,7 +11,7 @@ import numpy as np
 
 from atlas_tectonics.plates.deformation_network import NodalMotionInterval, PreparedDeformationNetwork
 from atlas_tectonics.planet.geometry import GeometryError, GeometryLimits
-from atlas_tectonics.integration.resources import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 
 
 def mesh():
