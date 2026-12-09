@@ -325,7 +325,7 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
     ordinary = base is None and lineage is not None
     selected_ale = selected_ale_policy(ale_policy, ordinary=ordinary, worker_selection=worker_selection)
     if not ordinary:
-        from atlas_tectonics._private import private_heat_original_joined_r6 as joined
+        from atlas_tectonics._private.integration.heat import prepared_joined_control as joined
         # Fail before any physical work, never after hours of geometry.
         _require('endpoint_checkpoints' in inspect.signature(joined._advance_current_interval).parameters,
                  'composed joined helper with an explicit completed-query owner is required')

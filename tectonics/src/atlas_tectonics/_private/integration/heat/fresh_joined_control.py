@@ -29,9 +29,9 @@ from hashlib import sha256 as _sha256
 from pathlib import Path as _Path
 
 _HERE = _Path(__file__).resolve().parent
-_SOURCE = _HERE / 'integration/runtime_joined_control.py'
-_ACCOUNTS_SOURCE = _HERE / 'integration/runtime_global_accounts.py'
-_PUBLIC_ACCOUNTS_SOURCE = _HERE.parent / 'integration/coupling/regional_workflow.py'
+_SOURCE = _HERE.parent / 'runtime_joined_control.py'
+_ACCOUNTS_SOURCE = _HERE.parent / 'runtime_global_accounts.py'
+_PUBLIC_ACCOUNTS_SOURCE = _HERE.parents[2] / 'integration/coupling/regional_workflow.py'
 _REPEAT = '''                    try:
                         repeated = owner.transport(spatial_state, source, solution.graph,
                                                    finite_exchanges=exchanges).result
