@@ -190,14 +190,15 @@ class ThermalSpanCap(unittest.TestCase):
         with self.assertRaises(MemoryLimitError):
             self.capped(((Q(0), Q(1)),), Q(1, 10**9), WorkBudget(1 << 20))
         # Wide endpoints: the charge covers every new knot's own size, not each gap's ends once.
-        tiny = Q(1, 2**32768)
-        budget = WorkBudget(1 << 30)
-        with MESH.B._Arena(budget) as arena:
-            before = budget.reserved_bytes
-            out = MESH._capped_spans(((tiny, 1 + tiny),), Q(1, 1000), arena)
-            charged = budget.reserved_bytes - before
-        self.assertEqual(len(out[0]), 1001)
-        self.assertGreaterEqual(charged, MESH.V._keep_bytes(out[0][1:-1], 2 * 999))
+        for a, b in ((Q(1, 2**32768), 1 + Q(1, 2**32768)), (Q(1, 2**32768), 1 + Q(1, 3**20673))):
+            budget = WorkBudget(1 << 30)
+            with self.subTest(coprime=a.denominator != b.denominator), MESH.B._Arena(budget) as arena:
+                before = budget.reserved_bytes
+                out = MESH._capped_spans(((a, b),), Q(1, 1000), arena)
+                charged = budget.reserved_bytes - before
+            ratio = (b - a) * 1000
+            self.assertEqual(len(out[0]) - 1, -(-ratio.numerator // ratio.denominator))
+            self.assertGreaterEqual(charged, MESH.V._keep_bytes(out[0][1:-1], 2 * (len(out[0]) - 2)))
 
     def test_the_public_entry_validates_the_cap_once(self):
         self.assertIsNone(MESH._thermal_span(None, 0, object()))

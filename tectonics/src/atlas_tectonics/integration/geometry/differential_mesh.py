@@ -462,13 +462,15 @@ def _capped_spans(lines, span, arena):
             ratio = (b-a)/span
             row.append(-(-ratio.numerator//ratio.denominator))
         parts.append(row)
-    # Each added knot a+(b-a)k/n is no wider than a, b and n twice together; charge every one before making any.
+    # a+(b-a)k/n = ((n-k)p_a q_b + k p_b q_a)/(q_a q_b n) is no wider than a, b, the larger denominator and n
+    # twice (with a carry bit each); charge every added knot before making any.
     added = payload = 0
     for axis, row in zip(lines, parts, strict=True):
         for (a, b), n in zip(pairwise(axis), row, strict=True):
             if n > 1:
                 added += n-1
-                payload += (n-1)*sum((V._bits(q)+7)//8 for q in (a, b, Q(n), Q(n)))
+                payload += (n-1)*((V._bits(a)+V._bits(b)+max(a.denominator.bit_length(), b.denominator.bit_length())
+                                   + 2*(n.bit_length()+1)+7)//8)
     arena._retain(V._accounting.keep_bytes_from_payload(added, payload, 2*added))
     capped = []
     for axis, row in zip(lines, parts, strict=True):

@@ -1,10 +1,12 @@
 """Pose-rounding enclosure and width bounds, coaxial axis preservation, and differential mesh deviation enclosure."""
 from fractions import Fraction as Q
+import gc
 from hashlib import sha256
 from types import SimpleNamespace
 import unittest
 
 from atlas_tectonics._private.codecs import partition_tables as P
+from atlas_tectonics._private.codecs.content_cache import create_retained_scope
 from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration.coupling import exterior_mesh as E
 from atlas_tectonics.integration.coupling import spatial_pressure as SP
@@ -212,6 +214,19 @@ class PoseRoundingWidthTests(unittest.TestCase):
         capped = H.build_differential_mesh(funding, bounds, (support,), max_thermal_span_m=Q(1, 2), **options).record()
         self.assertNotIn('max_thermal_span_m', plain)
         self.assertEqual(W._decode(capped['max_thermal_span_m']), Q(1, 2))
+        # The compact route keeps the cap in its packed header and the refined lines in its legacy record.
+        scope = create_retained_scope(budget, process_epoch='thermal-span-cap-test')
+        try:
+            compact = H.build_differential_mesh(funding, bounds, (support,), max_thermal_span_m=Q(1, 2),
+                                                compact_context={'scope': scope}, **options)
+            self.assertEqual(W._decode(compact.header().value['max_thermal_span_m']), Q(1, 2))
+            exported = compact.legacy_record()
+            self.assertEqual(exported.value['thermal_shared_lines'], capped['thermal_shared_lines'])
+            self.assertEqual(exported.value, capped)
+            del exported, compact
+        finally:
+            gc.collect()
+            scope.close()
         for before, after in zip(plain['thermal_shared_lines'], capped['thermal_shared_lines'], strict=True):
             before, after = set(map(W._decode, before)), sorted(map(W._decode, after))
             self.assertTrue(before <= set(after))
