@@ -161,6 +161,7 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Select or execute a worker policy | [`ExecutionPolicy`, `KernelExecutor`](../tectonics/src/atlas_tectonics/integration/parallel/execution.py) |
 | Hold a parallel session across batches | [`BatchParallelSession`](../tectonics/src/atlas_tectonics/integration/parallel/dispatch.py) |
 | Resume a completed endpoint query | [`EndpointCheckpoints`](../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py) |
+| Charge an existing object at the blocks it owns, not a worst-case estimate | [`own_bytes`, `supported`, `refused_bytes`](../shared/src/atlas_shared/exact/counted_blocks.py) |
 | Decide a side or orientation with filtered predicates | [`orientation2d`, `plane_side`](../shared/src/atlas_shared/exact/filtered_predicates.py) |
 | Compute deterministic three-vector dot products, norms and chart transforms | [`_dot3`, `_dots3`, `_norm3`, `_transform3`](../tectonics/src/atlas_tectonics/planet/spherical_geometry.py) |
 | Compute paired heat dot products | [`pair_dots`](../tectonics/src/atlas_tectonics/_private/integration/heat/compiled_dot.py) |

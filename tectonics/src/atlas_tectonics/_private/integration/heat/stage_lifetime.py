@@ -35,7 +35,7 @@ from fractions import Fraction
 import sys
 from typing import cast
 
-from atlas_tectonics._private.integration.heat import counted_blocks as COUNT
+from atlas_shared.exact import counted_blocks as COUNT
 from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 from atlas_tectonics._private.integration.heat import owned_interval_assessment as A
 from atlas_tectonics._private.integration.heat import geometry_inventory as GEOMETRY

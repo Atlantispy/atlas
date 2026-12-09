@@ -547,7 +547,7 @@ def _shared_base(prepared):
 
 def _shared_base_bytes(base, kernel):
     """Conservative object-byte bound for a held shared base snapshot."""
-    from atlas_tectonics._private.integration.heat import counted_blocks as COUNT
+    from atlas_shared.exact import counted_blocks as COUNT
     total, pending, seen_ids = 4096, [base], set()
     G = kernel.G
     pad = None if COUNT.supported(G) else COUNT.padding()

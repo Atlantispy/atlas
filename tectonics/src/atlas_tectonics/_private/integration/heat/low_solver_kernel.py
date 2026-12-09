@@ -49,7 +49,7 @@ from atlas_tectonics._private.integration.heat import decimal_inventory as INVEN
 from atlas_tectonics._private.integration.heat import endpoint_assembly_inventory as ENDPOINT_INVENTORY
 from atlas_tectonics._private.integration.heat import finish_arithmetic as A
 from atlas_tectonics._private.integration.heat import low_ledger_inventory as LEDGER_INVENTORY
-from atlas_tectonics._private.integration.heat import counted_blocks as COUNT
+from atlas_shared.exact import counted_blocks as COUNT
 
 PUBLIC_GLOBAL_GATE = Q(1, 10**11)
 

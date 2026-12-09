@@ -30,7 +30,7 @@ import sys
 from typing import cast
 
 from atlas_tectonics._private.integration.heat import certification_resources as I
-from atlas_tectonics._private.integration.heat import counted_blocks as COUNT
+from atlas_shared.exact import counted_blocks as COUNT
 from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 
 

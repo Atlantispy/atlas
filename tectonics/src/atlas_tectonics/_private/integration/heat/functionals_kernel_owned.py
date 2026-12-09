@@ -34,7 +34,7 @@ from typing import cast
 
 from atlas_tectonics._private.integration.heat import functionals_kernel as F
 from atlas_tectonics._private.integration.heat import certification_resources as I
-from atlas_tectonics._private.integration.heat import counted_blocks as COUNT
+from atlas_shared.exact import counted_blocks as COUNT
 from atlas_tectonics._private.integration.heat import exact_growth as E
 from atlas_tectonics._private.integration.heat import support_basis_resources as B
 from atlas_tectonics._private.integration.heat import polygon_moment_inventory as MOMENT
