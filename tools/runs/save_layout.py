@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from atlas_shared.execution.run_layout import module_directory, new_attempt
+from atlas_shared.execution.world_spec import validate_world_spec
 from runs import iv1_chain as chain
 
 
@@ -34,6 +35,7 @@ def prepare(config_path, config_pin, save_root, run_id=None):
     config, _ = chain.load_config(config_path, config_pin)
     binding = config['profile']
     profile, _ = chain.read_json(binding['path'], binding['sha256'])
+    validate_world_spec(profile.get('world'))
     continuing = config['resume_from'] is not None or config['continuation'] or 'adopted_interval_one_sha256' in config
     if continuing and run_id is None:
         raise ValueError('select the existing run ID to resume')

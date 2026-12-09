@@ -61,6 +61,11 @@ opt-in profiling. Nothing here imports a domain package.
 - `open_run_log`, `RunLog`: the optional `run.log` journal of JSON event lines.
 - `emit(level, message)` writes to the active journal in its owning process. When the process has no active journal of its own, diagnostics go to stderr, which the chain captures per step.
 
+[`world_spec.py`](../src/atlas_shared/execution/world_spec.py): the settings of a run profile's optional `world` block
+
+- `validate_world_spec(raw)`: the selected world with omitted lengths and depths filled in; `None` and the fixture block select `FIXTURE`. Refuses unknown keys, out-of-range numbers, plate counts other than 2 and 3, `seeded-plate-layout`, and a `boundary_classification_rule` that does not match the plate count (`RULES`).
+- `is_seeded(world)`, `WorldSpecError`: whether a validated world is seeded, and the refusal (a `ValueError`).
+
 [`profiling.py`](../src/atlas_shared/execution/profiling.py) and [`profile_reports.py`](../src/atlas_shared/execution/profile_reports.py)
 
 - `collect`, `checkpoint`, `inclusive_timing`, `Recorder`: opt-in stage timing at existing checkpoints.
@@ -80,6 +85,9 @@ opt-in profiling. Nothing here imports a domain package.
 - [`selection.py`](../../tectonics/src/atlas_tectonics/integration/parallel/selection.py) schedules worker batches;
   [`iv1_chain.py`](../../tools/runs/iv1_chain.py) opens the run journal.
 - Fresh interval, restart, compact-store and partition-routing callers use `emit` for human-readable diagnostics.
+- [`save_layout.py`](../../tools/runs/save_layout.py) checks `world` before it creates a save, and
+  [`run_fresh_interval.py`](../../tectonics/src/atlas_tectonics/_private/integration/run_fresh_interval.py) again when it reads the pinned profile.
+  Checks that need the generated world stay in tectonics: `seeded_physical_source` and `world_preflight`.
 - [`interval_admission.py`](../../tectonics/src/atlas_tectonics/_private/integration/interval_admission.py), [`interval_catalog.py`](../../tectonics/src/atlas_tectonics/_private/codecs/interval_catalog.py), [`interval_store_set.py`](../../tectonics/src/atlas_tectonics/_private/codecs/interval_store_set.py), [`reopen_fresh_restart.py`](../../tectonics/src/atlas_tectonics/_private/integration/reopen_fresh_restart.py), [`run_fresh_interval.py`](../../tectonics/src/atlas_tectonics/_private/integration/run_fresh_interval.py), [`continuation_guard.py`](../../tectonics/src/atlas_tectonics/_private/integration/heat/continuation_guard.py), [`door.py`](../../tectonics/src/atlas_tectonics/_private/integration/heat/door.py), [`dispatch.py`](../../tectonics/src/atlas_tectonics/integration/parallel/dispatch.py), [`profile.py`](../../tectonics/src/atlas_tectonics/integration/parallel/profile.py), [`wall_measures.py`](../../tectonics/src/atlas_tectonics/integration/geometry/wall_measures.py) and [`profiling.py`](../src/atlas_shared/execution/profiling.py) use `atomic_write`, `replace_with_retry`, `flush_file`, `durable_replace`, `durable_move` and `ordinary_path`.
 
 ## Invariants and limits

@@ -16,11 +16,13 @@ CONSTRAINT_SOURCE = ('original coaxial verification family: independent A axial 
                      'shared B/C axial rate required by their carrierless transform')
 
 
-def original_coaxial_basis(network, pair):
-    if set(network.plate_ids) != {'A', 'B', 'C'} or set(pair) != {'A', 'B'}:
+def original_coaxial_basis(network, pair, plates=('A', 'B', 'C')):
+    """``plates`` is (west of the trench, east of the trench, far): the fixture's A, B, C or a seeded world's."""
+    west, east, far = plates
+    if set(network.plate_ids) != set(plates) or set(pair) != {west, east}:
         raise ValueError('original A/B/C control and actual A/B native pair required')
-    expected = {frozenset(('B', 'C')): 'transform', frozenset(('C', 'A')): 'ridge',
-                frozenset(('A', 'B')): 'trench'}
+    expected = {frozenset((east, far)): 'transform', frozenset((far, west)): 'ridge',
+                frozenset((west, east)): 'trench'}
     if (len(network.boundaries) != 3 or
             any(expected.get(frozenset((b.left_plate_id, b.right_plate_id))) != b.kind or
                 (b.kind == 'transform' and b.carrier_side is not None) for b in network.boundaries)):
@@ -29,7 +31,7 @@ def original_coaxial_basis(network, pair):
     pair_basis[2, 0] = pair_basis[5, 1] = 1.
     global_basis = np.zeros((3*len(network.plate_ids), 2))
     for i, plate in enumerate(network.plate_ids):
-        global_basis[3*i+2, pair.index('A' if plate == 'A' else 'B')] = 1.
+        global_basis[3*i+2, pair.index(west if plate == west else east)] = 1.
     return pair_basis, global_basis
 
 
@@ -96,16 +98,27 @@ class ForceControl:
     The original control is unchanged. The second control has only tangential
     equatorial motion: its stream scale is transport through a Cartesian cut,
     not a fictitious normal sweep of the transform boundary.
+
+    The seeded families carry their world: ``plates`` names (west, east, far) of a 3-plate world or
+    (north, south) of a 2-plate one, and ``shell`` is (radius, top depth, bottom depth, box y length,
+    box base radius, box top radius) in metres.
     """
     family: str
+    plates: tuple = ('A', 'B', 'C')
+    shell: tuple = (10., 0., 3., 1., 8., 9.)
 
     def __post_init__(self):
-        if self.family not in ('original-coaxial', 'equatorial-transform', 'far-field-actuated-coaxial'):
+        if self.family not in ('original-coaxial', 'equatorial-transform', 'far-field-actuated-coaxial',
+                               'seeded-coaxial', 'seeded-transform'):
             raise ValueError('a predeclared verification family is required')
 
     @property
     def coaxial(self):
-        return self.family in ('original-coaxial', 'far-field-actuated-coaxial')
+        return self.family in ('original-coaxial', 'far-field-actuated-coaxial', 'seeded-coaxial')
+
+    @property
+    def _hemispheres(self):
+        return self.plates if self.family == 'seeded-transform' else ('north', 'south')
 
     @property
     def constraint_source(self):
@@ -165,15 +178,16 @@ class ForceControl:
     def boundary(self, network):
         if self.coaxial:
             boundary = next(b for b in network.boundaries
-                            if {b.left_plate_id, b.right_plate_id} == {'A', 'B'})
-            original_coaxial_basis(network, (boundary.left_plate_id, boundary.right_plate_id))
+                            if {b.left_plate_id, b.right_plate_id} == set(self.plates[:2]))
+            original_coaxial_basis(network, (boundary.left_plate_id, boundary.right_plate_id), self.plates)
             return boundary
-        if set(network.plate_ids) != {'north', 'south'} or len(network.boundaries) != 1:
+        north, south = self._hemispheres
+        if set(network.plate_ids) != {north, south} or len(network.boundaries) != 1:
             raise ValueError('the declared two-hemisphere transform is required')
         boundary = network.boundaries[0]
         carrier = {'left': boundary.left_plate_id, 'right': boundary.right_plate_id}.get(boundary.carrier_side)
         if (boundary.kind != 'transform' or not boundary.closed or
-                {boundary.left_plate_id, boundary.right_plate_id} != {'north', 'south'} or carrier != 'north'):
+                {boundary.left_plate_id, boundary.right_plate_id} != {north, south} or carrier != north):
             raise ValueError('the equatorial transform and actual north carrier must remain unchanged')
         return boundary
 
@@ -182,7 +196,7 @@ class ForceControl:
         if tuple(pair) != (boundary.left_plate_id, boundary.right_plate_id):
             raise ValueError('basis row owners must follow the actual boundary sides')
         if self.coaxial:
-            return original_coaxial_basis(network, pair)
+            return original_coaxial_basis(network, pair, self.plates)
         pair_basis = np.zeros((6, 2))
         pair_basis[2, 0] = pair_basis[5, 1] = 1.
         global_basis = np.zeros((3*len(network.plate_ids), 2))
@@ -193,7 +207,7 @@ class ForceControl:
     def torques(self, network):
         boundary = self.boundary(network)
         positive, negative = ((boundary.left_plate_id, boundary.right_plate_id)
-                              if self.coaxial else ('north', 'south'))
+                              if self.coaxial else self._hemispheres)
         magnitude = float(ACTUATOR_TORQUE_N_M) if self.family == 'far-field-actuated-coaxial' else .01
         return {p: (0., 0., magnitude if p == positive else (-magnitude if p == negative else 0.))
                 for p in network.plate_ids}
@@ -220,9 +234,10 @@ class ForceControl:
 
     def validate_case(self, case):
         self.boundary(case['source'][0].network)
-        if self.family == 'equatorial-transform':
+        if not self.coaxial:
             if case['supplies'] or case['sinks'] or case['birth_columns']:
                 raise ValueError('the transform control has no ridge birth or trench sink')
+        if self.family == 'equatorial-transform':
             cells = case['collar'].cell_geometries()
             vertices = [v for cell in cells for v in cell.vertices_m]
             bounds = tuple(tuple(f(v[j] for v in vertices) for j in range(3)) for f in (min, max))
@@ -244,13 +259,15 @@ class ForceControl:
                        for b in list(rates.values())[i+1:] if a[2] != b[2]]
         if not differences:
             raise ValueError('common rigid motion cannot replace differential motion')
+        radius, top, bottom, length_y, low, high = map(Q, self.shell)
         if self.coaxial:
-            if set(rates) != {'A', 'B', 'C'}:
+            if set(rates) != set(self.plates):
                 raise ValueError('original source owners are required')
-            return 2*min(differences)*dt*(Q(10)**3-Q(7)**3)/3
-        if set(rates) != {'north', 'south'}:
+            return 2*min(differences)*dt*((radius-top)**3-(radius-bottom)**3)/3
+        north, south = self._hemispheres
+        if set(rates) != {north, south}:
             raise ValueError('both actual transform owners are required')
-        return Q(17, 4)*abs(rates['north'][2]-rates['south'][2])*dt
+        return length_y*(high**2-low**2)/4*abs(rates[north][2]-rates[south][2])*dt
 
 
 ORIGINAL_CONTROL = ForceControl('original-coaxial')

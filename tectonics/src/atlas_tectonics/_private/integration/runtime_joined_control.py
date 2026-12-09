@@ -63,8 +63,8 @@ def stream_allowance(partition, interval, native_cells, *, force_control=ORIGINA
     bound on ALL directed queries, never an observed error or coarse volume.
     """
     record = interval.record()
-    if W._decode(record['radius_m']) != 10:
-        raise ValueError('the analytical shell belongs to the original ten-metre fixture')
+    if W._decode(record['radius_m']) != Q(force_control.shell[0]):
+        raise ValueError("the analytical shell belongs to the control's declared world")
     rates = {p: tuple(map(W._decode, row)) for p, row in record['plate_angular_velocity_rad_s'].items()}
     count, pair_sum = G.partition_stream_query_counts(partition)
     queries = 2*(6*count+pair_sum+6*native_cells)
@@ -269,6 +269,7 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
             raise
         finite = owner._finite.restore(owner._bound(spatial_state)['finite_stock_state'])
         radius = Q(sphere.network.sphere.radius_m)
+        volume_error = case.get('ale_volume_error_m3', 32*radius**3)  # a seeded world's shell-scaled bound
         folder = os.environ.get('ATLAS_FOCUSED_ARTIFACT_DIR')
         # Save the small converged-force/source audit BEFORE the expensive ALE
         # operation. This is an unpublished same-parent proposal, not a saved
@@ -294,7 +295,7 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
             with nullcontext() if compute_context is None else compute_context():
                 bounds = G.enclose_differential_ale(partition, interval, funding, collar, source,
                     native_measures=measured, native_projection=projection, native_directed_volumes=directed,
-                    finite_stock_state=finite, max_volume_error_m3=32*radius**3,
+                    finite_stock_state=finite, max_volume_error_m3=volume_error,
                     max_stream_error_m3=width, max_leaves=ale_leaf_limit,
                     max_native_mask_leaves=native_mask_leaf_limit, budget=budget, parallel=ale_parallel)
         except Exception as error:
@@ -318,7 +319,7 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
                     count, size = capture_ale_replay(Path(folder)/('ale-replay-inputs-%02d.jsonl.gz' %
                         (before_head['intervals']+1)), partition=partition, interval=interval,
                         native=measured, projection=projection, directed=directed,
-                        width=32*radius**3, stream_width=width, max_leaves=ale_leaf_limit,
+                        width=volume_error, stream_width=width, max_leaves=ale_leaf_limit,
                         max_native_mask_leaves=native_mask_leaf_limit, budget=budget)
                     print('ALE replay retained:', count, 'records;', size, 'uncompressed bytes', flush=True)
                 except Exception as capture_error:
@@ -332,7 +333,7 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
         original_trace = driver._lift._trace
         try:
             with T.PreparedDifferentialTrace(original_trace._native, case['volume_map'], interval,
-                    V.RadialLayer(10, 0, 3, budget=budget), network=network, plate_ids=original_trace._plate_ids,
+                    V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget), network=network, plate_ids=original_trace._plate_ids,
                     endpoint=None, open_side='z0', max_moment_width=Q(1, 10**24),
                     max_volume_width=width, max_leaves=final_trace_max_leaves,
                     component_partition=partition, budget=budget) as final_trace:
@@ -364,7 +365,7 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
         # are the thermal cells, as the heat solve requires.
         try:
             mesh = H.build_differential_mesh(funding, bounds, partition.supports, endpoint='end',
-                max_geometry_volume_error_m3=32*radius**3, max_leaves=thermal_max_leaves,
+                max_geometry_volume_error_m3=volume_error, max_leaves=thermal_max_leaves,
                 max_witness_refinements=thermal_witness_refinements,
                 closed_graph=solution.graph, budget=budget)
         except Exception as error:

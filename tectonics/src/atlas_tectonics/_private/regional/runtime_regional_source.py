@@ -1,4 +1,12 @@
 from fractions import Fraction
+import math
+
+import numpy as np
+
+from atlas_shared.errors import AtlasError
+from atlas_tectonics.planet.coordinates import SphericalFrame
+from atlas_tectonics.planet.planetary_generation import (PartitionGenerationError, PlanetPartitionSettings,
+    generate_planetary_partition)
 
 from atlas_tectonics._fixtures.tests import i03_fixtures as F
 
@@ -42,3 +50,142 @@ def physical_map(fixture, budget, **changes):
                   cell_sources=sources, map_source='test:contained-radial-box', budget=budget)
     values.update(changes)
     return O.RegionalVolumeMap(sphere, moving, footprint, **values)
+
+
+# Seeded worlds (design seeded-world-iv-chain-r3 section 4.1): the generator chooses the plate layout; the builder
+# aligns it so the collar box sits at +X across one boundary, then builds the same kind of network as the fixture.
+_BOX_LATITUDES = (-45., -20., 20., 45.)
+_MAX_PANEL_DEG = 40.
+
+
+class SeededWorldRefused(ValueError, AtlasError):
+    """A seeded world that fails a geometry check before any mechanics run."""
+
+
+def _sector_spans(sites):
+    """(pole, [(site, west_deg, east_deg)]) for three Voronoi sites, longitudes about the triple point."""
+    s = np.asarray(sites, dtype=float)
+    pole = np.cross(s[1]-s[0], s[2]-s[0])
+    pole /= np.linalg.norm(pole)
+    if pole @ s[0] < 0:
+        pole = -pole
+    east = np.cross(pole, s[0] if abs(pole @ s[0]) < .9 else (1., 0., 0.))
+    east /= np.linalg.norm(east)
+    north = np.cross(pole, east)
+    # The sites are equidistant from the triple point, so each boundary meridian bisects two site azimuths.
+    azimuth = sorted((math.degrees(math.atan2(p @ north, p @ east)) % 360., i) for i, p in enumerate(s))
+    rows = []
+    for k, (a, i) in enumerate(azimuth):
+        before, after = azimuth[k-1][0], azimuth[(k+1) % 3][0]
+        west = a - ((a-before) % 360.)/2
+        rows.append((i, west, a + ((after-a) % 360.)/2))
+    return rows
+
+
+def _panels(west, east):
+    count = max(1, math.ceil((east-west)/_MAX_PANEL_DEG - 1e-12))
+    return [west + (east-west)*k/count for k in range(count)]
+
+
+def _three_plate_network(atlas, radius):
+    generation = atlas.descriptor()['source_bindings']['partition_generation']
+    ids, sites = generation['site_ids'], generation['site_directions']
+    spans = _sector_spans(sites)
+    # The active meridian is the boundary whose two neighbouring sectors are widest on both sides.
+    widths = {i: east-west for i, west, east in spans}
+    order = [i for i, _, _ in spans]
+    k = max(range(3), key=lambda k: (min(widths[order[k]], widths[order[(k+1) % 3]]), -k))
+    left, right, far = order[k], order[(k+1) % 3], order[(k+2) % 3]
+    lw, rw = widths[left], widths[right]
+    meridians = _panels(-lw, 0.) + _panels(0., rw) + _panels(rw, 360.-lw)
+    owners = ([ids[left]]*len(_panels(-lw, 0.)) + [ids[right]]*len(_panels(0., rw))
+              + [ids[far]]*len(_panels(rw, 360.-lw)))
+    trench, transform = len(_panels(-lw, 0.)), len(_panels(-lw, 0.)) + len(_panels(0., rw))
+    kinds = {0: dict(kind=S.RIDGE, accretion_fraction=.5), trench: dict(kind=S.TRENCH, subducting_side='left'),
+             transform: dict(kind=S.TRANSFORM)}
+    network = F.sector_world(longitudes_deg=tuple(meridians), latitudes_deg=_BOX_LATITUDES, plates=tuple(owners),
+                             kinds=kinds, sphere=F.sphere(radius=radius), time_s=0.)
+    faces = ('s%02d-b01' % (trench-1), 's%02d-b01' % trench)
+    # The box lies across the two panels either side of the trench, so the narrower panel bounds it.
+    return (network, faces, (ids[left], ids[right]), (ids[left], ids[right], ids[far]),
+            math.radians(min(lw/trench, rw/(transform-trench))))
+
+
+def _two_plate_network(atlas, radius):
+    north_id, south_id = atlas.plate_ids
+    d = math.radians
+    vertices = {'pole+': (0., 0., 1.), 'pole-': (0., 0., -1.), 'e1': (0., 1., 0.), 'e2': (-1., 0., 0.),
+                'e3': (0., -1., 0.)}
+    for tag, lon, lat in (('p_se', -20., 0.), ('p_ne', 20., 0.), ('n_se', -20., 20.), ('n_ne', 20., 20.),
+                          ('s_se', -20., -20.), ('s_ne', 20., -20.)):
+        vertices[tag] = (math.cos(d(lat))*math.cos(d(lon)), math.cos(d(lat))*math.sin(d(lon)), math.sin(d(lat)))
+    rings = (('f_n_box', north_id, ('p_se', 'p_ne', 'n_ne', 'n_se')), ('f_n_w', north_id, ('e3', 'p_se', 'n_se', 'pole+')),
+             ('f_n_e', north_id, ('p_ne', 'e1', 'pole+', 'n_ne')), ('f_n_top', north_id, ('n_se', 'n_ne', 'pole+')),
+             ('f_n_back1', north_id, ('e1', 'e2', 'pole+')), ('f_n_back2', north_id, ('e2', 'e3', 'pole+')),
+             ('f_s_box', south_id, ('s_se', 's_ne', 'p_ne', 'p_se')), ('f_s_w', south_id, ('pole-', 's_se', 'p_se', 'e3')),
+             ('f_s_e', south_id, ('s_ne', 'pole-', 'e1', 'p_ne')), ('f_s_bot', south_id, ('s_ne', 's_se', 'pole-')),
+             ('f_s_back1', south_id, ('pole-', 'e2', 'e1')), ('f_s_back2', south_id, ('pole-', 'e3', 'e2')))
+    faces = tuple(S.Face(*ring) for ring in rings)
+    plates = tuple(S.Plate(p, F.IDENTITY) for p in (north_id, south_id))
+    boundary = S.Boundary('boundary-equator', S.TRANSFORM, north_id, south_id, ('p_se', 'p_ne', 'e1', 'e2', 'e3'),
+                          F.origin(), closed=True, carrier_side='left')
+    network = S.build_network(F.sphere(radius=radius), vertices, faces, plates, (boundary,),
+                              epoch_id='seeded-world-epoch', time_s=0.)
+    return network, ('f_s_box', 'f_n_box'), (south_id, north_id), (north_id, south_id), d(20.)
+
+
+def seeded_physical_source(world, budget):
+    """The fixture's source tuple for a validated seeded ``world``, after the checks that need the generated world.
+
+    Returns ``(source, layout)``: ``source`` has ``physical_source``'s shape, and ``layout`` carries the grid,
+    radius, depths, the two plates either side of the box (west/south first), the reservoir depth, and the
+    plates and shell geometry its ForceControl names.
+    """
+    radius, plates = world['radius_m'], world['plate_count']
+    top, bottom = world['depth_range_m']
+    lx, ly, lz = world['lengths_m']
+    nx, ny, nz = world['collar_cells']
+    try:
+        atlas = generate_planetary_partition(SphericalFrame(radius, 'seeded-world-frame'),
+                                             PlanetPartitionSettings(plates, world['seed']), budget=budget)
+    except PartitionGenerationError as error:
+        raise SeededWorldRefused(f"seed {world['seed']} produced no valid {plates}-plate partition: {error}") from None
+    build = _three_plate_network if plates == 3 else _two_plate_network
+    network, faces, pair, control_plates, room = build(atlas, radius)
+    across, along = (lx, ly) if plates == 3 else (ly, lx)
+    half = math.asin(min(1., (across/2)/(radius-bottom)))
+    if not room > half:
+        raise SeededWorldRefused(f"seed {world['seed']} produced a narrow {plates}-plate sector ({room:.6g} rad) "
+                                 f'narrower than the collar box half-span ({half:.6g} rad); reduce lengths_m or choose another seed')
+    if not math.asin(min(1., (along/2)/(radius-bottom))) < math.radians(20.):
+        raise SeededWorldRefused('the collar box is wider than its 40-degree panel; reduce lengths_m')
+    oz = -(top+bottom)/2 - lz/2
+    reserve = Fraction(lz)/nz/4  # r3 section 3: the seeded basal reservoir depth, used for construction too
+    if not (oz - float(reserve) > -bottom and math.hypot(radius+oz+lz, lx/2, ly/2) < radius-top):
+        raise SeededWorldRefused('the collar box and its basal reservoir do not fit inside the radial shell')
+    shell = V.RadialLayer(radius, top, bottom, budget=budget)
+    factor = shell.volume_per_area_m
+    density = 1.1
+    material = F.material(network, phases=('crust',), basis=None,
+        mass_per_area_kg_m2={'crust': float(Fraction(density)*factor)}, thickness_m={'crust': float(factor)})
+    sphere = S.initial_sphere(network, material)
+    records = []
+    for cohort in material.cohorts:
+        temperature = 1.25 if cohort.cohort_id == 'inherited-'+pair[0] else 1.75
+        layer = M.Sublayer('synthetic', 'crust', bottom-top, density, 0., .1, 1., 0., temperature,
+                           temperature, 'test:constant-creep', 0.)
+        records.append(M.CohortRecord(cohort.cohort_id, 'test:physical-profile', 'test:thermal', (layer,),
+            1., None, None, (.3,), M.BondRecord(cohort.cohort_id, False, 'UNKNOWN'),
+            volume_convention=V.PHYSICAL_RADIAL_SHELL, reference_radius_m=radius, radial_depths_m=(top, bottom)))
+    moving = M.declare_moving(sphere, tuple(records), enthalpy_reference_k=1., budget=budget)
+    footprint = B.Footprint('test:regional-owner', faces, 0., 0., 0., top, bottom, '3d')
+    patches = {p.face_id: p for p in sphere.material.support.patches}
+    origin = (-lx/2, -ly/2, oz)
+    split = (lambda i, j: (i+.5)*lx/nx - lx/2 < 0) if plates == 3 else (lambda i, j: (j+.5)*ly/ny - ly/2 < 0)
+    # Cells are ordered x, then y, then z; each takes the face on its own side of the boundary.
+    sources = tuple((patches[faces[0 if split(i, j) else 1]].patch_id, 0)
+                    for i in range(nx) for j in range(ny) for _ in range(nz))
+    layout = dict(cells=(nx, ny, nz), radius_m=radius, depth_range_m=(top, bottom), plate_ids=pair,
+                  reservoir_depth_m=reserve, control_plates=control_plates,
+                  control_shell=(radius, top, bottom, ly, radius+oz, radius+oz+lz))
+    return (sphere, moving, footprint, sources, (lx, ly, lz), origin), layout

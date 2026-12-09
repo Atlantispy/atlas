@@ -30,6 +30,8 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Write journal events and timestamped diagnostics | [`open_run_log`, `RunLog`, `emit`](../shared/src/atlas_shared/execution/run_logging.py) |
 | Key, lock, append or atomically write saved stage results | [`producer_save_key`](../shared/src/atlas_shared/execution/save_points.py), [`runtime_compat_digest`](../shared/src/atlas_shared/execution/save_points.py), [`DirectoryLock`](../shared/src/atlas_shared/execution/save_points.py), [`plain_path`](../shared/src/atlas_shared/execution/save_points.py), [`FramedLog`](../shared/src/atlas_shared/execution/save_points.py), [`atomic_write`](../shared/src/atlas_shared/execution/save_points.py), [`replace_with_retry`](../shared/src/atlas_shared/execution/save_points.py) |
 | Choose an error base | [`AtlasError`](../shared/src/atlas_shared/errors.py), [`TectonicsError`](../tectonics/src/atlas_tectonics/_validation.py) |
+| Check a run profile's `world` settings before creating a save or starting a run | [`validate_world_spec`, `is_seeded`](../shared/src/atlas_shared/execution/world_spec.py) |
+| Generate and place a seeded world, refusing it before any mechanics, or preview it before binding a profile | [`seeded_physical_source`](../tectonics/src/atlas_tectonics/_private/regional/runtime_regional_source.py), [`world_preflight`](../tectonics/src/atlas_tectonics/_private/integration/world_preflight.py) |
 
 ## Implementation patterns
 

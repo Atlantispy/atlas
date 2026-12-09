@@ -1,0 +1,50 @@
+"""Check a seeded world before it is bound into a run profile (design seeded-world-iv-chain-r3, section 3).
+
+The same checks the run makes before any mechanics: generate the partition, place the collar box, and map its
+cells. Nothing is solved. A caller that launches this as a subprocess must use the producer's own interpreter
+and environment, as ``tools/runs/iv1_chain.py`` ``probe_check`` does, and treat a missing interpreter or package
+as a failure.
+
+    python -m atlas_tectonics._private.integration.world_preflight WORLD.json
+
+prints one JSON line: ``{"status": "PASS", ...}`` with the observed geometry, or ``{"status": "REFUSED",
+"reason": ...}`` with exit status 2.
+"""
+import json
+import sys
+
+from atlas_shared.execution.budgets import WorkBudget
+from atlas_shared.execution.world_spec import WorldSpecError, is_seeded, validate_world_spec
+from atlas_tectonics._private.regional import runtime_regional_source as F
+
+
+def world_preflight(raw, budget=None):
+    """The checked world's observed geometry; raises WorldSpecError or SeededWorldRefused."""
+    world = validate_world_spec(raw)
+    if not is_seeded(world):
+        raise WorldSpecError('preflight checks a seeded world; the fixture needs none')
+    budget = WorkBudget(256 << 20) if budget is None else budget
+    source, layout = F.seeded_physical_source(world, budget)
+    volume_map = F.physical_map(source, budget, cells=layout['cells'])
+    return dict(world=world, spherical_faces=len(source[0].network.face_ids), footprint_faces=list(source[2].face_ids),
+                box_plates=list(layout['plate_ids']), collar_cells=list(layout['cells']),
+                mapped_cells=len(volume_map.record()['cell_sources']))
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) != 1:
+        raise SystemExit('usage: world_preflight WORLD.json')
+    with open(argv[0], encoding='utf-8') as stream:
+        raw = json.load(stream)
+    try:
+        report = dict(status='PASS', **world_preflight(raw))
+    except (WorldSpecError, F.SeededWorldRefused) as error:
+        print(json.dumps(dict(status='REFUSED', reason=str(error)), sort_keys=True))
+        return 2
+    print(json.dumps(report, sort_keys=True))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

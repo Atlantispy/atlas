@@ -139,6 +139,9 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
     plates = boundary.left_plate_id, boundary.right_plate_id
     datum = RadialDatum(10., 1., 1., 7., 1.1, 0.,
         'synthetic constant-magnitude radial gravity; zero outer load; fixed support sphere')
+    if 'radial_datum' in case:  # a seeded world's radius and support sphere; the line above stays a derivation anchor
+        from dataclasses import replace as _replace
+        datum = _replace(datum, reference_radius_m=case['radial_datum'][0], support_radius_m=case['radial_datum'][1])
     with PreparedRegionalStokes3D(native.cells, native.lengths_m, native._cs.viscosity_pa_s,
             native._pattern, scales=native._ms, reference_viscosity_pa_s=native._cs.viscosity_pa_s,
             frame_id=native._frame, vertical_datum=native._datum, material_source=native.plan_id,
@@ -172,7 +175,7 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
             dict(plate_ids=list(plates), endpoint='current', open_side='z0', max_moment_width=V._encoded(Q(1, 10**24)),
                  max_volume_width=V._encoded(Q(0)), max_leaves=64), budget)
         with _current_trace(before['intervals']+1, prototype, case['volume_map'], current,
-                V.RadialLayer(10, 0, 3, budget=budget), network=network,
+                V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget), network=network,
                 plate_ids=plates, endpoint='current', open_side='z0',
                 max_moment_width=Q(1, 10**24), max_volume_width=0, max_leaves=64,
                 component_partition=partition, budget=budget) as trace, \

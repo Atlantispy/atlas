@@ -323,6 +323,7 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
     from threadpoolctl import threadpool_limits
 
     budget = case['budget']
+    control = case.get('force_control', ACTUATED_CONTROL)  # a seeded world carries its own
     ordinary = base is None and lineage is not None
     selected_ale = selected_ale_policy(ale_policy, ordinary=ordinary, worker_selection=worker_selection)
     if not ordinary:
@@ -333,7 +334,7 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
         scratch = W._decode_allocation(budget, cast('W.MigratedWorkflowBase', base)._endpoint)
         first_duration = json.loads(cast('W.MigratedWorkflowBase', base)._endpoint)['head']['advance']['duration_s']
         _ = scratch
-        duration = ACTUATED_CONTROL.duration(case)
+        duration = control.duration(case)
     else:
         joined = joined_module
         # Fail before any physical work, never after hours of geometry.
@@ -346,7 +347,7 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
         # Every fresh interval runs the same fixture workload (r9 continuation:
         # "Same frozen initial workload"); the parent's own advance recorded it.
         first_duration = head['advance']['duration_s']
-        duration = ACTUATED_CONTROL.duration(case)
+        duration = control.duration(case)
         record['lineage_gate'] = dict(found, lineage_schema=LINEAGE_SCHEMA, parent_advance_duration_s=first_duration)
     from atlas_tectonics._private.codecs.compact_restart_patch import require_capture_route
     require_capture_route(workflow._store)
@@ -465,7 +466,7 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
         try:
             report, restored = joined._advance_current_interval(test, case, workflow, current=current,
                 parent=partition, owner=owner, driver=driver, pressure=pressure, datum=datum,
-                network=network, prior_interval=prior_interval, force_control=ACTUATED_CONTROL,
+                network=network, prior_interval=prior_interval, force_control=control,
                 heat_execution=execution, absolute_heat_residual_target=D.TARGET,
                 max_partition_components=MAX_PARTITION_COMPONENTS,
                 cancel=D._Cancel(guard.check), before_advance=before_advance, completed_observer=completed,
@@ -504,6 +505,6 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
                         if reference_execution is None else reference_execution)
             with pressure_walls.parallel(pressure_policy, ref_exec):
                 continuation.continuation_pressure_force(test, case, workflow, second,
-                    force_control=ACTUATED_CONTROL, pressure_max_leaves=PRESSURE_MAX_LEAVES,
+                    force_control=control, pressure_max_leaves=PRESSURE_MAX_LEAVES,
                     current_trace_max_leaves=CURRENT_TRACE_MAX_LEAVES)
     TIMING.checkpoint('interval-source-boundary-verification-complete')

@@ -39,7 +39,7 @@ def interval_predictor(case, *, network, current, prototype, forcing, exterior, 
             scope='inputs of a same-parent interval-predictor trace over one candidate interval')
         try:
             return T.PreparedDifferentialTrace(prototype, case['volume_map'], interval,
-                V.RadialLayer(10, 0, 3, budget=budget), network=network, plate_ids=plates,
+                V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget), network=network, plate_ids=plates,
                 endpoint=None, open_side='z0', max_moment_width=Q(1, 10**24),
                 max_volume_width=stream_width, max_leaves=64, component_partition=partition,
                 interval_predictor=True, force_geometry=current, budget=budget)

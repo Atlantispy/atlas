@@ -45,6 +45,7 @@ import time
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -57,6 +58,7 @@ if __name__ == '__main__':
 from atlas_shared.execution import profiling
 from atlas_shared.execution.run_logging import emit
 from atlas_shared.execution.save_points import canonical, durable_move
+from atlas_shared.execution.world_spec import WorldSpecError, is_seeded, validate_world_spec
 from atlas_tectonics._private.integration import run_prepared_restart as RUN
 from atlas_tectonics._private.integration import start_gate as SG
 from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
@@ -250,11 +252,18 @@ class FreshProfile(RUN.RestartProfile):
         fields = {'schema', 'workspace', 'completed_query_store', 'qualification_status', 'native_root', 'import_roots', 'modules',
                   'advance_driver', 'output_directory', 'store_directory', 'completed_query_directory',
                   'completed_query_limits', 'historical_inputs'}
-        require(type(row) is dict and set(row) in (fields, fields | {'diagnostic_captures'}) and row['schema'] == PROFILE_SCHEMA,
+        require(type(row) is dict and fields <= set(row) <= fields | {'diagnostic_captures', 'world'}
+                and row['schema'] == PROFILE_SCHEMA,
                 'closed reviewed fresh-interval profile required; an older profile is moved with '
                 'tools/runs/migrate_run_profile.py')
         if 'diagnostic_captures' in row:
             require(type(row['diagnostic_captures']) is bool, 'diagnostic_captures must be true or false')
+        try:
+            world = validate_world_spec(row.get('world'))
+        except WorldSpecError as error:
+            raise FreshRefused(str(error)) from None
+        require(not (is_seeded(world) and qualification_root() is not None),
+                'ATLAS_REAL_INPUT_QUALIFICATION is bound to the q297 regression fixture and cannot be used with a seeded world profile')
         required = set(FRESH_MODULES)
         # A previous-run reader may still inspect a pinned pre-move profile.
         require(type(row['modules']) is dict and set(row['modules']) in (required, required | {'dev_stage_timing'}),
@@ -327,9 +336,14 @@ def composition(sources):
     from threadpoolctl import threadpool_limits
     from atlas_tectonics._fixtures.tests.i04_differential_modes import ACTUATED_CONTROL
     module = sources.module
+    fixtures = module('runtime_radial_fixture')
+    # FreshProfile.read has validated the block; this fills in its omitted lengths and depths.
+    world = validate_world_spec(sources.profile.record().get('world'))
+    fixture = (partial(fixtures.differential_fixture_for_world, world) if is_seeded(world)
+               else fixtures.radial_differential_fixture)
     return SimpleNamespace(
         ExecutionContext=ExecutionContext, ArrayStore=ArrayStore, StoreLimits=StoreLimits, Compression=Compression,
-        radial_differential_fixture=module('runtime_radial_fixture').radial_differential_fixture,
+        radial_differential_fixture=fixture,
         spatial=module('private_heat_original_spatial_r1'), D=module('heat_interval_r9_spec'),
         J=module('private_heat_joined_consumer_r6'), Workflow=CollarWorkflow,
         joined=module('private_heat_original_joined_r8'),
@@ -1074,6 +1088,7 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
     owner_type, declared, query_arguments, limits = query_store
     end_provider_factory = None
     qualification = qualification_root()
+    # FreshProfile.read refuses a seeded world with a qualification root, so q297 only ever meets the fixture.
     if lineage is None and qualification is not None:
         from atlas_tectonics._private.integration.geometry.endpoint_factory import (
             CARRY_PROOF_SHA, GRID_SHA, make_factory)

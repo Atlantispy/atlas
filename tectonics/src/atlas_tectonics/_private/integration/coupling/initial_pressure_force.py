@@ -47,6 +47,9 @@ def check_initial_pressure_force(test, case, current, partition, spatial_state, 
     test.assertEqual(partition.record()['current_geometry_id'], current.geometry_id)
     datum = RadialDatum(10., 1., 1., 7., 1.1, 0.,
         'synthetic constant-magnitude radial gravity; zero outer load; fixed support sphere')
+    if 'radial_datum' in case:  # a seeded world's radius and support sphere; the line above stays a derivation anchor
+        from dataclasses import replace as _replace
+        datum = _replace(datum, reference_radius_m=case['radial_datum'][0], support_radius_m=case['radial_datum'][1])
     with PreparedRegionalStokes3D(native.cells, native.lengths_m, native._cs.viscosity_pa_s,
             native._pattern, scales=native._ms, reference_viscosity_pa_s=native._cs.viscosity_pa_s,
             frame_id=native._frame, vertical_datum=native._datum, material_source=native.plan_id,
@@ -67,7 +70,7 @@ def check_initial_pressure_force(test, case, current, partition, spatial_state, 
         # the transform is driven by the separately authored tangential loads.
         boundary = force_control.boundary(sphere.network)
         plates = boundary.left_plate_id, boundary.right_plate_id
-        layer = V.RadialLayer(10, 0, 3, budget=budget)
+        layer = V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget)
         forcing = F.authored_forcing(sphere.network, force_control.torques(sphere.network), drag=.001)
         prepared = D.prepare(sphere.network, forcing)
         duration = force_control.duration(case)

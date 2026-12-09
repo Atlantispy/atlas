@@ -43,6 +43,8 @@ from atlas_tectonics.regional.execution3d import SIDES
 
 from atlas_shared.execution.budgets import WorkBudget
 
+from atlas_tectonics._fixtures.tests.i04_differential_modes import ForceControl
+
 def capture_ale_replay(path, *, partition, interval, native, projection, directed,
                        width, stream_width, max_leaves, budget, max_native_mask_leaves=None):
     """Failure-only, lossless operands; never an accepted/restorable world.
@@ -84,12 +86,43 @@ def radial_differential_fixture(*, budget=None, reference_pa=0., pressure_space=
     budget = WorkBudget(256 << 20) if budget is None else budget
     original = list(F.physical_source(budget))
     original[-1] = (-.5, 1., -2.)
+    yield from _build_differential_fixture(original, budget=budget, reference_pa=reference_pa,
+        pressure_space=pressure_space, material_quadrature=material_quadrature)
+
+
+@contextmanager
+def differential_fixture_for_world(world, *, budget=None, reference_pa=0., pressure_space='q1',
+                                   material_quadrature=False):
+    """The fixture's preparation on a validated seeded world instead of the fixed radial-differential source."""
+    budget = WorkBudget(256 << 20) if budget is None else budget
+    source, layout = F.seeded_physical_source(world, budget)
+    control = ForceControl('seeded-coaxial' if world['plate_count'] == 3 else 'seeded-transform',
+                           layout.pop('control_plates'), layout.pop('control_shell'))
+    radius, (top, bottom) = Q(world['radius_m']), map(Q, world['depth_range_m'])
+    # Design r3 section 4.2: domain bounds from the shell's exact lower volume, proposed pending Atlan's sign-off.
+    shell = 4*Q(314159, 100000)/3*((radius-top)**3-(radius-bottom)**3)
+    seeded = dict(force_control=control, ale_volume_error_m3=shell/100,
+        initial_metrics=dict(physical_volume_error_m3=shell/1000, thermal_volume_error_m3=shell/100),
+        measure_policy_widths=dict(max_initial_width_m3=shell/1000, max_l1_material_error_m3=shell/100,
+                                   max_l1_rebase_m3=shell/1000),
+        radial_layer=(world['radius_m'], *world['depth_range_m']),
+        radial_datum=(world['radius_m'], world['radius_m']-world['depth_range_m'][1]))
+    yield from _build_differential_fixture(list(source), budget=budget, reference_pa=reference_pa,
+        pressure_space=pressure_space, material_quadrature=material_quadrature, seeded=seeded, **layout)
+
+
+def _build_differential_fixture(original, *, budget, reference_pa, pressure_space, material_quadrature,
+                                cells=(2, 2, 2), radius_m=10., depth_range_m=(0., 3.), plate_ids=('A', 'B'),
+                                reservoir_depth_m=Q(1, 4), seeded=None):
+    # plan_preparation.load_preparation cuts this text at the initial funding line; keep that line verbatim.
+    nx, ny, nz = cells
+    top, bottom = depth_range_m
     sphere, moving = original[:2]
     records = tuple(replace(c, sublayers=tuple(replace(layer, alpha_per_k=.02)
                     for layer in c.sublayers)) for c in moving.cohorts)
     original[1] = M.declare_moving(sphere, records, enthalpy_reference_k=1., budget=budget)
     source = tuple(original)
-    volume_map = F.physical_map(source, budget)
+    volume_map = F.physical_map(source, budget, cells=cells)
     law = CreepLaw((dict(a=.5, n=1., energy_j_mol=1., volume_m3_mol=0., grain_exponent=0.),),
                    'synthetic already-SI n1 Arrhenius law, not calibrated lithosphere')
     constitutive = R.radial_strength_source(source[1], sphere, volume_map,
@@ -104,30 +137,31 @@ def radial_differential_fixture(*, budget=None, reference_pa=0., pressure_space=
     patches = {p.patch_id: p for p in sphere.material.support.patches}
     keys = sorted((p.patch_id, j) for p in patches.values()
                   for j in range(len(source[1].cohort(p.cohort_id).sublayers)))
-    ridge = next(b for b in sphere.network.boundaries if b.kind == 'ridge')
+    ridges = [b for b in sphere.network.boundaries if b.kind == 'ridge']
     # These are explicit NEW birth declarations, not resampled inherited heat.
     # Two finite one-square-metre reservoirs at T=1.5 K have virgin history.
-    born_layer = M.Sublayer('synthetic', 'crust', 3., 1.1, .02, .1, 1., 0.,
+    born_layer = M.Sublayer('synthetic', 'crust', bottom-top, 1.1, .02, .1, 1., 0.,
                             1.5, 1.5, 'test:constant-creep', 0.)
     column = M.BirthColumn('test:differential-birth-profile', 'test:authored-T1.5',
         (born_layer,), 1.5, 1.5, volume_convention='physical_radial_shell',
-        reference_radius_m=10., radial_depths_m=(0., 3.))
+        reference_radius_m=radius_m, radial_depths_m=(top, bottom))
     factor = M.volume_per_area(column, budget=budget)[0]
     heat = M.declared_areal_heat(column, 1., budget=budget)[0]
+    # A two-plate world has only its transform: no ridge supply and no trench sink.
     supplies = tuple(Supply(ridge.boundary_id, side, 'test:finite-ridge-'+side,
         'synthetic', 'test:explicit-ridge-birth', (('crust', float(Q(1.1)*factor)),),
         (('crust', float(factor)),), float(heat), 'test:virgin-birth-history', True)
-        for side in ('left', 'right'))
+        for ridge in ridges for side in ('left', 'right'))
     capacity = len(keys)+len(supplies)
     pattern = {s: ('traction',)*3 if s == 'z0' else ('velocity',)*3 for s in SIDES}
-    with threadpool_limits(1), PreparedRegionalEvolution3D((2, 2, 2), source[4], material, None,
+    with threadpool_limits(1), PreparedRegionalEvolution3D(cells, source[4], material, None,
             DiffusiveScales('synthetic SI scales', 1., 1., 1., 1., 1., 1.),
             RegionalMechanicsScales(1., 1.), pattern, composition_values=(0.,)*capacity,
             frame_id=source[2].region_id, vertical_datum='actual contained radial Cartesian box',
             include_viscous_heating=True, divergence_rtol=1e-10,
             max_velocity_correction_m_s=1e-8, max_relative_correction=1e-6,
             budget=budget, mechanics_method='direct', radial_constitutive=constitutive,
-            pressure_reference_pa=np.full(27, reference_pa),
+            pressure_reference_pa=np.full((nx+1)*(ny+1)*(nz+1), reference_pa),
             pressure_reference_source='explicit constant Q1 decomposition only; no physical body omitted',
             pressure_load_partition='full', max_components=capacity, pressure_space=pressure_space) as native:
         profile = ComponentRegistry.native_profile(native)
@@ -141,12 +175,12 @@ def radial_differential_fixture(*, budget=None, reference_pa=0., pressure_space=
         for supply in supplies:
             rows.append(dict(lineage=dict(kind='finite-supply', source_id=birth_source_id(supply, column),
                 supply_id=supply.source, sublayer=0),
-                plate_id=ridge.left_plate_id if supply.side == 'left' else ridge.right_plate_id,
+                plate_id=ridges[0].left_plate_id if supply.side == 'left' else ridges[0].right_plate_id,
                 material_id=born_layer.material_id, creep_law_id=born_layer.creep_law_id,
                 composition_value=0., profile=profile))
         registry = ComponentRegistry(rows, budget=budget, max_components=capacity,
                                      initial_source_plate_ids=tuple(sorted(sphere.network.plate_ids)))
-        with O.PreparedRegionalOwner(native, sphere, source[1], source[2], plate_ids=('A', 'B'),
+        with O.PreparedRegionalOwner(native, sphere, source[1], source[2], plate_ids=plate_ids,
             creep_match=dict(creep_law_id='test:constant-creep', law=law.record()),
             map_source=volume_map.record()['request']['map_source'], volume_map=volume_map,
             basal_side='z0', budget=budget, component_registry=registry,
@@ -155,17 +189,18 @@ def radial_differential_fixture(*, budget=None, reference_pa=0., pressure_space=
                 mechanics_scope='complete-grid', budget=budget, component_registry=registry) as collar:
             initial_funding = fund(source, owner, collar, budget)
             mapped_rows = volume_map.record()['cell_sources']
-            reservoirs = tuple(HaloReservoir('z0', (i, j), mapped_rows[(i*2+j)*2]['patch_id'],
-                mapped_rows[(i*2+j)*2]['sublayer'], Q(1, 4)) for i in range(2) for j in range(2))
+            reservoirs = tuple(HaloReservoir('z0', (i, j), mapped_rows[(i*ny+j)*nz]['patch_id'],
+                mapped_rows[(i*ny+j)*nz]['sublayer'], reservoir_depth_m) for i in range(nx) for j in range(ny))
             funding = carve_basal_inventory(initial_funding, *source[:2], collar, reservoirs,
                                            budget=budget, compartment_kind='reservoir')
             state = collar.initial_state_from_funding(funding, owner)
             finite_rows = [r for supply in supplies for r in finite_birth_stocks(registry, supply, column,
                 native=native, sphere=sphere, finite_area_m2=Q(1), enthalpy_reference_k=1., budget=budget)]
-            trench = next(b for b in sphere.network.boundaries if b.kind == 'trench')
-            sink = Sink(trench.boundary_id, (('test:finite-slab-receiver', 1.),))
-            finite_rows += finite_export_stocks(registry, sink, native=native, sphere=sphere,
-                                               funding=funding, budget=budget)
+            sinks = tuple(Sink(trench.boundary_id, (('test:finite-slab-receiver', 1.),))
+                          for trench in sphere.network.boundaries if trench.kind == 'trench')
+            for sink in sinks:
+                finite_rows += finite_export_stocks(registry, sink, native=native, sphere=sphere,
+                                                   funding=funding, budget=budget)
             finite_rows += funding.descriptor()['basal_inventory']['stocks']
             if material_quadrature:
                 # Fresh B is each actual source's booked volume, including the
@@ -176,4 +211,5 @@ def radial_differential_fixture(*, budget=None, reference_pa=0., pressure_space=
             yield dict(source=source, volume_map=volume_map, material=material, law=law,
                 native=native, owner=owner, collar=collar, funding=funding, state=state,
                 reservoirs=reservoirs, budget=budget, registry=registry, supplies=supplies,
-                birth_columns={s.source: column for s in supplies}, sinks=(sink,), finite_rows=finite_rows)
+                birth_columns={s.source: column for s in supplies}, sinks=sinks, finite_rows=finite_rows,
+                **(seeded or {}))

@@ -278,13 +278,14 @@ def _admission(m, *, budget, artifacts, phase, measurements=None, initial_worker
         with m.ArrayStore(artifacts/'initial-measurements.sqlite', m.StoreLimits(**MEASUREMENT_CACHE),
                           m.Compression(codec=MEASUREMENT_CODEC), budget=budget) as cache:
             with (nullcontext() if initial_pass is None else initial_pass):
-                bounds, mesh = m.spatial.initial_metrics(case, partition, **INITIAL_METRICS, measure_policy=m.D.POLICY,
+                bounds, mesh = m.spatial.initial_metrics(case, partition, **dict(INITIAL_METRICS, **case.get('initial_metrics', {})),
+                    measure_policy=dict(m.D.POLICY, **case.get('measure_policy_widths', {})),
                     measurement_store=cache, measurement_context=reference_execution)
             statistics = cache.statistics()
         if measurements is not None:
             measurements(statistics, bounds)            # the store is closed: its bytes are final
         with m.spatial.initial_spatial_owner(case, partition, bounds, mesh, created_tracers=CREATED_TRACERS,
-                measure_policy=m.D.POLICY, heat_method=m.J.METHOD) as owner:
+                measure_policy=dict(m.D.POLICY, **case.get('measure_policy_widths', {})), heat_method=m.J.METHOD) as owner:
             yield SimpleNamespace(case=case, current=current, partition=partition, owner=owner,
                                   reference_execution=reference_execution, heat_execution=heat_execution,
                                   initial_parallel=None if initial_pass is None else dict(initial_pass.report))
@@ -424,7 +425,7 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                 with output_proofs(store):
                     report, restored = m.joined._advance_current_interval(test, a.case, workflow,
                         current=a.current, parent=a.partition, owner=a.owner, driver=driver, pressure=pressure,
-                        datum=datum, network=a.case['source'][0].network, force_control=m.ACTUATED_CONTROL,
+                        datum=datum, network=a.case['source'][0].network, force_control=a.case.get('force_control', m.ACTUATED_CONTROL),
                         heat_execution=a.heat_execution, absolute_heat_residual_target=m.D.TARGET,
                         cancel=m.D._Cancel(guard.check),
                         before_advance=_before_advance(m, a, guard, artifacts, record, save, phase,
@@ -448,7 +449,7 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
 
         with integration_pressure_walls.parallel(parallel_policy, a.reference_execution):
             return m.check_initial_pressure_force(test, a.case, a.current, a.partition, a.owner.initial_state,
-                force_control=m.ACTUATED_CONTROL, **PRESSURE_FORCE, prepared_control=prepared)
+                force_control=a.case.get('force_control', m.ACTUATED_CONTROL), **PRESSURE_FORCE, prepared_control=prepared)
 
 
 def _has_saved_spatial_owner(store, expected_root):
