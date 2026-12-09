@@ -3160,6 +3160,7 @@ def load_home_owner(config):
     profile, _ = read_json(config['profile']['path'], config['profile']['sha256'])
     selection = profile_source_selection(config, profile)
     _, native = selection
+    shared_modules(native, ('atlas_shared.errors',))
     path = check3_ordinary_file(native/'atlas_tectonics/_private/integration/interval_admission.py')
     module = load_module('_r39_interval_admission', path)
     return module, profile, selection
@@ -3543,6 +3544,7 @@ class ProtectedTransitionOwner:
         require(not unknown and not any(process_alive(identity) for identity in identities),
                 'protected transition still has an earlier driver or step process owner')
         engine = self.load_engine()
+        from atlas_shared.execution import save_points
         from atlas_tectonics._private.integration import interval_admission
         from atlas_tectonics._private.codecs import interval_catalog
         from atlas_tectonics._private.codecs.content_cache import create_retained_scope
@@ -3594,15 +3596,17 @@ class ProtectedTransitionOwner:
                         require(sha_file(check3_ordinary_file(parent)) == planned['parent_adopted_sha256'],
                                 'retained outputs have a different parent adoption record')
                     begin()
+                durable_move = getattr(save_points, 'durable_move', None) or interval_admission.durable_move
+                durable_replace = getattr(save_points, 'durable_replace', None) or interval_admission.durable_replace
                 for source, target in moves:
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    interval_admission.durable_move(source, target)
+                    durable_move(source, target)
             finally:
                 scope.close()
             access.require_exclusive()
             paths = {label: Path(root) for label, root in self.trees.items()}
             checkpoint = journal_path.parent/f'protected-{intent_digest(intent)}.json'
-            return live_checkpoint(paths, checkpoint, replace=interval_admission.durable_replace)
+            return live_checkpoint(paths, checkpoint, replace=durable_replace)
 
     def checked_moves(self, rows, action, aside, archive, catalog, disposition, check_receipt):
         result = []

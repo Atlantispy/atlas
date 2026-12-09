@@ -16,8 +16,8 @@ from pathlib import Path
 import stat
 import uuid
 
+from atlas_shared.execution.save_points import durable_replace, flush_file
 from atlas_tectonics._private.codecs.compact_contracts import CATALOG_BYTES, ContractError, SegmentRef, _sha, _uint
-from atlas_tectonics._private.integration.interval_admission import durable_replace, flush_file
 from atlas_tectonics.integration.resources import canonical_json as canonical
 
 CATALOG_SCHEMA = 'atlas.interval-catalog.v1'

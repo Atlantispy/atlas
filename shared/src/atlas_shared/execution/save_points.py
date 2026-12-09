@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
 import stat
 import struct
+import tempfile
+import time
 
 from atlas_shared.errors import AtlasError
 
@@ -418,3 +421,151 @@ class FramedLog:
                 self._file.close()
             finally:
                 self._file = None
+
+
+def _validate_retry(attempts, delay):
+    if type(attempts) is not int or attempts < 1:
+        raise SavePointRefused('attempts must be a positive integer')
+    if isinstance(delay, bool) or not isinstance(delay, (int, float)) or not math.isfinite(delay) or delay < 0:
+        raise SavePointRefused('delay must be a non-negative finite number')
+
+
+def replace_with_retry(source, target, *, attempts=50, delay=0.02):
+    """Atomically replace ``target`` from ``source``, retrying PermissionError up to ``attempts`` total tries."""
+    _validate_retry(attempts, delay)
+    for attempt in range(attempts):
+        try:
+            return os.replace(source, target)
+        except PermissionError:
+            if attempt + 1 >= attempts:
+                raise
+            time.sleep(delay)
+
+
+def atomic_write(path, data, *, temp_path=None, encoding='utf-8', newline='\n',
+                 attempts=1, delay=0.02, fsync=True, best_effort_fsync=False):
+    """Write ``data`` (bytes, str, or streaming writer) through a sibling temp file, then replace ``path``."""
+    _validate_retry(attempts, delay)
+    if callable(data):
+        binary = encoding is None
+    elif isinstance(data, (bytes, bytearray, memoryview)):
+        binary = True
+    elif isinstance(data, str):
+        binary = False
+        if encoding is None:
+            raise SavePointRefused('text atomic_write requires an encoding')
+    else:
+        raise TypeError('atomic_write data must be bytes, str, or a callable writer')
+    mode = 'wb' if binary else 'w'
+    text_kwargs = {} if binary else {'encoding': encoding, 'newline': newline}
+    target = Path(path)
+    if temp_path is None:
+        stream = tempfile.NamedTemporaryFile(
+            mode=mode, dir=target.parent, prefix=f'.{target.name[:64]}.', suffix='.tmp',
+            delete=False, **text_kwargs)
+        temporary = Path(stream.name)
+    else:
+        temporary = Path(temp_path)
+        stream = temporary.open(mode, **text_kwargs)
+    try:
+        with stream:
+            if callable(data):
+                data(stream)
+            else:
+                stream.write(data)
+            stream.flush()
+            if fsync:
+                try:
+                    os.fsync(stream.fileno())
+                except OSError:
+                    if not best_effort_fsync:
+                        raise
+        replace_with_retry(temporary, target, attempts=attempts, delay=delay)
+    except BaseException:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _kernel32():
+    import ctypes
+    dll = ctypes.WinDLL('kernel32', use_last_error=True)
+    dll.FlushFileBuffers.argtypes, dll.FlushFileBuffers.restype = [ctypes.c_void_p], ctypes.c_int
+    dll.MoveFileExW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32]
+    dll.MoveFileExW.restype = ctypes.c_int
+    return dll
+
+
+def ordinary_leaf(path, *, existing=False, check_links=True):
+    """Stat ``path`` without following links; refuse symlinks, reparse points and hard-linked regular files."""
+    try:
+        info = Path(path).lstat()
+    except FileNotFoundError:
+        if existing:
+            raise
+        return None
+    if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+        raise SavePointRefused('linked path: '+str(path))
+    if check_links and stat.S_ISREG(info.st_mode) and info.st_nlink != 1:
+        raise SavePointRefused('hard-linked file: '+str(path))
+    return info
+
+
+def ordinary_info(path, *, existing=False):
+    """Absolute ``path`` and its lstat info after checking every ancestor for links or reparse points."""
+    path = Path(path).absolute()
+    target = None
+    for item in (path, *path.parents):
+        info = ordinary_leaf(item, existing=existing and item == path, check_links=item == path)
+        if item == path:
+            target = info
+    return path, target
+
+
+def ordinary_path(path, *, existing=False):
+    """Absolute ``path`` after checking ``path`` and all ancestors are ordinary (not linked)."""
+    return ordinary_info(path, existing=existing)[0]
+
+
+def flush_file(file):
+    """Flush Python buffers and sync ``file`` to storage (FlushFileBuffers on Windows, fsync elsewhere)."""
+    file.flush()
+    if os.name == 'nt':
+        import ctypes, msvcrt
+        if not _kernel32().FlushFileBuffers(msvcrt.get_osfhandle(file.fileno())):
+            raise ctypes.WinError(ctypes.get_last_error())
+    else:
+        os.fsync(file.fileno())
+
+
+def _durable_rename(source, target, *, replace):
+    if os.name == 'nt':
+        import ctypes
+        if not _kernel32().MoveFileExW(str(source), str(target), (0x1 if replace else 0) | 0x8):
+            raise ctypes.WinError(ctypes.get_last_error())
+    else:
+        (os.replace if replace else os.rename)(source, target)
+        for parent in dict.fromkeys((target.parent, source.parent)):
+            directory = os.open(parent, os.O_RDONLY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+
+
+def durable_replace(source, target):
+    """Durably replace ``target`` from ordinary regular file ``source``."""
+    source, target = ordinary_path(source, existing=True), ordinary_path(target)
+    if not source.is_file():
+        raise SavePointRefused('durable replacement requires an ordinary file')
+    _durable_rename(source, target, replace=True)
+
+
+def durable_move(source, target):
+    """Durably move ordinary ``source`` to an absent ``target`` without replacing."""
+    source, target = ordinary_path(source, existing=True), ordinary_path(target)
+    if os.path.lexists(target):
+        raise FileExistsError(target)
+    _durable_rename(source, target, replace=False)

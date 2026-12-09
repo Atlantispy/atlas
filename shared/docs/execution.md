@@ -13,6 +13,8 @@ opt-in profiling. Nothing here imports a domain package.
 - `FramedLog`: an append-only file of self-describing frames, written in committed batches.
 - `DirectoryLock`: the one writer of a save folder, held through `owner.lock`.
 - `canonical`, `parse_digest`, `plain_path`, `absolute_path`: canonical JSON, digest parsing and link-free paths.
+- `atomic_write`, `replace_with_retry`: sibling-temp atomic replacement and Windows `PermissionError` retry (`attempts=50`).
+- `flush_file`, `durable_replace`, `durable_move`, `ordinary_path`, `ordinary_info`, `ordinary_leaf`: flush buffers, link/hard-link checks and durable rename/replace (`MoveFileExW` write-through on Windows, parent-directory `fsync` elsewhere).
 - `SavePointCorrupt`, `SavePointRefused`: a damaged file (never repaired) and a request that cannot be honoured.
 
 [`schedule.py`](../src/atlas_shared/execution/schedule.py)
@@ -49,6 +51,7 @@ opt-in profiling. Nothing here imports a domain package.
   [`endpoint_checkpoints.py`](../../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py) save stage results.
 - [`selection.py`](../../tectonics/src/atlas_tectonics/integration/parallel/selection.py) schedules worker batches;
   [`iv1_chain.py`](../../tools/runs/iv1_chain.py) opens the run journal.
+- [`interval_admission.py`](../../tectonics/src/atlas_tectonics/_private/integration/interval_admission.py), [`interval_catalog.py`](../../tectonics/src/atlas_tectonics/_private/codecs/interval_catalog.py), [`interval_store_set.py`](../../tectonics/src/atlas_tectonics/_private/codecs/interval_store_set.py), [`reopen_fresh_restart.py`](../../tectonics/src/atlas_tectonics/_private/integration/reopen_fresh_restart.py), [`run_fresh_interval.py`](../../tectonics/src/atlas_tectonics/_private/integration/run_fresh_interval.py), [`continuation_guard.py`](../../tectonics/src/atlas_tectonics/_private/integration/heat/continuation_guard.py), [`door.py`](../../tectonics/src/atlas_tectonics/_private/integration/heat/door.py), [`dispatch.py`](../../tectonics/src/atlas_tectonics/integration/parallel/dispatch.py), [`profile.py`](../../tectonics/src/atlas_tectonics/integration/parallel/profile.py), [`wall_measures.py`](../../tectonics/src/atlas_tectonics/integration/geometry/wall_measures.py) and [`profiling.py`](../src/atlas_shared/execution/profiling.py) use `atomic_write`, `replace_with_retry`, `flush_file`, `durable_replace`, `durable_move` and `ordinary_path`.
 
 ## Invariants and limits
 
@@ -63,3 +66,4 @@ opt-in profiling. Nothing here imports a domain package.
 - Profiling is diagnostic: once recording has started, an error in `collect`, `checkpoint` or event
   emission disables recording and never replaces a scientific result,
   cancellation or exception. A journal write error closes the log silently.
+- `atomic_write` uses an exclusive per-invocation sibling temporary file by default (`delete=False`), removes only that temporary file on error, and calls `replace_with_retry` (`attempts=50` total tries); `durable_replace` and `durable_move` require link-free ordinary paths and request write-through rename without establishing a hardware power-loss guarantee.

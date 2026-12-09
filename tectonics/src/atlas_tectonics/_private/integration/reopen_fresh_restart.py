@@ -63,6 +63,7 @@ if __name__ == '__main__' and Path(__file__).resolve().parent.parts[-3:] == ('at
 
 from atlas_tectonics._private.integration import reopen_prepared_restart as RO
 from atlas_shared.execution import profiling
+from atlas_shared.execution.save_points import durable_replace, flush_file
 from atlas_tectonics._private.integration import run_fresh_interval as F
 from atlas_tectonics._private.integration import run_prepared_restart as RUN
 from atlas_tectonics._private.integration import start_gate as SG
@@ -1136,7 +1137,7 @@ def park_retained_interval(store_directory, aside, interval, *, pins, parent_ado
                 if prefix_raw is None:
                     require(not saved_catalog.exists(), 'conflicting archived original catalog')
                     stable_segment()
-                    IC.durable_replace(live, saved_catalog)
+                    durable_replace(live, saved_catalog)
                     if crash_hook:
                         crash_hook('catalog_replaced')
                 else:
@@ -1144,13 +1145,13 @@ def park_retained_interval(store_directory, aside, interval, *, pins, parent_ado
                         temporary = saved_catalog.with_suffix('.tmp')
                         with temporary.open('wb') as stream:
                             stream.write(raw)
-                            IC.flush_file(stream)
-                        IC.durable_replace(temporary, saved_catalog)
+                            flush_file(stream)
+                        durable_replace(temporary, saved_catalog)
                     IC._publish_checked_image(live, prefix_raw, crash_hook=crash_hook, precondition=stable_segment)
             for path in (*records, segment):
                 original = location(path)
                 if original == path:
-                    IC.durable_replace(path, archive/path.name)
+                    durable_replace(path, archive/path.name)
     return prefix
 
 
@@ -1223,7 +1224,7 @@ def restore_retained_interval(store_directory, disposition, *, scope, assert_exc
             for path in (runner_path, seal_path, verdict_path, segment):
                 source = location(path)
                 if source != path:
-                    IC.durable_replace(source, path)
+                    durable_replace(source, path)
             stores = (IS.IntervalStoreSet.create_migration(catalog, workflow_id=runner['workflow_id'], scope=scope)
                       if before is None else IS.IntervalStoreSet.open_catalog(catalog, scope=scope))
             try:
@@ -1247,7 +1248,7 @@ def restore_retained_interval(store_directory, disposition, *, scope, assert_exc
         source = location(adoption)
         if source != adoption:
             assert_exclusive()
-            IC.durable_replace(source, adoption)
+            durable_replace(source, adoption)
         return pins[adoption.name]
 
 

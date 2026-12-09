@@ -13,9 +13,10 @@ import heapq
 import json
 from pathlib import Path
 import math
-import os
 import threading
 import weakref
+
+from atlas_shared.execution import save_points
 
 from . import volume as V
 from . import volume_overlap as O
@@ -284,10 +285,7 @@ def save_pose_memo(path, since=frozenset()):
                          _memo_number(error), list(counts)])
     if rows:
         # Whole file, then rename: a killed process leaves the old file or none.
-        path = Path(path)
-        temporary = path.with_name(path.name+'.tmp')
-        temporary.write_text(json.dumps(rows, separators=(',', ':')), encoding='utf-8')
-        os.replace(temporary, path)
+        save_points.atomic_write(path, lambda stream: json.dump(rows, stream, separators=(',', ':')), fsync=False)
         return True
     return False
 

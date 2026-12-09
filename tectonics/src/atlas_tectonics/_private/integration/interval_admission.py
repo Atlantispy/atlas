@@ -10,6 +10,8 @@ import stat
 import threading
 from uuid import uuid4
 
+from atlas_shared.execution.save_points import durable_replace, flush_file, ordinary_info, ordinary_leaf
+
 
 class HomeBusy(RuntimeError):
     """Another home client owns an incompatible lock."""
@@ -19,85 +21,12 @@ class RecoveryRequired(RuntimeError):
     """Protected outputs are unavailable until a pending transition is recovered."""
 
 
-def _ordinary(path, *, existing=False):
-    return _ordinary_info(path, existing=existing)[0]
-
-
-def _ordinary_info(path, *, existing=False):
-    path = Path(path).absolute()
-    target = None
-    for item in (path, *path.parents):
-        info = _ordinary_leaf(item, existing=existing and item == path, check_links=item == path)
-        if item == path:
-            target = info
-    return path, target
-
-
-def _ordinary_leaf(path, *, existing=False, check_links=True):
-    try:
-        info = path.lstat()
-    except FileNotFoundError:
-        if existing:
-            raise
-        return None
-    if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
-        raise ValueError('linked interval admission path')
-    if check_links and stat.S_ISREG(info.st_mode) and info.st_nlink != 1:
-        raise ValueError('hard-linked interval admission file')
-    return info
-
-
-def flush_file(file):
-    file.flush()
-    if os.name == 'nt':
-        import msvcrt
-        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-        flush = kernel.FlushFileBuffers
-        flush.argtypes, flush.restype = [ctypes.c_void_p], ctypes.c_int
-        if not flush(msvcrt.get_osfhandle(file.fileno())):
-            raise ctypes.WinError(ctypes.get_last_error())
-    else:
-        os.fsync(file.fileno())
-
-
-def durable_replace(source, target):
-    source, target = _ordinary(source, existing=True), _ordinary(target)
-    if not source.is_file():
-        raise ValueError('durable replacement requires an ordinary file')
-    _durable_rename(source, target, replace=True)
-
-
-def durable_move(source, target):
-    source, target = _ordinary(source, existing=True), _ordinary(target)
-    if os.path.lexists(target):
-        raise FileExistsError(target)
-    _durable_rename(source, target, replace=False)
-
-
-def _durable_rename(source, target, *, replace):
-    if os.name == 'nt':
-        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-        move = kernel.MoveFileExW
-        move.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32]
-        move.restype = ctypes.c_int
-        if not move(str(source), str(target), (0x1 if replace else 0) | 0x8):
-            raise ctypes.WinError(ctypes.get_last_error())
-    else:
-        (os.replace if replace else os.rename)(source, target)
-        for parent in dict.fromkeys((target.parent, source.parent)):
-            directory = os.open(parent, os.O_RDONLY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-
-
 def canonical_store(path):
     candidate = Path(path).absolute()
     held = _active.get().get(candidate)
     if held is not None:
         return held.store
-    ordinary, info = _ordinary_info(candidate)
+    ordinary, info = ordinary_info(candidate)
     store = ordinary.resolve()
     if not store.name or store.name.endswith('.atlas-home') or not store.parent.is_dir():
         raise ValueError('unambiguous interval store and existing parent required')
@@ -108,10 +37,10 @@ def canonical_store(path):
 
 def _control(store):
     path = store.parent/f'.{store.name}.atlas-home'
-    info = _ordinary_leaf(path)
+    info = ordinary_leaf(path)
     if info is None:
         path.mkdir(exist_ok=True)
-        info = _ordinary_leaf(path, existing=True)
+        info = ordinary_leaf(path, existing=True)
     if not stat.S_ISDIR(info.st_mode):
         raise ValueError('interval admission control is not a directory')
     return path
@@ -123,12 +52,12 @@ class _Overlapped(ctypes.Structure):
 
 
 def _lock_file(path, exclusive):
-    _ordinary_leaf(path)
+    ordinary_leaf(path)
     descriptor = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
     stream = os.fdopen(descriptor, 'r+b', buffering=0)
     try:
         info = os.fstat(descriptor)
-        after = _ordinary_leaf(path, existing=True)
+        after = ordinary_leaf(path, existing=True)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not os.path.samestat(info, after):
             raise ValueError('admission lock file changed during opening')
         if os.name == 'nt':
@@ -194,7 +123,7 @@ class _HomeAccess:
         return self.control/'pending.json'
 
     def pending(self):
-        if _ordinary_leaf(self.pending_path) is None:
+        if ordinary_leaf(self.pending_path) is None:
             return None
         with self.pending_path.open('rb') as stream:
             raw = stream.read((64 << 10)+1)
@@ -211,7 +140,7 @@ class _HomeAccess:
 
     def publish_pending(self, reference):
         self.require_exclusive()
-        if _ordinary_leaf(self.pending_path) is not None:
+        if ordinary_leaf(self.pending_path) is not None:
             raise RecoveryRequired('interval recovery is already pending')
         image = json.dumps(dict(reference, store=str(self.store)), sort_keys=True, separators=(',', ':')).encode()
         temporary = self.control/f'pending-{uuid4().hex}.tmp'
@@ -243,7 +172,7 @@ def _acquire_canonical(store, *, exclusive=False, recovery=False):
     control = _control(store)
     access = _HomeAccess(store, control, _lock_file(control/'access.lock', exclusive), exclusive)
     try:
-        if _ordinary_leaf(access.pending_path) is not None and not (exclusive and recovery):
+        if ordinary_leaf(access.pending_path) is not None and not (exclusive and recovery):
             raise RecoveryRequired('interval home requires recovery before ordinary access')
     except BaseException:
         access.close()

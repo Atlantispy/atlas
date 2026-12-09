@@ -17,6 +17,8 @@ from pathlib import Path
 import sys
 import time
 
+from atlas_shared.execution import save_points
+
 
 SCHEMA = 'atlas.dev-stage-timing.events.v1'
 FILENAME = 'dev-stage-timing.jsonl'
@@ -254,9 +256,12 @@ def start_stacks(folder, mode):
             done, minute, pair, last = {}, 0, (collections.Counter(), collections.Counter()), t0
             def publish():
                 try:
-                    with open(out+'.tmp', 'w') as stream:
-                        json.dump({**done, str(minute*60): top(pair)}, stream)
-                    os.replace(out+'.tmp', out)
+                    save_points.atomic_write(
+                        out,
+                        lambda stream: json.dump({**done, str(minute*60): top(pair)}, stream),
+                        temp_path=out+'.tmp',
+                        fsync=False,
+                    )
                 except OSError:
                     pass
 

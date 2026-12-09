@@ -29,6 +29,7 @@ import threading
 import time
 import types
 
+from atlas_shared.execution import save_points
 from atlas_tectonics._identity import PKG_PARENT
 from atlas_tectonics.integration.geometry import volume_overlap as O
 from atlas_tectonics.integration.parallel.binding import canonical
@@ -478,7 +479,6 @@ def save(store):
         bindings, sequence, reason = _read(name)
         if bindings is None:
             return 'not saved: '+reason
-        temporary = '%s.%d.next' % (name, os.getpid())
         try:
             sequence = max(sequence, store['sequence'])
             for digest, entry in sorted(store['pending'].items(), key=lambda item: item[1]['sequence']):
@@ -487,21 +487,10 @@ def save(store):
             encoded = canonical(dict(schema=STORE_SCHEMA, sequence=sequence, bindings=bindings))
             if len(encoded) > MAX_FILE_BYTES:
                 raise ValueError('bounded store exceeds its file limit')
-            with open(temporary, 'wb') as stream:
-                stream.write(encoded)
-                stream.flush()
-                try:
-                    # The replace below must never leave a store with no bytes
-                    # after a crash. Best effort: not every file system syncs.
-                    os.fsync(stream.fileno())
-                except OSError:
-                    pass
-            os.replace(temporary, name)
+            save_points.atomic_write(
+                name, encoded, temp_path='%s.%d.next' % (name, os.getpid()), best_effort_fsync=True,
+            )
         except (OSError, ValueError, TypeError) as error:
-            try:
-                os.unlink(temporary)
-            except OSError:
-                pass
             return 'not saved: %s: %s' % (type(error).__name__, error)
         store['pending'] = {}
         store['sequence'] = sequence

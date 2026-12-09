@@ -32,11 +32,11 @@ from atlas_tectonics._private.codecs.compact_contracts import (CATALOG_BYTES, Co
                                ROOT_METADATA_MAX, SEGMENT_MANIFEST_BYTES,
                                SnapshotLocator, _sha)
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec
+from atlas_shared.execution.save_points import durable_move, flush_file
 from atlas_tectonics._private.integration.interval_admission import admitted
 from atlas_tectonics._private.codecs.interval_catalog import (Catalog, CatalogEntry, canonical, check_cancel,
-                              digest, file_token, flush_file, publication_lock,
+                              digest, file_token, publication_lock,
                               publish_catalog, read_catalog, relative_file, safe_path, tagged)
-from atlas_tectonics._private.integration.interval_admission import durable_move
 from atlas_tectonics._private.integration import sealed_guard_set
 
 

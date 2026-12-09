@@ -55,11 +55,11 @@ if __name__ == '__main__':
 
 
 from atlas_shared.execution import profiling
-from atlas_shared.execution.save_points import canonical
+from atlas_shared.execution.save_points import canonical, durable_move
 from atlas_tectonics._private.integration import run_prepared_restart as RUN
 from atlas_tectonics._private.integration import start_gate as SG
 from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
-from atlas_tectonics._private.integration.interval_admission import admitted, durable_move, protect_profile
+from atlas_tectonics._private.integration.interval_admission import admitted, protect_profile
 from atlas_shared.machine import resources_monitor as MONITOR
 
 PROFILE_SCHEMA = 'atlas.fresh-interval-profile.v2'

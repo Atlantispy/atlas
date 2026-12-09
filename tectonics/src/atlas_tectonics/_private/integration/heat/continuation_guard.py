@@ -78,6 +78,7 @@ from atlas_tectonics._private.integration.heat import resource_diagnostics as RE
 from atlas_tectonics._private.integration.heat import check3_recording as CHECK3
 
 from atlas_tectonics._private.integration.windows_workload_job import WindowsJob, verify_current_membership
+from atlas_shared.execution import save_points
 from atlas_shared.machine import resources_monitor as MONITOR
 from atlas_shared.machine import resources_gate as GATE
 
@@ -181,21 +182,11 @@ def _limits(rss_bytes, free_floor_bytes, sample_interval, grace_seconds):
 
 
 def _write(path, value, tries=RETRIES):
-    path = Path(path)
-    temporary = path.with_name(path.name + '.' + str(os.getpid()) + '.tmp')
-    with temporary.open('w', encoding='utf-8', newline='\n') as stream:
+    def dump(stream):
         json.dump(value, stream, indent=2, sort_keys=True, allow_nan=False)
         stream.write('\n')
-        stream.flush()
-        os.fsync(stream.fileno())
-    for attempt in range(tries):
-        try:
-            os.replace(temporary, path)
-            return
-        except PermissionError:
-            if attempt == tries-1:
-                raise
-            time.sleep(RETRY_SECONDS)
+
+    save_points.atomic_write(path, dump, attempts=tries, delay=RETRY_SECONDS)
 
 
 def _read(path, tries=RETRIES):
@@ -581,7 +572,8 @@ def supervise(output, command, *, rss_bytes=None, free_floor_bytes=GATE.FLOOR_BY
 
 def _guarded_destination(profile, output, command):
     """Bind the sidecars to the destination the authenticated workload will use."""
-    from atlas_tectonics._private.integration.interval_admission import canonical_store, _ordinary
+    from atlas_tectonics._private.integration.interval_admission import canonical_store
+    _ordinary = save_points.ordinary_path
     workspace = Path(profile['workspace']).resolve(strict=True)
     producer = _ordinary(profile['output_directory'])
     store = canonical_store(profile['store_directory'])

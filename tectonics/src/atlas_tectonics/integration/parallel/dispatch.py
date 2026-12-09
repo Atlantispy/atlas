@@ -40,6 +40,7 @@ import threading
 import time
 import weakref
 
+from atlas_shared.execution import save_points
 from atlas_tectonics.integration.geometry import differential_geometry as G
 from atlas_tectonics.integration.geometry import wall_measures as W
 from atlas_tectonics.integration import resources as R
@@ -180,19 +181,6 @@ def _write_input(target, raw, tmp):
         raise
 
 
-def _replace(source, target, tries=50, pause=0.02):
-    # Windows refuses to replace a file that another process holds open, and
-    # the parent's monitor reads resource.json every 50 ms. Such a refusal is
-    # transient: retry for about a second before reporting it.
-    for attempt in range(tries):
-        try:
-            return os.replace(source, target)
-        except PermissionError:
-            if attempt+1 >= tries:
-                raise
-            time.sleep(pause)
-
-
 def _exact_counts():
     """This process's exact_gmp counters, or None while nothing has loaded that module (all zero)."""
     module = sys.modules.get('atlas_tectonics.integration.geometry.exact_gmp')
@@ -251,9 +239,10 @@ def _resource_report(directory, process, body_seconds=None, ledger_peak=None, *,
     if exact_counts is not None:
         # exact_gmp's counters over this batch, for the report only; [] says that module never loaded.
         report['exact_counts'] = exact_counts
-    with (directory/'resource-next.json').open('wb') as stream:
-        stream.write(canonical(report))
-    _replace(directory/'resource-next.json', directory/'resource.json')
+    save_points.atomic_write(
+        directory/'resource.json', canonical(report),
+        temp_path=directory/'resource-next.json', attempts=50, delay=0.02, fsync=False,
+    )
 
 
 def _installed_leaf_cache():

@@ -20,11 +20,12 @@ r4 (the Reviewer, Addendum 6 N-2): ``last`` gives the seconds of the whole offer
 """
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import time
 
 from contextlib import ExitStack
+
+from atlas_shared.execution import save_points
 
 from atlas_tectonics._private.integration.heat import finish_arithmetic as ARITHMETIC
 from atlas_tectonics.integration.resources import MemoryLimitError
@@ -97,11 +98,7 @@ def offer(old, capacity, dt, source, boundary, face_ids, low, high, target, *, b
         body = None
         path = Path(folder)/NAME
         try:
-            with open(path.with_suffix('.tmp'), 'wb') as stream:
-                stream.write(data)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(path.with_suffix('.tmp'), path)
+            save_points.atomic_write(path, data, temp_path=path.with_suffix('.tmp'))
         except OSError as error:                     # a diagnosis: the heat goes on, the driver notes it
             last = {'error': f'{type(error).__name__}: {error}'}
             return
