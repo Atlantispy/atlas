@@ -1131,7 +1131,7 @@ def main(argv=None):
     mode.add_argument('--launch', action='store_true')
     mode.add_argument('--workload', action='store_true')
     parser.add_argument(SG.ARGUMENT)
-    RG.SG.add_arguments(
+    SG.add_arguments(
         parser,
         peak_help='matching Route 2 successor LM postcheck or reader final record (repeatable)',
         bytes_help='declared peak; used only without measured records',
