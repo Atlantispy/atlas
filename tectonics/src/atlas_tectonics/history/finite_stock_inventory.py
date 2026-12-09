@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 import json
-import math
 import weakref
 
 import numpy as np
