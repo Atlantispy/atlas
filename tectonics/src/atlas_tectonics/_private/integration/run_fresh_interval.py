@@ -55,6 +55,7 @@ if __name__ == '__main__':
 
 
 from atlas_shared.execution import profiling
+from atlas_shared.execution.run_logging import emit
 from atlas_shared.execution.save_points import canonical, durable_move
 from atlas_tectonics._private.integration import run_prepared_restart as RUN
 from atlas_tectonics._private.integration import start_gate as SG
@@ -891,7 +892,7 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
     require(SEED_ENVIRONMENT not in os.environ or diagnostic_tree(sources),
             'measurement seeds are explicit arguments only: '+SEED_ENVIRONMENT+' is refused')
     if SEED_ENVIRONMENT in os.environ:   # a diagnostic tree reports it and carries on: it is never read
-        print(SEED_ENVIRONMENT+' is set and ignored: measurement seeds are explicit arguments only', flush=True)
+        emit('WARNING', SEED_ENVIRONMENT+' is set and ignored: measurement seeds are explicit arguments only')
     row = profile.record()
     captures = _diagnostic_captures_requested(sources, diagnostic_captures, row)
     bound = {name: sources.module(name) for name in (DRIVER, *FRESH_MODULES)}
@@ -1005,7 +1006,7 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
                     if diagnostic and (moved := _move_aside(output/MEASUREMENT_STORE)):
                         record['moved_aside'] = moved
                         save()
-                        print('seed target moved aside: '+', '.join(m['from']+' -> '+m['to'] for m in moved), flush=True)
+                        emit('INFO', 'seed target moved aside: '+', '.join(m['from']+' -> '+m['to'] for m in moved))
                     try:
                         reused = seed_initial_measurements(seed, profile_sha256=profile.sha256,
                             root_runner=root_runner, store_directory=store_directory,
@@ -1018,7 +1019,7 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
                         save()
                         if record['reused_initial_cache']['status'] != SEED_MISS:
                             raise
-                        print('seed miss: '+str(error)+'; starting unseeded (recompute)', flush=True)
+                        emit('WARNING', 'seed miss: '+str(error)+'; starting unseeded (recompute)')
                     else:
                         record['reused_initial_cache'] = reused
                         save()

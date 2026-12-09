@@ -11,12 +11,12 @@ from collections import deque
 from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 import math
-import sys
 from threading import RLock
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
+from atlas_shared.execution.run_logging import emit
 from atlas_tectonics.codecs import storage as N
 from atlas_tectonics._private.codecs.compact_contracts import (ContractError, LogicalIdentity, SegmentRef,
                                ROOT_METADATA_MAX)
@@ -178,8 +178,8 @@ class CompactRestartStore:
             return None
         record = self.store_set.quarantine_orphan(reason=reason, cancel=cancel)
         if record is not None:
-            print('compact restart: quarantined orphaned interval candidate: '
-                  + canonical(record).decode('ascii'), file=sys.stderr, flush=True)
+            emit('WARNING', 'compact restart: quarantined orphaned interval candidate: '
+                 + canonical(record).decode('ascii'))
         return record
 
     def begin_interval(self, *, producer_identity, runtime_identity, cancel=None,

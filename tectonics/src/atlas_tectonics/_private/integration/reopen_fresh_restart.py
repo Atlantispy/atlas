@@ -63,6 +63,7 @@ if __name__ == '__main__' and Path(__file__).resolve().parent.parts[-3:] == ('at
 
 from atlas_tectonics._private.integration import reopen_prepared_restart as RO
 from atlas_shared.execution import profiling
+from atlas_shared.execution.run_logging import emit
 from atlas_shared.execution.save_points import durable_replace, flush_file
 from atlas_tectonics._private.integration import run_fresh_interval as F
 from atlas_tectonics._private.integration import run_prepared_restart as RUN
@@ -1336,9 +1337,9 @@ def adopt(profile, *, mode, verdict_sha256, approval_sha256=None, interval=None)
     try:                                  # the adoption above stands whatever happens to the diagnostic frame
         graph = publish_closed_graph(row, mode, interval, verdict)
         if graph is not None:
-            print('closed-graph capture:', graph, file=sys.stderr, flush=True)
+            emit('INFO', f'closed-graph capture: {graph}')
     except Exception as error:
-        print('closed-graph capture not published:', repr(error)[:300], file=sys.stderr, flush=True)
+        emit('WARNING', 'closed-graph capture not published: '+repr(error)[:300])
     print(json.dumps({'status': ADOPTED_STATUS, 'adopted': str(path), 'sha256': pin}), flush=True)
     return 0
 

@@ -25,6 +25,7 @@ import sys
 import weakref
 from typing import cast
 
+from atlas_shared.execution.run_logging import emit
 from atlas_tectonics._private.codecs import mesh_tables as M
 from atlas_tectonics._private.integration.geometry import partition_native_patch as P
 from atlas_tectonics._private.codecs.partition_tables import NodeRef, LIST, OBJECT, MAX_DEPTH
@@ -1029,4 +1030,4 @@ def retain_compact_trace(number, partition, volume_map, arguments, budget, *, na
             raise
         del owner
     except Exception as error:
-        print('Trace inputs not retained (%s):' % name, type(error).__name__, error, flush=True)
+        emit('WARNING', f'Trace inputs not retained ({name}): {type(error).__name__} {error}')

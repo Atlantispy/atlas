@@ -49,6 +49,7 @@ opt-in profiling. Nothing here imports a domain package.
 
 - `component`, `module_directory`, `new_attempt`: portable run and module directory names, and a unique attempt folder.
 - `open_run_log`, `RunLog`: the optional `run.log` journal of JSON event lines.
+- `emit(level, message)` writes to the active journal in its owning process. Other processes write timestamped diagnostics to stderr, which the chain captures per step.
 
 [`profiling.py`](../src/atlas_shared/execution/profiling.py) and [`profile_reports.py`](../src/atlas_shared/execution/profile_reports.py)
 
