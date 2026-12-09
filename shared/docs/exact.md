@@ -1,0 +1,44 @@
+# `atlas_shared.exact`
+
+Exact rational arithmetic and its memory accounting. Geometry predicates, cuts and volumes in
+Atlas are exact rational numbers; this subpackage chooses how they are computed, encloses the
+few irrational steps in rigorous intervals and sizes the scratch memory a calculation needs.
+
+## Public names
+
+[`exact_arithmetic.py`](../src/atlas_shared/exact/exact_arithmetic.py)
+
+- `select(refusal_type)`: choose the process's exact backend (Python or gmpy2) from `ATLAS_EXACT_ARITHMETIC`.
+- `reduced_fraction(value)`: a `Fraction` from a value already in lowest terms, without a second gcd.
+- `ENVIRONMENT`, `CHOICES`, `TESTED_GMPY2`: the setting's name, its values (`auto`, `python`, `gmpy2`) and the gmpy2/GMP builds with measured parity.
+
+[`decimal_intervals.py`](../src/atlas_shared/exact/decimal_intervals.py)
+
+- `DecimalIntervals(prec=80, branch_error=AtlasError)`: outward-rounded `Decimal` intervals with
+  `point`, `add`, `neg`, `sub`, `mul`, `div` and `sqrt`.
+
+[`accounting.py`](../src/atlas_shared/exact/accounting.py)
+
+- `rational_bits(value)`: bit width of a finite int, float or `Fraction`, else `None`.
+- `work_bytes(...)`: workspace for exact operands of a summed bit width, with optional pair work.
+- `keep_bytes(...)`: conservative retained-scratch estimate for exact rational sequences.
+- `keep_bytes_from_payload(...)`: the same estimate from a count and its summed payload bytes.
+
+## Callers
+
+- [`_exact_runtime.py`](../../tectonics/src/atlas_tectonics/_exact_runtime.py) makes the tectonics package's one backend selection.
+- [`q2_directed.py`](../../tectonics/src/atlas_tectonics/integration/coupling/q2_directed.py) uses `DecimalIntervals`;
+  [`gmp_resources.py`](../../tectonics/src/atlas_tectonics/_private/integration/heat/gmp_resources.py) uses the accounting.
+
+## Invariants and limits
+
+- Python `int` and `Fraction` are the reference representation and the only one stored, hashed,
+  encoded or passed through a public interface. Both backends give equal results, not close ones;
+  there is no tolerance.
+- The backend is chosen once per process and never changes within a calculation. A native failure
+  is not retried in Python; with `gmpy2` requested, an unavailable, untested or failing library is
+  an error, never a silent fallback. A child process inherits the setting and must reproduce the
+  parent's runtime record.
+- `DecimalIntervals.div` refuses a divisor interval containing zero and `sqrt` refuses a lower
+  bound at or below zero, raising the configured branch error.
+- `decimal_intervals.py` and `accounting.py` use the standard library only (plus `atlas_shared.errors`).

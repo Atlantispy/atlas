@@ -2,6 +2,8 @@
 
 Use this index to find an existing implementation before adding another. The links point to code in this checkout. Modules under `_private` support their owning implementation; their interfaces may change between releases.
 
+Each `atlas_shared` subpackage has a page with its public names, callers and limits: [exact](../shared/docs/exact.md), [execution](../shared/docs/execution.md), [formulas](../shared/docs/formulas.md) and [machine](../shared/docs/machine.md).
+
 For worker admission, read the machine limits before selecting a width. Use the scheduling helpers once the width is known. For a stored result, establish its reuse boundary first. [Cache identities and lifetime](../tectonics/docs/OPTIMISATION_REFERENCE.md#cache-contract)
 
 ## Examples from the code
