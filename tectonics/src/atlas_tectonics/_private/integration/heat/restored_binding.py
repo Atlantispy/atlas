@@ -195,28 +195,6 @@ from atlas_tectonics._private.integration.geometry import spatial_indexed_patch 
 from atlas_tectonics._private.integration.heat import indexed_runtime as _INDEXED_HEAT
 
 
-class _IndexedCharge:
-    """One reservation released only when its holder is dropped (held errors keep it)."""
-    __slots__ = ('_guard',)
-
-    def __init__(self, budget, size, category):
-        self._guard = None
-        guard = budget.reserve(size, category=category)
-        guard.__enter__()
-        self._guard = guard
-
-    def __del__(self):
-        guard, self._guard = self._guard, None
-        if guard is not None:
-            guard.__exit__(None, None, None)
-
-
-def _indexed_spatial(snapshot, states):
-    """Only the two spatial endpoint snapshots may be indexed; all others stay native."""
-    return (type(snapshot) is _INDEXED_SPATIAL.IndexedSpatialSnapshot
-            and any(snapshot is state._snapshot for state in states))
-
-
 def _indexed_snapshot(snapshot, budget, cancel):
     # The issuer's indexed identity: the complete logical record streamed from
     # the owned metadata bytes and every byte of the sealed compact mesh.
@@ -225,20 +203,11 @@ def _indexed_snapshot(snapshot, budget, cancel):
         raise ValueError('Restored native snapshot identity differs')
 
 
-def _indexed_metadata_view(snapshot, budget, cancel):
-    """r4 JSON view of indexed small metadata, decoded from an exact charged copy.
-
-    Resources r4 admits exact ``bytes`` only, while indexed metadata is an
-    owning bytes subclass. The copy is charged before it exists; a held
-    traceback keeps both. The r4 view retains only the decoded value.
-    """
-    R.check(cancel)
-    metadata = snapshot._metadata
-    charge = _IndexedCharge(budget, 65536+len(metadata), 'private-cold-indexed-metadata')
-    raw = bytes(metadata)
-    view = R.decoded(raw, budget=budget, cancel=cancel)
-    del raw, charge
-    return view
+_IndexedCharge = B7._IndexedCharge
+_indexed_endpoint_differs = B7._indexed_endpoint_differs
+_indexed_geometry = B7._indexed_geometry
+_indexed_metadata_view = B7._indexed_metadata_view
+_indexed_spatial = B7._indexed_spatial
 
 
 class _IndexedThermal:
@@ -289,23 +258,3 @@ class _IndexedThermal:
         if name in self._WHOLE:
             raise TypeError('Indexed endpoint mesh exposes rows, never a whole table: '+name)
         return name in self._rows.header.value
-
-
-def _indexed_endpoint_differs(mesh, thermal, current, owner, graph, exchange):
-    # The original endpoint gates, read from owned header rows. Indexed metadata
-    # binds the sealed mesh by its streamed logical ID and must not also carry
-    # an expanded copy; the whole mesh record is never rebuilt to compare it.
-    return (mesh.geometry_id != current['thermal_mesh_id'] or 'thermal_mesh' in current
-            or thermal['funding_id'] != owner._funding.funding_id or thermal['funding_id'] != graph['funding_id']
-            or thermal['grid_id'] != owner._definition['grid_id'] or thermal['grid_id'] != graph['grid_id']
-            or thermal['support_id'] != graph['end_support_id']
-            or thermal['trajectory_id'] != graph['trajectory_id'] or thermal['time_s'] != graph['end_time_s']
-            or ('source' in thermal) != ('source' in graph) or thermal.get('source') != graph.get('source')
-            or 'booked_cell_rule' in thermal and thermal['booked_cell_rule'].get('closed_graph_id') != exchange['spatial_graph_id'])
-
-
-def _indexed_geometry(mesh, geometry, budget, cancel):
-    """Indexed metric of the sealed endpoint mesh; a retained one is rehashed by streaming."""
-    if geometry is None:
-        return MimeticGeometry.from_compact(_INDEXED_HEAT.stored_mesh(mesh), budget=budget)
-    return geometry

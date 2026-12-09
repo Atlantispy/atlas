@@ -22,7 +22,7 @@ from typing import cast
 from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.resources import check_event_or_callable
 from atlas_tectonics.mechanics import _mimetic_enclosure as _gamma
-from atlas_tectonics.mechanics._mimetic_enclosure import _dot_exact as _dot
+from atlas_tectonics.mechanics._mimetic_enclosure import dot_exact as _dot
 
 
 _ZERO_VECTOR = (Q(0),)*3

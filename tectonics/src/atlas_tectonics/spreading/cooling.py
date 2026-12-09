@@ -134,8 +134,9 @@ def _identity(state):
     return digest.hexdigest()
 
 
-def _state(plan, motion, parent, exports, cell, centre, fraction, valid, heat, water):
-    result = object.__new__(SpreadingThermalState)
+def _state(plan, motion, parent, exports, cell, centre, fraction, valid, heat, water,
+           *, cls=SpreadingThermalState):
+    result = object.__new__(cls)
     fields = dict(plan_id=plan.plan_id, parent_state_id=parent, motion=motion, exports=exports,
         _n=plan.spreading.grid.cells, _p=len(plan.spreading.phases),
         _cells=_immutable_bytes(cell), _centres=_immutable_bytes(centre),

@@ -9,7 +9,7 @@ from fractions import Fraction as Q
 from itertools import combinations
 
 from . import differential_geometry as G
-from atlas_tectonics.mechanics._mimetic_enclosure import _dot_exact as _dot
+from atlas_tectonics.mechanics._mimetic_enclosure import dot_exact as _dot
 
 MAX_LITERALS = 32
 MAX_TRIPLES = 128

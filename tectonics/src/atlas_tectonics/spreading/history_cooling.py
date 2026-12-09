@@ -6,6 +6,7 @@ geometry. Neither an output request nor reassignment creates a cooling onset.
 from __future__ import annotations
 
 from dataclasses import dataclass, asdict, field
+from functools import partial
 import hashlib
 import math
 import numpy as np
@@ -20,7 +21,7 @@ from atlas_tectonics.spreading.spreading import _within_budget
 from atlas_tectonics.spreading.spreading import _product
 from atlas_tectonics.spreading.history import PreparedSpreadingHistory, HistorySpreadingState, HistoryExport
 from atlas_tectonics.spreading.cooling import (OceanCoolingParameters, PreparedSpreadingCooling,
-    SpreadingThermalState, HEAT_RELATIVE_TOLERANCE, _remaining, _identity)
+    SpreadingThermalState, HEAT_RELATIVE_TOLERANCE, _remaining, _state as _thermal_state)
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,17 +45,7 @@ class HistoryThermalState(SpreadingThermalState):
             '_cells', '_centres', '_fraction', '_mask', '_heat', '_water'))+self.motion.nbytes+2048+1024*len(self.exports)
 
 
-def _state(plan, motion, parent, exports, cell, centre, fraction, valid, heat, water):
-    result = object.__new__(HistoryThermalState)
-    fields = dict(plan_id=plan.plan_id, parent_state_id=parent, motion=motion, exports=exports,
-        _n=plan.spreading.grid.cells, _p=len(plan.spreading.phases),
-        _cells=_immutable_bytes(cell), _centres=_immutable_bytes(centre),
-        _fraction=_immutable_bytes(fraction), _mask=np.asarray(valid, dtype=np.bool_).tobytes(),
-        _heat=_immutable_bytes(np.asarray(heat)), _water=_immutable_bytes(np.asarray(water)))
-    for key, value in fields.items():
-        object.__setattr__(result, key, value)
-    object.__setattr__(result, 'state_id', _identity(result))
-    return result
+_state = partial(_thermal_state, cls=HistoryThermalState)
 
 
 @dataclass(frozen=True, slots=True, init=False)

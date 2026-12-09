@@ -36,7 +36,7 @@ def _q(value):
     raise TypeError('exact Fraction or integer gamma input required')
 
 
-def _dot_exact(a,b):
+def dot_exact(a,b):
     return sum((x*y for x,y in zip(a,b)),Q(0))
 
 
@@ -143,7 +143,7 @@ class CertifiedGammaRow:
         self.vectors=tuple(tuple(map(_q,vector)) for k,vector in row.items() if k!=node)
         self.denominator=_q(denominator)
         self.tangent=None if tangent is None else tuple(map(_q,tangent))
-        self.squared=None if tangent is None else _dot_exact(self.tangent,self.tangent)
+        self.squared=None if tangent is None else dot_exact(self.tangent,self.tangent)
         self.cancel=cancel
         self.target=getcontext().copy()
         self.target.prec,self.target.rounding=80,ROUND_HALF_EVEN
@@ -180,12 +180,12 @@ class CertifiedGammaRow:
         """Unchanged Fraction formula; all uncertainty eventually arrives here."""
         check_event_or_callable(self.cancel, 'certified gamma work cancelled')
         if self.tangent is not None:
-            factor=_dot_exact(delta,self.tangent)/self.squared
+            factor=dot_exact(delta,self.tangent)/self.squared
             delta=tuple(value-factor*normal for value,normal in zip(delta,self.tangent))
         total=Q(0)
         for vector in self.vectors:
             check_event_or_callable(self.cancel, 'certified gamma work cancelled')
-            total+=abs(_dot_exact(vector,delta))
+            total+=abs(dot_exact(vector,delta))
         mu=total/self.denominator
         with localcontext(self.target):
             return D(2*mu.numerator)/D(mu.denominator)
