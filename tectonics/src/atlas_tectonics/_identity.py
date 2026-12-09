@@ -1,14 +1,16 @@
 """Package-relative source identity (R1 fold, FOLD.md §2-§3, §11.4). Every recorded source key is built by relkey
 and every file read by key goes through resolve, so no record and no check depends on the folder the package sits
-in. Written by the fold; the parity gate requires these exact bytes."""
+in."""
 import os
 from pathlib import Path
+
+from atlas_shared.errors import AtlasError
 
 PKG_PARENT = Path(__file__).resolve().parent.parent
 _PACKAGE = PKG_PARENT/'atlas_tectonics'
 
 
-class IdentityError(ValueError):
+class IdentityError(ValueError, AtlasError):
     pass
 
 

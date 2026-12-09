@@ -21,12 +21,13 @@ from fractions import Fraction as Q
 import json
 import sys
 
+from atlas_shared.errors import AtlasError
 from atlas_tectonics._private.integration.heat.finish_arithmetic import tree_sum
 from atlas_tectonics._private.integration.heat.rational_decimal_kernel import dec
 from atlas_tectonics._private.integration.heat.decimal_sparse_core import CallerInventory, OwnedSolve, RoundedFace, RoundedSystem
 
 
-class UnresolvedRounding(ValueError):
+class UnresolvedRounding(ValueError, AtlasError):
     """The interval does not prove the required exact Decimal rounding."""
 
 

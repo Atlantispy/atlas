@@ -10,14 +10,15 @@ import stat
 import threading
 from uuid import uuid4
 
+from atlas_shared.errors import AtlasError
 from atlas_shared.execution.save_points import durable_replace, flush_file, ordinary_info, ordinary_leaf
 
 
-class HomeBusy(RuntimeError):
+class HomeBusy(RuntimeError, AtlasError):
     """Another home client owns an incompatible lock."""
 
 
-class RecoveryRequired(RuntimeError):
+class RecoveryRequired(RuntimeError, AtlasError):
     """Protected outputs are unavailable until a pending transition is recovered."""
 
 

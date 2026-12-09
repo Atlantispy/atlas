@@ -12,6 +12,8 @@ native result origin or WorkBudget admission is imported or claimed.
 
 from concurrent.futures import CancelledError
 from fractions import Fraction as Q
+
+from atlas_shared.errors import AtlasError
 # The r1/r2 kernels' stock conversion is the one the later finish kernels use.
 from atlas_tectonics._private.integration.heat.public_float import public_float  # noqa: F401
 
@@ -83,17 +85,17 @@ def feasible_scalar(predicate):
         evaluations=history, final_upper=upper, maximality_claimed=False,
         invariant='Only a directly tested feasible state replaces the lower endpoint; no monotonicity premise.')
 
-class UnresolvedQuadraticSign(ArithmeticError):
+class UnresolvedQuadraticSign(ArithmeticError, AtlasError):
     """No sign is issued; never reinterpret this refusal as true or false."""
     def __init__(self, message, evidence):
         super().__init__(message)
         self.evidence = evidence
 
-class Unresolved(ArithmeticError):
+class Unresolved(ArithmeticError, AtlasError):
     """No finite directed enclosure issued."""
 
 
-class SupplyGuardRefused(ValueError):
+class SupplyGuardRefused(ValueError, AtlasError):
     def __init__(self, message, evidence):
         super().__init__(message)
         self.evidence = evidence

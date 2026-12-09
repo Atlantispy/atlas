@@ -24,11 +24,13 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from atlas_shared.errors import AtlasError
+
 PROVENANCE_FILENAME = 'cache-provenance.json'
 CACHE_LOCK = threading.RLock()
 
 
-class RouteError(RuntimeError):
+class RouteError(RuntimeError, AtlasError):
     """Internal marker carrying a stable, path-free fallback reason code."""
 
     def __init__(self, reason_code: str, detail: str = '') -> None:

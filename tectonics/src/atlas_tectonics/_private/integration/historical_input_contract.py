@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 import re
 
+from atlas_shared.errors import AtlasError
+
 
 MAX_CATALOGUE_BYTES = 64 << 10
 ROLES = ('producer', 'producer_guard', 'reader', 'reader_guard', 'preparation')
@@ -17,7 +19,7 @@ _SEAL = object()
 _HEX = re.compile(r'[0-9a-f]{64}')
 
 
-class HistoricalInputsRefused(ValueError):
+class HistoricalInputsRefused(ValueError, AtlasError):
     pass
 
 

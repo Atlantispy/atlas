@@ -9,6 +9,7 @@ from hashlib import sha256
 import json
 from typing import Callable, cast
 
+from atlas_shared.errors import AtlasError
 import numpy as np
 
 
@@ -17,7 +18,7 @@ REFERENCE_SCHEMA = 'atlas.compact-mesh-store.v2'  # compact_store.SCHEMA (packed
 CELL_ROW_BYTES = 4 << 20
 
 
-class IndexedSpatialRefused(ValueError):
+class IndexedSpatialRefused(ValueError, AtlasError):
     pass
 
 
