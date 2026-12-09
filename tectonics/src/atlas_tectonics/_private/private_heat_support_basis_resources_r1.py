@@ -16,7 +16,7 @@ import sys
 
 from atlas_tectonics._private import private_heat_functionals_kernel_r1 as F
 from atlas_tectonics._private.integration.heat import certification_resources as I
-from atlas_tectonics._private import private_heat_decimal_sparse_core_r1 as P
+from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 from atlas_tectonics._private.integration.heat import exact_growth as E
 from atlas_tectonics._private.integration.heat import low_ledger_inventory as L
 

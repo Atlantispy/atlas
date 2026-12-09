@@ -44,7 +44,7 @@ import sys
 
 from atlas_tectonics._private.integration.heat import low_geometry_kernel as L
 from atlas_tectonics._private.integration.heat import endpoint_assembly as M
-from atlas_tectonics._private import private_heat_decimal_sparse_core_r1 as P
+from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 from atlas_tectonics._private.integration.heat import decimal_inventory as INVENTORY
 from atlas_tectonics._private.integration.heat import endpoint_assembly_inventory as ENDPOINT_INVENTORY
 from atlas_tectonics._private.integration.heat import finish_arithmetic as A
@@ -307,7 +307,7 @@ def _solve(prepared, old, capacity, dt, source, *, target, budget, workspace,
             if fallback is not None:
                 # binary64 factorisation lost the residual (cancellation on sliver cells). The MPFR512 core
                 # the high predictor uses solves the same rounded system to the same unchanged target.
-                from atlas_tectonics._private import private_heat_decimal_sparse_core_r2 as R2
+                from atlas_tectonics._private.integration.heat import mpfr_sparse_core as R2
                 from atlas_tectonics._private.integration.heat import stage_lifetime as LIFE
                 try:
                     raw_solved = workspace.stack.enter_context(R2.solve_rounded(rounded, old64, capacity64, dt64, source64,

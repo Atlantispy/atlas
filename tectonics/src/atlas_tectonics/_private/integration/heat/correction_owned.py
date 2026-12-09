@@ -15,7 +15,7 @@ import sys
 
 from atlas_tectonics._private.integration.heat import finish_arithmetic as A
 from atlas_tectonics._private.integration.heat import public_float as PUBLIC
-from atlas_tectonics._private.private_heat_decimal_sparse_core_r1 import OwnedSolve
+from atlas_tectonics._private.integration.heat.decimal_sparse_core import OwnedSolve
 
 
 

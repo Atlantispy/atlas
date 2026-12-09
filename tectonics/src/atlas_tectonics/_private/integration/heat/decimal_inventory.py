@@ -34,7 +34,7 @@ from hashlib import sha256
 import struct
 import sys
 
-from atlas_tectonics._private import private_heat_decimal_sparse_core_r1 as P
+from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 
 DECIMAL80_SLOT = 512
 CONTAINER_UNIT = 1024

@@ -23,7 +23,7 @@ import sys
 
 from atlas_tectonics._private.integration.heat.finish_arithmetic import tree_sum
 from atlas_tectonics._private.integration.heat.rational_decimal_kernel import dec
-from atlas_tectonics._private.private_heat_decimal_sparse_core_r1 import CallerInventory, OwnedSolve, RoundedFace, RoundedSystem
+from atlas_tectonics._private.integration.heat.decimal_sparse_core import CallerInventory, OwnedSolve, RoundedFace, RoundedSystem
 
 
 class UnresolvedRounding(ValueError):

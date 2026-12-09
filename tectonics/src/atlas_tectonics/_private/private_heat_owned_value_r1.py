@@ -11,7 +11,7 @@ from fractions import Fraction
 import sys
 
 from atlas_tectonics._private.integration.heat import certification_resources as I
-from atlas_tectonics._private import private_heat_decimal_sparse_core_r1 as P
+from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 
 
 def transfer(owner, *, budget, cancelled=None, category='heat-retained-functional-row'):

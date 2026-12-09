@@ -60,7 +60,7 @@ from atlas_tectonics._private import private_heat_low_solver_kernel_r5 as LOW
 from atlas_tectonics._private import private_heat_functionals_kernel_r5 as FUNCTIONS
 from atlas_tectonics._private.integration.heat import owned_interval_assessment as ASSEMBLY
 from atlas_tectonics._private.integration.heat import refinement_kernel as REFINEMENT
-from atlas_tectonics._private import private_heat_decimal_sparse_core_r2 as SPARSE
+from atlas_tectonics._private.integration.heat import mpfr_sparse_core as SPARSE
 from atlas_tectonics._private.integration.heat import decimal_inventory as INVENTORY  # noqa: F401  read as F.INVENTORY by native_issuer
 from atlas_tectonics._private import private_heat_finish_kernel_r11 as FINISH
 from atlas_tectonics._private.integration.heat import stage_lifetime as LIFE

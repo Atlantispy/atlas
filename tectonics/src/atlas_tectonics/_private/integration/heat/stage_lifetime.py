@@ -36,7 +36,7 @@ import sys
 from typing import cast
 
 from atlas_tectonics._private.integration.heat import counted_blocks as COUNT
-from atlas_tectonics._private import private_heat_decimal_sparse_core_r1 as P
+from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 from atlas_tectonics._private.integration.heat import owned_interval_assessment as A
 from atlas_tectonics._private import private_heat_geometry_inventory_r1 as GEOMETRY
 from atlas_tectonics._private import private_heat_finish_kernel_r3 as RESULT

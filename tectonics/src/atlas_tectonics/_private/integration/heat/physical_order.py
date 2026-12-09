@@ -11,7 +11,7 @@ from fractions import Fraction
 from functools import partial
 import traceback
 
-from atlas_tectonics._private import private_heat_decimal_sparse_core_r1 as P
+from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 from atlas_tectonics._private.integration.heat import gmp_resources as R
 
 

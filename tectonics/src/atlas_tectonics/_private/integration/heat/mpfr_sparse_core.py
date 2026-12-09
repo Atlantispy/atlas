@@ -28,7 +28,7 @@ from decimal import Decimal as D, ROUND_HALF_EVEN, localcontext
 import sys
 from time import perf_counter
 
-from atlas_tectonics._private import private_heat_decimal_sparse_core_r1 as P
+from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 from atlas_tectonics._private.integration.heat import decimal_inventory as I
 from atlas_tectonics._private.integration.heat import mpfr_lu_resources as M
 

@@ -14,7 +14,7 @@ from time import perf_counter
 from atlas_tectonics._private import private_heat_certification_kernel_r1 as K
 from atlas_tectonics._private.integration.heat import certification_resources as INVENTORY
 from atlas_tectonics._private.integration.heat import exact_growth as GROWTH
-from atlas_tectonics._private import private_heat_decimal_sparse_core_r1 as P
+from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 
 G = K.G
 

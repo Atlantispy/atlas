@@ -141,7 +141,7 @@ def materialise(geometry, *, budget, cancel=None, _trusted=False):
     unsupported-runtime fallback remains conservative and explicit.
     """
     from atlas_tectonics._private.integration.heat import gmp_resources as R
-    from atlas_tectonics._private import private_heat_decimal_sparse_core_r1 as P
+    from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
     from atlas_tectonics._private.integration.heat import counted_blocks as COUNT
     from atlas_tectonics._exact_runtime import selected
     payload = IndexedMetricPayload(geometry, budget=budget, cancel=cancel)

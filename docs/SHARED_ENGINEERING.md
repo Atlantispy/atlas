@@ -75,7 +75,7 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Carry or traverse a packed record | [`RecordRef`](../tectonics/src/atlas_tectonics/_private/codecs/record_views.py), [`CompactRecord`](../tectonics/src/atlas_tectonics/_private/codecs/record_views.py), [`iter_state_cells`](../tectonics/src/atlas_tectonics/_private/integration/geometry/spatial_indexed_patch.py), [`differential_pressure.py`](../tectonics/src/atlas_tectonics/integration/geometry/differential_pressure.py) |
 | Bind historical file identity or classify a compact composite | [`_identity`](../tectonics/src/atlas_tectonics/_private/integration/historical_input_contract.py), [`is_compact`](../tectonics/src/atlas_tectonics/_private/integration/live_composite.py) |
 | Capture an exact byte stream | [`write_capture`](../tectonics/src/atlas_tectonics/_private/codecs/capture_store.py), [`CaptureReader`](../tectonics/src/atlas_tectonics/_private/codecs/capture_store.py) |
-| Fund heat blocks and total a caller inventory | [`total`](../tectonics/src/atlas_tectonics/_private/private_heat_decimal_sparse_core_r1.py) |
+| Fund heat blocks and total a caller inventory | [`total`](../tectonics/src/atlas_tectonics/_private/integration/heat/decimal_sparse_core.py) |
 | Hold a sealed file or contain a Windows process tree | [`acquire`](../tectonics/src/atlas_tectonics/_private/integration/sealed_guard_set.py), [`GuardSet`](../tectonics/src/atlas_tectonics/_private/integration/sealed_guard_set.py), [`WindowsJob`](../tectonics/src/atlas_tectonics/_private/integration/windows_workload_job.py) |
 
 ## Validation, numbers and model helpers

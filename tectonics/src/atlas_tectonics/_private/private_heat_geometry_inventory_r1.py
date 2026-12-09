@@ -23,7 +23,7 @@ import sys
 from atlas_tectonics._private.integration.heat import low_geometry_kernel as LOW
 from atlas_tectonics._private.integration.heat import heat_payload_indexed_patch as INDEXED_PAYLOAD
 from atlas_tectonics._private.integration.heat import low_ledger_inventory as L
-from atlas_tectonics._private import private_heat_decimal_sparse_core_r1 as P
+from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 
 UNIT = L.CONTAINER_UNIT
 

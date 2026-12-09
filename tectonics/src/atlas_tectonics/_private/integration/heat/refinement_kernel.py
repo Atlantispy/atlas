@@ -8,7 +8,7 @@ live. New containers and GMP comparison scratch are admitted before creation.
 """
 from concurrent.futures import CancelledError
 import sys
-from atlas_tectonics._private import private_heat_decimal_sparse_core_r1 as P
+from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 
 
 def intersect(rows, refined, selected, *, budget, cancel=None):

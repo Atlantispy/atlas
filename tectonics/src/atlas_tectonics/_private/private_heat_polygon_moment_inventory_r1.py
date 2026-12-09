@@ -16,7 +16,7 @@ import sys
 
 from atlas_tectonics._private.integration.heat import low_ledger_inventory as L
 from atlas_tectonics._private.integration.heat import endpoint_assembly_inventory as I
-from atlas_tectonics._private import private_heat_decimal_sparse_core_r1 as P
+from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 
 ONE = I.Shape(1, 1, True)
 

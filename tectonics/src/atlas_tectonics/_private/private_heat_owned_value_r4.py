@@ -31,7 +31,7 @@ from typing import cast
 
 from atlas_tectonics._private.integration.heat import certification_resources as I
 from atlas_tectonics._private.integration.heat import counted_blocks as COUNT
-from atlas_tectonics._private import private_heat_decimal_sparse_core_r1 as P
+from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 
 
 MAX_DEPTH = 64

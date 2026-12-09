@@ -640,7 +640,7 @@ def _open_shared_mmap(prepared, ladder, budget):
 
 def _reused_moment_owner(value, retained_bytes, *, budget, cancel=None):
     """Preserve per-call WorkBudget charge and lifetime for an exact moment reused from a held session."""
-    from atlas_tectonics._private import private_heat_decimal_sparse_core_r1 as P
+    from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
     from atlas_tectonics._private.integration.heat import gmp_resources as R
     work = R.OwnedWorkspace(budget, retained_bytes, category='heat-retained-polygon-moment', cancelled=cancel)
     work.__enter__()

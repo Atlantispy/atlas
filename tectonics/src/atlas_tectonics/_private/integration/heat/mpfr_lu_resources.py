@@ -32,7 +32,7 @@ from typing import cast
 
 from atlas_tectonics._private.integration.heat import finish_arithmetic as A
 from atlas_tectonics._private.integration.heat import decimal_inventory as D
-from atlas_tectonics._private import private_heat_decimal_sparse_core_r1 as P
+from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 
 METADATA_BYTES = D.METADATA_WORK_BYTES
 CACHE_PRECISION_CLASS = 1024
