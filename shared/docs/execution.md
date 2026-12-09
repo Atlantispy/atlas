@@ -63,7 +63,7 @@ opt-in profiling. Nothing here imports a domain package.
 
 [`world_spec.py`](../src/atlas_shared/execution/world_spec.py): the settings of a run profile's optional `world` block
 
-- `validate_world_spec(raw)`: the selected world with omitted lengths and depths filled in; `None` and the fixture block select `FIXTURE`. Refuses unknown keys, out-of-range numbers, plate counts other than 2 and 3, `seeded-plate-layout`, and a `boundary_classification_rule` that does not match the plate count (`RULES`).
+- `validate_world_spec(raw)`: the selected world with omitted lengths, depths and `outer_grid_divisions` (1 to 16, default 1: how many parts each octant-wide span of the exterior heat grid is split into) filled in; `None` and the fixture block select `FIXTURE`. Refuses unknown keys, out-of-range numbers, plate counts other than 2 and 3, `seeded-plate-layout`, and a `boundary_classification_rule` that does not match the plate count (`RULES`).
 - `is_seeded(world)`, `WorldSpecError`: whether a validated world is seeded, and the refusal (a `ValueError`).
 
 [`profiling.py`](../src/atlas_shared/execution/profiling.py) and [`profile_reports.py`](../src/atlas_shared/execution/profile_reports.py)

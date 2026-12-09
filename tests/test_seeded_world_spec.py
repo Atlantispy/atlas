@@ -29,6 +29,7 @@ class WorldSpecTest(unittest.TestCase):
             self.assertTrue(is_seeded(world))
             self.assertEqual(world['lengths_m'], [10.0, 10.0, 10.0])
             self.assertEqual(world['depth_range_m'], [0.0, 30.0])
+            self.assertEqual(world['outer_grid_divisions'], 1)
         # Each default is the exact fraction of the radius rounded once, not 0.1 * radius (0.30000000000000004 at 3).
         awkward = validate_world_spec(seeded(radius_m=3.0))
         self.assertEqual(awkward['lengths_m'], [float(Fraction(3, 10))] * 3)
@@ -45,7 +46,8 @@ class WorldSpecTest(unittest.TestCase):
                       {'kind': 'fixture', 'name': 'other'},
                       seeded(collar_cells=[2, 2]), seeded(collar_cells=[2, 0, 2]), seeded(collar_cells=[2, 2, True]),
                       seeded(lengths_m=[1.0, -1.0, 1.0]), seeded(depth_range_m=[5.0, 1.0]),
-                      seeded(depth_range_m=[0.0, 100.0]), [1, 2]):
+                      seeded(depth_range_m=[0.0, 100.0]), seeded(outer_grid_divisions=0),
+                      seeded(outer_grid_divisions=17), seeded(outer_grid_divisions=True), [1, 2]):
             with self.subTest(world=world), self.assertRaises(WorldSpecError):
                 validate_world_spec(world)
         self.assertTrue(issubclass(WorldSpecError, ValueError))

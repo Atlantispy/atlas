@@ -108,7 +108,7 @@ def _seeded_fixture(world, source, layout, **options):
     radius, (top, bottom) = Q(world['radius_m']), map(Q, world['depth_range_m'])
     # Design r3 section 4.2: domain bounds from the shell's exact lower volume, proposed pending Atlan's sign-off.
     shell = 4*Q(314159, 100000)/3*((radius-top)**3-(radius-bottom)**3)
-    seeded = dict(force_control=control, ale_volume_error_m3=shell/100,
+    seeded = dict(force_control=control, outer_grid_divisions=world.get('outer_grid_divisions', 1), ale_volume_error_m3=shell/100,
         initial_metrics=dict(physical_volume_error_m3=shell/1000, thermal_volume_error_m3=shell/100),
         measure_policy_widths=dict(max_initial_width_m3=shell/1000, max_l1_material_error_m3=shell/100,
                                    max_l1_rebase_m3=shell/1000),

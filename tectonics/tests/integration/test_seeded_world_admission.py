@@ -24,6 +24,7 @@ from atlas_tectonics.integration.geometry import differential_geometry as GEOMET
 from atlas_tectonics._private.integration.heat import runtime_radial_fixture as RF
 from atlas_tectonics._private.integration.world_preflight import world_preflight
 from atlas_tectonics._private.regional import runtime_regional_source as S
+from atlas_tectonics.integration.geometry import wall_measures as W
 
 
 def world(plates=3, radius=100.0, **changes):
@@ -66,6 +67,25 @@ class Placement(unittest.TestCase):
                 report = world_preflight(world(plates, radius))
                 self.assertEqual(report['footprint_faces'], faces)
                 self.assertEqual(report['mapped_cells'], 8)
+
+    def test_the_exterior_grid_and_its_ceiling(self):
+        plain = world_preflight(world())
+        self.assertEqual((plain['partition_components'], plain['max_partition_components']), (1326, 4096))
+        self.assertEqual(world_preflight(world(outer_grid_divisions=4))['partition_components'], 3806)
+        with self.assertRaisesRegex(Exception, 'exceeds explicit component count'):
+            world_preflight(world(outer_grid_divisions=8))
+        lines = {}
+        for divisions in (1, 4):
+            with RF.differential_fixture_for_world(validate_world_spec(world(outer_grid_divisions=divisions)),
+                                                   budget=WorkBudget(1 << 30)) as case:
+                _, partition = SPATIAL.initial_partition(case, max_components=4096)
+                lines[divisions] = [set(map(W._decode, axis)) for axis in partition.record()['grid_lines']]
+        for coarse, fine in zip(lines[1], lines[4], strict=True):
+            # Quarter spacing adds the six lines at R/4 steps between the outer lines -R and R; the rest stay.
+            added = fine - coarse
+            self.assertTrue(coarse <= fine)
+            self.assertEqual(len(added), 6)
+            self.assertTrue(all((q - min(coarse)) % 25 == 0 for q in added))
 
     def test_refusals_before_mechanics(self):
         with self.assertRaisesRegex(S.SeededWorldRefused, 'narrow 3-plate sector'):
