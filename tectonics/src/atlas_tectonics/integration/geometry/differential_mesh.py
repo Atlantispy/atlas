@@ -8,9 +8,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 from fractions import Fraction as Q
 from bisect import bisect_right
 from contextlib import closing, contextmanager, nullcontext
-from itertools import product
+from itertools import pairwise, product
 from io import BytesIO
 import json
+import math
 import weakref
 from typing import Any
 
@@ -428,6 +429,25 @@ def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, 
     return result
 
 
+def _capped_spans(lines, span):
+    """Each axis's knots with every gap wider than ``span`` split evenly, exactly; the original knots stay.
+
+    Thermal-only: the witness grid starts from these knots, so the planar facets of the exterior heat cells follow the
+    curved shell more closely. Physical supports and their measured volumes are unchanged.
+    """
+    if span <= 0:
+        raise V.VolumeError('max_thermal_span_m must be positive')
+    capped = []
+    for axis in lines:
+        knots = [axis[0]]
+        for a, b in pairwise(axis):
+            parts = math.ceil((b-a)/span)
+            knots.extend(a+(b-a)*Q(k, parts) for k in range(1, parts))
+            knots.append(b)
+        capped.append(tuple(knots))
+    return tuple(capped)
+
+
 def _witness_grid(supports, lines, *, endpoint, integration_width, max_leaves,
                   max_refinements, budget, arena, measures=None, booked=None,
                   pose_memo=None, endpoints=None):
@@ -699,7 +719,8 @@ def _support_json_bytes(supports):
 def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
                             max_geometry_volume_error_m3, max_leaves, budget,
                             thermal_subdivisions=1, max_witness_refinements=0, closed_graph=None, compact_context=None,
-                            witness_observer=None, end_geometry_provider=None, parallel=None):
+                            witness_observer=None, end_geometry_provider=None, parallel=None,
+                            max_thermal_span_m=None):
     """Build the complete endpoint mesh bound to the actual ALE inventory.
 
     Basal compartment exclusions are actual funded Cartesian supports. Only the
@@ -755,6 +776,8 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
         shared, measures, refinements = None, None, 0
         if max_witness_refinements:
             lines = tuple(tuple(map(W._decode, axis)) for axis in b['grid_lines'])
+            if max_thermal_span_m is not None and end_geometry_provider is None:
+                lines = _capped_spans(lines, Q(max_thermal_span_m))
             measures = {}
             if static:
                 # One identity of the immutable issued bounds serves every row.
@@ -911,7 +934,8 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
 def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
                             max_geometry_volume_error_m3, max_leaves, budget,
                             thermal_subdivisions=1, max_witness_refinements=0, closed_graph=None, compact_context=None,
-                            witness_observer=None, end_geometry_provider=None, parallel=None):
+                            witness_observer=None, end_geometry_provider=None, parallel=None,
+                            max_thermal_span_m=None):
     """Build the complete endpoint mesh bound to the actual ALE inventory.
 
     Basal compartment exclusions are actual funded Cartesian supports. Only the
@@ -968,6 +992,8 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
         shared, measures, refinements = None, None, 0
         if max_witness_refinements:
             lines = tuple(tuple(map(W._decode, axis)) for axis in b['grid_lines'])
+            if max_thermal_span_m is not None and end_geometry_provider is None:
+                lines = _capped_spans(lines, Q(max_thermal_span_m))
             measures = {}
             if static:
                 # One identity of the immutable issued bounds serves every row.
@@ -1123,7 +1149,8 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
 def build_differential_mesh(funding, bounds, supports, *, endpoint,
                             max_geometry_volume_error_m3, max_leaves, budget,
                             thermal_subdivisions=1, max_witness_refinements=0, closed_graph=None, compact_context=None,
-                            witness_observer=None, end_geometry_provider=None, parallel=None):
+                            witness_observer=None, end_geometry_provider=None, parallel=None,
+                            max_thermal_span_m=None):
     authority = None
     if end_geometry_provider is not None:
         from atlas_tectonics._private.integration.geometry import endpoint_factory as authority
@@ -1134,7 +1161,7 @@ def build_differential_mesh(funding, bounds, supports, *, endpoint,
             max_leaves=max_leaves, budget=budget, thermal_subdivisions=thermal_subdivisions,
             max_witness_refinements=max_witness_refinements, closed_graph=closed_graph,
             witness_observer=witness_observer, end_geometry_provider=end_geometry_provider,
-            parallel=parallel)
+            parallel=parallel, max_thermal_span_m=max_thermal_span_m)
         if compact_context is None:
             return _build_differential_mesh_native(funding, bounds, supports, **kwargs)
         from atlas_tectonics._private.integration.geometry.live_mesh_patch import build

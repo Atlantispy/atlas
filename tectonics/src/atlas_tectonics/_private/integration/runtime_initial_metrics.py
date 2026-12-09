@@ -12,7 +12,7 @@ from atlas_shared.execution.budgets import MemoryLimitError
 
 def initial_metrics(case, partition, *, physical_volume_error_m3,
                     thermal_volume_error_m3, max_leaves, thermal_subdivisions=1,
-                    max_witness_refinements=0, measure_policy=None,
+                    max_witness_refinements=0, measure_policy=None, max_thermal_span_m=None,
                     measurement_store=None, measurement_context=None):
     budget = case['budget']
     options = {}
@@ -30,6 +30,7 @@ def initial_metrics(case, partition, *, physical_volume_error_m3,
         mesh = H.build_differential_mesh(case['funding'], bounds, partition.supports, endpoint='start',
             max_geometry_volume_error_m3=thermal_volume_error_m3, max_leaves=max_leaves,
             thermal_subdivisions=thermal_subdivisions, max_witness_refinements=max_witness_refinements, budget=budget,
+            max_thermal_span_m=max_thermal_span_m,
             witness_observer=report_witness_grid)
     except MemoryLimitError:
         print(json.dumps(dict(failed_stage='actual initial thermal metrics', budget=budget.statistics())), flush=True)

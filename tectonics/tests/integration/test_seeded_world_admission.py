@@ -3,6 +3,7 @@ the seeded fixture's controls and bounds, and the fixture routes that must not m
 import dataclasses
 from fractions import Fraction as Q
 import io
+import itertools
 import json
 import os
 import tempfile
@@ -21,6 +22,7 @@ from atlas_tectonics._private.integration import world_preflight as PREFLIGHT
 from atlas_tectonics._private.integration.heat import initial_spatial_owner as SPATIAL
 from atlas_tectonics.integration.geometry import differential_coupling as COUPLING
 from atlas_tectonics.integration.geometry import differential_geometry as GEOMETRY
+from atlas_tectonics.integration.geometry import differential_mesh as MESH
 from atlas_tectonics._private.integration.heat import runtime_radial_fixture as RF
 from atlas_tectonics._private.integration.world_preflight import world_preflight
 from atlas_tectonics._private.regional import runtime_regional_source as S
@@ -126,10 +128,11 @@ class SeededFixture(unittest.TestCase):
             shell = 4*Q(314159, 100000)/3*(Q(100)**3-Q(70)**3)
             self.assertEqual(case['ale_volume_error_m3'], shell/100)
             self.assertEqual(case['initial_metrics'], dict(physical_volume_error_m3=shell/1000,
-                                                           thermal_volume_error_m3=shell/100))
+                                                           thermal_volume_error_m3=shell/100, max_thermal_span_m=Q(15)))
             self.assertEqual(case['measure_policy_widths'], dict(max_initial_width_m3=shell/1000,
                 max_l1_material_error_m3=shell/100, max_l1_rebase_m3=shell/1000))
             self.assertEqual(case['reservoirs'][0].depth_m, Q(10)/2/4)
+            self.assertEqual(case['max_thermal_span_m'], Q(15))
             rates = {plate: (0., 0., 1. if plate == control.plates[0] else 0.) for plate in network.plate_ids}
             self.assertEqual(control.stream_reference_volume(rates, 1.), 2*(Q(100)**3-Q(70)**3)/3)
 
@@ -164,6 +167,21 @@ class SeededFixture(unittest.TestCase):
             self.assertEqual(options['max_field_errors']['enthalpy_j'], Q(8, 10**7)*cell)
 
 
+class ThermalSpanCap(unittest.TestCase):
+    def test_wide_gaps_split_evenly_and_every_knot_stays(self):
+        lines = ((Q(-100), Q(0), Q(5), Q(10), Q(100)), (Q(0), Q(1)), (Q(-30), Q(30)))
+        capped = MESH._capped_spans(lines, Q(15))
+        for axis, out in zip(lines, capped, strict=True):
+            self.assertTrue(set(axis) <= set(out))
+            self.assertEqual(list(out), sorted(out))
+            self.assertTrue(all(b - a <= 15 for a, b in itertools.pairwise(out)))
+        self.assertEqual(capped[0][:3], (Q(-100), Q(-100) + Q(100, 7), Q(-100) + Q(200, 7)))
+        self.assertEqual(capped[1], lines[1])
+        self.assertEqual(capped[2], (Q(-30), Q(-15), Q(0), Q(15), Q(30)))
+        with self.assertRaises(MESH.V.VolumeError):
+            MESH._capped_spans(lines, Q(0))
+
+
 class FixtureRoutes(unittest.TestCase):
     def test_the_fixture_keeps_its_bounds_and_derived_sources(self):
         from atlas_tectonics._private.integration import plan_preparation
@@ -172,6 +190,7 @@ class FixtureRoutes(unittest.TestCase):
         self.assertTrue(hasattr(original_continuation, 'continuation_pressure_force'))
         with RF.radial_differential_fixture(budget=WorkBudget(1 << 30), **DRIVER.FIXTURE) as case:
             self.assertNotIn('force_control', case)
+            self.assertNotIn('max_thermal_span_m', case)
             self.assertEqual(case['reservoirs'][0].depth_m, Q(1, 4))
             # The identities the fresh reader rebuilds, as origin/remake f3649994 gives them.
             self.assertEqual(DRIVER.preparation_ids(case, None), {

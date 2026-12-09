@@ -367,7 +367,7 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
             mesh = H.build_differential_mesh(funding, bounds, partition.supports, endpoint='end',
                 max_geometry_volume_error_m3=volume_error, max_leaves=thermal_max_leaves,
                 max_witness_refinements=thermal_witness_refinements,
-                closed_graph=solution.graph, budget=budget)
+                closed_graph=solution.graph, budget=budget, max_thermal_span_m=case.get('max_thermal_span_m'))
         except Exception as error:
             # Failure-only replay operands of the end thermal mesh: the exact
             # closure whose booked volumes name the thermal cells. Nothing is
