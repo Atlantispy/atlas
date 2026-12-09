@@ -284,8 +284,8 @@
         "tectonics/docs/OPTIMISATION_REFERENCE.md",
         "tectonics/docs/INTEGRATION_PLAN.md",
         "docs/CODING_SAFETY.md",
-        "tectonics/tests/test_stokes_delivery_r4_1.py",
-        "tectonics/tests/test_thermochemical_delivery_r4_2.py",
+        "tectonics/tests/integration/test_stokes_delivery_r4_1.py",
+        "tectonics/tests/integration/test_thermochemical_delivery_r4_2.py",
         ".claude/agents/atlas-lead.md",
         ".github/PULL_REQUEST_TEMPLATE.md",
         "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/drivers/INTERVAL_CHAIN.md",
@@ -480,47 +480,6 @@
       ]
     },
     {
-      "id": "atlas.publication.plan05-export",
-      "purpose": "Check Plan05 public source membership/digests, transformation provenance, hygiene, retained outcome limits and its slice of the historical global manifest.",
-      "module": "tectonics/tests/test_plan05_publication.py",
-      "process": "Documentation consolidation and source publication qualification",
-      "entry_point": "python -B -m unittest discover -s tectonics/tests -p test_plan05_publication.py",
-      "owner": "Atlas documentation/publication owner",
-      "consumers": [
-        "Repository users",
-        "Change reviewers"
-      ],
-      "classification": "QUALIFICATION_ONLY",
-      "classification_reason": "Required documentation/publication qualification under AGENTS.md and CODING_SAFETY; not an enabled scientific or end-user runtime check.",
-      "classification_refs": [
-        "AGENTS.md",
-        "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
-      ],
-      "execution": {
-        "stages": [
-          "development"
-        ],
-        "trigger": "Changes to that export, its maps/manifest slice or its public consumer contract; explicitly selected qualification only.",
-        "release_state": "NOT_APPLICABLE",
-        "debug_state": "NOT_APPLICABLE",
-        "actual_enabled": "ON_WHEN_INVOKED",
-        "control": "Explicit owner invocation; no hook, automatic CI or runtime enabling is added."
-      },
-      "on_failure": "unittest failure reports unsupported publication integrity. Existing baseline failures remain failures; they are not repaired by changing unrelated navigation or repinning evidence.",
-      "affected_by": [
-        "tectonics/tests/test_plan05_publication.py",
-        "tectonics/tests/test_plan04_publication.py",
-        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan05/SOURCE-MAP.json",
-        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/MANIFEST.json"
-      ],
-      "evidence": [
-        "tectonics/tests/test_plan05_publication.py",
-        "tectonics/tests/test_plan04_publication.py",
-        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan05/SOURCE-MAP.json",
-        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/MANIFEST.json"
-      ]
-    },
-    {
       "id": "atlas.snapshot.history.fresh-producer-validation",
       "purpose": "Repeated the history validator immediately after each of the three prepared producers issued a fresh result.",
       "module": "tectonics/src/atlas_tectonics/history/tectonic_history.py",
@@ -605,7 +564,7 @@
     {
       "id": "atlas.docs.r41-progress-wording",
       "purpose": "Required two maintained guides to repeat R4.1-era progress wording and the instruction Continue with R4.2.",
-      "module": "tectonics/tests/test_stokes_delivery_r4_1.py",
+      "module": "tectonics/tests/integration/test_stokes_delivery_r4_1.py",
       "process": "Historical delivery wording qualification, retired during explanation consolidation",
       "entry_point": "ContinuationTests.test_two_maintained_plans_have_progress_links (removed; historical definition in Git parent 1f1d78a6dd2ab3d1c533af9f9b5b79e769ce57fd)",
       "owner": "Atlas documentation/publication owner",
@@ -634,7 +593,7 @@
         "Change to the distinction between frozen cases and current documentation"
       ],
       "evidence": [
-        "tectonics/tests/test_stokes_delivery_r4_1.py",
+        "tectonics/tests/integration/test_stokes_delivery_r4_1.py",
         "docs/CURRENT_STATE.md",
         "tectonics/docs/TECTONICS_PLAN.md"
       ],
@@ -643,7 +602,7 @@
     {
       "id": "atlas.docs.r42-progress-wording",
       "purpose": "Required the maintained component plan to contain literal R4.2, R4.3 and R4.4 labels.",
-      "module": "tectonics/tests/test_thermochemical_delivery_r4_2.py",
+      "module": "tectonics/tests/integration/test_thermochemical_delivery_r4_2.py",
       "process": "Historical delivery wording qualification, retired during explanation consolidation",
       "entry_point": "Delivery.test_maintained_stage_is_not_one_and_done (removed; historical definition in Git parent 1f1d78a6dd2ab3d1c533af9f9b5b79e769ce57fd)",
       "owner": "Atlas documentation/publication owner",
@@ -672,49 +631,11 @@
         "Change to the distinction between frozen cases and current documentation"
       ],
       "evidence": [
-        "tectonics/tests/test_thermochemical_delivery_r4_2.py",
+        "tectonics/tests/integration/test_thermochemical_delivery_r4_2.py",
         "docs/CURRENT_STATE.md",
         "tectonics/docs/TECTONICS_PLAN.md"
       ],
       "retirement_basis": "Actual before/after AST comparison preserves all other tests, imports and class content. Useful anchors, scientific limits and actual holds remain in their owners."
-    },
-    {
-      "id": "atlas.publication.plan04-export",
-      "purpose": "Qualify the changed Plan04 public document inventory, exact current publication digests, disclosed transformations and privacy without executing its scientific route.",
-      "module": "tectonics/tests/test_plan04_publication.py",
-      "process": "Documentation consolidation and source publication qualification",
-      "entry_point": "python -B -m unittest discover -s tectonics/tests -p test_plan04_publication.py",
-      "owner": "Atlas documentation/publication owner",
-      "consumers": [
-        "Repository users",
-        "Change reviewers"
-      ],
-      "classification": "QUALIFICATION_ONLY",
-      "classification_reason": "Required documentation/publication qualification under AGENTS.md and CODING_SAFETY; not an enabled scientific or end-user runtime check.",
-      "classification_refs": [
-        "AGENTS.md",
-        "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
-      ],
-      "execution": {
-        "stages": [
-          "development"
-        ],
-        "trigger": "Changed authored-publication documents, maps or their actual static publication consumer; no scientific or queue fixture selected.",
-        "release_state": "NOT_APPLICABLE",
-        "debug_state": "NOT_APPLICABLE",
-        "actual_enabled": "ON_WHEN_INVOKED",
-        "control": "Explicit owner invocation; no hook, automatic CI or runtime enabling is added."
-      },
-      "on_failure": "unittest failure reports unsupported publication integrity. Existing baseline failures remain failures; they are not repaired by changing unrelated navigation or repinning evidence.",
-      "affected_by": [
-        "tectonics/tests/test_plan04_publication.py",
-        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan04/SOURCE-MAP.json",
-        "Changed published document bytes"
-      ],
-      "evidence": [
-        "tectonics/tests/test_plan04_publication.py",
-        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan04/SOURCE-MAP.json"
-      ]
     },
     {
       "id": "atlas.snapshot.heat.finish-recorder.raw-incidence-type",
@@ -755,44 +676,6 @@
       ],
       "retirement_basis": "Source and caller review traced the original signs to the geometry constructors and the sole finish input builder. Faithful encoding, booking and replay input checks have their existing boundaries.",
       "cost_note": "A type check per low and high raw incidence was removed. Elapsed cost was not measured."
-    },
-    {
-      "id": "atlas.publication.plan06-export",
-      "purpose": "Qualify the changed Plan06 public document inventory, exact current publication digests, disclosed transformations and privacy without executing its scientific route.",
-      "module": "tectonics/tests/test_plan06_publication.py",
-      "process": "Documentation consolidation and source publication qualification",
-      "entry_point": "python -B -m unittest test_plan06_publication.Plan06Publication.{test_metadata_and_exact_digests,test_exact_inventory,test_no_private_run_data_or_paths,test_python_sources_compile_without_import,test_corrupt_digest_is_rejected} (PYTHONPATH=tectonics/tests)",
-      "owner": "Atlas documentation/publication owner",
-      "consumers": [
-        "Repository users",
-        "Change reviewers"
-      ],
-      "classification": "QUALIFICATION_ONLY",
-      "classification_reason": "Required documentation/publication qualification under AGENTS.md and CODING_SAFETY; not an enabled scientific or end-user runtime check.",
-      "classification_refs": [
-        "AGENTS.md",
-        "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
-      ],
-      "execution": {
-        "stages": [
-          "development"
-        ],
-        "trigger": "Changed authored-publication documents, maps or their actual static publication consumer; no scientific or queue fixture selected.",
-        "release_state": "NOT_APPLICABLE",
-        "debug_state": "NOT_APPLICABLE",
-        "actual_enabled": "ON_WHEN_INVOKED",
-        "control": "Explicit owner invocation; no hook, automatic CI or runtime enabling is added."
-      },
-      "on_failure": "unittest failure reports unsupported publication integrity. Existing baseline failures remain failures; they are not repaired by changing unrelated navigation or repinning evidence.",
-      "affected_by": [
-        "tectonics/tests/test_plan06_publication.py",
-        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan06/SOURCE-MAP.json",
-        "Changed published document bytes"
-      ],
-      "evidence": [
-        "tectonics/tests/test_plan06_publication.py",
-        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan06/SOURCE-MAP.json"
-      ]
     },
     {
       "id": "atlas.publication.document-inventories",
