@@ -17,7 +17,6 @@ from atlas_tectonics.materials.materials import _name, _json, _immutable_bytes, 
 from atlas_tectonics.planet.parameters import PlateCoolingParameters
 from atlas_tectonics.materials.constitutive import BoussinesqMaterial
 from atlas_tectonics.thermal.thermal_support import ThermalSupportParameters, _plate_material
-from atlas_tectonics.spreading.spreading import _within_budget
 from atlas_tectonics.spreading.spreading import PreparedRidgeSpreading, SpreadingState, _product
 from atlas_tectonics.spreading.integrals import spreading_thermal_means
 from atlas_tectonics.integration.resources import select_budget
@@ -336,7 +335,7 @@ class PreparedSpreadingCooling:
         self._check(state); _cancelled(cancel)
         end = scalar(time_s, 'requested thermal time')
         resource = self._budget if budget is None else select_budget(budget)
-        _within_budget(resource, self._budget)
+        within_budget(resource, self._budget, 'call budget must descend from the prepared run budget')
         if end == state.time_s:
             return state
         motion = self.spreading.advance(state.motion, time_s=end, budget=resource, cancel=cancel)

@@ -228,15 +228,6 @@ def _make_state(plan_id, time_s, elapsed_s, intervals, parent, strips, geometry,
     return result
 
 
-def _within_budget(candidate, owner):
-    node = candidate
-    while node is not None:
-        if node is owner:
-            return
-        node = node._parent
-    raise TectonicsError('call budget must descend from the prepared run budget')
-
-
 @dataclass(frozen=True, slots=True, init=False)
 class PreparedRidgeSpreading:
     """Bounded constant history with source-verified exact outputs and finite feeds.
@@ -354,7 +345,7 @@ class PreparedRidgeSpreading:
         self._check(state); _cancelled(cancel)
         end = scalar(time_s, 'requested time')
         resource = self._budget if budget is None else select_budget(budget)
-        _within_budget(resource, self._budget)
+        within_budget(resource, self._budget, 'call budget must descend from the prepared run budget')
         if end == state.time_s:
             return state
         if state.intervals >= MAX_SPREADING_INTERVALS:

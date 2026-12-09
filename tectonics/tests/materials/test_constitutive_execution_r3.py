@@ -418,9 +418,9 @@ class RegularisationTests(unittest.TestCase):
             self.assertEqual(b.reserved_bytes,held)
         self.assertEqual(b.reserved_bytes,0)
     def test_native_factorisation_built_once(self):
-        from atlas_tectonics.materials import damage_regularisation as dr
-        original=dr.cholesky_banded
-        with mock.patch.object(dr,'cholesky_banded',wraps=original) as called:
+        import scipy.linalg
+        original=scipy.linalg.cholesky_banded
+        with mock.patch.object(scipy.linalg,'cholesky_banded',wraps=original) as called:
             with PreparedDamageRegularisation(self.params()) as p:
                 p.apply(np.ones(32));p.apply(np.ones(32))
             self.assertEqual(called.call_count,1)

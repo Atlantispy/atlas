@@ -17,7 +17,6 @@ from atlas_tectonics.materials.materials import _json, _immutable_bytes, _accoun
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.regional.regional import _cancelled
 from atlas_tectonics.integration.resources import check_event
-from atlas_tectonics.spreading.spreading import _within_budget
 from atlas_tectonics.spreading.spreading import _product
 from atlas_tectonics.spreading.history import PreparedSpreadingHistory, HistorySpreadingState, HistoryExport
 from atlas_tectonics.spreading.cooling import (OceanCoolingParameters, PreparedSpreadingCooling,
@@ -183,7 +182,7 @@ class PreparedHistoryCooling:
         self._check(state); _cancelled(cancel)
         end = scalar(time_s, 'requested history thermal time')
         resource = self._budget if budget is None else select_budget(budget)
-        _within_budget(resource, self._budget)
+        within_budget(resource, self._budget, 'call budget must descend from the prepared run budget')
         if end == state.time_s:
             return state
         motion = self.spreading.advance(state.motion, time_s=end, budget=resource, cancel=cancel)

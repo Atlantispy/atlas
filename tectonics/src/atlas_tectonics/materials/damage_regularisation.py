@@ -26,12 +26,7 @@ import threading
 import numpy as np
 # Preserve the package's explicit NumPy-only reference route. The selected
 # banded operator still requires SciPy and never switches algorithms silently.
-try:
-    from scipy.linalg import cholesky_banded, cho_solve_banded
-except ImportError:
-    cholesky_banded = cho_solve_banded = None
-
-from atlas_tectonics._validation import TectonicsError, scalar, read_array, frozen
+from atlas_tectonics._validation import TectonicsError, scalar, read_array, frozen, banded_solvers
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.integration.resources import check_event_or_callable
 from atlas_tectonics.integration.reuse import ExecutionContext
@@ -57,8 +52,7 @@ class DamageLengthScale:
 class PreparedDamageRegularisation:
     """A source-bound operator with bounded retained factorisation, not a history."""
     def __init__(self,parameters,*,budget=None):
-        if cholesky_banded is None or cho_solve_banded is None:
-            raise TectonicsError('SciPy banded solver unavailable; no regularisation backend fallback')
+        cholesky_banded, _ = banded_solvers('SciPy banded solver unavailable; no regularisation backend fallback')
         self.parameters=parameters; self.budget=select_budget(budget)
         self._closed=False; self._active=False; self._lock=threading.Lock(); self._context=None
         self._guard=self.budget.reserve(64*parameters.cells+5*1024**2,category='damage-length-factor')
@@ -93,6 +87,7 @@ class PreparedDamageRegularisation:
             check_event_or_callable(cancel, 'constitutive work cancelled')
             with self.budget.reserve(96*self.parameters.cells+65536,category='damage-length-solve'):
                 raw=read_array(damage,'raw damage',nonnegative=True)
+                _, cho_solve_banded = banded_solvers('SciPy banded solver unavailable; no regularisation backend fallback')
                 value=cho_solve_banded((self._factor,True),raw,check_finite=False)
                 # Independent residual from flux differences, not the solver's factors.
                 flux=self._s*np.diff(value)

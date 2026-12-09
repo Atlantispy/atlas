@@ -21,7 +21,6 @@ from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.regional.regional import _cancelled
 from atlas_tectonics.integration.resources import check_event
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
-from atlas_tectonics.spreading.spreading import _within_budget
 from atlas_tectonics.spreading.spreading import (MAX_SPREADING_CELLS, MAX_SPREADING_INTERVALS,
                         MAX_SPREADING_PHASES, SpreadingPhase, _product)
 from atlas_tectonics.spreading.spreading import SpreadingState
@@ -461,7 +460,7 @@ class PreparedSpreadingHistory:
         self._check(state); _cancelled(cancel)
         end = scalar(time_s, 'requested history time')
         resource = self._budget if budget is None else select_budget(budget)
-        _within_budget(resource, self._budget)
+        within_budget(resource, self._budget, 'call budget must descend from the prepared run budget')
         if end == state.time_s:
             return state
         if state.intervals >= MAX_SPREADING_INTERVALS:
