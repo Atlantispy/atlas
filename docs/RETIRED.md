@@ -13,6 +13,7 @@ Moves are in [SOURCE_MOVES.tsv](SOURCE_MOVES.tsv).
 | `tectonics/evidence/` | `7ed5fe5f` (#111) | Archived at [`1542b8d7`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence) | Historical receipts and milestone verifiers |
 | `tectonics/optimisation/` | `2a28dd1e`, `10d2a9eb` (#111), then `c1fb8a77` to `594c02c2` | Archived at [`1542b8d7`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation) | Historical optimisation drivers, workbench and pending trees |
 | `tectonics/src/atlas_tectonics/integration/heat/exterior_heat.py` | `01778f62` (#101) | None | Unreferenced `_exact` helper left after `a61afc0d` removed the rest of the module. No active checkout dependency found (`docs/SOURCE_MOVES.tsv` keeps the path); a 9 Dec 2026 scan of the local development folder and run task folders found it only inside self-contained snapshot copies, each carrying its own file |
+| `tectonics/src/atlas_tectonics/_private/private_heat_low_solver_kernel_r2.py` | #101 Landing 2a | None; the live LOW solver is `_private/integration/heat/low_solver_kernel.py` (formerly `r5`) | No repository caller, and no run profile can bind it (not a `REQUIRED_MODULES` / `FRESH_MODULES` / `COMPACT_MODULES` key). A 9 Dec 2026 scan of the local development folder and run task folders found it only in other checkouts, file inventories and issued snapshot copies, each carrying its own file |
 
 ## Kept on purpose
 
