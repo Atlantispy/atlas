@@ -141,7 +141,7 @@ def _validate(snapshot, call, *, expected_result_id, cancel=None):
         # supports the runtime; elsewhere, and inside a call that is metered already, the
         # calculated reservations of that arithmetic, as before.
         with R.decoded(call._plan, budget=call._budget, cancel=cancel) as plan_owner, \
-                I.F.METER.scope(call._budget, ('private-heat-restored-equations',), 'restored-equations'):
+                I.F.METER.scope(call._budget, I.F.METER_POLICY, ('private-heat-restored-equations',), 'restored-equations'):
             workspace = GMP.OwnedWorkspace(call._budget, 65536, category='private-heat-restored-equations', cancelled=cancel)
             workspace.__enter__()
             owner = R.O._OwnerWorkspace(workspace)

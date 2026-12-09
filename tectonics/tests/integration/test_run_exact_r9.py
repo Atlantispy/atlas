@@ -14,7 +14,8 @@ import psutil
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics._private.integration.heat import functionals_kernel_owned as KERNEL
 from atlas_tectonics._private.integration.heat import functionals_parallel as PARALLEL
-from atlas_tectonics._private.integration.heat import process_meter as METER
+from atlas_shared.execution import process_meter as METER
+from atlas_tectonics._private.integration.heat.meter_policy import HEAT as METER_POLICY
 from atlas_shared.exact.counted_blocks import RECORD_CLASS
 
 GIB = 1 << 30
@@ -120,7 +121,7 @@ class Hold(unittest.TestCase):
     def metered(self):
         gc.collect()
         budget = WorkBudget(16*GIB)
-        meter = METER.open(budget)
+        meter = METER.open(budget, METER_POLICY)
         self.assertIsNotNone(meter, METER.runtime(budget))
         return budget, meter
 

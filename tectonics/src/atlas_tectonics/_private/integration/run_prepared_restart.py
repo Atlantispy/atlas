@@ -72,7 +72,7 @@ REQUIRED_MODULES = ('native_transfer', 'spatial_transfer', 'geometry_transfer',
     'partition_workflow_patch', 'partition_native_patch', 'partition_routing_patch',
     'partition_routing_transform', 'pressure_indexed_patch', 'heat_payload_indexed_patch',
     'private_heat_indexed_runtime', 'private_heat_restored_binding_ram_context_r1',
-    'private_heat_restored_binding_ram_recovery_r1', 'private_heat_process_meter_r1',
+    'private_heat_restored_binding_ram_recovery_r1',
     'private_heat_gmp_resources_r1', 'private_heat_functionals_parallel_r1',
     'private_heat_issuer_resources_r1', 'private_heat_original_coverage_r3',
     'heat_interval_r9_spec', 'private_heat_joined_consumer_r6',
@@ -1040,7 +1040,7 @@ def _settle_meter(budget, errors=None):
     """
     meter_scope = getattr(budget, '_scope', None)
     candidates = []
-    names = ('atlas_tectonics._private.integration.heat.process_meter', 'private_heat_process_meter_r1')
+    names = ('atlas_shared.execution.process_meter', 'private_heat_process_meter_r1')
     if meter_scope is not None:
         names = (type(meter_scope).__module__, *names)
     for name in names:

@@ -31,7 +31,7 @@ from atlas_tectonics._private.integration.heat import correction_owned as O
 from atlas_tectonics._private.integration.heat import finish_entry_arithmetic as E
 from atlas_tectonics._private.integration.heat import finish_codec_inventory as C
 from atlas_tectonics._private.integration.heat import finish_kernel as K
-from atlas_tectonics._private.integration.heat import process_meter as METER
+from atlas_shared.execution import process_meter as METER
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)

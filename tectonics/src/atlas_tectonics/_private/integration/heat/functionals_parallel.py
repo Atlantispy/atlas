@@ -163,7 +163,8 @@ from time import perf_counter, sleep
 if __name__ != '__main__':
     # A worker runs this file as its script and selects the runtime clone
     # before any package or private import: see _select.
-    from atlas_tectonics._private.integration.heat import process_meter as METER
+    from atlas_shared.execution import process_meter as METER
+    from atlas_tectonics._private.integration.heat.meter_policy import HEAT as METER_POLICY
 
 SCHEMA = 'atlas.private.heat-functionals-parallel.r1'
 MIN_FACES = 16                   # a call with fewer faces to reconstruct stays on the serial loop
@@ -380,7 +381,7 @@ def workers(budget, faces):
 
 def _count(budget, faces):
     """(workers, why): why names what keeps a call that should use workers from starting two, else None."""
-    meter = METER.active(budget)
+    meter = METER.active(budget, METER_POLICY)
     if type(faces) is not int or faces < MIN_FACES or _state['workers'] < 2:
         return 0, None
     if meter is None:
@@ -1604,7 +1605,7 @@ def reconstruct_faces(kernel, prepared, face_ids, *, budget, cancelled, certific
     rows, census, done = [None]*len(face_ids), [None]*len(face_ids), [False]*len(face_ids)
     seen, moments = {}, {}                              # polygons validated by workers (with what each kept), and here
     began = perf_counter()
-    meter = METER.active(budget)
+    meter = METER.active(budget, METER_POLICY)
     order = list(range(len(face_ids)))                  # the positions not yet done, in payload order
     wanted = _to_reconstruct(prepared, face_ids, order) if _wanted is None else _wanted
     from atlas_tectonics._private.integration.heat import check3_recording as CHECK3

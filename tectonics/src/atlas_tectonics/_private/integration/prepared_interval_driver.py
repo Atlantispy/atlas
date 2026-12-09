@@ -309,7 +309,8 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
     from atlas_tectonics._private.integration.heat import geometry_observer as geometry_observer
     from atlas_tectonics._private.integration.heat import original_continuation as continuation
     from atlas_tectonics._private.integration.heat import joined_consumer as J
-    from atlas_tectonics._private.integration.heat import process_meter as METER
+    from atlas_shared.execution import process_meter as METER
+    from atlas_tectonics._private.integration.heat.meter_policy import HEAT as METER_POLICY
     from atlas_tectonics._private.integration import workflow_transfer as W
     from atlas_shared.execution import profiling as TIMING
     from atlas_tectonics.integration.coupling import pressure_walls
@@ -446,7 +447,7 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
             record['public_temperature_k'] = dict(minimum=float(temperatures.min()),
                 maximum=float(temperatures.max()), count=int(temperatures.size),
                 array_sha256=sha256(temperatures.tobytes()).hexdigest())
-            _note(record, 'heat_forward_memory', lambda: METER.record(budget))
+            _note(record, 'heat_forward_memory', lambda: METER.record(budget, METER_POLICY))
             _note(record, 'heat_first_pass', lambda: J.I.F.FUNCTIONS.PARALLEL.report())
             _note(record, 'heat_low_predictor', lambda: J.I.F.LOW.report())
             TIMING.checkpoint('heat-projection-and-endpoint-publication-complete')
@@ -474,7 +475,7 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
         finally:
             pressure_walls._PARALLEL.reset(token)
         record['joined_global_and_created_tracer_controls'] = report
-        _note(record, 'heat_memory_through_post_publication_re_read', lambda: METER.record(budget))
+        _note(record, 'heat_memory_through_post_publication_re_read', lambda: METER.record(budget, METER_POLICY))
         _note(record, 'observed_returns_at_the_end', lambda: dict(guard.counts))
         joined._check_reopened(test, workflow, restored)
         after = workflow.inspect()

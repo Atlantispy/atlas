@@ -79,7 +79,7 @@ def _inputs(ar, transport, mesh, component_count, cp):
 def _equations(snapshot, meta, geometry, expected, plan, dt, budget, cancel, arithmetic_type):
     # Holds what its exact arithmetic takes where the process meter supports the runtime;
     # elsewhere, and inside a scope that is metered already, its calculated reservations.
-    with I.F.METER.scope(budget, ('private-cold-heat-equations',), 'cold-heat-equations'):
+    with I.F.METER.scope(budget, I.F.METER_POLICY, ('private-cold-heat-equations',), 'cold-heat-equations'):
         return _equations_body(snapshot, meta, geometry, expected, plan, dt, budget, cancel, arithmetic_type)
 
 

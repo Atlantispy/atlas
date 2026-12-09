@@ -122,7 +122,7 @@ def heat_workers(load=None, *, opens_launch=False, at_start=False):
     ``opens_launch``: a restart sizes no admission pool, so its heat width opens the launch's record.
     ``at_start``: the choice made again as the heat stage begins, from a sample taken then. The launch's own
     decision stays in the record as 'heat-launch'; 'heat' is the one the stage ran at."""
-    from atlas_tectonics._private.integration.heat.process_meter import CHILD_START
+    from atlas_shared.execution.process_meter import CHILD_START
     if opens_launch:
         global LAUNCH_DECISIONS
         LAUNCH_DECISIONS = {}

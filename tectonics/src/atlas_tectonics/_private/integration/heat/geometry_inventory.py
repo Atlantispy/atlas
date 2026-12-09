@@ -25,7 +25,7 @@ from atlas_tectonics._private.integration.heat import heat_payload_indexed_patch
 from atlas_tectonics._private.integration.heat import low_ledger_inventory as L
 from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 from atlas_tectonics._private.integration.heat import issuer_resources as JSON
-from atlas_tectonics._private.integration.heat import process_meter as METER
+from atlas_shared.execution import process_meter as METER
 
 UNIT = L.CONTAINER_UNIT
 

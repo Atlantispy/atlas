@@ -64,7 +64,8 @@ from atlas_tectonics._private.integration.heat import mpfr_sparse_core as SPARSE
 from atlas_tectonics._private.integration.heat import decimal_inventory as INVENTORY  # noqa: F401  read as F.INVENTORY by native_issuer
 from atlas_tectonics._private.integration.heat import finish_kernel_owned as FINISH
 from atlas_tectonics._private.integration.heat import stage_lifetime as LIFE
-from atlas_tectonics._private.integration.heat import process_meter as METER
+from atlas_shared.execution import process_meter as METER
+from atlas_tectonics._private.integration.heat.meter_policy import HEAT as METER_POLICY
 from atlas_tectonics._private.integration.heat import physical_order as ORDER
 from atlas_tectonics._private.integration.heat import door as DOOR
 from atlas_tectonics._private.integration.heat import small_cell_rule as SMALL
@@ -293,7 +294,7 @@ frame disappears before the returned result graph replaces its entire stack.
         # second reconstruction's entry check needs, and that one covers few faces.
         with threadpool_limits(1):
             # Errata r2: beside only where the pool can start workers (FP's three tests); otherwise base order.
-            meter = METER.active(budget)
+            meter = METER.active(budget, METER_POLICY)
             beside = (meter is not None and getattr(meter, 'categories', None) is None
                       and not getattr(meter, 'failed', False))
             if not beside:
@@ -558,7 +559,7 @@ work; no old-generation credit precedes independent output admission.
     check()
     value = float(conductivity)
     # F13: None where the meter does not support the runtime; nothing below then differs from F12.
-    meter = METER.open(budget)
+    meter = METER.open(budget, METER_POLICY)
     if meter is not None:
         unmetered = check
 

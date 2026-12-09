@@ -76,19 +76,26 @@ from contextlib import contextmanager
 import os
 import sys
 from time import perf_counter
+from typing import NamedTuple
 
-SCHEMA = 'atlas.private.heat-process-meter.r1'
+
+class Policy(NamedTuple):
+    """What one domain's metered scopes are called and which categories are theirs."""
+    schema: str                  # of the reports and the record
+    category: str                # the meter's own lease
+    prefix: str                  # a forward call's own workspaces begin with it
+    kept: frozenset              # outlive the call: admitted on the run's ledger as before
+    carried: str                 # what a re-read left reserved, held on the run's ledger
+    worker_peak_key: tuple | None = None   # machine timing key for a worker's first reading, if any
+
+
 HOOK = 'scope-admission.r1'      # what the runtime's resources module must advertise
 MARGIN = 256 << 20               # above the parent's reading
 CHILD_MARGIN = 128 << 20         # above a worker's reading
 CHILD_START = 384 << 20          # held for a worker until its first reading
 INTERVAL = .001                  # seconds between two readings, at least
-CATEGORY = 'heat-process-metered'
-PREFIX = 'heat-'                 # the producer's own workspaces
-KEPT = frozenset(('heat-completed-forward-result', 'heat-issued-seal-bundle'))   # outlives the call: admitted as before
 EVERY = 'every-category'         # a re-read of committed records: all it admits but what the reader keeps
 RETAINED = '-retained'           # ... which is named so
-CARRIED = 'heat-process-metered-carried'   # what a re-read left reserved, held on the run's ledger
 STEP_FLOOR = 64 << 20            # a re-read's reservation at least this large is followed as one step
 SIDE_BYTES = 1 << 62             # the side ledger never refuses
 KEPT_REPORTS = 16                # of the scopes that returned, for the record
@@ -132,10 +139,12 @@ def supported(budget):
     return all(runtime(budget).values())
 
 
-def active(budget):
-    """The meter of this budget's forward call in progress, or None."""
+def active(budget, policy=None):
+    """The meter of this budget's forward call in progress, or None; with ``policy``, only that domain's."""
     meter = getattr(budget, '_scope', None)
-    return meter if type(meter) is Meter and not meter.closed else None
+    if type(meter) is not Meter or meter.closed or (policy is not None and meter.policy != policy):
+        return None
+    return meter
 
 
 def tick(budget):
@@ -167,10 +176,11 @@ class Meter:
     exact-arithmetic workspace outside the producer: only those categories.
     """
 
-    def __init__(self, budget, categories=None, name='forward-call'):
+    def __init__(self, budget, policy, categories=None, name='forward-call'):
         import psutil
         self.resources = _resources(budget)
         self.budget = budget
+        self.policy = policy
         self.categories = categories if categories is None or categories is EVERY else frozenset(categories)
         self.name = name
         self.step = 0                # the largest single live step a re-read has had on the ledger
@@ -181,7 +191,7 @@ class Meter:
         self.side = type(budget)(SIDE_BYTES)
         self.psutil = psutil
         self.process = psutil.Process()
-        self.lease = self.resources._ResizableLease(budget, category=CATEGORY)
+        self.lease = self.resources._ResizableLease(budget, category=policy.category)
         self.closed = self.failed = False
         self.reading_now = False
         self.next = 0.
@@ -231,10 +241,11 @@ class Meter:
         """Whether a category is this scope's work in progress."""
         if self.categories is EVERY:
             # A re-read of committed records: everything it admits, except what the reader keeps.
-            return category[-len(RETAINED):] != RETAINED and category not in KEPT and category != CARRIED
+            return (category[-len(RETAINED):] != RETAINED and category not in self.policy.kept
+                    and category != self.policy.carried)
         if self.categories is not None:
             return category in self.categories
-        return category[:len(PREFIX)] == PREFIX and category not in KEPT
+        return category[:len(self.policy.prefix)] == self.policy.prefix and category not in self.policy.kept
 
     def admit(self, budget, count, category):
         """Called by the runtime's admission for this budget: which ledger is charged.
@@ -243,7 +254,7 @@ class Meter:
         budget itself for the meter's own lease, for a reservation that
         outlives the call and for every other category.
         """
-        if category == CATEGORY or category == CARRIED or self.reading_now:
+        if category == self.policy.category or category == self.policy.carried or self.reading_now:
             return budget
         self.admissions += 1
         if self.closed or not self._own(category):
@@ -392,8 +403,9 @@ class Meter:
                     # nothing it has taken so far, kept or returned, may have been above it.
                     highest = max(size, own.peak_pagefile, own.peak_wset)
                     self.largest_child_start = max(self.largest_child_start, highest)
-                    from atlas_shared.machine import resources_monitor as MON
-                    MON.Timings().add(('heat', 'worker', 'peak'), highest)
+                    if self.policy.worker_peak_key is not None:
+                        from atlas_shared.machine import resources_monitor as MON
+                        MON.Timings().add(self.policy.worker_peak_key, highest)
                     if highest > CHILD_START and not self.failed:
                         self._refuse(test='a worker process started above its allowance',
                                      worker_bytes=size, worker_peak_bytes=highest, allowed_bytes=CHILD_START)
@@ -518,7 +530,7 @@ class Meter:
             # it. That much is therefore held on the run's ledger from here on, under its own
             # category; ``settle_carried`` lowers it to what is still reserved.
             self.left = {name: count for name, count in self.side.statistics()['categories'].items() if count}
-            self.carried = self.resources._ResizableLease(self.budget, category=CARRIED)
+            self.carried = self.resources._ResizableLease(self.budget, category=self.policy.carried)
             self.carried.__enter__()
             self.carried.resize(left)
             _state['carried'].append(self)
@@ -533,10 +545,11 @@ class Meter:
     def report(self):
         side = self.side.statistics()
         largest = sorted(side['category_peaks'].items(), key=lambda item: -item[1])[:24]
-        return dict(schema=SCHEMA, metered=True, scope=self.name, closed=self.closed, failed=self.failed,
-            own_categories=('every category beginning %r except %s' % (PREFIX, ', '.join(sorted(KEPT)))
+        policy = self.policy
+        return dict(schema=policy.schema, metered=True, scope=self.name, closed=self.closed, failed=self.failed,
+            own_categories=('every category beginning %r except %s' % (policy.prefix, ', '.join(sorted(policy.kept)))
                             if self.categories is None else
-                            'every category except those ending %r and %s' % (RETAINED, ', '.join(sorted(KEPT)))
+                            'every category except those ending %r and %s' % (RETAINED, ', '.join(sorted(policy.kept)))
                             if self.categories is EVERY else sorted(self.categories)),
             largest_live_step_bytes=self.step, step_floor_bytes=STEP_FLOOR,
             carried_after_the_scope=None if self.carried is None else dict(
@@ -562,21 +575,52 @@ class Meter:
 
 # The one mutable object of this module. Lower-case and never rebound, so the loaded-dependency
 # identity of the issuer neither captures nor guards it (the candidate's convention for such state).
-_state = dict(reports=[], returned=0, carried=[])
+# Reports and counts are kept per policy, so each domain records only its own scopes; carried
+# leases are per meter, and each meter keeps its policy.
+_state = dict(reports={}, returned={}, carried=[])
 
 
-def open(budget, *, categories=None, name='forward-call'):
+def _validate_policy(policy):
+    if (type(policy) is not Policy
+            or not all(type(v) is str and v for v in (policy.schema, policy.category, policy.prefix, policy.carried))
+            or type(policy.kept) is not frozenset or not all(type(v) is str for v in policy.kept)
+            or not (policy.worker_peak_key is None or (type(policy.worker_peak_key) is tuple
+                                                       and all(type(v) is str for v in policy.worker_peak_key)))):
+        raise TypeError('a process meter needs a Policy: non-empty str names, a frozenset of str kept, '
+                        'and a tuple of str or None worker_peak_key')
+
+
+def _refuse_other_domain(budget, policy):
+    """A well-formed policy; one budget carries one meter, and one policy's: another domain's scope is refused.
+
+    The installed meter decides which ledger every admission on the budget is
+    charged to, by its own policy's categories, so a second domain's
+    reservations would be charged as the first domain's. Run the second
+    domain on a budget of its own, or after the first's meter is settled.
+    """
+    _validate_policy(policy)
+    current = getattr(budget, '_scope', None)
+    if current is not None and current.policy != policy:
+        raise RuntimeError("this budget carries another domain's process meter (%s); one budget carries "
+                           "one meter" % current.policy.schema)
+
+
+def open(budget, policy, *, categories=None, name='forward-call'):
     """Meter one scope on ``budget``; None where the earlier rules apply.
 
-    Without ``categories`` the scope is a forward call. With a set of category
+    ``policy`` names the domain's scopes and categories (see ``Policy``). A
+    budget that carries another policy's meter, installed or failed, is
+    refused (``_refuse_other_domain``). Without ``categories`` the scope
+    is a forward call. With a set of category
     names it is one exact-arithmetic workspace outside the producer, and only
     those categories are its own. A meter left by a failed scope stays
     installed and is taken over: the failed frames still hold their workspaces
     on its side ledger.
     """
+    _refuse_other_domain(budget, policy)
     if not supported(budget):
         return None
-    settle_carried(budget)
+    settle_carried(budget, policy)
     current = getattr(budget, '_scope', None)
     if current is not None:
         if categories is None or current.categories is None:
@@ -596,13 +640,13 @@ def open(budget, *, categories=None, name='forward-call'):
         return current
     if not fits(budget):
         return None
-    meter = Meter(budget, categories, name).start()
+    meter = Meter(budget, policy, categories, name).start()
     budget._scope = meter
     return meter
 
 
 @contextmanager
-def scope(budget, categories, name):
+def scope(budget, policy, categories, name):
     """Meter one exact-arithmetic workspace outside the producer, where the runtime is supported.
 
     ``categories`` names that workspace's own categories. Everything else the
@@ -610,11 +654,12 @@ def scope(budget, categories, name):
     another owner returns in that time counts against the margin. On an
     exception the meter stays, as after a failed forward call.
     """
+    _refuse_other_domain(budget, policy)
     if active(budget) is not None and not budget._scope.failed:
         # Inside a metered scope already: its categories are admitted as that scope has them.
         yield None
         return
-    meter = open(budget, categories=categories, name=name)
+    meter = open(budget, policy, categories=categories, name=name)
     try:
         yield meter
     except BaseException:
@@ -624,7 +669,7 @@ def scope(budget, categories, name):
     finish(meter)
 
 
-def read_scope(budget, name='committed-read'):
+def read_scope(budget, policy, name='committed-read'):
     """Meter a re-read of committed records: everything it admits, except what the reader keeps.
 
     The caller is the holder of the budget (a harness or a reopen probe), around
@@ -637,17 +682,22 @@ def read_scope(budget, name='committed-read'):
     then on (see ``Meter.close``). Where the meter does not apply, nothing
     differs.
     """
-    return scope(budget, EVERY, name)
+    return scope(budget, policy, EVERY, name)
 
 
-def settle_carried(budget=None):
+def settle_carried(budget=None, policy=None):
     """Lower what earlier re-reads left held on the run's ledger to what is still reserved.
 
     Returns the bytes still carried for ``budget`` (for every budget if None).
+    A domain passes its ``policy`` and settles only its own re-reads; the
+    budget's owner (a runner's final accounting) passes None and settles all.
+    Each lease falls only to what its own meter's side ledger still holds.
     """
     total = 0
     for meter in tuple(_state['carried']):
         if budget is not None and meter.budget is not budget:
+            continue
+        if policy is not None and meter.policy != policy:
             continue
         still = meter.side.reserved_bytes
         if still < meter.carried.count:
@@ -680,24 +730,18 @@ def finish(meter):
         return None
     meter.close()
     report = meter.report()
-    _state['reports'].append(report)
-    _state['returned'] += 1
-    del _state['reports'][:-KEPT_REPORTS]
+    reports = _state['reports'].setdefault(meter.policy, [])
+    reports.append(report)
+    _state['returned'][meter.policy] = _state['returned'].get(meter.policy, 0)+1
+    del reports[:-KEPT_REPORTS]
     return report
 
 
-def returned():
-    """How many metered calls of this process have returned."""
-    return _state['returned']
-
-
-def last_report():
-    """The report of the most recent metered call of this process, or None."""
-    return _state['reports'][-1] if _state['reports'] else None
-
-
-def settle(budget):
+def settle(budget, policy=None):
     """Close the meter a failed call left, once that call's frames have gone.
+
+    A domain passes its ``policy`` and closes only its own meter; the
+    budget's owner (a runner's final accounting) passes None.
 
     A failed call keeps its workspaces, and so its meter, for as long as its
     error and traceback live. A caller that has dropped them and goes on using
@@ -707,7 +751,8 @@ def settle(budget):
     meter = getattr(budget, '_scope', None)
     if meter is None:
         return True
-    if type(meter) is not Meter or not meter.failed or meter.side.reserved_bytes:
+    if (type(meter) is not Meter or not meter.failed or meter.side.reserved_bytes
+            or (policy is not None and meter.policy != policy)):
         return False
     meter.bursts.clear()
     for pid in tuple(meter.children):
@@ -723,14 +768,15 @@ def settle(budget):
     return True
 
 
-def unmetered_report(budget):
+def unmetered_report(budget, policy):
     """For the record of a call that ran under the earlier rules."""
+    _validate_policy(policy)
     facts = runtime(budget)
-    return dict(schema=SCHEMA, metered=False, runtime=facts,
+    return dict(schema=policy.schema, metered=False, runtime=facts,
                 process_and_margin_fit_the_ledger=fits(budget) if all(facts.values()) else None)
 
 
-def record(budget):
+def record(budget, policy):
     """What a driver writes into its receipt: every metered scope of this process.
 
     The reports of the scopes that returned, in order (at most the last
@@ -738,9 +784,11 @@ def record(budget):
     left its meter on the budget; or, when nothing was metered, the runtime
     facts that say why.
     """
+    _validate_policy(policy)
     current = getattr(budget, '_scope', None)
-    failed = current.report() if type(current) is Meter else None
-    if not _state['reports'] and failed is None:
-        return unmetered_report(budget)
-    return dict(schema=SCHEMA, metered=True, returned_calls=[dict(item) for item in _state['reports']],
-                returned_call_count=_state['returned'], failed_call=failed)
+    failed = current.report() if type(current) is Meter and current.policy == policy else None
+    reports = _state['reports'].get(policy, [])
+    if not reports and failed is None:
+        return unmetered_report(budget, policy)
+    return dict(schema=policy.schema, metered=True, returned_calls=[dict(item) for item in reports],
+                returned_call_count=_state['returned'].get(policy, 0), failed_call=failed)

@@ -18,6 +18,14 @@ opt-in profiling. Nothing here imports a domain package.
 
 - `RevocableOwner`: revocable ownership of funded optional work; `nodes_for(budgets)`: a budget set's unique ancestry in the ledger's lock order.
 
+[`process_meter.py`](../src/atlas_shared/execution/process_meter.py): measured memory admission
+
+- `Policy(schema, category, prefix, kept, carried, worker_peak_key=None)`: one domain's report schema and the categories that are its own.
+- `open(budget, policy, *, categories=None, name='forward-call')`, `scope(budget, policy, categories, name)`, `read_scope(budget, policy, name='committed-read')`: meter a forward call, one workspace, or a re-read of committed records; `finish(meter)` closes one and keeps its report.
+- `tick(budget)`, `burst(budget, count)`, `active(budget, policy=None)`: the producer's safe points, single large steps and its meter in progress.
+- `settle(budget, policy=None)`, `settle_carried(budget=None, policy=None)`: release what a failed call or a re-read left. A domain passes its policy and touches only its own meters; the budget's owner (a runner's final accounting, as in `run_prepared_restart`) passes None.
+- `record(budget, policy)`, `unmetered_report(budget, policy)`: what a driver writes into its receipt; `runtime`, `supported` and `fits` say why a call was not metered.
+
 [`save_points.py`](../src/atlas_shared/execution/save_points.py)
 
 - `producer_save_key`, `prepare_producer_key`: the binding bytes and key of a saved result.
@@ -63,6 +71,8 @@ opt-in profiling. Nothing here imports a domain package.
 - Tectonics admits all estimated work through `budgets`; `DEFAULT_BUDGET`, `select_budget` and the record
   helpers stay in [`resources.py`](../../tectonics/src/atlas_tectonics/integration/resources.py).
   [`dispatch.py`](../../tectonics/src/atlas_tectonics/integration/parallel/dispatch.py) owns optional work through `RevocableOwner`.
+- The heat stages meter with `process_meter` under the heat policy in
+  [`meter_policy.py`](../../tectonics/src/atlas_tectonics/_private/integration/heat/meter_policy.py).
 - [`run_fresh_interval.py`](../../tectonics/src/atlas_tectonics/_private/integration/run_fresh_interval.py) and
   [`endpoint_checkpoints.py`](../../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py) save stage results.
 - [`selection.py`](../../tectonics/src/atlas_tectonics/integration/parallel/selection.py) schedules worker batches;
@@ -75,6 +85,16 @@ opt-in profiling. Nothing here imports a domain package.
 - `WorkBudget` admits estimated allocations, not process RSS. `WorkBudget`, `SCOPE_ADMISSION`,
   `_ResizableLease` and `MemoryLimitError` share one module, because a measured-memory caller
   finds them through `type(budget).__module__`.
+- `process_meter` is a meter with a margin, not a calculated upper limit, and only on the runtime it was
+  measured on (CPython 3.12, 64-bit Windows, default allocator, untraced); elsewhere `open` returns None
+  and the earlier rules apply. One budget carries one meter at a time: `open` and `scope` raise
+  `RuntimeError` for another policy's scope on a budget whose meter (installed or failed) is not
+  settled, before that scope allocates, and `active` with a policy sees only that domain's meter.
+  `open`, `scope`, `record` and `unmetered_report` refuse a malformed `Policy` (`TypeError`). A meter charges the whole process to its
+  own budget, so two domains metered at once on two budgets under one parent charge the process twice
+  (conservative: it can refuse early, never admit too much). Reports and counts are kept per policy (the
+  whole `Policy`, not only its schema), and a carried lease is lowered only to what its own meter's side
+  ledger still holds.
 - A saved result is keyed by what can change it: request, inputs, family contract, numerical
   runtime and ledger limits. The package version is not part of a key; callers record the
   producing build beside the result as provenance.

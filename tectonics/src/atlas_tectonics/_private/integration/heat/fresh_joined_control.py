@@ -88,9 +88,10 @@ _EDITS = (
      "        # The first inspection after publication re-reads the committed endpoint through the\n"
      "        # cold reader. Where the process meter applies, the ledger follows the process while it\n"
      "        # does; where it does not, nothing differs.\n"
-     "        import atlas_tectonics._private.integration.heat.process_meter as _meter\n"
+     "        import atlas_shared.execution.process_meter as _meter\n"
+     "        from atlas_tectonics._private.integration.heat.meter_policy import HEAT as _meter_policy\n"
      "        import atlas_tectonics._private.integration.heat.check3_recording as _check3_existing_reread\n"
-     "        with _meter.read_scope(budget, 'producer-re-read-after-publication'), _check3_existing_reread.existing_reread():\n"
+     "        with _meter.read_scope(budget, _meter_policy, 'producer-re-read-after-publication'), _check3_existing_reread.existing_reread():\n"
      "            workflow.inspect()\n"
      "        ids = (accepted.state.result_id, accepted.exterior.state.state_id,\n"),
 )
