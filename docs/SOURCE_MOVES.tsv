@@ -1087,3 +1087,4 @@ tectonics/tools/w11_late_profile.py	tectonics/tools/check/w11_late_profile.py
 tectonics/tools/w12_graph.py	tectonics/tools/run/w12_graph.py
 tectonics/tools/w12_job_worker.py	tectonics/tools/run/w12_job_worker.py
 tectonics/tools/w12_section_geometry.py	tectonics/tools/report/w12_section_geometry.py
+tectonics/src/atlas_tectonics/integration/heat/exterior_heat.py	docs/RETIRED.md
