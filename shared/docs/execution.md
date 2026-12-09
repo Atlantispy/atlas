@@ -13,7 +13,7 @@ opt-in profiling. Nothing here imports a domain package.
 - `FramedLog`: an append-only file of self-describing frames, written in committed batches.
 - `DirectoryLock`: the one writer of a save folder, held through `owner.lock`.
 - `canonical`, `parse_digest`, `plain_path`, `absolute_path`: canonical JSON, digest parsing and link-free paths.
-- `atomic_write`, `replace_with_retry`: sibling-temp atomic replacement and Windows `PermissionError` retry (`attempts=50`).
+- `atomic_write`, `replace_with_retry`: exclusive sibling-temp atomic replacement (`attempts=1` default) and Windows `PermissionError` retry (`replace_with_retry` defaults to `attempts=50`).
 - `flush_file`, `durable_replace`, `durable_move`, `ordinary_path`, `ordinary_info`, `ordinary_leaf`: flush buffers, link/hard-link checks and durable rename/replace (`MoveFileExW` write-through on Windows, parent-directory `fsync` elsewhere).
 - `SavePointCorrupt`, `SavePointRefused`: a damaged file (never repaired) and a request that cannot be honoured.
 
@@ -66,4 +66,4 @@ opt-in profiling. Nothing here imports a domain package.
 - Profiling is diagnostic: once recording has started, an error in `collect`, `checkpoint` or event
   emission disables recording and never replaces a scientific result,
   cancellation or exception. A journal write error closes the log silently.
-- `atomic_write` unconditionally creates an exclusive per-invocation sibling temporary file (`delete=False`), removes only that temporary file on error, and calls `replace_with_retry` (`attempts=50` total tries); `durable_replace` and `durable_move` require link-free ordinary paths and request write-through rename without establishing a hardware power-loss guarantee (on Windows `MoveFileExW` enforces non-replacement atomically; on POSIX `durable_move` relies on exclusive caller directory ownership).
+- `atomic_write` unconditionally creates an exclusive per-invocation sibling temporary file (`delete=False`), removes only that temporary file on error, and calls `replace_with_retry` forwarding the caller's `attempts` (`atomic_write` defaults to `attempts=1`; `replace_with_retry` defaults to `50` total tries); `durable_replace` and `durable_move` require link-free ordinary paths and request write-through rename without establishing a hardware power-loss guarantee (on Windows `MoveFileExW` enforces non-replacement atomically; on POSIX `durable_move` relies on exclusive caller directory ownership).
