@@ -303,10 +303,6 @@ def _invocation_record(operation, inputs, parameters, backend, *, context=None, 
                    for k,v in sorted(inputs.items())}, "parameters": parameters}
 
 
-def invocation_identity(operation, inputs, parameters, *, backend="reference"):
-    return _digest(_json(_invocation_record(operation, inputs, parameters, backend)))
-
-
 @dataclass(frozen=True, slots=True)
 class CachePolicy:
     """Execution policy only. auto admits expensive, likely reusable results.

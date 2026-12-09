@@ -1287,25 +1287,6 @@ class TraceSegment:
     right_patch: str
 
 
-def piece_footprints(sphere, face_id, cohort_id, *, world=True):
-    patches = required(sphere.material).patches_of_piece(face_id, cohort_id)
-    frame = dict(sphere.network._layout.frames)[sphere.network.face_plate(face_id)]
-    return tuple(_tools()._turned(frame, directions(cell)) if world else directions(cell)
-                 for patch in patches for cell in patch.cells)
-
-
-def require_uniform_column(sphere, piece_key, patch_id):
-    """Admit the selected patch only if a piece-wide mechanical column is valid.
-
-    This is an exact claim about retained mass/area and volume/area, never about
-    I03's unrelated enthalpy basis. I05 separately establishes thermal uniformity
-    when it declares/transports its own heat. Refusal is deliberately conservative.
-    """
-    material = sphere.material
-    required(material).patches_of_piece(*piece_key)
-    return None
-
-
 def material_trace_segments(sphere):
     """Ordered sided material intersections of each original boundary edge.
 
