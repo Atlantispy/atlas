@@ -219,36 +219,3 @@ def guard_limits(admitted):
     limits = run_limits(admitted)
     return {'rss_bytes': limits['rss_bytes'], 'free_floor_bytes': limits['free_floor_bytes'],
             'start_available_bytes': admitted['gate_bytes'], 'logical_budget_bytes': limits['logical_budget_bytes']}
-
-
-# Sizing of the packaged launcher only; everything above is the strict route's. The in-run cap is the memory
-# available at admission less the 1 GiB floor and the OS reserve, with no fixed top; the ledger is the machine's
-# memory. The start gate is the predicted peak
-# with a fifth more plus the 1 GiB floor (one end-user run: no allowance for queued jobs). The prediction comes
-# only from a shipped table of strict-measured peaks bound to the composition: release never books and has no
-# default, and a predicted peak above the cap refuses at the start instead of stopping mid-run.
-RELEASE_OS_RESERVE_BYTES = 2 << 30
-RELEASE_SCHEMA = 'atlas.private.release-start-gate.r1'
-RELEASE_BASIS = 'shipped strict-measured peak of the route'
-
-
-def _hex64(value):
-    return type(value) is str and len(value) == 64 and all(c in '0123456789abcdef' for c in value)
-
-
-def release_cap_bytes(available_bytes):
-    """The packaged run's in-run tree-RSS cap with ``available_bytes`` free at admission; refuses when nothing is left."""
-    cap = available_bytes - GATE.FLOOR_BYTES - RELEASE_OS_RESERVE_BYTES
-    require(cap > 0, 'this machine has no memory left for a run after the 1 GiB floor and the OS reserve')
-    return cap
-
-
-def release_gate_bytes(predicted_peak_bytes):
-    """The predicted peak with a fifth more (rounded up) and the free floor, in exact bytes."""
-    return predicted_peak_bytes + -(-predicted_peak_bytes // 5) + GATE.FLOOR_BYTES
-
-
-def release_guard_limits(admitted):
-    """guard_limits of a packaged run: the admission's cap, the floor and the machine's memory as the ledger."""
-    return {'rss_bytes': admitted['rss_cap_bytes'], 'free_floor_bytes': GATE.FLOOR_BYTES,
-            'start_available_bytes': admitted['gate_bytes'], 'logical_budget_bytes': admitted['physical_bytes']}

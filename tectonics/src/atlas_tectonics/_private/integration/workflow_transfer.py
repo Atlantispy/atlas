@@ -12,7 +12,6 @@ exact source generator keeps ordinary create/open unchanged and uses the
 existing current-runtime validators for successors after the migrated base.
 """
 from atlas_shared.errors import AtlasError
-from copy import deepcopy
 from contextlib import contextmanager
 import hashlib
 import json
@@ -24,8 +23,6 @@ if TYPE_CHECKING:
 
 
 WORKFLOW_SCHEMA = 'atlas.funded-collar-workflow.v2'
-DESCRIPTOR_SCHEMA = 'atlas.migrated-workflow-root-proposal.v1'
-MAX_INTERVALS = 256
 MAX_METADATA_BYTES = 8 << 20
 
 
@@ -80,44 +77,6 @@ class RuntimeCompatibilityAdmission:
         return json.loads(self._record)
 
 
-# The live issuer must return these ACTUAL objects on the ONE caller budget;
-# dictionaries, a RestartCatalog entry and a success boolean cannot replace it.
-LIVE_BASE_RETURN_CONTRACT = {
-    'collar_state': 'RegionalCollarState from OwnedMigratedNativeCollar.state',
-    'native_ownership': 'Retained OwnedMigratedNativeCollar; preserve escaped-buffer charges',
-    'spatial_state': 'SpatialExteriorState from the actual spatial transfer issuer',
-    'spatial_owner': 'PreparedSpatialOwner bound to the current collar/runtime',
-    'funding': 'Original FullCellFunding identity and complete bytes; no second debit',
-    'spatial_ownership': 'Adopted spatial-transfer owner, funding and state leases',
-    'differential_interval': 'Original accepted DifferentialInterval including endpoint network and complete trajectory',
-    'differential_partition': 'Original DifferentialPartition and all exact support/history records',
-    'current_geometry': 'CurrentGeometry derived from that accepted interval, not initial funding',
-    'historical_validation': 'Authenticated original-runtime complete cold-reader result tied to the source root/head/manifest and all original heat/certification artifacts',
-    'source_audit': 'Original source audit retained as historical evidence; do not reissue under current execution',
-    'shared_budget': 'Actual shared WorkBudget retained by all returned resource owners',
-}
-
-
-# Exact validation contract across this seam and its caller/adapters. Entries
-# include implemented checks and external obligations, not an assertion that
-# every line remains unwired or that metadata checks validate the science.
-REMAINING_REFRESH_CHECKS = (
-    'Original reader must validate the complete original chain, source-audit payload, composed-heat checkpoint, final differential certification and exact persisted conservation/tracer accounts; preserve that result with original identities.',
-    'Current native+spatial typed transfer must validate unchanged field bytes, positive/nonnegative/finite fields, exact clocks and intervals, full projection/finite/admission accounts and owner/collar compatibility; retain all actual leases.',
-    'Create/open migrated entrypoints must bypass only _inputs/create/open fresh-owner and initial_state_from_funding logic. They must use transferred FullCellFunding without invoking fund or initial_state and retain original funding/source identity.',
-    'Migrated _verify must verify current collar/native/exterior implementations and transfer ownership. It must not invent PreparedRegionalOwner initial state solely to satisfy the fresh-admission owner slot. Ordinary advance should refuse this spatial-only route.',
-    'At the base root, restore through the authenticated historical endpoint plus current transfer issuer. Do not run old exterior_advance/heat/certification through current plan or owner IDs. Set _state/_exterior_state/_differential_interval/_differential_partition/_source_audit from the returned capsule after immutable-root and store-token checks.',
-    'Start _refresh traversal at base_sequence+1 with the unchanged absolute MAX_INTERVALS=256 limit. Preserve exact parent_key/parent_digest, clock/source-audit, native/exterior parent IDs and cumulative exterior intervals.',
-    'For the first new successor, prior_network is the preserved accepted interval endpoint_network_id and certification current_geometry_id is its endpoint_current_geometry_id. Do not use the original funding source network or an initial-current partition.',
-    'For every new successor, reuse existing _refresh actual collar restore, spatial restore/validate_parent, source-audit identity, composed cold heat validation, graph/trajectory, certification and partition validation. accepted_parent must be the migrated root or previous new successor, never None.',
-    'The migration root must retain endpoint geometry and original certification references as historical evidence. Its transferred collar/spatial IDs supply the parent for new certification; original heat/force IDs are not rewritten into current IDs.',
-    'Original partition collar_plan_id remains historical. Add an explicit exact scientific-contract compatibility issuer/reader seam for DifferentialPartition.restore, prepare_interval_partition and next force/partition consumers; do not relabel its records or relax unrelated equality checks.',
-    'Root payload must include every native/collar field, spatial/finite stock and accumulated projection account, original complete trajectory/support/partition, endpoint thermal mesh/heat state and all provenance. Preserve immutable original snapshots, including all predecessors, in the same exclusive working copy or explicitly bound read-only original.',
-    'Atomic publication must preserve ArrayStore.put immutable invocation conflict handling and publication_check within its SQLite transaction. Recheck all retained original chain metadata/head absence and current runtime before commit. Root and next-head publication are separate new identities; no overwriting historical metadata.',
-    'A fresh-process migrated open must reconstruct the same current transfer from immutable source bytes and check the root current state/owner/plan/transfer IDs, full accounts and source bindings. New descendants then use the existing current-runtime cold validation path.',
-)
-
-
 def canonical(value):
     try:
         raw = json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
@@ -148,78 +107,10 @@ def workflow_key(kind, identity):
     return digest(dict(schema=WORKFLOW_SCHEMA, kind=kind, identity=identity))
 
 
-def successor_sequence_range(base_sequence):
-    # The extra iteration is the existing overflow-detection probe, not an
-    # additional permitted interval. _refresh refuses an actual record at 257.
-    return range(base_sequence+1, MAX_INTERVALS+2)
-
-
 def validate_historical_chain(chain):
     """Check complete header linkage only; authenticate payload/science elsewhere."""
     canonical(chain)
     return tuple(dict(key=row['key'], sequence=row['sequence'], metadata_sha256=digest(row)) for row in chain)
-
-
-def describe_migrated_root(*, chain, source_head_manifest, source_store_token,
-                          historical_validation_sha256, native_transfer_record):
-    """Prepare a reviewable root descriptor; this deliberately conveys NO permit.
-
-    The complete original head manifest retains ALL payload descriptors, not a
-    handpicked field subset. All original predecessor header hashes are retained.
-    Native transfer is checked for exact source/state/clock linkage only; its
-    scientific issuer and the historical receipt must still be authenticated.
-    """
-    links = tuple(dict(key=row['key'], sequence=row['sequence'], metadata_sha256=digest(row)) for row in chain)
-    root, head = chain[0], chain[-1]
-    try:
-        transfer = native_transfer_record
-        incoming, current = transfer['input'], transfer['current_collar']
-        graph = incoming['current_plan_graph']
-    except (KeyError, TypeError) as error:
-        raise WorkflowTransferRefused('complete native transfer record required') from error
-    proposal = dict(schema=DESCRIPTOR_SCHEMA, kind='migrated-root-description',
-        status='EVIDENCE_ONLY_REQUIRES_AUTHENTICATED_TYPED_BASE',
-        may_open=False, may_advance=False, scientific_acceptance=False,
-        sequence=head['sequence'], time_s=head['state']['fields']['time_s'],
-        predecessor=dict(workflow_id=root['workflow_id'], root_key=root['key'], head_key=head['key'],
-            next_key=workflow_key('successor', head['key']), chain=list(links),
-            store_token=list(source_store_token), head_manifest=source_head_manifest,
-            historical_validation_sha256=historical_validation_sha256),
-        original_funding=dict(funding_id=root['funding_id'], definition=root['funding']),
-        native_transfer_id=digest(transfer),
-        native_state=transfer['current_native'], native_state_id=transfer['current_native_id'],
-        collar_state=current, current_plan_graph=graph,
-        historical_endpoint=dict(source_audit=head['source_audit'], advance=head['advance'],
-            exterior_state=head['exterior_state'], exterior_advance=head['exterior_advance'],
-            differential_geometry=head['differential_geometry'],
-            differential_partition=head['differential_partition'],
-            differential_certification=head['differential_certification']),
-        missing_live_return_contract=LIVE_BASE_RETURN_CONTRACT,
-        remaining_refresh_checks=list(REMAINING_REFRESH_CHECKS))
-    return dict(descriptor_id=digest(proposal), **deepcopy(proposal))
-
-
-def chain_publication_fence(store, descriptor):
-    """Return same-store metadata CAS check for ArrayStore.put publication_check.
-
-    The original immutable snapshots must already exist in this exclusive
-    successor store. The callback requires its *active SQLite transaction*;
-    metadata checks thus share publication's writer lock. It adds no writer and
-    cannot replace payload, historical science, current runtime or source checks.
-    The recorded old connection token is provenance only: a copied store or the
-    target's own inserted rows cannot truthfully have that same token.
-    """
-    from atlas_tectonics.codecs.storage import StoreConflict
-    expected = deepcopy(descriptor)
-    expected.pop('descriptor_id', None)
-    predecessor = expected['predecessor']
-
-    def check():
-        for link in predecessor['chain']:
-            store.metadata(link['key'])
-        with store._read_scope():
-            store._manifest(predecessor['head_key'])
-    return check
 
 
 def _parent_geometry_matches(bridge, partition, *, funding, collar, budget):

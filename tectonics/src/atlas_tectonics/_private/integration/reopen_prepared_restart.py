@@ -114,26 +114,6 @@ def _digest(value):
     return type(value) is str and len(value) == 64 and all(c in '0123456789abcdef' for c in value)
 
 
-def _execution_identity(provenance):
-    """The provenance's identity, or None; a legacy execution_mode field is accepted and ignored (D10)."""
-    if (type(provenance) is dict and set(provenance) - {'execution_mode'} == {'execution_identity'} and
-            _digest(provenance['execution_identity'])):
-        return provenance['execution_identity']
-    return None
-
-
-def validate_execution_provenance(provenance):
-    """Check the exact execution provenance of the producer."""
-    require(_execution_identity(provenance) is not None, 'producer execution provenance is incomplete')
-    return provenance
-
-
-def execution_matches(observed, recorded):
-    """A reader re-derives the producer's exact scientific identity."""
-    identity = _execution_identity(observed)
-    return identity is not None and identity == _execution_identity(recorded)
-
-
 def _producer_limits(receipt):
     """The producer's guard cap and floor; its receipt's guard limits must be those of its own start decision."""
     limits = receipt.get('guard_limits')

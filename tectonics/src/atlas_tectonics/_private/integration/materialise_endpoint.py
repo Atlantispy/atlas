@@ -12,13 +12,8 @@ import json
 from pathlib import Path
 from typing import cast
 
-from atlas_shared.errors import AtlasError
 from atlas_tectonics._private.integration import native_transfer as N
 from atlas_tectonics._private.integration import workflow_transfer as W
-
-
-class EndpointMaterialisationRefused(ValueError, AtlasError):
-    pass
 
 
 @dataclass(frozen=True)
@@ -30,67 +25,6 @@ class DecodedRecord:
 
 def _require(value, message):
     pass
-
-
-def _canonical_bound(value, raw):
-    """(encoded bytes, sorted-item entries) upper bounds; ``value`` is json.loads(raw).
-
-    Each token json.loads keeps from ``raw`` becomes one output token of the
-    canonical encoding. Whitespace and overwritten duplicate keys only shrink;
-    integers and true/false/null never grow; a float token has at least 3 bytes
-    and its repr at most 24. Canonical output contains only ASCII without NUL
-    or DEL. If ``raw`` does too, json.loads decodes it as UTF-8 and no string
-    code point escapes to more bytes than its raw spelling. Otherwise a code
-    point escapes to at most 12 bytes (two \\uXXXX for non-BMP) from at least
-    one raw byte. Sorting copies a dict's items while its subtree encodes, so
-    the entries on the deepest path bound that workspace.
-    """
-    escaped = not (raw.isascii() and b'\x00' not in raw and b'\x7f' not in raw)
-    floats = grown = path = deepest = 0
-    stack = [value]
-    while stack:
-        item = stack.pop()
-        kind = type(item)
-        if kind is dict:
-            path += len(item)
-            deepest = max(deepest, path)
-            stack.append((len(item),))  # leaves this dict's path; JSON has no tuples
-            stack.extend(item.values())
-            if escaped:
-                stack.extend(item)
-        elif kind is list:
-            stack.extend(item)
-        elif kind is tuple:
-            path -= item[0]
-        elif kind is float:
-            floats += 1
-        elif escaped and kind is str and not (item.isascii() and item.isprintable()):
-            grown += len(item)
-    return len(raw)+21*floats+11*grown, deepest
-
-
-def _canonical_equal(value, raw, budget):
-    """Exactly ``W.canonical(value) == raw``, without its 8 MiB metadata cap.
-
-    W.canonical's cap bounds small migration metadata; authenticated historical
-    records (r9 head partition 114 MB, mesh 191 MB) need the same check. Same
-    encoder call and the same refusal for an unencodable value. The re-encoding
-    workspace is charged before encoding and stays charged while a raised error
-    retains this frame: the C encoder's writer over-allocates by half and may
-    copy on growth (2.5x output), .encode() then holds str and bytes (2x), and
-    each sorted dict item list (72 bytes per entry) lives while its subtree
-    encodes. 256 KiB covers the bounded-depth markers and per-scalar text.
-    """
-    width, entries = _canonical_bound(value, raw)
-    workspace = N._Allocation(budget, (1 << 18)+(5*width+1)//2+80*entries,
-                              category='restart-canonical-encode')
-    try:
-        encoded = json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
-    except (TypeError, ValueError) as error:
-        raise W.WorkflowTransferRefused('finite JSON metadata required') from error
-    result = encoded == raw
-    del encoded, workspace
-    return result
 
 
 @contextmanager
