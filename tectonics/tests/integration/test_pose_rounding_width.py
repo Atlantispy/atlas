@@ -208,10 +208,12 @@ class PoseRoundingWidthTests(unittest.TestCase):
         budget = R.WorkBudget(128 << 20, max_predicate_work_units=1 << 30)
         lo, hi = Q(91, 750) * Q(314159265, 100000000), Q(91, 750) * Q(314159266, 100000000)
         funding, bounds, support = self._octant(budget, (lo, hi))
+        base = budget.reserved_bytes
         options = dict(endpoint='start', max_geometry_volume_error_m3=Q(9, 25), max_leaves=128, budget=budget,
                        max_witness_refinements=1)
         plain = H.build_differential_mesh(funding, bounds, (support,), **options).record()
-        capped = H.build_differential_mesh(funding, bounds, (support,), max_thermal_span_m=Q(1, 2), **options).record()
+        native = H.build_differential_mesh(funding, bounds, (support,), max_thermal_span_m=Q(1, 2), **options)
+        capped = native.record()
         self.assertNotIn('max_thermal_span_m', plain)
         self.assertEqual(W._decode(capped['max_thermal_span_m']), Q(1, 2))
         # The compact route keeps the cap in its packed header and the refined lines in its legacy record.
@@ -219,14 +221,17 @@ class PoseRoundingWidthTests(unittest.TestCase):
         try:
             compact = H.build_differential_mesh(funding, bounds, (support,), max_thermal_span_m=Q(1, 2),
                                                 compact_context={'scope': scope}, **options)
+            self.assertEqual(compact.geometry_id, native.geometry_id)
             self.assertEqual(W._decode(compact.header().value['max_thermal_span_m']), Q(1, 2))
             exported = compact.legacy_record()
             self.assertEqual(exported.value['thermal_shared_lines'], capped['thermal_shared_lines'])
             self.assertEqual(exported.value, capped)
-            del exported, compact
+            del exported, compact, native
         finally:
             gc.collect()
             scope.close()
+            gc.collect()
+        self.assertEqual(budget.reserved_bytes, base)
         for before, after in zip(plain['thermal_shared_lines'], capped['thermal_shared_lines'], strict=True):
             before, after = set(map(W._decode, before)), sorted(map(W._decode, after))
             self.assertTrue(before <= set(after))

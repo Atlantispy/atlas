@@ -752,7 +752,7 @@ def _support_json_bytes(supports):
 
 def _build_differential_mesh(funding, bounds, supports, *, endpoint,
                             max_geometry_volume_error_m3, max_leaves, budget,
-                            thermal_subdivisions=1, max_witness_refinements=0, closed_graph=None, compact_context=None,
+                            thermal_subdivisions=1, max_witness_refinements=0, closed_graph=None,
                             witness_observer=None, end_geometry_provider=None, parallel=None,
                             max_thermal_span_m=None, compact=False):
     """Build the complete endpoint mesh bound to the actual ALE inventory.
@@ -850,7 +850,7 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
                 witness_observer(tuple(map(len, shared)), refinements, budget.peak_reserved_bytes)
         aggregate = thermal_subdivisions != 1 or shared is not None
         # A native record encodes support.record(); the compact store streams shared support rows instead.
-        tables = dict(voxels={}, differential_supports=_LIVE_MESH.support_table(supports) if compact else
+        tables = dict(voxels={}, differential_supports=_LIVE_MESH.support_table(supports) if _LIVE_MESH is not None else
                       {ids[at]: s for at, s in enumerate(supports)})
         native = {r['physical_cell_id']: r for r in b['cells'] if r['kind'] == 'collar'}
         for cell_record in f['cell_geometries']:
@@ -895,7 +895,7 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
         if total_error > width:
             raise V.VolumeError('differential thermal surrogate exceeds declared physical geometry error')
         total_error = _round_stored_deviation(total_error, width)
-        cells, faces = E._assemble(_LIVE_MESH.drain(candidates) if compact else candidates, arena)
+        cells, faces = E._assemble(_LIVE_MESH.drain(candidates) if _LIVE_MESH is not None else candidates, arena)
         del candidates
         if aggregate:
             cells, faces = _aggregate_cells(cells, faces, groups, boxes, arena)
@@ -965,7 +965,7 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
             record['max_thermal_witness_refinements'] = max_witness_refinements
         if aggregate:
             record['thermal_aggregation'] = 'exact same-physical-cell volume/moments and internal-facet cancellation'
-        if compact:
+        if _LIVE_MESH is not None:
             return _LIVE_MESH.own_record(record, budget)
         encoded = _encode_mesh_record(record)
         lease = budget.reserve(8192+4*len(encoded), category='differential-thermal-mesh-retained')
