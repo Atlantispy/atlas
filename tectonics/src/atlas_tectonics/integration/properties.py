@@ -33,6 +33,7 @@ from . import state as _state
 from . import support as _support
 from atlas_tectonics.integration.heat import thermal as _thermal
 from atlas_tectonics.materials.materials import _json
+from atlas_tectonics._validation import named_array_record_id
 
 
 PIECE_SUPPORT = 'atlas.i05-piece-support.v1'
@@ -363,10 +364,10 @@ def strength_port(moving, sphere, header, datum, *, healing_law_id):
                   healing_law_id=healing_law_id, materials=materials, creep_laws=creeps,
                   patch_columns=[p.record() for p in positioned], uniform_piece_columns=uniform,
                   piece_projection='reporting-only-unless-actual-patch-columns-identical')
-    port_id = P._digest(record, (('offsets', offsets),)+tuple(zip(('thickness_m', 'temperature_k',
-                                                                   'vertical_stress_bottom_pa',
-                                                                   'vertical_stress_top_pa', 'pore_pressure_pa',
-                                                                   'kappa'), arrays)))
+    field_names = ('thickness_m', 'temperature_k', 'vertical_stress_bottom_pa',
+                   'vertical_stress_top_pa', 'pore_pressure_pa', 'kappa')
+    named_arrays = (('offsets', offsets),) + tuple(zip(field_names, arrays))
+    port_id = named_array_record_id(_json(record), named_arrays, _json)
     return _state._issue(StrengthState, header=header, pieces=pieces, healing_law_id=healing_law_id, offsets=offsets,
                          thickness_m=arrays[0], temperature_k=arrays[1], vertical_stress_bottom_pa=arrays[2],
                          vertical_stress_top_pa=arrays[3], pore_pressure_pa=arrays[4], kappa=arrays[5],

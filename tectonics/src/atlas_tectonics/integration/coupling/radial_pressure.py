@@ -23,6 +23,7 @@ from atlas_tectonics.integration import state as State
 from atlas_tectonics.integration import support as Support
 from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.materials.materials import _json
+from atlas_tectonics._validation import named_array_record_id
 from atlas_tectonics.integration.resources import select_budget
 
 
@@ -334,8 +335,9 @@ def _assemble(moving, sphere, support, header, datum, records, patches, resource
             support_ownership='mantle extension is support-only; no material, mass or heat is added',
             basal_normal_reaction='required hydrostatic pressure at the prescribed common support sphere',
             interface_rule=None, source_inventory_unchanged=True)
+        record_bytes = _json(record)
         return State._issue(RadialPressureTrace, header=header, datum=datum, source_state_id=sphere.state_id,
             moving_id=moving.moving_id, material_id=sphere.material.material_id, support_id=support.support_id,
             patch_ids=points, cohort_ids=tuple(cohorts), geometry_ids=tuple(ids),
             exact_pressure_moment_n_m=tuple(moments), exact_support_pressure_pa=tuple(pressures),
-            port_id=P._digest(record, tuple(sorted(arrays.items()))), _record=_json(record), **arrays)
+            port_id=named_array_record_id(record_bytes, sorted(arrays.items()), _json), _record=record_bytes, **arrays)
