@@ -16,7 +16,7 @@ from atlas_tectonics._private.integration.heat import exact_growth as E
 from atlas_tectonics._private.integration.heat import rank_resources as RANK
 from atlas_tectonics._private.integration.heat import exact_face_kernel as EXACT
 from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
-from atlas_tectonics._private import private_heat_owned_value_r1 as RETAIN
+from atlas_tectonics._private.integration.heat import owned_value as RETAIN
 
 G = K.G
 

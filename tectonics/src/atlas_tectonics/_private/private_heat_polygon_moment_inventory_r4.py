@@ -13,7 +13,7 @@ that module's allowance for the early instances of the plan's class.
 import sys
 
 from atlas_tectonics._private import private_heat_polygon_moment_inventory_r1 as M
-from atlas_tectonics._private import private_heat_owned_value_r4 as RETAIN
+from atlas_tectonics._private.integration.heat import retained_record_blocks as RETAIN
 
 
 def second_moment(face, *, budget, cancel=None):

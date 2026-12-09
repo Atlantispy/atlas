@@ -39,7 +39,7 @@ from atlas_tectonics._private.integration.heat import exact_growth as E
 from atlas_tectonics._private import private_heat_support_basis_resources_r2 as B
 from atlas_tectonics._private import private_heat_polygon_moment_inventory_r4 as MOMENT
 from atlas_tectonics._private.integration.heat import functional_bounds_kernel as FUNCTIONAL
-from atlas_tectonics._private import private_heat_owned_value_r4 as RETAIN
+from atlas_tectonics._private.integration.heat import retained_record_blocks as RETAIN
 from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 from atlas_tectonics._private.integration.heat import functionals_parallel as PARALLEL
 
