@@ -12,7 +12,7 @@ class LoopExits(unittest.TestCase):
         from atlas_tectonics._private.integration.heat import issuer_resources as R
         for call, error in ((G._json_decode_bytes, G.GeometryTransferRefused),
                             (R.json_shape, ValueError), (R.json_cost, ValueError)):
-            with self.subTest(call=call.__module__), self.assertRaisesRegex(error, '(?i)unterminated'):
+            with self.subTest(call=call.__qualname__), self.assertRaisesRegex(error, '(?i)unterminated'):
                 call(b'{"a": "b')
 
     def test_q2_leaf_ceiling(self):
