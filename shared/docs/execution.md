@@ -49,7 +49,7 @@ opt-in profiling. Nothing here imports a domain package.
 
 - `component`, `module_directory`, `new_attempt`: portable run and module directory names, and a unique attempt folder.
 - `open_run_log`, `RunLog`: the optional `run.log` journal of JSON event lines.
-- `emit(level, message)` writes to the active journal in its owning process. Other processes write timestamped diagnostics to stderr, which the chain captures per step.
+- `emit(level, message)` writes to the active journal in its owning process. When the process has no active journal of its own, diagnostics go to stderr, which the chain captures per step.
 
 [`profiling.py`](../src/atlas_shared/execution/profiling.py) and [`profile_reports.py`](../src/atlas_shared/execution/profile_reports.py)
 
@@ -67,6 +67,7 @@ opt-in profiling. Nothing here imports a domain package.
   [`endpoint_checkpoints.py`](../../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py) save stage results.
 - [`selection.py`](../../tectonics/src/atlas_tectonics/integration/parallel/selection.py) schedules worker batches;
   [`iv1_chain.py`](../../tools/runs/iv1_chain.py) opens the run journal.
+- Fresh interval, restart, compact-store and partition-routing callers use `emit` for human-readable diagnostics.
 - [`interval_admission.py`](../../tectonics/src/atlas_tectonics/_private/integration/interval_admission.py), [`interval_catalog.py`](../../tectonics/src/atlas_tectonics/_private/codecs/interval_catalog.py), [`interval_store_set.py`](../../tectonics/src/atlas_tectonics/_private/codecs/interval_store_set.py), [`reopen_fresh_restart.py`](../../tectonics/src/atlas_tectonics/_private/integration/reopen_fresh_restart.py), [`run_fresh_interval.py`](../../tectonics/src/atlas_tectonics/_private/integration/run_fresh_interval.py), [`continuation_guard.py`](../../tectonics/src/atlas_tectonics/_private/integration/heat/continuation_guard.py), [`door.py`](../../tectonics/src/atlas_tectonics/_private/integration/heat/door.py), [`dispatch.py`](../../tectonics/src/atlas_tectonics/integration/parallel/dispatch.py), [`profile.py`](../../tectonics/src/atlas_tectonics/integration/parallel/profile.py), [`wall_measures.py`](../../tectonics/src/atlas_tectonics/integration/geometry/wall_measures.py) and [`profiling.py`](../src/atlas_shared/execution/profiling.py) use `atomic_write`, `replace_with_retry`, `flush_file`, `durable_replace`, `durable_move` and `ordinary_path`.
 
 ## Invariants and limits

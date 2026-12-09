@@ -18,7 +18,8 @@ class RunLog:
         return self._stream is not None
 
     def event(self, level, event, *, utc, step=None, detail=None):
-        if self._stream is None:
+        stream = self._stream
+        if stream is None:
             return
         row = {"utc": utc, "level": level, "event": event}
         if step is not None:
@@ -27,8 +28,8 @@ class RunLog:
             row["detail"] = detail
         try:
             line = json.dumps(row, ensure_ascii=True, allow_nan=False, separators=(",", ":")) + "\n"
-            self._stream.write(line)
-            self._stream.flush()
+            stream.write(line)
+            stream.flush()
         except (OSError, TypeError, ValueError):
             self.close()
 
@@ -58,10 +59,10 @@ def open_run_log(journal_directory):
 
 def emit(level, message):
     """Write a timestamped diagnostic to this process's run log or captured stderr."""
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
     log = _active_log
     if log and log._pid == os.getpid():
-        log.event(level, "log", utc=stamp, detail={"message": message})
+        log.event(str(level), "log", utc=stamp, detail={"message": str(message)})
         return
     stream = sys.stderr
     if stream is not None:

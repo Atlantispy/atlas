@@ -151,7 +151,7 @@ class SeedEnvironment(unittest.TestCase):
         out = io.StringIO()
         with mock.patch.object(F, 'FreshProfile', Profile), mock.patch.object(F, 'FreshSources', Sources), \
                 mock.patch.object(F, 'diagnostic_tree', lambda sources: diagnostic), \
-                mock.patch.dict(F.os.environ, {F.SEED_ENVIRONMENT: 'anything'}), contextlib.redirect_stdout(out):
+                mock.patch.dict(F.os.environ, {F.SEED_ENVIRONMENT: 'anything'}), contextlib.redirect_stderr(out):
             F.run_fresh_interval(Sources.profile, sources=Sources(), guard=None, record={}, save=None, mode='interval')
         return out.getvalue()
 
