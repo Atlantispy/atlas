@@ -149,7 +149,7 @@ def _planned_second_moment(face, *, budget, cancel=None):
         plan = owner.value
         work.resize_before_allocation_or_after_drop(plan.total_bytes)
         _check(cancel)
-        from atlas_tectonics._private import private_heat_functionals_kernel_r1 as F
+        from atlas_tectonics._private.integration.heat import functionals_kernel as F
         moment = F.face_second_moment(face)
         _check(cancel)
         owner._value = dict(moment=moment, inventory=plan)

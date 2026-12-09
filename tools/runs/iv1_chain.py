@@ -363,7 +363,7 @@ refuter F1). cand-r3 records such a call as a worker problem with an event (refu
 (a FAILED receipt); the backstop stays that every configured worker computed faces in the largest call.
 
 New in r3b (pre-review IV1-r3-1, IV1-r3-2): a worker whose faces in a call were all boundary-power (Neumann) faces
-never loads H3, because the kernel returns their prescribed transfer first (kernel_r5 _face :201-205), so it reports
+never loads H3, because the kernel returns their prescribed transfer first (functionals_kernel_owned _face :201-205), so it reports
 NOT_OBSERVED. Such workers are accepted only while together they computed no more faces than the call has Neumann
 faces (faces - to_reconstruct); every other worker that computed faces must report 'compiled'. Scope: the fresh
 route, whose driver registers the fallback stage. A prepared migrated interval records no observed_stages (cand-r5
@@ -1274,7 +1274,7 @@ def check_pool(receipt, bound):
                 f'a heat call ran under {call.get("configured")!r} workers, not the launch\'s {workers}: the pool was set twice')
         processes, count = call.get('processes'), call.get('workers')
         # r6 pools a call with fewer than two workers only with a fallback (pool r4 :1021) and never hands it a
-        # small face set (kernel_r5.py:325-333), so r2's serial-by-design branch is gone. workers(budget, faces) may
+        # small face set (functionals_kernel_owned.py:325-333), so r2's serial-by-design branch is gone. workers(budget, faces) may
         # size a call below the setting (pool r4 :245-289); each call must use all it started.
         require(type(count) is int and 2 <= count <= workers and type(processes) is list and len(processes) == count,
                 'a heat call did not run every worker it started')
@@ -1292,7 +1292,7 @@ def check_pool(receipt, bound):
         check_rows(processes, bound)
         # Refuter F2, tightened by the smoke and pre-review IV1-r3-1: check_rows judges compiled routes only. A worker
         # reports its route after each face it computes (pool r4 :1658-1676) and loads H3 only to certify a face, so
-        # one whose faces were all boundary-power (Neumann) faces reports NOT_OBSERVED (kernel_r5 _face :201-205).
+        # one whose faces were all boundary-power (Neumann) faces reports NOT_OBSERVED (functionals_kernel_owned _face :201-205).
         # Any other route ('unavailable: ...', OBSERVATION_FAILED, none) ran outside the compiled H3 route or hid it.
         # NOT_OBSERVED workers together may hold no more faces than the call's Neumann faces (faces - to_reconstruct,
         # pool r4 :953-954, :1007-1009); every kept call has faces to reconstruct, so then at least one worker per

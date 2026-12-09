@@ -39,7 +39,7 @@ from atlas_tectonics._private.integration.heat import counted_blocks as COUNT
 from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 from atlas_tectonics._private.integration.heat import owned_interval_assessment as A
 from atlas_tectonics._private.integration.heat import geometry_inventory as GEOMETRY
-from atlas_tectonics._private import private_heat_finish_kernel_r3 as RESULT
+from atlas_tectonics._private.integration.heat import finish_kernel as RESULT
 
 MAX_DEPTH = 64
 TRAVERSAL_BYTES = 1024*(2*(MAX_DEPTH+1)+32)

@@ -110,7 +110,7 @@ class _ProjectionArithmetic(O._Arithmetic):
         for at, (value, pair) in enumerate(zip(values, encoded, strict=True)):
             self.encoded_location = dict(array=label, index=at)
             if type(pair) in (tuple, list) and type(value) in (int, mpq):
-                # The writer encodes a canonical pair as decimal digits (private_heat_finish_kernel_r3
+                # The writer encodes a canonical pair as decimal digits (finish_kernel
                 # _encode_rational): equal strings are equal numbers. decode's reservation stays, its
                 # parse is skipped; equal(value, value) makes the same reservations, evidence and count.
                 shape = BASE.pair_shape(pair)

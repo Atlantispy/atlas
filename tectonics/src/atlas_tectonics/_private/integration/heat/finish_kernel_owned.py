@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from atlas_tectonics._private.integration.heat.finish_inventory import InventoryPlan
 
-from atlas_tectonics._private import private_heat_finish_kernel_r3 as K
+from atlas_tectonics._private.integration.heat import finish_kernel as K
 from atlas_tectonics._private.integration.heat import correction_owned as C
 from atlas_tectonics._private.integration.heat import closed_owned as Q
 from atlas_tectonics._private.integration.heat import finish_issue_owned as I

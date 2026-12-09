@@ -32,7 +32,7 @@ import sys
 from time import perf_counter
 from typing import cast
 
-from atlas_tectonics._private import private_heat_functionals_kernel_r1 as F
+from atlas_tectonics._private.integration.heat import functionals_kernel as F
 from atlas_tectonics._private.integration.heat import certification_resources as I
 from atlas_tectonics._private.integration.heat import counted_blocks as COUNT
 from atlas_tectonics._private.integration.heat import exact_growth as E

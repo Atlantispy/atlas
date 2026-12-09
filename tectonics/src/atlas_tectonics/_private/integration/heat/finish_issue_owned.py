@@ -30,7 +30,7 @@ import weakref
 from atlas_tectonics._private.integration.heat import correction_owned as O
 from atlas_tectonics._private.integration.heat import finish_entry_arithmetic as E
 from atlas_tectonics._private.integration.heat import finish_codec_inventory as C
-from atlas_tectonics._private import private_heat_finish_kernel_r3 as K
+from atlas_tectonics._private.integration.heat import finish_kernel as K
 from atlas_tectonics._private.integration.heat import process_meter as METER
 
 
