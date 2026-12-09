@@ -78,10 +78,6 @@ class DiffusiveScales:
         for key in ('length_m','diffusivity_m2_s','viscosity_pa_s',
                     'surface_temperature_k','temperature_scale_k','depth_scale_m'):
             object.__setattr__(self, key, scalar(getattr(self, key), key, positive=True))
-        try:
-            pass
-        except (OverflowError,ZeroDivisionError) as exc:
-            raise TectonicsError('scale conversion outside finite binary64 range') from exc
 
     @property
     def time_s(self):

@@ -17,7 +17,7 @@ import numpy as np
 from . import _heat as _heat
 from atlas_shared.formulas import sphere
 from atlas_tectonics.integration.geometry import sphere as _sphere
-from atlas_tectonics._validation import TectonicsError
+from atlas_tectonics._validation import TectonicsError, _float_quanta
 
 
 class LateralRefused(TectonicsError):
@@ -432,11 +432,6 @@ def _mechanical_sources(pieces, records, supplied):
             raise ThermalRefused('mechanical layer joules are not representable', 'unsupported',
                                  'mechanical_energy_j') from exc
         out.append(values)
-    try:
-        pass
-    except OverflowError as exc:
-        raise ThermalRefused('total mechanical joules are not representable', 'unsupported',
-                             'mechanical_energy_j') from exc
     return out
 
 
@@ -499,8 +494,7 @@ def _lateral_sum(terms, *, numpy=False, finite_heat=False):
             else:
                 negative = value
         else:
-            numerator, denominator = float(value).as_integer_ratio()
-            total += numerator << (1074-(denominator.bit_length()-1))
+            total += _float_quanta(value)
     if positive is not None and negative is not None:
         # These are the actual opposing infinite operands. The final
         # reduction, not a synthetic signalling operand, supplies invalid.

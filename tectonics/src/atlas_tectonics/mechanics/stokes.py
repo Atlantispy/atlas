@@ -122,10 +122,6 @@ def _scaling(box, scales, profile):
     viscosity = scalar(eta*scales.viscosity_pa_s, 'Stokes physical viscosity', positive=True)
     hx = scalar((box.width_m/scales.length_m)/box.nx, 'scaled horizontal spacing', positive=True)
     hz = scalar((box.height_m/scales.length_m)/box.nz, 'scaled vertical spacing', positive=True)
-    try:
-        pass
-    except OverflowError as exc:
-        raise TectonicsError('Stokes coefficients exceed binary64 range') from exc
     return dict(hx=hx, hz=hz, pressure_pa=pressure, force_n_m3=force,
                 velocity_m_s=scales.velocity_m_s, viscosity_pa_s=viscosity,
                 length_m=scales.length_m)

@@ -83,7 +83,7 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Task | Implementation |
 | --- | --- |
 | Check an existing array or require a particular shape | [`finite_array`](../tectonics/src/atlas_tectonics/_validation.py), [`shaped_finite_array`](../tectonics/src/atlas_tectonics/_validation.py) |
-| Normalise direction rows | [`unit_rows`](../tectonics/src/atlas_tectonics/_validation.py) |
+| Normalise direction rows | [`unit_rows`](../tectonics/src/atlas_tectonics/_validation.py), which refuses a zero or non-finite row; [`kinematics._unit`](../tectonics/src/atlas_tectonics/kinematics.py) is the 1-D `math.hypot` form. [`spherical_geometry._directions`](../tectonics/src/atlas_tectonics/planet/spherical_geometry.py) stays separate: a zero row gives NaN, which `classify` reports as -1 beside valid rows |
 | Freeze an array with the right layout | [`frozen_asarray`](../tectonics/src/atlas_tectonics/_validation.py), [`frozen_c_order`](../tectonics/src/atlas_tectonics/_validation.py), [`frozen_contiguous`](../tectonics/src/atlas_tectonics/_validation.py) |
 | Read an owner’s stored float64 array | [`_stored_array`](../tectonics/src/atlas_tectonics/_validation.py) |
 | Bound an encoded record or verify budget ancestry | [`bounded_record`](../tectonics/src/atlas_tectonics/_validation.py), [`within_budget`](../tectonics/src/atlas_tectonics/_validation.py) |
@@ -96,8 +96,8 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Assemble a CSR matrix from per-element local blocks, or from coordinate triples | [`surface_stokes._csr`](../tectonics/src/atlas_tectonics/regional/surface_stokes.py), [`stokes._csr`](../tectonics/src/atlas_tectonics/regional/stokes.py) |
 | Weakened yield terms, plastic inverse viscosity or the initial stress bracket | [`_yield_terms`](../tectonics/src/atlas_tectonics/integration/_weakening.py), [`_plastic_inv`](../tectonics/src/atlas_tectonics/integration/_weakening.py), [`_yield_bounds`](../tectonics/src/atlas_tectonics/integration/_weakening.py) |
 | Regional section basis, section circle points or plate motion relative to a section | [`_section_basis`](../tectonics/src/atlas_tectonics/regional/forcing.py), [`_section_circle_points`](../tectonics/src/atlas_tectonics/regional/forcing.py), [`_relative_motion`](../tectonics/src/atlas_tectonics/regional/forcing.py) (`check_finite=False` only for motions already checked) |
-| Primitive of erfc for cooling-age means | [`_erfc_primitive`](../tectonics/src/atlas_tectonics/plates/cooling.py) |
-| Scalar half-space temperature with the diffusion length known | [`_half_space_scalar`](../tectonics/src/atlas_tectonics/thermal/thermal.py) |
+| Primitive of erfc for cooling-age means | [`_erfc_primitive`](../tectonics/src/atlas_tectonics/plates/cooling.py); the margin corner terms [`_smoothed_corner`](../tectonics/src/atlas_tectonics/spreading/margin_cooling.py) and [`_tail_integral`](../tectonics/src/atlas_tectonics/spreading/margin_cooling.py) use their own cut-offs and stay separate |
+| Half-space temperature | [`half_space_temperature`](../tectonics/src/atlas_tectonics/thermal/thermal.py) for arrays from depth and age; [`_half_space_scalar`](../tectonics/src/atlas_tectonics/thermal/thermal.py) for one depth with the diffusion length known |
 | One monotone-chain hull half of projected face points | [`_monotone_half`](../tectonics/src/atlas_tectonics/integration/geometry/volume_overlap.py) |
 | Rotate unit rows along their minor arcs | [`_rotate_minor_arc_rows`](../tectonics/src/atlas_tectonics/planet/spherical_geometry.py); [`family._arc`](../tectonics/src/atlas_tectonics/integration/family.py) stays whole, since its branches use different formulas |
 | Drop cyclic repeats from a ring of vertex IDs | [`_collapsed`](../tectonics/src/atlas_tectonics/integration/geometry/sphere.py) |
@@ -135,13 +135,14 @@ For worker admission, read the machine limits before selecting a width. Use the 
 
 | Task | Implementation |
 | --- | --- |
-| One unsigned minor-arc angle from two directions | [`angle_scalar`](../shared/src/atlas_shared/formulas/sphere.py), [`precursor_sampling.py`](../tectonics/src/atlas_tectonics/crust/precursor_sampling.py) |
+| One unsigned minor-arc angle from two directions | [`angle_scalar`](../shared/src/atlas_shared/formulas/sphere.py), [`precursor_sampling.py`](../tectonics/src/atlas_tectonics/crust/precursor_sampling.py), [`strength.py`](../tectonics/src/atlas_tectonics/integration/coupling/strength.py); the compiled [`_geometry_native._angle`](../tectonics/src/atlas_tectonics/planet/_geometry_native.py) twin stays for Numba callers |
 | One unsigned angle with difference and sum already computed | [`angle_scalar_from_chords`](../shared/src/atlas_shared/formulas/sphere.py), [`spherical_geometry.py`](../tectonics/src/atlas_tectonics/planet/spherical_geometry.py) |
 | Many unsigned directions with broadcast-compatible operands | [`angle_array`](../shared/src/atlas_shared/formulas/sphere.py), [`family.py`](../tectonics/src/atlas_tectonics/integration/family.py), [`transfer.py`](../tectonics/src/atlas_tectonics/integration/transfer.py) |
-| Many unsigned angles with both chord arrays ready | [`angle_array_from_chords`](../shared/src/atlas_shared/formulas/sphere.py), [`family.py`](../tectonics/src/atlas_tectonics/integration/family.py) |
+| Many unsigned angles with both chord arrays ready | [`angle_array_from_chords`](../shared/src/atlas_shared/formulas/sphere.py), [`family.py`](../tectonics/src/atlas_tectonics/integration/family.py), [`boundaries.py`](../tectonics/src/atlas_tectonics/plates/boundaries.py) |
 | Driving moment with the caller’s cross product ready | [`angle_driving_cross`](../shared/src/atlas_shared/formulas/sphere.py), [`driving.py`](../tectonics/src/atlas_tectonics/integration/coupling/driving.py) |
 | Voronoi family edge whose construction can switch at 120 degrees | [`angle_family_cross`](../shared/src/atlas_shared/formulas/sphere.py), [`family.py`](../tectonics/src/atlas_tectonics/integration/family.py) |
 | Reference ring or endpoint arcs that determine sample count or placement | [`angle_ring_sampling_cross`](../shared/src/atlas_shared/formulas/sphere.py), [`reference_dataset.py`](../tectonics/src/atlas_tectonics/plates/reference_dataset.py) |
+| Spherical fan solid angle | No shared helper: the shifted and unshifted forms in [`family.py`](../tectonics/src/atlas_tectonics/integration/family.py), [`spherical_geometry.py`](../tectonics/src/atlas_tectonics/planet/spherical_geometry.py), [`geometry/sphere.py`](../tectonics/src/atlas_tectonics/integration/geometry/sphere.py) and [`reference_dataset.py`](../tectonics/src/atlas_tectonics/plates/reference_dataset.py) are shifted or unshifted variants, kept separate by #99 decision R4 even where two share terms |
 | Plain longitude and latitude in radians | [`lonlat_cartesian`](../shared/src/atlas_shared/formulas/sphere.py), [`reference.py`](../tectonics/src/atlas_tectonics/plates/reference.py) |
 
 ## Execution, geometry and heat callers

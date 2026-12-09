@@ -24,7 +24,7 @@ from scipy.linalg.lapack import get_lapack_funcs
 from scipy.sparse.linalg import gmres
 
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics._validation import _float_quanta as _dyadic_integer
+from atlas_tectonics._validation import _float_quanta as _dyadic_integer, _quanta_float
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
 from atlas_tectonics.integration.coupling.regional_inventory import _width, _project
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
@@ -310,10 +310,10 @@ def _transport_plan_capacity(rows, faces, budget):
 
 
 def _dyadic_float(total):
-    # Fraction's conversion rounds the exact signed sum once, including at
-    # subnormal and overflow boundaries; float(total) could overflow first.
+    # One correctly rounded integer division, including at subnormal and
+    # overflow boundaries; float(total) could overflow first.
     try:
-        return float(Q(total, 1 << 1074))
+        return _quanta_float(total)
     except OverflowError:
         return -math.inf if total < 0 else math.inf
 

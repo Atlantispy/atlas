@@ -241,12 +241,6 @@ class ArrayInfo:
     shape: tuple[int, ...]
     logical_bytes: int
 
-    def __post_init__(self):
-        try:
-            pass
-        except (TypeError, ValueError) as exc:
-            raise ContractError('invalid typed array') from exc
-
 
 @dataclass(frozen=True, slots=True)
 class SegmentBlock:
