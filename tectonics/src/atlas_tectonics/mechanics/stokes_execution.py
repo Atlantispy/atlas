@@ -32,7 +32,6 @@ from atlas_tectonics._validation import TectonicsError, scalar, read_array
 from atlas_tectonics.integration.resources import (
     check_event_or_callable,
     json_sha256 as _digest,
-    require_sha256,
     select_budget,
 )
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
@@ -57,7 +56,8 @@ def _native_operation(self, cancel=None):
 
 
 def _hex(value, name):
-    require_sha256(value, TectonicsError, 'invalid '+name+' digest')
+    if not isinstance(value,str) or len(value)!=64 or any(c not in '0123456789abcdef' for c in value):
+        raise TectonicsError('invalid '+name+' digest')
 
 
 @contextmanager

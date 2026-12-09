@@ -70,6 +70,7 @@ from atlas_tectonics._private.integration import run_prepared_restart as RUN
 from atlas_tectonics._private.integration import start_gate as SG
 from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
 from atlas_tectonics._private.integration.interval_admission import admitted, protect_profile
+from atlas_tectonics.integration.resources import is_sha256
 from atlas_shared.machine import resources_monitor as MONITOR
 from atlas_tectonics._private.integration.geometry import overlap_reader as OR
 from atlas_tectonics._private.integration.geometry import reader_overlap_gate as OG
@@ -368,7 +369,7 @@ def _reader_options(profile, *, mode, interval, producer_receipt_sha256, review,
                 overlap_spec['profile_sha256'] == profile.sha256,
                 'overlap specification differs from this profile, attempt or stage')
     else:
-        require(RO._digest(producer_receipt_sha256), 'normal reader requires an exact producer receipt pin')
+        require(is_sha256(producer_receipt_sha256), 'normal reader requires an exact producer receipt pin')
     return overlap_spec
 
 
@@ -996,7 +997,7 @@ def finalise(profile, *, mode, producer_receipt_sha256, reopen_receipt_sha256, g
             require('reader_fallback' not in reopen and 'fallback_claim_sha256' not in reopen and
                     'fallback_evidence' not in reopen, 'ordinary reader cannot carry fallback authority')
             if overlap_fields.intersection(reopen) or published.exists() or overlap_gate_sha256 is not None:
-                require(RO._digest(overlap_gate_sha256) and not review,
+                require(is_sha256(overlap_gate_sha256) and not review,
                         'published overlap requires the explicit complete gate pin and receipt binding')
                 expected = {'attempt': str(Path(row['output_directory']).resolve()), 'stage': mode,
                             'interval': producer['interval'], 'profile_sha256': profile.sha256}

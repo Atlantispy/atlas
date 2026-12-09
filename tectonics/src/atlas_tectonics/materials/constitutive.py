@@ -20,6 +20,7 @@ normal path; reference scalar formulae are retained in independent tests.
 """
 from __future__ import annotations
 
+from concurrent.futures import CancelledError as CancelledError
 from dataclasses import asdict, dataclass
 import hashlib
 import math
