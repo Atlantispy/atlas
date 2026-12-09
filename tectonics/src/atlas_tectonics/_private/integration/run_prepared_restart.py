@@ -81,7 +81,7 @@ QUERY_LIMIT_FIELDS = frozenset(('max_entries', 'max_store_bytes'))
 # The completed-query store the pinned source manifest declares, read as on the fresh leg
 # (run_fresh_interval): a declared store the runtime lacks refuses, never a silent fallback,
 # and flush() precedes the recorded counts. These constants and the units before
-# run_prepared_restart are run_fresh_interval's, AST-identical (test_restart_query_store).
+# run_prepared_restart are run_fresh_interval's, AST-identical.
 QUERY_STORE_FLAG = 'completed_query_store'
 QUERY_STORES = {'columnar': {'storage': 'columnar', 'batch_entries': 128, 'batch_seconds': 10},
                 'files': {'storage': 'files'}}
@@ -607,7 +607,7 @@ def _advance_checked(driver, *, workflow, base, case, execution, guard, record, 
 
 
 # The fresh leg's completed-query units, copied by AST span from run_fresh_interval so
-# that each leg raises its own refusal type; test_restart_query_store fails on any drift.
+# that each leg raises its own refusal type.
 def query_store_arguments(owner_type, declared):
     """Constructor arguments of the declared completed-query store; refuses before any work.
 

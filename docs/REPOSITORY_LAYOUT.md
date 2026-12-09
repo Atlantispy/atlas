@@ -34,9 +34,10 @@ atlas/
 - **Modules are named after their science.** The category number goes in the module's README.
 - **Modules never import each other's internals.** They exchange data through [`docs/contracts`](contracts/).
   Code that two modules need goes in `atlas_shared`.
-- **`atlas_shared` never imports a module.** Its identity is pinned on its own, and each module's execution
-  identity includes the `atlas_shared` digest, so a change to shared code reruns only the steps that use it.
-  How that digest enters the identity is designed and reviewed before any file moves into `shared/`.
+- **`atlas_shared` never imports a module.** Shared files enter a run's identity as entries in its existing
+  source map (see [Moving files](#moving-files)); there is no separate whole-package `atlas_shared` digest.
+  `atlas_tectonics.__version__` stays in `reuse._execution_build` until a source-bound issuance identity
+  reaches the reuse and restart readers.
 - **`atlas_shared` adds no dependency** beyond the libraries already pinned in the science environment.
 - **No revision suffixes (`_r2`, `_v3`) in new names.** Git keeps the revisions. A replacement removes the
   copy it replaces in the same landing.
@@ -131,5 +132,4 @@ Each retirement wave is one landing, reviewed and swept for redundant work befor
 
 After each step: `tests/test_public_paths.py` passes (it scans `shared/`
 once that folder exists), and each moved file's focused tests pass. Once `shared/` exists, a grep confirms that
-`atlas_shared` holds no `import atlas_<module>`, and each module's identity record names the `atlas_shared`
-digest.
+`atlas_shared` holds no `import atlas_<module>`, and the driver's source map lists the shared files it uses.

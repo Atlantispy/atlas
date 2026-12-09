@@ -55,7 +55,7 @@ Three generated-world realism problems have been identified:
 - Starting crust uses an overly restrictive three-province template, producing similarly sized, nearly round continents in the tested ocean-majority scenario.
 - That scenario assigns one cooling age to its oceanic background, rather than a spatially varying, history-consistent age field.
 
-The saved boundary correction is a **prototype**, not completed integration. The tracked [new_world_boundary.py](../tectonics/tools/new_world_boundary.py) contains coalescing and area-constrained spherical smoothing, but its existence alone does not establish that generation uses it or that it passes final acceptance.
+The saved boundary correction is a **prototype**, not completed integration. The tracked [new_world_boundary.py](../tectonics/tools/run/new_world_boundary.py) contains coalescing and area-constrained spherical smoothing, but its existence alone does not establish that generation uses it or that it passes final acceptance.
 
 Delivery and outstanding review findings belong in [current state](CURRENT_STATE.md).
 The historical [archived evidence guide at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
@@ -385,8 +385,8 @@ source successor where identities change.
   Sharing does not remove checks or introduce a persistent mtime/digest cache.
 
 - **CODE-C05 — a small independent test-maintenance change.**
-  [Mechanics tests](../tectonics/tests/test_evolving_mechanics.py) and
-  [W07 workflow tests](../tectonics/tests/test_w07_workflow.py) duplicate four
+  [Mechanics tests](../tectonics/tests/mechanics/test_evolving_mechanics.py) and
+  [W07 workflow tests](../tectonics/tests/integration/test_w07_workflow.py) duplicate four
   factorisation failure injectors and `Abort`. Share only these instance-level
   injectors in a test-only `regional_failure_fixtures` module. Keep consumer tokens
   and distinct mechanics disposal/resource-recovery versus workflow checkpoint,
@@ -405,10 +405,10 @@ source successor where identities change.
   R12 wave execution as distinct contracts; retain the existing recovery checks.
 
 - **CODE-C07 — when affected native modules next change.**
-  [Driving](../tectonics/src/atlas_tectonics/integration_driving.py),
-  [ledger](../tectonics/src/atlas_tectonics/integration_ledger.py),
-  [ports](../tectonics/src/atlas_tectonics/integration_ports.py) and
-  [sphere](../tectonics/src/atlas_tectonics/integration_sphere.py) repeat an immutable
+  [Driving](../tectonics/src/atlas_tectonics/integration/coupling/driving.py),
+  [ledger](../tectonics/src/atlas_tectonics/integration/ledger.py),
+  [ports](../tectonics/src/atlas_tectonics/integration/ports.py) and
+  [sphere](../tectonics/src/atlas_tectonics/integration/geometry/sphere.py) repeat an immutable
   array-copy primitive with different dtype defaults. Share an explicit typed
   helper beside `_validation`; its float64-only `frozen` is not a substitute.
   Preserve caller validation and bool/int/uint8 types. Check dtype, shape, C-order

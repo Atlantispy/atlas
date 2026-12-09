@@ -66,8 +66,6 @@ are in the [archived revision](https://github.com/Atlantispy/atlas/tree/1542b8d7
 
 | Changed boundary | Existing focused evidence to inspect/run when authorised and compatible |
 | --- | --- |
-| Plan02 public metadata repair | `tectonics/tests/integration/test_plan02_metadata.py`; requires NumPy to import the exported transfer module and skips the module when NumPy is absent |
-| Plan06 public source export | `tectonics/tests/integration/test_plan06_publication.py`; the queue-liveness fixture requires psutil and skips only that test when psutil is absent; the other publication checks use the standard library |
 | I02 common state, ledger, accepted clock or column workflow | `tectonics/tests/integration/test_i02_common_state.py`, `test_i02_evolution.py`, `test_i02_exchange.py`, `test_i02_clock.py`, `test_i02_persistence.py`, `test_i02_workflow.py`, `test_i02_joined.py`; `test_i02_persistence.py` also covers the finite-admission restoration path (`restored()`) and `test_i01_finite_admission.py` the rest of that tool; storage, resource-budget (`test_combined_resources.py`) and job-tool tests where their seams change |
 | I04 weakening, belt coverage/products or coupled feedback | `tectonics/tests/integration/test_i04_strength.py` and `test_i04_feedback.py` cover the actual reduced-belt and outer consumer. Retain the missing-upper-bracket-request parent failure and actual numerical negatives. Identify `solve_at`, `BeltTerm`, balance/Newton and `solve_line/resultant`; a route named `advance` or `advance_spatial` is not sufficient evidence. Real product/bulge and stored two-interval gaps remain explicit. |
 
@@ -224,8 +222,9 @@ its affected status and next action rather than prepend dated progress. Do not
 keep separate historical document versions; use Git history for committed
 versions. Retain necessary method/evidence detail in its existing owner document
 and link it. Superseded tectonics-plan status sections are not competing current
-instructions; remove stale status as the affected sections are revised. Do not
-delete imported predecessors or relied-on evidence as redundant documentation.
+instructions; remove stale status as the affected sections are revised. Retire
+old code and documents as [Retiring old code](REPOSITORY_LAYOUT.md#retiring-old-code)
+describes and record each retirement in [RETIRED.md](RETIRED.md).
 
 When committing is authorised, group one coherent change with a descriptive
 message, its focused regression (where relevant), and its evidence-status update.
