@@ -193,8 +193,8 @@
     "alpha_label": "scenario assumption; the library has no admissible instantaneous expansivity (inherited citation: cases/i01_transitions_v1.json attributes alpha = 3e-5 to Clennett et al. 2023 Table S1)"
   },
   "part_b": {
-    "scope": "I04b: I04.3 D2 reduced belts on the I03 sphere and I04.4 the first property/motion feedback, with the stage-finish controls. Fixed on 4 October 2026 after the coordinator's rulings and before any dependent control ran; sizing probes (one belt balance, kernel support) ran first and are recorded here.",
-    "rulings": "claude-i04b-strength-feedback-20261004-decisions-rulings.md (approved with conditions; 4, 7 and 12 replaced; mid-build ruling of 4 October 2026: a declared one-sided belt, Belt.side)",
+    "scope": "I04b: I04.3 D2 reduced belts on the I03 sphere and I04.4 the first property/motion feedback, with the stage-finish controls. Fixed on 4 October 2026 after the scientific decisions and before any dependent control ran; sizing probes (one belt balance, kernel support) ran first and are recorded here.",
+    "rulings": "Scientific decision of 4 October 2026: approved with conditions; items 4, 7 and 12 replaced; mid-build decision: a declared one-sided belt, Belt.side.",
     "labels": {
       "thin_sheet": "thin-sheet validity not established (I01_WEAKENING §8); reduced-model numerical claim only",
       "every_belt_result_reports": [

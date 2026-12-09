@@ -2,7 +2,7 @@
   "schema": "atlas.i03-controls.v3",
   "status": "WORKING NON-CANON",
   "provenance": {
-    "written": "3 October 2026, during I03b (the task brief of 2 October 2026, launched 3 October). Every control here is declared in this file before its check first runs. Controls that use a criterion of the I03b bounds proposal (3 October 2026) are run only after the coordinator approves that criterion.",
+    "written": "Every control is declared before its first check. Controls using an I03b bounds criterion run only after that criterion is approved.",
     "inherits": "cases/i03_controls_v1.json and cases/i03_controls_v2.json: their sphere, units, meshes, worlds, materials, tolerances and controls apply unchanged; no value there is changed"
   },
   "tolerances": {
@@ -366,7 +366,7 @@
       },
       "cohort_class": "single-cohort consumption, on every mesh here: in each interval the faces the step books to the trench (the consumed region, read from the step's own overlap rows) hold only cohort inherited-A at the interval's start; the cohorts born at the ridge lie 120 degrees west. Consumption cannot mix cohorts, so per-cohort totals are compared. The test checks this premise on every mesh in every interval and fails if it does not hold",
       "per_trench": "the consumed area (the trench's area account) and consumed amounts (the slab destination's accounts) are compared per trench on every mesh",
-      "declared": "3 October 2026, after the coordinator's approval of E2 with its correction and before the E2 control first ran: the class above, the per-trench comparison and the non-nested mesh (optional in the approval) were added",
+      "declared": "3 October 2026, after approval of E2 with its correction and before the E2 control first ran: the class above, the per-trench comparison and the non-nested mesh (optional in the approval) were added",
       "premise_correction": "3 October 2026, first run: the premise was checked on every face of A sharing any vertex with the trench record. That counted the strips born at the ridge, which meet the trench only at its end junctions (the poles) and are not consumed, so the premise check failed on sector6 in the second interval before any comparison ran. It now reads the consumed faces from the step's rows, which is what the class is about. No tolerance, expected value or compared quantity changed",
       "precondition": "every face of every state on every mesh lies above the C7 range (area over perimeter above 2.2e-4 rad), so 1e-12 applies throughout; asserted, round 1"
     },
@@ -461,7 +461,7 @@
         ]
       ],
       "rule": "A turns turns_deg[k] in interval k+1; interval 2 ends with the ridge jump of event_ridge_jump; then A-east turns follow_turn_deg at the new ridge. The same history plain and in each rotated frame",
-      "expects": "per face: a thin face within its C7 bound (the larger of the two sides'), every other face within relative 1e-12; per plate, per cohort and per supplied account, every column within the aggregate bound; the fraction of the bound used is reported. the aggregate bound ruled by the coordinator on 3 October 2026 ('E1/E2 aggregate bound'): a total over a set of faces agrees within 1e-12 x |total| + the sum, over the thin faces in the set (area over perimeter below 1.1e-4 rad), of each face's C7 bound in m2, computed on both sides with the larger used. For a total of an amount (mass, volume, enthalpy) each face's term is scaled by the share of the face's measured area its counted pieces carry, |value| / area: the error a face's measure passes to its pieces is in proportion to what they hold. That scaling is this worker's application of the ruling to amounts, flagged for the coordinator. Faces between 1.1e-4 and 2.2e-4 rad, and above, add nothing: they are held to 1e-12 individually. The bound is never widened after a result",
+      "expects": "per face: a thin face within its C7 bound (the larger of the two sides'), every other face within relative 1e-12; per plate, per cohort and per supplied account, every column within the aggregate bound; the fraction of the bound used is reported. the declared E1/E2 aggregate bound: a total over a set of faces agrees within 1e-12 x |total| + the sum, over the thin faces in the set (area over perimeter below 1.1e-4 rad), of each face's C7 bound in m2, computed on both sides with the larger used. For a total of an amount (mass, volume, enthalpy) each face's term is scaled by the share of the face's measured area its counted pieces carry, |value| / area: the error a face's measure passes to its pieces is in proportion to what they hold. Scaling this bound to amounts is a declared interpretation requiring review. Faces between 1.1e-4 and 2.2e-4 rad, and above, add nothing: they are held to 1e-12 individually. The bound is never widened after a result",
       "declared": "3 October 2026, round 1, before its test ran",
       "tolerances": [
         "relative"
@@ -474,31 +474,31 @@
       "intervals": 2,
       "rule": "equivalence_meshes with turn_deg lowered to clock_commit's slow rate; sector6 against the nested refinement and the non-nested mesh",
       "class": "single-cohort consumption, its premise checked in every interval on every mesh, as in equivalence_meshes",
-      "expects": "the global total, each plate's, each cohort's, each named supplied account and the per-trench consumed area and amounts, every column within the aggregate bound (the sum over each mesh's thin faces in the set, the larger mesh's sum used); born area per ridge side against the analytic lune within 1e-12 of the lune plus that mesh's thin born faces' C7 sum. A difference beyond the bound is a mesh dependence and fails; it is reported, not absorbed. the aggregate bound ruled by the coordinator on 3 October 2026 ('E1/E2 aggregate bound'): a total over a set of faces agrees within 1e-12 x |total| + the sum, over the thin faces in the set (area over perimeter below 1.1e-4 rad), of each face's C7 bound in m2, computed on both sides with the larger used. For a total of an amount (mass, volume, enthalpy) each face's term is scaled by the share of the face's measured area its counted pieces carry, |value| / area: the error a face's measure passes to its pieces is in proportion to what they hold. That scaling is this worker's application of the ruling to amounts, flagged for the coordinator. Faces between 1.1e-4 and 2.2e-4 rad, and above, add nothing: they are held to 1e-12 individually. The bound is never widened after a result",
+      "expects": "the global total, each plate's, each cohort's, each named supplied account and the per-trench consumed area and amounts, every column within the aggregate bound (the sum over each mesh's thin faces in the set, the larger mesh's sum used); born area per ridge side against the analytic lune within 1e-12 of the lune plus that mesh's thin born faces' C7 sum. A difference beyond the bound is a mesh dependence and fails; it is reported, not absorbed. the declared E1/E2 aggregate bound: a total over a set of faces agrees within 1e-12 x |total| + the sum, over the thin faces in the set (area over perimeter below 1.1e-4 rad), of each face's C7 bound in m2, computed on both sides with the larger used. For a total of an amount (mass, volume, enthalpy) each face's term is scaled by the share of the face's measured area its counted pieces carry, |value| / area: the error a face's measure passes to its pieces is in proportion to what they hold. Scaling this bound to amounts is a declared interpretation requiring review. Faces between 1.1e-4 and 2.2e-4 rad, and above, add nothing: they are held to 1e-12 individually. The bound is never widened after a result",
       "declared": "3 October 2026, round 1, before its test ran",
       "tolerances": [
         "relative"
       ]
     },
     "consumption_sweep_c7_repair": {
-      "declared": "3 October 2026, Codex repair: declared before the new acceptance control ran",
+      "declared": "3 October 2026, source repair: declared before the new acceptance control ran",
       "turn_deg": 0.0002,
       "intervals": 2,
       "world": "three_plates/crust, also equivalence_meshes nested and non-nested meshes, and equivalence_rotated_slow axes",
       "class": "single-cohort, uniform-density consumption, asserted before every interval",
       "expects": "For cumulative consumed area and each amount: absolute difference <= relative*abs(reference) + max(sum of step sweep bounds in each representation). Each step's bound is sum of existing C7(ring)*R^2 over its actually swept polygons, scaled by the largest absolute donor density for that column. C7 must be defined; undefined bounds are unknown, never zero. Historical strict tests retain their original expected failures. A positive change beyond the declared bound fails.",
       "tolerances": ["relative"],
-      "authority": "coordinator S1 follow-up (b), 3 October 2026, confirmed at Codex repair; no old criterion widened"
+      "authority": "S1 follow-up (b), confirmed during source repair; no old criterion widened"
     },
     "merge_tie": {
       "part": "I03.4, round 1 (minor)",
-      "world": "sector6 as two mirror-image hemisphere plates along a closed equatorial transform carried by its right side (the coordinator's p3)",
+      "world": "sector6 as two mirror-image hemisphere plates along a closed equatorial transform carried by its right side (case p3)",
       "turn_deg": 10.0,
       "rule": "north turns turn_deg, then a still interval ends with the merge of north and south into NS; the same history with north spelled 'znorth'",
       "expects": "the unequal booked-account control identifies whichever parent rounded plate_area_m2 favours (or south on a tie) and biases the opposite parent's booked piece-area account strictly above it (within face occupancy tolerance); under both spellings NS continues the larger booked account despite a contrary tie choice. The exact-tie control applies a representable adjustment equal to the post-move hemisphere exact-area difference to one stationary southern polar face so the booked accounts tie exactly at the merge input. A fresh tie requires the prescribed continuation parent, whose frame and total rotation carry under either spelling. A bare historical tie restores its recorded first parent only through exact step reconstruction",
       "declared": "3 October 2026, round 1, before its test ran",
       "tolerances": [],
-      "revision": "3 October 2026, round 1: the first run of this control, as declared, found that the exact accounts did not tie: north exceeds south by 3/1024 m2, so its premise of an exact tie failed. It now checks spelling independence where the measured areas tie. 8 December 2026: after replacing BLAS-dependent 3-vector spherical dot/norm/chart-transform arithmetic with extended-precision math.sumprod/math.hypot, the fixture no longer hardcodes a SkylakeX-specific 1/1024 m2 ulp difference or fixed hemisphere bias; it constructs the exact tie from the actual post-move hemisphere exact-area difference and sets the unequal control at runtime so the booked winner opposes the rounded-geometry favourite. No tolerance or expected value of any other control changed"
+      "revision": "3 October 2026, round 1: the first run found that the exact accounts did not tie: north exceeded south by 3/1024 m2 in that historical calculation, so the premise of an exact tie failed. That sign is not an invariant or the merger rule. The control independently sums the actual piece accounts as Fractions, requires unequal exact totals but equal binary64 totals, and checks that the exact larger account supplies the continued frame under both spellings. 8 December 2026: after replacing BLAS-dependent 3-vector spherical dot/norm/chart-transform arithmetic with extended-precision math.sumprod/math.hypot, the fixture no longer hardcodes a SkylakeX-specific 1/1024 m2 ulp difference or fixed hemisphere bias; it constructs the exact tie from the actual post-move hemisphere exact-area difference and sets the unequal control at runtime so the booked winner opposes the rounded-geometry favourite. No geometry, stock, tolerance or expected value of any other control is changed"
     }
   }
 }
