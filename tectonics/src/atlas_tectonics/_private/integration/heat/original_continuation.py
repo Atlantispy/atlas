@@ -28,6 +28,8 @@ is read, never written, and is pinned by SHA-256.
 
 from hashlib import sha256 as _sha256
 from pathlib import Path as _Path
+from atlas_tectonics._private.integration.heat.derived_source import (
+    replace_exact as _replace_exact, read_source as _read_source)
 
 _HERE = _Path(__file__).resolve().parent
 _SOURCE = _HERE.parent / 'runtime_continuation_control.py'
@@ -53,19 +55,6 @@ _EDITS = (
      "                max_moment_width=Q(1, 10**24), max_volume_width=0, max_leaves=64,\n",
      "                max_moment_width=Q(1, 10**24), max_volume_width=0, max_leaves=current_trace_max_leaves,\n"),
 )
-
-
-def _replace_exact(source, edits):
-    result = source
-    for label, before, after in edits:
-        if result.count(before) != 1:
-            raise ValueError('Original continuation derivative anchor differs: '+label)
-        result = result.replace(before, after, 1)
-    return result
-
-
-def _read_source(path):
-    return path.read_bytes().decode('utf8').replace('\r\n', '\n')
 
 
 def derivation():

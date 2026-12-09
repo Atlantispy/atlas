@@ -7,6 +7,7 @@ No module rebinding, mocking or historical fixture loading is performed.
 
 from hashlib import sha256 as _sha256
 from pathlib import Path as _Path
+from atlas_tectonics._private.integration.heat.derived_source import read_source as _read_source
 
 _HERE = _Path(__file__).resolve().parent
 _SOURCE = _HERE.parent / 'geometry/runtime_spatial_fixture.py'
@@ -28,10 +29,6 @@ def _derive(source):
             raise ValueError('source-text anchor missing or ambiguous: '+label)
         result = result.replace(before, after, 1)
     return result
-
-
-def _read_source(path):
-    return path.read_bytes().decode('utf8').replace('\r\n', '\n')
 
 
 def derivation():

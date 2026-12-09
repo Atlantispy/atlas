@@ -43,6 +43,7 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Offer and adopt funded work while the parent handles the rest | [`offer`](../shared/src/atlas_shared/execution/schedule.py), [`advance`](../shared/src/atlas_shared/execution/schedule.py), [`component_volume_auto.py`](../tectonics/src/atlas_tectonics/integration/geometry/component_volume_auto.py), [`endpoint_geometry_provider.py`](../tectonics/src/atlas_tectonics/_private/integration/geometry/endpoint_geometry_provider.py) |
 | Orient one decoded normal per plain heat incidence | [`mimetic_heat.py`](../tectonics/src/atlas_tectonics/integration/heat/mimetic_heat.py), [`restored_binding.py`](../tectonics/src/atlas_tectonics/_private/integration/heat/restored_binding.py) |
 | Publish ordered measurement-cache misses | [`storage.py`](../tectonics/src/atlas_tectonics/codecs/storage.py) |
+| Derive runnable code from a pinned source file by exact text edits | [`read_source`, `replace_exact`, `function_text`](../tectonics/src/atlas_tectonics/_private/integration/heat/derived_source.py) |
 
 ## Tectonics budgets and execution
 

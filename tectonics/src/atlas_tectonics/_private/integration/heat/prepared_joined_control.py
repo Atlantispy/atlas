@@ -15,9 +15,10 @@ R6 exposes the existing native partition component work ceiling, retaining the 8
 default and refusing non-positive or non-integer selections before work.
 """
 
-import ast as _ast
 from hashlib import sha256 as _sha256
 from pathlib import Path as _Path
+from atlas_tectonics._private.integration.heat.derived_source import (
+    replace_exact as _replace_exact, function_text as _function_text, read_source as _read_source)
 
 _HERE = _Path(__file__).resolve().parent
 _SOURCE = _HERE.parent / 'runtime_joined_control.py'
@@ -92,25 +93,6 @@ _ACCOUNT_EDITS = (
 _PARTITION_EDITS = (('explicit-partition-component-ceiling', '                              before_advance=None, completed_observer=None):', '                              before_advance=None, completed_observer=None, max_partition_components=8192):'), ('validate-partition-component-ceiling-before-work', '    for callback in (cancel, before_advance, completed_observer):\n', "    if type(max_partition_components) is not int or max_partition_components < 1:\n        raise ValueError('max_partition_components must be an explicit positive integer work ceiling')\n    for callback in (cancel, before_advance, completed_observer):\n"), ('forward-partition-component-ceiling', 'max_orientation_leaves=orientation_max_leaves, max_partition_components=8192,', 'max_orientation_leaves=orientation_max_leaves, max_partition_components=max_partition_components,'))
 _RESTART_EDITS = (('indexed-state-comparison-helper', 'import numpy as np\n', 'import numpy as np\nimport atlas_tectonics._private.integration.heat.indexed_runtime as INDEXED_REOPEN\n'), ('explicit-completed-query-owner', '                              before_advance=None, completed_observer=None, max_partition_components=8192):', '                              before_advance=None, completed_observer=None, max_partition_components=8192,\n                              endpoint_checkpoints=None):'), ('forward-completed-query-owner', 'max_native_mask_leaves=native_mask_leaf_limit, budget=budget, parallel=ale_parallel)', 'max_native_mask_leaves=native_mask_leaf_limit, budget=budget, parallel=ale_parallel,\n                    _endpoint_checkpoints=endpoint_checkpoints)'), ('retain-indexed-reopen-operands', 'record=accepted.exterior.state.record(), fields=accepted.exterior.state.arrays(),', 'record=INDEXED_REOPEN.spatial_record(accepted.exterior.state), fields=accepted.exterior.state.arrays(),'), ('compare-indexed-reopen-operands', "def _check_reopened(test, workflow, expected):\n    pass", "def _check_reopened(test, workflow, expected):\n    INDEXED_REOPEN.compare_spatial_records(test, workflow.exterior_state, expected['record'])"))
 _EDITS = _EDITS + _PARTITION_EDITS + _RESTART_EDITS
-
-
-def _replace_exact(source, edits):
-    result = source
-    for label, before, after in edits:
-        if result.count(before) != 1:
-            raise ValueError('source-text anchor missing or ambiguous: '+label)
-        result = result.replace(before, after, 1)
-    return result
-
-
-def _function_text(source, name):
-    nodes = [node for node in _ast.parse(source).body
-             if isinstance(node, _ast.FunctionDef) and node.name == name]
-    return _ast.get_source_segment(source, nodes[0])+'\n'
-
-
-def _read_source(path):
-    return path.read_bytes().decode('utf8').replace('\r\n', '\n')
 
 
 def derivation():

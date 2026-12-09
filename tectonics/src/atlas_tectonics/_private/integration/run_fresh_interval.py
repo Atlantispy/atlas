@@ -19,7 +19,7 @@ IntervalStoreSet.adopt_and_promote. Nothing is adopted or promoted here.
   - re-derive the admission, reopen the stored workflow by ID via
     CollarWorkflow.open using the admitted inputs, and record its reopened
     ROOT_IDENTITY fields in ``root_reproduced``;
-  - advance exactly one interval through the composed joined helper (r7), with
+  - advance exactly one interval through heat/fresh_joined_control, with
     the batched columnar completed-query store (WP17);
   - with the workflow still open: the successor checks and bounded_preseal,
     then the durable runner record, then the seal of interval-0001.
@@ -84,7 +84,7 @@ QUERY_STORES = {'columnar': {'storage': 'columnar', 'batch_entries': 128, 'batch
                 'files': {'storage': 'files'}}
 # Route (1) helpers, bound to reviewed paths before any work; the driver is
 # bound separately, as advance_driver.
-# The joined helper is r8 (G-R3-1 (b')): its end mesh is compact and unpublished
+# The joined helper is heat/fresh_joined_control (G-R3-1 (b')): its end mesh is compact and unpublished
 # (publish_mesh_patch), and _publish publishes it after its partition.
 FRESH_MODULES = ('prepared_interval_driver', 'heat_interval_r9_spec',
                  'private_heat_original_spatial_r1', 'private_heat_original_joined_r8',
@@ -327,7 +327,7 @@ def query_store_arguments(owner_type, declared):
 
 
 def composition(sources):
-    """The module namespace fresh_interval_driver reads: r9's modules with the r7 joined helper."""
+    """The module namespace fresh_interval_driver reads: r9's modules with the fresh joined control."""
     from types import SimpleNamespace
 
     from atlas_tectonics.integration.geometry import differential_geometry as G

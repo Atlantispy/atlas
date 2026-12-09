@@ -22,7 +22,7 @@ Not bound after publication: nothing after _publish in the interval opens the me
 reference, and a bound view would not intercept such an open (CompactMeshStoreV3.open
 always runs mesh_from_segment). test_publish_mesh_patch traces it instead.
 
-mesh_context is called by the r8 joined helper; published_support_source is the composed
+mesh_context is called by heat/fresh_joined_control; published_support_source is the composed
 workflow's seam.
 """
 from hashlib import sha256

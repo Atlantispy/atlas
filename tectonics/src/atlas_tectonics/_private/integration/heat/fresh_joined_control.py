@@ -24,9 +24,10 @@ read by index, and its failure capture records its identity. CollarWorkflow._pub
 publishes it after its partition. A native store keeps the native mesh.
 """
 
-import ast as _ast
 from hashlib import sha256 as _sha256
 from pathlib import Path as _Path
+from atlas_tectonics._private.integration.heat.derived_source import (
+    replace_exact as _replace_exact, function_text as _function_text, read_source as _read_source)
 
 _HERE = _Path(__file__).resolve().parent
 _SOURCE = _HERE.parent / 'runtime_joined_control.py'
@@ -125,25 +126,6 @@ _POST_EDITS = (
      "                for name, row in sorted(transported['field_errors'].items())},\n",
      "            transport_projection_error_and_bound=projection_report,\n"),
 )
-
-
-def _replace_exact(source, edits):
-    result = source
-    for label, before, after in edits:
-        if result.count(before) != 1:
-            raise ValueError('source-text anchor missing or ambiguous: '+label)
-        result = result.replace(before, after, 1)
-    return result
-
-
-def _function_text(source, name):
-    nodes = [node for node in _ast.parse(source).body
-             if isinstance(node, _ast.FunctionDef) and node.name == name]
-    return _ast.get_source_segment(source, nodes[0])+'\n'
-
-
-def _read_source(path):
-    return path.read_bytes().decode('utf8').replace('\r\n', '\n')
 
 
 def derivation():
