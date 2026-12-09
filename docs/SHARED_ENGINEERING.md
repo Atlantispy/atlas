@@ -161,6 +161,7 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Observe heat assembly | [`configure_assembly_observer`](../tectonics/src/atlas_tectonics/_private/integration/heat/functionals_parallel.py) |
 | Sum exact rational terms with bounded live partials | [`tree_sum`](../tectonics/src/atlas_tectonics/_private/integration/heat/finish_arithmetic.py) |
 | Charge a child geometry arena | [`_ChildArena`](../tectonics/src/atlas_tectonics/integration/geometry/volume_bounds.py) |
+| Size retained exact geometry values or keep a charged running total | [`_keep_bytes`, `_ScalarSum`, `NATIVE_RETAINED`](../tectonics/src/atlas_tectonics/integration/geometry/volume.py) |
 | Read the stored exterior deviation | [`_stored_deviation`](../tectonics/src/atlas_tectonics/integration/coupling/exterior_mesh.py) |
 | Restore heat state from a retained binding | [`restore`](../tectonics/src/atlas_tectonics/_private/integration/heat/restored_binding.py) |
 | Restore from the RAM context | [`restore`](../tectonics/src/atlas_tectonics/_private/integration/heat/restored_binding_ram_context.py) |

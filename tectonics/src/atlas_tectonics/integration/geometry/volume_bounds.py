@@ -23,23 +23,12 @@ import weakref
 from atlas_shared.exact import accounting as _accounting
 from atlas_tectonics._exact_runtime import BACKEND
 from . import volume as V
+from .volume import NATIVE_RETAINED, _BOX_RINGS, _ScalarSum, _keep_bytes
 from . import volume_overlap as O
 from atlas_tectonics.integration.resources import select_budget, WorkBudget, _GrowingLease, _GrowingPredicateLease
 
 
 METHOD = 'quadratic-radius-rational-polyhedral-enclosure-v1'
-# Ledger category of the GMP route's retained-coordinate surcharge. The
-# reference route never charges it.
-NATIVE_RETAINED = 'exact-native-retained'
-
-# Local corner index is 4*x+2*y+z; upper/lower axis order matches _box_planes.
-_BOX_RINGS = ((4, 6, 7, 5), (0, 1, 3, 2),
-              (2, 3, 7, 6), (0, 4, 5, 1),
-              (1, 5, 7, 3), (0, 2, 6, 4))
-
-
-def _keep_bytes(values, objects=0, *, bits=None):
-    return _accounting.keep_bytes(values, objects, bits=V._bits if bits is None else bits)
 
 
 class _Arena:
@@ -321,36 +310,6 @@ def _owned_box(cell, arena):
 
 def _scalar_memory(value):
     return value, _accounting.keep_bytes_from_payload(1, (V._bits(value)+7)//8, base=0), 0
-
-
-class _ScalarSum:
-    """Only the current exact total stays charged between admitted additions."""
-    def __init__(self, kernel, arena):
-        self.kernel, self.resource = kernel, arena.resource
-        self.value, self.live = kernel._total(()), ExitStack()
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        self.value = None
-        return self.live.__exit__(*args)
-
-    def add(self, value):
-        K = self.kernel
-        with K._arithmetic((self.value, value), self.resource):
-            result, size, extra = K._scalar_memory(self.value+value)
-            with ExitStack() as pending:
-                pending.enter_context(self.resource.reserve(size, category='curved-volume-running-total'))
-                if extra:
-                    pending.enter_context(self.resource.reserve(extra, category=NATIVE_RETAINED))
-                previous, self.live = self.live, pending.pop_all()
-            self.value = result
-            previous.close()
-
-    def exact(self):
-        with self.kernel._arithmetic((self.value,), self.resource):
-            return self.kernel._exact(self.value)
 
 
 def _total_volumes(polys, arena):

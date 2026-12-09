@@ -579,7 +579,7 @@ class _ComponentRayCache:
         values = (*ray, *omega, a, b, level,
                   *(v for w, duration in prior for v in (*w, duration)),
                   *point, error, *(v for pair in boxes for v in pair))
-        size = B._keep_bytes(values, 12+3*len(prior))
+        size = V._keep_bytes(values, 12+3*len(prior))
         if size > self.MAX_BYTES-self.retained_bytes:
             return False
         self.stack.enter_context(self.owner.resource.reserve(size, category='component-ray-cache'))
@@ -605,7 +605,7 @@ class _ComponentRayCache:
         answer = _constraint_pose(constraint, time, time, level, recorded)
         normal, error, offset = answer
         values = (*normal, error, offset) if fixed_plane else (time, level, *normal, error, offset)
-        size = B._keep_bytes(values, len(recorded.counts)+4)+4*len(name)
+        size = V._keep_bytes(values, len(recorded.counts)+4)+4*len(name)
         if size <= self.MAX_BYTES-self.pose_bytes:
             with ExitStack() as admission:
                 if admission.enter_context(arena.resource.try_reserve(size, category='component-ray-cache')):
@@ -2344,7 +2344,7 @@ def _cached_plane_identity(name, constraint, memo, owner):
     identity = _plane_identity(constraint)
     values = () if identity is None else tuple(q for vector in identity[0] for q in vector)
     # The key's own tuples and encoded strings are retained with the entry, however deep the snapshot chain.
-    if _optional_keep(owner, 256+B._keep_bytes(values, 5)+_retained_key_bytes((key, anchors)),
+    if _optional_keep(owner, 256+V._keep_bytes(values, 5)+_retained_key_bytes((key, anchors)),
                       'differential-carried-identities'):
         memo[key] = (anchors, identity)
     return identity
@@ -2587,7 +2587,7 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
             generators = tuple(_ray_box(direction, tuple(a-b for a, b in zip(velocity, omega)),
                 Q(0), duration, 0, scratch, history)[:2]
                 for direction, velocity, history in map(decoded_rays.__getitem__, owner_ray_ids))
-        if cache is not None and context_key not in entries and _optional_keep(owner, 128+2*len(context_key)+B._keep_bytes(
+        if cache is not None and context_key not in entries and _optional_keep(owner, 128+2*len(context_key)+V._keep_bytes(
                 tuple(q for point, error in generators for q in (*point, error)), 1+2*len(generators)),
                 'differential-angular-proof-cache'):
             entries[context_key] = generators
@@ -2930,14 +2930,14 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                         # the actual surviving output set, not just newly
                         # allocated intersections, before releasing old input.
                         values = tuple(v for _, _, p in after for point in K._points(p) for v in point)
-                        size = B._keep_bytes(values, sum(sum(map(len, p)) for _, _, p in after), bits=K._bits)
+                        size = V._keep_bytes(values, sum(sum(map(len, p)) for _, _, p in after), bits=K._bits)
                         extra = K._retained_extra(p for _, _, p in after)
                         # One unit: a refused native surcharge releases the
                         # re-charge it accompanies before the error leaves.
                         with ExitStack() as pending:
                             pending.enter_context(budget.reserve(size, category='differential-partition-live'))
                             if extra:
-                                pending.enter_context(budget.reserve(extra, category=B.NATIVE_RETAINED))
+                                pending.enter_context(budget.reserve(extra, category=V.NATIVE_RETAINED))
                             next_live = pending.pop_all()
                         del values
                     # Keep the current input while clipping. Only then release
@@ -3014,7 +3014,7 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
         cone_normals = tuple(computed_normals)
         values = tuple(q for group in (cones, cone_normals) for ring in group for vec in ring for q in vec)
         objects = 3+len(cones)+len(cone_normals)+sum(map(len, cones))+sum(map(len, cone_normals))
-        if _optional_keep(_identity_owner, B._keep_bytes(values, objects), 'differential-source-cone-cache'):
+        if _optional_keep(_identity_owner, V._keep_bytes(values, objects), 'differential-source-cone-cache'):
             _cone_cache[0] = (cones, cone_normals)
     return out
 
@@ -3034,7 +3034,7 @@ def _cached_constraint_pose(value, duration, arena, cache, *, _with_whole=False,
         if entry is not None:
             return entry[:3]
         result = _constraint_pose(value, Q(0), duration, 0, arena)
-        if _optional_keep(owner, 128+2*len(_optional_key)+B._keep_bytes((*result[0], result[1], result[2]), 1),
+        if _optional_keep(owner, 128+2*len(_optional_key)+V._keep_bytes((*result[0], result[1], result[2]), 1),
                           'differential-shared-pose-key'):
             entries[_optional_key] = result
         return result
@@ -3395,13 +3395,13 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                 top2, bottom2 = squares
                 if top2 is None:
                     top2 = layer.top_radius_m**2
-                    if _optional_keep(arena, B._keep_bytes((top2,), 1), 'differential-layer-squares'):
+                    if _optional_keep(arena, V._keep_bytes((top2,), 1), 'differential-layer-squares'):
                         squares[0] = top2
                 if radial_min >= top2:
                     continue
                 if bottom2 is None:
                     bottom2 = layer.bottom_radius_m**2
-                    if _optional_keep(arena, B._keep_bytes((bottom2,), 1), 'differential-layer-squares'):
+                    if _optional_keep(arena, V._keep_bytes((bottom2,), 1), 'differential-layer-squares'):
                         squares[1] = bottom2
                 if radial_max <= bottom2:
                     continue
@@ -4147,7 +4147,7 @@ def _decoded_constraint_parts(decoded):
 
 def _decoded_constraint_bytes(name, decoded):
     values, objects = _decoded_constraint_parts(decoded)
-    return B._keep_bytes(values, objects) + 4*len(name)
+    return V._keep_bytes(values, objects) + 4*len(name)
 
 
 def _build_wall_cone_graph(constraints, comp_constraints):
@@ -4173,11 +4173,11 @@ def _build_wall_cone_graph(constraints, comp_constraints):
 def _cone_graph_bytes(logical_cell_id, keys, edges, adjacency):
     key_bytes = 4*len(logical_cell_id)
     if len(edges) < 3:
-        return B._keep_bytes((), 4) + key_bytes
+        return V._keep_bytes((), 4) + key_bytes
     values = tuple(q for direction, omega, prior in keys
                    for q in (*direction, *omega, *(v for old, dt in prior for v in (*old, dt))))
     objects = 4 + 3*len(keys) + 2*len(edges) + sum(len(js) for js in adjacency.values())
-    return B._keep_bytes(values, objects) + key_bytes + sum(4*len(name) for name, _ in edges.values())
+    return V._keep_bytes(values, objects) + key_bytes + sum(4*len(name) for name, _ in edges.values())
 
 
 class _WallBoxOwner:
@@ -4343,7 +4343,7 @@ def _wall_outer_zero_measure(record, component, layer, face, duration, arena, *,
                 squares = (layer.bottom_radius_m**2, layer.top_radius_m**2)
                 cached = (dots, squares)
                 if wall_cache is not None and _optional_keep(
-                    arena, B._keep_bytes((*dots, *squares), 3), 'differential-wall-radial-cache'
+                    arena, V._keep_bytes((*dots, *squares), 3), 'differential-wall-radial-cache'
                 ):
                     wall_cache[0] = cached
             dots, squares = cached
@@ -4486,7 +4486,7 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
                             dots = W._face_dots(face)
                             squares = (layer.bottom_radius_m**2, layer.top_radius_m**2)
                             cached = (dots, squares)
-                            if _optional_keep(arena, B._keep_bytes((*dots, *squares), 3),
+                            if _optional_keep(arena, V._keep_bytes((*dots, *squares), 3),
                                               'differential-wall-radial-cache'):
                                 wall_cache[0] = cached
                         dots, squares = cached
@@ -6017,7 +6017,7 @@ def _layer_square(layer, index, arena, layer_squares=None):
     if layer_squares is not None and layer_squares[index] is not None:
         return layer_squares[index]
     value = (layer.bottom_radius_m if index == 0 else layer.top_radius_m)**2
-    if type(layer_squares) is list and _optional_keep(arena, B._keep_bytes((value,), 1), 'component-volume-layer-squares'):
+    if type(layer_squares) is list and _optional_keep(arena, V._keep_bytes((value,), 1), 'component-volume-layer-squares'):
         layer_squares[index] = value
     return value
 
@@ -6343,7 +6343,7 @@ class _ComponentVolumeStorage:
 
     @staticmethod
     def size(values, objects):
-        return B._keep_bytes(values, objects)
+        return V._keep_bytes(values, objects)
 
     def workspace(self, kind, values, objects):
         capacity = 4*self.size(values, objects)
@@ -6796,7 +6796,7 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
             # Only growth of these live scalar slots is retained; old
             # totals are replaced. This remains physical byte accounting.
             values = (low, high, witness)
-            size = B._keep_bytes(values)
+            size = V._keep_bytes(values)
             if size > aggregate_peak:
                 delta = size-aggregate_peak
                 if arena.lease is None:

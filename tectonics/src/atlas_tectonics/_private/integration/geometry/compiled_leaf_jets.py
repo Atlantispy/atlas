@@ -83,7 +83,7 @@ def _snap_cache_entry_bytes(name: Any, vector: Any, offset: Any, cnts: tuple[int
     """Conservative retained-RAM charge for a distinct snapshot-pose cache entry."""
     values = (*(q for pair in vector for q in pair), offset, *cnts)
     key_bytes = 4 * len(name) if isinstance(name, str) else (64 + 16 * len(name) if isinstance(name, tuple) else 64)
-    return B._keep_bytes(values, objects=7) + key_bytes
+    return V._keep_bytes(values, objects=7) + key_bytes
 
 def new_owning_jet() -> np.ndarray:
     """Allocate a zeroed owning (13, 2, 11) int64 array."""

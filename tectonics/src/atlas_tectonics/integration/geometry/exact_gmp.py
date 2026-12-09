@@ -56,7 +56,7 @@ from atlas_tectonics._exact_runtime import selected
 from atlas_tectonics.integration.resources import WorkBudget
 from . import volume as V
 from . import volume_overlap as O
-from atlas_tectonics.integration.geometry.volume_bounds import _BOX_RINGS, NATIVE_RETAINED, _ScalarSum, _keep_bytes
+from .volume import _BOX_RINGS, NATIVE_RETAINED, _ScalarSum, _keep_bytes
 
 # This wheel counts bits in 32 bits: a value crossing 2**32 bits reports a wrong
 # bit length or ends the process. One admitted step's operands are refused long

@@ -13,7 +13,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field, InitVar
 from fractions import Fraction
 from itertools import product
@@ -50,6 +50,50 @@ def _work(values, budget, *, pairs=0, convert_values=True):
     with select_budget(budget).reserve(_accounting.work_bytes(bits, len(values), pairs=pairs),
                                        category='i03-physical-volume'):
         yield tuple(Fraction(v) for v in values) if convert_values else None
+
+
+# Ledger category of the GMP route's retained-coordinate surcharge. The
+# reference route never charges it.
+NATIVE_RETAINED = 'exact-native-retained'
+
+# Local corner index is 4*x+2*y+z; upper/lower axis order matches _box_planes.
+_BOX_RINGS = ((4, 6, 7, 5), (0, 1, 3, 2),
+              (2, 3, 7, 6), (0, 4, 5, 1),
+              (1, 5, 7, 3), (0, 2, 6, 4))
+
+
+def _keep_bytes(values, objects=0, *, bits=None):
+    return _accounting.keep_bytes(values, objects, bits=_bits if bits is None else bits)
+
+
+class _ScalarSum:
+    """Only the current exact total stays charged between admitted additions."""
+    def __init__(self, kernel, arena):
+        self.kernel, self.resource = kernel, arena.resource
+        self.value, self.live = kernel._total(()), ExitStack()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.value = None
+        return self.live.__exit__(*args)
+
+    def add(self, value):
+        K = self.kernel
+        with K._arithmetic((self.value, value), self.resource):
+            result, size, extra = K._scalar_memory(self.value+value)
+            with ExitStack() as pending:
+                pending.enter_context(self.resource.reserve(size, category='curved-volume-running-total'))
+                if extra:
+                    pending.enter_context(self.resource.reserve(extra, category=NATIVE_RETAINED))
+                previous, self.live = self.live, pending.pop_all()
+            self.value = result
+            previous.close()
+
+    def exact(self):
+        with self.kernel._arithmetic((self.value,), self.resource):
+            return self.kernel._exact(self.value)
 
 
 def _triple(value, name):

@@ -23,7 +23,6 @@ from itertools import combinations
 from typing import Any, cast
 
 from . import volume as V, volume_overlap as O
-from . import volume_bounds as B
 from . import moving_face_moments as T
 from . import circular_moments as C
 from . import rigid_intersection as RI
@@ -1944,7 +1943,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                         for j in range(2):
                             totals[i][j] += sum(values[i][j] for values in children)-old[i][j]
                 kept_totals = tuple(q for pair in totals for q in pair)
-                totals_size = B._keep_bytes(kept_totals, 8)
+                totals_size = V._keep_bytes(kept_totals, 8)
                 with ExitStack() as pending:
                     pending.enter_context(arena.resource.reserve(totals_size, category='curved-volume-scratch'))
                     previous_totals, totals_lease = totals_lease, pending.pop_all()

@@ -108,7 +108,7 @@ class BoundsMemo:
         """Optional booking of retained values on ``stack``; False keeps nothing and counts no refusal."""
         with ExitStack() as admission:
             if admission.enter_context(self.owner.resource.try_reserve(
-                    G.B._keep_bytes(values, objects), category='differential-cone-bounds-memo')):
+                    G.V._keep_bytes(values, objects), category='differential-cone-bounds-memo')):
                 stack.enter_context(admission.pop_all())
                 return True
         return False
