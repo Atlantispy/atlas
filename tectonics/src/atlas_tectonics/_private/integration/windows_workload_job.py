@@ -13,12 +13,12 @@ import subprocess
 import time
 import uuid
 
-from atlas_shared.machine.windows_process import checked, kernel
+from atlas_shared.machine.windows_process import QUERY_LIMITED_INFORMATION, SYNCHRONIZE, checked, kernel
 
 
 JOB_QUERY = 4
 KILL_ON_CLOSE = 0x2000
-QUERY_PROCESS = 0x1000 | 0x100000  # QUERY_LIMITED_INFORMATION | SYNCHRONIZE
+QUERY_PROCESS = QUERY_LIMITED_INFORMATION | SYNCHRONIZE
 
 
 class IO_COUNTERS(ctypes.Structure):

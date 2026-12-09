@@ -211,21 +211,14 @@ def read_gate(path: os.PathLike[str] | str) -> dict[str, Any]:
     return validated
 
 
-def _dword(pid: int) -> int:
-    if pid > 0xFFFFFFFF:
-        raise GateRefused("process PID exceeds the native DWORD range")
-    return pid
-
-
 def process_identity(pid: int) -> dict[str, int]:
     """Return exact native {pid, created_ticks} for a currently running process."""
-    return _windows.process_identity(_dword(pid), GateRefused)
+    return _windows.process_identity(pid, GateRefused)
 
 
 def process_alive(identity: Any) -> bool:
     """Confirm exact PID/FILETIME and running state; access failure is a refusal."""
     identity = _identity(identity, "process")
-    _dword(identity["pid"])
     return _windows.process_alive(identity, GateRefused)
 
 

@@ -29,6 +29,7 @@ Execution only: nothing here enters a scientific result.
 
 - `kernel()`: kernel32 with typed process and job functions, bound once per process; `checked(result)` raises the last Win32 error for a zero result.
 - `process_snapshot(pid, refuse)`: creation FILETIME and running state from one handle, or `None` when no process has that pid.
+- `QUERY_LIMITED_INFORMATION`, `SYNCHRONIZE`: the process access rights the snapshot opens with.
 - `process_identity(pid, refuse)`, `process_alive(identity, refuse)`: `{pid, created_ticks}` and whether that very process still runs.
 
 ## Callers
@@ -50,8 +51,10 @@ Execution only: nothing here enters a scientific result.
   store for this machine); none is assumed.
 - `resources_monitor.py` uses the standard library and psutil only and imports nothing of the
   package, so the chain driver and run queue can load it by path.
-- `windows_process.py` uses the standard library only and binds nothing until first used. A failure
-  other than "no such pid" raises the caller's own refusal type, chained to the Win32 error. When
+- `windows_process.py` uses the standard library only and binds nothing until first used. A pid that
+  is not a positive DWORD `int` (negative, too large or `bool`) is refused before any call, since
+  ctypes would truncate it onto another process. Any failure other than "no such pid" raises the
+  caller's own refusal type, chained to the Win32 error where there is one. When
   the chain driver loads a selected gate by path, the gate imports it from that selection's own
   `atlas_shared` (an older selection's gate does not need it). The chain driver and run queue keep
   their own kernel32 copies: they load shared code only from a selected root, and their own

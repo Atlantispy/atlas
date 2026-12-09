@@ -52,8 +52,11 @@ def checked(result):
 def process_snapshot(pid, refuse):
     """(creation FILETIME ticks, still running) read from one handle, or None when no process has that pid.
 
-    Any other failure raises ``refuse(message)`` chained to the Win32 error; the caller checks the pid range."""
+    Any other failure raises ``refuse(message)``, chained to the Win32 error where there is one. A pid that is
+    not a positive DWORD int is refused before any call, so ctypes never truncates it onto another process."""
     from ctypes import wintypes as W
+    if type(pid) is not int or not 0 < pid <= 0xFFFFFFFF:
+        raise refuse(f'process pid {pid!r} is not a positive native DWORD')
     api = kernel()
     handle = api.OpenProcess(QUERY_LIMITED_INFORMATION | SYNCHRONIZE, False, pid)
     if not handle:
