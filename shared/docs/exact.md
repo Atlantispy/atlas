@@ -41,4 +41,4 @@ few irrational steps in rigorous intervals and sizes the scratch memory a calcul
   parent's runtime record.
 - `DecimalIntervals.div` refuses a divisor interval containing zero and `sqrt` refuses a lower
   bound at or below zero, raising the configured branch error.
-- `decimal_intervals.py` and `accounting.py` use the standard library only (plus `atlas_shared.errors`).
+- `accounting.py` uses the standard library only; `decimal_intervals.py` adds only `atlas_shared.errors`.

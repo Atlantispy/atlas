@@ -60,5 +60,6 @@ opt-in profiling. Nothing here imports a domain package.
 - `byte_frames` publishes a name only if nothing holds it; of two writers one is refused and
   neither file is harmed. The caller reserves `scratch_bytes` around `write`.
 - `BoundedLRUMemo.put` skips an entry larger than the cap and evicts oldest entries first.
-- Profiling is diagnostic: an error disables recording and never replaces a scientific result,
+- Profiling is diagnostic: once recording has started, an error in `collect`, `checkpoint` or event
+  emission disables recording and never replaces a scientific result,
   cancellation or exception. A journal write error closes the log silently.

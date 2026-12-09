@@ -11,16 +11,20 @@ if _util.find_spec('atlas_shared') is None:  # checkout and desktop payload both
     _sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / 'shared' / 'src'))
 # tectonics/pyproject.toml is the one version source. Beside src (checkout, unpacked sdist, desktop
 # payload) read it directly, so a stale installed wheel never shadows the tree; else use wheel metadata.
-_pyproject = _Path(__file__).resolve().parents[2] / 'pyproject.toml'
-if _Path(__file__).resolve().parents[1].name == 'src' and _pyproject.is_file():
+# A pyproject.toml beside src that names another project is not ours.
+_here = _Path(__file__).resolve()
+_project = {}
+if len(_here.parents) > 2 and _here.parents[1].name == 'src' and (_here.parents[2] / 'pyproject.toml').is_file():
     import tomllib as _tomllib
-    __version__ = _tomllib.loads(_pyproject.read_text(encoding='utf-8'))['project']['version']
+    _project = _tomllib.loads((_here.parents[2] / 'pyproject.toml').read_text(encoding='utf-8')).get('project', {})
     del _tomllib
+if _project.get('name') == 'atlas-tectonics' and 'version' in _project:
+    __version__ = _project['version']
 else:
     from importlib.metadata import version as _dist_version
     __version__ = _dist_version('atlas-tectonics')
     del _dist_version
-del _util, _sys, _Path, _pyproject
+del _util, _sys, _Path, _here, _project
 
 from ._validation import TectonicsError
 from atlas_tectonics.planet.parameters import FlexureParameters, PeriodicGrid1D, ThermalParameters, PlateCoolingParameters, identity
