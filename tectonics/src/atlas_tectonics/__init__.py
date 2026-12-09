@@ -9,7 +9,18 @@ from pathlib import Path as _Path
 
 if _util.find_spec('atlas_shared') is None:  # checkout and desktop payload both hold shared/src beside tectonics/
     _sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / 'shared' / 'src'))
-del _util, _sys, _Path
+# tectonics/pyproject.toml is the one version source. Beside src (checkout, unpacked sdist, desktop
+# payload) read it directly, so a stale installed wheel never shadows the tree; else use wheel metadata.
+_pyproject = _Path(__file__).resolve().parents[2] / 'pyproject.toml'
+if _Path(__file__).resolve().parents[1].name == 'src' and _pyproject.is_file():
+    import tomllib as _tomllib
+    __version__ = _tomllib.loads(_pyproject.read_text(encoding='utf-8'))['project']['version']
+    del _tomllib
+else:
+    from importlib.metadata import version as _dist_version
+    __version__ = _dist_version('atlas-tectonics')
+    del _dist_version
+del _util, _sys, _Path, _pyproject
 
 from ._validation import TectonicsError
 from atlas_tectonics.planet.parameters import FlexureParameters, PeriodicGrid1D, ThermalParameters, PlateCoolingParameters, identity
@@ -28,7 +39,6 @@ from atlas_tectonics.mechanics.compaction_columns import (GrainComponent, Compac
 from atlas_tectonics.mechanics.flexure import PeriodicFlexure
 from atlas_tectonics.mechanics.column_loads import LoadSupport, LoadPhase, ColumnLoadState, column_load_change
 
-__version__ = "0.1.0.dev228"
 __all__ = ["TectonicsError", "FlexureParameters", "PeriodicGrid1D", "ThermalParameters",
            "identity", "BoundaryMotion", "Rotation", "boundary_motion", "rigid_velocity",
            "TransportResult", "advect_thickness", "half_space_temperature", "PeriodicFlexure"]

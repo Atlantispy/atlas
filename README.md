@@ -177,10 +177,10 @@ Proposed improvements and pull requests are welcome. No automatic merging, backg
 
 ## How to cite
 
-Cite Atlas as software, naming the release tag or commit you used, since results are tied to a version:
+Cite Atlas as software, naming the release tag or commit you used, since results are tied to a version. Replace `VERSION` with `[project].version` in [`tectonics/pyproject.toml`](tectonics/pyproject.toml):
 
 ```text
-Atlan. Atlas: a world generator for physically informed worldbuilding (version 0.1.0.dev228,
+Atlan. Atlas: a world generator for physically informed worldbuilding (version VERSION,
 WORKING NON-CANON). Source code, https://github.com/Atlantispy/atlas, 2026.
 ```
 

@@ -475,6 +475,7 @@ class ValidationResourceAndPersistenceChecks(unittest.TestCase):
             db=tmp/'forcing.sqlite'
             with ArrayStore(db,store_limits()) as store: save_regional_forcing(f,store)
             source=tmp/'src'; shutil.copytree(ROOT/'src',source)
+            shutil.copy2(ROOT/'pyproject.toml',tmp)  # the package reads its version beside src
             shutil.copytree(ROOT.parent/'shared'/'src'/'atlas_shared', source/'atlas_shared')
             code='''import sys
 sys.path.insert(0,sys.argv[1])

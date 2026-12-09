@@ -45,6 +45,7 @@ def clone_runtime(destination):
     tectonics.mkdir(parents=True)
     for folder in ('src','tools','cases'):
         shutil.copytree(ROOT/folder,tectonics/folder)
+    shutil.copy2(ROOT/'pyproject.toml',tectonics)  # the package reads its version beside src
     shutil.copytree(ROOT.parent/'shared/src',destination/'shared/src')
     return tectonics
 
