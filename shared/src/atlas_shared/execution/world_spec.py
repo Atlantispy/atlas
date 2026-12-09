@@ -15,7 +15,7 @@ SEEDED = 'seeded-planetary-partition'
 RULES = {2: 'coaxial-hemisphere-carrier-left-transform-v1',
          3: 'coaxial-west-ridge-active-trench-east-idle-transform-v1'}
 _REQUIRED = {'kind', 'radius_m', 'seed', 'plate_count', 'collar_cells', 'boundary_classification_rule'}
-_OPTIONAL = {'lengths_m', 'depth_range_m', 'outer_grid_divisions'}
+_OPTIONAL = {'lengths_m', 'depth_range_m'}
 
 
 class WorldSpecError(ValueError, AtlasError):
@@ -38,9 +38,7 @@ def validate_world_spec(raw):
     """Return the world a profile selects, with omitted lengths and depths filled in.
 
     ``None`` (no block) and the explicit fixture block both select the regression fixture and return ``FIXTURE``.
-    A seeded block returns a new dict with every field present. ``outer_grid_divisions`` (default 1) splits each
-    octant-wide span of the exterior heat grid; whether the resulting partition fits the run is checked by
-    ``world_preflight`` and the producer, not here.
+    A seeded block returns a new dict with every field present.
     """
     if raw is None or raw == FIXTURE:
         return dict(FIXTURE)
@@ -68,10 +66,7 @@ def validate_world_spec(raw):
     depths = raw.get('depth_range_m', [0.0, float(Fraction(radius) * 3 / 10)])
     _require(type(depths) is list and len(depths) == 2 and all(_number(n) for n in depths)
              and 0 <= depths[0] < depths[1] < radius, 'depth_range_m must be [top, bottom] with 0 <= top < bottom < radius_m')
-    divisions = raw.get('outer_grid_divisions', 1)
-    _require(type(divisions) is int and 1 <= divisions <= 16, 'outer_grid_divisions must be an integer from 1 to 16')
-    return {**raw, 'collar_cells': list(cells), 'lengths_m': list(lengths), 'depth_range_m': list(depths),
-            'outer_grid_divisions': divisions}
+    return {**raw, 'collar_cells': list(cells), 'lengths_m': list(lengths), 'depth_range_m': list(depths)}
 
 
 def is_seeded(world):

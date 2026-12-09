@@ -22,10 +22,7 @@ def initial_partition(case, *, max_components):
     offset = tuple(sum(base.basis[k][j]*base.origin_m[k] for k in range(3)) for j in range(3))
     # Include the actual sphere origin for the piecewise-affine squared-radius
     # thermal metric. This is grid choice, never a change of physical support.
-    # A seeded case may split each octant-wide outer span into ``outer_grid_divisions`` parts per axis: the
-    # exterior thermal facets then follow the curved shell more closely (the fixture keeps one part).
-    divisions = case.get('outer_grid_divisions', 1)
-    lines = tuple(tuple(sorted({*(radius*Q(k, divisions)-offset[j] for k in range(-divisions, divisions+1)),
+    lines = tuple(tuple(sorted({-radius-offset[j], -offset[j], radius-offset[j],
         *(q for c in (*cells, *excluded) for q in (c.lower_m[j], c.upper_m[j]))})) for j in range(3))
     partition = G.prepare_differential_partition(case['funding'], sphere, current, case['collar'],
         grid_lines=lines, max_components=max_components, budget=budget)
