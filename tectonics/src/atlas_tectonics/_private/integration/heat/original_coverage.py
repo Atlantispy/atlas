@@ -1,4 +1,9 @@
-"""Sequential owned coverage inspection; the pinned R1 decisions are unchanged.
+"""Physical coverage and lossless operands for the current ACTUATED control.
+
+Historical cell counts are reported, not silently treated as version-invariant.
+The native issuer still performs all actual endpoint and transported-stock gates.
+
+Sequential owned coverage inspection; the R1 decisions are unchanged.
 
 The full mesh dies before graph decoding. Its selected JSON fields survive only
 under a separately admitted compact owner. Actual string lengths, integer widths
@@ -8,17 +13,54 @@ allowance. These are conservative ledger inventories, not allocator/RSS bounds.
 The returned detached primitive report is caller-owned diagnostic output, as in
 R1. Its long-lived allocation is outside this scientific-work ownership proof.
 It contains no graph, mesh, owner or traceback aliases.
-"""
 
-from pathlib import Path as _Path
+The coverage byte count sizes encoded pairs with issuer_resources.pair_shape, not the
+resource facade passed in.
+"""
+import gzip
+from hashlib import sha256
+from pathlib import Path
 import sys as _sys
 
-_ROOT = _Path(__file__).resolve().parent
-_PRIOR_BYTES = (_ROOT / 'private_heat_original_coverage_r1.py').read_bytes()
-# Additive exact copy: save_operands and cache helpers retain
-# their original code/defaults. physical_coverage and inspect_preadvance are replaced below.
-exec(compile(_PRIOR_BYTES, str(_ROOT / 'private_heat_original_coverage_r1.py'), 'exec'), globals())
-save_operands = globals()['save_operands']
+import atlas_tectonics._identity as _atlas_identity
+from atlas_tectonics._private.integration.heat import issuer_resources as _CANONICAL_SHAPES
+
+
+def digest(path):
+    from hashlib import file_digest
+    with _atlas_identity.as_path(path).open('rb') as stream:
+        return file_digest(stream, 'sha256').hexdigest()
+
+
+def copy_verified_cache(artifacts, *, cache_path, original_source_directory, historical_inputs):
+    """Copy the closed same-runtime cache; native lookup revalidates every hit."""
+    from atlas_tectonics._private.integration import historical_admission as H
+    H._historical_inputs(historical_inputs)
+    api = H._historical_inputs_api()
+    cache = api._ordinary(cache_path)
+    target = Path(artifacts)/'initial-measurements.sqlite'
+    with cache.open('rb') as source, target.open('xb') as destination:
+        for block in iter(lambda: source.read(1 << 20), b''):
+            destination.write(block)
+
+
+def save_operands(artifacts, **operands):
+    """Stream existing immutable bytes, before a gate can discard their owners."""
+    result = {}
+    for name, blob in operands.items():
+        path = Path(artifacts)/('preadvance-'+name+'.json.gz')
+        checksum = sha256()
+        with path.open('xb') as raw, gzip.GzipFile(filename='', mode='wb', fileobj=raw,
+                                                  mtime=0, compresslevel=1) as stream:
+            view = memoryview(blob)
+            for start in range(0, len(view), 65536):
+                chunk = view[start:start+65536]
+                checksum.update(chunk)
+                stream.write(chunk)
+        result[name] = dict(path=path.name, raw_bytes=len(blob), gzip_bytes=path.stat().st_size,
+                            raw_sha256=checksum.hexdigest(), gzip_sha256=digest(path))
+    return result
+
 
 
 def physical_coverage(mesh, graph, graph_id, decode):
@@ -158,7 +200,7 @@ def _coverage_bytes(mesh, graph, resources, cancel):
     for row in graph['cells']:
         resources.check(cancel)
         pair = row['end_volume_m3']
-        shape = resources.pair_shape(pair, hexadecimal=True)
+        shape = _CANONICAL_SHAPES.pair_shape(pair, hexadecimal=True)
         slots += arithmetic.slot(shape)
         largest_encoded = max(largest_encoded, sum(len(v) for v in pair))
         # Covers int conversion/gcd, canonical hex conversion and cross-products

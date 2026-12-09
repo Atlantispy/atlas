@@ -2,7 +2,7 @@ from fractions import Fraction as Q
 
 from hashlib import sha256
 
-from atlas_tectonics._private import private_heat_original_coverage_r3 as physical_control
+from atlas_tectonics._private.integration.heat import original_coverage as physical_control
 
 TARGET = '4.9171027966256209779674411407088268288935981282609672659484679021446505633744583E-40'
 
