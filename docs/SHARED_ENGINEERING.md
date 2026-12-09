@@ -119,7 +119,7 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Read extension support at face centres | [`face_centre_response`](../tectonics/src/atlas_tectonics/crust/extension_support.py) |
 | Release a prepared rheology, spreading or erosion owner | [`close`](../tectonics/src/atlas_tectonics/materials/constitutive_execution.py), [`close`](../tectonics/src/atlas_tectonics/spreading/spreading.py), [`PreparedErosion.close`](../tectonics/src/atlas_tectonics/surface/erosion.py) |
 | Read spreading mass or cooling depth edges | [`accounts_kg`](../tectonics/src/atlas_tectonics/spreading/spreading.py) |
-| Construct a spreading thermal state for evolution or checkpoint restore | [`cooling._state`](../tectonics/src/atlas_tectonics/spreading/cooling.py), [history constructor](../tectonics/src/atlas_tectonics/spreading/history_cooling.py), [checkpoint reader](../tectonics/src/atlas_tectonics/codecs/spreading_checkpoint.py) |
+| Construct a spreading thermal state for evolution or checkpoint restore | [`cooling._state`](../tectonics/src/atlas_tectonics/spreading/cooling.py) and [`history_cooling._state`](../tectonics/src/atlas_tectonics/spreading/history_cooling.py) are called by [`restore_ocean`](../tectonics/src/atlas_tectonics/codecs/spreading_checkpoint.py). |
 | Enter a native Stokes operation | [`_native_operation`](../tectonics/src/atlas_tectonics/mechanics/stokes_execution.py) |
 
 ## Public development and verification

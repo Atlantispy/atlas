@@ -204,9 +204,7 @@ def _indexed_snapshot(snapshot, budget, cancel):
 
 
 _IndexedCharge = B7._IndexedCharge
-_indexed_endpoint_differs = B7._indexed_endpoint_differs
 _indexed_geometry = B7._indexed_geometry
-_indexed_metadata_view = B7._indexed_metadata_view
 _indexed_spatial = B7._indexed_spatial
 
 
