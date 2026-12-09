@@ -13,6 +13,8 @@ import subprocess
 import time
 import uuid
 
+from atlas_shared.machine.windows_process import checked, kernel
+
 
 JOB_QUERY = 4
 KILL_ON_CLOSE = 0x2000
@@ -43,38 +45,6 @@ class MEMORY_COUNTERS(ctypes.Structure):
         (name, ctypes.c_size_t) for name in ('PeakWorkingSetSize', 'WorkingSetSize',
         'QuotaPeakPagedPoolUsage', 'QuotaPagedPoolUsage', 'QuotaPeakNonPagedPoolUsage',
         'QuotaNonPagedPoolUsage', 'PagefileUsage', 'PeakPagefileUsage', 'PrivateUsage')]
-
-
-def kernel():
-    dll = ctypes.WinDLL('kernel32', use_last_error=True)
-    definitions = {
-        'CreateJobObjectW': ([ctypes.c_void_p, W.LPCWSTR], W.HANDLE),
-        'OpenJobObjectW': ([W.DWORD, W.BOOL, W.LPCWSTR], W.HANDLE),
-        'SetInformationJobObject': ([W.HANDLE, ctypes.c_int, ctypes.c_void_p, W.DWORD], W.BOOL),
-        'QueryInformationJobObject': ([W.HANDLE, ctypes.c_int, ctypes.c_void_p, W.DWORD, ctypes.c_void_p], W.BOOL),
-        'AssignProcessToJobObject': ([W.HANDLE, W.HANDLE], W.BOOL),
-        'IsProcessInJob': ([W.HANDLE, W.HANDLE, ctypes.POINTER(W.BOOL)], W.BOOL),
-        'TerminateJobObject': ([W.HANDLE, W.UINT], W.BOOL),
-        'OpenProcess': ([W.DWORD, W.BOOL, W.DWORD], W.HANDLE),
-        'CloseHandle': ([W.HANDLE], W.BOOL),
-        'ResumeThread': ([W.HANDLE], W.DWORD),
-        'WaitForSingleObject': ([W.HANDLE, W.DWORD], W.DWORD),
-        'GetExitCodeProcess': ([W.HANDLE, ctypes.POINTER(W.DWORD)], W.BOOL),
-        'GetProcessTimes': ([W.HANDLE, ctypes.POINTER(W.FILETIME), ctypes.POINTER(W.FILETIME),
-                             ctypes.POINTER(W.FILETIME), ctypes.POINTER(W.FILETIME)], W.BOOL),
-        'K32GetProcessMemoryInfo': ([W.HANDLE, ctypes.c_void_p, W.DWORD], W.BOOL),
-        'TerminateProcess': ([W.HANDLE, W.UINT], W.BOOL),
-    }
-    for name, (args, result) in definitions.items():
-        function = getattr(dll, name)
-        function.argtypes, function.restype = args, result
-    return dll
-
-
-def checked(result):
-    if not result:
-        raise ctypes.WinError(ctypes.get_last_error())
-    return result
 
 
 def belongs(api, handle, job):

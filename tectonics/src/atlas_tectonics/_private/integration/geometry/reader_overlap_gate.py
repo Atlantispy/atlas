@@ -9,16 +9,16 @@ It uses the selected shared error type and never opens a producer store.
 from __future__ import annotations
 
 import hashlib
-import functools
 import errno
 import json
 import os
 import re
 import time
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any
 
 from atlas_shared.errors import AtlasError
+from atlas_shared.machine import windows_process as _windows
 SCHEMA = "atlas.reader-admission-gate.v1"
 MAX_GATE_BYTES = 65536
 SHARING_ATTEMPTS = 8
@@ -211,65 +211,22 @@ def read_gate(path: os.PathLike[str] | str) -> dict[str, Any]:
     return validated
 
 
-@functools.lru_cache(maxsize=1)
-def _win32() -> tuple[Any, Any, Any]:
-    import ctypes
-    from ctypes import wintypes
-
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    kernel.OpenProcess.restype = wintypes.HANDLE
-    kernel.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (
-        ctypes.POINTER(wintypes.FILETIME),
-    ) * 4
-    kernel.GetProcessTimes.restype = wintypes.BOOL
-    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
-    kernel.WaitForSingleObject.restype = wintypes.DWORD
-    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-    kernel.CloseHandle.restype = wintypes.BOOL
-    return ctypes, wintypes, kernel
-
-
-def _native_process_snapshot(pid: int) -> tuple[int, bool] | None:
-    """Creation FILETIME and exit state from the same exact process handle."""
+def _dword(pid: int) -> int:
     if pid > 0xFFFFFFFF:
         raise GateRefused("process PID exceeds the native DWORD range")
-    ctypes, wintypes, kernel = _win32()
-    handle = kernel.OpenProcess(0x1000 | 0x00100000, False, pid)
-    if not handle:
-        error = ctypes.get_last_error()
-        if error in {87, 1168}:  # invalid PID / not found, not access denied
-            return None
-        raise GateRefused(f"cannot open process {pid} for exact liveness (Win32 {error})") from ctypes.WinError(error)
-    try:
-        created, exited, kernel_time, user_time = (wintypes.FILETIME() for _ in range(4))
-        if not kernel.GetProcessTimes(handle, ctypes.byref(created), ctypes.byref(exited),
-                                      ctypes.byref(kernel_time), ctypes.byref(user_time)):
-            error = ctypes.get_last_error()
-            raise GateRefused(f"cannot read exact process creation time (Win32 {error})") from ctypes.WinError(error)
-        ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
-        if ticks <= 0:
-            raise GateRefused("native process creation FILETIME is not positive")
-        state = kernel.WaitForSingleObject(handle, 0)
-        if state not in {0, 0x102}:  # WAIT_OBJECT_0 / WAIT_TIMEOUT
-            error = ctypes.get_last_error()
-            raise GateRefused(f"cannot determine process exit state (Win32 {error})") from ctypes.WinError(error)
-        return ticks, state == 0x102
-    finally:
-        kernel.CloseHandle(handle)
+    return pid
 
 
 def process_identity(pid: int) -> dict[str, int]:
     """Return exact native {pid, created_ticks} for a currently running process."""
-    snapshot = _native_process_snapshot(pid)
-    return {"pid": pid, "created_ticks": cast('tuple[int, bool]', snapshot)[0]}
+    return _windows.process_identity(_dword(pid), GateRefused)
 
 
 def process_alive(identity: Any) -> bool:
     """Confirm exact PID/FILETIME and running state; access failure is a refusal."""
     identity = _identity(identity, "process")
-    snapshot = _native_process_snapshot(identity["pid"])
-    return snapshot is not None and snapshot[1] and snapshot[0] == identity["created_ticks"]
+    _dword(identity["pid"])
+    return _windows.process_alive(identity, GateRefused)
 
 
 def wait_gate(

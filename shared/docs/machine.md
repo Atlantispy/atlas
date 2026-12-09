@@ -25,11 +25,20 @@ Execution only: nothing here enters a scientific result.
 - `widths_record`: the launch's record of the setting, mode, cores and widths.
 - `ResourcesRefused`: a setting or request the gate refuses.
 
+[`windows_process.py`](../src/atlas_shared/machine/windows_process.py): Windows processes and jobs
+
+- `kernel()`: kernel32 with typed process and job functions, bound once per process; `checked(result)` raises the last Win32 error for a zero result.
+- `process_snapshot(pid, refuse)`: creation FILETIME and running state from one handle, or `None` when no process has that pid.
+- `process_identity(pid, refuse)`, `process_alive(identity, refuse)`: `{pid, created_ticks}` and whether that very process still runs.
+
 ## Callers
 
 - [`fresh_interval_driver.py`](../../tectonics/src/atlas_tectonics/_private/integration/fresh_interval_driver.py)
   takes a reading and passes it, with policy and stage, to `launch_width`.
 - The [run queue](../../tools/runs/runq.py) uses the monitor and gate for admission.
+- [`reader_overlap_gate.py`](../../tectonics/src/atlas_tectonics/_private/integration/geometry/reader_overlap_gate.py) checks launcher liveness
+  with `process_identity` and `process_alive`; [`windows_workload_job.py`](../../tectonics/src/atlas_tectonics/_private/integration/windows_workload_job.py)
+  builds its job and process handles on `kernel` and `checked`.
 
 ## Invariants and limits
 
@@ -41,3 +50,8 @@ Execution only: nothing here enters a scientific result.
   store for this machine); none is assumed.
 - `resources_monitor.py` uses the standard library and psutil only and imports nothing of the
   package, so the chain driver and run queue can load it by path.
+- `windows_process.py` uses the standard library only and binds nothing until first used. A failure
+  other than "no such pid" raises the caller's own refusal type, chained to the Win32 error. The
+  chain driver preloads it with `atlas_shared.errors` before loading the gate by path. The chain
+  driver and run queue keep their own kernel32 copies: they load shared code only from a selected
+  root, and their own process checks run without one.

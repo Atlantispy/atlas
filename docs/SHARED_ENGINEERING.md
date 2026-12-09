@@ -81,6 +81,7 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Capture an exact byte stream | [`write_capture`](../tectonics/src/atlas_tectonics/_private/codecs/capture_store.py), [`CaptureReader`](../tectonics/src/atlas_tectonics/_private/codecs/capture_store.py) |
 | Fund heat blocks and total a caller inventory | [`total`](../tectonics/src/atlas_tectonics/_private/integration/heat/decimal_sparse_core.py) |
 | Hold a sealed file or contain a Windows process tree | [`acquire`](../tectonics/src/atlas_tectonics/_private/integration/sealed_guard_set.py), [`GuardSet`](../tectonics/src/atlas_tectonics/_private/integration/sealed_guard_set.py), [`WindowsJob`](../tectonics/src/atlas_tectonics/_private/integration/windows_workload_job.py) |
+| Bind kernel32 process and job calls or read an exact process identity | [`kernel`, `checked`, `process_snapshot`, `process_identity`, `process_alive`](../shared/src/atlas_shared/machine/windows_process.py) |
 
 ## Validation, numbers and model helpers
 

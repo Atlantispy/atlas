@@ -903,7 +903,7 @@ _child_hook = [None]                                     # R-1: the chain notes 
 
 
 def _process_snapshot(pid):
-    """R-1: creation FILETIME and running state from one handle (as reader_overlap_gate._native_process_snapshot);
+    """R-1: creation FILETIME and running state from one handle (as atlas_shared.machine.windows_process.process_snapshot);
     None when no process has that pid. Any other failure to read it stops."""
     from ctypes import wintypes
     require(type(pid) is int and 0 < pid <= 0xFFFFFFFF, f'R-1: process id {pid!r} is not a native DWORD')
@@ -2988,7 +2988,7 @@ def overlap_modules(config):
     shas = {name: members.get(relative(private/(name+'.py'), native))   # tree_digest keys are native-relative
             for name in ('reader_overlap_gate', 'overlap_reader')}
     require(all(is_sha(pin) for pin in shas.values()), 'overlap gate and reader must be selected sources')
-    shared_modules(native, ('atlas_shared.errors',))
+    shared_modules(native, ('atlas_shared.errors', 'atlas_shared.machine.windows_process'))   # the gate's two shared imports
     OG = load_pinned('reader_overlap_gate', private/'reader_overlap_gate.py', shas['reader_overlap_gate'])
     geometry = 'atlas_tectonics._private.integration.geometry'
     stubs = {name: types.ModuleType(name) for name in
