@@ -35,8 +35,8 @@ from atlas_tectonics.integration.resources import select_budget, reserve_budgets
 from atlas_tectonics.integration.resources import _immutable_deepcopy
 from atlas_tectonics.integration.resources import require_sha256
 from atlas_tectonics.integration.reuse import content_record
-from atlas_tectonics.planet.spherical_geometry import SphericalChart, SphericalGeometry, _directions, _ring_area
-from atlas_tectonics.planet.spherical_geometry import _rotate_minor_arc_rows
+from atlas_tectonics.planet.spherical_geometry import (SphericalChart, SphericalGeometry, _directions, _ring_area,
+                                                     _rotate_minor_arc_rows)
 from atlas_tectonics.planet.geometry_index import GeometryFeature, GeometryIndex
 from atlas_tectonics.plates.boundaries import (BoundaryRegion, BoundaryNetwork, SharedBoundary,
                          BoundaryJunction, BoundaryFrames, BoundaryKinematics)
