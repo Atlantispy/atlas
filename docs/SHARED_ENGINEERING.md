@@ -64,6 +64,7 @@ For worker admission, read the machine limits before selecting a width. Use the 
 
 | Task | Implementation |
 | --- | --- |
+| Open a completed-query store and record its stage counters | [`query_store_arguments`, `QueryStages`, `completed_queries`](../tectonics/src/atlas_tectonics/_private/integration/run_prepared_restart.py) |
 | Store ordinary arrays or choose compression and chunking | [`ArrayStore`](../tectonics/src/atlas_tectonics/codecs/storage.py), [`storage_profile`](../tectonics/src/atlas_tectonics/codecs/storage.py) |
 | Open a sealed interval or seal a candidate | [`open_catalog`](../tectonics/src/atlas_tectonics/_private/codecs/interval_store_set.py), [`seal`](../tectonics/src/atlas_tectonics/_private/codecs/interval_store_set.py) |
 | Read catalogue metadata or publish a checked replacement | [`read_catalog`](../tectonics/src/atlas_tectonics/_private/codecs/interval_catalog.py), [`publish_catalog`](../tectonics/src/atlas_tectonics/_private/codecs/interval_catalog.py), [`relative_file`](../tectonics/src/atlas_tectonics/_private/codecs/interval_catalog.py) |

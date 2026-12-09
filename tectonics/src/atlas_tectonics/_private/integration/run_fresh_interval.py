@@ -37,7 +37,6 @@ recorded with its first-raised exception.
 """
 import argparse
 import gc
-import inspect
 import json
 import os
 import subprocess
@@ -311,19 +310,7 @@ class FreshSources(RUN.RestartSources):
         super().__init__(profile)
 
 
-def query_store_arguments(owner_type, declared):
-    """Constructor arguments of the declared completed-query store; refuses before any work.
-
-    A runtime whose owner predates the storage choice has only the file store, so
-    'files' passes no storage argument there and the owner's default is checked.
-    """
-    try:
-        parameters = set(inspect.signature(owner_type).parameters)
-    except (TypeError, ValueError):
-        parameters = set()
-    if declared == 'columnar':
-        return dict(QUERY_STORES['columnar'])
-    return dict(QUERY_STORES['files']) if 'storage' in parameters else {}
+query_store_arguments = RUN.query_store_arguments
 
 
 def composition(sources):
@@ -861,185 +848,7 @@ def reuse_outcome(reused, measured):
                 chunk_reads=measured['statistics']['operations'].get('payload_reads'))
 
 
-QUERY_STAGE_FIELDS = ('hits', 'misses', 'written', 'incomplete')
-QUERY_SPLIT_FIELDS = ('hits_restart', 'hits_after_write', 'hits_warm')  # WP17 Tier 1 owners only
-
-
-class QueryStages:
-    """S1 (WP17 instrumentation): completed-query counts per guard stage; observation only.
-
-    ContinuationGuard.phase() (private_heat_continuation_guard_r3.py) sets record['stage'],
-    runs _sync() and then calls the runner's save(), so save() normally sees each stage
-    change after that stage's last query. If _sync() raises, that save() is skipped; the
-    next observation (a save(), an owner open or finish()) closes the stage instead.
-
-    Each row holds, per counter, the sum over every completed-query owner open in the stage
-    of that owner's exact counter deltas (record['completed_queries'] holds the last owner's
-    totals only), ``unflushed`` as read when the row was last updated, and the owner opens
-    (query_checkpoints calls) in the stage. A stage with no live owner has null counts,
-    never 0. Nothing wraps the owner, the guard or a query; the guard's phase names and
-    order are unchanged.
-
-    Schema v2 adds the owner's hit split (QUERY_SPLIT_FIELDS, WP17 Tier 1) and its
-    split_status to each row, summed the same way but only from an owner that
-    has them: with an older owner they stay null and its opened_with entries keep
-    the v1 shape. A split owner's opened_with entry also carries its split_status
-    and entries_at_open.
-
-    An Exception here is recorded (status INCOMPLETE, error) and stops only this
-    observation; the rows keep the stages closed before it (recording failures stay
-    diagnostic, as in dev_stage_timing). A BaseException (KeyboardInterrupt, SystemExit)
-    is never swallowed: it may land between two updates of a row, so it is recorded the
-    same way (the rows are then not trusted as COMPLETE) and re-raised. Either way the
-    status is stored first, by a plain dict store with no call before it, so a second
-    interrupt arriving while the failure is recorded cannot leave the rows unmarked.
-    finish() closes the last row and sets status COMPLETE; observation stops there. A run
-    killed hard never reaches finish(): its run.json keeps the rows of the stages closed
-    by its last save(), with no status and no in-progress row.
-    """
-
-    def __init__(self, record):
-        self.record, self.owner, self.base, self.stage = record, None, None, record.get('stage')
-        self.value = record['completed_queries_by_stage'] = {
-            'schema': 'atlas.completed-queries-by-stage.v2', 'fields': list(QUERY_STAGE_FIELDS+QUERY_SPLIT_FIELDS),
-            'scope': ("per stage, the sum over every completed-query owner open in it of that owner's counter "
-                      "deltas (completed_queries holds the last owner only); null outside an owner's life"),
-            'rows': [], 'opened_with': []}
-        self.row = self._new_row()
-
-    def _new_row(self):
-        return dict(stage=self.stage, opens=0, unflushed=None, split_status=None,
-                    **dict.fromkeys(QUERY_STAGE_FIELDS+QUERY_SPLIT_FIELDS))
-
-    @staticmethod
-    def _counts(owner):
-        counts = {name: getattr(owner, name) for name in QUERY_STAGE_FIELDS}
-        if hasattr(owner, 'split_status'):  # a Tier 1 owner: its split is read as strictly
-            counts.update({name: getattr(owner, name) for name in QUERY_SPLIT_FIELDS})
-        return counts
-
-    def _accumulate(self):
-        # Every read and sum first, then one update: a failed read leaves the row as it was.
-        if self.owner is not None:
-            now, unflushed = self._counts(self.owner), getattr(self.owner, 'unflushed', 0)
-            sums = {name: (self.row[name] or 0)+now[name]-self.base[name] for name in now}
-            # A later open cannot make an earlier truncated contribution complete.
-            split = {}
-            if 'hits_warm' in now:
-                status = self.owner.split_status
-                if self.row['split_status'] == 'TRUNCATED':
-                    status = 'TRUNCATED'
-                split['split_status'] = status
-            self.row.update(sums, unflushed=unflushed, **split)
-            self.base = now
-
-    def _observe(self):
-        stage = self.record.get('stage')
-        if stage != self.stage:
-            self._accumulate()
-            self.value['rows'].append(self.row)
-            self.stage = stage
-            self.row = self._new_row()
-
-    def _stop(self, error):
-        self.owner = self.base = None
-        self.value.update(status='INCOMPLETE', error=type(error).__name__+': '+str(error)[:256])
-
-    def _safely(self, step):
-        if 'status' in self.value:  # finished (COMPLETE) or failed (INCOMPLETE): observation has stopped
-            return
-        try:
-            step()
-        except Exception as error:  # noqa: BLE001 - instrumentation never fails the run
-            self.value['status'] = 'INCOMPLETE'  # first, with no call before it: see the class docstring
-            self._stop(error)
-        except BaseException as error:
-            # An interrupt may have landed between two updates of a row: mark the rows, stop, re-raise.
-            self.value['status'] = 'INCOMPLETE'  # first, with no call before it: see the class docstring
-            self._stop(error)
-            raise
-
-    def observe(self):
-        self._safely(self._observe)
-
-    def opened(self, owner):
-        def step():
-            self._observe()
-            base = self._counts(owner)
-            self.owner, self.base = owner, base
-            opened = dict(stage=self.stage, **base)
-            if 'hits_warm' in base:
-                opened.update(split_status=owner.split_status, entries_at_open=getattr(owner, 'entries_at_open', None))
-            self.value['opened_with'].append(opened)
-            self.row.update({name: self.row[name] or 0 for name in base}, opens=self.row['opens']+1)
-        self._safely(step)
-
-    def closed(self, owner):
-        def step():
-            self._accumulate()
-            self.owner = self.base = None
-        self._safely(step)
-
-    def finish(self):
-        def step():
-            self._observe()
-            self._accumulate()
-            self.owner = self.base = None
-            self.value['rows'].append(self.row)
-            self.row = None
-            self.value['status'] = 'COMPLETE'
-        self._safely(step)
-
-
-@contextmanager
-def completed_queries(owner_type, directory, *, declared, arguments, execution, budget, cancel, limits, record,
-                      save, query_stages=None, routine_poll=None):
-    """The declared completed-query owner; flush() BEFORE its counts are recorded.
-
-    Held queries are acknowledged in ``written`` only by their commit, so counts
-    recorded before flush() would miss the last batch.
-    An owner without flush() predates batching: every query it acknowledges is
-    already durable, which the record says. A flush failure during another
-    failure is attached to that failure as a note, never raised in its place; on
-    the success path it is raised.
-    """
-    owner_arguments = arguments
-    if routine_poll is not None and "routine_poll" in inspect.signature(owner_type).parameters:
-        owner_arguments = dict(arguments, routine_poll=routine_poll)
-    with owner_type(directory, context=execution, budget=budget, cancel=cancel,
-                    max_store_bytes=limits['max_store_bytes'], max_entries=limits['max_entries'],
-                    **owner_arguments) as owner:
-        flush = getattr(owner, 'flush', None)
-        if query_stages is not None:
-            query_stages.opened(owner)
-        try:
-            yield owner
-        finally:
-            active = sys.exception()
-            try:
-                if flush is not None:
-                    flush()
-            except BaseException as flush_error:
-                if active is None:
-                    raise
-                active.add_note('Completed-query flush also failed: '+repr(flush_error))
-            finally:
-                if query_stages is not None:
-                    query_stages.closed(owner)
-                record['completed_queries'] = {
-                    'directory': str(directory), 'store': declared, 'arguments': arguments,
-                    'hits': owner.hits, 'misses': owner.misses, 'written': owner.written,
-                    'incomplete': owner.incomplete, 'unflushed': getattr(owner, 'unflushed', 0),
-                    'hits_restart': getattr(owner, 'hits_restart', None),
-                    'hits_after_write': getattr(owner, 'hits_after_write', None),
-                    'hits_warm': getattr(owner, 'hits_warm', None),
-                    'split_status': getattr(owner, 'split_status', None),
-                    'entries_at_open': getattr(owner, 'entries_at_open', None),
-                    'enclosure': getattr(owner, 'enclosure', None),
-                    'interfaces': getattr(owner, 'interfaces', None),
-                    'flush': 'flushed before recording' if flush is not None else 'serial store holds none',
-                    'scope': 'validated completed queries only; strict current execution binding'}
-                save()
+QueryStages = RUN.QueryStages
 
 
 @contextmanager
@@ -1284,9 +1093,9 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
     profiling.checkpoint('parent-store-next-interval-begun')
 
     def query_checkpoints(execution):
-        return completed_queries(owner_type, query_directory, declared=declared, arguments=query_arguments,
+        return RUN.completed_queries(owner_type, query_directory, declared=declared, arguments=query_arguments,
                                  execution=execution, budget=budget, cancel=check, limits=limits, record=record,
-                                 save=save, query_stages=query_stages, routine_poll=guard.check)
+                                 save=save, query_stages=query_stages, routine_poll=guard.check, include_interfaces=True)
 
     def finish(workflow, *, before, after, parent, root_bytes):
         RUN._successor_checks(workflow, store=store, before=before, parent=parent,

@@ -606,8 +606,6 @@ def _advance_checked(driver, *, workflow, base, case, execution, guard, record, 
                                      root_bytes=root_bytes, budget=base._budget)
 
 
-# The fresh leg's completed-query units, copied by AST span from run_fresh_interval so
-# that each leg raises its own refusal type.
 def query_store_arguments(owner_type, declared):
     """Constructor arguments of the declared completed-query store; refuses before any work.
 
@@ -755,7 +753,7 @@ class QueryStages:
 
 @contextmanager
 def completed_queries(owner_type, directory, *, declared, arguments, execution, budget, cancel, limits, record,
-                      save, query_stages=None):
+                      save, query_stages=None, routine_poll=None, include_interfaces=False):
     """The declared completed-query owner; flush() BEFORE its counts are recorded.
 
     Held queries are acknowledged in ``written`` only by their commit, so counts
@@ -765,9 +763,12 @@ def completed_queries(owner_type, directory, *, declared, arguments, execution, 
     failure is attached to that failure as a note, never raised in its place; on
     the success path it is raised.
     """
+    owner_arguments = arguments
+    if routine_poll is not None and "routine_poll" in inspect.signature(owner_type).parameters:
+        owner_arguments = dict(arguments, routine_poll=routine_poll)
     with owner_type(directory, context=execution, budget=budget, cancel=cancel,
                     max_store_bytes=limits['max_store_bytes'], max_entries=limits['max_entries'],
-                    **arguments) as owner:
+                    **owner_arguments) as owner:
         flush = getattr(owner, 'flush', None)
         if query_stages is not None:
             query_stages.opened(owner)
@@ -795,6 +796,7 @@ def completed_queries(owner_type, directory, *, declared, arguments, execution, 
                     'split_status': getattr(owner, 'split_status', None),
                     'entries_at_open': getattr(owner, 'entries_at_open', None),
                     'enclosure': getattr(owner, 'enclosure', None),
+                    **({'interfaces': getattr(owner, 'interfaces', None)} if include_interfaces else {}),
                     'flush': 'flushed before recording' if flush is not None else 'serial store holds none',
                     'scope': 'validated completed queries only; strict current execution binding'}
                 save()
