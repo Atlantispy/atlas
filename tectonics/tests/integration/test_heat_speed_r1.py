@@ -510,7 +510,7 @@ class IssuedBundleTemperatureReservation(unittest.TestCase):
 
     def test_issued_bundle_reserves_without_rechecking_and_preserves_calculate(self):
         from types import SimpleNamespace
-        from atlas_tectonics._private import private_heat_issuer_resources_r4 as R4
+        from atlas_tectonics._private.integration.heat import issuer_resources as R4
         from atlas_tectonics._private.integration.heat import finish_issue_owned as FI
         from atlas_tectonics.integration.resources import WorkBudget
 

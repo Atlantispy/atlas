@@ -22,7 +22,7 @@ from pathlib import Path
 import sys
 
 from atlas_tectonics._private.integration.heat import native_issuer as I
-from atlas_tectonics._private import private_heat_issuer_resources_r4 as R
+from atlas_tectonics._private.integration.heat import issuer_resources as R
 from atlas_tectonics._private.integration.heat import snapshot_store as STORE
 
 SCHEMA = 'atlas.private.i12-detached-checkpoint-consumer.r10'

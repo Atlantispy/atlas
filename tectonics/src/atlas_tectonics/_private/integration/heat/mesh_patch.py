@@ -97,7 +97,7 @@ def prepare_indexed_inputs(mesh, graph, transported, *, graph_id, funding_id,
     from atlas_tectonics.integration.heat.mimetic_heat import MimeticGeometry, _q
     from atlas_tectonics.integration.coupling.regional_inventory import _project
     from atlas_tectonics._private.integration.geometry.exterior_mesh_patch import _view
-    from atlas_tectonics._private import private_heat_issuer_resources_r4 as R
+    from atlas_tectonics._private.integration.heat import issuer_resources as R
 
     R.check(cancel)
     cp = heat_capacity_j_kg_k

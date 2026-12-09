@@ -128,7 +128,7 @@ def compact_codec_bytes(exact, resources, budget, cancel):
 def package_result(record, fields, call, *, cancel=None):
     from atlas_tectonics._private.codecs.heat_ledger_tables import CompactHeatSnapshot, _ordered_mesh_binding
     from atlas_tectonics._private.codecs.content_cache import ChargeSpec
-    from atlas_tectonics._private import private_heat_issuer_resources_r4 as resources
+    from atlas_tectonics._private.integration.heat import issuer_resources as resources
     from atlas_tectonics._private.integration.geometry import live_spatial_patch as live
     scope = verify_scope(call)
     # Legacy json.dumps serialises the projection policy's tuple values as
@@ -151,7 +151,7 @@ def package_result(record, fields, call, *, cancel=None):
 
 
 def snapshot_identity(snapshot, budget, cancel=None):
-    from atlas_tectonics._private import private_heat_issuer_resources_r4 as resources
+    from atlas_tectonics._private.integration.heat import issuer_resources as resources
     resources.check(cancel)
     return snapshot.verify_identity(check=lambda: resources.check(cancel))
 
@@ -176,7 +176,7 @@ def metadata_sha256(snapshot):
 def require_candidate(store, owner, *, cancel=None):
     """Refuse an unusable checkpoint writer before the genuine solve starts."""
     from atlas_tectonics._private.codecs.interval_store_set import UnlistedCandidate
-    from atlas_tectonics._private import private_heat_issuer_resources_r4 as resources
+    from atlas_tectonics._private.integration.heat import issuer_resources as resources
     resources.check(cancel)
     required_scope((owner,), owner._budget)
     # The runner owns a stable facade across sealed intervals. Unwrap only its

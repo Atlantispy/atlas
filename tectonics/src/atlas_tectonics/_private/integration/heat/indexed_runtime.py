@@ -11,7 +11,7 @@ from hashlib import sha256
 
 def metric_identity(geometry, *, cancel=None):
     """Return the logical identity: hashed here from an encoding, read from the seal of an indexed view."""
-    from atlas_tectonics._private import private_heat_issuer_resources_r4 as R
+    from atlas_tectonics._private.integration.heat import issuer_resources as R
     R.check(cancel)
     view = getattr(geometry, '_indexed', None)
     if view is None:
@@ -30,7 +30,7 @@ def metric_identity(geometry, *, cancel=None):
 
 def ordered_cell_ids(geometry, *, cancel=None):
     """One cell identity at a time, retaining the decoded row while borrowed."""
-    from atlas_tectonics._private import private_heat_issuer_resources_r4 as R
+    from atlas_tectonics._private.integration.heat import issuer_resources as R
     view = getattr(geometry, '_indexed', None)
     if view is None:
         with R.decoded(geometry._encoded, budget=geometry._budget, cancel=cancel) as owned:

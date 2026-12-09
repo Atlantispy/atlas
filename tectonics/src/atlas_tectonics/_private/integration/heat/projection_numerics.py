@@ -19,13 +19,13 @@ use; every output and failed frame retains its owner. Global O is unchanged.
 """
 import sys
 
-from atlas_tectonics._private import private_heat_issuer_resources_r1 as BASE
+from atlas_tectonics._private.integration.heat import issuer_resources as BASE
 from atlas_tectonics._private.integration.heat import correction_owned as O
 
 A, D, L, P, UNIT = BASE.A, BASE.D, BASE.L, BASE.P, BASE.UNIT
-check, workspace, decoded = BASE.check, BASE.workspace, BASE.decoded
+check, workspace, decoded = BASE.check, BASE.workspace, BASE.legacy_decoded
 stream_hash, target_bytes = BASE.stream_hash, BASE.target_bytes
-verified_private = BASE.verified_private
+verified_private = BASE.legacy_verified_private
 owner_projection_bytes = BASE.owner_projection_bytes
 projection_output_plan = BASE.projection_output_plan
 

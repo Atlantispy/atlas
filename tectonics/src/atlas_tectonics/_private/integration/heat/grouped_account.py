@@ -15,7 +15,7 @@ policy is an accounted bound, not an allocator/RSS or native-admission proof.
 """
 import sys
 
-from atlas_tectonics._private import private_heat_issuer_resources_r3 as R
+from atlas_tectonics._private.integration.heat import issuer_resources as R
 
 
 def _calculate(ar, prior, transport_residuals, transported, public, source, outward):

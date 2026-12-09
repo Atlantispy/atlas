@@ -19,7 +19,7 @@ from typing import cast
 
 import numpy as np
 from atlas_tectonics._private.integration.heat import checkpoint_consumer as C
-from atlas_tectonics._private import private_heat_issuer_resources_r4 as R
+from atlas_tectonics._private.integration.heat import issuer_resources as R
 from atlas_tectonics._private.integration.heat import native_issuer as I
 from atlas_tectonics._private.integration.heat import snapshot_store as STORE
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot

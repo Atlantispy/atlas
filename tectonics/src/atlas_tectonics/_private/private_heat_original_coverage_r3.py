@@ -21,7 +21,7 @@ _REPAIR_DERIVED = _REPAIR_TEXT.replace(_REPAIR_BEFORE, _REPAIR_AFTER, 1)
 exec(compile(_REPAIR_DERIVED, str(_REPAIR_SOURCE) + '[canonical-shape-r3]', 'exec'), globals())
 
 # Read from globals() by the exec'd R2 text above (lint cannot see it).
-from atlas_tectonics._private import private_heat_issuer_resources_r1 as _CANONICAL_SHAPES  # noqa: E402
+from atlas_tectonics._private.integration.heat import issuer_resources as _CANONICAL_SHAPES  # noqa: E402
 
 def derivation():
     """Inspectable single-call delta; old sources and resource APIs are intact."""

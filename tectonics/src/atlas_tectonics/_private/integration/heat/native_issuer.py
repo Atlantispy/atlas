@@ -46,7 +46,7 @@ from atlas_tectonics._private.codecs import heat_ledger_tables as HEAT_TABLES
 from atlas_tectonics._private.integration.heat import indexed_runtime as INDEXED
 from atlas_tectonics._private.integration.heat import mesh_patch as INDEXED_INPUTS
 from atlas_tectonics._private.integration.geometry import spatial_indexed_patch as INDEXED_SPATIAL
-from atlas_tectonics._private import private_heat_issuer_resources_r4 as RESOURCES
+from atlas_tectonics._private.integration.heat import issuer_resources as RESOURCES
 from atlas_tectonics._private.integration.heat import forward_kernel as F
 from atlas_tectonics.integration.heat.mimetic_heat import MimeticGeometry, _enc, _hash, _json, _q
 from atlas_tectonics.integration.coupling.regional_inventory import _project

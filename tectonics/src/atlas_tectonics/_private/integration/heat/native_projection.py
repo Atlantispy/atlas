@@ -13,7 +13,7 @@ from itertools import zip_longest
 import sys
 
 from atlas_tectonics._private import private_heat_finish_kernel_r3 as A
-from atlas_tectonics._private import private_heat_issuer_resources_r4 as R
+from atlas_tectonics._private.integration.heat import issuer_resources as R
 from atlas_tectonics._private.integration.heat import projection_numerics as NUMERICS
 from atlas_tectonics._private.integration.heat import heat_ledger_issuer_patch as HEAT_LEDGER
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
