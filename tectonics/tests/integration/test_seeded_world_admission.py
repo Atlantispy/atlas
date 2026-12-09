@@ -189,14 +189,25 @@ class ThermalSpanCap(unittest.TestCase):
     def test_added_knots_are_charged_before_they_are_made(self):
         with self.assertRaises(MemoryLimitError):
             self.capped(((Q(0), Q(1)),), Q(1, 10**9), WorkBudget(1 << 20))
+        # Wide endpoints: the charge covers every new knot's own size, not each gap's ends once.
+        tiny = Q(1, 2**32768)
+        budget = WorkBudget(1 << 30)
+        with MESH.B._Arena(budget) as arena:
+            before = budget.reserved_bytes
+            out = MESH._capped_spans(((tiny, 1 + tiny),), Q(1, 1000), arena)
+            charged = budget.reserved_bytes - before
+        self.assertEqual(len(out[0]), 1001)
+        self.assertGreaterEqual(charged, MESH.V._keep_bytes(out[0][1:-1], 2 * 999))
 
     def test_the_public_entry_validates_the_cap_once(self):
-        self.assertIsNone(MESH._thermal_span(None, 0))
-        self.assertEqual(MESH._thermal_span(15.0, 1), Q(15))
-        self.assertEqual(MESH._thermal_span(Q(3, 2), 1), Q(3, 2))
+        self.assertIsNone(MESH._thermal_span(None, 0, object()))
+        self.assertEqual(MESH._thermal_span(15.0, 1, None), Q(15))
+        self.assertEqual(MESH._thermal_span(Q(3, 2), 1, None), Q(3, 2))
         for bad in (True, '1/2', float('nan'), float('inf'), 0, -1):
             with self.subTest(cap=bad), self.assertRaises(MESH.V.VolumeError):
-                MESH._thermal_span(bad, 1)
+                MESH._thermal_span(bad, 1, None)
+        with self.assertRaisesRegex(MESH.V.VolumeError, 'end_geometry_provider'):
+            MESH._thermal_span(1, 1, object())
         with self.assertRaisesRegex(MESH.V.VolumeError, 'needs max_witness_refinements'):
             MESH.build_differential_mesh(None, None, (), endpoint='start', max_geometry_volume_error_m3=1,
                                          max_leaves=1, budget=WorkBudget(1 << 20), max_thermal_span_m=1)

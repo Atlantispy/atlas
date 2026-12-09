@@ -429,7 +429,7 @@ def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, 
     return result
 
 
-def _thermal_span(value, max_witness_refinements):
+def _thermal_span(value, max_witness_refinements, end_geometry_provider):
     """The validated exact thermal span cap, or None when there is none."""
     if value is None:
         return None
@@ -442,6 +442,9 @@ def _thermal_span(value, max_witness_refinements):
     if not max_witness_refinements:
         # The cap acts on the witness grid's knots; without witness refinement there is no grid to cap.
         raise V.VolumeError('max_thermal_span_m needs max_witness_refinements > 0')
+    if end_geometry_provider is not None:
+        # The provider supplies its own end witness grid; a cap there would be silently unused.
+        raise V.VolumeError('max_thermal_span_m cannot be combined with an end_geometry_provider')
     return span
 
 
@@ -459,10 +462,14 @@ def _capped_spans(lines, span, arena):
             ratio = (b-a)/span
             row.append(-(-ratio.numerator//ratio.denominator))
         parts.append(row)
-    added = sum(n-1 for row in parts for n in row)
-    # Each added knot a+(b-a)k/n is no wider than its gap's ends and n together.
-    arena.keep(tuple(q for axis, row in zip(lines, parts, strict=True) for (a, b), n in zip(pairwise(axis), row, strict=True)
-                     for q in (a, b, Q(n)) if n > 1), 3*added)
+    # Each added knot a+(b-a)k/n is no wider than a, b and n twice together; charge every one before making any.
+    added = payload = 0
+    for axis, row in zip(lines, parts, strict=True):
+        for (a, b), n in zip(pairwise(axis), row, strict=True):
+            if n > 1:
+                added += n-1
+                payload += (n-1)*sum((V._bits(q)+7)//8 for q in (a, b, Q(n), Q(n)))
+    arena._retain(V._accounting.keep_bytes_from_payload(added, payload, 2*added))
     capped = []
     for axis, row in zip(lines, parts, strict=True):
         knots = [axis[0]]
@@ -801,7 +808,7 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
         shared, measures, refinements = None, None, 0
         if max_witness_refinements:
             lines = tuple(tuple(map(W._decode, axis)) for axis in b['grid_lines'])
-            if max_thermal_span_m is not None and end_geometry_provider is None:
+            if max_thermal_span_m is not None:
                 lines = _capped_spans(lines, max_thermal_span_m, arena)
             measures = {}
             if static:
@@ -940,7 +947,7 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
             record['thermal_subdivisions'] = thermal_subdivisions
         if shared is not None:
             record['thermal_shared_lines'] = [list(map(E._enc, axis)) for axis in shared]
-            if max_thermal_span_m is not None and end_geometry_provider is None:
+            if max_thermal_span_m is not None:
                 record['max_thermal_span_m'] = E._enc(max_thermal_span_m)
             record['max_thermal_witness_refinements'] = max_witness_refinements
         if aggregate:
@@ -1019,7 +1026,7 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
         shared, measures, refinements = None, None, 0
         if max_witness_refinements:
             lines = tuple(tuple(map(W._decode, axis)) for axis in b['grid_lines'])
-            if max_thermal_span_m is not None and end_geometry_provider is None:
+            if max_thermal_span_m is not None:
                 lines = _capped_spans(lines, max_thermal_span_m, arena)
             measures = {}
             if static:
@@ -1166,7 +1173,7 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
             record['thermal_subdivisions'] = thermal_subdivisions
         if shared is not None:
             record['thermal_shared_lines'] = [list(map(E._enc, axis)) for axis in shared]
-            if max_thermal_span_m is not None and end_geometry_provider is None:
+            if max_thermal_span_m is not None:
                 record['max_thermal_span_m'] = E._enc(max_thermal_span_m)
             record['max_thermal_witness_refinements'] = max_witness_refinements
         if aggregate:
@@ -1186,7 +1193,7 @@ def build_differential_mesh(funding, bounds, supports, *, endpoint,
         authority.claim(end_geometry_provider, funding=funding, bounds=bounds, supports=supports,
                         closed_graph=closed_graph, budget=budget, endpoint=endpoint)
     try:
-        max_thermal_span_m = _thermal_span(max_thermal_span_m, max_witness_refinements)
+        max_thermal_span_m = _thermal_span(max_thermal_span_m, max_witness_refinements, end_geometry_provider)
         kwargs: dict[str, Any] = dict(endpoint=endpoint, max_geometry_volume_error_m3=max_geometry_volume_error_m3,
             max_leaves=max_leaves, budget=budget, thermal_subdivisions=thermal_subdivisions,
             max_witness_refinements=max_witness_refinements, closed_graph=closed_graph,

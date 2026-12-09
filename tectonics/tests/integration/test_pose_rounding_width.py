@@ -110,8 +110,8 @@ class PoseRoundingWidthTests(unittest.TestCase):
                     self.assertEqual(SP._pose_axis(pose, budget) is not None, coaxial)
                     prev_q, prev_e = rq, e4 / 4
 
-    def test_build_differential_mesh_deviation_enclosure(self):
-        budget = R.WorkBudget(128 << 20, max_predicate_work_units=1 << 30)
+    def _octant(self, budget, witness_bounds=None):
+        """One exterior support over the octant shell r in [1/10, 9/10] beside one collar cell."""
         ext_box = V.CartesianCell((0, 0, 0), (1, 1, 1), budget=budget)
         collar_box = V.CartesianCell((-1, 0, 0), (0, 1, 1), budget=budget)
         layer = V.RadialLayer(2, Q(11, 10), Q(19, 10), budget=budget)
@@ -135,7 +135,9 @@ class PoseRoundingWidthTests(unittest.TestCase):
             trajectory_id=_ident('traj'), partition_id=_ident('part'),
             cells=[
                 dict(kind='collar', physical_cell_id=collar_box.cell_id, cell_id=_ident('col0'), index=[0, 0, 0]),
-                dict(kind='exterior', cell_id=_ident('ext0')),
+                dict(kind='exterior', cell_id=_ident('ext0'), **({} if witness_bounds is None else dict(
+                    support_id=support.support_id, volume_bounds_m3=list(map(_qenc, witness_bounds)),
+                    positive_witness_m3=_qenc(Q(1, 10))))),
             ],
         )
         bounds = D._issue(D.DifferentialInitialBounds, bounds_row, budget)
@@ -145,6 +147,11 @@ class PoseRoundingWidthTests(unittest.TestCase):
             descriptor=lambda: dict(source={'fixture_only': True}, volume_map_id=_ident('map'),
                                     cell_geometries=[collar_box.record()]),
         )
+        return funding, bounds, support
+
+    def test_build_differential_mesh_deviation_enclosure(self):
+        budget = R.WorkBudget(128 << 20, max_predicate_work_units=1 << 30)
+        funding, bounds, support = self._octant(budget)
         # Octant shell r in [1/10, 9/10] strictly inside [0, 1]^3:
         # exact physical volume = (9^3 - 1^3) * pi / 6000 = 91 * pi / 750; planar frustum vol = ((9/10)^6 - (1/10)^6) / 6.
         expected_planar = (Q(9, 10) ** 6 - Q(1, 10) ** 6) / 6
@@ -194,6 +201,21 @@ class PoseRoundingWidthTests(unittest.TestCase):
                     funding, bounds, (support,), endpoint='start', max_geometry_volume_error_m3=too_tight,
                     max_leaves=128, budget=budget, thermal_subdivisions=1, max_witness_refinements=0,
                 )
+
+    def test_thermal_span_cap_on_the_witness_route(self):
+        budget = R.WorkBudget(128 << 20, max_predicate_work_units=1 << 30)
+        lo, hi = Q(91, 750) * Q(314159265, 100000000), Q(91, 750) * Q(314159266, 100000000)
+        funding, bounds, support = self._octant(budget, (lo, hi))
+        options = dict(endpoint='start', max_geometry_volume_error_m3=Q(9, 25), max_leaves=128, budget=budget,
+                       max_witness_refinements=1)
+        plain = H.build_differential_mesh(funding, bounds, (support,), **options).record()
+        capped = H.build_differential_mesh(funding, bounds, (support,), max_thermal_span_m=Q(1, 2), **options).record()
+        self.assertNotIn('max_thermal_span_m', plain)
+        self.assertEqual(W._decode(capped['max_thermal_span_m']), Q(1, 2))
+        for before, after in zip(plain['thermal_shared_lines'], capped['thermal_shared_lines'], strict=True):
+            before, after = set(map(W._decode, before)), sorted(map(W._decode, after))
+            self.assertTrue(before <= set(after))
+            self.assertTrue(all(b - a <= Q(1, 2) for a, b in zip(after, after[1:], strict=False)))
 
 
 if __name__ == '__main__':
