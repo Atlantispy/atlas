@@ -28,6 +28,7 @@ from atlas_tectonics.integration.geometry.collar_geometry import FullCellFunding
 from atlas_tectonics.integration.coupling.spatial_ale import SpatialALEBounds  # noqa: F401
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.integration.geometry.poly_tiles import clipped_tiles
+from atlas_tectonics.integration.resources import canonical_json
 from atlas_tectonics.integration.coupling.exterior_mesh import _round_stored_deviation, _stored_deviation as _stored_deviation
 
 # Pose width (c): the stored deviation sum is an outward bound with a short dyadic
@@ -551,7 +552,7 @@ def _encode_mesh_record(record):
             if at:
                 output.write(b',')
             if key != 'support_tables':
-                encoded = json.dumps({key: value}, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+                encoded = canonical_json({key: value})
                 output.write(encoded[1:-1])
                 continue
             output.write(b'"support_tables":{')
@@ -559,16 +560,14 @@ def _encode_mesh_record(record):
                 if table_at:
                     output.write(b',')
                 if name != 'differential_supports':
-                    encoded = json.dumps({'support_tables': {name: table}}, sort_keys=True,
-                        separators=(',', ':'), allow_nan=False).encode()
+                    encoded = canonical_json({'support_tables': {name: table}})
                     output.write(encoded[len(b'{"support_tables":{'):-2])
                     continue
                 output.write(b'"differential_supports":{')
                 for support_at, (ident, support) in enumerate(sorted(table.items())):
                     if support_at:
                         output.write(b',')
-                    encoded = json.dumps({'support_tables': {'differential_supports': {ident: support.record()}}},
-                        sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+                    encoded = canonical_json({'support_tables': {'differential_supports': {ident: support.record()}}})
                     output.write(encoded[len(b'{"support_tables":{"differential_supports":{'):-3])
                 output.write(b'}')
             output.write(b'}')

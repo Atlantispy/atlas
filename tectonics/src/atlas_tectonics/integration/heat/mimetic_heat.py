@@ -23,6 +23,7 @@ from atlas_tectonics._validation import TectonicsError, _float_quanta, scalar
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.regional.heat3d import _cancel
+from atlas_tectonics.integration.resources import canonical_json as _json, json_sha256 as _hash
 from atlas_shared.execution.budgets import _ResizableLease
 from atlas_tectonics.mechanics.stokes_execution import _native_lease
 
@@ -30,14 +31,6 @@ ALGEBRA = 1e-11                    # same linear/energy gate as native 3-D heat
 # Cell-centred extremum-preserving discretisation (integration_extremum_heat):
 # selected explicitly, it replaces the hybrid-mimetic solve for that plan.
 EXTREMUM = 'extremum-multipoint'
-
-
-def _json(record):
-    return json.dumps(record, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
-
-
-def _hash(record):
-    return hashlib.sha256(_json(record)).hexdigest()
 
 
 def _q(pair):

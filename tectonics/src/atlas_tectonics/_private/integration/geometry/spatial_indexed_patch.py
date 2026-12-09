@@ -10,6 +10,7 @@ import json
 from typing import Callable, cast
 
 from atlas_shared.errors import AtlasError
+from atlas_tectonics.integration.resources import is_sha256
 import numpy as np
 
 
@@ -427,8 +428,7 @@ def restore_reopened(owner, record, arrays, *, body=None):
     for item in record._owners:
         item.value
     state_id = record.get('state_id')
-    if (type(state_id) is not str or len(state_id) != 64
-            or any(c not in '0123456789abcdef' for c in state_id)):
+    if not is_sha256(state_id):
         return None
     if body is None:
         body = {k: v for k, v in record.items() if k != 'state_id'}

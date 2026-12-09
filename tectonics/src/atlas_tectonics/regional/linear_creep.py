@@ -2,14 +2,13 @@
 
 SPDX-License-Identifier: AGPL-3.0-only
 """
-from concurrent.futures import CancelledError
 import math
 
 import numpy as np
 
 from atlas_tectonics.integration import _column as I01
 from atlas_tectonics._validation import input_shape, snapshot
-from atlas_tectonics.integration.resources import select_budget
+from atlas_tectonics.integration.resources import check_event, select_budget
 
 METHOD = 'atlas.i01-newtonian-creep.v1'
 FAMILY = 'i01-newtonian-creep'
@@ -33,8 +32,7 @@ def viscosity_pa_s(law, temperature_k, *, budget=None, cancel=None):
     shape = input_shape(temperature_k, 'absolute temperature')
     count = math.prod(shape)
     with select_budget(budget).reserve(16384+256*count, category='regional-I01-creep'):
-        if cancel is not None and cancel.is_set():
-            raise CancelledError('regional I01 creep cancelled')
+        check_event(cancel, 'regional I01 creep cancelled')
         temperature = snapshot(temperature_k, 'absolute temperature')
         with np.errstate(over='ignore', under='ignore', invalid='ignore', divide='ignore'):
             denominator = I01.R*temperature
@@ -43,6 +41,5 @@ def viscosity_pa_s(law, temperature_k, *, budget=None, cancel=None):
                 local = math.log(item['a'])-item['energy_j_mol']/denominator
                 coefficient = local if coefficient is None else np.logaddexp(coefficient, local)
             eta = np.exp(-math.log(2.)-coefficient)
-        if cancel is not None and cancel.is_set():
-            raise CancelledError('regional I01 creep cancelled')
+        check_event(cancel, 'regional I01 creep cancelled')
         return eta

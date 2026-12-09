@@ -46,6 +46,7 @@ if __name__ == '__main__' and Path(__file__).resolve().parent.parts[-3:] == ('at
 from atlas_shared.errors import AtlasError
 from atlas_tectonics._private.integration import run_prepared_restart as RUN
 from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
+from atlas_tectonics.integration.resources import is_sha256 as _digest  # noqa: F401
 
 SG, RG = RUN.SG, RUN.RG
 from atlas_shared.machine import resources_monitor as MONITOR
@@ -108,10 +109,6 @@ def prior(ok, message, recorded):
 
 def _identity(value):
     return type(value) is str and bool(value)
-
-
-def _digest(value):
-    return type(value) is str and len(value) == 64 and all(c in '0123456789abcdef' for c in value)
 
 
 def _producer_limits(receipt):

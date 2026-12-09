@@ -10,7 +10,7 @@ import numpy as np
 
 from atlas_tectonics._private.codecs.compact_contracts import ContractError
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec
-from atlas_tectonics.integration.resources import _close_consumed_stack
+from atlas_tectonics.integration.resources import _close_consumed_stack, json_sha256
 
 
 input_stack = _close_consumed_stack
@@ -178,8 +178,7 @@ def holder_content_identity(holder):
             with holder._resource.reserve(65536+4*len(payload), category='spatial-content-id'):
                 record = json.loads(payload)
                 content = content_record(record)
-                known = sha256(payload if content is record else json.dumps(
-                    content, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+                known = sha256(payload).hexdigest() if content is record else json_sha256(content)
         object.__setattr__(holder, '_content_id', known)
     return known
 

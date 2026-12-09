@@ -27,7 +27,7 @@ from typing import Mapping, NamedTuple, cast
 
 import numpy as np
 
-from atlas_tectonics.integration.resources import select_budget
+from atlas_tectonics.integration.resources import canonical_json, check_event, select_budget
 from atlas_shared.execution.budgets import WorkBudget, reserve_budgets, _admit_budgets, _release
 from atlas_tectonics.history import _stock_funding as _history
 
@@ -93,11 +93,7 @@ def _database_error(exc, action):
 
 
 def _json(value) -> bytes:
-    try:
-        return json.dumps(value, sort_keys=True, separators=(',', ':'),
-                          allow_nan=False).encode('utf-8')
-    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
-        raise StoreError('metadata must be finite JSON data') from exc
+    return canonical_json(value, error=StoreError, message='metadata must be finite JSON data')
 
 
 def _pairs(pairs):
@@ -812,9 +808,7 @@ class ArrayStore:
     @staticmethod
     def _put_cancellation(cancel):
         def check():
-            if cancel is not None and cancel.is_set():
-                from concurrent.futures import CancelledError
-                raise CancelledError('storage preparation cancelled')
+            check_event(cancel, 'storage preparation cancelled')
         return check
 
     @contextmanager

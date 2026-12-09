@@ -1,13 +1,11 @@
 """Bounded collar adoption access; native equations and issued types remain."""
 from contextlib import ExitStack, contextmanager
-from hashlib import sha256
 from itertools import islice
-import json
 
 from atlas_tectonics._private.codecs.record_views import RecordRef
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as L
 from atlas_tectonics._private.integration.geometry import spatial_validation_patch as V
-from atlas_tectonics.integration.resources import _close_consumed_stack
+from atlas_tectonics.integration.resources import _close_consumed_stack, json_sha256
 
 
 proposal_stack = _close_consumed_stack
@@ -98,7 +96,7 @@ def _identity(value):
     ref = _reference(value)
     if isinstance(ref, RecordRef):
         return ref.identity().sha256
-    return sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+    return json_sha256(value)
 
 
 def _metadata_identity(value, excluded):

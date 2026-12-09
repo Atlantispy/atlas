@@ -20,7 +20,6 @@ normal path; reference scalar formulae are retained in independent tests.
 """
 from __future__ import annotations
 
-from concurrent.futures import CancelledError as CancelledError
 from dataclasses import asdict, dataclass
 import hashlib
 import math
@@ -38,8 +37,7 @@ _MEMORY_DOI = '10.1029/2023GC011179'
 
 
 def _cancel(cancel):
-    if cancel is not None and (cancel.is_set() if hasattr(cancel, 'is_set') else cancel()):
-        raise CancelledError('constitutive work cancelled')
+    check_event_or_callable(cancel, 'constitutive work cancelled')
 
 
 @dataclass(frozen=True, slots=True)

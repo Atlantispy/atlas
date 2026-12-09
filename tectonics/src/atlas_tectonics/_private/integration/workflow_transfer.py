@@ -12,6 +12,7 @@ exact source generator keeps ordinary create/open unchanged and uses the
 existing current-runtime validators for successors after the migrated base.
 """
 from atlas_shared.errors import AtlasError
+from atlas_tectonics.integration.resources import canonical_json, json_sha256
 from contextlib import contextmanager
 import hashlib
 import json
@@ -78,15 +79,12 @@ class RuntimeCompatibilityAdmission:
 
 
 def canonical(value):
-    try:
-        raw = json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
-    except (TypeError, ValueError) as error:
-        raise WorkflowTransferRefused('finite JSON metadata required') from error
-    return raw
+    return canonical_json(value, catch=(TypeError, ValueError), error=WorkflowTransferRefused,
+                          message='finite JSON metadata required')
 
 
 def digest(value):
-    return hashlib.sha256(canonical(value)).hexdigest()
+    return json_sha256(value, encode=canonical)
 
 
 def _decode_allocation(budget, *buffers):

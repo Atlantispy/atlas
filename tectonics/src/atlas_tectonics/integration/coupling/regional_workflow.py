@@ -23,6 +23,7 @@ from atlas_tectonics.integration import material as M
 from atlas_tectonics.integration.geometry import sphere as S
 from atlas_tectonics.integration.coupling.regional_evolution import PreparedRegionalOwner, CellAllocation, RegionalVolumeMap, RegionalOwnerRefused
 from atlas_tectonics.codecs.storage import ArrayStore, StoreConflict
+from atlas_tectonics.integration.resources import canonical_json as _json, json_sha256 as _hash
 from atlas_tectonics._validation import without_effort as _without
 from typing import TYPE_CHECKING, Any, cast
 if TYPE_CHECKING:
@@ -32,14 +33,6 @@ if TYPE_CHECKING:
 
 SCHEMA = 'atlas.regional-owner-workflow.v1'
 MAX_INTERVALS = 256                 # retained owner/native bounded-run envelope
-
-
-def _json(value):
-    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
-
-
-def _hash(value):
-    return hashlib.sha256(_json(value)).hexdigest()
 
 
 def _key(kind, identity):

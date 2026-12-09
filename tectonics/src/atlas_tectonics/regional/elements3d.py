@@ -18,12 +18,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
 
-from concurrent.futures import CancelledError
 from itertools import product
 import operator
 
 import numpy as np
 from scipy.sparse import csr_matrix
+
+from atlas_tectonics.integration.resources import check_event_or_callable
 
 
 _SIDES = {"x0": (0, 0), "x1": (0, 1), "y0": (1, 0),
@@ -31,8 +32,7 @@ _SIDES = {"x0": (0, 0), "x1": (0, 1), "y0": (1, 0),
 
 
 def _check(cancel):
-    if cancel is not None and (cancel.is_set() if hasattr(cancel, "is_set") else cancel()):
-        raise CancelledError("regional 3D element assembly cancelled")
+    check_event_or_callable(cancel, "regional 3D element assembly cancelled")
 
 
 def _frozen(value):

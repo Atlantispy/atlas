@@ -1763,7 +1763,7 @@ class _RollingWalls(_Rolling):
             peak_child_rss=0, recorded=0, discarded=0, saved=False, reasons={}, recent=[], notes=[],
             batch_seconds=self.batch_target, batch_jobs=self.batch_jobs, minimum_seconds=self.batch_minimum,
             screen={'screened': 0, 'decided': 0, 'supports': 0, 'seconds': 0.0, 'saved': 0.0, 'off': False})
-        self.width = None    # W-2s: the decoded width, once a pass
+        self.width = None    # the decoded width, once a pass
         self._screen_cache = [None]     # the last screened support's decode: a support's walls come together
 
     def _settings(self, key):
@@ -1798,7 +1798,7 @@ class _RollingWalls(_Rolling):
         schedule, seen = self.schedule, self.seen
         if schedule is None or self.closed or schedule.stopped is not None:
             return
-        window = [0.0, 0.0]    # W-2s: this router window's screen seconds and the worker seconds it saved
+        window = [0.0, 0.0]    # this router window's screen seconds and the worker seconds it saved
         try:
             prefix = self._typical_prefix()
             for event in events:
@@ -1845,7 +1845,7 @@ class _RollingWalls(_Rolling):
         parent, policy = self.parent, self.parent.policy
         begun = perf_counter()
         if self.width is None:
-            self.width = G.W._decode(parent.width_text)    # once a pass (sweep w5 finding 2)
+            self.width = G.W._decode(parent.width_text)    # once a pass
         request = D._wall_request(*job, self.width, parent.leaves)
         # The session's own screen reads nothing of its session, and none may be open yet. One decode of a
         # support serves its consecutive walls: issuing the handle for each was most of a screen's cost.

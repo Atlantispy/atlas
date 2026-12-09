@@ -8,7 +8,7 @@ No GPU, distributed spatial solver, persistent task queue or production graph.
 from __future__ import annotations
 
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor, CancelledError
+from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor
 from dataclasses import dataclass, field
 import multiprocessing
 import os
@@ -27,7 +27,7 @@ from atlas_tectonics.regional.regional import (advect_regional, regional_work_by
 from atlas_tectonics._validation import scalar
 from atlas_tectonics.materials.materials import (MaterialState, advect_materials, material_work_bytes,
                         _definition as _material_definition)
-from atlas_tectonics.integration.resources import elements, select_budget
+from atlas_tectonics.integration.resources import check_event, elements, select_budget
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 
 
@@ -307,8 +307,7 @@ class KernelExecutor:
         # An executor whose lease was reclaimed holds no native-thread limit: close only.
         if self._closed or not self._entered or self._lease is not _LIMIT_OWNER:
             raise TectonicsError("use a live KernelExecutor context")
-        if self._cancel.is_set():
-            raise CancelledError("executor cancelled")
+        check_event(self._cancel, "executor cancelled")
 
     def cancel(self):
         self._cancel.set()
@@ -540,11 +539,10 @@ class KernelExecutor:
                 source=iter(batches)
                 while not ended or lookahead is not None or pending:
                     self._live()
-                    if cancel is not None and cancel.is_set(): raise CancelledError("batch stream cancelled")
+                    check_event(cancel, "batch stream cancelled")
                     while not ended and len(pending)<self.policy.max_inflight:
                         self._live()
-                        if cancel is not None and cancel.is_set():
-                            raise CancelledError("batch stream cancelled")
+                        check_event(cancel, "batch stream cancelled")
                         if lookahead is None:
                             try: raw=next(source)
                             except StopIteration:
@@ -601,7 +599,7 @@ class KernelExecutor:
                     try:
                         result=value.result() if parallel else value
                         self._live()
-                        if cancel is not None and cancel.is_set(): raise CancelledError("batch stream cancelled")
+                        check_event(cancel, "batch stream cancelled")
                         if kind == "admitted":
                             result = checks.accept(result)
                         elif kind == "ale":

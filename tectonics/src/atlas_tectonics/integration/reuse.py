@@ -336,8 +336,7 @@ _FLIGHT_RETRIES = 3
 
 
 def _cancelled(cancel):
-    if cancel is not None and cancel.is_set():
-        raise CancelledError("caller cancelled; completed publications are not rolled back")
+    check_event(cancel, "caller cancelled; completed publications are not rolled back")
 
 
 class _Flights:

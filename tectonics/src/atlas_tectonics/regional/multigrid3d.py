@@ -31,13 +31,13 @@ The caller owns resource admission, identity, scaling, gauges and acceptance.
 """
 from __future__ import annotations
 
-from concurrent.futures import CancelledError
-
 import numpy as np
 from numba import njit
 from scipy import sparse
 from scipy.linalg import eig, lstsq
 from scipy.sparse.linalg import splu
+
+from atlas_tectonics.integration.resources import check_event_or_callable
 
 # Fixed numerical settings; the caller records them in its plan identity.
 SETTINGS = dict(operator='matrix-free Q2 (shared reference gradients), assembled-entry gate products',
@@ -57,8 +57,7 @@ SETTINGS = dict(operator='matrix-free Q2 (shared reference gradients), assembled
 
 
 def _check(cancel):
-    if cancel is not None and (cancel.is_set() if hasattr(cancel, 'is_set') else cancel()):
-        raise CancelledError('3D multigrid preparation cancelled')
+    check_event_or_callable(cancel, '3D multigrid preparation cancelled')
 
 
 def _nbytes(*arrays):

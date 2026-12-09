@@ -8,25 +8,16 @@ and traction are external mechanical boundary conditions, not generated heat.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from fractions import Fraction as Q
-import hashlib
-import json
 import weakref
 
 from atlas_tectonics.integration import material as M
 from atlas_tectonics.integration import support as U
+from atlas_tectonics.integration.resources import json_sha256 as _hash
 from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.geometry.collar_geometry import FullCellFunding
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-
-
-def _json(record):
-    return json.dumps(record, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
-
-
-def _hash(record):
-    return hashlib.sha256(_json(record)).hexdigest()
 
 
 def carve_basal_inventory(funding, sphere, moving, collar, reservoirs, *, budget, compartment_kind='source'):

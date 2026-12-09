@@ -18,7 +18,6 @@ wins: those are subsequent topology and geological-case responsibilities.
 """
 from __future__ import annotations
 
-from concurrent.futures import CancelledError as _CancelledError
 from dataclasses import dataclass, field
 from typing import Any
 import hashlib
@@ -34,7 +33,7 @@ from shapely.geometry import Polygon, LineString, GeometryCollection
 from atlas_tectonics._validation import TectonicsError, input_shape, read_array, scalar
 from atlas_tectonics._validation import frozen_c_order as _typed_frozen
 from atlas_tectonics.planet.coordinates import _label
-from atlas_tectonics.integration.resources import elements, select_budget
+from atlas_tectonics.integration.resources import check_event, elements, select_budget
 from atlas_tectonics.integration.resources import _immutable_deepcopy
 from atlas_tectonics.integration.resources import canonical_json as _json
 
@@ -67,9 +66,7 @@ def _limits(value):
 
 
 def _check_cancel(cancel):
-    if cancel is not None:
-        if cancel.is_set():
-            raise _CancelledError('geometry operation cancelled')
+    check_event(cancel, 'geometry operation cancelled')
 
 
 def _point_shape(value, dimensions):

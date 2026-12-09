@@ -7,11 +7,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
 
-from concurrent.futures import CancelledError
 from dataclasses import dataclass
 import math
 
 import numpy as np
+
+from atlas_tectonics.integration.resources import check_event
 
 R = 8.31446261815324
 POLICY = {"rate_relative_tolerance": 2e-11, "iterations": 96,
@@ -29,8 +30,7 @@ def number(value, name, *, positive=False, nonnegative=False):
 
 
 def check_cancel(cancel):
-    if cancel is not None and cancel.is_set():
-        raise CancelledError("column control cancelled; no result published")
+    check_event(cancel, "column control cancelled; no result published")
 
 
 @dataclass(frozen=True)

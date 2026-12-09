@@ -33,6 +33,7 @@ from atlas_shared.execution import save_points
 from atlas_tectonics._identity import PKG_PARENT
 from atlas_tectonics.integration.geometry import volume_overlap as O
 from atlas_tectonics.integration.parallel.binding import canonical
+from atlas_tectonics.integration.resources import is_sha256
 
 BINDING_SCHEMA = 'atlas.interface-cost-binding.v2'
 FEATURE_SCHEMA = 'atlas.interface-cost-features.v1'
@@ -280,7 +281,7 @@ def _clean(record):
     """Bounded, typed copy of a decoded store; anything malformed is dropped."""
     bindings = {}
     for digest, entry in record['bindings'].items():
-        if len(digest) != 64 or type(entry) is not dict or not _count(entry.get('sequence')):
+        if not is_sha256(digest) or type(entry) is not dict or not _count(entry.get('sequence')):
             continue
         clean = dict(_entry(), sequence=entry['sequence'], walls=_clean_aggregate(entry.get('walls')))
         classes, exact, dispatch, interfaces = (entry.get(name) for name in
@@ -293,7 +294,7 @@ def _clean(record):
                 clean['classes'][key] = dict(sequence=row['sequence'], shortcut=row['shortcut'],
                     integrator=row['integrator'], samples=samples[-MAX_SAMPLES:])
         for key, row in (exact.items() if type(exact) is dict else ()):
-            if (len(key) == 64 and type(row) is list and len(row) == 5 and row[0] in ROUTES
+            if (is_sha256(key) and type(row) is list and len(row) == 5 and row[0] in ROUTES
                     and _seconds(row[1]) and all(map(_count, row[2:]))):
                 clean['exact'][key] = [row[0], float(row[1]), *row[2:]]
         for row in (dispatch if type(dispatch) is list else ()):

@@ -10,14 +10,12 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 import hashlib
-import json
 
 import numpy as np
 
 from atlas_tectonics._validation import TectonicsError, read_array, scalar
 from atlas_tectonics.materials.constitutive import BoussinesqMaterial
-from atlas_tectonics.integration.resources import select_budget
-from atlas_tectonics.integration.resources import check_event
+from atlas_tectonics.integration.resources import canonical_json, check_event, select_budget
 from atlas_tectonics.thermal.thermal_support import _temperature
 from atlas_tectonics.mechanics.stokes_execution import _factored_scale
 
@@ -25,8 +23,7 @@ _METHOD = 'atlas.fixed-column-loads.v1'
 
 
 def _identity(record, *buffers):
-    h = hashlib.sha256(json.dumps(record, sort_keys=True, separators=(',', ':'),
-                                  allow_nan=False).encode('utf-8'))
+    h = hashlib.sha256(canonical_json(record))
     for buffer in buffers:
         h.update(buffer)
     return h.hexdigest()

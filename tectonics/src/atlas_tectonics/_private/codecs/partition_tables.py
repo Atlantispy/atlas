@@ -27,7 +27,7 @@ from types import MappingProxyType
 import numpy as np
 
 from atlas_tectonics._private.codecs import mesh_tables as M
-from atlas_tectonics.integration.resources import _arena_init
+from atlas_tectonics.integration.resources import _arena_init, is_sha256
 
 
 SCHEMA = 'atlas.compact-differential-partition.v1'
@@ -164,7 +164,7 @@ class _Builder:
                 self.float_values.append(value)
             kind, payload = FLOAT, self.floats[raw]
         elif type(value) is str:
-            if len(value) == 64 and all(c in '0123456789abcdef' for c in value):
+            if is_sha256(value):
                 if value not in self.pool.ids:
                     self.arena.hold(256)
                 kind, payload = IDENT, self.pool.ident(value)

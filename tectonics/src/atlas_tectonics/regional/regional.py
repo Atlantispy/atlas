@@ -8,7 +8,6 @@ The compiled backend is normal; the independent NumPy/Python reference remains
 explicit. The regional API does not alter the historical periodic API.
 """
 from __future__ import annotations
-from concurrent.futures import CancelledError
 from dataclasses import dataclass
 import math
 from typing import Any
@@ -70,8 +69,7 @@ _METRICS = ("solid_volume_per_width_before_m2", "solid_volume_per_width_after_m2
 
 
 def _cancelled(cancel):
-    if cancel is not None and cancel.is_set():
-        raise CancelledError("regional transport cancelled; no candidate published")
+    check_event(cancel, "regional transport cancelled; no candidate published")
 
 
 def _validate_definition(grid, left, right, scheme, backend):

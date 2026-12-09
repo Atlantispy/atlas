@@ -16,8 +16,6 @@ This is second-order time splitting, NOT an exact coupled PDE solution.
 """
 from __future__ import annotations
 from dataclasses import dataclass, asdict
-import hashlib
-import json
 import math
 import numpy as np
 try:
@@ -25,8 +23,7 @@ try:
 except ImportError:
     dct=idct=dst=idst=None
 from atlas_tectonics._validation import TectonicsError, scalar
-from atlas_tectonics.integration.resources import select_budget
-from atlas_tectonics.integration.resources import check_event_or_callable
+from atlas_tectonics.integration.resources import check_event_or_callable, json_sha256, select_budget
 from atlas_tectonics.mechanics.stokes import StokesBox2D
 from atlas_tectonics.materials.constitutive import BoussinesqMaterial, DiffusiveScales, RheologyProfile, _json
 
@@ -39,7 +36,7 @@ _PUBLICATION_CONTRACT='atlas.thermochemical-conditioned-diffusion-and-clock.v1'
 
 
 def _digest(value):
-    return hashlib.sha256(_json(value)).hexdigest()
+    return json_sha256(value)
 
 
 @dataclass(frozen=True, slots=True)

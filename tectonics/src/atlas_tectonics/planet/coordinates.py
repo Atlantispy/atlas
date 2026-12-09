@@ -11,16 +11,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any, Callable
-import hashlib
-import json
 import math
 
 import numpy as np
 
 from atlas_tectonics._validation import FloatArray, TectonicsError, frozen, input_shape, read_array, scalar
 from atlas_tectonics.kinematics import Rotation
-from atlas_tectonics.integration.resources import elements, select_budget
-from atlas_tectonics.integration.resources import _immutable_deepcopy
+from atlas_tectonics.integration.resources import _immutable_deepcopy, elements, json_sha256, select_budget
 
 
 def _label(value: str, name: str) -> str:
@@ -30,8 +27,7 @@ def _label(value: str, name: str) -> str:
 
 
 def _identity(record: dict) -> str:
-    return hashlib.sha256(json.dumps(record, sort_keys=True, separators=(',', ':'),
-                                    allow_nan=False).encode('utf-8')).hexdigest()
+    return json_sha256(record)
 
 
 def _batch_size(value: int) -> int:

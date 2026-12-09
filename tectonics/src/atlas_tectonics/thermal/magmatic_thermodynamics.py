@@ -13,16 +13,13 @@ No upstream implementation is copied and their dynamic closures are not adopted.
 from __future__ import annotations
 
 from dataclasses import dataclass
-import hashlib
-import json
 import math
 
 import numpy as np
 
 from atlas_tectonics._validation import TectonicsError, input_shape, read_array, scalar
-from atlas_tectonics.integration.resources import select_budget
 from atlas_shared.execution.budgets import WorkBudget
-from atlas_tectonics.integration.resources import check_event
+from atlas_tectonics.integration.resources import check_event, json_sha256, select_budget
 
 _MAX_NODES = 64
 _MAX_COMPONENTS = 64
@@ -41,8 +38,7 @@ def _identity(component_ids, cp, latent, tm, tref, source_id, provenance):
         latent_heat_j_kg=[float(x).hex() for x in latent],
         melting_temperature_k=tm.hex(), reference_temperature_k=tref.hex(),
         source_id=source_id, provenance=provenance)
-    return hashlib.sha256(json.dumps(record, sort_keys=True, separators=(",", ":"),
-        allow_nan=False).encode("utf-8")).hexdigest()
+    return json_sha256(record)
 
 
 @dataclass(frozen=True, slots=True, init=False)

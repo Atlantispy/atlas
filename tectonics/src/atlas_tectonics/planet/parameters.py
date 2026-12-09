@@ -2,18 +2,16 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, fields
-import hashlib
-import json
 
 from atlas_tectonics._validation import TectonicsError, scalar
+from atlas_tectonics.integration.resources import json_sha256
 
 
 def identity(record: object) -> str:
     """Parameter identity, separate from the execution/source identity in verify.py."""
     payload = {"schema": "atlas.tectonics.parameters.v1",
                "type": type(record).__name__, "values": asdict(record)}
-    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
-                                    allow_nan=False).encode("utf-8")).hexdigest()
+    return json_sha256(payload)
 
 
 @dataclass(frozen=True, slots=True)

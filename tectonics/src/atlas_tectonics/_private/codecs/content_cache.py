@@ -7,7 +7,6 @@ Raw ``value`` escapes require the caller to keep their Owned wrapper alive.
 from __future__ import annotations
 
 from collections import OrderedDict
-from concurrent.futures import CancelledError
 from dataclasses import dataclass
 import hashlib
 import threading
@@ -19,6 +18,7 @@ import weakref
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics._private.codecs.compact_contracts import (FACT_CACHE_BYTES, PAGE_CACHE_BYTES, RETAINED_BYTES,
                                SUPPORT_CACHE_BYTES, ContractError)
+from atlas_tectonics.integration.resources import check_event
 
 T = TypeVar('T')
 OWNER_BYTES = 4096
@@ -62,8 +62,7 @@ LIVE_PRODUCER_BYTES = 2 << 30
 
 
 def check_cancel(cancel):
-    if cancel is not None and cancel.is_set():
-        raise CancelledError('compact operation cancelled')
+    check_event(cancel, 'compact operation cancelled')
 
 
 @dataclass(frozen=True, slots=True)

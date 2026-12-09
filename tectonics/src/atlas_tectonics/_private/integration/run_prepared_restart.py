@@ -52,6 +52,7 @@ from atlas_shared.execution import profiling
 from atlas_tectonics._private.integration import start_gate as SG
 from atlas_tectonics._private.integration import route2_gate as RG
 from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
+from atlas_tectonics.integration.resources import require_sha256
 from atlas_shared.machine import resources_monitor as MONITOR
 
 PROFILE_SCHEMA = 'atlas.prepared-restart-launch.v3'
@@ -101,9 +102,7 @@ def require(condition, message):
 
 
 def _sha(value):
-    require(type(value) is str and len(value) == 64 and
-            all(c in '0123456789abcdef' for c in value), 'exact lowercase SHA-256 required')
-    return value
+    return require_sha256(value, RestartRefused, 'exact lowercase SHA-256 required')
 
 
 def ordinary(path, *, directory=False):

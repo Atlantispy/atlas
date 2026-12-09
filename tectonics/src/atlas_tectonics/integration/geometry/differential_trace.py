@@ -24,7 +24,7 @@ from . import wall_measures as W
 from atlas_tectonics._validation import TectonicsError, frozen
 from atlas_tectonics._validation import shaped_finite_array
 from atlas_tectonics.regional.execution3d import SIDES, _digest_array
-from atlas_tectonics.integration.resources import _retain_failure
+from atlas_tectonics.integration.resources import _retain_failure, json_sha256
 
 
 POWERS = tuple((i, j) for i in range(4) for j in range(4) if (i, j) != (3, 3))
@@ -869,7 +869,7 @@ class PreparedDifferentialTrace:
                     candidate_plate_angular_velocity_rad_s=data['plate_angular_velocity_rad_s'],
                     rule='frozen time-integrated masks; same-parent mechanics only; final actual-rate geometry audit required',
                     time_rule='explicit first-order accepted-start pressure and state; provisional interval trace operator')
-            self.trace_id = hashlib.sha256(json.dumps(self._definition, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+            self.trace_id = json_sha256(self._definition)
         except BaseException:
             self.close()
             raise

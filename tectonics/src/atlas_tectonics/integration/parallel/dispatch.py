@@ -51,6 +51,7 @@ from atlas_tectonics.integration.parallel.binding import (BATCH_LIMIT, WALL_KIND
 from atlas_tectonics.integration.parallel.binding import (_BATCH_SCHEMA as BATCH_SCHEMA,
     _batch_worker_complete as _bound_batch_complete, _worker_complete)
 from atlas_shared.execution.owner import RevocableOwner
+from atlas_tectonics.integration.resources import require_sha256
 from atlas_tectonics.integration.parallel.results import (FitWitness, MeasureHint, SlotLease,
     _CompletedEnvelopePool, _owner_price, raw_capacity)
 from atlas_tectonics.integration.geometry.volume_bounds import _Arena
@@ -165,8 +166,7 @@ def _mapped_read(path, limit):
 
 def _read_input(directory, identity):
     """One support's bytes from the session's inputs, named by its SHA-256 digest and by nothing else."""
-    if type(identity) is not str or len(identity) != 64 or identity.strip('0123456789abcdef'):
-        raise ValueError('a worker input is named by its SHA-256 digest')
+    require_sha256(identity, ValueError, 'a worker input is named by its SHA-256 digest')
     return _mapped_read(directory.parent/'inputs'/(identity+'.json'), MAX_INPUT)
 
 
@@ -552,7 +552,7 @@ def _kept_worker(home, process):
             _complete(directory, binding_bytes, requests, inputs, context, observed,
                       batch_seconds=record.get('batch_seconds'), _binding=binding, _record=record)
             marks.append(time.perf_counter())
-            # V-1: the figure the recycle rule reads is taken after the batch is dropped and collected. A young
+            # The figure the recycle rule reads is taken after the batch is dropped and collected. A young
             # collection drops the batch; the full one, which walks every long-lived object, is taken only where
             # the figure would recycle the worker, so the rule never acts on what a full collection frees.
             del binding_bytes, requests, inputs, record, binding

@@ -7,7 +7,6 @@ Logical JSON admission belongs to the codec/domain consumer, not this module.
 from __future__ import annotations
 
 from bisect import bisect_right
-from concurrent.futures import CancelledError
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 import gc
@@ -21,7 +20,7 @@ from threading import RLock
 import numpy as np
 
 from atlas_shared.execution.budgets import _workspace, MemoryLimitError
-from atlas_tectonics.integration.resources import canonical_json as canonical
+from atlas_tectonics.integration.resources import canonical_json as canonical, check_event
 
 from atlas_tectonics._private.codecs.compact_contracts import (BindingIndexRef, ContractError, SnapshotLocator, SegmentRef, SEGMENT_REF_SCHEMA, BINDING_INDEX_SCHEMA,
     INDEX_MAX_DEPTH, NATIVE_CHUNK_BYTES, ROOT_METADATA_MAX)
@@ -104,8 +103,7 @@ def _parse_charge(raw):
 
 
 def cancel_check(cancel):
-    if cancel is not None and cancel.is_set():
-        raise CancelledError('segmented operation cancelled')
+    check_event(cancel, 'segmented operation cancelled')
 
 
 def _pairs(items):

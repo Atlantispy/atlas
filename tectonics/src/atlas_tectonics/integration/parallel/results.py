@@ -20,7 +20,7 @@ from typing import cast
 from atlas_tectonics.integration.coupling.routing_views import _decoded_json_capacity as decoded_capacity
 from atlas_shared.execution.owner import nodes_for
 from atlas_tectonics.integration.parallel.binding import REQUEST_FIELDS, WALL_KIND, WALL_REQUEST_FIELDS, request_fields, VOLUME_SCHEMA, VOLUME_REQUEST_FIELDS
-from atlas_tectonics.integration.resources import canonical_json
+from atlas_tectonics.integration.resources import canonical_json, is_sha256
 
 # Algorithm-selection limit, not a scientific limit: beyond this depth the
 # unchanged serial path is used. One cumulative entry per ancestor keeps the
@@ -578,8 +578,7 @@ def _validated_wall(record, request, fit):
             or not _wall_scalar(record['max_width_m3'])
             or record['max_widths'] != [record['max_width_m3']]*2):
         return False
-    physical = record['physical_cell_id']
-    if type(physical) is not str or len(physical) != 64 or any(c not in '0123456789abcdef' for c in physical):
+    if not is_sha256(record['physical_cell_id']):
         return False
     for key in ('inward_volume_bounds_m3', 'outward_volume_bounds_m3'):
         pair = record[key]

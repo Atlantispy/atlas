@@ -14,6 +14,7 @@ import weakref
 import numpy as np
 
 from atlas_tectonics._validation import TectonicsError
+from atlas_tectonics.integration.resources import canonical_json
 from atlas_tectonics.integration.geometry import volume as V, volume_bounds as B
 from atlas_tectonics.integration.geometry import volume_overlap as O
 from . import exterior_mesh as E
@@ -106,7 +107,7 @@ def current_force_pose(sphere, funding, walls, *, max_operator_error, budget):
             operator_error_bound=_enc(error), requested_operator_error=_enc(goal),
             geometry='exact composed common rigid trajectory; rational representative with proved norm error',
             scope='current geometry only; independent plate rates are not advanced as a common trajectory')
-        encoded = json.dumps(record, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+        encoded = canonical_json(record)
         result = object.__new__(CurrentForcePose)
         for name, value in (('_record', encoded), ('_rotation', rotation), ('_error', error), ('_resource', budget)):
             object.__setattr__(result, name, value)

@@ -18,10 +18,7 @@ import numpy as np
 from . import volume as V
 from . import wall_measures as W
 from atlas_tectonics.integration.coupling.regional_inventory import _width
-
-
-def _json(value):
-    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+from atlas_tectonics.integration.resources import canonical_json as _json
 
 
 def _vector(value):

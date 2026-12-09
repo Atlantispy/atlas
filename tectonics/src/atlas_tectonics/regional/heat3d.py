@@ -9,7 +9,6 @@ temperatures lie on the physical face, half a cell from its centre.
 """
 from __future__ import annotations
 
-from concurrent.futures import CancelledError
 from contextlib import contextmanager
 import math
 import threading
@@ -21,7 +20,7 @@ from scipy.sparse.linalg import splu
 from atlas_tectonics._validation import TectonicsError, scalar, input_shape, snapshot
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from . import execution3d as mechanics3d
-from atlas_tectonics.integration.resources import select_budget
+from atlas_tectonics.integration.resources import check_event_or_callable, select_budget
 from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.integration.reuse import content_record
 from atlas_tectonics.mechanics.stokes_execution import _native_lease, _factored_scale
@@ -30,8 +29,7 @@ SIDES = ('x0', 'x1', 'y0', 'y1', 'z0', 'z1')
 
 
 def _cancel(cancel):
-    if cancel is not None and (cancel.is_set() if hasattr(cancel, 'is_set') else cancel()):
-        raise CancelledError('3D regional heat advance cancelled')
+    check_event_or_callable(cancel, '3D regional heat advance cancelled')
 
 
 def _field(value, shape, label, *, scalar_ok=False, positive=False):

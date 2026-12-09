@@ -7,8 +7,8 @@ plate/region ownership records. Existing stage-3 networks remain separate APIs.
 from __future__ import annotations
 
 from dataclasses import dataclass
-import hashlib
-import json
+
+from atlas_tectonics.integration.resources import json_sha256
 
 from atlas_tectonics.planet.coordinates import SphericalFrame
 from atlas_tectonics.planet.geometry import PlanarGeometry
@@ -84,8 +84,7 @@ class GeologicalDomain:
 
     @property
     def domain_id(self):
-        raw = json.dumps(self.descriptor(), sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
-        return hashlib.sha256(raw).hexdigest()
+        return json_sha256(self.descriptor())
 
 
 def restore_geological_domain(descriptor, geometries):

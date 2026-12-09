@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import asdict
-from concurrent.futures import CancelledError
 import hashlib
 import json
 import math
@@ -30,7 +29,12 @@ from . import multigrid3d as multigrid3d
 from . import solver_selection3d as selection3d
 from atlas_tectonics._validation import TectonicsError, scalar, frozen
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-from atlas_tectonics.integration.resources import select_budget
+from atlas_tectonics.integration.resources import (
+    canonical_json as _json,
+    check_event_or_callable,
+    json_sha256 as _hash,
+    select_budget,
+)
 from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 from atlas_tectonics.mechanics.stokes_execution import _native_lease, _factored_scale
@@ -43,22 +47,13 @@ _RHS_FLOOR = _TINY/(_EPS*_LINEAR_RTOL)
 
 
 def _cancel(cancel):
-    if cancel is not None and (cancel.is_set() if hasattr(cancel, 'is_set') else cancel()):
-        raise CancelledError('3D regional mechanics cancelled')
+    check_event_or_callable(cancel, '3D regional mechanics cancelled')
 
 
 def _name(value, label):
     if type(value) is not str or not value.strip() or len(value) > 512:
         raise TectonicsError(label+' must be a nonempty bounded identifier')
     return value
-
-
-def _json(value):
-    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
-
-
-def _hash(value):
-    return hashlib.sha256(_json(value)).hexdigest()
 
 
 def _array(value, shape, name, *, scalar_ok=False, positive=False):

@@ -8,7 +8,6 @@ Diagnostic workspace and exception ownership belong to the enclosing operation.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from contextlib import ExitStack, nullcontext
-import json
 import math
 import re
 import sys
@@ -16,7 +15,7 @@ import sys
 from atlas_tectonics.integration.geometry.volume_bounds import _Arena
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_shared.execution.budgets import _GrowingLease
-from atlas_tectonics.integration.resources import _retain_failure
+from atlas_tectonics.integration.resources import _retain_failure, canonical_json
 
 
 _ROW = frozenset(('voxel_index', 'source_chart_id', 'material_angular_velocity_rad_s',
@@ -235,8 +234,7 @@ class RoutingViews:
                     continue
                 _json_definition(value)
                 if self._intern:
-                    key = json.dumps(value, sort_keys=True, separators=(',', ':'),
-                                     allow_nan=False).encode('utf8')
+                    key = canonical_json(value)
                     shared = self._pool.get(key, pending.get(key))
                     if shared is None:
                         pending[key] = shared = value

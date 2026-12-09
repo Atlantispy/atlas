@@ -32,7 +32,7 @@ import sys
 import threading
 
 from atlas_shared.errors import AtlasError
-from atlas_tectonics.integration.resources import _retained_charge, _release_retained_charge
+from atlas_tectonics.integration.resources import _retained_charge, _release_retained_charge, check_event
 from atlas_tectonics.integration.resources import json_sha256 as digest
 from atlas_tectonics.integration.resources import canonical_json as canonical
 
@@ -485,9 +485,7 @@ def admit_historical_endpoint(store, *, root=None, historical_inputs=None, execu
     root = historical_root(root, historical_inputs=inputs)
 
     def check():
-        if cancel is not None and cancel.is_set():
-            from concurrent.futures import CancelledError
-            raise CancelledError('historical admission cancelled')
+        check_event(cancel, 'historical admission cancelled')
         guard.check(force=True)
     guardian_fence(guard, budget=budget, check=check)
     result = _admit(store, root=root, review=_fixed_review(inputs), historical_inputs=inputs,

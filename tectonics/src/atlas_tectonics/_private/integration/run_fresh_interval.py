@@ -61,6 +61,7 @@ from atlas_tectonics._private.integration import run_prepared_restart as RUN
 from atlas_tectonics._private.integration import start_gate as SG
 from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
 from atlas_tectonics._private.integration.interval_admission import admitted, protect_profile
+from atlas_tectonics.integration.resources import require_sha256
 from atlas_shared.machine import resources_monitor as MONITOR
 
 PROFILE_SCHEMA = 'atlas.fresh-interval-profile.v2'
@@ -1381,8 +1382,8 @@ def prior_saves(identities, families, *, sources, mode, open_proofs):
             '--prior-execution-identity and --prior-legacy-family are given together')
     require(mode == 'interval' and not open_proofs and diagnostic_tree(sources),
             'saves of an earlier build are read by a diagnostic interval run only, never in proof mode')
-    require(all(len(value) == 64 and not value.strip('0123456789abcdef') for value in identities),
-            '--prior-execution-identity is a SHA-256')
+    for value in identities:
+        require_sha256(value, FreshRefused, '--prior-execution-identity is a SHA-256')
     return {'prior_execution_identities': identities, 'prior_legacy_families': families}
 
 

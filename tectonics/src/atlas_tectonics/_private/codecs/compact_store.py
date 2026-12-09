@@ -9,13 +9,12 @@ packed array and checks the blob's content hash. Cancellation may leave reusable
 support snapshots; it never publishes a partial mesh root. No old snapshot is
 rewritten, deleted or promoted to scientific acceptance.
 """
-from concurrent.futures import CancelledError
 from hashlib import sha256
 import math
 
 import numpy as np
 
-from atlas_tectonics.integration.resources import _retained_charge, _release_retained_charge
+from atlas_tectonics.integration.resources import _retained_charge, _release_retained_charge, check_event
 from atlas_tectonics.codecs.storage import StoreError, _json
 from atlas_shared.execution.budgets import _workspace
 from atlas_tectonics._private.codecs.mesh_tables import CompactMesh, MAX_SUPPORT_BYTES
@@ -54,8 +53,7 @@ def descriptor_digest(description):
 
 
 def _cancel(token):
-    if token is not None and token.is_set():
-        raise CancelledError('compact mesh persistence cancelled')
+    check_event(token, 'compact mesh persistence cancelled')
 
 
 def _support_record(content, size):

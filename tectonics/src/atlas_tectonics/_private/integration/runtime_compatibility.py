@@ -15,6 +15,7 @@ from pathlib import Path
 from atlas_shared.errors import AtlasError
 from atlas_tectonics._private.integration import native_transfer as N
 from atlas_tectonics._private.integration.workflow_transfer import RuntimeCompatibilityAdmission
+from atlas_tectonics.integration.resources import canonical_json as canonical
 
 
 SCHEMA = 'atlas.reviewed-runtime-state-transfer.v1'
@@ -36,10 +37,6 @@ class RuntimeCompatibilityRefused(ValueError, AtlasError):
 def _require(condition, message):
     if not condition:
         raise RuntimeCompatibilityRefused(message)
-
-
-def canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
 
 
 def _digest(value):

@@ -20,10 +20,6 @@ PAYLOAD_SHA = '290d83c1afc94a0917078b01175d0f5aa3ee18edb8561d373a9d311de054accc'
 CHAIN_SHA = 'fd872d941b60e75f5e72caaa362753f353d3eaf97780dac0f937979816899256'
 
 
-def _canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
-
-
 def _pinned_stdout(path, expected_sha, arena):
     """Authenticate the delayed stdout read under the owning arena reservation."""
     path = Path(path)

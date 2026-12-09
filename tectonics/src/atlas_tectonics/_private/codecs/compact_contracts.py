@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 import json
 from typing import cast
-from atlas_tectonics.integration.resources import _sha256_pattern as _SHA256
+from atlas_tectonics.integration.resources import require_sha256
 
 
 SEGMENT_REF_SCHEMA = 'atlas.segment-ref.v1'
@@ -43,8 +43,7 @@ def _uint(value: object, name: str) -> None:
 
 
 def _sha(value: object, name: str) -> None:
-    if type(value) is not str or _SHA256.fullmatch(value) is None:
-        raise ContractError(name + ' must be a lowercase SHA-256 digest')
+    require_sha256(value, ContractError, name + ' must be a lowercase SHA-256 digest')
 
 
 def _schema(value: object, expected: str) -> None:

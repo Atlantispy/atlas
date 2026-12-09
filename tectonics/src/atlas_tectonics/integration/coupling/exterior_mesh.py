@@ -21,6 +21,7 @@ from atlas_tectonics.integration.geometry import volume_overlap as O
 from atlas_tectonics.integration.geometry import wall_measures as W
 from atlas_shared.exact.exact_arithmetic import reduced_fraction
 from atlas_tectonics.integration.geometry import collar_geometry as F
+from atlas_tectonics.integration.resources import canonical_json
 
 # Pose width (c): the stored deviation sum is an outward bound with a short dyadic
 # denominator, at most 2**-DEVIATION_STORED_BITS above the exact sum relative.
@@ -658,7 +659,7 @@ class ExteriorMesh:
         from atlas_tectonics.integration.coupling.regional_inventory import _width
         size = _width(record)
         with budget.reserve(65536+2*size, category='exterior-thermal-mesh-restore'):
-            encoded = json.dumps(record, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+            encoded = canonical_json(record)
             lease = budget.reserve(8192+4*len(encoded), category='exterior-thermal-mesh-retained')
             lease.__enter__()
             try:

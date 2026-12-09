@@ -23,6 +23,8 @@ from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from atlas_tectonics._private.codecs.mesh_tables import CompactMesh
 
+from atlas_tectonics.integration.resources import canonical_json
+
 
 class _Allocation:
     def __init__(self, budget, size, category):
@@ -163,7 +165,7 @@ def prepare_indexed_inputs(mesh, graph, transported, *, graph_id, funding_id,
         cell_ids=cell_ids, boundary=boundary,
         source_policy='already-booked-transport; zero added heat source',
         owner_origin_validated=False, may_advance=False)
-    raw_meta = json.dumps(meta, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+    raw_meta = canonical_json(meta)
     # Only exact output bytes plus bounded tuple/array-wrapper overhead survive
     # success. The original projection/constructor copy work does NOT survive.
     retained = _Allocation(budget, len(raw_meta)+sum(a.nbytes for a in arrays.values())+4096,

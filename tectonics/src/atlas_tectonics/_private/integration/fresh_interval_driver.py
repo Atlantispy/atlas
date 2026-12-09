@@ -30,6 +30,7 @@ import os
 from atlas_tectonics._private.integration.parallel.interface_worker_selection import ALE_CHILD_BYTES
 from atlas_shared.errors import AtlasError
 from atlas_tectonics._private.integration.runtime_checks import Checks
+from atlas_tectonics.integration.resources import json_sha256
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import asdict
 from fractions import Fraction as Q
@@ -294,8 +295,7 @@ def published_root(workflow, store, a):
     root = json.loads(workflow._root)
     return {'workflow_id': workflow.workflow_id, 'root_key': root['key'], 'kind': root['kind'],
             'sequence': root['sequence'], 'inspect': workflow.inspect(), 'producer_pid': os.getpid(),
-            'root_metadata_sha256': sha256(json.dumps(root, sort_keys=True, separators=(',', ':'),
-                                                      allow_nan=False).encode()).hexdigest(),
+            'root_metadata_sha256': json_sha256(root),
             'store_limits': asdict(store.limits), 'store_compression': asdict(store.compression),
             'execution_provenance': a.heat_execution.provenance,
             'preparation_ids': preparation_ids(a.case, a.owner)}
