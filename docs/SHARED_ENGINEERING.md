@@ -109,6 +109,7 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Solve an existing banded system | [`banded_solvers`](../tectonics/src/atlas_tectonics/_validation.py) |
 | Subtract using the supplied arithmetic or get binary64 quanta | [`_arithmetic_sub`](../tectonics/src/atlas_tectonics/_validation.py), [`_float_quanta`](../tectonics/src/atlas_tectonics/_validation.py) |
 | Compute a rational dot product | [`dot_exact`](../tectonics/src/atlas_tectonics/mechanics/_mimetic_enclosure.py) |
+| Hash a record and its ordered named arrays | [`named_array_record_id`](../tectonics/src/atlas_tectonics/_validation.py) |
 | Combine pressure interval operands | [`_add`](../tectonics/src/atlas_tectonics/mechanics/pressure_midpoint_values.py), [`_minus`](../tectonics/src/atlas_tectonics/mechanics/pressure_midpoint_values.py), [`_mul`](../tectonics/src/atlas_tectonics/mechanics/pressure_midpoint_values.py), [`_scale`](../tectonics/src/atlas_tectonics/mechanics/pressure_midpoint_values.py) |
 | Round a pressure interval outward to a dyadic grid | [`_dyadic_outward`](../tectonics/src/atlas_tectonics/mechanics/pressure_midpoint_values.py) |
 | Read edge, side or vertex topology | [`edge_count`](../tectonics/src/atlas_tectonics/plates/boundaries.py), [`vertex_count`](../tectonics/src/atlas_tectonics/plates/boundaries.py), [`edge_vertices`](../tectonics/src/atlas_tectonics/plates/boundaries.py), [`side_regions`](../tectonics/src/atlas_tectonics/plates/boundaries.py) |

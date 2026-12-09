@@ -34,7 +34,7 @@ from atlas_tectonics.integration.heat import _heat as _heat
 from . import _motion as _motion
 from . import _weakening as _weakening
 from . import evolution as _evolution
-from atlas_tectonics._validation import TectonicsError, frozen, input_shape, scalar, snapshot
+from atlas_tectonics._validation import named_array_record_id, TectonicsError, frozen, input_shape, scalar, snapshot
 from atlas_tectonics._validation import bounded_record
 from atlas_tectonics.materials.materials import MaterialState, _json, _name
 from atlas_tectonics.integration.resources import select_budget
@@ -278,12 +278,7 @@ def _digest(value, label='identity record'):
 
 
 def _identity(record, arrays):
-    """SHA-256 of canonical metadata, then each named array's descriptor and exact bytes."""
-    digest = hashlib.sha256(record)
-    for name, array in arrays:
-        digest.update(b'\0'+_json([name, array.dtype.str, list(array.shape)]))
-        digest.update(memoryview(array).cast('B'))
-    return digest.hexdigest()
+    return named_array_record_id(record, arrays, _json)
 
 
 def _spec(name, array):

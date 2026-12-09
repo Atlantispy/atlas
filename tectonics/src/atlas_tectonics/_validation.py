@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from atlas_shared.errors import AtlasError
+import hashlib
 import math
 import threading
 from typing import Any
@@ -15,6 +16,15 @@ FloatArray = NDArray[np.float64]
 
 class TectonicsError(ValueError, AtlasError):
     """Unsupported input, numerical range or mathematical configuration."""
+
+
+def named_array_record_id(record_bytes, arrays, encode):
+    """Hash the record and each named array in descriptor and C byte order."""
+    digest = hashlib.sha256(record_bytes)
+    for name, array in arrays:
+        digest.update(b'\0' + encode([name, array.dtype.str, list(array.shape)]))
+        digest.update(np.ascontiguousarray(array))
+    return digest.hexdigest()
 
 
 def scalar(value: Any, name: str, *, positive: bool = False,

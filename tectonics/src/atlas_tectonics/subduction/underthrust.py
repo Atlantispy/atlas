@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
-import hashlib
 import json
 import math
 import threading
@@ -35,13 +34,6 @@ MAX_INTERVALS = 256
 MAX_RECEIVERS = 64
 MAX_KNOTS = 64
 ROUND = float(128*np.finfo(float).eps)
-
-
-def _id(record, *buffers):
-    digest = hashlib.sha256(_json(content_record(record)))
-    for raw in buffers:
-        digest.update(b'\0'); digest.update(raw)
-    return digest.hexdigest()
 
 
 @dataclass(frozen=True, slots=True, init=False)

@@ -43,7 +43,7 @@ from types import MappingProxyType
 import numpy as np
 
 from atlas_tectonics.integration import state as _state
-from atlas_tectonics._validation import TectonicsError, frozen, read_array, scalar
+from atlas_tectonics._validation import named_array_record_id, TectonicsError, frozen, read_array, scalar
 from atlas_tectonics._validation import bounded_record
 from atlas_tectonics._validation import frozen_contiguous as _frozen
 from atlas_tectonics.planet.coordinates import SphericalFrame
@@ -95,12 +95,7 @@ class SphereError(TectonicsError):
 
 
 def _identity(record, arrays):
-    """SHA-256 of canonical metadata, then each named array's descriptor and exact bytes (as integration_state)."""
-    digest = hashlib.sha256(record)
-    for name, array in arrays:
-        digest.update(b'\0'+_json([name, array.dtype.str, list(array.shape)]))
-        digest.update(np.ascontiguousarray(array).tobytes())
-    return digest.hexdigest()
+    return named_array_record_id(record, arrays, _json)
 
 
 def _pack(records):

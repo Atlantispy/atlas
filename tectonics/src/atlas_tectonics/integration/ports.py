@@ -14,7 +14,6 @@ torque on a rigid plate is a boundary integral (integration_driving), so these a
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from dataclasses import dataclass, field
-import hashlib
 import math
 import sys
 from numbers import Real
@@ -23,7 +22,7 @@ import numpy as np
 
 from atlas_tectonics.integration.geometry import sphere as S
 from . import state as _state
-from atlas_tectonics._validation import TectonicsError, _replay_fsum
+from atlas_tectonics._validation import named_array_record_id, TectonicsError, _replay_fsum
 from atlas_tectonics._validation import frozen_contiguous as _frozen
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.integration.resources import check_event_or_callable
@@ -83,11 +82,7 @@ def plate_support_id(network_id, plate_ids):
 
 
 def _digest(record, arrays=()):
-    digest = hashlib.sha256(_json(record))
-    for name, array in arrays:
-        digest.update(b'\0'+_json([name, array.dtype.str, list(array.shape)]))
-        digest.update(np.ascontiguousarray(array).tobytes())
-    return digest.hexdigest()
+    return named_array_record_id(_json(record), arrays, _json)
 
 
 def _seconds(value, label):
