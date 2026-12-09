@@ -19,7 +19,7 @@ from time import perf_counter
 import sys
 from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
-    from atlas_tectonics._private.private_heat_finish_inventory_r1 import InventoryPlan
+    from atlas_tectonics._private.integration.heat.finish_inventory import InventoryPlan
 
 from atlas_tectonics._private import private_heat_finish_kernel_r3 as K
 from atlas_tectonics._private.integration.heat import correction_owned as C

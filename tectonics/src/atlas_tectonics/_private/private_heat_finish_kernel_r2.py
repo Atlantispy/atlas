@@ -22,7 +22,7 @@ import math
 from time import perf_counter
 import sys
 
-from atlas_tectonics._private import private_heat_finish_inventory_r1 as INVENTORY
+from atlas_tectonics._private.integration.heat import finish_inventory as INVENTORY
 from atlas_tectonics._private.integration.heat import decimal_sparse_core as OWNERS
 
 from atlas_tectonics._private.integration.heat import finish_arithmetic as A

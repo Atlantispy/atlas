@@ -25,7 +25,7 @@ from time import perf_counter
 import sys
 from typing import cast
 
-from atlas_tectonics._private import private_heat_finish_inventory_r2 as INVENTORY
+from atlas_tectonics._private.integration.heat import finish_inventory as INVENTORY
 from atlas_tectonics._private.integration.heat import public_float as PUBLIC
 from atlas_tectonics._private.integration.heat import decimal_sparse_core as OWNERS
 

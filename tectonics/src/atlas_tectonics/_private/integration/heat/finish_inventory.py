@@ -17,7 +17,6 @@ unbounded number of such views is not included in this finish-call inventory.
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
-from pathlib import Path
 import sys
 
 from atlas_tectonics._private.integration.heat import low_ledger_inventory as L
@@ -26,7 +25,8 @@ from atlas_tectonics._private.integration.heat import decimal_inventory as D
 from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
 from atlas_tectonics._private.integration.heat import endpoint_assembly as M
 
-HERE = Path(__file__).resolve().parent
+# 12 x 22,321 bytes: the source size of the former private_heat_finish_kernel_r1.py at 4b5a5b45.
+FIXED_FINISH_KERNEL_SOURCE_CHARS = 267_852
 UNIT = D.CONTAINER_UNIT
 ZERO, ONE, TWO = E.Shape(1, 1, True), E.Shape(1, 1, True), E.Shape(2, 1, True)
 PUBLIC = L.PUBLIC_BINARY64
@@ -427,7 +427,7 @@ def _scalar_storage(value, gmp, cancel):
     return 1
 
 
-def admit(stage, operands, *, budget, cancel=None):
+def _fixed_admit(stage, operands, *, budget, cancel=None):
     """Return an owned plan; reserve inventory before the named stage begins.
 
     All input objects already exist under caller/stage leases. Keep this
@@ -456,7 +456,7 @@ def admit(stage, operands, *, budget, cancel=None):
         elif stage == 'closed_guard':
             result = _closed(ar, operands)
         elif stage == 'issue':
-            fixed = 12*(HERE/'private_heat_finish_kernel_r1.py').stat().st_size
+            fixed = FIXED_FINISH_KERNEL_SOURCE_CHARS
             result = _issue(ar, operands, fixed)
         else:
             raise ValueError('Unknown fixed finisher resource stage')
@@ -473,6 +473,89 @@ def admit(stage, operands, *, budget, cancel=None):
         plan = InventoryPlan(inventory, stage, tuple(components),
             tuple((s.numerator, s.denominator) for s in cells),
             tuple((q.numerator, q.denominator) for _, _, q in faces), chars, history, certificates)
+        L._check(cancel)
+        return P.OwnedSolve(plan, workspace)
+    except BaseException:
+        workspace.__exit__(*sys.exc_info())
+        raise
+
+
+# Derived public-rounding contraction stage, reusing all frozen FINISH stages.
+#
+# No mathematical decision is made here. The new stage is admitted only after
+# the exact FCT endpoint is valid but its actual public conversion fails. All
+# earlier stage leases remain held. This stage funds whole-cell upper bounds
+# even though the numerical predicate selects only endpoint-failing cells.
+# The 64 scalar refinements retain history, not 64 rational state generations.
+# Installed Python/GMP accounting remains a policy, not an allocator/RSS proof.
+
+
+def _contraction(ar, d):
+    low, candidate, cap, bounds, alphas = [[_q(ar, v) for v in d[name]]
+        for name in ('low', 'candidate', 'cap', 'bounds', 'alphas')]
+    lo_faces, hi_faces = _faces(ar, d['low_faces']), _faces(ar, d['faces'])
+    difference = [ar.op('subtract', e, l) for e, l in zip(candidate, low, strict=True)]
+    energy = [ar.op('add', l, ar.op('multiply', THETA, delta))
+              for l, delta in zip(low, difference, strict=True)]
+    faces, changes = [], []
+    for left, right in zip(lo_faces, hi_faces, strict=True):
+        change = ar.op('subtract', right[2], left[2])
+        changes.append(change)
+        faces.append((left[0], left[1], ar.op('add', left[2], ar.op('multiply', THETA, change))))
+    corrected_alphas = [ar.op('multiply', THETA, alpha) for alpha in alphas]
+    for values in (low, candidate, energy):
+        _bound_work(ar, values, cap, bounds)
+    # The caller immediately verifies the new, theta-bearing exact ledger.
+    # Earlier full/signwise checks have smaller shapes and cannot fund this
+    # changed arithmetic merely because their arrays remain owned.
+    residual = _residual(ar, energy, faces, [ZERO]*len(low))
+    prior = _residual(ar, low, lo_faces, [ZERO]*len(low))
+    for current, previous in zip(residual, prior, strict=True):
+        ar.op('subtract', current, previous)
+    # Original/candidate/low/final public checks, an active predicate and its
+    # final all-cell check may overlap. Charge every cell, never guess k.
+    n, f = len(low), len(faces)
+    states = _slots(ar, difference+energy+changes+corrected_alphas+residual+prior+[q for _, _, q in faces], 4)
+    public = 12*n*ar.slot(PUBLIC)
+    # Six bounds dicts, failing indices/capacity references, selected and full
+    # arrays, two bracket endpoints, 66 retained decision records and theta
+    # values (denominators divide 2**64). No old generation is released here.
+    containers = UNIT*(128+36*n+20*f+66*6)
+    history = 70*ar.slot(THETA)
+    components = [('public_contraction_exact_local_generations', states),
+        ('public_contraction_actual_float_checks', public),
+        ('public_contraction_arrays_checks_and_64_step_history', containers+history)]
+    return components, energy, faces
+
+
+def admit(stage, operands, *, budget, cancel=None):
+    """Own a prospective plan; the fixed stages use _fixed_admit unchanged."""
+    if stage != 'public_rounding_contraction':
+        return _fixed_admit(stage, operands, budget=budget, cancel=cancel)
+    L._check(cancel)
+    gmp = L.A.exact_library()
+    from atlas_tectonics._private.integration.heat import gmp_resources as R
+    footprint, objects, _ = L._footprint(operands, gmp, cancel)
+    scalar = _scalar_storage(operands, gmp, cancel)
+    amount = L._size(R.native_workspace_allowance(8*max(1, scalar), 4)
+                      +UNIT*(objects+1))
+    workspace = R.OwnedWorkspace(budget, amount, category='heat-finish-contraction-metadata', cancelled=cancel)
+    workspace.__enter__()
+    try:
+        D._runtime(cancel)
+        ar = L.RationalGrowth(gmp, R, cancel)
+        components, cells, faces = _contraction(ar, operands)
+        components += [('scalar_native_fraction_work', ar.scalar_work(rational_slots=24))]
+        work = L._size(sum(value for _, value in components))
+        retained = L._size(work+UNIT*(objects+32))
+        inventory = M.DiagnosticInventory(max(1, footprint), work, retained,
+            'Derived conservative public-rounding contraction local growth and installed policy; '
+            'all old stages retained; not allocator/RSS or whole-method admission.')
+        inventory.total()
+        plan = InventoryPlan(inventory, stage, tuple(components),
+            tuple((s.numerator, s.denominator) for s in cells),
+            tuple((q.numerator, q.denominator) for _, _, q in faces),
+            search_history_entries=66, simultaneous_certificates=6)
         L._check(cancel)
         return P.OwnedSolve(plan, workspace)
     except BaseException:
