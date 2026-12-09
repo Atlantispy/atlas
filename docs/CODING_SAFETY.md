@@ -24,9 +24,8 @@ Historical export inventories, including the retired `optimisation/MANIFEST.json
 document rows in the Plan02, Plan22 gate and Plan40 pressure publication records,
 retain publication-time prose identities. They do not authenticate today's
 mutable explanations. Selected implementation payloads retain their actual
-constructor checks. The Plan04–Plan06 current-publication maps also cover prose;
-their public document digests and disclosed transformations follow edited
-documentation, while original-source pins and scientific receipts stay intact.
+constructor checks. Original-source pins and scientific receipts stay intact when
+documentation is edited.
 
 ## 1. Choose the route before reading the stack
 
@@ -68,13 +67,8 @@ are in the [archived revision](https://github.com/Atlantispy/atlas/tree/1542b8d7
 | --- | --- |
 | I02 common state, ledger, accepted clock or column workflow | `tectonics/tests/integration/test_i02_common_state.py`, `test_i02_evolution.py`, `test_i02_exchange.py`, `test_i02_clock.py`, `test_i02_persistence.py`, `test_i02_workflow.py`, `test_i02_joined.py`; `test_i02_persistence.py` also covers the finite-admission restoration path (`restored()`) and `test_i01_finite_admission.py` the rest of that tool; storage, resource-budget (`test_combined_resources.py`) and job-tool tests where their seams change |
 | I04 weakening, belt coverage/products or coupled feedback | `tectonics/tests/integration/test_i04_strength.py` and `test_i04_feedback.py` cover the actual reduced-belt and outer consumer. Retain the missing-upper-bracket-request parent failure and actual numerical negatives. Identify `solve_at`, `BeltTerm`, balance/Newton and `solve_line/resultant`; a route named `advance` or `advance_spatial` is not sufficient evidence. Real product/bulge and stored two-interval gaps remain explicit. |
-
 | I04 plate solve and regional gather/scatter | Inspect `test_i04_driving.py`, `test_i04_partition_sensitivity.py` and the retained external physical-order/Strength/regional qualification definitions on their actual source. Enter the existing `atlas_runtime.application_sources()` lease before fixture imports and keep it through teardown. Compare both matrix axes and mapped rates, forces, residual/work/error fields in physical plate rows and authored mode columns. Free one-exterior and later global/constrained/datum results have distinct actual source/control bindings; the maintenance control is unexecuted. None covers a two-exterior reversal or every current-pose/owned-heat route. |
 
-
-Run the dependency-bearing publication checks in a compatible environment with
-NumPy and psutil. Their absence checks do not suppress broken installations or
-other import errors. A dependency skip is not a passing publication check.
 
 For a future adapter simplification, require focused evidence for keyword-only
 arguments, closure/default handling, private recursion, non-mutation of parents,

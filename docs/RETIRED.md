@@ -12,7 +12,7 @@ Moves are in [SOURCE_MOVES.tsv](SOURCE_MOVES.tsv).
 | `engineering/` | `a7b0ec1b` (#111) | W12 kernel moved to `tectonics/tools/run/w12_{snapshot,executor,store}.py` | Retired engineering work trees |
 | `tectonics/evidence/` | `7ed5fe5f` (#111) | Archived at [`1542b8d7`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence) | Historical receipts and milestone verifiers |
 | `tectonics/optimisation/` | `2a28dd1e`, `10d2a9eb` (#111), then `c1fb8a77` to `594c02c2` | Archived at [`1542b8d7`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation) | Historical optimisation drivers, workbench and pending trees |
-| `tectonics/src/atlas_tectonics/integration/heat/exterior_heat.py` | `01778f62` (#101) | None | Unreferenced `_exact` helper left after `a61afc0d` removed the rest of the module |
+| `tectonics/src/atlas_tectonics/integration/heat/exterior_heat.py` | `01778f62` (#101) | None | Unreferenced `_exact` helper left after `a61afc0d` removed the rest of the module. No reference in git; a 9 Dec 2026 scan of the local development and run stores found it only inside self-contained snapshot copies, each carrying its own file |
 
 ## Kept on purpose
 
@@ -24,5 +24,5 @@ Moves are in [SOURCE_MOVES.tsv](SOURCE_MOVES.tsv).
   shims over the packaged `atlas_tectonics._fixtures.tests` modules. Widely imported by tests, and
   `tectonics/tools/check/check_i01_finite_admission.py` binds `i02_workflow_fixtures.py` in its digest list.
 - Legacy identifiers: `_H3_NAME = 'private_heat_compiled_dot_r1'` names the compiled module whose symbols
-  the Plan15 assembly policy in `functionals_parallel.py` pins; the `FRESH_MODULES` / `REQUIRED_MODULES`
-  keys index the `modules` table of external run profiles.
+  the Plan15 assembly policy in `functionals_parallel.py` pins; the `FRESH_MODULES` / `REQUIRED_MODULES` /
+  `COMPACT_MODULES` keys (`run_prepared_restart.py`) index the `modules` table of external run profiles.

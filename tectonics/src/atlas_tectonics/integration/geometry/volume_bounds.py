@@ -23,7 +23,7 @@ import weakref
 from atlas_shared.exact import accounting as _accounting
 from atlas_tectonics._exact_runtime import BACKEND
 from . import volume as V
-from .volume import NATIVE_RETAINED, _BOX_RINGS, _ScalarSum, _keep_bytes
+from .volume import _BOX_RINGS, _ScalarSum, _keep_bytes
 from . import volume_overlap as O
 from atlas_tectonics.integration.resources import select_budget, WorkBudget, _GrowingLease, _GrowingPredicateLease
 

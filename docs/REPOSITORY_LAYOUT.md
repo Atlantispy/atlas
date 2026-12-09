@@ -72,6 +72,11 @@ Every new module starts with this; tectonics moves to it in a later rename-only 
 Group by science stage, never by work-package number or revision. Tests mirror `src`, so a stage's focused
 tests sit in one folder.
 
+Keep each test module exactly one folder below `tests/` (`tests/<folder>/test_*.py`). `tectonics/verify.py` reads
+a registered slow test's module as the third part of its dotted ID; for a deeper module it would read
+the folder name instead, and the stale-entry check would no longer cover that test. `tests/integration/` therefore stays flat rather than split into subfolders; changing that
+needs the runner changed first.
+
 ## Moving files
 
 An unissued checkout uses `tectonics/src` and the same checkout's `shared/src`.
