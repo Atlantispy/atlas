@@ -1118,3 +1118,4 @@ tectonics/src/atlas_tectonics/_private/private_heat_functionals_kernel_r1.py	tec
 tectonics/src/atlas_tectonics/_private/private_heat_functionals_kernel_r5.py	tectonics/src/atlas_tectonics/_private/integration/heat/functionals_kernel_owned.py
 tectonics/src/atlas_tectonics/_private/private_heat_original_joined_r6.py	tectonics/src/atlas_tectonics/_private/integration/heat/prepared_joined_control.py
 tectonics/src/atlas_tectonics/_private/private_heat_original_joined_r8.py	tectonics/src/atlas_tectonics/_private/integration/heat/fresh_joined_control.py
+tectonics/src/atlas_tectonics/integration/geometry/filtered_predicates.py	shared/src/atlas_shared/exact/filtered_predicates.py

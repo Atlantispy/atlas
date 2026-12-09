@@ -106,7 +106,7 @@ class _Plane:
 
 
 # Certified sign filters never construct or return rounded geometry.
-from . import filtered_predicates as _filtered
+from atlas_shared.exact import filtered_predicates as _filtered
 from atlas_tectonics.integration.coupling.spatial_transport import _workspace as _filter_workspace
 
 # Performance routing only: every declined/unsupported case stays exact.

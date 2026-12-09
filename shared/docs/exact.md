@@ -24,11 +24,19 @@ few irrational steps in rigorous intervals and sizes the scratch memory a calcul
 - `keep_bytes(...)`: conservative retained-scratch estimate for exact rational sequences.
 - `keep_bytes_from_payload(...)`: the same estimate from a count and its summed payload bytes.
 
+[`filtered_predicates.py`](../src/atlas_shared/exact/filtered_predicates.py)
+
+- `orientation2d(p, q, r)`, `plane_side(coefficients, point)`: `1` or `-1` when a binary64 interval filter proves the sign, else `None` (zero is never decided here).
+- `plane_bounds(coefficients)`, `plane_side_from_bounds(bounds, point)`: the same plane test with the coefficient enclosures built once.
+- `ratio_bounds(numerator, denominator)`, `rational_bounds(value)`: binary64 lower and upper bounds of an exact ratio.
+- `FILTER_BYTES`: the constant workspace a caller reserves before entry.
+
 ## Callers
 
 - [`_exact_runtime.py`](../../tectonics/src/atlas_tectonics/_exact_runtime.py) makes the tectonics package's one backend selection.
 - [`q2_directed.py`](../../tectonics/src/atlas_tectonics/integration/coupling/q2_directed.py) uses `DecimalIntervals`;
   [`gmp_resources.py`](../../tectonics/src/atlas_tectonics/_private/integration/heat/gmp_resources.py) uses the accounting.
+- [`exact_gmp.py`](../../tectonics/src/atlas_tectonics/integration/geometry/exact_gmp.py) tries the filtered predicates before its exact clip signs.
 
 ## Invariants and limits
 
@@ -41,4 +49,8 @@ few irrational steps in rigorous intervals and sizes the scratch memory a calcul
   parent's runtime record.
 - `DecimalIntervals.div` refuses a divisor interval containing zero and `sqrt` refuses a lower
   bound at or below zero, raising the configured branch error.
-- `accounting.py` uses the standard library only; `decimal_intervals.py` adds only `atlas_shared.errors`.
+- A filtered predicate returns a sign only when its enclosure proves it, and never returns or stores
+  a rounded coordinate; `None` means the caller computes the exact sign. It needs IEEE binary64
+  with gradual underflow and declines otherwise.
+- `accounting.py` and `filtered_predicates.py` use the standard library only; `decimal_intervals.py`
+  adds only `atlas_shared.errors`.

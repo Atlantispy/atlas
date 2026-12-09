@@ -11,9 +11,6 @@ import math
 import struct
 import sys
 
-from atlas_tectonics._exact_runtime import selected
-
-_library = selected.library()
 FILTER_BYTES = 32768
 _INF = float('inf')
 _TINY = math.ulp(0.0)
