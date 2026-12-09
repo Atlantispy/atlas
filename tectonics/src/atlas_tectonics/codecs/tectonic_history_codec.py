@@ -22,7 +22,7 @@ from atlas_tectonics.integration.resources import WorkBudget, MemoryLimitError, 
 from atlas_tectonics.integration.resources import check_event_or_callable
 from atlas_tectonics.integration.resources import record_id
 from atlas_tectonics.regional.stokes import boundary_coordinates
-from atlas_tectonics.subduction.underthrust import UnderthrustState, UnderthrustInterface, MAX_PARCELS, MAX_RECEIVERS, _id as _under_id
+from atlas_tectonics.subduction.underthrust import UnderthrustState, UnderthrustInterface, MAX_PARCELS, MAX_RECEIVERS
 from atlas_tectonics.integration.workflows.prescribed_support_workflow import _id as _w04_id
 from atlas_tectonics.integration.reuse import content_record
 

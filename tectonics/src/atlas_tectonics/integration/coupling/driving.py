@@ -46,7 +46,7 @@ from atlas_tectonics.integration.geometry import sphere as S
 from atlas_tectonics.integration import state as _state
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics._validation import finite_array
-from atlas_tectonics._validation import frozen_contiguous
+from atlas_tectonics._validation import frozen_contiguous, named_array_record_id
 from atlas_tectonics.integration.geometry.junction_paths import exponential
 from atlas_tectonics.materials.materials import _json, _name
 
@@ -942,10 +942,8 @@ def balance(network, forcing, *, support=None, columns_port=None, datum=None, wa
     if radial_record is not None:
         record['radial_pressure'] = radial_record
     arrays = [('omega', frozen_contiguous(omega, float))]+[('term.'+k, frozen_contiguous(v, float)) for k, v in sorted(terms.items())]
-    digest = hashlib.sha256(_json(_without(dict(record, schema=SCHEMA, method=METHOD, route=ROUTE), BALANCE_EFFORT)))
-    for name, array in arrays:
-        digest.update(b'\0'+_json([name, array.dtype.str, list(array.shape)]))
-        digest.update(array.tobytes())
+    identity_record = _without(dict(record, schema=SCHEMA, method=METHOD, route=ROUTE), BALANCE_EFFORT)
+    balance_id = named_array_record_id(_json(identity_record), arrays, _json)
     return _state._issue(Balance, network_id=network.network_id, network_time_s=float(network.time_s),
                          parent_state_id=parent_state_id, interval=interval,
                          prepared_id=prepared.prepared_id, forcing_id=forcing.forcing_id,
@@ -960,7 +958,7 @@ def balance(network, forcing, *, support=None, columns_port=None, datum=None, wa
                          net_rotation_rad_s=frozen_contiguous(net, float), residual=residual, power=MappingProxyType(power),
                          partition_motion=tuple(motion), evaluation=EVALUATIONS[evaluation],
                          omitted=tuple(sorted(forcing.omitted)), trace_partition=TRACE_PARTITION,
-                         balance_id=digest.hexdigest(), endpoint_state_id=endpoint_state_id,
+                         balance_id=balance_id, endpoint_state_id=endpoint_state_id,
                          belt=None if belt is None else MappingProxyType(belt), cell_mean_points=cell_mean,
                          partition_motion_evaluation=partition_evaluation,
                          radial_pressure=None if radial_record is None else MappingProxyType(radial_record))

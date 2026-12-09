@@ -59,7 +59,7 @@ from . import state as _state
 from atlas_tectonics.integration.geometry import junction_paths as _paths
 from atlas_tectonics.integration.geometry.junction_paths import JunctionPath
 from atlas_tectonics._validation import TectonicsError, read_array, scalar
-from atlas_tectonics._validation import bounded_record
+from atlas_tectonics._validation import bounded_record, named_array_record_id
 from atlas_tectonics.planet.geometry import _check_cancel, _limits
 from atlas_tectonics.integration.ledger import EXACT_LIMIT, ExchangeRefused, LedgerError, Transfer, _exact_text
 from atlas_tectonics.integration.geometry.sphere import (ATTACHMENT_BAND_RAD, RELATIVE_TOLERANCE, RIDGE, SIDES, TRANSFORM, TRENCH, Boundary,
@@ -2961,11 +2961,8 @@ def _map(parent, moved, endpoint, motion, rows, mesh_rows):
                          moved_geometry_id=record['moved_geometry_id'],
                          endpoint_geometry_id=record['endpoint_geometry_id'], motion_id=motion.motion_id, map_id='',
                          _motion=rows, _mesh=mesh_rows, _added=added)
-    digest = hashlib.sha256(_json(record))
-    for name, array in sorted(item.arrays().items()):
-        digest.update(b'\0'+_json([name, array.dtype.str, list(array.shape)]))
-        digest.update(array.tobytes())
-    object.__setattr__(item, 'map_id', digest.hexdigest())
+    map_id = named_array_record_id(_json(record), sorted(item.arrays().items()), _json)
+    object.__setattr__(item, 'map_id', map_id)
     return item
 
 

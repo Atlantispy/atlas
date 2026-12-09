@@ -19,7 +19,9 @@ class TectonicsError(ValueError, AtlasError):
 
 
 def named_array_record_id(record_bytes, arrays, encode):
-    """Hash the record and each named array in descriptor and C byte order."""
+    """SHA-256 of record_bytes followed, for each array, by NUL, encoded
+    [name, dtype.str, shape], and the array's C-order bytes.
+    """
     digest = hashlib.sha256(record_bytes)
     for name, array in arrays:
         digest.update(b'\0' + encode([name, array.dtype.str, list(array.shape)]))
