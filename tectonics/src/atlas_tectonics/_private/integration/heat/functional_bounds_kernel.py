@@ -9,8 +9,8 @@ close. No geometry/support/native/whole-method admission is implied.
 """
 import sys
 
-from atlas_tectonics._private import private_heat_certification_kernel_r1 as K
-from atlas_tectonics._private import private_heat_certification_kernel_r3 as CERT
+from atlas_tectonics._private.integration.heat import certification_kernel as K
+from atlas_tectonics._private.integration.heat import certification_kernel as CERT
 from atlas_tectonics._private.integration.heat import certification_resources as I
 from atlas_tectonics._private.integration.heat import exact_growth as E
 from atlas_tectonics._private.integration.heat import rank_resources as RANK

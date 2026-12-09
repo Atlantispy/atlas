@@ -1,13 +1,13 @@
 """Compiled batches of the heat certificate's directed interval dot (H3, WP24).
 
-New private heat helper, used only by private_heat_certification_kernel_r1 after the H3
+New private heat helper, used only by certification_kernel after the H3
 transform, which hashes this file and executes exactly the bytes it hashed. No new
 software: numba 0.65.1 / llvmlite 0.47.0 are already pinned runtime dependencies
 (atlas_tectonics.regional_multigrid3d), and the MPFR called here is the DLL gmpy2 2.3.2
 itself loaded from gmpy2.libs (checked by module handle).
 
 pair_dots(x_rows, y_rows, down, up) returns [[dot(x, y) for y in y_rows] for x in x_rows]
-with the values of private_heat_certification_kernel_r1.Arithmetic(precision).dot:
+with the values of certification_kernel.Arithmetic(precision).dot:
   mul(a, b) = (min(RD(x*y) for x in a for y in b), max(RU(x*y) for x in a for y in b)),
               min/max keeping the FIRST of equal values (Python builtins);
   dot(a, b) = add() fold of mul() from (+0, +0): RD for the low, RU for the high bound.
@@ -380,7 +380,7 @@ def _compiled(function, *args):
 
 
 def _r1_dot(x, y, down, up, zero):
-    """private_heat_certification_kernel_r1.Arithmetic.dot without check(), for the self-test."""
+    """certification_kernel.Arithmetic.dot without check(), for the self-test."""
     value = (zero, zero)
     for a, b in zip(x, y, strict=True):
         product = (min(down.mul(u, v) for u in a for v in b), max(up.mul(u, v) for u in a for v in b))

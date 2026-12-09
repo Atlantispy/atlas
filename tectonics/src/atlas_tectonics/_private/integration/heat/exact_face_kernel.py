@@ -17,7 +17,7 @@ support, observation creation or prior rectangular-rank admission is claimed.
 from hashlib import sha256
 import sys
 
-from atlas_tectonics._private import private_heat_certification_kernel_r1 as K
+from atlas_tectonics._private.integration.heat import certification_kernel as K
 from atlas_tectonics._private.integration.heat import certification_resources as INVENTORY
 from atlas_tectonics._private.integration.heat import exact_growth as GROWTH
 from atlas_tectonics._private.integration.heat import exact_functional_kernel as SOLVE

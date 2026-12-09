@@ -20,7 +20,7 @@ from atlas_tectonics._private.integration.heat import finish_arithmetic as A
 from atlas_tectonics._private.integration.heat import finish_issue_owned as FI
 from atlas_tectonics._private.integration.heat import gmp_resources as GMP
 from atlas_tectonics._private.integration.heat import projection_numerics as PN
-from atlas_tectonics._private import private_heat_certification_kernel_r1 as K
+from atlas_tectonics._private.integration.heat import certification_kernel as K
 from atlas_tectonics._private import private_heat_finish_kernel_r3 as FK
 
 G = A.exact_library()

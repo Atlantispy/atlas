@@ -2234,7 +2234,7 @@ def _assembly_failure(error, partial):
 
 def _candidate_heat_route():
     """Observe only existing H3 state; capture once, retain raw evidence on refusal."""
-    kernel = sys.modules.get('atlas_tectonics._private.private_heat_certification_kernel_r1')
+    kernel = sys.modules.get('atlas_tectonics._private.integration.heat.certification_kernel')
     if kernel is None or not getattr(kernel, '_h3_route', None):
         return dict(route='NOT_OBSERVED', build=None)
     module, _ = kernel._h3_route[0]

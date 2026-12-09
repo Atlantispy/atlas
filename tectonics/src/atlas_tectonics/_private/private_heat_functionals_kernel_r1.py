@@ -16,7 +16,7 @@ from operator import index
 import sys
 from time import perf_counter
 
-from atlas_tectonics._private import private_heat_certification_kernel_r1 as K
+from atlas_tectonics._private.integration.heat import certification_kernel as K
 
 G = K.G
 EXPONENTS = [(a, b, d-a-b) for d in range(4) for a in range(d+1) for b in range(d-a+1)]

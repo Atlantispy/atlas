@@ -11,7 +11,7 @@ from concurrent.futures import CancelledError
 import sys
 from time import perf_counter
 
-from atlas_tectonics._private import private_heat_certification_kernel_r1 as K
+from atlas_tectonics._private.integration.heat import certification_kernel as K
 from atlas_tectonics._private.integration.heat import certification_resources as INVENTORY
 from atlas_tectonics._private.integration.heat import exact_growth as GROWTH
 from atlas_tectonics._private.integration.heat import decimal_sparse_core as P

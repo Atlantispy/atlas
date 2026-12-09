@@ -1092,3 +1092,5 @@ tectonics/src/atlas_tectonics/_private/private_heat_decimal_sparse_core_r1.py	te
 tectonics/src/atlas_tectonics/_private/private_heat_decimal_sparse_core_r2.py	tectonics/src/atlas_tectonics/_private/integration/heat/mpfr_sparse_core.py
 tectonics/src/atlas_tectonics/_private/private_heat_low_solver_kernel_r5.py	tectonics/src/atlas_tectonics/_private/integration/heat/low_solver_kernel.py
 tectonics/src/atlas_tectonics/_private/private_heat_low_solver_kernel_r2.py	docs/RETIRED.md
+tectonics/src/atlas_tectonics/_private/private_heat_certification_kernel_r1.py	tectonics/src/atlas_tectonics/_private/integration/heat/certification_kernel.py
+tectonics/src/atlas_tectonics/_private/private_heat_certification_kernel_r3.py	tectonics/src/atlas_tectonics/_private/integration/heat/certification_kernel.py
