@@ -9,22 +9,26 @@ from pathlib import Path as _Path
 
 if _util.find_spec('atlas_shared') is None:  # checkout and desktop payload both hold shared/src beside tectonics/
     _sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / 'shared' / 'src'))
-# tectonics/pyproject.toml is the one version source. Beside src (checkout, unpacked sdist, desktop
-# payload) read it directly, so a stale installed wheel never shadows the tree; else use wheel metadata.
-# A pyproject.toml beside src that names another project is not ours.
+# tectonics/pyproject.toml is the one version source. A src layout (checkout, unpacked sdist, desktop
+# payload) must carry its own manifest: another installed wheel's metadata would mislabel this tree's
+# execution identity. Only an installed layout reads wheel metadata.
 _here = _Path(__file__).resolve()
-_project = {}
-if len(_here.parents) > 2 and _here.parents[1].name == 'src' and (_here.parents[2] / 'pyproject.toml').is_file():
+if len(_here.parents) > 2 and _here.parents[1].name == 'src':
     import tomllib as _tomllib
-    _project = _tomllib.loads((_here.parents[2] / 'pyproject.toml').read_text(encoding='utf-8')).get('project', {})
-    del _tomllib
-if _project.get('name') == 'atlas-tectonics' and 'version' in _project:
+    _manifest = _here.parents[2] / 'pyproject.toml'
+    try:
+        _project = _tomllib.loads(_manifest.read_text(encoding='utf-8')).get('project', {})
+    except OSError:
+        _project = {}
+    if _project.get('name') != 'atlas-tectonics' or 'version' not in _project:
+        raise ImportError(f'atlas_tectonics source tree needs its own atlas-tectonics pyproject.toml at {_manifest}')
     __version__ = _project['version']
+    del _tomllib, _manifest, _project
 else:
     from importlib.metadata import version as _dist_version
     __version__ = _dist_version('atlas-tectonics')
     del _dist_version
-del _util, _sys, _Path, _here, _project
+del _util, _sys, _Path, _here
 
 from ._validation import TectonicsError
 from atlas_tectonics.planet.parameters import FlexureParameters, PeriodicGrid1D, ThermalParameters, PlateCoolingParameters, identity
