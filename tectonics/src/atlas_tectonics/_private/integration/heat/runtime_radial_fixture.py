@@ -6,6 +6,8 @@ from fractions import Fraction as Q
 
 import gzip
 
+import math
+
 import json
 
 import numpy as np
@@ -95,7 +97,12 @@ def differential_fixture_for_world(world, *, budget=None, reference_pa=0., press
                                    material_quadrature=False):
     """The fixture's preparation on a validated seeded world instead of the fixed radial-differential source."""
     budget = WorkBudget(256 << 20) if budget is None else budget
-    source, layout = F.seeded_physical_source(world, budget)
+    with F.seeded_physical_source(world, budget, alpha_per_k=.02) as (source, layout):
+        yield from _seeded_fixture(world, source, layout, budget=budget, reference_pa=reference_pa,
+                                   pressure_space=pressure_space, material_quadrature=material_quadrature)
+
+
+def _seeded_fixture(world, source, layout, **options):
     control = ForceControl('seeded-coaxial' if world['plate_count'] == 3 else 'seeded-transform',
                            layout.pop('control_plates'), layout.pop('control_shell'))
     radius, (top, bottom) = Q(world['radius_m']), map(Q, world['depth_range_m'])
@@ -106,9 +113,14 @@ def differential_fixture_for_world(world, *, budget=None, reference_pa=0., press
         measure_policy_widths=dict(max_initial_width_m3=shell/1000, max_l1_material_error_m3=shell/100,
                                    max_l1_rebase_m3=shell/1000),
         radial_layer=(world['radius_m'], *world['depth_range_m']),
-        radial_datum=(world['radius_m'], world['radius_m']-world['depth_range_m'][1]))
-    yield from _build_differential_fixture(list(source), budget=budget, reference_pa=reference_pa,
-        pressure_space=pressure_space, material_quadrature=material_quadrature, seeded=seeded, **layout)
+        radial_datum=(world['radius_m'], _below(radius-bottom)))
+    yield from _build_differential_fixture(list(source), seeded=seeded, **options, **layout)
+
+
+def _below(value):
+    """The largest binary64 not above ``value``: the support sphere must not reach into the shell."""
+    rounded = float(value)
+    return rounded if Q(rounded) <= value else math.nextafter(rounded, -math.inf)
 
 
 def _build_differential_fixture(original, *, budget, reference_pa, pressure_space, material_quadrature,
@@ -118,9 +130,10 @@ def _build_differential_fixture(original, *, budget, reference_pa, pressure_spac
     nx, ny, nz = cells
     top, bottom = depth_range_m
     sphere, moving = original[:2]
-    records = tuple(replace(c, sublayers=tuple(replace(layer, alpha_per_k=.02)
-                    for layer in c.sublayers)) for c in moving.cohorts)
-    original[1] = M.declare_moving(sphere, records, enthalpy_reference_k=1., budget=budget)
+    if seeded is None:  # the legacy source declares its cohorts at alpha 0; a seeded source is built at .02
+        records = tuple(replace(c, sublayers=tuple(replace(layer, alpha_per_k=.02)
+                        for layer in c.sublayers)) for c in moving.cohorts)
+        original[1] = M.declare_moving(sphere, records, enthalpy_reference_k=1., budget=budget)
     source = tuple(original)
     volume_map = F.physical_map(source, budget, cells=cells)
     law = CreepLaw((dict(a=.5, n=1., energy_j_mol=1., volume_m3_mol=0., grain_exponent=0.),),

@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from fractions import Fraction
 import math
 
@@ -69,7 +70,7 @@ def _sector_spans(sites):
     pole /= np.linalg.norm(pole)
     if pole @ s[0] < 0:
         pole = -pole
-    east = np.cross(pole, s[0] if abs(pole @ s[0]) < .9 else (1., 0., 0.))
+    east = np.cross(pole, s[0] if abs(pole @ s[0]) < .9 else np.eye(3)[int(np.argmin(np.abs(pole)))])
     east /= np.linalg.norm(east)
     north = np.cross(pole, east)
     # The sites are equidistant from the triple point, so each boundary meridian bisects two site azimuths.
@@ -97,10 +98,10 @@ def _three_plate_network(atlas, radius):
     k = max(range(3), key=lambda k: (min(widths[order[k]], widths[order[(k+1) % 3]]), -k))
     left, right, far = order[k], order[(k+1) % 3], order[(k+2) % 3]
     lw, rw = widths[left], widths[right]
-    meridians = _panels(-lw, 0.) + _panels(0., rw) + _panels(rw, 360.-lw)
-    owners = ([ids[left]]*len(_panels(-lw, 0.)) + [ids[right]]*len(_panels(0., rw))
-              + [ids[far]]*len(_panels(rw, 360.-lw)))
-    trench, transform = len(_panels(-lw, 0.)), len(_panels(-lw, 0.)) + len(_panels(0., rw))
+    west, east, rest = _panels(-lw, 0.), _panels(0., rw), _panels(rw, 360.-lw)
+    meridians = west + east + rest
+    owners = [ids[left]]*len(west) + [ids[right]]*len(east) + [ids[far]]*len(rest)
+    trench, transform = len(west), len(west) + len(east)
     kinds = {0: dict(kind=S.RIDGE, accretion_fraction=.5), trench: dict(kind=S.TRENCH, subducting_side='left'),
              transform: dict(kind=S.TRANSFORM)}
     network = F.sector_world(longitudes_deg=tuple(meridians), latitudes_deg=_BOX_LATITUDES, plates=tuple(owners),
@@ -134,17 +135,24 @@ def _two_plate_network(atlas, radius):
     return network, ('f_s_box', 'f_n_box'), (south_id, north_id), (north_id, south_id), d(20.)
 
 
-def seeded_physical_source(world, budget):
+@contextmanager
+def seeded_physical_source(world, budget, *, alpha_per_k=0.):
     """The fixture's source tuple for a validated seeded ``world``, after the checks that need the generated world.
 
-    Returns ``(source, layout)``: ``source`` has ``physical_source``'s shape, and ``layout`` carries the grid,
+    Yields ``(source, layout)``: ``source`` has ``physical_source``'s shape, and ``layout`` carries the grid,
     radius, depths, the two plates either side of the box (west/south first), the reservoir depth, and the
-    plates and shell geometry its ForceControl names.
+    plates and shell geometry its ForceControl names. The cell-source mapping stays charged to ``budget`` while
+    the context is open. ``alpha_per_k`` is the cohorts' declared expansivity (the producer's is .02).
     """
     radius, plates = world['radius_m'], world['plate_count']
     top, bottom = world['depth_range_m']
     lx, ly, lz = world['lengths_m']
     nx, ny, nz = world['collar_cells']
+    if (nx if plates == 3 else ny) % 2:
+        raise SeededWorldRefused('collar_cells across the plate boundary must be even: each cell is funded from one '
+                                 'surface patch, so a cell straddling the boundary cannot be funded correctly')
+    if float(radius - bottom) >= radius:
+        raise SeededWorldRefused('depth_range_m bottom is too small to resolve at this radius in binary64')
     try:
         atlas = generate_planetary_partition(SphericalFrame(radius, 'seeded-world-frame'),
                                              PlanetPartitionSettings(plates, world['seed']), budget=budget)
@@ -159,9 +167,12 @@ def seeded_physical_source(world, budget):
                                  f'narrower than the collar box half-span ({half:.6g} rad); reduce lengths_m or choose another seed')
     if not math.asin(min(1., (along/2)/(radius-bottom))) < math.radians(20.):
         raise SeededWorldRefused('the collar box is wider than its 40-degree panel; reduce lengths_m')
-    oz = -(top+bottom)/2 - lz/2
-    reserve = Fraction(lz)/nz/4  # r3 section 3: the seeded basal reservoir depth, used for construction too
-    if not (oz - float(reserve) > -bottom and math.hypot(radius+oz+lz, lx/2, ly/2) < radius-top):
+    origin = (-lx/2, -ly/2, -(top+bottom)/2 - lz/2)
+    # Checked exactly on the binary64 box the volume map builds (it converts lengths and origin to float).
+    r, t_, b_ = map(Fraction, (radius, top, bottom))
+    (ox, oy, oz), qy, qz = map(Fraction, origin), Fraction(ly), Fraction(lz)
+    reserve = qz/nz/4  # r3 section 3: the seeded basal reservoir depth, used for construction too
+    if not (oz - reserve > -b_ and (r+oz+qz)**2 + ox**2 + oy**2 < (r-t_)**2):
         raise SeededWorldRefused('the collar box and its basal reservoir do not fit inside the radial shell')
     shell = V.RadialLayer(radius, top, bottom, budget=budget)
     factor = shell.volume_per_area_m
@@ -172,7 +183,7 @@ def seeded_physical_source(world, budget):
     records = []
     for cohort in material.cohorts:
         temperature = 1.25 if cohort.cohort_id == 'inherited-'+pair[0] else 1.75
-        layer = M.Sublayer('synthetic', 'crust', bottom-top, density, 0., .1, 1., 0., temperature,
+        layer = M.Sublayer('synthetic', 'crust', bottom-top, density, alpha_per_k, .1, 1., 0., temperature,
                            temperature, 'test:constant-creep', 0.)
         records.append(M.CohortRecord(cohort.cohort_id, 'test:physical-profile', 'test:thermal', (layer,),
             1., None, None, (.3,), M.BondRecord(cohort.cohort_id, False, 'UNKNOWN'),
@@ -180,12 +191,12 @@ def seeded_physical_source(world, budget):
     moving = M.declare_moving(sphere, tuple(records), enthalpy_reference_k=1., budget=budget)
     footprint = B.Footprint('test:regional-owner', faces, 0., 0., 0., top, bottom, '3d')
     patches = {p.face_id: p for p in sphere.material.support.patches}
-    origin = (-lx/2, -ly/2, oz)
     split = (lambda i, j: (i+.5)*lx/nx - lx/2 < 0) if plates == 3 else (lambda i, j: (j+.5)*ly/ny - ly/2 < 0)
     # Cells are ordered x, then y, then z; each takes the face on its own side of the boundary.
-    sources = tuple((patches[faces[0 if split(i, j) else 1]].patch_id, 0)
-                    for i in range(nx) for j in range(ny) for _ in range(nz))
-    layout = dict(cells=(nx, ny, nz), radius_m=radius, depth_range_m=(top, bottom), plate_ids=pair,
-                  reservoir_depth_m=reserve, control_plates=control_plates,
-                  control_shell=(radius, top, bottom, ly, radius+oz, radius+oz+lz))
-    return (sphere, moving, footprint, sources, (lx, ly, lz), origin), layout
+    with budget.reserve(4096 + 128*nx*ny*nz, category='seeded-cell-sources'):
+        sources = tuple((patches[faces[0 if split(i, j) else 1]].patch_id, 0)
+                        for i in range(nx) for j in range(ny) for _ in range(nz))
+        layout = dict(cells=(nx, ny, nz), radius_m=radius, depth_range_m=(top, bottom), plate_ids=pair,
+                      reservoir_depth_m=reserve, control_plates=control_plates,
+                      control_shell=(r, t_, b_, qy, r+oz, r+oz+qz))
+        yield (sphere, moving, footprint, sources, (lx, ly, lz), origin), layout

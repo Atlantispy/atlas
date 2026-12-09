@@ -15,20 +15,22 @@ import sys
 
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_shared.execution.world_spec import WorldSpecError, is_seeded, validate_world_spec
+from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics._private.regional import runtime_regional_source as F
 
 
 def world_preflight(raw, budget=None):
-    """The checked world's observed geometry; raises WorldSpecError or SeededWorldRefused."""
+    """The checked world's observed geometry; raises WorldSpecError, SeededWorldRefused or a TectonicsError."""
     world = validate_world_spec(raw)
     if not is_seeded(world):
         raise WorldSpecError('preflight checks a seeded world; the fixture needs none')
     budget = WorkBudget(256 << 20) if budget is None else budget
-    source, layout = F.seeded_physical_source(world, budget)
-    volume_map = F.physical_map(source, budget, cells=layout['cells'])
-    return dict(world=world, spherical_faces=len(source[0].network.face_ids), footprint_faces=list(source[2].face_ids),
-                box_plates=list(layout['plate_ids']), collar_cells=list(layout['cells']),
-                mapped_cells=len(volume_map.record()['cell_sources']))
+    with F.seeded_physical_source(world, budget) as (source, layout):
+        volume_map = F.physical_map(source, budget, cells=layout['cells'])
+        return dict(world=world, spherical_faces=len(source[0].network.face_ids),
+                    footprint_faces=list(source[2].face_ids),
+                    box_plates=list(layout['plate_ids']), collar_cells=list(layout['cells']),
+                    mapped_cells=len(volume_map.record()['cell_sources']))
 
 
 def main(argv=None):
@@ -39,7 +41,7 @@ def main(argv=None):
         raw = json.load(stream)
     try:
         report = dict(status='PASS', **world_preflight(raw))
-    except (WorldSpecError, F.SeededWorldRefused) as error:
+    except (WorldSpecError, F.SeededWorldRefused, TectonicsError) as error:
         print(json.dumps(dict(status='REFUSED', reason=str(error)), sort_keys=True))
         return 2
     print(json.dumps(report, sort_keys=True))

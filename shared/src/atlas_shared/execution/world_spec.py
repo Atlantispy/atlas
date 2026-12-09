@@ -4,6 +4,7 @@ Pure and standard-library only: run preparation calls it before it creates a sav
 profile reader calls it again on the pinned profile. Generating the world and checking its geometry happen later,
 inside the tectonics source, before any mechanics run.
 """
+from fractions import Fraction
 from math import isfinite
 
 from atlas_shared.errors import AtlasError
@@ -27,7 +28,10 @@ def _require(condition, message):
 
 
 def _number(value):
-    return type(value) in (int, float) and isfinite(value)
+    try:
+        return type(value) in (int, float) and isfinite(value)
+    except OverflowError:  # a JSON integer beyond binary64
+        return False
 
 
 def validate_world_spec(raw):
@@ -40,6 +44,7 @@ def validate_world_spec(raw):
         return dict(FIXTURE)
     _require(type(raw) is dict, 'the world block must be an object')
     kind = raw.get('kind')
+    _require(kind != 'fixture', f"the only fixture world is {FIXTURE}")
     _require(kind != 'seeded-plate-layout', 'seeded-plate-layout worlds are not supported yet')
     _require(kind == SEEDED, f"world kind must be 'fixture' or '{SEEDED}'")
     keys = set(raw)
@@ -54,10 +59,11 @@ def validate_world_spec(raw):
              f'a {plates}-plate world needs boundary_classification_rule {RULES[plates]!r}')
     _require(type(cells) is list and len(cells) == 3 and all(type(n) is int and n > 0 for n in cells),
              'collar_cells must be three positive integers')
-    lengths = raw.get('lengths_m', [0.1 * radius] * 3)
+    # Defaults are each rounded once from the exact fraction of the radius, so they stay plain JSON numbers.
+    lengths = raw.get('lengths_m', [float(Fraction(radius) / 10)] * 3)
     _require(type(lengths) is list and len(lengths) == 3 and all(_number(n) and n > 0 for n in lengths),
              'lengths_m must be three finite numbers above zero')
-    depths = raw.get('depth_range_m', [0.0, 0.3 * radius])
+    depths = raw.get('depth_range_m', [0.0, float(Fraction(radius) * 3 / 10)])
     _require(type(depths) is list and len(depths) == 2 and all(_number(n) for n in depths)
              and 0 <= depths[0] < depths[1] < radius, 'depth_range_m must be [top, bottom] with 0 <= top < bottom < radius_m')
     return {**raw, 'collar_cells': list(cells), 'lengths_m': list(lengths), 'depth_range_m': list(depths)}

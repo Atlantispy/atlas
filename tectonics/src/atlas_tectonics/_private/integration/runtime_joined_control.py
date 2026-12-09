@@ -462,7 +462,8 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
             transport_projection_error_and_bound={name: [float(_q(row['sum_absolute_local_and_binary_residual'])),
                                                          float(_q(row['allowed']))]
                 for name, row in sorted(transported['field_errors'].items())},
-            geometry_scope='coarse construction32R^3 only; not physical/thermal spatial accuracy acceptance',
+            geometry_scope=('coarse construction %s only; not physical/thermal spatial accuracy acceptance'
+                            % ('32R^3' if 'ale_volume_error_m3' not in case else 'shell-scaled bound')),
             scope='one actual differential publication from accepted fields; coarse geometry, not resolution acceptance')
         if created:
             # Measured against 1e-10 of the inventory actually transported.

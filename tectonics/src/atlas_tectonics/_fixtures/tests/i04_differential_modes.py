@@ -244,6 +244,13 @@ class ForceControl:
             if (bounds != ((Q(8), Q(-1, 2), Q(-1, 2)), (Q(9), Q(1, 2), Q(1, 2))) or
                     sum((c.volume_m3 for c in cells), Q(0)) != 1):
                 raise ValueError('the tangential transport scale requires the declared physical unit box')
+        elif self.family.startswith('seeded-'):
+            cells = case['collar'].cell_geometries()
+            vertices = [v for cell in cells for v in cell.vertices_m]
+            (x0, y0, z0), (x1, y1, z1) = (tuple(f(v[j] for v in vertices) for j in range(3)) for f in (min, max))
+            _, _, _, length_y, low, high = map(Q, self.shell)
+            if (x0, x1) != (low, high) or (y0, y1) != (-length_y/2, length_y/2) or z0 != -z1:
+                raise ValueError('the stream scale requires the box the control shell declares, symmetric about the boundary')
 
     def stream_reference_volume(self, rates, dt):
         """Exact physical scale before any quadrature or observed error.

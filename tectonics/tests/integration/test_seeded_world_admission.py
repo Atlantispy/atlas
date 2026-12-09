@@ -1,12 +1,25 @@
 """Seeded worlds before mechanics (design seeded-world-iv-chain-r3): profile admission, placement and refusals,
 the seeded fixture's controls and bounds, and the fixture routes that must not move."""
 from fractions import Fraction as Q
+import io
+import json
+import os
+import tempfile
 import unittest
 from unittest import mock
+
+import numpy as np
 
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_shared.execution.world_spec import RULES, validate_world_spec
 from atlas_tectonics._private.integration import run_fresh_interval as F
+from atlas_tectonics._private.integration import fresh_interval_driver as DRIVER
+from atlas_tectonics._private.integration import runtime_collar_funding as FUNDING
+from atlas_tectonics._private.integration import runtime_joined_control as JOINED
+from atlas_tectonics._private.integration import world_preflight as PREFLIGHT
+from atlas_tectonics._private.integration.heat import initial_spatial_owner as SPATIAL
+from atlas_tectonics.integration.geometry import differential_coupling as COUPLING
+from atlas_tectonics.integration.geometry import differential_geometry as GEOMETRY
 from atlas_tectonics._private.integration.heat import runtime_radial_fixture as RF
 from atlas_tectonics._private.integration.world_preflight import world_preflight
 from atlas_tectonics._private.regional import runtime_regional_source as S
@@ -39,11 +52,12 @@ class ProfileAdmission(unittest.TestCase):
             self.read({'world': world()}, {'ATLAS_REAL_INPUT_QUALIFICATION': 'C:/q297'})
 
     def test_the_fixture_passes_the_world_check(self):
-        # Past the world check the dummy profile fails on its first real field instead.
+        # Past the world check, the profile's next check refuses the dummy's missing workspace.
         for extra in ({}, {'world': {'kind': 'fixture', 'name': 'radial-differential-v1'}}):
-            with self.subTest(extra=extra), self.assertRaises(Exception) as caught:
+            with self.subTest(extra=extra), mock.patch.object(F, 'validate_world_spec', wraps=F.validate_world_spec) as checked, \
+                    self.assertRaises(Exception):
                 self.read(extra, {'ATLAS_REAL_INPUT_QUALIFICATION': 'C:/q297'})
-            self.assertNotIn('world', str(caught.exception))
+            checked.assert_called_once_with(extra.get('world'))
 
 
 class Placement(unittest.TestCase):
@@ -59,6 +73,33 @@ class Placement(unittest.TestCase):
             world_preflight(world(lengths_m=[200.0, 10.0, 10.0]))
         with self.assertRaisesRegex(S.SeededWorldRefused, 'radial shell'):
             world_preflight(world(lengths_m=[10.0, 10.0, 40.0]))
+        for odd in (world(collar_cells=[3, 2, 2]), world(2, 6371000.0, collar_cells=[2, 3, 2])):
+            with self.subTest(odd=odd['collar_cells']), self.assertRaisesRegex(S.SeededWorldRefused, 'must be even'):
+                world_preflight(odd)
+
+    def test_the_checked_box_is_the_mapped_box(self):
+        # At radius 3 the default length is 3/10 rounded once; the map and the containment check share it.
+        checked = validate_world_spec(world(radius=3.0))
+        with S.seeded_physical_source(checked, WorkBudget(1 << 28)) as (source, layout):
+            mapped = S.physical_map(source, WorkBudget(1 << 28), cells=layout['cells'])
+            self.assertEqual(mapped.record()['request']['lengths_m'], [float(Q(3, 10))] * 3)
+            self.assertEqual(layout['control_shell'][3], Q(float(Q(3, 10))))
+
+    def test_command_line(self):
+        with tempfile.TemporaryDirectory() as folder:
+            def run(text):
+                path = os.path.join(folder, 'world.json')
+                with open(path, 'w', encoding='utf-8') as stream:
+                    stream.write(text)
+                with mock.patch('sys.stdout', new=io.StringIO()) as out:
+                    status = PREFLIGHT.main([path])
+                return status, json.loads(out.getvalue())
+            self.assertEqual(run(json.dumps(world()))[0], 0)
+            status, report = run(json.dumps(world(collar_cells=[3, 2, 2])))
+            self.assertEqual((status, report['status']), (2, 'REFUSED'))
+            self.assertEqual(run(json.dumps(world(radius=10**400)))[0], 2)
+            with self.assertRaises(json.JSONDecodeError):
+                run('{not json')
 
 
 class SeededFixture(unittest.TestCase):
@@ -79,11 +120,35 @@ class SeededFixture(unittest.TestCase):
             rates = {plate: (0., 0., 1. if plate == control.plates[0] else 0.) for plate in network.plate_ids}
             self.assertEqual(control.stream_reference_volume(rates, 1.), 2*(Q(100)**3-Q(70)**3)/3)
 
-    def test_two_plates_have_no_ridge_or_trench_stocks(self):
+    def test_two_plates_prepare_an_interval_and_its_stream_scale(self):
         with RF.differential_fixture_for_world(validate_world_spec(world(2, 6371000.0)),
                                                budget=WorkBudget(1 << 30)) as case:
-            case['force_control'].validate_case(case)
+            control, network = case['force_control'], case['source'][0].network
+            control.validate_case(case)
             self.assertEqual((case['supplies'], case['sinks']), ((), ()))
+            rates = np.array([[0., 0., 1e-3 if plate == control.plates[0] else 0.] for plate in network.plate_ids])
+            by_plate = {plate: tuple(row) for plate, row in zip(network.plate_ids, rates, strict=True)}
+            motion = COUPLING._motion_from_rates(network, network.step+1, 1., rates, case['supplies'], case['sinks'])
+            interval = GEOMETRY.prepare_differential_interval(network, motion, end_time_s=network.time_s+1.,
+                angular_velocity_by_plate_rad_s=by_plate, max_leaves=64, budget=case['budget'])
+            _, low, high = control.shell[3], control.shell[4], control.shell[5]
+            self.assertEqual(control.stream_reference_volume(by_plate, 1.),
+                             float(Q(1e-3)*(high**2-low**2)/2*control.shell[3]/2))
+            _, partition = SPATIAL.initial_partition(case, max_components=4096)
+            self.assertGreater(JOINED.stream_allowance(partition, interval, 8, force_control=control)[0], 0)
+            with self.assertRaisesRegex(ValueError, "control's declared world"):
+                JOINED.stream_allowance(partition, interval, 8)
+
+    def test_funding_limits_scale_with_the_cell(self):
+        for build, cell in ((lambda budget: RF.differential_fixture_for_world(validate_world_spec(world()), budget=budget),
+                             Q(5)**3),
+                            (lambda budget: RF.radial_differential_fixture(budget=budget), Q(1, 8))):
+            with self.subTest(cell=cell), mock.patch.object(FUNDING.G, 'fund_full_cells',
+                                                            wraps=FUNDING.G.fund_full_cells) as funded:
+                with build(WorkBudget(1 << 30)):
+                    options = funded.call_args.kwargs
+            self.assertEqual(options['max_cell_volume_width_m3'], Q(8, 10**8)*cell)
+            self.assertEqual(options['max_field_errors']['enthalpy_j'], Q(8, 10**7)*cell)
 
 
 class FixtureRoutes(unittest.TestCase):
@@ -92,9 +157,16 @@ class FixtureRoutes(unittest.TestCase):
         from atlas_tectonics._private.integration.heat import original_continuation  # derives at import
         self.assertTrue(callable(plan_preparation.load_preparation(RF.__file__)))
         self.assertTrue(hasattr(original_continuation, 'continuation_pressure_force'))
-        with RF.radial_differential_fixture(budget=WorkBudget(1 << 30)) as case:
+        with RF.radial_differential_fixture(budget=WorkBudget(1 << 30), **DRIVER.FIXTURE) as case:
             self.assertNotIn('force_control', case)
             self.assertEqual(case['reservoirs'][0].depth_m, Q(1, 4))
+            # The identities the fresh reader rebuilds, as origin/remake f3649994 gives them.
+            self.assertEqual(DRIVER.preparation_ids(case, None), {
+                'owner': 'fbef693d077484e54163acb1cb14c01eedbff9262e95b39d6c6168776ab40678', 'spatial_owner': None,
+                'native': 'cdcd3961c6e1832312857ede1be0c2ee2f9cbc7758b486435f02a7c13e2edb66',
+                'collar': '9234b59a7d7f6be93960d42145166330faca05a1071f3c9de7d1c48a8ccde7b4',
+                'map': '763bf1bb4c86447995984ab02b2df2a5eb3378614658993de8e707da00ccbfcc',
+                'funding': '50be98516ec575a494353a4a7fde63ffed48e707162fddd14070be386d397054'})
 
 
 if __name__ == '__main__':
