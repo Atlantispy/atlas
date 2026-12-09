@@ -2988,7 +2988,7 @@ def overlap_modules(config):
     shas = {name: members.get(relative(private/(name+'.py'), native))   # tree_digest keys are native-relative
             for name in ('reader_overlap_gate', 'overlap_reader')}
     require(all(is_sha(pin) for pin in shas.values()), 'overlap gate and reader must be selected sources')
-    shared_modules(native, ('atlas_shared.errors', 'atlas_shared.machine.windows_process'))   # the gate's two shared imports
+    shared_modules(native, ('atlas_shared.errors',))
     OG = load_pinned('reader_overlap_gate', private/'reader_overlap_gate.py', shas['reader_overlap_gate'])
     geometry = 'atlas_tectonics._private.integration.geometry'
     stubs = {name: types.ModuleType(name) for name in

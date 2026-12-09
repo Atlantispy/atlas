@@ -51,7 +51,8 @@ Execution only: nothing here enters a scientific result.
 - `resources_monitor.py` uses the standard library and psutil only and imports nothing of the
   package, so the chain driver and run queue can load it by path.
 - `windows_process.py` uses the standard library only and binds nothing until first used. A failure
-  other than "no such pid" raises the caller's own refusal type, chained to the Win32 error. The
-  chain driver preloads it with `atlas_shared.errors` before loading the gate by path. The chain
-  driver and run queue keep their own kernel32 copies: they load shared code only from a selected
-  root, and their own process checks run without one.
+  other than "no such pid" raises the caller's own refusal type, chained to the Win32 error. When
+  the chain driver loads a selected gate by path, the gate imports it from that selection's own
+  `atlas_shared` (an older selection's gate does not need it). The chain driver and run queue keep
+  their own kernel32 copies: they load shared code only from a selected root, and their own
+  process checks run without one.
