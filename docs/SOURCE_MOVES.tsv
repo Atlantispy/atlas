@@ -1108,3 +1108,5 @@ tectonics/src/atlas_tectonics/_private/private_heat_original_coverage_r2.py	tect
 tectonics/src/atlas_tectonics/_private/private_heat_original_coverage_r3.py	tectonics/src/atlas_tectonics/_private/integration/heat/original_coverage.py
 tectonics/src/atlas_tectonics/_private/private_heat_owned_value_r1.py	tectonics/src/atlas_tectonics/_private/integration/heat/owned_value.py
 tectonics/src/atlas_tectonics/_private/private_heat_owned_value_r4.py	tectonics/src/atlas_tectonics/_private/integration/heat/retained_record_blocks.py
+tectonics/src/atlas_tectonics/_private/private_heat_polygon_moment_inventory_r1.py	tectonics/src/atlas_tectonics/_private/integration/heat/polygon_moment_inventory.py
+tectonics/src/atlas_tectonics/_private/private_heat_polygon_moment_inventory_r4.py	tectonics/src/atlas_tectonics/_private/integration/heat/polygon_moment_inventory.py

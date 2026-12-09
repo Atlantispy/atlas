@@ -17,6 +17,7 @@ import sys
 from atlas_tectonics._private.integration.heat import low_ledger_inventory as L
 from atlas_tectonics._private.integration.heat import endpoint_assembly_inventory as I
 from atlas_tectonics._private.integration.heat import decimal_sparse_core as P
+from atlas_tectonics._private.integration.heat import retained_record_blocks as RETAIN
 
 ONE = I.Shape(1, 1, True)
 
@@ -135,7 +136,7 @@ def admit(face, *, budget, cancel=None):
         raise
 
 
-def second_moment(face, *, budget, cancel=None):
+def _planned_second_moment(face, *, budget, cancel=None):
     """Return owner of {'moment', 'inventory'}; no geometry is rounded.
 
     Cancellation checkpoints surround the frozen numerical helper; its Python
@@ -161,4 +162,29 @@ def second_moment(face, *, budget, cancel=None):
         owner._workspace = None
         owner._value = None
         work.__exit__(*sys.exc_info())
+        raise
+
+
+# Unchanged prospective polygon moment, transferred to actual retained shape.
+#
+# M1 (_planned_second_moment) already admits every expression before calculation. Once its numerical frame
+# returns, retain the exact moment and unchanged immutable plan using complete
+# object counts; do not keep M1's generic128KiB result-container allowance perface.
+#
+# R3 retains through owned value r3: the moment that exists is charged at the
+# blocks it occupies. M1 and its plan are unchanged.
+#
+# R4 retains through retained_record_blocks (formerly owned value r4), which counts by counted blocks r2 and adds
+# that module's allowance for the early instances of the plan's class.
+
+def second_moment(face, *, budget, cancel=None):
+    if 'vertices_m' not in face and '_indexed_view' in face:
+        from atlas_tectonics._private.integration.heat import heat_payload_indexed_patch as _INDEXED_PAYLOAD
+        face = _INDEXED_PAYLOAD.moment_face(face)
+    owner = _planned_second_moment(face, budget=budget, cancel=cancel)
+    try:
+        return RETAIN.transfer(owner, budget=budget, cancelled=cancel,
+            category='heat-retained-polygon-moment', record_types=(MomentPlan,))
+    except BaseException:
+        owner.__exit__(*sys.exc_info())
         raise
