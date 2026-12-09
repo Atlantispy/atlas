@@ -52,7 +52,8 @@ HEADER_FIELDS = frozenset(('schema', 'method', 'physical_geometry_family', 'fund
     'max_geometry_volume_error_m3', 'radial_rule', 'endpoint_lower_rule', 'advection_rule',
     'scope', 'booked_cell_rule', 'current_geometry_id', 'partition_id', 'initial_bounds_id',
     'interval_id', 'ale_bounds_id', 'parent_partition_id', 'thermal_subdivisions',
-    'thermal_witness_refinements', 'max_thermal_witness_refinements', 'thermal_aggregation'))
+    'thermal_witness_refinements', 'max_thermal_witness_refinements', 'thermal_aggregation',
+    'max_thermal_span_m'))
 SPECIAL = frozenset(('cells', 'faces', 'support_tables', 'grid_lines',
                      'thermal_shared_lines', 'required_thermal_boundary_faces'))
 SUPPORT_KEYS = ('voxel_id', 'radial_layer_id', 'cone_id', 'differential_support_id', 'logical_cell_id')

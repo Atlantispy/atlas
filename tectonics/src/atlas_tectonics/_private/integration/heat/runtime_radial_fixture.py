@@ -108,11 +108,12 @@ def _seeded_fixture(world, source, layout, **options):
     radius, (top, bottom) = Q(world['radius_m']), map(Q, world['depth_range_m'])
     # Design r3 section 4.2: domain bounds from the shell's exact lower volume, proposed pending Atlan's sign-off.
     shell = 4*Q(314159, 100000)/3*((radius-top)**3-(radius-bottom)**3)
+    span_cap = 3*radius/20
     seeded = dict(force_control=control, ale_volume_error_m3=shell/100,
         # Thermal-only facet span cap at both mesh endpoints (#114 decision #8133); the fixture has none.
-        max_thermal_span_m=3*radius/20,
+        max_thermal_span_m=span_cap,
         initial_metrics=dict(physical_volume_error_m3=shell/1000, thermal_volume_error_m3=shell/100,
-                             max_thermal_span_m=3*radius/20),
+                             max_thermal_span_m=span_cap),
         measure_policy_widths=dict(max_initial_width_m3=shell/1000, max_l1_material_error_m3=shell/100,
                                    max_l1_rebase_m3=shell/1000),
         radial_layer=(world['radius_m'], *world['depth_range_m']),

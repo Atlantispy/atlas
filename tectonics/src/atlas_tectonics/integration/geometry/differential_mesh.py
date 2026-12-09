@@ -429,20 +429,45 @@ def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, 
     return result
 
 
-def _capped_spans(lines, span):
+def _thermal_span(value, max_witness_refinements):
+    """The validated exact thermal span cap, or None when there is none."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, Q, float)) or (
+            isinstance(value, float) and not math.isfinite(value)):
+        raise V.VolumeError('max_thermal_span_m must be a finite real number')
+    span = Q(value)
+    if span <= 0:
+        raise V.VolumeError('max_thermal_span_m must be positive')
+    if not max_witness_refinements:
+        # The cap acts on the witness grid's knots; without witness refinement there is no grid to cap.
+        raise V.VolumeError('max_thermal_span_m needs max_witness_refinements > 0')
+    return span
+
+
+def _capped_spans(lines, span, arena):
     """Each axis's knots with every gap wider than ``span`` split evenly, exactly; the original knots stay.
 
     Thermal-only: the witness grid starts from these knots, so the planar facets of the exterior heat cells follow the
-    curved shell more closely. Physical supports and their measured volumes are unchanged.
+    curved shell more closely. Physical supports and their measured volumes are unchanged. The added knots are
+    counted and charged to the arena before any is made.
     """
-    if span <= 0:
-        raise V.VolumeError('max_thermal_span_m must be positive')
-    capped = []
+    parts = []
     for axis in lines:
-        knots = [axis[0]]
+        row = []
         for a, b in pairwise(axis):
-            parts = math.ceil((b-a)/span)
-            knots.extend(a+(b-a)*Q(k, parts) for k in range(1, parts))
+            ratio = (b-a)/span
+            row.append(-(-ratio.numerator//ratio.denominator))
+        parts.append(row)
+    added = sum(n-1 for row in parts for n in row)
+    # Each added knot a+(b-a)k/n is no wider than its gap's ends and n together.
+    arena.keep(tuple(q for axis, row in zip(lines, parts, strict=True) for (a, b), n in zip(pairwise(axis), row, strict=True)
+                     for q in (a, b, Q(n)) if n > 1), 3*added)
+    capped = []
+    for axis, row in zip(lines, parts, strict=True):
+        knots = [axis[0]]
+        for (a, b), n in zip(pairwise(axis), row, strict=True):
+            knots.extend(a+(b-a)*Q(k, n) for k in range(1, n))
             knots.append(b)
         capped.append(tuple(knots))
     return tuple(capped)
@@ -777,7 +802,7 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
         if max_witness_refinements:
             lines = tuple(tuple(map(W._decode, axis)) for axis in b['grid_lines'])
             if max_thermal_span_m is not None and end_geometry_provider is None:
-                lines = _capped_spans(lines, Q(max_thermal_span_m))
+                lines = _capped_spans(lines, max_thermal_span_m, arena)
             measures = {}
             if static:
                 # One identity of the immutable issued bounds serves every row.
@@ -915,6 +940,8 @@ def _build_differential_mesh_native(funding, bounds, supports, *, endpoint,
             record['thermal_subdivisions'] = thermal_subdivisions
         if shared is not None:
             record['thermal_shared_lines'] = [list(map(E._enc, axis)) for axis in shared]
+            if max_thermal_span_m is not None and end_geometry_provider is None:
+                record['max_thermal_span_m'] = E._enc(max_thermal_span_m)
             record['max_thermal_witness_refinements'] = max_witness_refinements
         if aggregate:
             record['thermal_aggregation'] = 'exact same-physical-cell volume/moments and internal-facet cancellation'
@@ -993,7 +1020,7 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
         if max_witness_refinements:
             lines = tuple(tuple(map(W._decode, axis)) for axis in b['grid_lines'])
             if max_thermal_span_m is not None and end_geometry_provider is None:
-                lines = _capped_spans(lines, Q(max_thermal_span_m))
+                lines = _capped_spans(lines, max_thermal_span_m, arena)
             measures = {}
             if static:
                 # One identity of the immutable issued bounds serves every row.
@@ -1139,6 +1166,8 @@ def _build_differential_mesh_record(funding, bounds, supports, *, endpoint,
             record['thermal_subdivisions'] = thermal_subdivisions
         if shared is not None:
             record['thermal_shared_lines'] = [list(map(E._enc, axis)) for axis in shared]
+            if max_thermal_span_m is not None and end_geometry_provider is None:
+                record['max_thermal_span_m'] = E._enc(max_thermal_span_m)
             record['max_thermal_witness_refinements'] = max_witness_refinements
         if aggregate:
             record['thermal_aggregation'] = 'exact same-physical-cell volume/moments and internal-facet cancellation'
@@ -1157,6 +1186,7 @@ def build_differential_mesh(funding, bounds, supports, *, endpoint,
         authority.claim(end_geometry_provider, funding=funding, bounds=bounds, supports=supports,
                         closed_graph=closed_graph, budget=budget, endpoint=endpoint)
     try:
+        max_thermal_span_m = _thermal_span(max_thermal_span_m, max_witness_refinements)
         kwargs: dict[str, Any] = dict(endpoint=endpoint, max_geometry_volume_error_m3=max_geometry_volume_error_m3,
             max_leaves=max_leaves, budget=budget, thermal_subdivisions=thermal_subdivisions,
             max_witness_refinements=max_witness_refinements, closed_graph=closed_graph,

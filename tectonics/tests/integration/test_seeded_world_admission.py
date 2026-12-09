@@ -2,6 +2,7 @@
 the seeded fixture's controls and bounds, and the fixture routes that must not move."""
 import dataclasses
 from fractions import Fraction as Q
+import inspect
 import io
 import itertools
 import json
@@ -12,7 +13,7 @@ from unittest import mock
 
 import numpy as np
 
-from atlas_shared.execution.budgets import WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_shared.execution.world_spec import RULES, validate_world_spec
 from atlas_tectonics._private.integration import run_fresh_interval as F
 from atlas_tectonics._private.integration import fresh_interval_driver as DRIVER
@@ -168,9 +169,13 @@ class SeededFixture(unittest.TestCase):
 
 
 class ThermalSpanCap(unittest.TestCase):
+    def capped(self, lines, span, budget=None):
+        with MESH.B._Arena(budget or WorkBudget(1 << 26)) as arena:
+            return MESH._capped_spans(lines, span, arena)
+
     def test_wide_gaps_split_evenly_and_every_knot_stays(self):
         lines = ((Q(-100), Q(0), Q(5), Q(10), Q(100)), (Q(0), Q(1)), (Q(-30), Q(30)))
-        capped = MESH._capped_spans(lines, Q(15))
+        capped = self.capped(lines, Q(15))
         for axis, out in zip(lines, capped, strict=True):
             self.assertTrue(set(axis) <= set(out))
             self.assertEqual(list(out), sorted(out))
@@ -178,8 +183,31 @@ class ThermalSpanCap(unittest.TestCase):
         self.assertEqual(capped[0][:3], (Q(-100), Q(-100) + Q(100, 7), Q(-100) + Q(200, 7)))
         self.assertEqual(capped[1], lines[1])
         self.assertEqual(capped[2], (Q(-30), Q(-15), Q(0), Q(15), Q(30)))
-        with self.assertRaises(MESH.V.VolumeError):
-            MESH._capped_spans(lines, Q(0))
+        # Exact ceiling: a gap a hair over two spans needs three parts.
+        self.assertEqual(len(self.capped(((Q(0), Q(30) + Q(1, 10**18)),), Q(15))[0]), 4)
+
+    def test_added_knots_are_charged_before_they_are_made(self):
+        with self.assertRaises(MemoryLimitError):
+            self.capped(((Q(0), Q(1)),), Q(1, 10**9), WorkBudget(1 << 20))
+
+    def test_the_public_entry_validates_the_cap_once(self):
+        self.assertIsNone(MESH._thermal_span(None, 0))
+        self.assertEqual(MESH._thermal_span(15.0, 1), Q(15))
+        self.assertEqual(MESH._thermal_span(Q(3, 2), 1), Q(3, 2))
+        for bad in (True, '1/2', float('nan'), float('inf'), 0, -1):
+            with self.subTest(cap=bad), self.assertRaises(MESH.V.VolumeError):
+                MESH._thermal_span(bad, 1)
+        with self.assertRaisesRegex(MESH.V.VolumeError, 'needs max_witness_refinements'):
+            MESH.build_differential_mesh(None, None, (), endpoint='start', max_geometry_volume_error_m3=1,
+                                         max_leaves=1, budget=WorkBudget(1 << 20), max_thermal_span_m=1)
+
+    def test_both_endpoints_forward_the_cases_cap(self):
+        from atlas_tectonics._private.integration.heat import fresh_joined_control as FRESH
+        from atlas_tectonics._private.integration import runtime_initial_metrics as METRICS
+        forward = "max_thermal_span_m=case.get('max_thermal_span_m')"
+        self.assertIn(forward, FRESH._DERIVED_TEXT)
+        self.assertIn(forward, inspect.getsource(JOINED))
+        self.assertIn('max_thermal_span_m=max_thermal_span_m', inspect.getsource(METRICS))
 
 
 class FixtureRoutes(unittest.TestCase):
