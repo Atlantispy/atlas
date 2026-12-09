@@ -9,10 +9,9 @@ import numpy as np
 class LoopExits(unittest.TestCase):
     def test_unterminated_json_string(self):
         from atlas_tectonics._private.integration.geometry import geometry_transfer as G
-        from atlas_tectonics._private.integration.heat import issuer_resources as R1
-        from atlas_tectonics._private.integration.heat import issuer_resources as R4
+        from atlas_tectonics._private.integration.heat import issuer_resources as R
         for call, error in ((G._json_decode_bytes, G.GeometryTransferRefused),
-                            (R1.json_shape, ValueError), (R4.json_cost, ValueError)):
+                            (R.json_shape, ValueError), (R.json_cost, ValueError)):
             with self.subTest(call=call.__module__), self.assertRaisesRegex(error, '(?i)unterminated'):
                 call(b'{"a": "b')
 
