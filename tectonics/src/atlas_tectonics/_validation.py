@@ -156,7 +156,7 @@ def unit_rows(a, error, message, finite_first=False):
 
 
 def fsum_checked(values, message):
-    """Exact float sum of values; an unconvertible or out-of-range total raises TectonicsError(message)."""
+    """Sum float-converted values with math.fsum and translate ValueError or OverflowError to the caller's TectonicsError."""
     try:
         return math.fsum(float(x) for x in values)
     except (OverflowError, ValueError) as exc:
