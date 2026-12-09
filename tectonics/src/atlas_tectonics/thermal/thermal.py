@@ -32,6 +32,11 @@ def cooling_work_bytes(depth_shape, age_shape, batch_elements=DEFAULT_COOLING_BA
             + 24 * total + 48 * min(total, size) + 8192)
 
 
+def _half_space_scalar(depth_m, length_m, surface_k, mantle_k):
+    """One point of half_space_temperature with math.erf, for a caller's length 2*sqrt(kappa*t) > 0."""
+    return surface_k+(mantle_k-surface_k)*math.erf(depth_m/length_m)
+
+
 def half_space_temperature(depth_m: Any, age_s: Any,
                            parameters: ThermalParameters, *, backend: str = "scipy",
                            budget=None, batch_elements: int = DEFAULT_COOLING_BATCH_ELEMENTS) -> FloatArray:

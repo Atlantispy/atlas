@@ -13,7 +13,6 @@ conditioning failures are refusals; no clipping, snapping or owner averaging.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-import math
 
 import numpy as np
 
@@ -21,10 +20,10 @@ from atlas_tectonics._validation import scalar
 from atlas_tectonics.history.geological_case import _check_geometry_frame
 from atlas_tectonics.history.geological_records import GeologySource
 from atlas_tectonics.planet.geometry import GeometryLimits, PlanarGeometry, _check_cancel
-from atlas_tectonics.kinematics import _unit
 from atlas_tectonics.crust.precursor import InitialConditionState
 from atlas_tectonics.crust.precursor_sampling import InitialSamplingCell, PrecursorSamplingLimits, _provably_disjoint
-from atlas_tectonics.regional.forcing import (MotionReductionError, RegionalFaceForcing, SphericalRegionalSection)
+from atlas_tectonics.regional.forcing import (MotionReductionError, RegionalFaceForcing, SphericalRegionalSection,
+                                              _relative_motion, _section_basis, _section_circle_points)
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.planet.spherical_atlas import SphericalAtlas
 from atlas_tectonics.planet.spherical_geometry import SphericalChart, SphericalGeometry
@@ -54,19 +53,6 @@ class RegionalColumnSupport:
         return asdict(self)
 
 
-def _relative_motion(motion, section):
-    """Use S6's affine coefficients, without inventing a new tolerance/law."""
-    omega = np.asarray(motion.angular_velocity_rad_s)
-    delta = omega - np.asarray(section.frame_angular_velocity_rad_s)
-    if type(section) is SphericalRegionalSection:
-        return tuple(delta)
-    shift = np.asarray(section.origin_m) - np.asarray(motion.pivot_m)
-    cross = np.cross(omega, shift)
-    base = tuple(math.fsum((motion.translation_m_s[j], float(cross[j]),
-                           -section.frame_velocity_m_s[j])) for j in range(3))
-    return (*base, *delta)
-
-
 def _incompatible_regions(forcing):
     topology = forcing.definition.topology
     samples = forcing.samples
@@ -77,8 +63,11 @@ def _incompatible_regions(forcing):
     owners = ({p.region_id: p.plate_id for p in topology.patches}
               if type(topology) is SphericalAtlas else
               {r.region_id: r.plate_id for r in topology.regions})
-    motions = {m.plate_id: _relative_motion(m, forcing.section)
-               for m in forcing.definition.motions}
+    motions = {}
+    for m in forcing.definition.motions:
+        # S6 already refused nonfinite reductions of these motions on this section.
+        base, delta = _relative_motion(m, forcing.section, check_finite=False)
+        motions[m.plate_id] = tuple(delta) if base is None else (*base, *delta)
     reference = motions[owners[region_id]]
     # Full coefficient equality is intentionally stronger than equality at one
     # point. A distinct small residual cannot silently become a common field.
@@ -116,15 +105,11 @@ def build_workflow_cells(initial: InitialConditionState, forcing: RegionalFaceFo
         incompatible = _incompatible_regions(forcing)
         offsets = forcing.samples.offsets_m
         if spherical:
-            radial = _unit(np.asarray(section.start_direction))
-            pole = _unit(np.asarray(section.pole_direction))
-            tangent = _unit(np.cross(pole, radial))
-            angles = offsets / section.sphere.radius_m
-            vertices = np.cos(angles)[:, None] * radial + np.sin(angles)[:, None] * tangent
+            radial, tangent, pole = _section_basis(section)
+            vertices = _section_circle_points(radial, tangent, offsets / section.sphere.radius_m)
             cap = pole if support.kind == 'north-hemisphere' else -pole
         else:
-            direction = _unit(np.asarray(section.direction_xy))
-            transverse = np.array((-direction[1], direction[0]))
+            direction, transverse = _section_basis(section)
             vertices = np.asarray(section.origin_m[:2]) + offsets[:, None] * direction
             half_width = forcing.reduction.reference_width_m / 2
         cells = []

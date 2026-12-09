@@ -414,6 +414,44 @@ class RegionalFaceForcing:
         return dict(self.samples.arrays(), face_velocity_m_s=self.face_velocity_m_s)
 
 
+def _section_basis(section):
+    """Unit section axes: (radial, tangent, pole) on a sphere, (direction, transverse) on a plane."""
+    if type(section) is SphericalRegionalSection:
+        radial = _unit(np.asarray(section.start_direction))
+        pole = _unit(np.asarray(section.pole_direction))
+        return radial, _unit(np.cross(pole, radial)), pole
+    direction = _unit(np.asarray(section.direction_xy))
+    return direction, np.array((-direction[1], direction[0]))
+
+
+def _section_circle_points(radial, tangent, angle):
+    """Unit directions at the given angles along a spherical section's great circle."""
+    return np.cos(angle)[:, None] * radial + np.sin(angle)[:, None] * tangent
+
+
+def _relative_motion(motion, section, *, check_finite=True):
+    """Relative translation at the section origin (None on a sphere) and relative angular rate.
+
+    check_finite=False only for motions already reduced by _prepare_coefficients on the same section.
+    """
+    omega = np.asarray(motion.angular_velocity_rad_s)
+    delta = omega-np.asarray(section.frame_angular_velocity_rad_s)
+    if check_finite:
+        finite_array(delta, 'relative angular rate', MotionReductionError, ' exceeds binary64 range')
+    if type(section) is SphericalRegionalSection:
+        return None, delta
+    shift = np.asarray(section.origin_m)-np.asarray(motion.pivot_m)
+    if check_finite:
+        finite_array(shift, 'pivot shift', MotionReductionError, ' exceeds binary64 range')
+    cross = np.cross(omega, shift)
+    if check_finite:
+        finite_array(cross, 'pivot velocity', MotionReductionError, ' exceeds binary64 range')
+    base = np.array([math.fsum((motion.translation_m_s[j], float(cross[j]), -section.frame_velocity_m_s[j])) for j in range(3)])
+    if check_finite:
+        finite_array(base, 'relative translation', MotionReductionError, ' exceeds binary64 range')
+    return base, delta
+
+
 class PreparedRegionalForcing:
     """Caller-owned transforms and existing indexes; no per-grid motion redraw/cache.
 
@@ -462,29 +500,21 @@ class PreparedRegionalForcing:
     def _prepare_coefficients(self, cancel=None):
         section = self.section
         if self._spherical:
-            radial = _unit(np.asarray(section.start_direction))
-            pole = _unit(np.asarray(section.pole_direction))
-            tangent = _unit(np.cross(pole, radial))
+            radial, tangent, pole = _section_basis(section)
             self._basis = np.stack((radial, tangent, pole)).tobytes()
         else:
-            direction = _unit(np.asarray(section.direction_xy))
-            tangent = np.r_[direction, 0.]; pole = np.array((-direction[1], direction[0], 0.))
+            direction, transverse = _section_basis(section)
+            tangent = np.r_[direction, 0.]; pole = np.r_[transverse, 0.]
             self._basis = np.stack((tangent, pole, (0., 0., 1.))).tobytes()
         coefficients = []; checks = []
         for index, motion in enumerate(self.definition.motions):
             if index % 256 == 0: _check_cancel(cancel)
-            omega = np.asarray(motion.angular_velocity_rad_s)
-            frame_omega = np.asarray(section.frame_angular_velocity_rad_s)
-            delta = finite_array(omega-frame_omega, 'relative angular rate', MotionReductionError, ' exceeds binary64 range')
+            base, delta = _relative_motion(motion, section)
             if self._spherical:
                 base = np.zeros(3)
                 admissible = _parallel(delta, pole)
                 reason = 'axial Euler flow has no meridional or radial transport' if admissible else 'relative Euler pole is not the section pole: unrepresented cross-section flow'
             else:
-                shift = finite_array(np.asarray(section.origin_m)-motion.pivot_m, 'pivot shift', MotionReductionError, ' exceeds binary64 range')
-                cross = finite_array(np.cross(omega, shift), 'pivot velocity', MotionReductionError, ' exceeds binary64 range')
-                base = np.array([math.fsum((motion.translation_m_s[j], float(cross[j]), -section.frame_velocity_m_s[j])) for j in range(3)])
-                finite_array(base, 'relative translation', MotionReductionError, ' exceeds binary64 range')
                 admissible = bool(np.all(delta == 0) and _orthogonal(base, pole) and base[2] == 0)
                 reason = ('relative translation parallel to the entire section; no cross/vertical transport' if admissible else
                           'relative angular, transverse or vertical motion is unrepresented by planar columns')
@@ -502,7 +532,7 @@ class PreparedRegionalForcing:
         basis = np.frombuffer(self._basis, dtype='f8').reshape(3, 3)
         if self._spherical:
             angle = s / self.section.sphere.radius_m
-            radial = np.cos(angle)[:, None] * basis[0] + np.sin(angle)[:, None] * basis[1]
+            radial = _section_circle_points(basis[0], basis[1], angle)
             tangent = -np.sin(angle)[:, None] * basis[0] + np.cos(angle)[:, None] * basis[1]
             positions = radial * self.section.sphere.radius_m
             frames = np.stack((tangent, np.broadcast_to(basis[2], tangent.shape), radial), axis=1)

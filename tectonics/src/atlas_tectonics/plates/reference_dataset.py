@@ -21,7 +21,7 @@ from typing import Mapping, cast
 import numpy as np
 
 from atlas_shared.formulas import sphere
-from atlas_tectonics._validation import TectonicsError, frozen, read_array, scalar, input_shape
+from atlas_tectonics._validation import TectonicsError, frozen, read_array, scalar, input_shape, unit_rows
 from atlas_tectonics.planet.geometry import _check_cancel
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.integration.resources import canonical_json as _json
@@ -335,11 +335,7 @@ def _unit_vectors(values):
     a = read_array(values,'spherical directions',ndim=2)
     if a.shape[1:] != (3,) or len(a)<2:
         raise ReferenceDataError('two or more Cartesian direction triples required')
-    scale = np.max(abs(a),axis=1)
-    if np.any(scale==0):
-        raise ReferenceDataError('zero spherical direction')
-    a=a/scale[:,None];a/=np.linalg.norm(a,axis=1)[:,None]
-    return a
+    return unit_rows(a, ReferenceDataError, 'zero spherical direction')
 
 
 def spherical_ring_measures(directions, *, budget=None, cancel=None):

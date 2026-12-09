@@ -31,6 +31,7 @@ from typing import cast
 
 import numpy as np
 
+from atlas_shared.formulas.sphere import angle_scalar
 from atlas_tectonics.integration import _column as _column
 from atlas_tectonics.integration import _weakening as _weak
 from atlas_tectonics.integration import ports as P
@@ -344,21 +345,12 @@ def oblique_stresses(prep, factors, e, c, guess=None):
     e = _real(e, 'invariant rate', positive=True)
     c = _real(c, 'closure fraction')
     le = math.log(e)
-    lam_c, lam_f = factors
-    friction = prep.friction_rad*lam_f
-    cc, sp = prep.cohesion_pa*lam_c*np.cos(friction), np.sin(friction)
+    cc, sp = _weak._yield_terms(prep, factors)
     try:
         with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
-            inv = np.where(prep.plastic, np.exp(-math.log(2)-np.log(prep.eta)-le), 0.)
-            hi = np.where(prep.active, (le-prep.log_c)/prep.exponent, np.inf).min(axis=1)
-            y0 = cc+np.maximum(prep.reference_pa-prep.pore_pa, 0.)*sp
-            plastic_bound = np.logaddexp(math.log(2)+np.log(prep.eta)+le, np.log(y0))
-            hi = np.where(prep.plastic, np.minimum(hi, plastic_bound), hi)
-            lo = hi-np.log(prep.active.sum(axis=1)+prep.plastic)
-            if not (np.all(np.isfinite(lo)) and np.all(np.isfinite(hi)) and lo.min() > -700 and hi.max() < 700):
-                raise ValueError("stress outside bounded representable support")
+            inv, lo, hi, base = _weak._yield_bounds(prep, le, cc, sp)
             for _ in range(64):
-                out = _weak._evaluate(prep, hi, le, c, cc, sp, inv, slope_min=True)
+                out = _weak._evaluate(prep, hi, le, c, cc, sp, inv, base=base, slope_min=True)
                 short = out["total"] < 1.
                 if not short.any():
                     break
@@ -368,7 +360,7 @@ def oblique_stresses(prep, factors, e, c, guess=None):
             if np.any(out["slope_min"] <= 0):
                 raise ValueError("creep rate is not monotone in stress under the compressive pressure closure")
             for _ in range(64):
-                out = _weak._evaluate(prep, lo, le, c, cc, sp, inv)
+                out = _weak._evaluate(prep, lo, le, c, cc, sp, inv, base=base)
                 long = out["total"] > 1.
                 if not long.any():
                     break
@@ -378,7 +370,7 @@ def oblique_stresses(prep, factors, e, c, guess=None):
             x = hi.copy() if guess is None else np.where((guess > lo) & (guess < hi), guess, hi)
             done = np.zeros(prep.size, dtype=bool)
             for iteration in range(ITERATIONS):
-                out = _weak._evaluate(prep, x, le, c, cc, sp, inv)
+                out = _weak._evaluate(prep, x, le, c, cc, sp, inv, base=base)
                 residual = out["total"]-1.
                 done |= np.abs(residual) <= TOL
                 if done.all():
@@ -390,7 +382,7 @@ def oblique_stresses(prep, factors, e, c, guess=None):
                 candidate = np.where((trial > lo) & (trial < hi), trial, (lo+hi)/2)
                 if np.any(open_ & (candidate == x)):
                     x, out, extra = _weak._refine_stress(prep, x, lo, hi, out, le, c, cc, sp, inv,
-                                                         ITERATIONS-iteration-1)
+                                                         ITERATIONS-iteration-1, base=base)
                     iteration += extra
                     break
                 x = np.where(open_, candidate, x)
@@ -412,11 +404,9 @@ def closure_sensitivity(prep, factors, e, c, local):
     term) + s sin(phi) inv where the point yields with P_eff > 0 (the friction term of Y)."""
     s, x = local['stress'], local['x']
     le = math.log(e)
-    lam_c, lam_f = factors
-    friction = prep.friction_rad*lam_f
-    cc, sp = prep.cohesion_pa*lam_c*np.cos(friction), np.sin(friction)
+    cc, sp = _weak._yield_terms(prep, factors)
     with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
-        inv = np.where(prep.plastic, np.exp(-math.log(2)-np.log(prep.eta)-le), 0.)
+        inv = _weak._plastic_inv(prep, le)
         scaled = np.exp(prep.log_c+prep.exponent*x[:, None]-le+c*prep.volume_rt*s[:, None])
     scaled = np.where(prep.active, scaled, 0.)
     dcreep = s*(prep.volume_rt*scaled).sum(axis=1)
@@ -803,7 +793,7 @@ def build_line(network, support, strength, declaration, gravity_m_s2, edge, *, c
     else:
         a, b = support.start[edge], support.end[edge]
     radius = float(network.sphere.radius_m)
-    theta = 2*math.atan2(float(np.linalg.norm(a-b)), float(np.linalg.norm(a+b)))
+    theta = angle_scalar(a, b)
     m, nu = np.asarray(support.midpoint[edge], dtype=float), np.asarray(support.nu_left[edge], dtype=float)
     return Line(edge, boundary_id, belt, tuple(out), m, nu, np.cross(m, nu), radius*theta, tuple(sorted(unresolved)))
 
@@ -1146,7 +1136,7 @@ class BeltTerm:
                         ends = max(abs(math.asin(max(-1., min(1., float(x @ pole))))) for x in (u, v))
                         excess = _arc_extreme(u, v, pole)-ends      # the edge's bulge beyond its endpoints
                         if excess > 0:
-                            arc = 2*math.atan2(float(np.linalg.norm(u-v)), float(np.linalg.norm(u+v)))
+                            arc = angle_scalar(u, v)
                             bulges.append(self.radius*arc*self.radius*excess)
                 tol = (1/math.cos(h)-1)+math.fsum(bulges)/face_area[face_id]+S.RELATIVE_TOLERANCE
                 tolerance[face_id] = max(tolerance.get(face_id, 0.), tol)

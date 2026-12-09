@@ -33,7 +33,7 @@ from atlas_tectonics.planet.geometry_index import GeometryIndex, GeometryFeature
 from atlas_tectonics.planet._spherical_candidates import SphericalCandidateIndex
 from atlas_tectonics.crust.precursor import PrecursorState, _digest
 from atlas_tectonics.planet.parameters import ThermalParameters
-from atlas_tectonics.thermal.thermal import half_space_temperature
+from atlas_tectonics.thermal.thermal import _half_space_scalar, half_space_temperature
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 
@@ -161,7 +161,7 @@ def _profile_mean(profile, top, bottom, time_s, radius, limits, cancel):
     def fn(q):
         _check_cancel(cancel)
         z = top+q*delta
-        temperature = ts+(tm-ts)*math.erf(z/length)
+        temperature = _half_space_scalar(z, length, ts, tm)
         weight = 1. if radius is None else ((radius-z)/radius)**2
         return temperature*weight*delta/denominator
     cuts = sorted({(f*length-top)/delta for f in (.01, .1, 1., 2., 4., 8.) if top < f*length < bottom})

@@ -411,17 +411,6 @@ def _turns_left(points):
     return True
 
 
-def _without_repeats(ids):
-    """A ring of vertex IDs without consecutive (cyclic) repeats."""
-    out = []
-    for name in ids:
-        if not out or out[-1] != name:
-            out.append(name)
-    if len(out) > 1 and out[0] == out[-1]:
-        out.pop()
-    return tuple(out)
-
-
 # ----------------------------------------------------------------------------- moved geometry
 
 @dataclass(frozen=True, slots=True)
@@ -1028,7 +1017,7 @@ def _moved(network, motion, cancel, limits=None, budget=None):
                     edge = generated.get((a, boundary.boundary_id), (a,))[::-1]+generated.get(
                         (b, boundary.boundary_id), (b,))
                     ids = (mine[1], mine[0])+edge if side == 'left' else edge[::-1]+mine
-                    ids = _without_repeats(ids)
+                    ids = _sphere._collapsed(ids)
                     if len(ids) < 3:
                         continue
                     ring_points = [coords(plate, name) for name in ids]

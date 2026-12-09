@@ -25,6 +25,7 @@ from shapely.errors import GEOSException
 from shapely.geometry import LineString, MultiLineString
 from shapely.strtree import STRtree
 
+from atlas_shared.formulas import sphere
 from atlas_tectonics._validation import read_array, scalar
 from atlas_tectonics._validation import unit_rows
 from atlas_tectonics.integration.resources import elements, select_budget
@@ -32,7 +33,7 @@ from atlas_tectonics.integration.resources import _immutable_deepcopy
 from atlas_tectonics.integration.resources import require_sha256
 from atlas_tectonics.planet.geometry import (GeometryError, GeometryLimits, PlanarGeometry, _limits,
                        _label, _json, _typed_frozen, _check_cancel, _point_shape)
-from atlas_tectonics.planet.spherical_geometry import SphericalGeometry, SphericalChart
+from atlas_tectonics.planet.spherical_geometry import SphericalGeometry, SphericalChart, _rotate_minor_arc_rows
 
 _SCHEMA = 'atlas.shared-boundaries.v1'
 _METHOD = 'oriented-rings-native-noding-binary64-v1'
@@ -328,13 +329,13 @@ class BoundaryNetwork:
                 if self.spherical:
                     ab = self.domain.chart._unproject(xy); a, b = ab[:, 0], ab[:, 1]
                     # Stable short-arc normal: cross(a+b,b-a)=2 cross(a,b).
-                    normal_left = unit_rows(np.asarray(np.cross(a+b, b-a), dtype=np.float64), GeometryError, 'direction is zero or outside numerical range', True)
-                    theta = 2*np.arctan2(np.linalg.norm(a-b, axis=1), np.linalg.norm(a+b, axis=1))
+                    total, difference = a+b, b-a
+                    normal_left = unit_rows(np.asarray(np.cross(total, difference), dtype=np.float64), GeometryError, 'direction is zero or outside numerical range', True)
+                    theta = sphere.angle_array_from_chords(difference, total)
                     if f == 0: radial = a
                     elif f == 1: radial = b
                     else:
-                        initial = np.cross(normal_left, a)
-                        radial = unit_rows(np.asarray(np.cos(f*theta)[:, None]*a + np.sin(f*theta)[:, None]*initial, dtype=np.float64), GeometryError, 'direction is zero or outside numerical range', True)
+                        radial = _rotate_minor_arc_rows(a, normal_left, f*theta, 'direction is zero or outside numerical range', finite_first=True)
                     tangents[start:stop] = unit_rows(np.asarray(np.cross(normal_left, radial), dtype=np.float64), GeometryError, 'direction is zero or outside numerical range', True)
                     normals[start:stop] = -normal_left
                     with np.errstate(over='ignore', invalid='ignore'):

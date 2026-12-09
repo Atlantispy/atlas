@@ -554,15 +554,7 @@ def _face(vertices, indices, normal, *, _coplanar_cap=False):
         p, q, r = vertices[i], vertices[j], vertices[k]
         return (q[x]-p[x])*(r[y]-p[y])-(q[y]-p[y])*(r[x]-p[x])
 
-    def half(sequence):
-        result = []
-        for i in sequence:
-            while len(result) > 1 and turn(result[-2], result[-1], i) <= 0:
-                result.pop()
-            result.append(i)
-        return result
-
-    lower, upper = half(ordered), half(ordered[::-1])
+    lower, upper = O._monotone_half(ordered, turn), O._monotone_half(ordered[::-1], turn)
     ring = lower[:-1]+upper[:-1]
     if len(ring) < 3:
         return None
@@ -621,15 +613,7 @@ def _cap_face(vertices, indices, normal, poly, fresh, resource):
                 _counts[_CAP_FALLBACK] += 1
                 return (q[x]-p[x])*(r[y]-p[y])-(q[y]-p[y])*(r[x]-p[x])
 
-            def half(sequence):
-                result = []
-                for i in sequence:
-                    while len(result) > 1 and turn(result[-2], result[-1], i) <= 0:
-                        result.pop()
-                    result.append(i)
-                return result
-
-            lower, upper = half(ordered), half(ordered[::-1])
+            lower, upper = O._monotone_half(ordered, turn), O._monotone_half(ordered[::-1], turn)
             ring = lower[:-1]+upper[:-1]
             if len(ring) < 3:
                 return None

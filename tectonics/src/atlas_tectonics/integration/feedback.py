@@ -35,6 +35,7 @@ import weakref
 
 import numpy as np
 
+from atlas_shared.formulas.sphere import angle_scalar
 from . import clock as K
 from atlas_tectonics.integration.coupling import driving as D
 from . import material as M
@@ -560,9 +561,7 @@ def _finish(sphere, inputs, interval, start, omega, step, advance, end_moving, r
             velocity[line.edge] = term.radius*np.cross(last_omega[right]-last_omega[left], line.midpoint)
             traction[line.edge] = response['traction']
     radius = float(state.network.sphere.radius_m)
-    lengths = np.array([radius*2*math.atan2(float(np.linalg.norm(support.start[e]-support.end[e])),
-                                            float(np.linalg.norm(support.start[e]+support.end[e])))
-                        for e in range(support.edges)])
+    lengths = np.array([radius*angle_scalar(support.start[e], support.end[e]) for e in range(support.edges)])
     reaction_port = P._boundary_reaction(
         _header('P9', parent, state, interval, endpoint_s, support.support_id, None, result.balance_id), support,
         owned, velocity, traction, lengths)

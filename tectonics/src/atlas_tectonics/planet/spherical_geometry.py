@@ -21,7 +21,7 @@ from shapely.geometry import Polygon, LineString
 from shapely.errors import GEOSException
 
 from atlas_shared.formulas import sphere
-from atlas_tectonics._validation import read_array, scalar
+from atlas_tectonics._validation import read_array, scalar, unit_rows
 from atlas_tectonics.planet.coordinates import SphericalFrame
 from atlas_tectonics.integration.resources import elements, select_budget
 from atlas_tectonics.integration.resources import _immutable_deepcopy
@@ -38,6 +38,12 @@ def _directions(value):
     scale=np.max(np.abs(a),axis=-1,keepdims=True)
     a=a/scale
     return a/np.sqrt(np.sum(a*a,axis=-1,keepdims=True))
+
+
+def _rotate_minor_arc_rows(a, left, angle, message, *, finite_first=False):
+    """Rotate unit rows a by angle about their left normals, one shared great-arc rotation step."""
+    return unit_rows(np.cos(angle)[:, None]*a + np.sin(angle)[:, None]*np.cross(left, a), GeometryError, message,
+                     finite_first)
 
 
 def _cross3(a,b):

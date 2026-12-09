@@ -25,7 +25,7 @@ from atlas_tectonics.integration.heat import patch_heat as PH
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.mechanics.stokes_execution import _factored_scale
 from atlas_tectonics.mechanics.pressure_midpoint_values import (_grid_product, _grid_square_product,
-    _over as _over, _dyadic_outward, _on_grid, _add, _mul, _minus, _scale as _arithmetic_original_scale)
+    _over as _over, _dyadic_outward, _on_grid, _add, _mul, _minus, _scale as _arithmetic_original_scale, _divide, _sqrt)
 
 
 class PressureCouplingRefused(TectonicsError):
@@ -69,21 +69,6 @@ def _scale(a, q):
             and a[0] <= a[1]):
         return -a[1], -a[0]
     return _arithmetic_original_scale(a, q)
-
-
-def _divide(q, interval):
-    values = q/interval[0], q/interval[1]
-    return min(values), max(values)
-
-
-def _sqrt(q, bits=72):
-    """Outward rational square-root bounds, with no floating predicate."""
-    # Relative dyadic resolution; its explicit enclosure remains in the result.
-    exponent = (q.numerator.bit_length()-q.denominator.bit_length())//2 if q else 0
-    denominator = 1 << max(0, bits-exponent)
-    n = math.isqrt(q.numerator*denominator**2//q.denominator)
-    lo = Q(n, denominator)
-    return lo, lo if lo*lo == q else Q(n+1, denominator)
 
 
 def _cross2(a, b):

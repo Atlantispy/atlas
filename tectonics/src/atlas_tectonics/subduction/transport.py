@@ -24,7 +24,6 @@ import threading
 
 import numpy as np
 import scipy
-from scipy import sparse
 from scipy.sparse.linalg import splu
 
 from atlas_tectonics._validation import TectonicsError, read_array
@@ -33,6 +32,7 @@ from atlas_tectonics.integration.resources import WorkBudget, select_budget
 from atlas_tectonics.integration.resources import canonical_json
 from atlas_tectonics.integration.resources import check_event_or_callable
 from atlas_tectonics.mechanics.stokes_execution import _native_lease
+from atlas_tectonics.regional.surface_stokes import _csr
 from atlas_tectonics.subduction.mesh import basis, quadrature, _quadrature_basis_values
 
 
@@ -194,9 +194,7 @@ class PreparedSubductionTransport:
             gradient = _gradient(self._dq, mesh.grad_lambda[start:end])
             local[start:end] = np.einsum('eqnd,eqmd,q,e->enm', gradient, gradient,
                 self._weights, mesh.area[start:end], optimize=True)
-        rows = np.broadcast_to(p3[:, :, None], local.shape).ravel()
-        cols = np.broadcast_to(p3[:, None, :], local.shape).ravel()
-        matrix = sparse.coo_matrix((local.ravel(), (rows, cols)), shape=(len(points), len(points))).tocsr()
+        matrix = _csr(local, p3, p3, (len(points), len(points)))
         self._matrix = matrix[self._free][:, self._free].tocsr()
         self._boundary_matrix = matrix[self._free][:, self._fixed].tocsr()
         record = dict(method='atlas.w08-p3-streamfunction-transfer.v3', elements=len(cells),

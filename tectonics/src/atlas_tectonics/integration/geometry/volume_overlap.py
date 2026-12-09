@@ -87,6 +87,16 @@ def _dimension(vertices):
     return 3 if any(_dot(normal, v) != 0 for v in vectors) else 2
 
 
+def _monotone_half(sequence, turn):
+    """One monotone-chain hull half: keep strict left turns of the projected face points."""
+    result = []
+    for i in sequence:
+        while len(result) > 1 and turn(result[-2], result[-1], i) <= 0:
+            result.pop()
+        result.append(i)
+    return result
+
+
 def _face(vertices, indices, normal):
     """Exact 2D monotone hull on an ALREADY PROVED supporting plane.
 
@@ -103,15 +113,7 @@ def _face(vertices, indices, normal):
         x, y = axes
         return (q[x]-p[x])*(r[y]-p[y])-(q[y]-p[y])*(r[x]-p[x])
 
-    def half(sequence):
-        result = []
-        for i in sequence:
-            while len(result) > 1 and turn(result[-2], result[-1], i) <= 0:
-                result.pop()
-            result.append(i)
-        return result
-
-    lower, upper = half(ordered), half(ordered[::-1])
+    lower, upper = _monotone_half(ordered, turn), _monotone_half(ordered[::-1], turn)
     ring = lower[:-1]+upper[:-1]
     if len(ring) < 3:
         return None

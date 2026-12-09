@@ -13,6 +13,7 @@ import weakref
 import numpy as np
 
 from . import pressure_coupling as C
+from atlas_tectonics.mechanics.pressure_midpoint_values import _divide
 from atlas_tectonics.integration.geometry import volume as V, volume_overlap as O
 from . import current_force_pose as F
 from atlas_tectonics.integration.geometry import wall_measures as W
@@ -308,10 +309,10 @@ def _ray_length(region, points, radial, bottom, top, pose, axis=None):
             if plane[3] < 0:
                 return Q(0), Q(0)
         elif interval[0] > 0:
-            cap = C._divide(Q(plane[3]), interval)
+            cap = _divide(Q(plane[3]), interval)
             exit_ = min(exit_[0], cap[0]), min(exit_[1], cap[1])
         elif interval[1] < 0:
-            cap = C._divide(Q(plane[3]), interval)
+            cap = _divide(Q(plane[3]), interval)
             entry = max(entry[0], cap[0]), max(entry[1], cap[1])
         elif max(Q(0), interval[1])*top/rlo <= plane[3]:
             # A nearly parallel uncertain ray still cannot hit this plane if

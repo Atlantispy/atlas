@@ -260,6 +260,32 @@ def _refine_stress(prep, x, lo, hi, out, le, sign, cc, sp, inv, remaining, base=
     raise ValueError("vectorised creep/plasticity solve did not converge")
 
 
+def _yield_terms(prep, factors):
+    """Weakened cohesion cc and friction sine sp of the yield surface Y = cc + max(P_eff, 0) sp."""
+    lam_c, lam_f = factors
+    friction = prep.friction_rad*lam_f
+    return prep.cohesion_pa*lam_c*np.cos(friction), np.sin(friction)
+
+
+def _plastic_inv(prep, le):
+    """Inverse plastic viscosity scaled by the rate e = exp(le); zero where no point yields."""
+    return np.where(prep.plastic, np.exp(-math.log(2)-np.log(prep.eta)-le), 0.)
+
+
+def _yield_bounds(prep, le, cc, sp):
+    """inv, the initial log-stress bracket (lo, hi) and base = reference_pa-pore_pa; caller sets np.errstate."""
+    inv = _plastic_inv(prep, le)
+    hi = np.where(prep.active, (le-prep.log_c)/prep.exponent, np.inf).min(axis=1)
+    base = prep.reference_pa-prep.pore_pa
+    y0 = cc+np.maximum(base, 0.)*sp
+    plastic_bound = np.logaddexp(math.log(2)+np.log(prep.eta)+le, np.log(y0))
+    hi = np.where(prep.plastic, np.minimum(hi, plastic_bound), hi)
+    lo = hi-np.log(prep.active.sum(axis=1)+prep.plastic)
+    if not (np.all(np.isfinite(lo)) and np.all(np.isfinite(hi)) and lo.min() > -700 and hi.max() < 700):
+        raise ValueError("stress outside bounded representable support")
+    return inv, lo, hi, base
+
+
 def stresses(prep, factors, rate, guess=None):
     """Vectorised safeguarded Newton in log stress, one independent root per material point."""
     rate = number(rate, "signed axial rate")
@@ -267,19 +293,9 @@ def stresses(prep, factors, rate, guess=None):
         raise ValueError("a nonzero axial rate is required")
     e, sign = abs(rate), math.copysign(1., rate)
     le = math.log(e)
-    lam_c, lam_f = factors
-    friction = prep.friction_rad*lam_f
-    cc, sp = prep.cohesion_pa*lam_c*np.cos(friction), np.sin(friction)
+    cc, sp = _yield_terms(prep, factors)
     with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
-        inv = np.where(prep.plastic, np.exp(-math.log(2)-np.log(prep.eta)-le), 0.)
-        hi = np.where(prep.active, (le-prep.log_c)/prep.exponent, np.inf).min(axis=1)
-        base = prep.reference_pa-prep.pore_pa
-        y0 = cc+np.maximum(base, 0.)*sp
-        plastic_bound = np.logaddexp(math.log(2)+np.log(prep.eta)+le, np.log(y0))
-        hi = np.where(prep.plastic, np.minimum(hi, plastic_bound), hi)
-        lo = hi-np.log(prep.active.sum(axis=1)+prep.plastic)
-        if not (np.all(np.isfinite(lo)) and np.all(np.isfinite(hi)) and lo.min() > -700 and hi.max() < 700):
-            raise ValueError("stress outside bounded representable support")
+        inv, lo, hi, base = _yield_bounds(prep, le, cc, sp)
         # Validate both bracket ends by evaluation; pressure feedback can move a branch root.
         for _ in range(64):
             out = _evaluate(prep, hi, le, sign, cc, sp, inv, base=base, slope_min=True)

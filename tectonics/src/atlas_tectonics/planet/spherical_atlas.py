@@ -36,6 +36,7 @@ from atlas_tectonics.integration.resources import _immutable_deepcopy
 from atlas_tectonics.integration.resources import require_sha256
 from atlas_tectonics.integration.reuse import content_record
 from atlas_tectonics.planet.spherical_geometry import SphericalChart, SphericalGeometry, _directions, _ring_area
+from atlas_tectonics.planet.spherical_geometry import _rotate_minor_arc_rows
 from atlas_tectonics.planet.geometry_index import GeometryFeature, GeometryIndex
 from atlas_tectonics.plates.boundaries import (BoundaryRegion, BoundaryNetwork, SharedBoundary,
                          BoundaryJunction, BoundaryFrames, BoundaryKinematics)
@@ -384,8 +385,7 @@ class SphericalAtlas:
                 total, difference = a+b, b-a
                 left = unit_rows(np.cross(total, difference), GeometryError, 'zero or nonfinite direction')
                 theta = sphere.angle_array_from_chords(difference, total)
-                radial = a if f == 0 else b if f == 1 else unit_rows(
-                    np.cos(f*theta)[:, None]*a + np.sin(f*theta)[:, None]*np.cross(left, a), GeometryError, 'zero or nonfinite direction')
+                radial = a if f == 0 else b if f == 1 else _rotate_minor_arc_rows(a, left, f*theta, 'zero or nonfinite direction')
                 with np.errstate(over='ignore', invalid='ignore'):
                     p[start:end] = radial*self.sphere.radius_m
                     t[start:end] = unit_rows(np.cross(left, radial), GeometryError, 'zero or nonfinite direction')

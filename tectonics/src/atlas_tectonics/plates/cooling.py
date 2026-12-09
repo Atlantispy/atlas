@@ -50,6 +50,11 @@ def _fourier_age(age, parameters):
                            (parameters.thickness_m, parameters.thickness_m), 'Fourier age')
 
 
+def _erfc_primitive(z, erfc):
+    """F(z) = z erfc(z) - exp(-z^2)/sqrt(pi), the analytic primitive of erfc."""
+    return z*erfc(z)-np.exp(-z*z)/_SQRT_PI
+
+
 def _erfc_mean(a, b, erfc):
     """Average erfc on [a,b], a>=0. Stable for arbitrarily thin intervals.
 
@@ -68,9 +73,7 @@ def _erfc_mean(a, b, erfc):
     wide = ~narrow
     if np.any(wide):
         lo = np.minimum(a[wide], 28.); hi = np.minimum(b[wide], 28.)
-        flo = lo*erfc(lo)-np.exp(-lo*lo)/_SQRT_PI
-        fhi = hi*erfc(hi)-np.exp(-hi*hi)/_SQRT_PI
-        result[wide] = (fhi-flo)/width[wide]
+        result[wide] = (_erfc_primitive(hi, erfc)-_erfc_primitive(lo, erfc))/width[wide]
     return result
 
 
@@ -87,7 +90,7 @@ def _erfc_edge_means(edges, erfc):
     narrow = width <= .01
     if not np.any(narrow):
         z = np.minimum(edges, 28.)
-        primitive = z*erfc(z)-np.exp(-z*z)/_SQRT_PI
+        primitive = _erfc_primitive(z, erfc)
         return (primitive[1:]-primitive[:-1])/width
     result = np.empty_like(width)
     a = lo[narrow]; w = width[narrow]
@@ -100,7 +103,7 @@ def _erfc_edge_means(edges, erfc):
         used[:-1] = wide; used[1:] |= wide
         z = np.minimum(edges[used], 28.)
         primitive = np.zeros_like(edges)
-        primitive[used] = z*erfc(z)-np.exp(-z*z)/_SQRT_PI
+        primitive[used] = _erfc_primitive(z, erfc)
         result[wide] = (primitive[1:][wide]-primitive[:-1][wide])/width[wide]
     return result
 
