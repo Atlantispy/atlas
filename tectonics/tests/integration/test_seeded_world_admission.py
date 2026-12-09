@@ -1,5 +1,6 @@
 """Seeded worlds before mechanics (design seeded-world-iv-chain-r3): profile admission, placement and refusals,
 the seeded fixture's controls and bounds, and the fixture routes that must not move."""
+import dataclasses
 from fractions import Fraction as Q
 import io
 import json
@@ -52,12 +53,10 @@ class ProfileAdmission(unittest.TestCase):
             self.read({'world': world()}, {'ATLAS_REAL_INPUT_QUALIFICATION': 'C:/q297'})
 
     def test_the_fixture_passes_the_world_check(self):
-        # Past the world check, the profile's next check refuses the dummy's missing workspace.
+        # Past the world check, the profile's next check refuses the dummy's empty helper bindings.
         for extra in ({}, {'world': {'kind': 'fixture', 'name': 'radial-differential-v1'}}):
-            with self.subTest(extra=extra), mock.patch.object(F, 'validate_world_spec', wraps=F.validate_world_spec) as checked, \
-                    self.assertRaises(Exception):
+            with self.subTest(extra=extra), self.assertRaisesRegex(F.FreshRefused, 'helper bindings required'):
                 self.read(extra, {'ATLAS_REAL_INPUT_QUALIFICATION': 'C:/q297'})
-            checked.assert_called_once_with(extra.get('world'))
 
 
 class Placement(unittest.TestCase):
@@ -85,6 +84,17 @@ class Placement(unittest.TestCase):
             self.assertEqual(mapped.record()['request']['lengths_m'], [float(Q(3, 10))] * 3)
             self.assertEqual(layout['control_shell'][3], Q(float(Q(3, 10))))
 
+    def test_a_rectangular_box_matches_its_control(self):
+        for checked in (world(lengths_m=[8.0, 12.0, 10.0]),
+                        world(2, 6371000.0, lengths_m=[400000.0, 800000.0, 637100.0])):
+            with self.subTest(plates=checked['plate_count']), \
+                    RF.differential_fixture_for_world(validate_world_spec(checked), budget=WorkBudget(1 << 30)) as case:
+                control = case['force_control']
+                control.validate_case(case)
+                wrong = dataclasses.replace(control, shell=(*control.shell[:3], control.shell[3] + 1, *control.shell[4:]))
+                with self.assertRaisesRegex(ValueError, 'the box the control shell declares'):
+                    wrong.validate_case(case)
+
     def test_command_line(self):
         with tempfile.TemporaryDirectory() as folder:
             def run(text):
@@ -98,6 +108,9 @@ class Placement(unittest.TestCase):
             status, report = run(json.dumps(world(collar_cells=[3, 2, 2])))
             self.assertEqual((status, report['status']), (2, 'REFUSED'))
             self.assertEqual(run(json.dumps(world(radius=10**400)))[0], 2)
+            with mock.patch.object(PREFLIGHT, 'WorkBudget', lambda size: WorkBudget(1 << 16)):
+                status, report = run(json.dumps(world()))
+            self.assertEqual((status, report['status']), (2, 'REFUSED'))
             with self.assertRaises(json.JSONDecodeError):
                 run('{not json')
 
@@ -131,7 +144,7 @@ class SeededFixture(unittest.TestCase):
             motion = COUPLING._motion_from_rates(network, network.step+1, 1., rates, case['supplies'], case['sinks'])
             interval = GEOMETRY.prepare_differential_interval(network, motion, end_time_s=network.time_s+1.,
                 angular_velocity_by_plate_rad_s=by_plate, max_leaves=64, budget=case['budget'])
-            _, low, high = control.shell[3], control.shell[4], control.shell[5]
+            low, high = control.shell[4:6]
             self.assertEqual(control.stream_reference_volume(by_plate, 1.),
                              float(Q(1e-3)*(high**2-low**2)/2*control.shell[3]/2))
             _, partition = SPATIAL.initial_partition(case, max_components=4096)
