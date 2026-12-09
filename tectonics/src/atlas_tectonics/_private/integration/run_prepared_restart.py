@@ -78,10 +78,7 @@ REQUIRED_MODULES = ('native_transfer', 'spatial_transfer', 'geometry_transfer',
     'private_heat_original_joined_r6', 'private_heat_original_continuation_r1',
     'private_heat_geometry_observer_r1', 'i04_differential_modes')
 QUERY_LIMIT_FIELDS = frozenset(('max_entries', 'max_store_bytes'))
-# The completed-query store the pinned source manifest declares, read as on the fresh leg
-# (run_fresh_interval): a declared store the runtime lacks refuses, never a silent fallback,
-# and flush() precedes the recorded counts. These constants and the units before
-# run_prepared_restart are run_fresh_interval's, AST-identical.
+# Fresh runs and prepared restarts use this table for profile admission and store construction.
 QUERY_STORE_FLAG = 'completed_query_store'
 QUERY_STORES = {'columnar': {'storage': 'columnar', 'batch_entries': 128, 'batch_seconds': 10},
                 'files': {'storage': 'files'}}

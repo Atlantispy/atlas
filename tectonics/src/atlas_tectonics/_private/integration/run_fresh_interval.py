@@ -78,9 +78,8 @@ DRIVER = 'fresh_interval_driver'
 # declared (Step 10 enables it after its durability refuter runs clean), else the
 # file store; a declared store the runtime lacks refuses, never a silent fallback.
 # flush() precedes the recorded counts with either store.
-QUERY_STORE_FLAG = 'completed_query_store'
-QUERY_STORES = {'columnar': {'storage': 'columnar', 'batch_entries': 128, 'batch_seconds': 10},
-                'files': {'storage': 'files'}}
+QUERY_STORE_FLAG = RUN.QUERY_STORE_FLAG
+QUERY_STORES = RUN.QUERY_STORES
 # Route (1) helpers, bound to reviewed paths before any work; the driver is
 # bound separately, as advance_driver.
 # The joined helper is heat/fresh_joined_control (G-R3-1 (b')): its end mesh is compact and unpublished
