@@ -52,7 +52,7 @@ class DamageLengthScale:
 class PreparedDamageRegularisation:
     """A source-bound operator with bounded retained factorisation, not a history."""
     def __init__(self,parameters,*,budget=None):
-        cholesky_banded, _ = banded_solvers('SciPy banded solver unavailable; no regularisation backend fallback')
+        cholesky_banded, self._solve = banded_solvers('SciPy banded solver unavailable; no regularisation backend fallback')
         self.parameters=parameters; self.budget=select_budget(budget)
         self._closed=False; self._active=False; self._lock=threading.Lock(); self._context=None
         self._guard=self.budget.reserve(64*parameters.cells+5*1024**2,category='damage-length-factor')
@@ -87,8 +87,7 @@ class PreparedDamageRegularisation:
             check_event_or_callable(cancel, 'constitutive work cancelled')
             with self.budget.reserve(96*self.parameters.cells+65536,category='damage-length-solve'):
                 raw=read_array(damage,'raw damage',nonnegative=True)
-                _, cho_solve_banded = banded_solvers('SciPy banded solver unavailable; no regularisation backend fallback')
-                value=cho_solve_banded((self._factor,True),raw,check_finite=False)
+                value=self._solve((self._factor,True),raw,check_finite=False)
                 # Independent residual from flux differences, not the solver's factors.
                 flux=self._s*np.diff(value)
                 residual=value-raw

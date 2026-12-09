@@ -17,7 +17,7 @@ from atlas_tectonics.materials.materials import _json, _immutable_bytes, _accoun
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.regional.regional import _cancelled
 from atlas_tectonics.integration.resources import check_event
-from atlas_tectonics.spreading.spreading import _product
+from atlas_tectonics.spreading.spreading import _BUDGET_ANCESTRY, _product
 from atlas_tectonics.spreading.history import PreparedSpreadingHistory, HistorySpreadingState, HistoryExport
 from atlas_tectonics.spreading.cooling import (OceanCoolingParameters, PreparedSpreadingCooling,
     SpreadingThermalState, HEAT_RELATIVE_TOLERANCE, _remaining, _state as _thermal_state)
@@ -70,7 +70,7 @@ class PreparedHistoryCooling:
         if depths[-1] != parameters.plate.thickness_m or np.any(np.diff(depths) <= 0):
             raise TectonicsError('thermal phases must exactly cover the selected plate')
         resource = spreading._budget if budget is None else select_budget(budget)
-        within_budget(resource, spreading._budget, 'call budget must descend from the prepared run budget')
+        within_budget(resource, spreading._budget, _BUDGET_ANCESTRY)
         n, p = spreading.grid.cells, len(spreading.phases)
         lease = resource.reserve((16*(p+5)+48)*n+16384, category='history-thermal-prepared')
         lease.__enter__()
@@ -182,7 +182,7 @@ class PreparedHistoryCooling:
         self._check(state); _cancelled(cancel)
         end = scalar(time_s, 'requested history thermal time')
         resource = self._budget if budget is None else select_budget(budget)
-        within_budget(resource, self._budget, 'call budget must descend from the prepared run budget')
+        within_budget(resource, self._budget, _BUDGET_ANCESTRY)
         if end == state.time_s:
             return state
         motion = self.spreading.advance(state.motion, time_s=end, budget=resource, cancel=cancel)

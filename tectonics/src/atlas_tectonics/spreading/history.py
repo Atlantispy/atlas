@@ -22,7 +22,7 @@ from atlas_tectonics.regional.regional import _cancelled
 from atlas_tectonics.integration.resources import check_event
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 from atlas_tectonics.spreading.spreading import (MAX_SPREADING_CELLS, MAX_SPREADING_INTERVALS,
-                        MAX_SPREADING_PHASES, SpreadingPhase, _product)
+                        MAX_SPREADING_PHASES, SpreadingPhase, _BUDGET_ANCESTRY, _product)
 from atlas_tectonics.spreading.spreading import SpreadingState
 from atlas_tectonics.spreading.spreading import PreparedRidgeSpreading
 
@@ -460,7 +460,7 @@ class PreparedSpreadingHistory:
         self._check(state); _cancelled(cancel)
         end = scalar(time_s, 'requested history time')
         resource = self._budget if budget is None else select_budget(budget)
-        within_budget(resource, self._budget, 'call budget must descend from the prepared run budget')
+        within_budget(resource, self._budget, _BUDGET_ANCESTRY)
         if end == state.time_s:
             return state
         if state.intervals >= MAX_SPREADING_INTERVALS:
@@ -476,7 +476,7 @@ class PreparedSpreadingHistory:
     def phase_thickness(self, state, *, budget=None):
         self._check(state)
         resource = self._budget if budget is None else select_budget(budget)
-        within_budget(resource, self._budget, 'call budget must descend from the prepared run budget')
+        within_budget(resource, self._budget, _BUDGET_ANCESTRY)
         with resource.reserve(32*len(self.phases)*self.grid.cells+64*self.grid.cells+8192,
                               category='spreading-history-projection'):
             occupied = np.zeros(self.grid.cells)

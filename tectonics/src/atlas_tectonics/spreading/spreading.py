@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 MAX_SPREADING_INTERVALS = 256
 MAX_SPREADING_CELLS = 65536
 MAX_SPREADING_PHASES = 16
+_BUDGET_ANCESTRY = 'call budget must descend from the prepared run budget'
 
 
 @dataclass(frozen=True, slots=True)
@@ -345,7 +346,7 @@ class PreparedRidgeSpreading:
         self._check(state); _cancelled(cancel)
         end = scalar(time_s, 'requested time')
         resource = self._budget if budget is None else select_budget(budget)
-        within_budget(resource, self._budget, 'call budget must descend from the prepared run budget')
+        within_budget(resource, self._budget, _BUDGET_ANCESTRY)
         if end == state.time_s:
             return state
         if state.intervals >= MAX_SPREADING_INTERVALS:
@@ -362,7 +363,7 @@ class PreparedRidgeSpreading:
         """Phase x cell mean reference thickness; full continuous histories stay separate."""
         self._check(state)
         resource = self._budget if budget is None else select_budget(budget)
-        within_budget(resource, self._budget, 'call budget must descend from the prepared run budget')
+        within_budget(resource, self._budget, _BUDGET_ANCESTRY)
         p, n = len(self.phases), self.grid.cells
         with reserve_budgets(32*p*n+64*n+8192, resource, self._budget,
                             category='spreading-projection'):
