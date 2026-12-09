@@ -15,7 +15,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import struct
 import tempfile
 from types import MappingProxyType, SimpleNamespace
@@ -37,9 +36,6 @@ OWNER_BYTES = 4096
 PREAMBLE = struct.Struct('<8sI')
 FRAME = struct.Struct('<cQBII32s32s')
 FOOTER = struct.Struct('<cQQ32s32s')
-_SHA = re.compile(r'[0-9a-f]{64}\Z')
-
-
 class CaptureError(ValueError, AtlasError):
     """Invalid, changed, incomplete or unsupported capture."""
 
@@ -112,42 +108,6 @@ def _plain_path(path, *, missing=False):
     return path
 
 
-def _text(value, name):
-    value.encode('utf-8')
-    return value
-
-
-def _metadata(value):
-    """Reject oversized/deep caller objects before serialising or copying."""
-    nodes = 0
-    characters = 0
-
-    def walk(item, depth):
-        nonlocal nodes, characters
-        nodes += 1
-        if item is None or type(item) is bool:
-            return
-        if type(item) is int:
-            return
-        if type(item) is float:
-            return
-        if type(item) is str:
-            characters += len(item)
-            return
-        if type(item) is list:
-            for child in item:
-                walk(child, depth + 1)
-            return
-        if type(item) is dict:
-            for key, child in item.items():
-                walk(key, depth + 1)
-                walk(child, depth + 1)
-            return
-        raise CaptureError('capture metadata must contain only JSON values')
-
-    walk(value, 0)
-
-
 def _backend(backend, expected=None):
     return backend
 
@@ -180,21 +140,6 @@ def _write_all(target, data, check):
         if type(written) is not int or not 0 < written <= len(view) - offset:
             raise OSError('capture write made no progress or returned invalid length')
         offset += written
-
-
-def _validate_header(header):
-    if header['format'] != FORMAT:
-        raise CaptureError('unknown capture format')
-    _text(header['kind'], 'kind')
-    _text(header['representation'], 'representation')
-    _metadata(header['metadata'])
-    if header['codec'] not in ('raw', 'zstd'):
-        raise CaptureError('unknown capture codec')
-    pin = header['backend_sha256']
-    if ((header['codec'] == 'raw' and pin is not None) or
-            (header['codec'] == 'zstd' and
-             (type(pin) is not str or not _SHA.fullmatch(pin)))):
-        raise CaptureError('invalid capture backend identity')
 
 
 def _encode(raw, backend, level, budget):
