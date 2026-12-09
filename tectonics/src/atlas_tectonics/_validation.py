@@ -155,6 +155,14 @@ def unit_rows(a, error, message, finite_first=False):
     return scaled / np.sqrt(np.sum(scaled * scaled, axis=-1, keepdims=True))
 
 
+def fsum_checked(values, message):
+    """Exact float sum of values; an unconvertible or out-of-range total raises TectonicsError(message)."""
+    try:
+        return math.fsum(float(x) for x in values)
+    except (OverflowError, ValueError) as exc:
+        raise TectonicsError(message) from exc
+
+
 def finite_array(value, name, error, suffix):
     if not np.isfinite(value).all():
         raise error(name + suffix)

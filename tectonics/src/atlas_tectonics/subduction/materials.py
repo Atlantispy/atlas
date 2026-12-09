@@ -15,7 +15,7 @@ from typing import cast
 
 import numpy as np
 
-from atlas_tectonics._validation import TectonicsError, read_array, scalar
+from atlas_tectonics._validation import TectonicsError, fsum_checked, read_array, scalar
 from atlas_tectonics._validation import _PLANAR_ROUNDOFF as _ROUND
 from atlas_tectonics.materials.materials import MaterialCohort, _catalogue, _name, _json, _immutable_bytes
 from atlas_tectonics.integration.resources import WorkBudget, DEFAULT_BUDGET, select_budget
@@ -30,10 +30,7 @@ _DEFAULT_BUDGET = WorkBudget(128*1024**2, parent=DEFAULT_BUDGET)
 
 
 def _sum(values):
-    try: result = math.fsum(float(x) for x in values)
-    except (OverflowError, ValueError) as exc:
-        raise TectonicsError('retirement account exceeds numerical range') from exc
-    return result
+    return fsum_checked(values, 'retirement account exceeds numerical range')
 
 
 def _balance(before, remaining, allocations):

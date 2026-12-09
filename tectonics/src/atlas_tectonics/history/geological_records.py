@@ -229,10 +229,6 @@ class ColumnDescription:
     def __post_init__(self):
         for field in ('column_id','thermal_profile_id','source_id'):
             _name(getattr(self, field), field)
-        try:
-            pass
-        except OverflowError as exc:
-            raise GeologyError('layer thickness total exceeds numerical range') from exc
         _float(self, 'lithosphere_thickness_m', positive=True)
         # Check that even a very thin layer remains a distinct represented interval.
         z = 0.

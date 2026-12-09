@@ -60,10 +60,6 @@ class W04SurfaceInputs:
         with select_budget(budget).reserve(96*n+8192, category='w04-surface-inputs'):
             volume = snapshot(reservoir_volume_m3, 'reservoir allocation', nonnegative=True)
             pressure = snapshot(external_downward_pressure_pa, 'additional external pressure')
-            try:
-                pass
-            except OverflowError as exc:
-                raise TectonicsError('reservoir allocation exceeds finite range') from exc
             raw = np.column_stack((volume,pressure)).tobytes()
             reservoir_id = state.compaction.conditions.reservoir_id
             record = dict(schema='atlas.w04-surface-inputs.v1', source=source_id,

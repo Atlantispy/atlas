@@ -22,7 +22,7 @@ import shapely
 from shapely.errors import GEOSException
 from shapely.strtree import STRtree
 
-from atlas_tectonics._validation import TectonicsError, input_shape, read_array
+from atlas_tectonics._validation import TectonicsError, fsum_checked, input_shape, read_array
 from atlas_tectonics._validation import _PLANAR_ROUNDOFF as _ROUND
 from atlas_tectonics.planet.geometry import (PlanarGeometry, GeometryError, DEFAULT_GEOMETRY_LIMITS,
                        _label, _json, _check_cancel, _overlay_budget,
@@ -32,11 +32,7 @@ from atlas_tectonics.integration.resources import record_id
 
 
 def _sum(values):
-    try:
-        result = math.fsum(float(x) for x in values)
-    except (OverflowError, ValueError) as exc:
-        raise TectonicsError('planar projection account exceeds numerical range') from exc
-    return result
+    return fsum_checked(values, 'planar projection account exceeds numerical range')
 
 
 def _area(a, b, budget, cancel):

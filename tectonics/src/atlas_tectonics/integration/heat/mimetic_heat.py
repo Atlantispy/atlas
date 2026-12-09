@@ -19,7 +19,7 @@ import numpy as np
 from scipy import sparse
 from scipy.sparse.linalg import cg, LinearOperator
 
-from atlas_tectonics._validation import TectonicsError, scalar
+from atlas_tectonics._validation import TectonicsError, _float_quanta, scalar
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.regional.heat3d import _cancel
@@ -86,12 +86,6 @@ def _retain(obj, size, budget):
     lease.__enter__()
     weakref.finalize(obj, lease.__exit__, None, None, None)
 
-
-
-def _binary64_units(value):
-    """The exact signed integer in units of the least binary64 subnormal."""
-    numerator, denominator = float(value).as_integer_ratio()
-    return numerator << (1074-(denominator.bit_length()-1))
 
 
 def _positive_binary64_ratio(numerator, denominator):
@@ -184,8 +178,8 @@ def _reference_temperature(old, capacity, positions, budget, cancel):
             for at, ci in enumerate(positions):
                 if not at % 32:
                     _cancel(cancel)
-                energy += _binary64_units(old[ci])
-                capacitance += _binary64_units(capacity[ci])
+                energy += _float_quanta(old[ci])
+                capacitance += _float_quanta(capacity[ci])
             return _positive_binary64_ratio(energy, capacitance)
     finally:
         # The plan owns these positions; an escaping frame must not borrow them.

@@ -18,7 +18,7 @@ import numpy as np
 from scipy.integrate import DOP853
 from scipy.linalg import expm
 
-from atlas_tectonics._validation import TectonicsError, frozen, read_array, scalar
+from atlas_tectonics._validation import TectonicsError, frozen, fsum_checked, read_array, scalar
 from atlas_tectonics.materials.materials import _name, _json
 from atlas_tectonics.integration.resources import WorkBudget, select_budget
 from atlas_tectonics.integration.resources import check_event_or_callable
@@ -31,9 +31,7 @@ KINDS = ('source-solid', 'source-melt', 'reservoir', 'intrusion', 'extrusion', '
 
 
 def _sum(values):
-    try: value = math.fsum(float(x) for x in values)
-    except (ValueError, OverflowError) as exc:
-        raise TectonicsError('magmatic account exceeds finite arithmetic') from exc
+    value = fsum_checked(values, 'magmatic account exceeds finite arithmetic')
     if not math.isfinite(value): raise TectonicsError('nonfinite magmatic account')
     return value
 

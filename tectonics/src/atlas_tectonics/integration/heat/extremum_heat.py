@@ -37,7 +37,7 @@ from scipy import sparse
 from scipy.optimize import linprog
 from scipy.sparse.linalg import splu
 
-from atlas_tectonics._validation import TectonicsError
+from atlas_tectonics._validation import TectonicsError, _float_quanta
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.regional.heat3d import _cancel
 from . import mimetic_newton as N
@@ -1003,7 +1003,6 @@ def _solve(geometry, prepared, old_input, capacity_input, dt_input, source_input
         raise TectonicsError('converged extremum heat state lies outside its positive backward-Euler temperature bounds')
     power_sums = {}
     def trace_power(group, coefficient):
-        from atlas_tectonics.integration.heat.mimetic_heat import _binary64_units
         members = prepared.power_classes[group]
         cached = power_sums.get(group)
         if cached is None:
@@ -1015,7 +1014,7 @@ def _solve(geometry, prepared, old_input, capacity_input, dt_input, source_input
                     _cancel(cancel)
                 amount = float(power(fj))
                 uniform = uniform and amount.hex() == encoding
-                total += _binary64_units(amount)
+                total += _float_quanta(amount)
             cached = total, first if uniform else None
             power_sums[group] = cached
         total, uniform = cached

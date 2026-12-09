@@ -15,7 +15,7 @@ import weakref
 
 import numpy as np
 
-from atlas_tectonics._validation import TectonicsError, read_array, scalar
+from atlas_tectonics._validation import TectonicsError, fsum_checked, read_array, scalar
 from atlas_tectonics.thermal.magmatic_transfer import MagmaticInventory, PreparedMagmaticTransfer
 from atlas_tectonics.materials.materials import MaterialCohort, _json, _name
 from atlas_tectonics.integration.resources import DEFAULT_BUDGET, WorkBudget, select_budget
@@ -36,11 +36,7 @@ def _owner(budget):
 
 
 def _sum(values):
-    try:
-        value = math.fsum(float(x) for x in values)
-    except (ValueError, OverflowError) as exc:
-        raise TectonicsError('W08 extensive account exceeds finite arithmetic') from exc
-    return value
+    return fsum_checked(values, 'W08 extensive account exceeds finite arithmetic')
 
 
 def _names(values, label):
