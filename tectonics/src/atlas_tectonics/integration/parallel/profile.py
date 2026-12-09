@@ -487,9 +487,7 @@ def save(store):
             encoded = canonical(dict(schema=STORE_SCHEMA, sequence=sequence, bindings=bindings))
             if len(encoded) > MAX_FILE_BYTES:
                 raise ValueError('bounded store exceeds its file limit')
-            save_points.atomic_write(
-                name, encoded, temp_path='%s.%d.next' % (name, os.getpid()), best_effort_fsync=True,
-            )
+            save_points.atomic_write(name, encoded, best_effort_fsync=True)
         except (OSError, ValueError, TypeError) as error:
             return 'not saved: %s: %s' % (type(error).__name__, error)
         store['pending'] = {}

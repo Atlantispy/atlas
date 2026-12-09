@@ -3544,7 +3544,10 @@ class ProtectedTransitionOwner:
         require(not unknown and not any(process_alive(identity) for identity in identities),
                 'protected transition still has an earlier driver or step process owner')
         engine = self.load_engine()
-        from atlas_shared.execution import save_points
+        try:
+            from atlas_shared.execution import save_points
+        except ImportError:
+            save_points = None
         from atlas_tectonics._private.integration import interval_admission
         from atlas_tectonics._private.codecs import interval_catalog
         from atlas_tectonics._private.codecs.content_cache import create_retained_scope

@@ -573,9 +573,8 @@ def supervise(output, command, *, rss_bytes=None, free_floor_bytes=GATE.FLOOR_BY
 def _guarded_destination(profile, output, command):
     """Bind the sidecars to the destination the authenticated workload will use."""
     from atlas_tectonics._private.integration.interval_admission import canonical_store
-    _ordinary = save_points.ordinary_path
     workspace = Path(profile['workspace']).resolve(strict=True)
-    producer = _ordinary(profile['output_directory'])
+    producer = save_points.ordinary_path(profile['output_directory'])
     store = canonical_store(profile['store_directory'])
     private = workspace/profile['native_root']/'atlas_tectonics'/'_private'/'integration'
     workload = None
@@ -604,7 +603,7 @@ def _guarded_destination(profile, output, command):
         value = option('--output-directory')
         if value is None or not Path(value).is_absolute():
             raise ValueError('prepared reader guard requires the selected absolute output directory')
-        directory = _ordinary(value)
+        directory = save_points.ordinary_path(value)
         if (not directory.is_relative_to(workspace) or directory.is_relative_to(producer)
                 or producer.is_relative_to(directory)):
             raise ValueError('prepared reader guard destination is outside its assigned workspace route')
@@ -630,7 +629,7 @@ def _guarded_destination(profile, output, command):
     else:
         raise ValueError('guard workload has no selected destination rule')
     control = store.parent/f'.{store.name}.atlas-home'
-    if (not output.is_absolute() or _ordinary(output) != expected or
+    if (not output.is_absolute() or save_points.ordinary_path(output) != expected or
             any(expected.parent.is_relative_to(path) or path.is_relative_to(expected.parent)
                 for path in (store, control))):
         raise ValueError('guard sidecar destination differs from its admitted workload')

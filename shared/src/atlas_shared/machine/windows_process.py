@@ -15,7 +15,7 @@ _WAIT_OBJECT_0, _WAIT_TIMEOUT = 0, 0x102
 
 @functools.lru_cache(maxsize=1)
 def kernel():
-    """kernel32 with typed process and job functions; one binding per process."""
+    """kernel32 with typed process, job and durable-file functions; one binding per process."""
     from ctypes import wintypes as W
     dll = ctypes.WinDLL('kernel32', use_last_error=True)
     filetime = ctypes.POINTER(W.FILETIME)
@@ -35,6 +35,8 @@ def kernel():
         'GetProcessTimes': ([W.HANDLE, filetime, filetime, filetime, filetime], W.BOOL),
         'K32GetProcessMemoryInfo': ([W.HANDLE, ctypes.c_void_p, W.DWORD], W.BOOL),
         'TerminateProcess': ([W.HANDLE, W.UINT], W.BOOL),
+        'FlushFileBuffers': ([W.HANDLE], W.BOOL),
+        'MoveFileExW': ([W.LPCWSTR, W.LPCWSTR, W.DWORD], W.BOOL),
     }
     for name, (args, result) in definitions.items():
         function = getattr(dll, name)

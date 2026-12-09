@@ -98,7 +98,7 @@ def offer(old, capacity, dt, source, boundary, face_ids, low, high, target, *, b
         body = None
         path = Path(folder)/NAME
         try:
-            save_points.atomic_write(path, data, temp_path=path.with_suffix('.tmp'))
+            save_points.atomic_write(path, data)
         except OSError as error:                     # a diagnosis: the heat goes on, the driver notes it
             last = {'error': f'{type(error).__name__}: {error}'}
             return

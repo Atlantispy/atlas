@@ -66,4 +66,4 @@ opt-in profiling. Nothing here imports a domain package.
 - Profiling is diagnostic: once recording has started, an error in `collect`, `checkpoint` or event
   emission disables recording and never replaces a scientific result,
   cancellation or exception. A journal write error closes the log silently.
-- `atomic_write` uses an exclusive per-invocation sibling temporary file by default (`delete=False`), removes only that temporary file on error, and calls `replace_with_retry` (`attempts=50` total tries); `durable_replace` and `durable_move` require link-free ordinary paths and request write-through rename without establishing a hardware power-loss guarantee.
+- `atomic_write` unconditionally creates an exclusive per-invocation sibling temporary file (`delete=False`), removes only that temporary file on error, and calls `replace_with_retry` (`attempts=50` total tries); `durable_replace` and `durable_move` require link-free ordinary paths and request write-through rename without establishing a hardware power-loss guarantee (on Windows `MoveFileExW` enforces non-replacement atomically; on POSIX `durable_move` relies on exclusive caller directory ownership).

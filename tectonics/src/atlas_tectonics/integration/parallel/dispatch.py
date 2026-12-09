@@ -241,7 +241,7 @@ def _resource_report(directory, process, body_seconds=None, ledger_peak=None, *,
         report['exact_counts'] = exact_counts
     save_points.atomic_write(
         directory/'resource.json', canonical(report),
-        temp_path=directory/'resource-next.json', attempts=50, delay=0.02, fsync=False,
+        attempts=50, delay=0.02, fsync=False,
     )
 
 

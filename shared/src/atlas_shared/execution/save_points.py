@@ -442,9 +442,9 @@ def replace_with_retry(source, target, *, attempts=50, delay=0.02):
             time.sleep(delay)
 
 
-def atomic_write(path, data, *, temp_path=None, encoding='utf-8', newline='\n',
+def atomic_write(path, data, *, encoding='utf-8', newline='\n',
                  attempts=1, delay=0.02, fsync=True, best_effort_fsync=False):
-    """Write ``data`` (bytes, str, or streaming writer) through a sibling temp file, then replace ``path``."""
+    """Write ``data`` (bytes, str, or streaming writer) through an exclusive sibling temp file, then replace ``path``."""
     _validate_retry(attempts, delay)
     if callable(data):
         binary = encoding is None
@@ -459,14 +459,10 @@ def atomic_write(path, data, *, temp_path=None, encoding='utf-8', newline='\n',
     mode = 'wb' if binary else 'w'
     text_kwargs = {} if binary else {'encoding': encoding, 'newline': newline}
     target = Path(path)
-    if temp_path is None:
-        stream = tempfile.NamedTemporaryFile(
-            mode=mode, dir=target.parent, prefix=f'.{target.name[:64]}.', suffix='.tmp',
-            delete=False, **text_kwargs)
-        temporary = Path(stream.name)
-    else:
-        temporary = Path(temp_path)
-        stream = temporary.open(mode, **text_kwargs)
+    stream = tempfile.NamedTemporaryFile(
+        mode=mode, dir=target.parent, prefix=f'.{target.name[:64]}.', suffix='.tmp',
+        delete=False, **text_kwargs)
+    temporary = Path(stream.name)
     try:
         with stream:
             if callable(data):
@@ -487,15 +483,6 @@ def atomic_write(path, data, *, temp_path=None, encoding='utf-8', newline='\n',
         except OSError:
             pass
         raise
-
-
-def _kernel32():
-    import ctypes
-    dll = ctypes.WinDLL('kernel32', use_last_error=True)
-    dll.FlushFileBuffers.argtypes, dll.FlushFileBuffers.restype = [ctypes.c_void_p], ctypes.c_int
-    dll.MoveFileExW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32]
-    dll.MoveFileExW.restype = ctypes.c_int
-    return dll
 
 
 def ordinary_leaf(path, *, existing=False, check_links=True):
@@ -533,18 +520,17 @@ def flush_file(file):
     """Flush Python buffers and sync ``file`` to storage (FlushFileBuffers on Windows, fsync elsewhere)."""
     file.flush()
     if os.name == 'nt':
-        import ctypes, msvcrt
-        if not _kernel32().FlushFileBuffers(msvcrt.get_osfhandle(file.fileno())):
-            raise ctypes.WinError(ctypes.get_last_error())
+        import msvcrt
+        from atlas_shared.machine.windows_process import checked, kernel
+        checked(kernel().FlushFileBuffers(msvcrt.get_osfhandle(file.fileno())))
     else:
         os.fsync(file.fileno())
 
 
 def _durable_rename(source, target, *, replace):
     if os.name == 'nt':
-        import ctypes
-        if not _kernel32().MoveFileExW(str(source), str(target), (0x1 if replace else 0) | 0x8):
-            raise ctypes.WinError(ctypes.get_last_error())
+        from atlas_shared.machine.windows_process import checked, kernel
+        checked(kernel().MoveFileExW(str(source), str(target), (0x1 if replace else 0) | 0x8))
     else:
         (os.replace if replace else os.rename)(source, target)
         for parent in dict.fromkeys((target.parent, source.parent)):
@@ -564,7 +550,12 @@ def durable_replace(source, target):
 
 
 def durable_move(source, target):
-    """Durably move ordinary ``source`` to an absent ``target`` without replacing."""
+    """Durably move ordinary ``source`` to an absent ``target`` without replacing.
+
+    On Windows, ``MoveFileExW`` enforces non-replacement atomically. On POSIX, the
+    ``lexists`` check followed by ``os.rename`` relies on exclusive directory
+    ownership by the caller rather than kernel ``RENAME_NOREPLACE``.
+    """
     source, target = ordinary_path(source, existing=True), ordinary_path(target)
     if os.path.lexists(target):
         raise FileExistsError(target)

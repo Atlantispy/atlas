@@ -259,7 +259,6 @@ def start_stacks(folder, mode):
                     save_points.atomic_write(
                         out,
                         lambda stream: json.dump({**done, str(minute*60): top(pair)}, stream),
-                        temp_path=out+'.tmp',
                         fsync=False,
                     )
                 except OSError:
