@@ -55,7 +55,7 @@ from time import perf_counter
 from types import MethodType
 from typing import cast
 
-from atlas_tectonics._private import private_heat_geometry_inventory_r3 as GEOMETRY
+from atlas_tectonics._private.integration.heat import geometry_inventory as GEOMETRY
 from atlas_tectonics._private.integration.heat import low_solver_kernel as LOW
 from atlas_tectonics._private import private_heat_functionals_kernel_r5 as FUNCTIONS
 from atlas_tectonics._private.integration.heat import owned_interval_assessment as ASSEMBLY

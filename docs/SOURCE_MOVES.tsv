@@ -1098,3 +1098,5 @@ tectonics/src/atlas_tectonics/_private/private_heat_finish_inventory_r1.py	tecto
 tectonics/src/atlas_tectonics/_private/private_heat_finish_inventory_r2.py	tectonics/src/atlas_tectonics/_private/integration/heat/finish_inventory.py
 tectonics/src/atlas_tectonics/_private/private_heat_finish_kernel_r1.py	docs/RETIRED.md
 tectonics/src/atlas_tectonics/_private/private_heat_finish_kernel_r2.py	docs/RETIRED.md
+tectonics/src/atlas_tectonics/_private/private_heat_geometry_inventory_r1.py	tectonics/src/atlas_tectonics/_private/integration/heat/geometry_inventory.py
+tectonics/src/atlas_tectonics/_private/private_heat_geometry_inventory_r3.py	tectonics/src/atlas_tectonics/_private/integration/heat/geometry_inventory.py
