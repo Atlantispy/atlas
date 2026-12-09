@@ -22,7 +22,7 @@ import numpy as np
 
 from atlas_tectonics.integration.geometry import sphere as S
 from . import state as _state
-from atlas_tectonics._validation import named_array_record_id, TectonicsError, _replay_fsum
+from atlas_tectonics._validation import TectonicsError, _replay_fsum
 from atlas_tectonics._validation import frozen_contiguous as _frozen
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.integration.resources import check_event_or_callable
@@ -79,10 +79,6 @@ def _name(value, label):
 def plate_support_id(network_id, plate_ids):
     """P5 support: the network's plates, in order, as a versioned record bound to network_id."""
     return json_sha256(dict(schema=PLATE_SUPPORT, network_id=network_id, plate_ids=list(plate_ids)), _json)
-
-
-def _digest(record, arrays=()):
-    return named_array_record_id(_json(record), arrays, _json)
 
 
 def _seconds(value, label):
