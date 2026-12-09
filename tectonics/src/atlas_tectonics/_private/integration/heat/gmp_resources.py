@@ -52,24 +52,9 @@ class RationalShape:
         return self.numerator_bits+self.denominator_bits
 
 
-def shape_from_parts(numerator, denominator):
-    """Inspect already owned parts; mpq getters may themselves allocate copies.
-
-    Callers extracting mpq.numerator/denominator must already hold their native
-    workspace lease. No absolute-value big integer or float is constructed here.
-    Canonical reduction is unnecessary for a conservative size bound.
-    """
-    n, d = numerator, denominator
-    return RationalShape(n.bit_length(), d.bit_length(), n < 0)
-
-
 def limb_payload_bytes(bits, *, limb_bits=64):
     """Bytes needed for this value's minimal limbs, excluding all headers/cache."""
     return ((bits+limb_bits-1)//limb_bits)*(limb_bits//8)
-
-
-def rational_payload_bytes(shape):
-    return limb_payload_bytes(shape.numerator_bits)+limb_payload_bytes(shape.denominator_bits)
 
 
 def _product_bits(a, b):
@@ -120,19 +105,6 @@ def operation_growth(operation, left, right, *, divisor_is_nonzero=False):
     return Growth(RationalShape(n, denominator), widths, left.bits+right.bits)
 
 
-def reported_gmp_bytes(values):
-    """Current object allocation; aliases deliberately counted per occurrence.
-
-    Excludes the iterable/container, values outside it, module cache and heap
-    fragmentation. A retained snapshot must be settled inside an ALREADY
-    admitted transient envelope, not used as retroactive allocation permission.
-    """
-    total = 0
-    for value in values:
-        total += sys.getsizeof(value)
-    return total
-
-
 @functools.cache  # the loaded backend cannot change within a process (ruling 1)
 def _installed_policy():
     if (G.version(), G.mp_version(), G.mp_limbsize()) != ('2.3.2', 'GMP 6.3.0', 64):
@@ -180,19 +152,6 @@ def hex_buffers_allowance(shape, *, ascii_copies, utf8_copies):
     """
     length = hex_pair_char_bound(shape)
     return ascii_copies*(sys.getsizeof('')+length)+utf8_copies*(sys.getsizeof(b'')+length)
-
-
-def encode_parts(numerator, denominator):
-    """Exact codec for already admitted canonical parts; no implicit lease.
-
-    gcd, component strings, concatenation and returned storage must all be
-    inventoried by the caller. Refuse noncanonical input rather than reduce it
-    invisibly. No decimal-size limit, float conversion or loss of 1/3 occurs.
-    """
-    n, d = numerator, denominator
-    if d <= 0 or G.gcd(n, d) != 1:
-        raise ValueError('codec requires a reduced numerator and positive denominator')
-    return '["'+format(n, 'x')+'","'+format(d, 'x')+'"]'
 
 
 class OwnedWorkspace:

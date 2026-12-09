@@ -152,15 +152,6 @@ def validate_plan(owner, definition, header, mesh):
         pass
 
 
-def _verify_owner(value, owner, step, mesh, *, cancel=None):
-    return value.header()
-
-
-def validate_owner(value, owner, step, mesh, *, cancel=None):
-    header = _verify_owner(value, owner, step, mesh, cancel=cancel)
-    return header
-
-
 def validate_collar(value, collar, stage, mesh, *, cancel=None):
     header = verify_live(value, cancel=cancel)
     owner, step, original_mesh, _ = value._call._origin_objects
