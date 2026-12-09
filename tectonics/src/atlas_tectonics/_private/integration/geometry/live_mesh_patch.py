@@ -15,12 +15,6 @@ from atlas_tectonics._private.codecs import mesh_tables as M
 
 
 SharedSupportRecord = M.SharedSupportRecord
-# Step 8 early releases in the compact record bodies: dead chart, pose, cache
-# and index structures end at their last use, and assembly drops each
-# candidate polygon once it has been consumed. Lifetimes only. Test-only
-# switch for same-source before/after measurement (mesh production is not a
-# heat-issuer dependency, so its identity guard does not capture it).
-EARLY_RELEASE = True
 
 
 def drain(candidates):
@@ -61,11 +55,8 @@ def own_record(record, budget):
     return M.OwnedRow(record, M._Allocation(budget, 65536+_record_bytes(record)))
 
 
-def _scope(context, budget):
-    scope = context.get('scope') if 'scope' in context else context['resolver'].scope
-    if 'support_source' in context:
-        pass
-    return scope
+def _scope(context):
+    return context.get('scope') if 'scope' in context else context['resolver'].scope
 
 
 def _pack(held, *, budget, scope, source=None):
@@ -143,7 +134,7 @@ def _published(context, scope, view, ref):
 
 def finish(held, *, budget, context):
     """Release input rows before validating the single frozen column copy."""
-    scope = _scope(context, budget)
+    scope = _scope(context)
     metadata, arrays, owner, reader, dependencies, stream = _pack(held, budget=budget, scope=scope,
                                                                source=context.get('support_source'))
     del held
@@ -162,10 +153,7 @@ def finish(held, *, budget, context):
 
 def build(builder, args, kwargs, context):
     budget = kwargs['budget']
-    _scope(context, budget)
-    supports = args[2] if len(args) == 3 and builder.__name__.endswith('differential_mesh_record') else None
-    if supports is not None:
-        pass
+    _scope(context)
     try:
         # Passing the returned wrapper directly avoids retaining the complete
         # input in this public frame while finish freezes the compact columns.

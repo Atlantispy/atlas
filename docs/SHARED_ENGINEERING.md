@@ -176,6 +176,7 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Charge a child geometry arena | [`_ChildArena`](../tectonics/src/atlas_tectonics/integration/geometry/volume_bounds.py) |
 | Size retained exact geometry values or keep a charged running total | [`_keep_bytes`, `_ScalarSum`, `NATIVE_RETAINED`](../tectonics/src/atlas_tectonics/integration/geometry/volume.py) |
 | Read the stored exterior deviation | [`_stored_deviation`](../tectonics/src/atlas_tectonics/integration/coupling/exterior_mesh.py) |
+| Build a differential thermal mesh, native or compact, with an optional thermal-only facet span cap | [`build_differential_mesh`](../tectonics/src/atlas_tectonics/integration/geometry/differential_mesh.py) (`compact_context` selects compact output; `max_thermal_span_m` needs witness refinement and no end provider) |
 | Restore heat state from a retained binding | [`restore`](../tectonics/src/atlas_tectonics/_private/integration/heat/restored_binding.py) |
 | Restore from the RAM context | [`restore`](../tectonics/src/atlas_tectonics/_private/integration/heat/restored_binding_ram_context.py) |
 | Restore through RAM recovery | [`restore`](../tectonics/src/atlas_tectonics/_private/integration/heat/restored_binding_ram_recovery.py) |
