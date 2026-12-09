@@ -247,7 +247,7 @@ def support(observations, centre, *, budget, minimum=40, cancelled=None, resourc
         raise
 
 
-class Basis:
+class _BasisBase:
     """Borrowed owned builder. Every output remains charged until owner closes."""
     def __init__(self, arena, centre, points):
         self.arena = arena
@@ -340,6 +340,19 @@ class Basis:
         self._vector()
         return [self.op('subtract', g, self.op('multiply', signed_tau, self.op('subtract', a, b)))
                 for g, a, b in zip(gradient, left, right, strict=True)]
+
+
+class Basis(_BasisBase):
+    """Funds a newly borrowed wide GMP getter before its scalar inspection.
+
+    A later face moment, normal or conductivity may have more limbs than the initial
+    point/frame inputs. The already-owned object's footprint bounds its bits before its
+    numerator/denominator are copied into the arena's inspected expression.
+    """
+    def q(self, value):
+        if type(value) in (int, G.mpq):
+            self.arena.reserve(max(1, 8*sys.getsizeof(value)))
+        return super().q(value)
 
 
 def basis(centre, sample_points, *, budget, cancelled=None):

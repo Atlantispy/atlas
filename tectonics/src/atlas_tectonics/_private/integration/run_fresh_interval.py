@@ -1435,7 +1435,7 @@ def _compiled_heat_support_route(*, source_identity=None):
     ``ATLAS_HEAT_SUPPORT_CACHE=off`` (or ``0``/``disabled``) or ``NUMBA_DISABLE_JIT=1`` keeps the Python plan."""
     configured = os.environ.get('ATLAS_HEAT_SUPPORT_CACHE', '').strip()
     if configured.lower() in ('off', '0', 'disabled') or os.environ.get('NUMBA_DISABLE_JIT') == '1':
-        support = sys.modules.get('atlas_tectonics._private.private_heat_support_basis_resources_r1')
+        support = sys.modules.get('atlas_tectonics._private.integration.heat.support_basis_resources')
         if support is not None:
             support.clear_compiled_plan()
         return {'route': 'disabled'}

@@ -36,7 +36,7 @@ from atlas_tectonics._private import private_heat_functionals_kernel_r1 as F
 from atlas_tectonics._private.integration.heat import certification_resources as I
 from atlas_tectonics._private.integration.heat import counted_blocks as COUNT
 from atlas_tectonics._private.integration.heat import exact_growth as E
-from atlas_tectonics._private import private_heat_support_basis_resources_r2 as B
+from atlas_tectonics._private.integration.heat import support_basis_resources as B
 from atlas_tectonics._private.integration.heat import polygon_moment_inventory as MOMENT
 from atlas_tectonics._private.integration.heat import functional_bounds_kernel as FUNCTIONAL
 from atlas_tectonics._private.integration.heat import retained_record_blocks as RETAIN
@@ -69,7 +69,7 @@ def _prepare(payload, boundary_point_faces, boundary_power_faces, conductivity, 
     work.__enter__()
     try:
         arena = E.Arithmetic(work, G, scalar_slots=3*len(cells)+8*len(faces)+128,
-            container_bytes=metadata, initial_bits=max(largest_bits, 8*B.B._coordinate(conductivity)), cancelled=cancelled)
+            container_bytes=metadata, initial_bits=max(largest_bits, 8*B._coordinate(conductivity)), cancelled=cancelled)
         def decode(pair):
             if type(pair) is G.mpq:
                 arena.reserve(max(pair.numerator.bit_length(), pair.denominator.bit_length(), 1))

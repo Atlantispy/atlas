@@ -1,6 +1,6 @@
 """Compiled B.support plan and screen: the pooled width plan and the binary64 distance lower bounds.
 
-``_plan_and_lower`` performs ``private_heat_support_basis_resources_r1._pooled_plan`` and every
+``_plan_and_lower`` performs ``support_basis_resources._pooled_plan`` and every
 ``private_heat_functionals_kernel_r1._distance_lower`` of one face in one pass over the observation
 pool, in int64 and binary64. Both return exactly the Python figures: ``support`` enters it only when the
 closed-form width bound below proves no int64 operation can overflow. Imported only after a worker is
@@ -16,7 +16,7 @@ from numba import njit
 
 from atlas_tectonics._private import numba_cache
 from atlas_tectonics._private import private_heat_functionals_kernel_r1 as F
-from atlas_tectonics._private import private_heat_support_basis_resources_r1 as B
+from atlas_tectonics._private.integration.heat import support_basis_resources as B
 from atlas_tectonics._private.integration.heat import low_ledger_inventory as L
 
 _ZERO, _DIGIT, _DIGIT_BITS = sys.getsizeof(0), sys.int_info.sizeof_digit, sys.int_info.bits_per_digit
