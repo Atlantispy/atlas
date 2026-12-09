@@ -87,6 +87,34 @@ def _begin(work):
     return operation
 
 
+def retained_failures():
+    """Caller-owned diagnostic snapshot; no release follows from absence/death."""
+    values = [operation for operation in _operations.values()
+              if operation.state in ("failed", "releasing")]
+    if _registration.state in ("failed", "releasing"):
+        values.append(_registration)
+    return tuple(dict(failure_id=operation.identity, state=operation.state,
+                      accounted_bytes=operation.work.lease.count if operation.work is not None else 0)
+                 for operation in values)
+
+
+def release_failure(identity, *, acknowledge_no_borrows=False):
+    """Release only after all extracted aliases and traceback borrows are gone.
+
+    Until then, do not clear/mutate owned traceback frames or close the input
+    producers. Ordinary exception/traceback reference death releases nothing.
+    Native outer owners attached to an externally retained primary may continue
+    their own native lifetime after this helper's explicit release.
+    """
+    operation = (_registration if identity == _registration.identity
+                 else _operations[identity])
+    operation.release()
+    if operation is _registration:
+        operation.state = "idle"
+    else:
+        del _operations[identity]
+
+
 def _admission_ready():
     pass
 
