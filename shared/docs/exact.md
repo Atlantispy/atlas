@@ -27,8 +27,8 @@ few irrational steps in rigorous intervals and sizes the scratch memory a calcul
 [`filtered_predicates.py`](../src/atlas_shared/exact/filtered_predicates.py)
 
 - `orientation2d(p, q, r)`, `plane_side(coefficients, point)`: `1` or `-1` when a binary64 interval filter proves the sign, else `None` (zero is never decided here).
-- `plane_bounds(coefficients)`, `plane_side_from_bounds(bounds, point)`: the same plane test with the coefficient enclosures built once.
-- `ratio_bounds(numerator, denominator)`, `rational_bounds(value)`: binary64 lower and upper bounds of an exact ratio.
+- `plane_bounds(coefficients)`, `plane_side_from_bounds(coefficients, point)`: the same plane test with the coefficient enclosures built once.
+- `ratio_bounds(numerator, denominator)`, `rational_bounds(value)`: binary64 `(lower, upper)` bounds of an exact ratio, or `None` when the bounds would overflow binary64 or the float environment is unsupported.
 - `FILTER_BYTES`: the constant workspace a caller reserves before entry.
 
 ## Callers
