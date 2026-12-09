@@ -122,7 +122,7 @@ For each candidate:
    repository has no `archive/` folder.
 5. **Run the checks:** `tests/test_public_paths.py`
    and the focused tests of every repointed caller. If an identity moved, rerun only the affected steps.
-6. **Record it:** one line per retirement in a retirement register (path, commit, replacement, reason).
+6. **Record it:** one line per retirement in [RETIRED.md](RETIRED.md) (path, commit, replacement, reason).
 
 Each retirement wave is one landing, reviewed and swept for redundant work before it is pushed.
 
