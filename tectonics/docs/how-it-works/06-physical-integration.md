@@ -1984,9 +1984,11 @@ When every support holds one job, the parent can drain its lookahead before any
 timing evidence exists. `AutomaticEndpoints` then probes the schedule again as soon
 as a new endpoint class is timed (`Schedule.wake` clears the backoff), and once
 more when a deferred session's retry falls due, so the first worker batch opens
-instead of the whole pass running serially. The thermal end mesh is built inside
-the geometry observer's unmonitored scope on every route; while that observer's
-monitoring tool is registered, the instrumentation gate keeps the pass serial.
+instead of the whole pass running serially. The fresh-interval driver and the
+prepared driver's ordinary continuation build the thermal end mesh inside the
+geometry observer's unmonitored scope, so the scheduler can launch endpoint workers
+when admission allows; while that observer's monitoring tool is registered, the
+instrumentation gate keeps the pass serial.
 
 ### Retain only plain support headers on the compact route
 
@@ -2341,8 +2343,9 @@ geometry; there is no end-geometry provider.
 On a three-plate world (seed 42, R = 100 m, collar cells 2 × 2 × 2) Root and IV1 pass
 independent reopen and adoption. The end thermal mesh's volume bound is 58.67% of its
 width. Its 934 cells carry 23,626 faces, about three times the faces of the legacy
-fixture. Heat time grows with face count: 349 s on the fixture, 1,065 s on the seeded
-world. With endpoint workers active, IV1 took 1,721 s from producer start to adoption,
+fixture. In this one pair of runs, heat took 349 s on the fixture and 1,065 s on the
+seeded world: 3.05 times as long for 3.08 times as many faces. Two workloads do not
+establish a general scaling law. With endpoint workers active, IV1 took 1,721 s from producer start to adoption,
 against 2,082 s for the same world when the end mesh ran serially.
 
 The [optimisation reference](../OPTIMISATION_REFERENCE.md) brings the wider methods
