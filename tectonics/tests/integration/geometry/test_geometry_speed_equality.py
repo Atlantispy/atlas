@@ -767,5 +767,43 @@ class LeafSumEquality(unittest.TestCase):
                                  fallback=lambda t0, t1, level: ((Q(-10), Q(10)), (Q(-10), Q(10))), arena=arena)
         self.assertTrue(seen)   # the shadowed path ran (max_leaves=1 takes the no-split return)
 
+
+class AxialSeparatorZeroVolume(unittest.TestCase):
+    """IV2 stall: a voxel separator along the common rotation axis uses exact ray dots, not pose boxes."""
+
+    @staticmethod
+    def _fixture(lift):
+        omega, prior = (0, 0, Q(1, 20)), (((0, 0, Q(1, 30)), Q(1)),)
+
+        def ray(d):
+            return dict(direction=_vec(*d), angular_velocity_rad_s=_vec(*omega),
+                        prior_rotations=[dict(angular_velocity_rad_s=_vec(*w), duration_s=DG._qtext(dt))
+                                         for w, dt in prior])
+        # Cone over a=(1,0,lift), c, b (det > 0); b and c lie below z=0, the voxel above it.
+        a, b, c = (1, 0, lift), (0, 1, -1), (-1, -1, -1)
+        constraints = {'e0': dict(kind='moving-ray-edge', rays=[ray(a), ray(c)]),
+                       'e1': dict(kind='moving-ray-edge', rays=[ray(c), ray(b)]),
+                       'e2': dict(kind='moving-ray-edge', rays=[ray(b), ray(a)])}
+        cell = V.CartesianCell((Q(0), Q(-1), Q(0)), (Q(1), Q(1), Q(1)))
+        with B._Arena(WorkBudget(1 << 30)) as arena:
+            return DG._common_ray_cone_zero_volume([('e0', 1), ('e1', 1), ('e2', 1)], constraints,
+                                                   Q(1), Q(1), 0, arena, cell=cell)
+
+    def test_equatorial_ray_touching_the_voxel_is_zero_volume(self):
+        # The pose box of the z=0 ray straddles z=0; the exact axial dot is 0, so the separator holds.
+        result = self._fixture(Q(0))
+        self.assertEqual(result['kind'], 'exact-cone-voxel-zero-volume')
+        self.assertEqual(result['separator_normal'], _vec(0, 0, 1))
+
+    def test_ray_lifted_into_the_voxel_is_not_certified(self):
+        self.assertIsNone(self._fixture(Q(1, 10)))
+        # Independent positive witness: a strictly positive combination of the three rays, rotated about z
+        # by the total phase 1/30+1/20 = 1/12 rad, lies strictly inside the voxel.
+        x, y, z = 0.5*(1-0.01), 0.5*(0.01-0.01), 0.5*(0.1-0.02)
+        phase = 1/12
+        x, y = x*math.cos(phase)-y*math.sin(phase), x*math.sin(phase)+y*math.cos(phase)
+        self.assertTrue(0 < x < 1 and -1 < y < 1 and 0 < z < 1)
+
+
 if __name__ == '__main__':
     unittest.main()

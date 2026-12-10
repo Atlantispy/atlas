@@ -5651,11 +5651,15 @@ def _common_ray_cone_zero_volume(literals, constraints, a, b, level, arena, *, c
                     normal = tuple(sign*cell.basis[i][j] for i in range(3))
                     minimum = min(O._dot(normal, p) for p in vertices)
                     arena.work(128)
-                    if minimum < 0:
+                    if minimum < 0 or not any(normal):
                         continue
-                    normal_box = tuple((q, q) for q in normal)
+                    # A separator along the proved common axis is fixed by every
+                    # rotation, so normal.R(t)d == normal.d exactly: no pose box.
+                    axial = not any(O._cross(axis, normal))
+                    normal_box = None if axial else tuple((q, q) for q in normal)
                     for triangle in triangles:
-                        dots = tuple(_cone_dot_bounds(normal_box, box(i)) for i in triangle)
+                        dots = (tuple((q, q) for q in (O._dot(normal, keys[i][0]) for i in triangle)) if axial
+                                else tuple(_cone_dot_bounds(normal_box, box(i)) for i in triangle))
                         arena.work(128)
                         if not all(v[1] <= 0 for v in dots):
                             continue
