@@ -9,7 +9,25 @@ or a replacement for `tectonics/verify.py`; they never relax a test, a tolerance
 | `tectonics/verify.py --ci` | The full or a focused selection without the measured slow tests (`SLOW_TESTS`). `--quick` remains an alias. |
 | `tools/run_tests_parallel.py` | Run unittest suites in parallel worker processes, with per-test outcomes and durations. |
 | `tools/test_impact.py` | Record what each test unit executes and opens; select the tests a change can affect. |
-| `tools/verify_candidate.py` | Verify a patch set in a scratch clone: trees, bytes, static checks and one test tier. |
+| `tools/verify_candidate.py` | Verify a patch set in a scratch clone: trees, bytes, static checks and one test tier (`atlas.py check candidate`). |
+
+## One command: `tools/atlas.py`
+
+`python -B tools/atlas.py <group> <target> [arguments]` runs the existing tool with its usual interpreter flags,
+passes every later argument (including `--help`) to it unchanged and returns its exit code. It sets no
+environment variable. `python -B tools/atlas.py --help` lists the targets.
+
+| Command | Runs |
+| --- | --- |
+| `run prepare` (alias `prepare-run`) | Prepare a saved IV chain configuration without launching |
+| `run chain`, `run queue`, `run runtime` | `tools/runs/iv1_chain.py`, `tools/runs/runq.py` (`-I`), `tectonics/src/atlas_runtime.py` |
+| `check verify`, `check tests` | `tectonics/verify.py` (`-I`), `tools/run_tests_parallel.py` |
+| `check before-commit`, `check public-paths`, `check ruff` | `tools/check_before_commit.py`, `tools/check_public_paths.py`, `tools/check_introduced_ruff.py` (`-I`) |
+| `check environment`, `check candidate` | `check_tectonics_environment.main`, `verify_candidate.main`, in this process, so they inherit `atlas.py`'s own flags: run `check environment` as `python -I -B tools/atlas.py check environment`. Their direct script entry points are retired and exit 2 |
+| `report profile` (alias `profile`), `report read`, `report view` | The profile views; `tectonics/tools/report/{read,view}_tectonics.py` |
+| `develop` | `tools/develop.py` (`-I`) |
+
+The run queue classifies `atlas.py check verify|tests|candidate` exactly as the direct tools.
 
 All four use the standard library only. Invoke `verify.py` with the tested tectonics interpreter;
 the other three tools accept that interpreter explicitly through `--python`.
@@ -61,7 +79,7 @@ does not establish those individual durations.
 
 A run without `--run-profile` is Release. `--run-profile stages,stacks,tree` picks any of three instruments: stage timings, stack samples, and a whole-process-tree sample.
 `tree` needs `--profile-tool <sampling profiler executable>` (and the tool needs `tree`); the raw file is `profile-tree.raw` in the run's output folder.
-Read it with `python -I -B tools/atlas.py profile <active|check-share|callers|rows> <raw file> [view arguments]`; this reads a finished file only.
+Read it with `python -I -B tools/atlas.py report profile <active|check-share|callers|rows> <raw file> [view arguments]`; this reads a finished file only.
 A `tree` run's recorded command begins with the profiler, so `route2_gate` does not accept it as a peak record: a
 profiled peak is not a booking basis.
 
@@ -131,7 +149,7 @@ python -B tools/test_impact.py select --map .atlas-dev/impact.json --root . --py
 
 **Scope.** The map covers the tectonics suite (`tectonics/tests`, `test_*.py` and `check_native_transport.py`). A
 changed test file elsewhere is reported as `outside_scope`, and a changed file that no recorded unit touched as
-`untouched`: some other suite (for example the repository-root `tests/`) must cover those. `verify_candidate --tier
+`untouched`: some other suite (for example the repository-root `tests/`) must cover those. `atlas.py check candidate --tier
 impact` runs the root suite in that case.
 
 `record` runs every unit in its own fresh process from before the unit is loaded. It uses `sys.monitoring`, which
@@ -207,7 +225,7 @@ change did about them.
 ## `verify_candidate.py`
 
 ```text
-python -B tools/verify_candidate.py --repo <checkout to clone> --base 30a79e6 \
+python -B tools/atlas.py check candidate --repo <checkout to clone> --base 30a79e6 \
     --chain first.patch second.patch --combined combined.patch --expect-tree 99878a45 \
     --python <tested python> --tier quick --summary .atlas-dev/verify-summary.json
 ```

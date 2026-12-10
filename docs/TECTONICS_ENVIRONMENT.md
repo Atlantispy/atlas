@@ -75,7 +75,7 @@ With a 64-bit Windows CPython 3.12.14 as `python`, from the repository root:
 python -I -m venv NEW_ENV
 NEW_ENV\Scripts\python.exe -I -m pip --isolated --require-virtualenv install --no-cache-dir --index-url https://pypi.org/simple -r tectonics\requirements\windows-amd64-cp312-core.txt
 NEW_ENV\Scripts\python.exe -I -m pip --isolated check
-NEW_ENV\Scripts\python.exe -I -B tools\check_tectonics_environment.py
+NEW_ENV\Scripts\python.exe -I -B tools\atlas.py check environment
 ```
 
 For the optional routes, install from the acceptance or visual file (each includes
@@ -119,8 +119,10 @@ compatibility, physics validation or geological acceptance.
 
 Run the checker with the interpreter you want to check:
 
+Run it through [`tools/atlas.py`](DEVELOPMENT_TOOLS.md#one-command-toolsatlaspy):
+
 ```text
-python -I -B tools/check_tectonics_environment.py [--route core|acceptance|visual] [--all]
+python -I -B tools/atlas.py check environment [--route core|acceptance|visual] [--all]
 ```
 
 `--route` is repeatable (default `core`; routes it includes are added). `--lock PATH` names another

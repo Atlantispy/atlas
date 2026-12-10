@@ -2,7 +2,7 @@
 
 The retirement register that [Retiring old code](REPOSITORY_LAYOUT.md#retiring-old-code) asks for:
 one line per retirement. Git history is the archive: read a retired path at the parent of its commit.
-Moves are in [SOURCE_MOVES.tsv](SOURCE_MOVES.tsv).
+Moves are in [SOURCE_MOVES.tsv](SOURCE_MOVES.tsv). Retired development entry points name their [`tools/atlas.py`](DEVELOPMENT_TOOLS.md#one-command-toolsatlaspy) command.
 
 | Retired path | Commit | Replacement or disposition | Reason |
 | --- | --- | --- | --- |
@@ -17,6 +17,8 @@ Moves are in [SOURCE_MOVES.tsv](SOURCE_MOVES.tsv).
 | `tectonics/src/atlas_tectonics/_private/private_heat_finish_kernel_r2.py` | `8448ed41` (#101) | None; the live FINISH is `_private/integration/heat/finish_kernel.py` / `finish_kernel_owned.py` | No repository caller. Its name is not a `REQUIRED_MODULES` / `FRESH_MODULES` / `COMPACT_MODULES` key, though a profile could map a key to any file path. A 9 Dec 2026 scan of the local development folder and run task folders found no active binding: only other checkouts, file inventories and issued snapshot copies, each carrying its own file |
 | `tectonics/src/atlas_tectonics/_private/private_heat_low_solver_kernel_r2.py` | `b37170f0` (#101) | None; the live LOW solver is `_private/integration/heat/low_solver_kernel.py` (formerly `r5`) | No repository caller. Its name is not a `REQUIRED_MODULES` / `FRESH_MODULES` / `COMPACT_MODULES` key, though a profile could map a key to any file path. A 9 Dec 2026 scan of the local development folder and run task folders found no active binding: only other checkouts, file inventories and issued snapshot copies, each carrying its own file |
 | `shared_generator/` | Deletion commit for [#120](https://github.com/Atlantispy/atlas/issues/120), parent `f3649994` | [Final tree before deletion](https://github.com/Atlantispy/atlas/tree/f3649994353071ee40ed982cca6562d45042498f/shared_generator). New public development bindings cover `development/`, `tools/` and `tests/`. | The Diadem builders and their terrain launcher left this branch. |
+| `tools/check_tectonics_environment.py` as a script (its `main` remains) | #104 | `python -I -B tools/atlas.py check environment`; the old entry point exits 2 | One command for the development tools |
+| `tools/verify_candidate.py` as a script (its `main` remains) | #104 | `python -B tools/atlas.py check candidate`; the old entry point exits 2 | One command for the development tools |
 
 Issue #120 retired the six `cleanup.step4.terrain-*` qualifications together with the launcher they checked: `entry-selection`, `private-import`, `load-isolation`, `source-pin-refusal`, `no-fallback` and `launch-source-closure`. The focused Python lint check continues with the retired terrain test removed from its evidence list. The [historical test source](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/shared_generator/engine/tests/test_terrain_reference_integration.py) and the [final check definitions](https://github.com/Atlantispy/atlas/blob/f3649994353071ee40ed982cca6562d45042498f/tools/verification-checks.json) preserve their original scope.
 

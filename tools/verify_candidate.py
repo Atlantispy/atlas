@@ -310,5 +310,6 @@ raise SystemExit(0 if result.wasSuccessful() else 1)
     return finish()
 
 
-if __name__ == '__main__':
-    raise SystemExit(main())
+if __name__ == '__main__':  # retired entry point (#104): fail loudly, never pass silently
+    print('use: python -B tools/atlas.py check candidate ...', file=sys.stderr)
+    raise SystemExit(2)

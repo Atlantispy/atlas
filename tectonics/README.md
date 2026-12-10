@@ -113,7 +113,7 @@ I02 coverage is required. The separate
 general `--ci` option (alias `--quick`) can combine with the focused profiles in this table;
 it additionally omits their registered slow tests and cannot combine with
 `--core`, `--native`, `--acceptance` or the legacy W01/W04/W05/W06 profiles.
-[Development tools](../docs/DEVELOPMENT_TOOLS.md#when-the-full-gate-is-still-required) owns that
+[Development tools](../docs/DEVELOPMENT_TOOLS.md#when-the-full-gate-is-still-required) (run through [`tools/atlas.py`](../docs/DEVELOPMENT_TOOLS.md#one-command-toolsatlaspy)) owns that
 selection policy. Existing W01/W04/W05/W06 profiles are unchanged, and invoking
 the verifier **without options runs the full suite**. Focused profiles neither
 loosen tolerances nor establish physical or whole-generator acceptance. Do not

@@ -220,6 +220,11 @@ def known_ci(argv):
             elif not selected.startswith('-'):
                 program = Path(selected).stem.lower()
                 break
+    if program == 'atlas':  # tools/atlas.py check <target> runs the same tools
+        words = list(args)
+        if words[:1] == ['check'] and len(words) > 1:
+            program = {'verify': 'verify', 'tests': 'run_tests_parallel', 'candidate': 'verify_candidate'}.get(words[1], '')
+            args = iter(words[2:])
     if program in ('run_tests_parallel', 'verify'):
         return True
     if program == 'verify_candidate':

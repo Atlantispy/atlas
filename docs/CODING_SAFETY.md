@@ -129,7 +129,7 @@ honest documentation; do not rerun numerical campaigns just to obtain a label.
 For changes to the [tectonics environment record](TECTONICS_ENVIRONMENT.md), pip
 inputs or their checker, run `python -B -m unittest discover -s tests -p
 test_tectonics_environment.py -v`. With the actual interpreter being checked,
-`python -I -B tools/check_tectonics_environment.py --all` compares installed metadata
+`python -I -B tools/atlas.py check environment --all` (see [`tools/atlas.py`](DEVELOPMENT_TOOLS.md#one-command-toolsatlaspy)) compares installed metadata
 with the selected pins without importing numerical libraries or installing anything.
 Run that environment check only when the environment or relevant record/checker
 has changed or its verification is missing. A metadata pass is not native restart
