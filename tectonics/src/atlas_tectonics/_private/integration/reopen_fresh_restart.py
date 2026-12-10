@@ -1331,8 +1331,10 @@ def adopt(profile, *, mode, verdict_sha256, approval_sha256=None, interval=None)
              'verdict_sha256': verdict_sha256, 'runner_record_sha256': verdict['runner_record_sha256'],
              'adopter_pid': os.getpid(), **({'review_approval_sha256': approval_sha256} if approval_sha256 else {})}
     if done:                              # S-4: equal but for adopter_pid; the same line again
-        F.read_record(path, schema=ADOPTED_SCHEMA)
-        pin = sha256(RUN.ordinary(path).read_bytes()).hexdigest()
+        earlier = F.read_record(path, schema=ADOPTED_SCHEMA)
+        require(earlier.keys() == value.keys() and all(earlier[k] == value[k] for k in value if k != 'adopter_pid'),
+                'S-4: the adoption record on disk is not this adoption: '+str(path))
+        pin = sha256(F.canonical(earlier)).hexdigest()     # read_record proved these are the file's bytes
     else:
         pin = F.write_durable(path, value)
     try:                                  # the adoption above stands whatever happens to the diagnostic frame
