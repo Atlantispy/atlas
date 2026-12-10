@@ -106,11 +106,11 @@ def _seeded_fixture(world, source, layout, **options):
     control = ForceControl('seeded-coaxial' if world['plate_count'] == 3 else 'seeded-transform',
                            layout.pop('control_plates'), layout.pop('control_shell'))
     radius, (top, bottom) = Q(world['radius_m']), map(Q, world['depth_range_m'])
-    # Design r3 section 4.2: domain bounds from the shell's exact lower volume, proposed pending owner sign-off.
+    # Design r3 section 4.2: domain bounds from the shell's exact lower volume.
     shell = 4*Q(314159, 100000)/3*((radius-top)**3-(radius-bottom)**3)
     span_cap = radius/10
     seeded = dict(force_control=control, ale_volume_error_m3=shell/100,
-        # Thermal-only facet span cap at both mesh endpoints (#114: R/10, approved for Step 3 only); the fixture has none.
+        # Thermal-only facet span cap at both mesh endpoints (#114: R/10); the fixture has none.
         max_thermal_span_m=span_cap,
         initial_metrics=dict(physical_volume_error_m3=shell/1000, thermal_volume_error_m3=shell/100,
                              max_thermal_span_m=span_cap),
