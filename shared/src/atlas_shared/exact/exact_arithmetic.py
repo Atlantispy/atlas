@@ -67,6 +67,28 @@ def reduced_fraction(value):
     return Fraction._from_coprime_ints(int(value.numerator), int(value.denominator))
 
 
+def tree_sum(count, item, zero, check=None, combine=None):
+    """Exact sum of ``item(0)..item(count-1)``, halves first, depth first.
+
+    For exact rationals only, where grouping cannot change the value. Wide
+    terms stay narrow for longer than in a running sum, and at most about
+    log2(count) partial sums are live. ``check`` runs before each addition;
+    ``combine(left, right)``, when given, replaces ``left+right`` (for example a
+    budget-charged sum). The tectonics correction_owned._Arithmetic._tree is the
+    funded-arena form of the same split.
+    """
+    def fold(lo, hi):
+        if hi-lo == 1:
+            return item(lo)
+        mid = (lo+hi)//2
+        left = fold(lo, mid)
+        right = fold(mid, hi)
+        if check is not None:
+            check()
+        return left+right if combine is None else combine(left, right)
+    return fold(0, count) if count else zero
+
+
 def _canary(native, refusal_type):
     """Cheap exactness contract of the loaded library; not a test suite.
 

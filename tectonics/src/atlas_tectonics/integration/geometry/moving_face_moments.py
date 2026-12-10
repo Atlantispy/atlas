@@ -2307,24 +2307,31 @@ def integrate(record, component, layer, face, omega, polynomials, widths, durati
                                                      ordered_edges=ordered_edges)
         fixed_corner = _fixed_corner_predicate(proof_record, face, arena, rigid_path=rigid_path)
         first, first_split = leaf(Q(0), duration, 0)
-        totals = [list(pair) for pair in first]
+        if (max_leaves <= 1 or not any(hi-lo for index, (lo, hi) in enumerate(first) if index not in passive)
+                or not any(hi-lo > width for (lo, hi), width in zip(first, widths, strict=False))):
+            return tuple(tuple(pair) for pair in first), 1, all(hi-lo <= w for (lo, hi), w in zip(first, widths, strict=False))
+        live = V._LeafSum(first, widths, len(widths), arena.resource, 'moving-face-carry-scratch')
         queue, serial, leaves = [], 0, 1
         def push(a, b, level, values, split):
             nonlocal serial
+            live.add(values)
             error = max((hi-lo for index, (lo, hi) in enumerate(values) if index not in passive), default=Q(0))
             if error:
                 serial += 1
                 heapq.heappush(queue, (-error, serial, a, b, level, values, split))
-        push(Q(0), duration, 0, first, first_split)
-        while queue and any(hi-lo > width for (lo, hi), width in zip(totals, widths)) and leaves < max_leaves:
-            _, _, a, b, level, old, split = heapq.heappop(queue)
-            middle = (a+b)/2 if split is None else split
-            children = []
-            for ca, cb in ((a, middle), (middle, b)):
-                values, next_split = leaf(ca, cb, level+1); children.append(values)
-                push(ca, cb, level+1, values, next_split)
-            for i in range(len(widths)):
-                for j in range(2):
-                    totals[i][j] += sum(values[i][j] for values in children)-old[i][j]
-            leaves += 1
-        return tuple(tuple(pair) for pair in totals), leaves, all(hi-lo <= w for (lo, hi), w in zip(totals, widths))
+            else:
+                live.complete(values)
+        try:
+            push(Q(0), duration, 0, first, first_split)
+            while queue and leaves < max_leaves and live.needs_more(queue, 5):  # no exact fold once refinement is barred
+                _, _, a, b, level, old, split = heapq.heappop(queue)
+                live.add(old, -1)
+                middle = (a+b)/2 if split is None else split
+                for ca, cb in ((a, middle), (middle, b)):
+                    values, next_split = leaf(ca, cb, level+1)
+                    push(ca, cb, level+1, values, next_split)
+                leaves += 1
+            totals = live.totals(queue, 5)
+        finally:
+            live.close()
+        return tuple(tuple(pair) for pair in totals), leaves, all(hi-lo <= w for (lo, hi), w in zip(totals, widths, strict=False))

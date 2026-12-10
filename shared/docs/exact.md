@@ -10,6 +10,7 @@ few irrational steps in rigorous intervals and sizes the scratch memory a calcul
 
 - `select(refusal_type)`: choose the process's exact backend (Python or gmpy2) from `ATLAS_EXACT_ARITHMETIC`.
 - `reduced_fraction(value)`: a `Fraction` from a value already in lowest terms, without a second gcd.
+- `tree_sum(count, item, zero, check=None, combine=None)`: a balanced pairwise sum of `item(0..count-1)`; `check` runs before each combine.
 - `ENVIRONMENT`, `CHOICES`, `TESTED_GMPY2`: the setting's name, its values (`auto`, `python`, `gmpy2`) and the gmpy2/GMP builds with measured parity.
 
 [`decimal_intervals.py`](../src/atlas_shared/exact/decimal_intervals.py)

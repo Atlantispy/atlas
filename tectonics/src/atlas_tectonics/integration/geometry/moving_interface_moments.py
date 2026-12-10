@@ -1902,19 +1902,26 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
 
         initial, located = leaf(Q(0), duration, 0)
         arena.keep(tuple(q for pair in initial for q in pair), 8)
-        totals = [list(pair) for pair in initial]
+        if (max_leaves <= 1 or not any(hi-lo for lo, hi in initial)
+                or not any(hi-lo > width for (lo, hi), width in zip(initial, widths, strict=False))):
+            return tuple(tuple(pair) for pair in initial), 1, all(
+                hi-lo <= width for (lo, hi), width in zip(initial, widths, strict=False))
+        live = V._LeafSum(initial, widths, 2, arena.resource, 'curved-volume-scratch')
         queue, serial, leaves = [], 0, 1
         def push(a, b, level, values, known, located):
             nonlocal serial
+            live.add(values)
             error = max(hi-lo for lo, hi in values)
             if error:
                 serial += 1
                 heapq.heappush(queue, (-error, serial, a, b, level, values, known, located))
-        push(Q(0), duration, 0, initial, None, located)
-        totals_lease = ExitStack()
+            else:
+                live.complete(values)
         try:
-            while queue and any(hi-lo > width for (lo, hi), width in zip(totals, widths)) and leaves < max_leaves:
+            push(Q(0), duration, 0, initial, None, located)
+            while queue and leaves < max_leaves and live.needs_more(queue, 5):  # no exact fold once refinement is barred
                 _, _, a, b, level, old, known, located = heapq.heappop(queue)
+                live.add(old, -1)
                 parts = None
                 if located is not None:
                     # Split AT the certified event, not blindly at the midpoint:
@@ -1930,28 +1937,16 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                     middle = (a+b)/2
                     key = None
                     parts = [(a, middle, None, True), (middle, b, None, True)]
-                children = []
                 for ca, cb, sign, resolved in parts:
                     inherited = known if sign is None else {**(known or {}), key: sign}
                     values, found = leaf(ca, cb, level+1, inherited, resolved)
                     arena.keep((ca,cb,*(q for pair in values for q in pair)),8)
-                    children.append(values)
                     push(ca, cb, level+1, values, inherited, found)
-                with V._work(tuple(q for pair in old for q in pair)+tuple(
-                        q for values in children for pair in values for q in pair), arena.resource, pairs=16, convert_values=False):
-                    for i in range(2):
-                        for j in range(2):
-                            totals[i][j] += sum(values[i][j] for values in children)-old[i][j]
-                kept_totals = tuple(q for pair in totals for q in pair)
-                totals_size = V._keep_bytes(kept_totals, 8)
-                with ExitStack() as pending:
-                    pending.enter_context(arena.resource.reserve(totals_size, category='curved-volume-scratch'))
-                    previous_totals, totals_lease = totals_lease, pending.pop_all()
-                previous_totals.close()
                 leaves += len(parts)-1
+            totals = live.totals(queue, 5)
         finally:
-            totals_lease.close()
+            live.close()
         if leaves > 1:
             arena.keep(tuple(q for pair in totals for q in pair), 8)
         return tuple(tuple(pair) for pair in totals), leaves, all(
-            hi-lo <= width for (lo, hi), width in zip(totals, widths))
+            hi-lo <= width for (lo, hi), width in zip(totals, widths, strict=False))

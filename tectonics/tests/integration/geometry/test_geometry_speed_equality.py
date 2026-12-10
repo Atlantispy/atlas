@@ -2,6 +2,7 @@
 from collections import Counter
 from contextlib import contextmanager
 from fractions import Fraction as Q
+import heapq
 import math
 import unittest
 from unittest import mock
@@ -632,6 +633,148 @@ class PressureCouplingReferenceParity(unittest.TestCase):
         self._assert_encloses(delta, ref_delta, w_wall)
         self._assert_encloses(removed, ref_removed, w_wall)
 
+
+
+class LeafSumEquality(unittest.TestCase):
+    """#114 Fix B: _LeafSum makes the running sum's every decision, figure and type."""
+
+    @staticmethod
+    def refine(leaf, widths, max_leaves, live=None):
+        first = leaf(Q(0), Q(1), 0)
+        totals = [list(pair) for pair in first]
+        queue, serial, leaves, order = [], 0, 1, []
+        def push(a, b, level, values):
+            nonlocal serial
+            if live is not None:
+                live.add(values)
+            if max(hi-lo for lo, hi in values):
+                serial += 1
+                heapq.heappush(queue, (-max(hi-lo for lo, hi in values), serial, a, b, level, values))
+            elif live is not None:
+                live.complete(values)
+        push(Q(0), Q(1), 0, first)
+        while queue and leaves < max_leaves and (live.needs_more(queue, 5) if live is not None else
+                any(hi-lo > w for (lo, hi), w in zip(totals, widths, strict=False))):
+            _, s, a, b, level, old = heapq.heappop(queue); order.append(s)
+            if live is not None:
+                live.add(old, -1)
+            children = [leaf(a, (a+b)/2, level+1), leaf((a+b)/2, b, level+1)]
+            push(a, (a+b)/2, level+1, children[0]); push((a+b)/2, b, level+1, children[1])
+            if live is None:
+                for i in range(len(widths)):
+                    for j in range(2):
+                        totals[i][j] += sum(v[i][j] for v in children)-old[i][j]
+            leaves += 1
+        if live is not None:
+            totals = live.totals(queue, 5)
+        return [tuple(p) for p in totals], [type(v) for p in totals for v in p], leaves, order
+
+    def test_leaf_sum_matches_the_running_sum(self):
+        from atlas_shared.execution.budgets import WorkBudget
+        primes = (1009, 1013, 1019, 1021, 1031, 1033, 1039, 1049)
+        def leaf(a, b, level):
+            exact = level >= 2 and int(a*64) % 5 == 0  # a whole leaf with zero width: never queued
+            out = []
+            for i in range(3):
+                k = (level*7+i*3+int(a*64)) % len(primes)
+                if i == 2 and (exact or level % 3 == 0):
+                    out.append((k, k))  # an int pair: the running sum stays int only while all are
+                    continue
+                mid = Q(k, primes[k])*(b-a)
+                half = 0 if exact else (b-a)**2*Q(level % 4+1, primes[k-1])
+                out.append((mid-half, mid+half))
+            return tuple(out)
+        completed, split = [0], [0]
+        for widths in ((Q(1, 10**6), Q(1, 10**9), Q(0)), (1e-7, math.inf, Q(-1)), (math.nan, Q(1, 10**12))):
+            for max_leaves in (1, 40, 300):
+                with self.subTest(widths=widths, max_leaves=max_leaves):
+                    budget = WorkBudget(1 << 30)
+                    live = V._LeafSum(leaf(Q(0), Q(1), 0), widths, len(widths), budget, 'test')
+                    complete = live.complete
+                    live.complete = lambda values: (completed.__setitem__(0, completed[0]+1), complete(values))
+                    try:
+                        got = self.refine(leaf, widths, max_leaves, live)
+                    finally:
+                        live.close()
+                    self.assertEqual(got, self.refine(leaf, widths, max_leaves))
+                    self.assertEqual(budget.reserved_bytes, 0)
+                    split[0] = max(split[0], got[2])
+        self.assertGreater(split[0], 100)       # the refinement really splits
+        self.assertGreater(completed[0], 10)    # and folds exact leaves into the carry
+
+    def test_tree_sum_checks_every_combine_and_keeps_types(self):
+        from atlas_shared.exact.exact_arithmetic import tree_sum
+        calls = []
+        terms = [0, Q(1, 3), 0, 2, 0]
+        total = tree_sum(len(terms), terms.__getitem__, None, check=lambda: calls.append(1))
+        self.assertEqual((total, type(total), len(calls)), (Q(7, 3), Q, len(terms)-1))
+        self.assertIs(type(tree_sum(3, [1, 2, 3].__getitem__, None)), int)
+        self.assertIsNone(tree_sum(0, None, None))
+
+    def test_leaf_sum_refuses_a_tight_budget_and_releases_it(self):
+        from atlas_shared.execution.budgets import WorkBudget
+        from atlas_shared.errors import AtlasError
+        first = ((Q(0), Q(1)),)
+        budget = WorkBudget(1 << 17)
+        live = V._LeafSum(first, (Q(1, 10**9),), 1, budget, 'test')
+        with self.assertRaises(AtlasError):
+            try:
+                for k in range(1, 400):
+                    live.complete(((Q(1, 1000003*k), Q(1, 1000003*k)),))
+            finally:
+                live.close()
+        self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_interface_moments_match_their_running_sum(self):
+        # The real moving_interface_moments caller, shadowed by the running sum it replaced.
+        from types import SimpleNamespace
+        from atlas_shared.execution.budgets import WorkBudget
+        from atlas_tectonics.integration.geometry import differential_geometry as D
+        from atlas_tectonics.integration.geometry import moving_interface_moments as IM
+        seen = []
+
+        class Shadow(V._LeafSum):
+            def __init__(self, first, widths, count, resource, category):
+                super().__init__(first, widths, count, resource, category)
+                self.widths, self.ref = widths, [[0, 0] for _ in range(count)]
+
+            def add(self, values, sign=1):
+                super().add(values, sign)
+                for i in range(self.count):
+                    for j in range(2):
+                        self.ref[i][j] += sign*values[i][j]
+
+            def needs_more(self, queue, at):
+                got = super().needs_more(queue, at)
+                full = [list(p) for p in self.ref]+[list(p) for p in self.first[self.count:]]
+                assert got == any(hi-lo > w for (lo, hi), w in zip(full, self.widths, strict=False))
+                return got
+
+            def totals(self, queue, at):
+                got = super().totals(queue, at)
+                want = [list(p) for p in self.ref]+[list(p) for p in self.first[self.count:]]
+                assert got == want and [type(v) for p in got for v in p] == [type(v) for p in want for v in p]
+                seen.append(len(queue))
+                return got
+
+        def vec(v):
+            return D._store_vec(tuple(Q(x) for x in v))
+        layer = SimpleNamespace(top_radius_m=Q(10), bottom_radius_m=Q(8))
+        cell = SimpleNamespace(basis=((1, 0, 0), (0, 1, 0), (0, 0, 1)), origin_m=(Q(0), Q(0), Q(0)),
+                               lower_m=(Q(-3), Q(-3), Q(7)), upper_m=(Q(3), Q(3), Q(11)))
+        first = {'direction': vec((1, 0, 3)), 'angular_velocity_rad_s': vec((0, 0, Q(1, 20))), 'prior_rotations': ()}
+        second = {'direction': vec((0, 1, 3)), 'angular_velocity_rad_s': vec((0, Q(1, 30), 0)), 'prior_rotations': ()}
+        constraints = {'c0': {'kind': 'rotated-normal', 'normal': vec((1, 0, 0)),
+                              'angular_velocity_rad_s': vec((0, 0, Q(1, 25)))}}
+        with mock.patch.object(V, '_LeafSum', Shadow):
+            for max_leaves in (1, 4, 64):
+                budget = WorkBudget(16 << 20, max_predicate_work_units=1 << 28)
+                with B._Arena(budget) as arena:
+                    IM.integrate(layer=layer, cell=cell, first=first, second=second, outward_sign=1,
+                                 omega=(Q(1, 15), 0, Q(1, 20)), constraints=constraints, literals=(('c0', 1),),
+                                 duration=Q(1, 100), widths=(Q(1, 10**40), Q(1, 10**40)), max_leaves=max_leaves,
+                                 fallback=lambda t0, t1, level: ((Q(-10), Q(10)), (Q(-10), Q(10))), arena=arena)
+        self.assertTrue(seen)   # the shadowed path ran (max_leaves=1 takes the no-split return)
 
 if __name__ == '__main__':
     unittest.main()

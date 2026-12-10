@@ -445,9 +445,10 @@ def negative_bounds(polynomial, *, target_width, max_leaves, budget, bernstein_r
         common = _common_factor(coeff[1:])
         remainder = _divide(coeff[0],common)[1] if len(common)>1 else []
         constant = remainder[0] if len(remainder)==1 else Q(0)
-        if constant:
+        if constant and target_width > 0 and max_leaves >= 2:
             base = dict(polynomial);base[(0,0)]=base.get((0,0),Q(0))-constant
             base = {key:v for key,v in base.items() if v}
+            band_lo, band_hi = min(Q(0), -constant), max(Q(0), -constant)
             # The positive-part map is 1-Lipschitz. On rectangles whose old
             # and shifted signs agree, its correction is exactly -delta*area
             # or zero. Only the sign-uncertain area pays the Lipschitz bound.
@@ -458,32 +459,44 @@ def negative_bounds(polynomial, *, target_width, max_leaves, budget, bernstein_r
                 arena.work(32+64*len(base))
                 low, high = bernstein_range(base, bounds)
                 area = (bounds[0][1]-bounds[0][0])*(bounds[1][1]-bounds[1][0])
-                if low >= 0 and low+constant >= 0:
-                    return Q(0),Q(0)
-                if high <= 0 and high+constant <= 0:
-                    return -constant*area,-constant*area
-                return min(Q(0),-constant*area),max(Q(0),-constant*area)
+                if low >= band_hi:
+                    return Q(0), Q(0), 0
+                if high <= band_lo:
+                    return -constant*area, -constant*area, 0
+                # 1 (an int, never bool: capacity sizing refuses bools) when base
+                # lies strictly inside the band here, so no subdivision can narrow it.
+                return band_lo*area, band_hi*area, int(low > band_lo and high < band_hi)
             unit = ((Q(0),Q(1)),)*2
-            cl,ch = correction(unit); cq=[]; count=1; serial=0
-            capacity.append(cq, (cl-ch,0,unit,cl,ch))
+            cl, ch, ins = correction(unit); cq=[]; count=1; serial=0
+            irreducible = ch-cl if ins else Q(0)
+            if cl < ch:
+                capacity.append(cq, (cl-ch,0,unit,cl,ch,ins))
             # At most half of the leaf allocation is spent on the inexpensive
             # correction proof; otherwise retain the full analytic algorithm.
-            while ch-cl > target_width/2 and count < max_leaves//2 and cq:
+            # Stop early only when ch-cl < target_width is proved unreachable:
+            # by area certified inside the band, or because the remaining splits
+            # (each removing at most the widest queued box) cannot close the gap.
+            limit = max_leaves//2
+            while ch-cl > target_width/2 and count < limit and cq:
+                if irreducible >= target_width or (ch-cl)-(limit-count)*(-cq[0][0]) >= target_width:
+                    break
                 capacity.prepare((cq[0],cl,ch))
-                _,_,bounds,a,b=capacity.pop(cq,heap=True); cl-=a;ch-=b
+                _,_,bounds,a,b,pins=capacity.pop(cq,heap=True); cl-=a;ch-=b
                 candidates=[]
                 for axis in range(2):
                     mid=sum(bounds[axis])/2; children=[]
                     for pair in ((bounds[axis][0],mid),(mid,bounds[axis][1])):
                         child=list(bounds);child[axis]=pair;child=tuple(child)
-                        a,b=correction(child);children.append((child,a,b))
-                    candidates.append((sum(b-a for _,a,b in children),
+                        a,b,cins=correction(child);children.append((child,a,b,cins))
+                    candidates.append((sum(b-a for _,a,b,_ in children),
                                        -(bounds[axis][1]-bounds[axis][0]),axis,children))
                 # Only the selected partition is retained; all trial exact
                 # predicates are charged, and only its two leaves are used.
-                for child,a,b in min(candidates)[3]:
+                for child,a,b,cins in min(candidates)[3]:
                     cl+=a;ch+=b;serial+=1
-                    if a<b: capacity.append(cq,(a-b,serial,child,a,b),heap=True)
+                    if cins and not pins:  # credit each certified box once, not its descendants
+                        irreducible += b-a
+                    if a<b: capacity.append(cq,(a-b,serial,child,a,b,1 if pins or cins else 0),heap=True)
                 count+=1
                 capacity.prepare((cl,ch,candidates))
             # Only the two correction totals continue into the recursive

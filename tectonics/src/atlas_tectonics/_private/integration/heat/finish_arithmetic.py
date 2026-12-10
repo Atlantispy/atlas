@@ -14,6 +14,7 @@ from concurrent.futures import CancelledError
 from fractions import Fraction as Q
 
 from atlas_shared.errors import AtlasError
+from atlas_shared.exact.exact_arithmetic import tree_sum  # noqa: F401  (re-exported for heat callers)
 # The r1/r2 kernels' stock conversion is the one the later finish kernels use.
 from atlas_tectonics._private.integration.heat.public_float import public_float  # noqa: F401
 
@@ -34,26 +35,6 @@ def rational(value):
         return G.mpq(G.mpz(value[0]), G.mpz(value[1]))
     value = Q(value)
     return G.mpq(value.numerator, value.denominator)
-
-
-def tree_sum(count, item, zero, check=None):
-    """Exact sum of ``item(0)..item(count-1)``, halves first, depth first.
-
-    For exact rationals only, where grouping cannot change the value. Wide
-    terms stay narrow for longer than in a running sum, and at most about
-    log2(count) partial sums are live. ``check`` runs before each addition.
-    correction_owned._Arithmetic._tree is the funded-arena form of the same split.
-    """
-    def fold(lo, hi):
-        if hi-lo == 1:
-            return item(lo)
-        mid = (lo+hi)//2
-        left = fold(lo, mid)
-        right = fold(mid, hi)
-        if check is not None:
-            check()
-        return left+right
-    return fold(0, count) if count else zero
 
 
 def feasible_scalar(predicate):

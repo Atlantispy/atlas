@@ -22,6 +22,48 @@ class LoopExits(unittest.TestCase):
             N._directed_q2_bounds({(1, 0): Fraction(1), (0, 0): Fraction(-1, 3)}, Fraction(1),
                                   max_width=Fraction(0), max_leaves=1, budget=WorkBudget(1 << 26))
 
+    def test_q2_correction_stops_when_it_cannot_succeed(self):
+        # A sign-changing face whose band can never narrow below the target (#114 Fix A):
+        # at the IV1 ceiling the 2D proof stops after a few splits instead of 2**18, and
+        # the 1D path returns what it returns at a small ceiling.
+        from atlas_tectonics.integration.coupling import q2_directed as Q2
+        from atlas_tectonics.integration.geometry.native_projection import _bernstein_range
+        from atlas_shared.execution.budgets import WorkBudget
+        calls = []
+        def counted(polynomial, bounds):
+            calls.append(1)
+            return _bernstein_range(polynomial, bounds)
+        poly = {(0, 0): Fraction(-87, 10), (1, 0): Fraction(-20), (1, 1): Fraction(40)}
+        width = Fraction(646, 10**17)
+        small = Q2.negative_bounds(poly, target_width=width, max_leaves=64, budget=WorkBudget(1 << 30),
+                                   bernstein_range=_bernstein_range)
+        calls.clear()
+        large = Q2.negative_bounds(poly, target_width=width, max_leaves=2**19, budget=WorkBudget(1 << 30),
+                                   bernstein_range=counted)
+        self.assertEqual(large, small)
+        self.assertLess(len(calls), 200)
+        for scale in (10**5, Fraction(10, 3)):  # Earth-like and non-dyadic shapes exit the same way
+            shaped = {key: value*scale for key, value in poly.items()}
+            calls.clear()
+            Q2.negative_bounds(shaped, target_width=width*scale, max_leaves=2**19, budget=WorkBudget(1 << 30),
+                               bernstein_range=counted)
+            self.assertLess(len(calls), 200)
+
+    def test_q2_correction_still_converges_past_128_splits(self):
+        # A small constant converges in hundreds of 2D splits; no cap may cut it short.
+        from atlas_tectonics.integration.coupling import q2_directed as Q2
+        from atlas_tectonics.integration.geometry.native_projection import _bernstein_range
+        from atlas_shared.execution.budgets import WorkBudget
+        calls = []
+        def counted(polynomial, bounds):
+            calls.append(1)
+            return _bernstein_range(polynomial, bounds)
+        width = Fraction(646, 10**17)
+        lo, hi, leaves = Q2.negative_bounds({(0, 0): Fraction(-1, 10**6), (1, 0): Fraction(-1), (1, 1): Fraction(2)},
+            target_width=width, max_leaves=2**19, budget=WorkBudget(1 << 30), bernstein_range=counted)
+        self.assertLess(hi-lo, width)
+        self.assertGreater(len(calls), 4*128)
+
     def test_subduction_mesh_bounds(self):
         from atlas_tectonics.subduction import mesh as M
         from atlas_tectonics._validation import TectonicsError

@@ -22,6 +22,7 @@ import json
 import math
 
 from atlas_shared.exact import accounting as _accounting
+from atlas_shared.exact.exact_arithmetic import tree_sum
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.integration.resources import select_budget
 
@@ -94,6 +95,142 @@ class _ScalarSum:
     def exact(self):
         with self.kernel._arithmetic((self.value,), self.resource):
             return self.kernel._exact(self.value)
+
+
+class _LeafSum:
+    """Exact endpoint totals of an adaptive leaf partition, for refinement loops.
+
+    Cancellation stays with the invoking route above ``integrate``; every fold is charged to its WorkBudget.
+    Replaces ``totals[i][j] += sum(children) - old`` (#114, Fix B r3), whose
+    single running total renormalises an ever-longer denominator on every
+    split: O(M^2) at M leaves. Here the guard "some channel's summed leaf width
+    exceeds its width" is decided on integer brackets in O(1) per leaf. Leaves
+    that never re-enter the queue fold into a binary carry, and the queued
+    leaves are tree-summed once at exit. Exact addition is associative, so
+    every figure, type, split and stop decision equals the running sum's. Live
+    carry slots and reduction partials are charged to the caller's budget.
+    """
+    SHIFT = 128
+
+    def __init__(self, first, widths, count, resource, category):
+        self.first, self.count, self.resource, self.category = first, count, resource, category
+        self.unit, self.levels, self.live = 1 << self.SHIFT, [], set()
+        # Per guarded channel: ('fixed', answer), ('sign', width) or ('scaled', width, a, b).
+        self.modes = []
+        for index, width in enumerate(widths[:len(first)]):
+            if index >= count:  # untouched channel: its first pair is final
+                lo, hi = first[index]
+                self.modes.append(('fixed', hi-lo > width))
+            elif type(width) is float and not math.isfinite(width):
+                self.modes.append(('fixed', width < 0))  # hi-lo > -inf; never > +inf or NaN
+            elif width <= 0:
+                self.modes.append(('sign', width))
+            else:
+                q = Fraction(width)
+                self.modes.append(('scaled', width, q.denominator << self.SHIFT, q.numerator))
+        # Scaled floor/ceiling sums, or (positive, negative) leaf-width counts.
+        self.low, self.high = [0]*count, [0]*count
+        self.ints = [True]*(2*count)  # the running sum stays int only while every term is int
+
+    def _held(self, values):
+        return tuple(values[i][j] for i in range(self.count) for j in range(2))
+
+    def add(self, values, sign=1):
+        """Enter (+1) or retire (-1) one leaf of the live partition."""
+        for index, (mode, *rest) in enumerate(self.modes[:self.count]):
+            lo, hi = values[index]
+            width = hi-lo
+            if mode == 'scaled':
+                quotient, remainder = divmod(width.numerator*rest[1], width.denominator*rest[2])
+                self.low[index] += sign*quotient
+                self.high[index] += sign*(quotient+(remainder != 0))
+            elif mode == 'sign':
+                if width > 0:
+                    self.low[index] += sign
+                elif width < 0:
+                    self.high[index] += sign
+        if sign > 0:
+            for k, value in enumerate(self._held(values)):
+                if type(value) is not int:
+                    self.ints[k] = False
+
+    def complete(self, values):
+        """Keep a live leaf that will not be split again, as an exact carry."""
+        item = self._lease(self._held(values))
+        for level, held in enumerate(self.levels):
+            if held is None:
+                self.levels[level] = item
+                return
+            self.levels[level] = None
+            item = self._merge(held, item)
+        self.levels.append(item)
+
+    def needs_more(self, queue, at):
+        """True iff some guarded channel's summed live leaf width exceeds its width."""
+        exact = None  # one exact reduction serves every undecided channel of this call
+        for index, (mode, *rest) in enumerate(self.modes):
+            if mode == 'fixed':
+                if rest[0]:
+                    return True
+                continue
+            if mode == 'scaled':
+                if self.low[index] > self.unit:
+                    return True
+                if self.high[index] <= self.unit:
+                    continue
+            elif not self.high[index]:
+                if rest[0] < 0 or self.low[index]:
+                    return True
+                continue
+            # Straddle (at most leaves/2^128 of the width) or a negative leaf width.
+            exact = self._reduce(queue, at) if exact is None else exact
+            lo, hi = exact[2*index:2*index+2]
+            if hi-lo > rest[0]:
+                return True
+        return False
+
+    def totals(self, queue, at):
+        """Exact (lo, hi) per channel over the live partition, typed as the running sum."""
+        flat = [value if self.ints[k] or type(value) is not int else Fraction(value)
+                for k, value in enumerate(self._reduce(queue, at))]
+        return [flat[2*i:2*i+2] for i in range(self.count)]+[list(pair) for pair in self.first[self.count:]]
+
+    def close(self):
+        for lease in self.live:
+            lease.close()
+        self.live, self.levels = set(), []
+
+    def _lease(self, values):
+        with ExitStack() as pending:
+            pending.enter_context(self.resource.reserve(_keep_bytes(values, 8), category=self.category))
+            lease = pending.pop_all()
+        self.live.add(lease)
+        return values, lease
+
+    def _merge(self, left, right):
+        """Charged exact sum; the result is leased before either operand is released."""
+        try:
+            with _work(left[0]+right[0], self.resource, pairs=len(left[0]), convert_values=False):
+                result = self._lease(tuple(a+b for a, b in zip(left[0], right[0], strict=True)))
+        finally:
+            for held in (left, right):
+                if held[1] is not None:  # None: a borrowed queue leaf or carry slot
+                    held[1].close()
+                    self.live.discard(held[1])
+        return result
+
+    def _reduce(self, queue, at):
+        # Queued leaves and carry slots are borrowed (already held); only new partials are leased.
+        carry = [held[0] for held in self.levels if held is not None]
+        if not queue and not carry:
+            return (0,)*(2*self.count)
+        def item(k):
+            return (self._held(queue[k][at]), None) if k < len(queue) else (carry[k-len(queue)], None)
+        values, lease = tree_sum(len(queue)+len(carry), item, None, combine=self._merge)
+        if lease is not None:
+            lease.close()
+            self.live.discard(lease)
+        return values
 
 
 def _triple(value, name):
@@ -439,7 +576,7 @@ def convex_cone_union(cones, *, budget=None):
                     ring = tuple(canonical[offset:offset+len(cone)])
                     offset += len(cone)
                     _cone_normals(ring)
-                    for edge in zip(ring, ring[1:]+ring[:1]):
+                    for edge in zip(ring, ring[1:]+ring[:1], strict=True):
                         if edge in edges:
                             raise VolumeError('repeated oriented edges or overlapping cell copies are unsupported')
                         edges.add(edge)

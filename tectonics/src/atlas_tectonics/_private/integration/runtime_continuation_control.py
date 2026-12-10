@@ -19,6 +19,7 @@ from atlas_tectonics.integration.coupling import driving as D
 from atlas_tectonics.integration.coupling import regional_driving as R
 
 from atlas_tectonics.integration.geometry import volume as V
+from atlas_tectonics._private.integration.coupling.initial_pressure_force import pressure_torque_width_n_m
 
 from atlas_tectonics.integration.geometry import wall_measures as W
 
@@ -152,10 +153,12 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
         reservoir = P.prescribe_reservoir_pressure(funding, collar, prototype,
             pressure_at_origin_pa=Q(5), gradient_pa_m=(0, 0, 0), origin_world_m=(0, 0, 0),
             source='synthetic explicit5Pa finite-compartment boundary pressure', budget=budget)
+        layer = V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget)
+        torque_width = pressure_torque_width_n_m(layer)
         pressure = P.differential_pressure_forcing(source_sphere, network, current, funding,
             collar, state, spatial_state, prototype, datum, reservoir,
             source_moving=source_moving, supports=partition.supports, endpoint='end',
-            exterior_parent_state_id=state.result_id, max_torque_width_n_m=Q(1, 4),
+            exterior_parent_state_id=state.result_id, max_torque_width_n_m=torque_width,
             max_operator_error=Q(1, 10**20), max_leaves=4096, budget=budget)
         report = pressure.descriptor()
         test.assertEqual(report['native_state_id'], state.native_state.result_id)
@@ -175,7 +178,7 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
             dict(plate_ids=list(plates), endpoint='current', open_side='z0', max_moment_width=V._encoded(Q(1, 10**24)),
                  max_volume_width=V._encoded(Q(0)), max_leaves=64), budget)
         with _current_trace(before['intervals']+1, prototype, case['volume_map'], current,
-                V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget), network=network,
+                layer, network=network,
                 plate_ids=plates, endpoint='current', open_side='z0',
                 max_moment_width=Q(1, 10**24), max_volume_width=0, max_leaves=64,
                 component_partition=partition, budget=budget) as trace, \

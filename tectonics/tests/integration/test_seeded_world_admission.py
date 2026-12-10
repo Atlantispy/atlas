@@ -223,11 +223,32 @@ class ThermalSpanCap(unittest.TestCase):
 
 
 class FixtureRoutes(unittest.TestCase):
+    def test_pressure_torque_width_scales_with_the_loaded_shell(self):
+        from types import SimpleNamespace
+        from atlas_tectonics._private.integration.coupling.initial_pressure_force import pressure_torque_width_n_m
+        for (radius, top, bottom), width in (((10, 0, 3), Q(1, 4)), ((10.0, 0.0, 3.0), Q(1, 4)),
+                                             ((100, 0, 30), Q(2500)), ((100, 20, 50), Q(1600)),
+                                             ((6371000.0, 0.0, 1911300.0), Q(41187973912722025000000))):
+            layer = SimpleNamespace(radius_m=Q(radius), top_depth_m=Q(top), bottom_depth_m=Q(bottom))
+            with self.subTest(layer=(radius, top, bottom)):
+                self.assertEqual(pressure_torque_width_n_m(layer), width)
+        odd = SimpleNamespace(radius_m=Q(100.0), top_depth_m=Q(0.1), bottom_depth_m=Q(30.1))
+        self.assertIs(type(pressure_torque_width_n_m(odd)), Q)    # exact even for binary64 inputs
+
     def test_the_fixture_keeps_its_bounds_and_derived_sources(self):
         from atlas_tectonics._private.integration import plan_preparation
         from atlas_tectonics._private.integration.heat import original_continuation  # derives at import
         self.assertTrue(callable(plan_preparation.load_preparation(RF.__file__)))
         self.assertTrue(hasattr(original_continuation, 'continuation_pressure_force'))
+        # funding_transfer rewrites by plain str.replace, so its forwarding must be seen in the derived text.
+        derived = original_continuation._DERIVED_TEXT
+        self.assertEqual([derived.count(text) for text in ('_runtime_funding_transfer=_funding_transfer',
+            'for_workflow(workflow)', 'max_leaves=pressure_max_leaves', 'max_torque_width_n_m=torque_width')],
+            [2, 1, 1, 1])
+        from atlas_tectonics._private.integration import funding_transfer, runtime_continuation_control
+        from pathlib import Path
+        before_limits = funding_transfer.continuation_control_source(Path(runtime_continuation_control.__file__).read_text())
+        self.assertEqual(before_limits.count('_runtime_funding_transfer=_funding_transfer'), 2)
         with RF.radial_differential_fixture(budget=WorkBudget(1 << 30), **DRIVER.FIXTURE) as case:
             self.assertNotIn('force_control', case)
             self.assertNotIn('max_thermal_span_m', case)

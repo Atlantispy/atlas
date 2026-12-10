@@ -26,6 +26,16 @@ from atlas_tectonics.integration.coupling.radial_pressure import RadialDatum
 
 from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D, SIDES
 
+
+def pressure_torque_width_n_m(layer):
+    """Differential-pressure torque width for a radial layer (#114, torque r2).
+
+    Hydrostatic wall torque grows as loaded outer radius^2 x shell depth^2 (rho_m=1.1
+    and g=1.0 are fixed on seeded worlds; a world varying them must carry rho*g). The
+    legacy R=10, depth 0..3 world keeps exactly 1/4 N m.
+    """
+    return Q(1, 4)*(layer.radius_m-layer.top_depth_m)**2*(layer.bottom_depth_m-layer.top_depth_m)**2/900
+
 def check_initial_pressure_force(test, case, current, partition, spatial_state, *, prepared_control=None,
                                  force_control=ORIGINAL_CONTROL, pressure_max_leaves=4096,
                                  initial_trace_max_leaves=64):
@@ -58,10 +68,12 @@ def check_initial_pressure_force(test, case, current, partition, spatial_state, 
         reservoir = P.prescribe_reservoir_pressure(funding, collar, prototype,
             pressure_at_origin_pa=Q(5), gradient_pa_m=(0, 0, 0), origin_world_m=(0, 0, 0),
             source='synthetic explicit5Pa finite-compartment boundary pressure', budget=budget)
+        layer = V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget)
+        torque_width = pressure_torque_width_n_m(layer)
         force = P.differential_pressure_forcing(sphere, sphere.network, current, funding,
             collar, state, spatial_state, prototype, datum, reservoir, source_moving=moving,
             supports=partition.supports, exterior_parent_state_id=sphere.state_id,
-            max_torque_width_n_m=Q(1, 4), max_operator_error=Q(1, 10**20),
+            max_torque_width_n_m=torque_width, max_operator_error=Q(1, 10**20),
             max_leaves=pressure_max_leaves, budget=budget)
         report = force.descriptor()
         test.assertEqual(report['native_state_id'], state.native_state.result_id)
@@ -70,7 +82,6 @@ def check_initial_pressure_force(test, case, current, partition, spatial_state, 
         # the transform is driven by the separately authored tangential loads.
         boundary = force_control.boundary(sphere.network)
         plates = boundary.left_plate_id, boundary.right_plate_id
-        layer = V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget)
         forcing = F.authored_forcing(sphere.network, force_control.torques(sphere.network), drag=.001)
         prepared = D.prepare(sphere.network, forcing)
         duration = force_control.duration(case)
