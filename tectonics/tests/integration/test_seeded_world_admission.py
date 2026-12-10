@@ -146,11 +146,11 @@ class SeededFixture(unittest.TestCase):
             shell = 4*Q(314159, 100000)/3*(Q(100)**3-Q(70)**3)
             self.assertEqual(case['ale_volume_error_m3'], shell/100)
             self.assertEqual(case['initial_metrics'], dict(physical_volume_error_m3=shell/1000,
-                                                           thermal_volume_error_m3=shell/100, max_thermal_span_m=Q(15)))
+                                                           thermal_volume_error_m3=shell/100, max_thermal_span_m=Q(10)))
             self.assertEqual(case['measure_policy_widths'], dict(max_initial_width_m3=shell/1000,
                 max_l1_material_error_m3=shell/100, max_l1_rebase_m3=shell/1000))
             self.assertEqual(case['reservoirs'][0].depth_m, Q(10)/2/4)
-            self.assertEqual(case['max_thermal_span_m'], Q(15))
+            self.assertEqual(case['max_thermal_span_m'], Q(10))
             rates = {plate: (0., 0., 1. if plate == control.plates[0] else 0.) for plate in network.plate_ids}
             self.assertEqual(control.stream_reference_volume(rates, 1.), 2*(Q(100)**3-Q(70)**3)/3)
 
