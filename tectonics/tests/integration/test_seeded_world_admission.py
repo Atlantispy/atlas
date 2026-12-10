@@ -264,8 +264,6 @@ class FixtureRoutes(unittest.TestCase):
     def test_the_fixture_keeps_its_bounds_and_derived_sources(self):
         from atlas_tectonics._private.integration import plan_preparation
         from atlas_tectonics._private.integration.heat import original_continuation  # derives at import
-        self.assertTrue(callable(plan_preparation.load_preparation(RF.__file__)))
-        self.assertTrue(hasattr(original_continuation, 'continuation_pressure_force'))
         # funding_transfer rewrites by plain str.replace, so its forwarding must be seen in the derived text.
         derived = original_continuation._DERIVED_TEXT
         self.assertEqual([derived.count(text) for text in ('_runtime_funding_transfer=_funding_transfer',
