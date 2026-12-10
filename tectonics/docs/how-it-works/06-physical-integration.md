@@ -2345,7 +2345,8 @@ On a three-plate world (seed 42, R = 100 m, collar cells 2 × 2 × 2) Root and I
 independent reopen and adoption. The end thermal mesh's volume bound is 58.67% of its
 width. Its 934 cells carry 23,626 faces, about three times the faces of the legacy
 fixture. In one pair of single-host diagnostic runs (`--run-profile stages,stacks`),
-transport plus heat took 349 s on the fixture and 1,074 s on the seeded world: 3.08 times
+the span from geometry coverage complete to heat projection and endpoint publication
+complete (transport included) took 349 s on the fixture and 1,074 s on the seeded world: 3.08 times
 as long for 3.08 times as many faces. Two workloads do not establish a general scaling
 law. With endpoint workers active, IV1 took 1,721 s from producer start to adoption,
 against 2,082 s for the same world when the end mesh ran serially. A two-plate full
