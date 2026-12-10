@@ -298,8 +298,8 @@ class PreparedRegionalCollar3D:
     def box_geometry(self):
         """The whole collar box: exactly the union of cell_geometries()."""
         origin, basis, spacing = self._exact
-        return CartesianCell(tuple(-a*h for a, h in zip(self._lower, spacing)),
-            tuple((n-a)*h for n, a, h in zip(self.cells, self._lower, spacing)),
+        return CartesianCell(tuple(-a*h for a, h in zip(self._lower, spacing, strict=True)),
+            tuple((n-a)*h for n, a, h in zip(self.cells, self._lower, spacing, strict=True)),
             origin_m=origin, basis=basis, budget=self._budget)
 
     def _exterior_bound(self, state, operator):
