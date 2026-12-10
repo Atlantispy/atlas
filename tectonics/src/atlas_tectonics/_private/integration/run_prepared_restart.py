@@ -785,6 +785,9 @@ def completed_queries(owner_type, directory, *, declared, arguments, execution, 
                 record['completed_queries'] = {
                     'directory': str(directory), 'store': declared, 'arguments': arguments,
                     'hits': owner.hits, 'misses': owner.misses, 'written': owner.written,
+                    'written_bytes': getattr(owner, 'written_bytes', None),
+                    'write_seconds': (None if getattr(owner, 'write_seconds', None) is None
+                                      else round(owner.write_seconds, 3)),
                     'incomplete': owner.incomplete, 'unflushed': getattr(owner, 'unflushed', 0),
                     'hits_restart': getattr(owner, 'hits_restart', None),
                     'hits_after_write': getattr(owner, 'hits_after_write', None),

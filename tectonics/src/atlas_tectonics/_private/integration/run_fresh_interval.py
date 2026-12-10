@@ -721,11 +721,13 @@ def _resume_measurements(requested, output, profile_sha, check, budget):
     with budget.try_reserve(2 * block_size, category='initial-measurement-restart-copy') as admitted:
         if not admitted:
             return {'from': str(requested), 'copied': False, 'reason': 'no copy workspace'}
+        began = time.perf_counter()
         for name in _sidecars(source):
             _copy_store_file(source.parent/name, output/name, check, block_size)
         size = _copy_store_file(source, pending, check, block_size)
         durable_move(pending, target)
-    return {'from': str(requested), 'copied': True, 'bytes': size}
+    return {'from': str(requested), 'copied': True, 'bytes': size,
+            'copy_seconds': round(time.perf_counter()-began, 3)}    # #91: the write cost of this save's reuse
 
 
 def seed_initial_measurements(seed, *, profile_sha256, root_runner, store_directory, root_output, artifacts,

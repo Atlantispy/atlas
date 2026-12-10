@@ -11,6 +11,7 @@ import json
 import os
 import re
 import struct
+from time import perf_counter
 from typing import cast
 
 from atlas_shared.errors import AtlasError
@@ -149,6 +150,10 @@ class EndpointCheckpoints:
         self.interface_entries_at_open = 0
         self._used = self._entries = 0
         self.hits = self.misses = self.written = self.incomplete = 0
+        # #91 write cost, observations only: bytes and seconds of published saves; a batch's strict check is
+        # counted with the queries when any are waiting, else with the interfaces.
+        self.written_bytes = self.interface_written_bytes = 0
+        self.write_seconds = self.interface_write_seconds = 0.0
         self.full_checks = self.cached_checks = 0
         self.hits_restart = self.hits_after_write = self.hits_warm = 0
         # Key prefix -> False (written in this open, not hit yet) or True (hit in this open).
@@ -365,6 +370,7 @@ class EndpointCheckpoints:
         """The moving-interface saves of this open, for the run's record."""
         log = self._interface_log
         return dict(hits=self.interface_hits, misses=self.interface_misses, written=self.interface_written,
+                    written_bytes=self.interface_written_bytes, write_seconds=round(self.interface_write_seconds, 3),
                     incomplete=0,      # an unmet measure is refused by its caller and never reaches a save
                     unflushed=0 if log is None else log.pending_entries,
                     entries_at_open=self.interface_entries_at_open, compat_key=self.interface_compat_key,
@@ -380,6 +386,7 @@ class EndpointCheckpoints:
         i_waiting = 0 if ilog is None else ilog.pending_entries
         if not q_waiting and not i_waiting:
             return
+        began = perf_counter()
         try:
             self._check()
         except BaseException:
@@ -397,9 +404,14 @@ class EndpointCheckpoints:
             raise
         self._held_work = 0
         if q_waiting and qlog is not None:
+            self.written_bytes += qlog.pending_bytes+SP.COMMIT.size
             self.written += qlog.flush()             # its commit record was counted with the batch's first frame
+            self.write_seconds += perf_counter()-began
+            began = perf_counter()
         if i_waiting and ilog is not None:
+            self.interface_written_bytes += ilog.pending_bytes+SP.COMMIT.size
             self.interface_written += ilog.flush()     # its commit record was counted with the batch's first frame
+            self.interface_write_seconds += perf_counter()-began
 
     @property
     def last_completed(self):
@@ -832,7 +844,10 @@ class EndpointCheckpoints:
             if type(work) is not int or work < 0:
                 raise CheckpointRefused('a completed result states its work')
             if self._compact is not None:
+                began = perf_counter()
                 self._compact.write(binding, key, payload, arena, self._check)
+                self.write_seconds += perf_counter()-began
+                self.written_bytes += len(payload)
                 self.written += 1
                 self._split_written(key)
                 return
