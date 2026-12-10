@@ -13,8 +13,8 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
   `stage_restart`), fixing the `windows-latest` `RUNNER~1` vs `runneradmin` mismatch in `test_iv1_chain_resume.py`.
 - `iv1_chain.py` (`settle()`): under active `keep_query_leftovers` eligibility (`keeps_queries` or `keeps_enclosure`
   when `package_change` is present, and `partial_stop` eligible), accept an append-only `*.interfaces.log`
-  (`INTERFACE_LOG`) that grew past its checkpointed size after verifying exact cryptographic batch-commit alignment at
-  `was` and a clean full-file `FramedLog.scan_entries` pass to `now`, recording `grown_query_logs` in the journal; keep
+  (`INTERFACE_LOG`) that grew past its checkpointed size after verifying committed batch boundaries at both the
+  checkpoint size and current EOF, recording `grown_query_logs` in the journal; keep
   `*.queries.log`, shrunk, tampered, unaligned, and non-eligible logs failing closed.
 - `chain_restart.py`: validate `issue_record.readers` as a non-empty list of non-empty strings at staging time whenever
   `package_change` is present, and add `--readers` / `--reader` (comma-separated or repeatable) to populate it.
