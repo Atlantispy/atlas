@@ -1980,6 +1980,14 @@ and non-rolling wall dispatch. The cost model selects eligible serial
 positions whose estimated saving pays for the workers. The dispatcher
 owns admission and adoption.
 
+When every support holds one job, the parent can drain its lookahead before any
+timing evidence exists. `AutomaticEndpoints` then probes the schedule again as soon
+as a new endpoint class is timed (`Schedule.wake` clears the backoff), and once
+more when a deferred session's retry falls due, so the first worker batch opens
+instead of the whole pass running serially. The thermal end mesh is built inside
+the geometry observer's unmonitored scope on every route; while that observer's
+monitoring tool is registered, the instrumentation gate keeps the pass serial.
+
 ### Retain only plain support headers on the compact route
 
 [Plan18](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan18/README.md) retains charged plain headers
@@ -2309,6 +2317,33 @@ policy's publication, source-lifetime and worker-identity checks. Release remain
 non-default; dependency promotion, runner/fold/desktop wiring, measured peaks and
 packaged parity remain outstanding. The policy changes neither the physical model
 nor its numerical tolerances.
+
+### Run the IV1 → IV2 chain on a seeded world
+
+A fresh-interval profile may carry a closed `world` block: `seeded-planetary-partition`
+with radius, seed, two or three plates, even `collar_cells` and the required boundary
+classification rule. Without it, or with the explicit `radial-differential-v1` fixture,
+the legacy fixture runs unchanged and its profile digest is unchanged.
+`world_preflight` checks a seeded world before any mechanics. It refuses
+unsupported plate counts and collar geometry that cannot fit, and it reports the
+observed partition attempt, spherical faces and box plates. The command-line
+preflight exits 2 on a refused or unreadable `WORLD.json`. A seeded profile cannot run
+under the q297 qualification route.
+
+`differential_fixture_for_world` builds the seeded physical source and its force control.
+The control is coaxial for three plates and transform for two. Error budgets scale with
+the shell's exact lower volume: the ALE and thermal volume widths are shell/100, the
+physical width shell/1000. Both thermal mesh endpoints cap facet spans at R/10, and the
+seeded ridge stock is `finite_area_m2 = (R/10)^2`. The partition's candidate check
+receives a read-only view of the sites. IV1 and later intervals use the native end
+geometry; there is no end-geometry provider.
+
+On a three-plate world (seed 42, R = 100 m, collar cells 2 × 2 × 2) Root and IV1 pass
+independent reopen and adoption. The end thermal mesh's volume bound is 58.67% of its
+width. Its 934 cells carry 23,626 faces, about three times the faces of the legacy
+fixture. Heat time grows with face count: 349 s on the fixture, 1,065 s on the seeded
+world. With endpoint workers active, IV1 took 1,721 s from producer start to adoption,
+against 2,082 s for the same world when the end mesh ran serially.
 
 The [optimisation reference](../OPTIMISATION_REFERENCE.md) brings the wider methods
 and measurements together. Component selection, installed delivery, default
