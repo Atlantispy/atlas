@@ -35,7 +35,8 @@ class AutomaticEndpoints(S._Rolling):
         # set once a lookahead reaches its horizon with no session open (no more reading ahead
         # until one opens, or until the schedule defers a first open: r3, counted in deferrals).
         self.handles, self.peak, self.sated = deque(), [0, 0], False
-        self.deferrals = 0
+        # set when a class first becomes estimable with no session open: plan and read again now.
+        self.deferrals, self._recheck = 0, False
         super().__init__(parent)
         # WP18 part 1: the policy's general batch bounds (batch_jobs, horizon), as for walls
         # and interfaces. The schedule was built with them and self.cached = 2*horizon+64
@@ -121,7 +122,7 @@ class AutomaticEndpoints(S._Rolling):
         if self.jobs is not None:
             self.jobs.close()
             self.jobs = None
-        self.left = 0
+        self.left, self._recheck = 0, False
         self.unbound.clear()
         # No support is bound after a stop, so held handles leave the memo now, not at close.
         while self.handles:
@@ -160,7 +161,7 @@ class AutomaticEndpoints(S._Rolling):
             self._retained(index, held)
 
     def _fill(self):
-        if self.schedule is None or self.closed:
+        if self.schedule is None or self.closed or self.schedule.stopped is not None:
             return
         schedule = self.schedule
         try:
@@ -169,17 +170,25 @@ class AutomaticEndpoints(S._Rolling):
                 # The machine gates deferred a first open: one more horizon may be read ahead for
                 # its retry. A schedule without deferral never renews it.
                 self.deferrals, self.sated = deferrals, False
+            # One-job supports drain what is in sight before each plan, so the plan alone never
+            # asks for more: probe when a class has just become estimable, or when a deferred
+            # first open is due again. A probe holds for this whole fill, bounded by hungry() and
+            # by one horizon through sated.
+            probe, self._recheck = self._recheck, False
+            if not probe and schedule.session is None and not self.sated:
+                probe = (schedule.reason == 'session deferred' and schedule._retry is not None
+                         and schedule.clock() >= schedule._retry)
             while schedule.hungry():
                 if self.jobs is None:
                     # Read ahead only while a worker session is open, or while the schedule's last
                     # plan found eligible work it could not cut yet (it asked the router for more,
                     # or no window paid; one support's requests never fill a batch) and no
                     # lookahead has reached its horizon without a session since the pass began or
-                    # a first open was last deferred. A pass below its threshold, still without
-                    # estimates or with nothing to dispatch reads nothing ahead.
+                    # a first open was last deferred, or while probing. A pass below its threshold,
+                    # still without estimates or with nothing to dispatch reads nothing ahead.
                     if (self.supports is None or self.cursor >= len(self.supports) or not self.bound
                             or (schedule.session is None
-                                and (self.sated or not _wanting(schedule)))):
+                                and (self.sated or not (probe or _wanting(schedule))))):
                         return
                     self._read_ahead()
                     continue
@@ -250,7 +259,15 @@ class AutomaticEndpoints(S._Rolling):
         if self.label is None or self.started is None or self.closed:
             return
         try:
-            self._paid(self.label, True, max(0.0, perf_counter() - self.started))
+            schedule, label = self.schedule, self.label
+            # Not while a deferred first open waits: an early probe could spend the one horizon
+            # before the retry, which probes itself once due.
+            fresh = (schedule is not None and schedule.stopped is None and schedule.session is None
+                     and schedule.reason != 'session deferred' and self._expect(label) is None)
+            self._paid(label, True, max(0.0, perf_counter() - self.started))
+            if fresh and self._expect(label) is not None:
+                self._recheck = True
+                schedule.wake()
         except Exception as error:
             if self.schedule is not None:
                 self.schedule._stop('endpoint observation error', S._text(error))

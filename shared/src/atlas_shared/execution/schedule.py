@@ -802,6 +802,10 @@ class Schedule:
         if workers > self.workers:
             self.workers, self._again = workers, None
 
+    def wake(self):
+        """New timing evidence mid-pass: plan again on the next advance instead of sleeping out a backoff."""
+        self._again = None
+
     def _sleeping(self, session, running):
         if self._again is None:
             return False
