@@ -149,7 +149,7 @@ def _point_modes(cell, axis, end):
     vectors = []
     for k in range(3):
         unit = tuple(Q(int(i == k)) for i in range(3))
-        cross = lambda x: tuple(unit[(i+1) % 3]*x[(i+2) % 3]-unit[(i+2) % 3]*x[(i+1) % 3] for i in range(3))
+        cross = lambda x, unit=unit: tuple(unit[(i+1) % 3]*x[(i+2) % 3]-unit[(i+2) % 3]*x[(i+1) % 3] for i in range(3))
         coefficients = [cross(x) for x in (x0, du, dv)]
         vectors.append(tuple({power: sum(cell.basis[i][j]*c[i] for i in range(3))
                               for power, c in zip(((0, 0), (1, 0), (0, 1)), coefficients)

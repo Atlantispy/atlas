@@ -65,7 +65,7 @@ def _dual_audit_capacity(graph, result, prior_geometry, policy, budget):
             for i, row in enumerate(rows):
                 start = _hex_pair_bits(row['start_volume_m3'])
                 end = _hex_pair_bits(row['end_volume_m3'])
-                def vector_bits(name):
+                def vector_bits(name, i=i):
                     vector = result[name][B_NAME]
                     return _hex_pair_bits(vector[i]) if i < len(vector) else (1, 1)
                 before = vector_bits('exact_input_stocks')
