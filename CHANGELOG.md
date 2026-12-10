@@ -3,6 +3,40 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev229 - 2026-12-10
+
+Catch-up entry for the 132 commits published after dev228 (`4e1e615f..e8f4baa4`) without changelog entries. The restarted
+aiv343 IV2 interval has not yet run: IV2 is awaiting a successful restart, and nothing here claims IV2 acceptance.
+
+- Bump `atlas-tectonics` to `0.1.0.dev229` (`tectonics/pyproject.toml`); the package now reads its version from that file
+  only (`a24c1655`, `72775a04`) and refuses a source-tree import without its own manifest (`98cf045a`).
+- Heat (IV2, aiv343 step 9): hold the stored temperature to the projected enclosure `P(c*lower) <= t <= P(c*upper)`,
+  `P(x) = float(x)/float(c)`, while the exact heat content stays strictly within `c*[lower, upper]` (`public_float.enclosed`).
+  New issue records carry `projected_public_bounds_pass`, the closed certificate is `r3` and new snapshots are
+  `native-heat-contract.r2`; earlier records keep their strict meaning, and the checkpoint reader verifies r1 snapshots
+  strictly and r2 snapshots by the enclosure (`e541df22..e8f4baa4`).
+- #91 Slice 1: in-place diagnostic chain restart (`chain_restart`, `stage_step3.py restart`), the write cost of each save
+  (`save_points.WriteCost`), and adoption replay that requires the on-disk record to be this adoption; bump `atlas-shared`
+  to `0.1.30` (`988bf5ec..71426d6e`).
+- #114: seeded worlds in the IV1 to IV2 chain, the unmonitored end thermal mesh, the seeded thermal span cap, exact
+  cone-corner and cone-voxel proofs, and checkpoint `after()` validation before any skip (`15d81c07..34125c05`). IV2 for a
+  seeded world awaits the restarted aiv343 run.
+- #122: one differential mesh builder; remove the unused exterior mesh builder (`3547d20e`, `143912d1`).
+- #68 Wave 1: native arithmetic boundary (shared odd-denominator cell sums, one batched enclosure crossing, cached C3
+  settings, sealed bundle stock trusted outside proof mode) (`8b89a60e`).
+- Scheduling: a class that first becomes estimable with no session open wakes the schedule and probes one fill ahead
+  (`c829a11d`).
+- #104: one `atlas.py` command for run, check, report and develop, and one settings file for fresh and prepared launches
+  (`e9a310e8`, `6868071e`). #120: retire the shared generator and decouple the public development binding (`4e84b2e3`).
+- Shared machinery moved into `atlas_shared`: filtered exact predicates and `counted_blocks` (`exact`), atomic writes and
+  durable file operations (`execution.save_points`), the byte and work ledger, revocable owner and process meter
+  (`execution`), and Windows process identity (`machine`); shared logging pinned at `0.1.26`; one reference page per
+  subpackage.
+- #99 and retirement landings: share identical formula copies, the checked float sum and binary64 quanta; retire unused
+  heat kernels, helpers and `exterior_heat.py`; collapse the heat inventories and kernels into single modules; add the
+  retirement register.
+- Add `CONTRIBUTING.md`, align public attribution and the PR template, and refresh the scientific review documentation.
+
 ## 0.1.0.dev228 - 2026-12-08
 
 - Bump `atlas-tectonics` to `0.1.0.dev228` (`tectonics/pyproject.toml`, `tectonics/src/atlas_tectonics/__init__.py`, `README.md`, `tectonics/README.md`).
