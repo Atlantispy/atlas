@@ -3255,7 +3255,7 @@ def make_leaf_evaluator(
                 axial = axial_sign(identity, index, active)
                 if axial is not None:
                     signs[key] = axial
-                    pair = (max(pair[0], 0), pair[1]) if axial else (pair[0], min(pair[1], 0))
+                    pair = (max(pair[0], Decimal(0)), pair[1]) if axial else (pair[0], min(pair[1], Decimal(0)))
                 located = None
                 if pair[0] < 0 <= pair[1] and key not in signs:
                     found = numerator_event(identity, active)
@@ -3314,7 +3314,7 @@ def make_leaf_evaluator(
                     if held is not None:
                         signs[key] = held
                         located = None
-                        pair = (max(pair[0], 0), pair[1]) if held else (pair[0], min(pair[1], 0))
+                        pair = (max(pair[0], Decimal(0)), pair[1]) if held else (pair[0], min(pair[1], Decimal(0)))
                 if located is not None and key not in signs and event is not None and event[0] is None:
                     arena.keep(located[:2], 2)
                     event[0] = located
