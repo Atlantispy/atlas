@@ -2,7 +2,6 @@
 the seeded fixture's controls and bounds, and the fixture routes that must not move."""
 import dataclasses
 from fractions import Fraction as Q
-import inspect
 import io
 import itertools
 import json
