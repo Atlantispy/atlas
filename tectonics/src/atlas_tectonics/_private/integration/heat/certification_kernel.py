@@ -9,6 +9,7 @@ Selected GMP is required only for method calls; Python-backend import is safe.
 """
 from concurrent.futures import CancelledError
 from decimal import Decimal, ROUND_HALF_EVEN, localcontext
+from functools import lru_cache
 from operator import index
 import sys
 from time import perf_counter
@@ -643,20 +644,7 @@ def _h3_plain(ar):
     return type(ar) is Arithmetic and not any(name in ar.__dict__ for name in ('check', 'point', 'dot', 'mul', 'add'))
 
 
-def _h3_prepare(ar, y_rows):
-    """The right-hand rows read and classified once (C5), or None: each call then reads them as today."""
-    if not _h3_plain(ar) or not y_rows or not len(y_rows[0]):
-        return None
-    module = _h3_module()
-    if module is None or not hasattr(module, 'prepare'):
-        return None
-    try:
-        return module.prepare(y_rows, ar.down, ar.up)
-    except module.Unavailable:
-        return None
-
-
-def _h3_batch(ar, x_rows, y_rows, gram=False, prepared=None):
+def _h3_batch(ar, x_rows, y_rows, gram=False):
     """[[ar.dot(x, y) for y in y_rows] for x in x_rows] compiled, or None to run the original."""
     if not _h3_plain(ar):
         return None
@@ -667,11 +655,8 @@ def _h3_batch(ar, x_rows, y_rows, gram=False, prepared=None):
         return None
     ar.check('interval-product')
     try:
-        if prepared is None:
-            return module.pair_dots(x_rows, y_rows, ar.down, ar.up, gram=gram,
-                                    check=lambda: ar.check('interval-product'))
         return module.pair_dots(x_rows, y_rows, ar.down, ar.up, gram=gram,
-                                check=lambda: ar.check('interval-product'), prepared=prepared)
+                                check=lambda: ar.check('interval-product'))
     except module.Unavailable:
         return None
 
@@ -683,10 +668,14 @@ _C3_SETTINGS = ('precision', 'real_prec', 'imag_prec', 'round', 'real_round', 'i
 def _c3_settings(ar):
     return tuple(tuple(getattr(c, f) for f in _C3_SETTINGS) for c in (ar.down, ar.up, ar.near))
 
-def _c3_expected(ar):
-    p = ar.down.precision
-    options = dict(precision=p, trap_underflow=True, trap_overflow=True, trap_invalid=True, trap_divzero=True, trap_erange=True)
+@lru_cache(maxsize=64)
+def _c3_expected_settings(precision):
+    """Settings values only (no context objects), so caching keeps live mutation detection (#68)."""
+    options = dict(precision=precision, trap_underflow=True, trap_overflow=True, trap_invalid=True, trap_divzero=True, trap_erange=True)
     return _c3_settings(types.SimpleNamespace(**{k: G.context(**options, round=r) for k, r in (('down', G.RoundDown), ('up', G.RoundUp), ('near', G.RoundToNearest))}))
+
+def _c3_expected(ar):
+    return _c3_expected_settings(ar.down.precision)
 
 class Arithmetic:
     """Explicit contexts prevent dependence on or changes to global precision."""
@@ -840,17 +829,16 @@ def solve_enclosure(matrix, rhs, *, precision, cancelled=None, evidence=None):
         xhat.append(value)
     a_columns = list(zip(*a, strict=True))
     rho = ar.zero
-    prepared = _h3_prepare(ar, a_columns)
+    all_dots = _h3_batch(ar, ri, a_columns)    # one native crossing for every row (#68)
     for i, row in enumerate(ri):
         total = ar.zero
-        dots = _h3_batch(ar, [row], a_columns, prepared=prepared)
-        dots = None if dots is None else dots[0]
+        dots = None if all_dots is None else all_dots[i]
         for j, column in enumerate(a_columns):
             eye = ar.one if i == j else ar.zero
             item = ar.sub((eye, eye), ar.dot(row, column) if dots is None else dots[j])
             total = ar.up.add(total, ar.absmax(item))
         rho = max(rho, total)
-    prepared = None
+    all_dots = None
     if not G.is_finite(rho) or rho >= ar.one:
         raise Unresolved('Inverse defect norm is not certified below one')
     dots = _h3_batch(ar, a, [[(x, x) for x in xhat]])

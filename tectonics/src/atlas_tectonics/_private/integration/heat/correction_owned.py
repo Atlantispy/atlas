@@ -202,10 +202,92 @@ class _Arithmetic:
         return result
 
     def _tree(self, terms, lo, hi):
+        """Exact sum of terms[lo:hi], equal to the depth-first binary tree in value and operations (#68).
+
+        Terms sharing an odd denominator part are added as one integer numerator over
+        d_odd*2^T first; at most 32 terms per call keep groups plus carry within the
+        64-slot scalar envelope.
+        """
+        count = hi-lo
+        if count == 1:
+            return terms[lo]
+        if count == 2:
+            return self.op('add', terms[lo], terms[lo+1])
+        if count > 32:
+            mid = (lo+hi)//2    # depth first: at most log2(k) partial sums live at once
+            return self.op('add', self._tree(terms, lo, mid), self._tree(terms, mid, hi))
+        # A getter-charging subclass (finish entry) must read shapes before peak_bits rises.
+        shapes = [self.shape(terms[k]) for k in range(lo, hi)]
+        self.reserve(max(max(s.numerator_bits, s.denominator_bits) for s in shapes))
+        mpz, mpq, bit_scan1 = self.G.mpz, self.G.mpq, self.G.bit_scan1    # gmpy2 is required (gmp_resources)
+        one = mpz(1)
+        groups, coalesced = {}, False
+        for offset in range(count):
+            idx = lo+offset
+            q = terms[idx]
+            if type(q) is int:
+                d_odd, tz = one, 0
+            else:
+                d = q.denominator
+                tz = bit_scan1(d, 0)
+                d_odd = d >> tz if tz else d
+            item = (idx, tz, shapes[offset].numerator_bits)
+            prev = groups.get(d_odd)
+            if prev is None:
+                groups[d_odd] = item
+            elif type(prev) is tuple:
+                coalesced = True
+                groups[d_odd] = [max(tz, prev[1]), [prev, item]]
+            else:
+                prev[0] = max(tz, prev[0])
+                prev[1].append(item)
+        del shapes
+        if not coalesced:
+            groups.clear()
+            return self._plain(terms, lo, hi)
+        # shortcut: an inline binary carry; replace with atlas_shared CarrySum once #114 lands on remake
+        carry = []
+
+        def push(value):
+            for level, held in enumerate(carry):
+                if held is None:
+                    carry[level] = value
+                    return
+                carry[level] = None
+                value = self.op('add', held, value)
+            carry.append(value)
+        group_count = len(groups)
+        while groups:
+            d_odd, entry = groups.popitem()
+            if type(entry) is tuple:
+                push(terms[entry[0]])
+                continue
+            self.check()
+            top, items = entry
+            width = max(nb+top-tz for _, tz, nb in items)+(len(items)-1).bit_length()
+            self.reserve(max(d_odd.bit_length()+top, width))
+            numerator, whole = mpz(0), top == 0 and d_odd == one
+            for idx, tz, _ in items:
+                q = terms[idx]
+                if type(q) is int:
+                    n = mpz(q)
+                else:
+                    whole = False
+                    n = q.numerator
+                numerator += n << (top-tz) if tz != top else n
+            push(int(numerator) if whole else mpq(numerator, d_odd << top if top else d_odd))
+            del numerator
+        live = [held for held in carry if held is not None]
+        carry.clear()
+        value = self._plain(live, 0, len(live))
+        self.operations += (count-1)-(group_count-1)    # the binary tree's count; group_count-1 adds were made
+        return value
+
+    def _plain(self, terms, lo, hi):
         if hi-lo == 1:
             return terms[lo]
         mid = (lo+hi)//2    # depth first: at most log2(k) partial sums live at once
-        return self.op('add', self._tree(terms, lo, mid), self._tree(terms, mid, hi))
+        return self.op('add', self._plain(terms, lo, mid), self._plain(terms, mid, hi))
 
     def drop_to(self, mark):
         # Only used after predicate-local arrays have been explicitly deleted;

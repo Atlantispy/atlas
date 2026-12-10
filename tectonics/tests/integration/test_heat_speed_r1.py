@@ -559,8 +559,82 @@ class IssuedBundleTemperatureReservation(unittest.TestCase):
                     with PN.calculate(bundle, *args, budget=b_check, cancel=None):
                         pass
                 self.assertEqual(spy.call_count, 1)
+            # #68 C3: proof mode still rechecks the bundle's public stock; outside it the seal is trusted.
+            from atlas_tectonics._private.codecs.compact_contracts import proofs
+            with proofs(False), mock.patch.object(O.PUBLIC, 'public_float', side_effect=AssertionError('must not recheck')):
+                with PN._calculate_issued(bundle, *args, budget=WorkBudget(1 << 30), cancel=None) as got:
+                    self.assertEqual(got.inventory['operations'], got_ops)
+            genuine = bundle.enthalpy_j
+            object.__setattr__(bundle, 'enthalpy_j', (genuine[0]+1.0, genuine[1]))
+            try:
+                with proofs(), self.assertRaisesRegex(ValueError, 'Public energy'):
+                    with PN._calculate_issued(bundle, *args, budget=WorkBudget(1 << 30), cancel=None):
+                        pass
+            finally:
+                object.__setattr__(bundle, 'enthalpy_j', genuine)
         finally:
             issue_owner.close()
+
+
+class CoalescedTree(unittest.TestCase):
+    """#68 A1: _tree equals the plain depth-first tree in value, type and operations, within its budget."""
+
+    def _pair(self, terms, lo, hi, cls=_Counting):
+        a, b = _owner(len(terms), 0, cls), _owner(len(terms), 0, cls)
+        got, want = a._tree(terms, lo, hi), b._plain(terms, lo, hi)
+        self.assertEqual((got, type(got), a.operations), (want, type(want), b.operations))
+        if cls is _Counting:
+            self.assertLessEqual(a.peak_bits, b.peak_bits)
+            self.assertLessEqual(max(a.workspace.resizes, default=0), max(b.workspace.resizes, default=0))
+            self.assertGreaterEqual(a.peak_bits, a.widest)
+
+    def test_slices_and_term_kinds(self):
+        rng = random.Random(68)
+        odd = [G.mpz(rng.getrandbits(200) | 1) for _ in range(100)]
+        cases = {
+            'ints': [1, 0, 2, 3, 4, -9],
+            'dyadic': [G.mpq(rng.getrandbits(300)-(1 << 299), 1 << rng.randrange(0, 2048)) for _ in range(20)],
+            'shared odd': [G.mpq(rng.getrandbits(256)+1, odd[k % 5] << rng.randrange(0, 64)) for k in range(30)],
+            'coprime': [_q(rng, 512) for _ in range(20)],
+            'mixed': [7, G.mpq(3, 8), G.mpq(5, 3*16), G.mpq(-1, 3), _q(rng, 128), G.mpq(9, 2), -4, G.mpq(1, 6)],
+            'collision heavy': [G.mpq(rng.getrandbits(128)+1, odd[k % 100] << rng.randrange(0, 8)) for k in range(300)],
+        }
+        runs = [(name, lo, hi, _Counting) for name, terms in cases.items() for lo, hi in ((0, len(terms)), (2, 5))]
+        runs += [('mixed', 3, 4, _Counting), ('mixed', 0, 2, _Counting), ('shared odd', 0, 30, FI._IssueArithmetic)]
+        for name, lo, hi, cls in runs:
+            with self.subTest(case=name, lo=lo, hi=hi, cls=cls.__name__):
+                self._pair(cases[name], lo, hi, cls)
+
+    def test_cancellation_inside_a_coalesced_group(self):
+        calls = []
+
+        def check():
+            if calls:
+                calls.append(1)
+                if len(calls) > 2:    # the up-front reserve passes; the group's own check() cancels
+                    raise CancelledError('cancelled')
+            return False
+        ar = O._Arithmetic(_Workspace(), G, GMP, 8, 0, 1075, check)
+        terms = [G.mpq(k+1, 3 << k) for k in range(8)]
+        calls.append(0)
+        with mock.patch.object(ar, 'op', side_effect=AssertionError('no add before the group check')):
+            with self.assertRaises(CancelledError):
+                ar._tree(terms, 0, len(terms))
+        self.assertEqual(len(calls), 3)
+
+
+class SolveEnclosureBatch(unittest.TestCase):
+    """#68 C2: one batched native crossing gives the per-row fallback's enclosure."""
+
+    def test_batched_rows_equal_the_fallback(self):
+        rng = random.Random(4)
+        matrix = [[G.mpq(rng.randrange(1, 50), rng.randrange(1, 9)) + (20 if i == j else 0) for j in range(20)]
+                  for i in range(20)]
+        rhs = [G.mpq(rng.randrange(-9, 9), 7) for _ in range(20)]
+        got = K.solve_enclosure(matrix, rhs, precision=320)[0]
+        with mock.patch.object(K, '_h3_module', return_value=None):
+            want = K.solve_enclosure(matrix, rhs, precision=320)[0]
+        self.assertEqual(got, want)
 
 
 if __name__ == '__main__':

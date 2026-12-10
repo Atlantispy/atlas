@@ -19,6 +19,7 @@ use; every output and failed frame retains its owner. Global O is unchanged.
 """
 import sys
 
+from atlas_tectonics._private.codecs.compact_contracts import proving
 from atlas_tectonics._private.integration.heat import issuer_resources as BASE
 from atlas_tectonics._private.integration.heat import correction_owned as O
 
@@ -230,8 +231,10 @@ def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt,
     stored = record.enthalpy_j if bundled else record['enthalpy_j']
     temperatures = (None if check_temperatures is _reserve_issued_temperatures else
                     record.temperature_k if bundled else record['temperature_k'])
+    # A sealed issue rounded these same exact values (finish_issue_owned._issue); outside proof mode it is trusted.
+    trusted = bundled and check_temperatures is _reserve_issued_temperatures and not proving()
     if ((not bundled and not isinstance(stored, list)) or len(stored) != len(new)
-            or any(e != ar.public(value) for e, value in zip(stored, new, strict=True))):
+            or not trusted and any(e != ar.public(value) for e, value in zip(stored, new, strict=True))):
         raise ValueError('Public energy is not the single correctly rounded exact stock projection')
     if not bundled and check_temperatures is not _reserve_issued_temperatures and not isinstance(temperatures, list):
         raise ValueError('Public temperature must be actual stored energy / original capacity')

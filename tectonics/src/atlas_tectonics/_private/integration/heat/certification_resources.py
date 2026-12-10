@@ -137,10 +137,12 @@ def interval_plan(m, n, precision, largest_owned_bytes, R):
     # All source-local generations overcharged simultaneously: m/b/columns,
     # a/r/ri/inverse-working rows/a_columns, xhat/residual/dual, physical result
     # maps, per-dot conversions and old/new inverse rows. Reference aliases are
-    # counted as values, not used to claim a smaller allowance.
-    slots = 4*m*n+18*n*n+32*n+12*(m+2)+128
+    # counted as values, not used to claim a smaller allowance. The batched n x n
+    # defect grid (#68) adds 2n*n mpfr, and one container unit per entry holds its
+    # result tuple, keep reference and native address/class/status/output arrays (~138 B).
+    slots = 4*m*n+20*n*n+32*n+12*(m+2)+128
     mpfr_slot = 256+8*max(64, (precision+63)//64+2)
-    containers = D.CONTAINER_UNIT*(6*m*n+14*n*n+40*m+64*n+256)
+    containers = D.CONTAINER_UNIT*(6*m*n+15*n*n+40*m+64*n+256)
     work_bits = (8*largest_owned_bytes+8*precision)
     return Plan('directed-interval-'+str(precision), (
         ('simultaneous_mpfr_slots', (slots*mpfr_slot)),
