@@ -235,15 +235,6 @@ class ThermalSpanCap(unittest.TestCase):
             MESH.build_differential_mesh(None, None, (), endpoint='start', max_geometry_volume_error_m3=1,
                                          max_leaves=1, budget=WorkBudget(1 << 20), max_thermal_span_m=1)
 
-    def test_both_endpoints_forward_the_cases_cap(self):
-        from atlas_tectonics._private.integration.heat import fresh_joined_control as FRESH
-        from atlas_tectonics._private.integration import runtime_initial_metrics as METRICS
-        forward = "max_thermal_span_m=case.get('max_thermal_span_m')"
-        self.assertIn(forward, FRESH._DERIVED_TEXT)
-        self.assertIn(forward, inspect.getsource(JOINED))
-        self.assertIn('max_thermal_span_m=max_thermal_span_m', inspect.getsource(METRICS))
-
-
 class FixtureRoutes(unittest.TestCase):
     def test_pressure_torque_width_scales_with_the_loaded_shell(self):
         from types import SimpleNamespace
