@@ -1982,8 +1982,8 @@ owns admission and adoption.
 
 When every support holds one job, the parent can drain its lookahead before any
 timing evidence exists. `AutomaticEndpoints` then probes the schedule again as soon
-as a new endpoint class is timed (`Schedule.wake` clears the backoff), and once
-more when a deferred session's retry falls due, so the first worker batch opens
+as a new endpoint class is timed (`Schedule.wake` clears the backoff), and again
+each time a deferred first open's retry falls due, so the first worker batch opens
 instead of the whole pass running serially. The fresh-interval driver and the
 prepared driver's ordinary continuation build the thermal end mesh inside the
 geometry observer's unmonitored scope, so the scheduler can launch endpoint workers
@@ -2323,9 +2323,10 @@ nor its numerical tolerances.
 ### Run the IV1 → IV2 chain on a seeded world
 
 A fresh-interval profile may carry a closed `world` block: `seeded-planetary-partition`
-with radius, seed, two or three plates, even `collar_cells` and the required boundary
-classification rule. Without it, or with the explicit `radial-differential-v1` fixture,
-the legacy fixture runs unchanged and its profile digest is unchanged.
+with radius, seed, two or three plates, `collar_cells` (even across the plate boundary)
+and the required boundary classification rule. Without it, or with the explicit
+`radial-differential-v1` fixture, the legacy fixture runs unchanged; omitting the block
+also leaves the profile digest unchanged.
 `world_preflight` checks a seeded world before any mechanics. It refuses
 unsupported plate counts and collar geometry that cannot fit, and it reports the
 observed partition attempt, spherical faces and box plates. The command-line
@@ -2343,10 +2344,12 @@ geometry; there is no end-geometry provider.
 On a three-plate world (seed 42, R = 100 m, collar cells 2 × 2 × 2) Root and IV1 pass
 independent reopen and adoption. The end thermal mesh's volume bound is 58.67% of its
 width. Its 934 cells carry 23,626 faces, about three times the faces of the legacy
-fixture. In this one pair of runs, heat took 349 s on the fixture and 1,065 s on the
-seeded world: 3.05 times as long for 3.08 times as many faces. Two workloads do not
-establish a general scaling law. With endpoint workers active, IV1 took 1,721 s from producer start to adoption,
-against 2,082 s for the same world when the end mesh ran serially.
+fixture. In one pair of single-host diagnostic runs (`--run-profile stages,stacks`),
+transport plus heat took 349 s on the fixture and 1,074 s on the seeded world: 3.08 times
+as long for 3.08 times as many faces. Two workloads do not establish a general scaling
+law. With endpoint workers active, IV1 took 1,721 s from producer start to adoption,
+against 2,082 s for the same world when the end mesh ran serially. A two-plate full
+chain has not been verified.
 
 The [optimisation reference](../OPTIMISATION_REFERENCE.md) brings the wider methods
 and measurements together. Component selection, installed delivery, default
