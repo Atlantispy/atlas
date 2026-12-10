@@ -18,8 +18,9 @@ def _vec(v):
     return G._store_vec(tuple(Q(x) for x in v))
 
 
-def _ray(direction, spin):
-    return {'direction': _vec(direction), 'angular_velocity_rad_s': _vec(spin), 'prior_rotations': ()}
+def _ray(direction, spin, prior=()):
+    return {'direction': _vec(direction), 'angular_velocity_rad_s': _vec(spin),
+            'prior_rotations': G._history_record(tuple((tuple(Q(q) for q in w), Q(dt)) for w, dt in prior))}
 
 
 def _interface(first, second, constraints):
@@ -44,6 +45,13 @@ def _corner():
     return _interface(_ray((0, 0, -1), (0, 0, 0)), _ray((1, 0, -1), (0, 0, Q(-1, 10))), {'c0': cut})
 
 
+def _posed_corner():
+    """aiv342 IV2 [341b63e3]: the corner case one interval on, both rays posed about the same axis."""
+    cut = {'kind': 'rotated-normal', 'normal': _vec((1, 1, 1)), 'angular_velocity_rad_s': _vec((0, 0, Q(1, 10)))}
+    return _interface(_ray((0, 0, -1), (0, 0, 0), (((0, 0, 0), Q(1, 100)),)),
+                      _ray((1, 0, -1), (0, 0, Q(-1, 10)), (((0, 0, Q(-1, 9)), Q(1, 100)),)), {'c0': cut})
+
+
 def _run(case, *, compiled, reverse=False):
     G._ROTATION_TABLE.clear()
     if reverse:
@@ -65,6 +73,22 @@ class MovingInterfaceCornerGuard(unittest.TestCase):
 
     def test_exact_corner_start_zero_settles_in_one_leaf(self):
         self._one_leaf_on_both_routes(_corner())
+
+    def test_coaxial_prior_poses_settle_in_one_leaf(self):
+        self._one_leaf_on_both_routes(_posed_corner())
+
+    def test_cone_corner_prior_poses(self):
+        # a.b = 0 unposed; b turned 1/2 rad about z makes G reach B+sqrt(K) = 2 > sqrt(H) = sqrt(2) at (1, 1).
+        z, x = (0, 0, 1), (1, 0, 0)
+        cases = {'equal net turns keep the Gram entry': ((((z, 1),), ((z, Q(1, 2)), (z, Q(1, 2)))), True),
+                 'unequal net turns refuse the rigid shortcut': (((), ((z, Q(1, 2)),)), False),
+                 'non-coaxial poses decline': ((((z, Q(1, 2)),), ((x, Q(1, 2)),)), False),
+                 'a zero-duration pose is no pose': ((((x, 0),), ()), True)}
+        with B._Arena(WorkBudget(1 << 20)) as arena:
+            for label, ((prior_a, prior_b), expected) in cases.items():
+                with self.subTest(label):
+                    first, second = _ray((1, 0, 1), (0, 0, 0), prior_a), _ray((-1, 0, 1), (0, 0, 0), prior_b)
+                    self.assertIs(IM._cone_corner_inside(first, second, Q(1), Q(1), arena), expected)
 
     def test_irrational_corner_and_near_misses(self):
         # a=(1,0,0), b=(1,1,1): S=2, so the corner (10, 10) is x(0) = (10, 5*sqrt(2), 5*sqrt(2)).

@@ -517,25 +517,33 @@ def _cone_corner_inside(first, second, u, v, arena):
     (Cauchy-Schwarz); equal rates keep G=G(0) exactly. B+sqrt(K)<=sqrt(H)
     is decided in exact rationals, including equality: a corner exactly ON
     the cone line at an instant stays weakly inside, while any exact deficit,
-    however tiny, is refused. True certifies inside for ALL time; False only
-    declines (other quadrants, prior poses, noncommuting rates, zero rays).
+    however tiny, is refused. Prior rotations about that same axis keep the
+    norms and a.w, b.w, so the bound covers the posed rays too; G=G(0) needs
+    equal rates AND equal net prior turns. True certifies inside for ALL
+    time; False only declines (other quadrants, noncoaxial rates or poses,
+    zero rays).
     """
     from . import differential_geometry as D
-    if any(D._history(ray.get('prior_rotations',())) for ray in (first,second)):
-        return False
+    hist_a,hist_b=(tuple((w,dt) for w,dt in D._history(ray.get('prior_rotations',())) if dt and any(w))
+                   for ray in (first,second))
     a,b=(D._load_vec(ray['direction']) for ray in (first,second))
     wa,wb=(D._load_vec(ray['angular_velocity_rad_s']) for ray in (first,second))
-    with V._work((u,v,*a,*b,*wa,*wb),arena.resource,pairs=16, convert_values=False):
-        arena.work(128)
+    priors=tuple(q for w,dt in (*hist_a,*hist_b) for q in (*w,dt))
+    with V._work((u,v,*a,*b,*wa,*wb,*priors),arena.resource,pairs=16, convert_values=False):
+        arena.work(128+16*(len(hist_a)+len(hist_b)))
         aa,bb=O._dot(a,a),O._dot(b,b)
-        if u<0 or v<0 or not (u or v) or not aa or not bb or any(O._cross(wa,wb)):
+        vectors=(wa,wb,*(w for w,_ in hist_a),*(w for w,_ in hist_b))
+        axis=next((w for w in vectors if any(w)),None)
+        if (u<0 or v<0 or not (u or v) or not aa or not bb
+                or axis is not None and any(any(O._cross(axis,w)) for w in vectors)):
             return False
         H=u*u*aa*bb/(u*u+v*v)
-        if wa==wb:
+        if wa==wb and all(sum((w[k]*dt for w,dt in hist_a),Q(0))==sum((w[k]*dt for w,dt in hist_b),Q(0))
+                          for k in range(3)):
             # One rigid action: the Gram entry itself is invariant.
             G=O._dot(a,b)
             return G<=0 or G*G<=H
-        w=wa if any(wa) else wb
+        w=axis      # nonzero: rates or net prior turns differ
         ww=O._dot(w,w);aw,bw=O._dot(a,w),O._dot(b,w)
         B=aw*bw/ww;K=(aa-aw*aw/ww)*(bb-bw*bw/ww)
         if B<=0 and K<=B*B:

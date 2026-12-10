@@ -21,7 +21,7 @@ from atlas_tectonics.integration.parallel.results import (
     _interface_facts, raw_capacity, validation_capacity,
 )
 from atlas_tectonics.integration.geometry.component_volume_batch import _QueryArena, _QueryFailureOwner
-from atlas_shared.execution.budgets import WorkBudget, _ResizableLease
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget, _ResizableLease
 
 
 HEADER = struct.Struct('<8sII32s32s')
@@ -758,17 +758,24 @@ class EndpointCheckpoints:
         if hit:
             return
         payload = measure._json
-        if type(payload) is not bytes or not 0 < len(payload) <= MAX_PAYLOAD:
-            raise CheckpointRefused('completed interface measure exceeds checkpoint payload bound')
+        if type(payload) is not bytes or not payload:
+            raise CheckpointRefused('a completed interface measure is not held as bytes')
         if type(work_units) is not int or work_units < 0:
             raise CheckpointRefused('a completed interface measure states its work')
+        # The save is optional: a measure it cannot hold, or no room for it, is a skipped save (a miss on
+        # restart), refused before anything is written. Write and flush failures stay failures.
+        if len(payload) > MAX_PAYLOAD:
+            return
         log = self._interface_log
         # A batch's commit record is counted with its first frame, so nothing else can take its room first.
         size = SP.FRAME.size+len(binding)+len(payload)+(SP.COMMIT.size if log is None or not log.pending_entries else 0)
         if self._entries+1 > self.max_entries or self._used+size > self.max_store_bytes:
-            raise CheckpointRefused('checkpoint disk quota exhausted')
+            return
         committed_and_pending = 0 if log is None else log.indexed_count+log.pending_entries
-        self._ensure_index_room(interface=committed_and_pending+1)
+        try:
+            self._ensure_index_room(interface=committed_and_pending+1)
+        except MemoryLimitError:
+            return
         if log is None:     # after the quota: a refused first save creates no file
             log = self._interface_log = SP.FramedLog(
                 self._interface_path, **INTERFACE_LOG,
@@ -792,39 +799,48 @@ class EndpointCheckpoints:
         _ = owner
         self._live()
         binding, key, hit, digest = cast('tuple[bytes, str, bool, bytes]', self._pending)
+        self._pending = None
         if hit:
             self._last_completed = (key, True)
-            self._pending = None
             return
+        self._last_completed = (key, False)
         payload = result._json
-        if not 0 < len(payload) <= MAX_PAYLOAD:
-            raise CheckpointRefused('completed result exceeds checkpoint payload bound')
+        if not payload:
+            raise CheckpointRefused('completed result is empty')
+        work = getattr(result, '_work_units', None)
+        met = getattr(result, '_met', None)
+        # The save is optional: a result it cannot hold, or no room for it, is a skipped save (a miss on
+        # restart), refused before anything is written. Only a result known to be unmet counts as incomplete.
+        if len(payload) > MAX_PAYLOAD:
+            self.incomplete += met is False
+            return
         with _QueryArena(budget) as arena:
-            arena.stack.enter_context(budget.reserve(
-                raw_capacity(len(payload)), category='endpoint-checkpoint-write'))
-            work = getattr(result, '_work_units', None)
-            met = getattr(result, '_met', None)
-            if work is None or met is None:
-                record = _decoded(payload, arena)
-                met, work = record.get('met'), record.get('work_units')
+            try:
+                arena.stack.enter_context(budget.reserve(
+                    raw_capacity(len(payload)), category='endpoint-checkpoint-write'))
+                if work is None or met is None:
+                    record = _decoded(payload, arena)
+                    met, work = record.get('met'), record.get('work_units')
+            except MemoryLimitError:
+                self.incomplete += met is False
+                return
             if met is not True:
                 self.incomplete += 1
-                self._last_completed = (key, False)
-                self._pending = None
                 return
             if self._compact is not None:
                 self._compact.write(binding, key, payload, arena, self._check)
                 self.written += 1
                 self._split_written(key)
-                self._last_completed = (key, False)
-                self._pending = None
                 return
             qlog = self._query_log
             size = SP.FRAME.size+len(binding)+len(payload)+(SP.COMMIT.size if qlog is None or not qlog.pending_entries else 0)
             if self._entries+1 > self.max_entries or self._used+size > self.max_store_bytes:
-                raise CheckpointRefused('checkpoint disk quota exhausted')
+                return
             committed_and_pending = 0 if qlog is None else qlog.indexed_count+qlog.pending_entries
-            self._ensure_index_room(query=committed_and_pending+1)
+            try:
+                self._ensure_index_room(query=committed_and_pending+1)
+            except MemoryLimitError:
+                return
             if qlog is None:
                 qlog = self._query_log = SP.FramedLog(
                     self._next_query_path, **QUERY_LOG,
@@ -837,8 +853,6 @@ class EndpointCheckpoints:
             self._used += size
             self._held_work += work
             self._split_written(key)
-            self._last_completed = (key, False)
-            self._pending = None
             if qlog.pending_entries >= HOLD_ENTRIES or qlog.pending_bytes >= SP.HOLD_BYTES or self._held_work >= HOLD_WORK:
                 self.flush()
 
