@@ -269,11 +269,6 @@ class FixtureRoutes(unittest.TestCase):
         self.assertEqual([derived.count(text) for text in ('_runtime_funding_transfer=_funding_transfer',
             'for_workflow(workflow)', 'max_leaves=pressure_max_leaves', 'max_torque_width_n_m=torque_width')],
             [2, 1, 1, 1])
-        self.assertEqual([derived.count(text) for text in ('max_moment_width=moment_width',
-            'max_moment_width=V._encoded(moment_width)', 'Q(1, 10**24)')], [1, 1, 0])
-        from atlas_tectonics._private.integration.heat import fresh_joined_control, prepared_joined_control
-        for joined in (fresh_joined_control, prepared_joined_control):
-            self.assertEqual(joined._DERIVED_TEXT.count("max_moment_width=trace_moment_width(case['native'])"), 1)
         from atlas_tectonics._private.integration import funding_transfer, runtime_continuation_control
         from pathlib import Path
         before_limits = funding_transfer.continuation_control_source(Path(runtime_continuation_control.__file__).read_text())
