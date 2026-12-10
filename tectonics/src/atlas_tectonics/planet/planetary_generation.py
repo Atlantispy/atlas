@@ -351,7 +351,8 @@ def prepare_planetary_partition(sphere, sites, *, limits=None, budget=None, canc
             points[i] = read_array(sites[name], 'site')
         points = _capture_directions(points)
         if candidate_check is not None:  # the captured directions this partition is built from, in plate-ID order
-            candidate_check(points)
+            view = points.view(); view.flags.writeable = False  # the callback cannot alter the sites built below
+            candidate_check(view)
         if len(names) > 1:
             from scipy.spatial import cKDTree
             nearest = cKDTree(points).query(points, k=2, workers=1)[0][:, 1]

@@ -245,8 +245,7 @@ class ForceControl:
                     sum((c.volume_m3 for c in cells), Q(0)) != 1):
                 raise ValueError('the tangential transport scale requires the declared physical unit box')
         elif self.family.startswith('seeded-'):
-            cells = case['collar'].cell_geometries()
-            vertices = [v for cell in cells for v in cell.vertices_m]
+            vertices = case['collar'].box_geometry().vertices_m  # an affine box's extrema are at its 8 corners
             (x0, y0, z0), (x1, y1, z1) = (tuple(f(v[j] for v in vertices) for j in range(3)) for f in (min, max))
             _, _, _, length_y, low, high = map(Q, self.shell)
             # The local frame maps box (x, y, z) to world (y, z, x): the box's y length is the world z span.

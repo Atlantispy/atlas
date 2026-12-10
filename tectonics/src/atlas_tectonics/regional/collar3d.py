@@ -287,14 +287,24 @@ class PreparedRegionalCollar3D:
     def cell_geometries(self):
         """Exact boxes for a source owner's real full-cell coverage/debit proof."""
         with self._budget.reserve(65536+4096*math.prod(self.cells), category='regional-collar-cell-geometry'):
-            embedding = self._map.record()['embedding']
-            q = lambda v: Fraction(int(v[0]), int(v[1]))
-            origin = tuple(q(v) for v in embedding['origin_global_m'])
-            basis = tuple(tuple(q(v) for v in row) for row in embedding['basis'])
-            spacing = tuple(Fraction(v)/n for v, n in zip(self._native.lengths_m, self._native.cells))
+            origin, basis, spacing = self._embedding()
             return tuple(CartesianCell(tuple((i-a)*h for i, a, h in zip(index, self._lower, spacing)),
                 tuple((i-a+1)*h for i, a, h in zip(index, self._lower, spacing)),
                 origin_m=origin, basis=basis, budget=self._budget) for index in np.ndindex(self.cells))
+
+    def box_geometry(self):
+        """The whole collar box: exactly the union of cell_geometries()."""
+        origin, basis, spacing = self._embedding()
+        return CartesianCell(tuple(-a*h for a, h in zip(self._lower, spacing)),
+            tuple((n-a)*h for n, a, h in zip(self.cells, self._lower, spacing)),
+            origin_m=origin, basis=basis, budget=self._budget)
+
+    def _embedding(self):
+        embedding = self._map.record()['embedding']
+        q = lambda v: Fraction(int(v[0]), int(v[1]))
+        return (tuple(q(v) for v in embedding['origin_global_m']),
+                tuple(tuple(q(v) for v in row) for row in embedding['basis']),
+                tuple(Fraction(v)/n for v, n in zip(self._native.lengths_m, self._native.cells)))
 
     def _exterior_bound(self, state, operator):
         if state.exterior_heat is None:
