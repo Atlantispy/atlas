@@ -15,6 +15,8 @@ import math
 import weakref
 from typing import Any
 
+from atlas_shared.exact.exact_arithmetic import CarrySum
+
 from . import volume as V
 from . import volume_bounds as B
 from . import volume_overlap as O
@@ -577,22 +579,6 @@ def _radial_interpolation_errors(lines, point):
     return result
 
 
-def _carry(partials, value):
-    """Add one exact term to a binary counter of partial sums.
-
-    Level k holds the sum of 2**k consecutive terms, or None. Rational
-    addition is exact and associative, so the held levels add up to the same
-    total as one running sum, without renormalising that long total for every
-    term and without retaining the terms themselves.
-    """
-    for level, held in enumerate(partials):
-        if held is None:
-            partials[level] = value
-            return
-        value, partials[level] = held+value, None
-    partials.append(value)
-
-
 def _encode_mesh_record(record):
     """Encode the complete mesh while decoding one issued support at a time.
 
@@ -804,7 +790,7 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
     with budget.reserve(131072+2*funding._snapshot.nbytes+2*len(bounds._json)+
                         2*_support_json_bytes(supports), category='differential-thermal-mesh'), B._Arena(budget) as arena:
         candidates, boxes, radials, groups = [], {}, {}, {}
-        errors = []
+        errors = CarrySum(Q(0))
         pose_memo = {}
         if booked is not None:
             arena.keep(tuple(booked.values()), len(booked))
@@ -887,11 +873,10 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
                     radials.setdefault(key, []).extend(radial)
                     groups[part] = key
                     if error:
-                        _carry(errors, error)
+                        errors.add(error)
         # Cache, bounds rows, collar rows and component IDs end with the support loop.
         del measures, bounded, native, component_ids
-        # The same exact total as one running sum; see _carry.
-        total_error = sum((q for q in errors if q is not None), Q(0))
+        total_error = errors.total()
         if total_error > width:
             raise V.VolumeError('differential thermal surrogate exceeds declared physical geometry error')
         total_error = _round_stored_deviation(total_error, width)

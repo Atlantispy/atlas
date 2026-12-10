@@ -254,7 +254,7 @@ The heat result remains private; this is not whole-method resource admission.
                 projection[name] += tree_sum(physical_count, lambda i, c=column: O._q(c[i]), O.Q(0), check)
             del accounts
             column = None
-            collar_deltas = {name: CarrySum(O.Q(0), check) for name in projection}
+            collar_deltas = {name: CarrySum(O.Q(0)) for name in projection}
             if LIVE_SPATIAL.EARLY_RELEASE:
                 # Each non-enthalpy projection column was read once, above.
                 LIVE_SPATIAL.release_columns(transported, 'exact_projection_accounts', keep=('enthalpy_j',))
