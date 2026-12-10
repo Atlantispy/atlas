@@ -75,14 +75,16 @@ class SmallCellRounding(unittest.TestCase):
         self.assertEqual(with_gmp, without)
         self.assertEqual(_tuples(with_gmp[0]), _tuples(without[0]))
         self.assertTrue(with_gmp[1]['faces_blended_by_range'])
-        inside, real = [], K.dec
+        inside, exited, real = [], [], K.dec
 
         def entered(*a, **k):      # cancel only once a conversion has begun: the stop comes from dec's own poll
             inside.append(True)
-            return real(*a, **k)
+            value = real(*a, **k)
+            exited.append(True)
+            return value
         with mock.patch.object(K, 'dec', entered), self.assertRaises(RuntimeError):
             S.apply(*args, cancel=lambda: bool(inside))
-        self.assertTrue(inside)
+        self.assertEqual((inside, exited), ([True], []))
 
 
 class ExponentSearch(unittest.TestCase):
