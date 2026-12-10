@@ -29,19 +29,19 @@ class WriteCost(unittest.TestCase):
         saved._write({'record': 'face', 'face_id': 'f'}, b'body')
         saved.close()
         self.assertEqual(saved.notes, [])
-        self.assertEqual(saved.written_bytes, (self.folder/'k.faces').stat().st_size)
-        self.assertGreaterEqual(saved.write_seconds, 0)
+        self.assertEqual(saved.cost.bytes, (self.folder/'k.faces').stat().st_size)
+        self.assertGreaterEqual(saved.cost.seconds, 0)
 
     def test_checkpoint_batches_count_each_family(self):
         saves = EC.EndpointCheckpoints(self.folder, context={}, budget=WorkBudget(1 << 20))
         saves._query_log, saves._interface_log = _Log(3, 100), _Log(2, 40)
         saves.flush()
-        self.assertEqual((saves.written, saves.written_bytes), (3, 100+SP.COMMIT.size))
-        self.assertEqual((saves.interface_written, saves.interface_written_bytes), (2, 40+SP.COMMIT.size))
+        self.assertEqual((saves.written, saves.query_cost.bytes), (3, 100+SP.COMMIT.size))
+        self.assertEqual((saves.interface_written, saves.interface_cost.bytes), (2, 40+SP.COMMIT.size))
         saves._query_log = _Log(0, 0)
         saves._interface_log = _Log(1, 7)
         saves.flush()                       # no queries waiting: the interfaces alone are counted again
-        self.assertEqual((saves.written_bytes, saves.interface_written_bytes), (100+SP.COMMIT.size, 47+2*SP.COMMIT.size))
+        self.assertEqual((saves.query_cost.bytes, saves.interface_cost.bytes), (100+SP.COMMIT.size, 47+2*SP.COMMIT.size))
 
 
 if __name__ == '__main__':

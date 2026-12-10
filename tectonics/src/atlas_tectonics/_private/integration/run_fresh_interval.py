@@ -727,7 +727,7 @@ def _resume_measurements(requested, output, profile_sha, check, budget):
         size = _copy_store_file(source, pending, check, block_size)
         durable_move(pending, target)
     return {'from': str(requested), 'copied': True, 'bytes': size,
-            'copy_seconds': round(time.perf_counter()-began, 3)}    # #91: the write cost of this save's reuse
+            'copy_seconds': round(time.perf_counter()-began, 3)}    # #91: a copy of a save, not a save's write
 
 
 def seed_initial_measurements(seed, *, profile_sha256, root_runner, store_directory, root_output, artifacts,

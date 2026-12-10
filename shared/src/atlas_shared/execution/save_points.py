@@ -146,6 +146,25 @@ def producer_save_key(*, schema, contract, runtime_sha256, ledger_ancestry, requ
     return binding, hashlib.sha256(binding).hexdigest()
 
 
+class WriteCost:
+    """The write cost of one family of saves: the bytes put on disk and the seconds taken to put them there.
+
+    Observations only, for a run's record: never part of a key, binding or compared result.
+    """
+    __slots__ = ('bytes', 'seconds')
+
+    def __init__(self):
+        self.bytes, self.seconds = 0, 0.0
+
+    def add(self, size, began):
+        """Count one finished write of ``size`` bytes, begun at ``time.perf_counter()`` value ``began``."""
+        self.bytes += size
+        self.seconds += time.perf_counter()-began
+
+    def record(self):
+        return {'written_bytes': self.bytes, 'write_seconds': round(self.seconds, 3)}
+
+
 class DirectoryLock:
     """The one writer of a save folder, held through ``owner.lock`` until closed or the process ends."""
 

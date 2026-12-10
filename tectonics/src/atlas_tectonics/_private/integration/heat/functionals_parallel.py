@@ -1091,11 +1091,12 @@ class _Saved:
         self.path = folder/(header['key']+'.faces')
         self.faces = {}            # face id -> {input digest: offset of its record}
         self.stream, self.reader, self.notes, self.taken, self.taken_bytes, self.refused = None, None, [], 0, 0, 0
-        self.written_bytes, self.write_seconds = 0, 0.0     # #91: the write cost of this call's saves
+        self.cost = None                                    # #91: the write cost of this call's saves, at open
 
     def open(self):
         try:
             from atlas_shared.execution import save_points as SP
+            self.cost = SP.WriteCost()
             self.path.parent.mkdir(exist_ok=True)
             # a folder or file reached through a link or junction is refused, not followed
             SP.plain_path(self.path.parent, directory=True)
@@ -1171,8 +1172,7 @@ class _Saved:
             began, record = perf_counter(), _record(head, body)
             self.stream.write(record)
             self.stream.flush()                # flushed, not synced: a power loss can cut the last record
-            self.written_bytes += len(record)
-            self.write_seconds += perf_counter()-began
+            self.cost.add(len(record), began)
         except OSError as error:
             self.stop('a record of the saved faces could not be written: %s' % error)
 
@@ -1699,7 +1699,7 @@ def reconstruct_faces(kernel, prepared, face_ids, *, budget, cancelled, certific
         if saved is not None:
             saved.close()
             call.update(saved_faces=saved.taken, saved_bytes=saved.taken_bytes, saved_refused=saved.refused,
-                        saved_written_bytes=saved.written_bytes, saved_write_seconds=round(saved.write_seconds, 3),
+                        **{'saved_'+name: value for name, value in saved.cost.record().items()},
                         saved_notes=call['saved_notes']+saved.notes)
         polygon_count = len(validated) if validated is not None else (len(seen) if not moments else len(seen.keys() | moments.keys()))
         call.update(polygon_moments=polygon_count, worker_polygon_moment_bytes=sum(seen.values()),
