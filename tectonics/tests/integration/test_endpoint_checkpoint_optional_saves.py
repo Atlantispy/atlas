@@ -47,11 +47,27 @@ class OptionalCheckpointSaves(unittest.TestCase):
                 self.assertEqual((saves._last_completed, saves.incomplete), (('k', False), incomplete))
                 self._untouched(saves)
 
+    def test_query_save_skips_without_room(self):
+        for label, limits, budget in (('over the entry quota', dict(max_entries=1), None),
+                                      ('scratch refused', {}, WorkBudget(1))):
+            with self.subTest(label):
+                saves = _saves(self.directory, **limits)
+                saves._entries = limits.get('max_entries', 0)
+                saves._pending = (b'b', 'k', False, b'd')
+                saves.after(SimpleNamespace(_json=b'{}', _met=True, _work_units=7), budget or saves.budget)
+                self.assertEqual((saves._pending, saves._last_completed, saves.incomplete), (None, ('k', False), 0))
+                self.assertIsNone(saves._query_log)
+
     def test_invalid_data_and_cancellation_still_fail(self):
         saves = _saves(self.directory)
         saves._interface_pending = (b'b', 'k', False, b'd')
         with self.assertRaises(EC.CheckpointRefused):
             saves.interface_after(SimpleNamespace(_json=b'{}'), -1, saves.budget)
+        for result in (SimpleNamespace(_json=bytearray(BIG), _met=True, _work_units=7),
+                       SimpleNamespace(_json=BIG, _met=True, _work_units=-1)):
+            saves._pending = (b'b', 'k', False, b'd')
+            with self.assertRaises(EC.CheckpointRefused):
+                saves.after(result, saves.budget)
         with self.assertRaises(TypeError):    # after() with no lookup made
             saves.after(SimpleNamespace(_json=b'{}'), saves.budget)
         cancelled = EC.EndpointCheckpoints(self.directory, context={}, budget=WorkBudget(1 << 20), cancel=lambda: True)

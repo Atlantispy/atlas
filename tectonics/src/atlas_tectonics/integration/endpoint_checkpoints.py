@@ -805,10 +805,12 @@ class EndpointCheckpoints:
             return
         self._last_completed = (key, False)
         payload = result._json
-        if not payload:
-            raise CheckpointRefused('completed result is empty')
+        if type(payload) is not bytes or not payload:
+            raise CheckpointRefused('a completed result is not held as bytes')
         work = getattr(result, '_work_units', None)
         met = getattr(result, '_met', None)
+        if work is not None and (type(work) is not int or work < 0):
+            raise CheckpointRefused('a completed result states its work')
         # The save is optional: a result it cannot hold, or no room for it, is a skipped save (a miss on
         # restart), refused before anything is written. Only a result known to be unmet counts as incomplete.
         if len(payload) > MAX_PAYLOAD:
@@ -827,6 +829,8 @@ class EndpointCheckpoints:
             if met is not True:
                 self.incomplete += 1
                 return
+            if type(work) is not int or work < 0:
+                raise CheckpointRefused('a completed result states its work')
             if self._compact is not None:
                 self._compact.write(binding, key, payload, arena, self._check)
                 self.written += 1
