@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import copy
+import ctypes
 import hashlib
 import io
 import json
@@ -2043,6 +2044,334 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(out_arb['status'], 'STOPPED')
         self.assertEqual(json.loads(Path(out_arb['journal']).read_bytes())['resume']['reason'],
                          '1-root-producer: its command differs')
+
+    def test_short_and_unresolved_paths_in_staging_and_mixed_restart(self):
+        long_root = self.root / 'runneradmin_long_home'
+        long_root.mkdir()
+        alias_root = long_root
+        short_str = None
+        if os.name == 'nt':
+            kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+            kernel32.GetShortPathNameW.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32)
+            kernel32.GetShortPathNameW.restype = ctypes.c_uint32
+            needed = kernel32.GetShortPathNameW(str(long_root), None, 0)
+            if needed:
+                buf = ctypes.create_unicode_buffer(needed)
+                if 0 < kernel32.GetShortPathNameW(str(long_root), buf, needed) < needed and buf.value != str(long_root):
+                    short_str = buf.value
+                    alias_root = Path(short_str)
+
+        # Lexical 8.3 equivalence covers non-existent descendants (e.g. pycache_prefix) without following reparse points
+        self.assertTrue(iv1_chain.same_path(alias_root / 'future' / 'pycache', long_root / 'future' / 'pycache'))
+        self.assertEqual(iv1_chain.relative(alias_root / 'future' / 'pycache', long_root), 'future/pycache')
+        self.assertIsNotNone(iv1_chain.profile_words(
+            ['py', '--profile', str(alias_root / 'profile.json'), '--profile-sha256', 'a' * 64],
+            str(long_root / 'profile.json'), 'a' * 64,
+        ))
+        self.assertFalse(iv1_chain._commands_match(
+            ['py', '-X', None, str(alias_root / 'e.py'), '--booking-basis', 'test'],
+            ['py', '-X', None, str(long_root / 'e.py'), '--booking-basis', 'other'],
+        ))
+        if os.name == 'nt':
+            import _winapi
+            junc = self.root / 'home_junction'
+            _winapi.CreateJunction(str(long_root), str(junc))
+            self.assertFalse(iv1_chain.same_path(junc, long_root))
+            self.assertFalse(iv1_chain.inside(junc / 'home', long_root))
+
+        # Full IV2 chain + MixedRestart rollback with 8.3 short profile/template and resolved/unresolved args
+        env = _build_home(alias_root, intervals=2)
+        rc, _ = _run_chain_inprocess(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '11-interval2-finalise'})
+        self.assertEqual(rc, 1)
+        j_path = Path(env['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+
+        earlier_pkg = self.root / 'short_alias_old_pkg'
+        shutil.copytree(env['pkg'], earlier_pkg)
+        new_cfg = _refresh_delivery_and_config(env, logic_tag='logic-v2')
+
+        # Unresolved '..' package_root and resolved vs short target_home both stage cleanly without creating orphans
+        unresolved_pkg = env['pkg'] / '..' / 'src'
+        with _fast_chain_patches(env):
+            for thome in (env['home'], env['home'].resolve()):
+                staged_dry = chain_restart.stage_restart(
+                    source_journal=j_path,
+                    config_template=new_cfg['path'],
+                    config_template_sha256=new_cfg['sha256'],
+                    package_root=unresolved_pkg,
+                    earlier_package_root=earlier_pkg,
+                    earliest_affected_step='5-interval-producer',
+                    target_home=thome,
+                    launch=False,
+                )
+                self.assertTrue(staged_dry['ok'], staged_dry)
+                self.assertTrue(staged_dry['in_place'])
+                self.assertEqual(staged_dry['profile']['path'], str(env['tmp'] / 'profile.json'))
+                shutil.rmtree(Path(staged_dry['config']['path']).parent)
+
+        # Now pass resolved package_root and resolved source_journal against short-path template/profile, then run!
+        with _fast_chain_patches(env):
+            staged = chain_restart.stage_restart(
+                source_journal=j_path.resolve(),
+                config_template=new_cfg['path'],
+                config_template_sha256=new_cfg['sha256'],
+                package_root=env['pkg'].resolve(),
+                earlier_package_root=earlier_pkg,
+                earliest_affected_step='5-interval-producer',
+                target_home=env['home'],
+                launch=False,
+            )
+        self.assertTrue(staged['ok'], staged)
+        rc, out = _run_chain_inprocess(staged['config'], env)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out['status'], 'PASS')
+        self.assertTrue((env['home'] / iv1_chain.BRAND_FILE).is_file())
+        j_new = json.loads(Path(out['journal']).read_bytes())
+        self.assertEqual(j_new['resume']['rerun_from'], '5-interval-producer')
+        self.assertEqual(j_new['resume']['reused'],
+                         ['1-root-producer', '2-root-reader', '3-root-finalise', '4-root-adopt'])
+        self.assertTrue((env['home'] / 'resume-aside-1' / 'protected-0001').is_dir())
+        cat, _ = _read_real_catalog(env['home'] / 'store' / 'interval-catalog.json')
+        self.assertEqual(len(cat.entries), 3)
+        if short_str is not None:
+            self.assertNotEqual(str(alias_root), str(long_root))
+
+    def test_grown_interface_log_in_settle_and_negative_controls(self):
+        if_spec = dict(magic=b'ATEIF01\n', commit_magic=b'ATEICMT\n', max_binding=32768, max_payload=1 << 20)
+        q_spec = dict(magic=b'ATEQR01\n', commit_magic=b'ATEQCMT\n', max_binding=32768, max_payload=1 << 20)
+
+        def append_entry(path: Path, spec: dict, tag: str) -> int:
+            bind, _ = SP.producer_save_key(
+                schema='if.v1', contract='c.v1', runtime_sha256='0' * 64,
+                ledger_ancestry=[], request={'tag': tag},
+            )
+            log = SP.FramedLog(path, **spec).open()
+            try:
+                log.append(bind, json.dumps({'tag': tag}, sort_keys=True).encode('utf-8'))
+                log.flush()
+            finally:
+                log.close()
+            return path.stat().st_size
+
+        env = _build_home(self.root / 'grown_if', intervals=2)
+        rc, _ = _run_chain_inprocess(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '9-interval2-producer'})
+        self.assertEqual(rc, 1)
+        j_path = Path(env['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        if_log_path = env['home'] / 'queries' / 'shared.interfaces.log'
+        q_log_path = env['home'] / 'queries' / 'shared.queries.log'
+        was_if = if_log_path.stat().st_size
+        was_q = q_log_path.stat().st_size
+        orig_if_bytes = if_log_path.read_bytes()
+        orig_q_bytes = q_log_path.read_bytes()
+
+        # 1) Valid appended committed batch in .interfaces.log succeeds with keeps_queries=True (and records grown_query_logs)
+        now_if = append_entry(if_log_path, if_spec, 'step9-new-1')
+        self.assertGreater(now_if, was_if)
+        earlier_pkg = self.root / 'grown_if_old'
+        shutil.copytree(env['pkg'], earlier_pkg)
+        new_cfg = _refresh_delivery_and_config(env, logic_tag='logic-v2')
+        _, rc_ok, out_ok = _stage_and_run_inprocess(
+            env, journal_path=j_path, config_ref=new_cfg, earlier_pkg=earlier_pkg,
+            earliest_step='9-interval2-producer',
+            keeps={'queries': (True, 'moving interfaces unchanged')},
+        )
+        self.assertEqual(rc_ok, 0, out_ok)
+        self.assertEqual(out_ok['status'], 'PASS')
+        j_ok = json.loads(Path(out_ok['journal']).read_bytes())
+        self.assertEqual(j_ok['resume']['rerun_from'], '9-interval2-producer')
+        self.assertEqual(j_ok['grown_query_logs'], {
+            'shared.interfaces.log': {
+                'was': was_if, 'now': now_if, 'entries': 2, 'truncated_tail_bytes': 0,
+            },
+        })
+
+        # 2) keeps_enclosure=True (with keeps_queries=False) also accepts grown .interfaces.log
+        env_enc = _build_home(self.root / 'grown_if_enc', intervals=2)
+        rc_pre, _ = _run_chain_inprocess(env_enc['config_ref'], env_enc,
+                                         env_override={'TEST_CHAIN_FAIL_STEP': '9-interval2-producer'})
+        self.assertEqual(rc_pre, 1)
+        j_enc_path = Path(env_enc['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        if_enc_path = env_enc['home'] / 'queries' / 'shared.interfaces.log'
+        was_enc = if_enc_path.stat().st_size
+        now_enc = append_entry(if_enc_path, if_spec, 'step9-enc')
+        earlier_enc = self.root / 'grown_if_enc_old'
+        shutil.copytree(env_enc['pkg'], earlier_enc)
+        cfg_enc = _refresh_delivery_and_config(env_enc, logic_tag='logic-v2')
+        _, rc_enc, out_enc = _stage_and_run_inprocess(
+            env_enc, journal_path=j_enc_path, config_ref=cfg_enc, earlier_pkg=earlier_enc,
+            earliest_step='9-interval2-producer',
+            keeps={'enclosure': (True, 'enclosures and interfaces unaffected')},
+        )
+        self.assertEqual(rc_enc, 0, out_enc)
+        self.assertEqual(json.loads(Path(out_enc['journal']).read_bytes())['grown_query_logs'], {
+            'shared.interfaces.log': {
+                'was': was_enc, 'now': now_enc, 'entries': 2, 'truncated_tail_bytes': 0,
+            },
+        })
+
+        # 3) Negative controls on the clean initial checkpoint state (fresh copy in self.root / 'grown_neg')
+        env_neg = _build_home(self.root / 'grown_neg', intervals=2)
+        rc_neg, _ = _run_chain_inprocess(env_neg['config_ref'], env_neg,
+                                         env_override={'TEST_CHAIN_FAIL_STEP': '9-interval2-producer'})
+        self.assertEqual(rc_neg, 1)
+        j_neg_path = Path(env_neg['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        neg_if = env_neg['home'] / 'queries' / 'shared.interfaces.log'
+        neg_q = env_neg['home'] / 'queries' / 'shared.queries.log'
+        neg_was_if = neg_if.stat().st_size
+        neg_orig_if = neg_if.read_bytes()
+        neg_orig_q = neg_q.read_bytes()
+        earlier_neg = self.root / 'grown_neg_old'
+        shutil.copytree(env_neg['pkg'], earlier_neg)
+        cfg_neg = _refresh_delivery_and_config(env_neg, logic_tag='logic-v2')
+
+        # 3a) keeps_queries=False and keeps_enclosure=False (even with keeps_heat_faces=True) -> refuses grown .interfaces.log
+        append_entry(neg_if, if_spec, 'step9-drop')
+        _, rc_drop, out_drop = _stage_and_run_inprocess(
+            env_neg, journal_path=j_neg_path, config_ref=cfg_neg, earlier_pkg=earlier_neg,
+            earliest_step='9-interval2-producer',
+            keeps={'heat_faces': (True, 'heat unchanged'), 'queries': (False, None), 'enclosure': (False, None)},
+        )
+        self.assertEqual(rc_drop, 1)
+        self.assertEqual(out_drop['status'], 'STOPPED')
+        self.assertIn('shared.interfaces.log', out_drop['stop'])
+
+        # 3b) Grown *.queries.log -> refuses even when keeps_queries=True
+        neg_if.write_bytes(neg_orig_if)
+        append_entry(neg_q, q_spec, 'step9-q-grow')
+        _, rc_qg, out_qg = _stage_and_run_inprocess(
+            env_neg, journal_path=j_neg_path, config_ref=cfg_neg, earlier_pkg=earlier_neg,
+            earliest_step='9-interval2-producer',
+            keeps={'queries': (True, 'moving interfaces unchanged')},
+        )
+        self.assertEqual(rc_qg, 1)
+        self.assertEqual(out_qg['status'], 'STOPPED')
+        self.assertIn('shared.queries.log', out_qg['stop'])
+        neg_q.write_bytes(neg_orig_q)
+
+        # 3c) Tampered prefix before `was` -> refuses
+        append_entry(neg_if, if_spec, 'step9-tamper-prefix')
+        tampered = bytearray(neg_if.read_bytes())
+        tampered[20] ^= 0xFF
+        neg_if.write_bytes(bytes(tampered))
+        _, rc_tp, out_tp = _stage_and_run_inprocess(
+            env_neg, journal_path=j_neg_path, config_ref=cfg_neg, earlier_pkg=earlier_neg,
+            earliest_step='9-interval2-producer',
+            keeps={'queries': (True, 'moving interfaces unchanged')},
+        )
+        self.assertEqual(rc_tp, 1)
+        self.assertEqual(out_tp['status'], 'STOPPED')
+        self.assertIn('shared.interfaces.log', out_tp['stop'])
+
+        # 3d) Shrunk .interfaces.log (now < was) -> refuses
+        neg_if.write_bytes(neg_orig_if[:-4])
+        _, rc_sh, out_sh = _stage_and_run_inprocess(
+            env_neg, journal_path=j_neg_path, config_ref=cfg_neg, earlier_pkg=earlier_neg,
+            earliest_step='9-interval2-producer',
+            keeps={'queries': (True, 'moving interfaces unchanged')},
+        )
+        self.assertEqual(rc_sh, 1)
+        self.assertEqual(out_sh['status'], 'STOPPED')
+        self.assertIn('shared.interfaces.log', out_sh['stop'])
+
+        # 3e) Non-commit-aligned `was` in step 8 checkpoint -> refuses
+        neg_if.write_bytes(neg_orig_if)
+        append_entry(neg_if, if_spec, 'step9-unaligned')
+        j_unaligned = json.loads(j_neg_path.read_bytes())
+        cp_ref = j_unaligned['steps'][7]['checkpoint']
+        cp_data = json.loads(Path(cp_ref['path']).read_bytes())
+        cp_data['queries']['shared.interfaces.log'] = neg_was_if - 5
+        cp_unaligned_path = self.root / 'unaligned.checkpoint.json'
+        cp_unaligned_ref = _write_json(cp_unaligned_path, cp_data)
+        j_unaligned['steps'][7]['checkpoint'] = {**cp_ref, **cp_unaligned_ref}
+        j_unaligned_path = Path(_write_json(j_neg_path.parent / 'CHAIN-JOURNAL-UNALIGNED.json', j_unaligned)['path'])
+        _, rc_ua, out_ua = _stage_and_run_inprocess(
+            env_neg, journal_path=j_unaligned_path, config_ref=cfg_neg, earlier_pkg=earlier_neg,
+            earliest_step='9-interval2-producer',
+            keeps={'queries': (True, 'moving interfaces unchanged')},
+        )
+        self.assertEqual(rc_ua, 1)
+        self.assertEqual(out_ua['status'], 'STOPPED')
+        self.assertIn('shared.interfaces.log', out_ua['stop'])
+        self.assertGreater(was_q, 0)
+        self.assertEqual(len(orig_if_bytes), was_if)
+        self.assertEqual(len(orig_q_bytes), was_q)
+
+    def test_readers_staging_validation_and_cli_override(self):
+        env = _build_home(self.root / 'readers_case')
+        rc, _ = _run_chain_inprocess(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'})
+        self.assertEqual(rc, 1)
+        j_path = Path(env['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        earlier_pkg = self.root / 'readers_old'
+        shutil.copytree(env['pkg'], earlier_pkg)
+        new_cfg = _refresh_delivery_and_config(env, logic_tag='logic-v2')
+
+        base_issue = json.loads(Path(env['issue_ref']['path']).read_bytes())
+        attempts_before = {p.name for p in (env['home'] / 'attempts').iterdir()}
+
+        # Missing or invalid readers refuses at staging time without leaving orphan attempt dirs
+        for bad_readers in (None, [], ['   '], 'reviewer', [123]):
+            bad_doc = copy.deepcopy(base_issue)
+            if bad_readers is None:
+                bad_doc.pop('readers', None)
+            else:
+                bad_doc['readers'] = bad_readers
+            bad_path = _write_json(self.root / 'bad_issue.json', bad_doc)['path']
+            with _fast_chain_patches(env):
+                refused = chain_restart.stage_restart(
+                    source_journal=j_path,
+                    config_template=new_cfg['path'],
+                    config_template_sha256=new_cfg['sha256'],
+                    package_root=env['pkg'],
+                    earlier_package_root=earlier_pkg,
+                    earliest_affected_step='5-interval-producer',
+                    issue_record_path=bad_path,
+                    launch=False,
+                )
+            self.assertFalse(refused['ok'])
+            self.assertEqual(refused['status'], 'REFUSED')
+            self.assertIsNone(refused['config'])
+            self.assertIn('readers', refused['reason'])
+            self.assertEqual({p.name for p in (env['home'] / 'attempts').iterdir()}, attempts_before)
+
+        # CLI invalid --readers fails closed
+        no_readers_doc = copy.deepcopy(base_issue)
+        no_readers_doc.pop('readers', None)
+        no_readers_path = _write_json(self.root / 'no_readers_issue.json', no_readers_doc)['path']
+        for bad_cli in ('', 'alice, '):
+            code, out = self._run_cli(
+                '--source-journal', str(j_path),
+                '--config-template', new_cfg['path'],
+                '--package-root', str(env['pkg']),
+                '--earlier-package-root', str(earlier_pkg),
+                '--earliest-affected-step', '5-interval-producer',
+                '--issue-record', no_readers_path,
+                '--readers', bad_cli,
+                check3_sha=env['check3_sha'],
+                inprocess=True,
+            )
+            self.assertEqual(code, 1)
+            self.assertEqual(out['status'], 'REFUSED')
+            self.assertIn('readers', out['reason'])
+
+        # Valid --readers / --reader (comma-separated and repeatable) populates staged issue_record.readers cleanly
+        code, out = self._run_cli(
+            '--source-journal', str(j_path),
+            '--config-template', new_cfg['path'],
+            '--package-root', str(env['pkg']),
+            '--earlier-package-root', str(earlier_pkg),
+            '--earliest-affected-step', '5-interval-producer',
+            '--issue-record', no_readers_path,
+            '--readers', 'alice, bob',
+            '--reader', 'carol, bob',
+            check3_sha=env['check3_sha'],
+            inprocess=True,
+        )
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out['status'], 'STAGED')
+        staged_issue = json.loads(Path(out['issue_record']['path']).read_bytes())
+        self.assertEqual(staged_issue['readers'], ['alice', 'bob', 'carol'])
+        rc_run, out_run = _run_chain_inprocess(out['config'], env)
+        self.assertEqual(rc_run, 0, out_run)
+        self.assertEqual(out_run['status'], 'PASS')
 
 
 if __name__ == '__main__':

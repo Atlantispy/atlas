@@ -3,6 +3,22 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev230 - 2026-12-10
+
+- Bump `atlas-tectonics` to `0.1.0.dev230` (`tectonics/pyproject.toml`).
+- `iv1_chain.py`: expand Windows 8.3 short paths (`GetLongPathNameW` up to the nearest existing ancestor, without
+  dereferencing reparse points) in `same_path`, `relative`, `profile_words`, `Chain.home()`, `Chain.same_command()`,
+  `Chain.settle()`, `Chain.reader_steps()`, `MixedRestart`, and `ProtectedTransitionOwner`, and avoid gratuitous
+  `.resolve()` path-spelling drift in `chain_restart.py` (`prepare_package_change`, `_resolve_earlier_profile`,
+  `stage_restart`), fixing the `windows-latest` `RUNNER~1` vs `runneradmin` mismatch in `test_iv1_chain_resume.py`.
+- `iv1_chain.py` (`settle()`): under active `keep_query_leftovers` eligibility (`keeps_queries` or `keeps_enclosure`
+  when `package_change` is present, and `partial_stop` eligible), accept an append-only `*.interfaces.log`
+  (`INTERFACE_LOG`) that grew past its checkpointed size after verifying exact cryptographic batch-commit alignment at
+  `was` and a clean full-file `FramedLog.scan_entries` pass to `now`, recording `grown_query_logs` in the journal; keep
+  `*.queries.log`, shrunk, tampered, unaligned, and non-eligible logs failing closed.
+- `chain_restart.py`: validate `issue_record.readers` as a non-empty list of non-empty strings at staging time whenever
+  `package_change` is present, and add `--readers` / `--reader` (comma-separated or repeatable) to populate it.
+
 ## 0.1.0.dev229 - 2026-12-10
 
 Catch-up entry for the 132 commits published after dev228 (`4e1e615f..e8f4baa4`) without changelog entries. The restarted

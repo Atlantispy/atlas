@@ -95,6 +95,21 @@ def _parse_keeps(keeps):
     return normalized
 
 
+def _parse_readers(readers):
+    if readers is None:
+        return None
+    if isinstance(readers, str):
+        items = [readers]
+    elif isinstance(readers, (list, tuple)) and all(isinstance(item, str) for item in readers):
+        items = list(readers)
+    else:
+        raise RestartRefused('readers must be a non-empty list of non-empty strings')
+    parts = [part.strip() for item in items for part in item.split(',')]
+    _require(bool(parts) and all(bool(part) for part in parts),
+             'readers must be a non-empty list of non-empty strings')
+    return list(dict.fromkeys(parts))
+
+
 def _unified_diff_bytes(rel_path, old_bytes, new_bytes, *, old_sha=None, new_sha=None):
     try:
         old_lines = old_bytes.decode('utf-8').splitlines() if old_bytes else []
@@ -139,13 +154,13 @@ def prepare_package_change(
     _require(type(reader_files_only) is bool, 'reader_files_only must be a boolean')
     parsed_keeps = _parse_keeps(keeps)
 
-    pkg_root = Path(package_root).resolve()
+    pkg_root = Path(os.path.abspath(package_root))
     now_digest, _, _, now_members = chain.tree_digest(pkg_root)
     if now_digest == earlier_tree_sha256:
         return None
 
     _require(earlier_package_root is not None, 'package tree changed: earlier_package_root is required')
-    old_root = Path(earlier_package_root).resolve()
+    old_root = Path(os.path.abspath(earlier_package_root))
     then_digest, _, _, then_members = chain.tree_digest(old_root)
     _require(then_digest == earlier_tree_sha256,
              'earlier_package_root digest differs from earlier journal package tree_sha256')
@@ -156,7 +171,7 @@ def prepare_package_change(
     ]
     _require(changed, 'package tree digest changed without differing file members')
 
-    staging_path = Path(staging_dir).resolve()
+    staging_path = Path(os.path.abspath(staging_dir))
     old_copy_root = staging_path / 'old_copy'
     diff_root = staging_path / 'diffs'
     rows = []
@@ -240,11 +255,11 @@ def _resolve_earlier_profile(earlier, journal_path, template):
 
     seen = set()
     for candidate in candidates:
-        resolved = str(Path(candidate).resolve())
+        resolved = chain._norm_path(candidate)
         if resolved in seen:
             continue
         seen.add(resolved)
-        p = Path(resolved)
+        p = Path(os.path.abspath(candidate))
         if p.is_file() and chain.sha_file(p) == expected_sha:
             profile, _ = chain.read_json(p, expected_sha)
             return {'path': str(p), 'sha256': expected_sha}, profile
@@ -345,6 +360,7 @@ def stage_restart(
     release_record=None,
     release_sha256=None,
     issue_record_path=None,
+    readers=None,
     reader_files_only=False,
     launch=False,
 ):
@@ -363,14 +379,14 @@ def stage_restart(
         if config_template_sha256 is not None:
             _require(chain.is_sha(config_template_sha256), 'config_template_sha256 must be a 64-hex SHA-256')
 
-        journal_path = Path(source_journal).resolve()
+        journal_path = Path(os.path.abspath(source_journal))
         _require(journal_path.is_file(), f'source journal not found: {journal_path}')
         earlier, earlier_sha = chain.read_json(journal_path, source_journal_sha256)
         _require(isinstance(earlier, dict) and earlier.get('schema') in chain.EARLIER_SCHEMAS
                  and isinstance(earlier.get('steps'), list),
                  'source_journal is not a valid chain journal')
 
-        template_path = Path(config_template).resolve()
+        template_path = Path(os.path.abspath(config_template))
         _require(template_path.is_file(), f'config template not found: {template_path}')
         template, _ = chain.read_json(template_path, config_template_sha256)
         _require(isinstance(template, dict), 'config template must be a JSON object')
@@ -392,26 +408,29 @@ def stage_restart(
                  'diagnostic restart requires qualification_status DIAGNOSTIC_UNCERTIFIED_NO_QUALIFICATION')
 
         source_trees = chain.protected_trees(source_profile)
-        home = Path(os.path.commonpath(list(source_trees.values()))).resolve()
+        home = Path(os.path.commonpath(list(source_trees.values())))
         if target_home is not None:
-            resolved_target = Path(target_home).resolve()
+            resolved_target = Path(os.path.abspath(target_home))
             _require(chain.same_path(resolved_target, home),
                      f'Slice 1 supports in-place restarts only (target_home {resolved_target} != source home {home})')
 
-        pkg_root = Path(package_root).resolve()
+        pkg_root = Path(os.path.abspath(package_root))
         _require(isinstance(template.get('package'), dict), 'config template lacks a package mapping')
         check_config = copy.deepcopy(template)
         check_config['profile'] = dict(earlier_profile_ref)
-        check_config['package'] = dict(check_config['package'], root=str(pkg_root))
+        tmpl_pkg_root = check_config['package'].get('root')
+        if not (isinstance(tmpl_pkg_root, str) and chain.same_path(tmpl_pkg_root, pkg_root)):
+            check_config['package'] = dict(check_config['package'], root=str(pkg_root))
         check_config['resume_from'] = {'path': str(journal_path), 'sha256': earlier_sha}
         check_config['resume_release'] = (
-            {'path': str(Path(release_record).resolve()), 'sha256': release_sha256}
+            {'path': os.path.abspath(release_record), 'sha256': release_sha256}
             if release_record is not None else None
         )
         chain.profile_source_selection(check_config, source_profile)
         _verify_source_settled(check_config, source_profile, earlier, earlier_sha, source_trees)
 
         parsed_keeps = _parse_keeps(keeps)
+        parsed_readers = _parse_readers(readers)
         frontier = _saved_frontier(earlier, valid_steps)
         then_tree = chain.member(earlier, 'pre_checks', 'package', 'tree_sha256')
         _require(chain.is_sha(then_tree), 'source journal lacks a valid package tree_sha256')
@@ -435,7 +454,7 @@ def stage_restart(
         base_issue_raw = issue_record_path or tmpl_issue.get('path')
         _require(isinstance(base_issue_raw, str) and bool(base_issue_raw.strip()),
                  'base issue_record path is missing')
-        base_issue_src = Path(base_issue_raw).resolve()
+        base_issue_src = Path(os.path.abspath(base_issue_raw))
         _require(base_issue_src.is_file(), f'base issue_record not found: {base_issue_src}')
         base_issue_pin = (None if issue_record_path is not None else tmpl_issue.get('sha256'))
         issue_doc, _ = chain.read_json(base_issue_src, base_issue_pin)
@@ -454,7 +473,15 @@ def stage_restart(
             reader_files_only=reader_files_only,
         )
         staged_issue = copy.deepcopy(issue_doc)
+        if parsed_readers is not None:
+            staged_issue['readers'] = parsed_readers
         if pkg_change is not None:
+            issue_readers = staged_issue.get('readers')
+            _require(
+                isinstance(issue_readers, list) and bool(issue_readers)
+                and all(isinstance(r, str) and bool(r.strip()) for r in issue_readers),
+                'package_change requires issue_record.readers to be a non-empty list of non-empty strings',
+            )
             staged_issue['package_change'] = pkg_change
         else:
             staged_issue.pop('package_change', None)
@@ -469,7 +496,7 @@ def stage_restart(
         staged_config['journal_directory'] = str(packet_dir / 'journal')
         staged_config['issue_record'] = {
             **issue_ref,
-            'grid_path': str(Path(tmpl_issue['grid_path']).resolve()),
+            'grid_path': os.path.abspath(tmpl_issue['grid_path']),
         }
         staged_config['continuation'] = False
         staged_config['capture'] = False
@@ -579,6 +606,7 @@ def main(argv=None):
     parser.add_argument('--release-record')
     parser.add_argument('--release-sha256')
     parser.add_argument('--issue-record')
+    parser.add_argument('--readers', '--reader', action='append', dest='readers')
     parser.add_argument('--reader-files-only', action='store_true')
     launch_group = parser.add_mutually_exclusive_group()
     launch_group.add_argument('--launch', action='store_true')
@@ -598,6 +626,7 @@ def main(argv=None):
             release_record=args.release_record,
             release_sha256=args.release_sha256,
             issue_record_path=args.issue_record,
+            readers=args.readers,
             reader_files_only=args.reader_files_only,
             launch=bool(args.launch),
         )

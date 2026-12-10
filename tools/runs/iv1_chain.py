@@ -413,6 +413,7 @@ WORKERS_SITE = 'atlas_tectonics/_private/integration/fresh_interval_driver.py'  
 LIMITS_PROBE = ('import json\nfrom atlas_tectonics._private.integration import run_prepared_restart as R\n'
                 'print(json.dumps({k: R.COMPACT_STORE_LIMITS[k] for k in ("max_store_bytes", "max_staging_bytes")}))')
 OWNED = ('adopted-', 'reader-verdict-')  # leftovers of these names are never moved: a person decides
+INTERFACE_LOG = {'magic': b'ATEIF01\n', 'commit_magic': b'ATEICMT\n', 'max_binding': 32768, 'max_payload': 1 << 20}
 SAVE_TRIES, SAVE_WAIT_SECONDS = 150, .2     # 30 s: any open handle on the journal refuses the replace (WinError 5)
 REPARSE = stat.FILE_ATTRIBUTE_REPARSE_POINT
 SEED_REUSED = ('FULL_REUSE', 'MISSES_MEASURED')          # run_fresh_interval.py:505
@@ -569,14 +570,90 @@ def member(node, *keys):
     return node
 
 
+if os.name == 'nt':
+    _GET_LONG_PATH_NAME = ctypes.WinDLL('kernel32', use_last_error=True).GetLongPathNameW
+    _GET_LONG_PATH_NAME.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32)
+    _GET_LONG_PATH_NAME.restype = ctypes.c_uint32
+else:
+    _GET_LONG_PATH_NAME = None
+
+
+def _verified_grown_interface_log(sp, path, was, size_now):
+    """Verify an append-only .interfaces.log kept exact commit alignment at `was` and scans cleanly to EOF."""
+    if was < 0 or size_now <= was:
+        return None
+    log = sp.FramedLog(path, **INTERFACE_LOG)
+    try:
+        plain = sp.plain_path(log.path, directory=False)
+        with open(plain, 'rb') as stream:
+            if os.fstat(stream.fileno()).st_size != size_now:
+                return None
+            offset, start, digests = log._scan(stream, was, index=False)
+            if offset != was or start != was or digests or log.truncated_tail_bytes != 0:
+                return None
+        entry_count, scanned_bytes, tail_bytes = sp.FramedLog.scan_entries(plain, **INTERFACE_LOG)
+    except (sp.SavePointCorrupt, sp.SavePointRefused, OSError):
+        return None
+    if scanned_bytes != size_now:
+        return None
+    return {'was': was, 'now': size_now, 'entries': entry_count, 'truncated_tail_bytes': tail_bytes}
+
+
+def _long_abspath(path):
+    """Lexical absolute path with existing Windows 8.3 short components expanded (reparse points untouched)."""
+    abs_path = os.path.abspath(path)
+    if _GET_LONG_PATH_NAME is None:
+        return abs_path
+    cur = abs_path
+    tail = []
+    while True:
+        needed = _GET_LONG_PATH_NAME(cur, None, 0)
+        if needed:
+            buf = ctypes.create_unicode_buffer(needed)
+            length = _GET_LONG_PATH_NAME(cur, buf, needed)
+            if 0 < length < needed:
+                return os.path.join(buf.value, *reversed(tail)) if tail else buf.value
+        parent, leaf = os.path.split(cur)
+        if not leaf or parent == cur:
+            return abs_path
+        tail.append(leaf)
+        cur = parent
+
+
+def _norm_path(path):
+    return os.path.normcase(_long_abspath(path))
+
+
+def _commands_match(then, now):
+    """Compare two commands, allowing path-position spelling differences (e.g. Windows 8.3 short vs long)."""
+    if then == now:
+        return True
+    if type(then) is not list or type(now) is not list or len(then) != len(now):
+        return False
+    path_indices = {0}
+    if len(now) > 3 and then[1] == '-X' and now[1] == '-X':
+        path_indices.add(3)
+    if '--profile' in now and '--profile' in then and now.index('--profile') == then.index('--profile'):
+        path_indices.add(now.index('--profile')+1)
+    for idx, (a, b) in enumerate(zip(then, now, strict=True)):
+        if a == b:
+            continue
+        if (idx in path_indices and type(a) is str and type(b) is str
+                and Path(a).is_absolute() and Path(b).is_absolute() and same_path(a, b)):
+            continue
+        return False
+    return True
+
+
 def profile_words(argv, path, digest):
-    """P-3: the command with its profile path and hash set aside, or None if they are not exactly `path`, `digest`."""
+    """P-3: the command with its profile path and hash set aside, or None if they are not `path`, `digest`."""
     if type(argv) is not list or argv.count('--profile') != 1 or argv.count('--profile-sha256') != 1:
         return None
     words = list(argv)
     for flag, value in (('--profile', path), ('--profile-sha256', digest)):
         at = words.index(flag)+1
-        if at >= len(words) or words[at] != value:
+        if at >= len(words) or type(words[at]) is not str or (
+                not same_path(words[at], value) if flag == '--profile' else words[at] != value):
             return None
         words[at] = None
     return words
@@ -603,13 +680,13 @@ def folded(name, suffixes):
 
 
 def same_path(a, b):
-    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+    return _norm_path(a) == _norm_path(b)
 
 
 def relative(path, root):
     """The posix name of path inside the tree at root, or None when it lies outside (lexically: reparse
     points are refused inside the trees, so lexical and real containment agree there)."""
-    path, root = Path(os.path.abspath(path)), Path(os.path.abspath(root))
+    path, root = Path(_long_abspath(path)), Path(_long_abspath(root))
     if path == root or root not in path.parents:
         return None
     return path.relative_to(root).as_posix()
@@ -1080,7 +1157,7 @@ def release_checks(config, earlier, digest, trees, profile, config_sha):
         identities_tested = identities
     names = ([str(Path(config['resume_from']['path']).parent)] + [str(root) for root in trees.values()] +
              [config['package']['root'], config['interpreter']['root']])              # F-14: the home's two roots
-    keys = [_key(os.path.normpath(name)) for name in names]
+    keys = {_key(os.path.normpath(candidate)) for name in names for candidate in (name, _long_abspath(name))}
     listed_utc = utc()
     rows = live_processes()
     mine = own_line(rows)
@@ -1959,7 +2036,7 @@ class Chain:
         return type(entry) is dict and (unit is None or (entry.get('revisions') or {}).get(unit) == revision)
 
     def home(self):
-        return Path(os.path.commonpath([self.attempt, self.store, self.queries, self.journal_dir]))
+        return Path(os.path.commonpath([_long_abspath(p) for p in (self.attempt, self.store, self.queries, self.journal_dir)]))
 
     def carry_brand(self, branded_home):
         """S-5: a resume or continuation from a journal holding recorded items or a brand, or from a home that held the
@@ -2250,11 +2327,11 @@ class Chain:
                     then[2] = now[2] = None
         if self.package_change is None or (self.mixed_restart is not None and not self.mixed_restart.deferred(name)
                                            and self.mixed_restart.resuming):
-            return then == now
+            return _commands_match(then, now)
         profile = self.package_change['earlier_profile']
         earlier = profile_words(then, profile['path'], profile['sha256'])
         require(earlier is not None, f'package change P-3: {name}\'s journaled command does not hold the earlier profile')
-        return earlier == profile_words(now, self.profile_path, self.profile_sha)
+        return _commands_match(earlier, profile_words(now, self.profile_path, self.profile_sha))
 
     def passed(self, entry, pair=None):
         """R2, after a step's acceptance: the three trees' file sizes (r16 D1); the checkpoint marks the step passed. o4: pair is
@@ -2305,7 +2382,7 @@ class Chain:
                   read_json(self.checkpoint['path'], self.checkpoint['sha256'])[0])
         produced = [Path(path) for step in self.earlier['steps'] if passed_in(step)
                     for path in (step.get('outputs') or {})]
-        reused = {os.path.normcase(os.path.abspath(path)) for step in self.journal['steps'] if 'reused_from' in step
+        reused = {_norm_path(path) for step in self.journal['steps'] if 'reused_from' in step
                   for path in (step.get('outputs') or {})}
         rerun_from = self.journal['resume'].get('rerun_from')
         s3_verdict = None
@@ -2326,7 +2403,7 @@ class Chain:
             complete_intervals = complete_adopted_intervals(old_steps)
             rerun_num = step_number(rerun_from)
             rollback_outputs = {
-                os.path.normcase(os.path.abspath(path))
+                _norm_path(path)
                 for step in old_steps
                 if passed_in(step)
                 and step_number(step['step']) >= rerun_num
@@ -2335,7 +2412,7 @@ class Chain:
                 if not Path(path).name.startswith('adopted-')
             }
         if (s3_verdict is not None
-                and os.path.normcase(os.path.abspath(self.store / s3_verdict)) in rollback_outputs):
+                and _norm_path(self.store / s3_verdict) in rollback_outputs):
             s3_verdict = None
         units, keep = {}, {}
         last = next((step for step in reversed(self.journal['steps']) if 'reused_from' in step), None)
@@ -2356,6 +2433,13 @@ class Chain:
             if now is None:
                 require(kept is None, f'{label} tree vanished since the last reused step')
                 continue
+            keep_queries_eligible = (
+                label == 'queries' and not final
+                and self.partial_stop in (None, 'producer did not stop cleanly')
+                and (self.package_change is None or self.package_change['keeps_queries']
+                     or self.package_change['keeps_enclosure'])
+                and self.config.get('keep_query_leftovers') is True
+            )
             if kept is None:
                 found = {'': now}
             else:
@@ -2364,17 +2448,30 @@ class Chain:
                 if label == 'store' and s4_hold is not None:
                     changed = [name for name in changed
                                if not (name in ('interval-catalog.json', 'interval-catalog.json.lock') and name in now)]
+                grown_logs = {}
+                if keep_queries_eligible and changed:
+                    sp = self.save_points_module()
+                    still_changed = []
+                    for name in changed:
+                        was = kept[name]
+                        if (name.endswith('.interfaces.log') and name in now
+                                and type(was) is int and type(now[name]) is int and now[name] > was):
+                            info = _verified_grown_interface_log(sp, Path(root)/name, was, now[name])
+                            if info is not None:
+                                grown_logs[name] = info
+                                continue
+                        still_changed.append(name)
+                    changed = still_changed
                 require(not changed, f'{label} files changed or vanished since the last reused step: {changed[:5]}')
+                if grown_logs:
+                    self.journal['grown_query_logs'] = grown_logs
+                    self.save()
                 found = {unit: {name: size for name, size in now.items() if name == unit or name.startswith(unit+'/')}
                          for unit in leftover_units(root, kept)}
             # Each saved result is verified against its own request and digests when read, so the saves of a
             # producer that failed are kept as those of one that stopped cleanly are. Any other unclean stop
             # (a differing key, a torn or unreadable receipt, a guard) still moves them aside.
-            if (label == 'queries' and found and not final
-                    and self.partial_stop in (None, 'producer did not stop cleanly') and
-                    (self.package_change is None or self.package_change['keeps_queries']
-                     or self.package_change['keeps_enclosure'])
-                    and self.config.get('keep_query_leftovers') is True):
+            if found and keep_queries_eligible:
                 self.journal['kept_query_leftovers'] = sum(len(files) for files in found.values())  # decision 267
                 continue
             s3_s4_hold = set()
@@ -2388,7 +2485,7 @@ class Chain:
                     continue
                 for name in files:
                     path = Path(root)/name
-                    norm_path = os.path.normcase(os.path.abspath(path))
+                    norm_path = _norm_path(path)
                     if norm_path in rollback_outputs:
                         continue
                     require(not path.name.startswith(OWNED), f'leftover {path} is an adoption or verdict file: a person decides')
@@ -2398,7 +2495,7 @@ class Chain:
                             f'leftover {path} is an output of a step journaled as passed: a person decides')
             hold = {unit: files for unit, files in found.items()          # a reused (recorded) step's output: kept
                     if unit in s3_s4_hold
-                    or any(os.path.normcase(os.path.abspath(Path(root)/name)) in reused for name in files)
+                    or any(_norm_path(Path(root)/name) in reused for name in files)
                     or bare is not None and not (label == 'attempt' and unit in bare)}           # r19 K-2
             if label == 'store' and s4_hold is not None and '' in found:
                 kept_catalog_files = {name: size for name, size in found[''].items() if name in s4_hold}
@@ -2788,7 +2885,7 @@ class Chain:
         require(printed.get('status') == ADOPTED and
                 printed.get('sha256') == (sha_file(adopted_path) if 'reused_from' in entry
                                           else entry['outputs'][str(adopted_path)]) and
-                Path(printed.get('adopted', '')) == adopted_path, f'{mode} adoption is not the recorded file')
+                type(printed.get('adopted')) is str and same_path(printed['adopted'], adopted_path), f'{mode} adoption is not the recorded file')
         entry['status'] = ADOPTED
         self.save()
         self.passed(entry)
@@ -3597,7 +3694,7 @@ class MixedRestart:
             if not expected:
                 require(not os.path.lexists(path), f'{step["step"]} has an unassigned attempt destination: {path}')
                 continue
-            pins = {str(Path(name).relative_to(path)) if not same_path(name, path) else '': pin
+            pins = {str(Path(_long_abspath(name)).relative_to(_long_abspath(path))) if not same_path(name, path) else '': pin
                     for name, pin in step['outputs'].items() if inside(name, path)}
             saved = (archive.parent/'finalise' if phase == 'finalise' else archive)/relative_name
             directory = relative_name not in expected
@@ -3605,8 +3702,8 @@ class MixedRestart:
                       if directory else sha_file(check3_ordinary_file(path)))
             result.append({'live': str(path), 'saved': str(saved), 'exclude': skip, 'pins': pins,
                            'directory': directory, 'digest': digest})
-        recorded = {name for name in step['outputs'] if relative(name, attempt) is not None}
-        claimed = {str(row['live'] if not name else Path(row['live'])/name)
+        recorded = {_norm_path(name) for name in step['outputs'] if relative(name, attempt) is not None}
+        claimed = {_norm_path(row['live'] if not name else Path(row['live'])/name)
                    for row in result for name in row['pins']}
         require(recorded == claimed, f'{step["step"]} attempt receipt is outside its original owner group')
         return result
@@ -3707,7 +3804,7 @@ class MixedRestart:
             return
         if phase in ('producer', 'finalise'):
             step = self.original[name]
-            pins = {Path(path).name: pin for path, pin in step['outputs'].items() if Path(path).parent == c.store}
+            pins = {Path(path).name: pin for path, pin in step['outputs'].items() if same_path(Path(path).parent, c.store)}
             if phase == 'producer':
                 pins[disposition['filename']] = disposition['interval_sha256']
             for filename, pin in pins.items():
@@ -3807,7 +3904,7 @@ class ProtectedTransitionOwner:
         archive = interval_catalog.safe_path(planned['archive'])
         aside = interval_catalog.safe_path(intent['archive'])
         home = Path(self.trees['attempt']).parent
-        require(aside.parent == home and archive.parent == aside and
+        require(same_path(aside.parent, home) and same_path(archive.parent, aside) and
                 not any(inside(aside, root) or inside(root, aside) for root in (*self.trees.values(), access.control)) and
                 aside.name.startswith('resume-aside-'),
                 'protected archive is outside its assigned aside')
@@ -3866,7 +3963,7 @@ class ProtectedTransitionOwner:
         for row in rows:
             live, saved = (catalog.safe_path(row[key]) for key in ('live', 'saved'))
             require((relative(live, self.trees['attempt']) is not None and relative(saved, aside) is not None) or
-                    (action == 'files' and same_path(live.parent, self.trees['store']) and saved == archive/live.name
+                    (action == 'files' and same_path(live.parent, self.trees['store']) and same_path(saved, archive/live.name)
                      and protected.get(live.name) == row['digest'] and not row['directory']),
                     'protected output move is outside its owner paths')
             source, target = (live, saved) if action == 'park' else (saved, live)
