@@ -10,7 +10,6 @@
   },
   "unavailable_routes": {
     "r31-integration": "Requires the historical R11 recursive scientific seal/bundle and route-specific source/input authorities absent from this public export. No fabricated seal or automatic rebind.",
-    "native-r5-continuation": "Requires the original checkpoint codec, pinned Windows Zstandard library, retained scientific bundle and matching checkpoint/source/store dependencies. Not emulated.",
-    "shared-generator-world": "Requires the separately declared original runtime and large authority datasets. No world-generation command is exposed."
+    "native-r5-continuation": "Requires the original checkpoint codec, pinned Windows Zstandard library, retained scientific bundle and matching checkpoint/source/store dependencies. Not emulated."
   }
 }

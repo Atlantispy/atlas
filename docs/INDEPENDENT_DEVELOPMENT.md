@@ -79,8 +79,9 @@ source difference, capture a **new** development binding:
 Use the Windows interpreter path on Windows. Choose a new record name each time.
 No command updates an old binding to make changed bytes pass. An intentional
 source change makes the previous binding refuse execution; keep that previous
-record as evidence. Source inventory is conservative and includes source/test/
-policy files under both retained source trees and the development/tooling trees.
+record as evidence. The inventory covers source, tests and policy files under `development/`,
+`tools/` and `tests/`. Bindings captured before the [generator retirement](RETIRED.md)
+retain their original inventory. Capture a new binding for this checkout.
 It is hashing for change detection, not another broad content audit.
 
 Each binding has the explicit schema `atlas.public-development.binding.v1` and

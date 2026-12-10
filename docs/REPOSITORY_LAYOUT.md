@@ -26,7 +26,6 @@ atlas/
   tools/               repository-wide tools; tools/runs/ later holds the run launcher and queue
   tests/               tests of the repository-wide tools
   development/, desktop/                  unchanged
-  shared_generator/                       frozen: no new files; it shrinks only by retirement
 ```
 
 ## Rules

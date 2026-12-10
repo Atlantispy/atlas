@@ -2,7 +2,7 @@
 
 This isolated package supplies scientific components,
 explicitly bounded connected workflows, command tools and source-bound evidence.
-It does not import `shared_generator`, a separate Atlas route. Static spherical geometry, regional evolution and a physically
+The former shared generator is [archived](../docs/RETIRED.md). Static spherical geometry, regional evolution and a physically
 accepted evolving planet are different capabilities.
 
 The maintained package in `src` takes its version from [`pyproject.toml`](pyproject.toml). The composed historical

@@ -71,7 +71,7 @@ Applies to Atlas implementation, review, integration and generator-engineering c
   updates require focused checks and a non-forced update against the latest state;
   otherwise use a review branch. Preserve unrelated work. Do not synchronise or
   alter the original Windows workspace without instruction.
-- Keep source-only guides/tools outside `shared_generator/`. Adding a Python file inside a source-bound package can
+- Keep source-only guides/tools outside source-bound packages. Adding a Python file inside a source-bound package can
   change its identity even without editing an existing function.
 - Do not delete predecessors because a higher revision exists. Follow the active
   route map, not numerical folder ordering.

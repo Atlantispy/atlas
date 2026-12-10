@@ -3,7 +3,6 @@
 # Preserve source-bound bytes on Windows checkouts. Do not renormalise old sources.
 shared/src/** -text whitespace=cr-at-eol
 engineering/** -text
-shared_generator/** -text
 # New public development tooling uses explicit LF source bytes.
 development/** text eol=lf
 tools/develop.py text eol=lf

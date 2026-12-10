@@ -66,6 +66,7 @@
   },
   "observed_frame": {
     "classification": "RETAINED_INTERFACE_NOT_FRESH_LIVE_AUTHORITY_VALIDATION",
+    "source_commit": "3ed5dd95b20150553528d9e83c0520b7617652df",
     "source_paths": [
       "shared_generator/engine/stage6c_terrain_authority.py",
       "shared_generator/engine/stage6c_source_stack.py",

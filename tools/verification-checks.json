@@ -801,196 +801,11 @@
         "Imports, constructors, fixture roles and publication maps"
       ],
       "evidence": [
-        "shared_generator/engine/build_terrain_reference.py",
+        "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/shared_generator/engine/build_terrain_reference.py",
         "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/docs/release/fold/r4/run_trace_r4.sh",
         "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/composed-checks/w4r_probe_overhead.py",
         "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/probes/step9/claude-20261016/heat_control_on_frozen.py"
       ]
-    },
-    {
-      "id": "cleanup.step4.terrain-entry-selection",
-      "purpose": "Published terrain shim selects the repaired versioned package",
-      "module": "shared_generator/engine/tests/test_terrain_reference_integration.py",
-      "process": "Step4 bounded public-source cleanup",
-      "entry_point": "TerrainReferenceIntegrationTests.test_shim_selects_versioned_successor",
-      "owner": "Tidy cleanup owner",
-      "consumers": [
-        "public-source cleanup",
-        "shared generator entry owner"
-      ],
-      "classification": "QUALIFICATION_ONLY",
-      "classification_reason": "Qualifies this public retirement and source-loader boundary, not scientific runtime or full installed launch",
-      "classification_refs": [
-        "AGENTS.md",
-        "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
-      ],
-      "execution": {
-        "stages": [
-          "development"
-        ],
-        "trigger": "Once for this changed public source inventory; rerun only for changed relevant entry/loader/contracts or unresolved failure",
-        "release_state": "NOT_APPLICABLE",
-        "debug_state": "NOT_APPLICABLE",
-        "actual_enabled": "ON_WHEN_INVOKED",
-        "control": "Explicit selected unittest or the actual method body with its required imports and disposable fixture; no replacement/mock loader or installed-science claim."
-      },
-      "on_failure": "Refuse cleanup completion / report failed contract; no repin, fallback or private source alteration",
-      "affected_by": [
-        "relevant source paths/selectors/loader/test bytes",
-        "consumer or private selection changed"
-      ],
-      "evidence": [
-        "shared_generator/engine/tests/test_terrain_reference_integration.py:26"
-      ],
-      "qualification_scope": "Five existing test methods compiled from actual class with actual public entry module and disposable workflow fixtures; external diadem_safety and real scientific successor were not imported. Exact duplicate check used static source inspection, not science execution."
-    },
-    {
-      "id": "cleanup.step4.terrain-private-import",
-      "purpose": "Preloaded global workflow cannot substitute selected workflow bytes",
-      "module": "shared_generator/engine/tests/test_terrain_reference_integration.py",
-      "process": "Step4 bounded public-source cleanup",
-      "entry_point": "TerrainReferenceIntegrationTests.test_existing_global_workflow_cannot_replace_exact_package",
-      "owner": "Tidy cleanup owner",
-      "consumers": [
-        "public-source cleanup",
-        "shared generator entry owner"
-      ],
-      "classification": "QUALIFICATION_ONLY",
-      "classification_reason": "Qualifies this public retirement and source-loader boundary, not scientific runtime or full installed launch",
-      "classification_refs": [
-        "AGENTS.md",
-        "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
-      ],
-      "execution": {
-        "stages": [
-          "development"
-        ],
-        "trigger": "Once for this changed public source inventory; rerun only for changed relevant entry/loader/contracts or unresolved failure",
-        "release_state": "NOT_APPLICABLE",
-        "debug_state": "NOT_APPLICABLE",
-        "actual_enabled": "ON_WHEN_INVOKED",
-        "control": "Explicit selected unittest or the actual method body with its required imports and disposable fixture; no replacement/mock loader or installed-science claim."
-      },
-      "on_failure": "Refuse cleanup completion / report failed contract; no repin, fallback or private source alteration",
-      "affected_by": [
-        "relevant source paths/selectors/loader/test bytes",
-        "consumer or private selection changed"
-      ],
-      "evidence": [
-        "shared_generator/engine/tests/test_terrain_reference_integration.py:59"
-      ],
-      "qualification_scope": "Five existing test methods compiled from actual class with actual public entry module and disposable workflow fixtures; external diadem_safety and real scientific successor were not imported. Exact duplicate check used static source inspection, not science execution."
-    },
-    {
-      "id": "cleanup.step4.terrain-load-isolation",
-      "purpose": "Each source load has independent workflow globals",
-      "module": "shared_generator/engine/tests/test_terrain_reference_integration.py",
-      "process": "Step4 bounded public-source cleanup",
-      "entry_point": "TerrainReferenceIntegrationTests.test_each_load_has_private_workflow_globals",
-      "owner": "Tidy cleanup owner",
-      "consumers": [
-        "public-source cleanup",
-        "shared generator entry owner"
-      ],
-      "classification": "QUALIFICATION_ONLY",
-      "classification_reason": "Qualifies this public retirement and source-loader boundary, not scientific runtime or full installed launch",
-      "classification_refs": [
-        "AGENTS.md",
-        "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
-      ],
-      "execution": {
-        "stages": [
-          "development"
-        ],
-        "trigger": "Once for this changed public source inventory; rerun only for changed relevant entry/loader/contracts or unresolved failure",
-        "release_state": "NOT_APPLICABLE",
-        "debug_state": "NOT_APPLICABLE",
-        "actual_enabled": "ON_WHEN_INVOKED",
-        "control": "Explicit selected unittest or the actual method body with its required imports and disposable fixture; no replacement/mock loader or installed-science claim."
-      },
-      "on_failure": "Refuse cleanup completion / report failed contract; no repin, fallback or private source alteration",
-      "affected_by": [
-        "relevant source paths/selectors/loader/test bytes",
-        "consumer or private selection changed"
-      ],
-      "evidence": [
-        "shared_generator/engine/tests/test_terrain_reference_integration.py:71"
-      ],
-      "qualification_scope": "Five existing test methods compiled from actual class with actual public entry module and disposable workflow fixtures; external diadem_safety and real scientific successor were not imported. Exact duplicate check used static source inspection, not science execution."
-    },
-    {
-      "id": "cleanup.step4.terrain-source-pin-refusal",
-      "purpose": "Executed bytes must agree with workflow source identity",
-      "module": "shared_generator/engine/tests/test_terrain_reference_integration.py",
-      "process": "Step4 bounded public-source cleanup",
-      "entry_point": "TerrainReferenceIntegrationTests.test_executed_bytes_must_match_workflows_own_source_pin",
-      "owner": "Tidy cleanup owner",
-      "consumers": [
-        "public-source cleanup",
-        "shared generator entry owner"
-      ],
-      "classification": "QUALIFICATION_ONLY",
-      "classification_reason": "Qualifies this public retirement and source-loader boundary, not scientific runtime or full installed launch",
-      "classification_refs": [
-        "AGENTS.md",
-        "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
-      ],
-      "execution": {
-        "stages": [
-          "development"
-        ],
-        "trigger": "Once for this changed public source inventory; rerun only for changed relevant entry/loader/contracts or unresolved failure",
-        "release_state": "NOT_APPLICABLE",
-        "debug_state": "NOT_APPLICABLE",
-        "actual_enabled": "ON_WHEN_INVOKED",
-        "control": "Explicit selected unittest or the actual method body with its required imports and disposable fixture; no replacement/mock loader or installed-science claim."
-      },
-      "on_failure": "Refuse cleanup completion / report failed contract; no repin, fallback or private source alteration",
-      "affected_by": [
-        "relevant source paths/selectors/loader/test bytes",
-        "consumer or private selection changed"
-      ],
-      "evidence": [
-        "shared_generator/engine/tests/test_terrain_reference_integration.py:79"
-      ],
-      "qualification_scope": "Five existing test methods compiled from actual class with actual public entry module and disposable workflow fixtures; external diadem_safety and real scientific successor were not imported. Exact duplicate check used static source inspection, not science execution."
-    },
-    {
-      "id": "cleanup.step4.terrain-no-fallback",
-      "purpose": "A missing repaired package refuses and never resolves an old global workflow",
-      "module": "shared_generator/engine/tests/test_terrain_reference_integration.py",
-      "process": "Step4 bounded public-source cleanup",
-      "entry_point": "TerrainReferenceIntegrationTests.test_missing_successor_cannot_fall_back_to_old_workflow",
-      "owner": "Tidy cleanup owner",
-      "consumers": [
-        "public-source cleanup",
-        "shared generator entry owner"
-      ],
-      "classification": "QUALIFICATION_ONLY",
-      "classification_reason": "Qualifies this public retirement and source-loader boundary, not scientific runtime or full installed launch",
-      "classification_refs": [
-        "AGENTS.md",
-        "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
-      ],
-      "execution": {
-        "stages": [
-          "development"
-        ],
-        "trigger": "Once for this changed public source inventory; rerun only for changed relevant entry/loader/contracts or unresolved failure",
-        "release_state": "NOT_APPLICABLE",
-        "debug_state": "NOT_APPLICABLE",
-        "actual_enabled": "ON_WHEN_INVOKED",
-        "control": "Explicit selected unittest or the actual method body with its required imports and disposable fixture; no replacement/mock loader or installed-science claim."
-      },
-      "on_failure": "Refuse cleanup completion / report failed contract; no repin, fallback or private source alteration",
-      "affected_by": [
-        "relevant source paths/selectors/loader/test bytes",
-        "consumer or private selection changed"
-      ],
-      "evidence": [
-        "shared_generator/engine/tests/test_terrain_reference_integration.py:89"
-      ],
-      "qualification_scope": "Five existing test methods compiled from actual class with actual public entry module and disposable workflow fixtures; external diadem_safety and real scientific successor were not imported. Exact duplicate check used static source inspection, not science execution."
     },
     {
       "id": "atlas.snapshot.heat.reconstruction.complete-face-coverage-assertion",
@@ -1034,43 +849,6 @@
       "cost_note": "Removed construction and comparison of validation coverage sets. Elapsed cost was not measured."
     },
     {
-      "id": "cleanup.step4.terrain-launch-source-closure",
-      "purpose": "Launch-source inventory includes every selected first-party engine member and changes its recorded digest when a selected member changes.",
-      "module": "shared_generator/engine/tests/test_terrain_reference_integration.py",
-      "process": "Step4 bounded public-source cleanup",
-      "entry_point": "TerrainReferenceIntegrationTests.test_launch_source_closure_contains_all_selected_engine_code",
-      "owner": "Tidy cleanup owner",
-      "consumers": [
-        "public-source cleanup",
-        "shared generator entry owner"
-      ],
-      "classification": "QUALIFICATION_ONLY",
-      "classification_reason": "Qualifies this public retirement and source-loader boundary, not scientific runtime or full installed launch",
-      "classification_refs": [
-        "AGENTS.md",
-        "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
-      ],
-      "execution": {
-        "stages": [
-          "development"
-        ],
-        "trigger": "Once for this changed public source inventory; rerun only for changed relevant entry/loader/contracts or unresolved failure",
-        "release_state": "NOT_APPLICABLE",
-        "debug_state": "NOT_APPLICABLE",
-        "actual_enabled": "ON_WHEN_INVOKED",
-        "control": "Explicit selected unittest or the actual method body with its required imports and disposable fixture; no replacement/mock loader or installed-science claim."
-      },
-      "on_failure": "Refuse cleanup completion / report failed contract; no repin, fallback or private source alteration",
-      "affected_by": [
-        "relevant source paths/selectors/loader/test bytes",
-        "consumer or private selection changed"
-      ],
-      "evidence": [
-        "shared_generator/engine/tests/test_terrain_reference_integration.py#TerrainReferenceIntegrationTests.test_launch_source_closure_contains_all_selected_engine_code"
-      ],
-      "qualification_scope": "The renamed disposable fixture preserves the full assertion body. Executing this method requires the original diadem_launch_gate/diadem_safety context absent from the public checkout; lack of execution is not an OFF state."
-    },
-    {
       "id": "atlas.dev.python-focused-lint",
       "purpose": "Reject newly introduced undefined names, unused locals and ambiguous zip strictness in changed Python modules, without treating inherited findings as new failures.",
       "module": "Changed Python source and tests",
@@ -1105,8 +883,7 @@
       "evidence": [
         "tools/verify_candidate.py",
         "tests/test_development_tools.py",
-        "tectonics/tests/integration/test_digest_line_endings.py",
-        "shared_generator/engine/tests/test_terrain_reference_integration.py"
+        "tectonics/tests/integration/test_digest_line_endings.py"
       ]
     },
     {

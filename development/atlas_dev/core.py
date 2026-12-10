@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MAX_FILE = 8 * 1024 * 1024
 MAX_TOTAL = 128 * 1024 * 1024
 MAX_FILES = 5000
-SOURCE_ROOTS = ("development", "tools", "tests", "shared_generator/engine")
+SOURCE_ROOTS = ("development", "tools", "tests")
 SUFFIXES = {".py", ".json", ".md", ".txt", ".toml", ".yaml", ".yml"}
 
 

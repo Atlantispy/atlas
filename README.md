@@ -6,7 +6,7 @@ Atlas is intended to become a **world-agnostic generator**, developed primarily 
 
 **OpenAI's ChatGPT/Codex and Anthropic's Claude Code do the coding under the project owner's direction.** The owner supplies the worldbuilding requirements, decisions and feedback; AI assistants write the code and carry out much of the technical testing. Vibe-coding describes the development process, not a substitute for source review, reproducible tests or independent scientific validation.
 
-**Current status: experimental.** This branch holds the native [tectonics package](tectonics/README.md) (physical methods, seeded initial worlds, coupled-process integration and the interval chain), the retained [shared generator](shared_generator/engine/) builders and a runnable public component-development package. Tectonics is the one category under active development here; the earlier wider generator that connected all 18 categories was retired from this branch (#111), and the other 17 are [planned modules](docs/MODULE_SCOPES.md). Atlas is not yet a complete, independently validated world generator. Mountain and wider terrain realism remain unaccepted.
+**Current status: experimental.** This branch holds the native [tectonics package](tectonics/README.md) (physical methods, seeded initial worlds, coupled-process integration and the interval chain) and a runnable public component-development package. Tectonics is the one category under active development here; the earlier wider generator that connected all 18 categories was retired from this branch (#111), and the other 17 are [planned modules](docs/MODULE_SCOPES.md). Atlas is not yet a complete, independently validated world generator. Mountain and wider terrain realism remain unaccepted.
 
 [Product and scale](#product-and-scale-contract) · [Current capabilities](#current-capabilities) · [How it works](#how-atlas-works) · [Current state](docs/CURRENT_STATE.md#current-delivery-and-acceptance) · [Outputs](#what-atlas-produces) · [Try it](#try-the-public-development-package) · [Roadmap](#development-direction)
 
@@ -43,8 +43,8 @@ separate: generated fine detail is valid worldbuilding but not measured accuracy
 
 | Scope | Source-defined size or limit | Do not infer |
 | --- | --- | --- |
-| Retained Diadem 100 m terrain interface | **18,600 × 22,000 = 409,200,000 cells** over a **2,200 × 1,860 km** rectangle. A single raw float32 field is **1,636,800,000 bytes (1.52 GiB)**. | Land/active area, a whole-pipeline RAM estimate or a completed world-scale simulation. |
-| Existing Diadem 10 m local workflows | Selected footprints; retained local recipes still declare **100 m effective terrain resolution**. | A permanent 10 m product limit, new 10 m evidence, or a ban on feasible 1 m output. |
+| Archived Diadem 100 m terrain interface | **18,600 × 22,000 = 409,200,000 cells** over a **2,200 × 1,860 km** rectangle. A single raw float32 field is **1,636,800,000 bytes (1.52 GiB)**. | Land/active area, a whole-pipeline RAM estimate or a completed world-scale simulation. |
+| Historical Diadem 10 m local workflows | Selected footprints; archived local recipes declare **100 m effective terrain resolution**. | A permanent 10 m product limit, new 10 m evidence, or a ban on feasible 1 m output. |
 
 The contract links each bound to source, uses the Diadem rectangle as an example
 (including hypothetical 1 m coverage), and separates **observed limits**, **derived
@@ -53,7 +53,7 @@ is documentation, not runnable configuration.
 
 The product is a coherent route through appropriate scientific producers,
 execution infrastructure and spatial delivery machinery—not whichever directory
-has the highest revision. The retained shared builders consume existing terrain
+has the highest revision. The archived shared builders consumed existing terrain
 and water inputs; the tectonics package does not yet supply a proven
 world-scale replacement. The production connection and its remaining work are tracked in
 [current state](docs/CURRENT_STATE.md). World generalisation and eventual planetary geometry,
@@ -63,11 +63,11 @@ and physical horizons must be specified before a production-size run. This contr
 
 ## Current capabilities
 
-Atlas's planned scope spans 18 modelling categories, from plate tectonics to natural hazards. This branch develops one of them actively and retains a few older builders:
+Atlas's planned scope spans 18 modelling categories, from plate tectonics to natural hazards. Tectonics is the only category under active development on this branch.
 
 - **Tectonics (active development).** The [tectonics package](tectonics/README.md) supplies the W01–W12 physical methods, seeded initial worlds, [coupled-process integration](tectonics/docs/how-it-works/06-physical-integration.md) and the IV interval chain. It is not yet a completed evolving planet.
 - **Shared runtime support.** The [`atlas-shared`](shared/) package supplies exact arithmetic, compressed byte frames, run layout, save points and resource gates used by the tectonics package and tools.
-- **Retained Diadem builders.** [`shared_generator/engine/`](shared_generator/engine/) still ships the stage 6c terrain builders (100 m and 10 m), the stage 6d population and species builders, a hydrology regeneration pilot and the analytical exports. They are a separate route that the tectonics package does not import, and they are not under active development here.
+- **Historical Diadem builders.** The [retirement register](docs/RETIRED.md) identifies the sources for stage 6c terrain, stage 6d population and species, the hydrology pilot and analytical exports.
 
 The other categories are planned modules; the [module scopes](docs/MODULE_SCOPES.md) set out their connected completion. The earlier R26–R31 wider generator, which registered 32 operations across all 18 categories, and the native R1–R5 terrain route were retired from this branch (#111); their final tree is [`engineering/` at 6104f852](https://github.com/Atlantispy/atlas/tree/6104f852504beb32a2fa7d41397d11a714fb406b/engineering).
 
@@ -102,7 +102,7 @@ The code produces several output families rather than just a rendered map:
 
 - **Tectonics interval products:** the IV interval chain, prepared with `tools/atlas.py prepare-run` (see [saved runs](#saved-runs)), writes interval reports, adopted state and completed geometry queries under each run's save directory. The chain currently builds only its fixed regression world (three plates on a 10 m sphere); user-specified seeded worlds are tracked in [#114](https://github.com/Atlantispy/atlas/issues/114).
 - **Checkpoints and restart state:** the tectonics [`CompactRestartStore`](tectonics/src/atlas_tectonics/_private/codecs/compact_restart_store.py) and [`IntervalStoreSet`](tectonics/src/atlas_tectonics/_private/codecs/interval_store_set.py) keep restartable state as Blosc2-compressed (zstd) arrays.
-- **Retained Diadem builder products:** the stage 6c builders in [`shared_generator/engine/`](shared_generator/engine/) produce 100 m and 10 m terrain products, and the stage 6d builders population and species census products. [Analytical exports](shared_generator/engine/export_analytical_tables.py) derive Parquet and CSV from their database tables. These are separate retained workflows, not outputs of the small public demonstration.
+- **Historical Diadem products.** The [archived builders](docs/RETIRED.md) produced 100 m and 10 m terrain, population and species census products, and Parquet and CSV exports.
 
 The public repository does **not** ship a finished Diadem world or its large generated datasets. It is a source and development repository, not a ready-made world download.
 
@@ -132,7 +132,6 @@ Bootstrap refuses an existing environment rather than overwriting it. Changes to
 
 | Location | Purpose |
 | --- | --- |
-| [`shared_generator/engine/`](shared_generator/engine/) | Retained shared generator builders, contracts, validators and export tools. |
 | [`shared/`](shared/) | `atlas-shared` runtime support (exact arithmetic, compressed frames, run layout, save points, resource gates), required by the tectonics package, tools and CI. |
 | [`development/`](development/) | Public development package, environment/profile declarations and small fixtures. |
 | [`tectonics/`](tectonics/README.md) | Native tectonics package: usage, commands and navigation to scientific methods, tests, tools and cases (historical [archived evidence at `1542b8d7`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence)). |

@@ -204,6 +204,7 @@ class EnvironmentAndCommandTests(unittest.TestCase):
         self.assertEqual(after, before)
         result = json.loads(output.getvalue())
         self.assertIn("native-r5-continuation", result["unavailable_routes"])
+        self.assertNotIn("shared-generator-world", result["unavailable_routes"])
         self.assertEqual(result["environment_policy"]["third_party_requirements"], [])
 
     def test_captured_package_execution_is_verified(self):

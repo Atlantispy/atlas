@@ -87,10 +87,10 @@ be discarded merely to make a workflow appear fully generative.
 
 ### Roles, not a choice of one directory
 
-- **Spatial processing/delivery candidates:** `shared_generator/engine` contains
-  the retained raster, database, analytical and export workflows. Its Stage 6C
+- **Spatial processing/delivery candidates:** `shared_generator/engine`, [retired from this branch in #120](RETIRED.md),
+  contained the raster, database, analytical and export workflows. Its Stage 6C
   builder consumes an existing terrain authority, hydrology and registry; it is
-  not itself a from-scratch terrain constructor. **Observed:** [builder](../shared_generator/engine/build_stage6c_100m.py).
+  not itself a from-scratch terrain constructor. **Observed:** [builder](https://github.com/Atlantispy/atlas/blob/3ed5dd95b20150553528d9e83c0520b7617652df/shared_generator/engine/build_stage6c_100m.py).
 - **Scientific producer/reference candidates:** the retained heterogeneous models,
   including small reference/experimental routes, array-based components and the R31
   orchestration entry point, were retired from this branch in #111 and remain in
@@ -133,8 +133,8 @@ Private locations and data belong in private manifests, not this public document
 
 Existing mechanisms are starting points, not a claim that all fields above are
 already combined in one release manifest: [snapshot context and ports](../tectonics/tools/run/w12_snapshot.py),
-[relative source catalogue](../shared_generator/engine/source_catalogue.py),
-[terrain generation identity](../shared_generator/engine/stage6c_terrain_authority.py).
+[relative source catalogue](https://github.com/Atlantispy/atlas/blob/3ed5dd95b20150553528d9e83c0520b7617652df/shared_generator/engine/source_catalogue.py),
+[terrain generation identity](https://github.com/Atlantispy/atlas/blob/3ed5dd95b20150553528d9e83c0520b7617652df/shared_generator/engine/stage6c_terrain_authority.py).
 
 ### Output contract
 
@@ -181,8 +181,8 @@ to the coarser state. Distinguish physically simulated detail, constrained proce
 detail and simple interpolation. Interpolation alone is not new physical information.
 Retained local Diadem recipes themselves declare `effective_resolution_m=100.0`
 while producing 10 m cells:
-[Stage 6C5](../shared_generator/engine/build_stage6c5_10m.py) and
-[Stage 6C5R](../shared_generator/engine/build_stage6c5r_physical_10m.py).
+[Stage 6C5](https://github.com/Atlantispy/atlas/blob/3ed5dd95b20150553528d9e83c0520b7617652df/shared_generator/engine/build_stage6c5_10m.py) and
+[Stage 6C5R](https://github.com/Atlantispy/atlas/blob/3ed5dd95b20150553528d9e83c0520b7617652df/shared_generator/engine/build_stage6c5r_physical_10m.py).
 
 ### Resolution follows coverage, purpose and budget
 
@@ -241,9 +241,9 @@ columns**, float32, with transform `(0.1, 0, 0, 0, 0.1, 0)` in local kilometres.
 The source stack declares `LOCAL_CARTESIAN_KM_NO_EPSG`; map north is decreasing Y,
 not a guessed EPSG coordinate system. These are existing Diadem interface expectations,
 not generic Atlas dimensions or fresh validation of the absent live terrain. Sources:
-[authority constants](../shared_generator/engine/stage6c_terrain_authority.py),
-[source-stack frame](../shared_generator/engine/stage6c_source_stack.py),
-[builder grid note](../shared_generator/engine/build_stage6c_100m.py).
+[authority constants](https://github.com/Atlantispy/atlas/blob/3ed5dd95b20150553528d9e83c0520b7617652df/shared_generator/engine/stage6c_terrain_authority.py),
+[source-stack frame](https://github.com/Atlantispy/atlas/blob/3ed5dd95b20150553528d9e83c0520b7617652df/shared_generator/engine/stage6c_source_stack.py),
+[builder grid note](https://github.com/Atlantispy/atlas/blob/3ed5dd95b20150553528d9e83c0520b7617652df/shared_generator/engine/build_stage6c_100m.py).
 
 **Derived:** the rectangular frame is **2,200 km × 1,860 km**, or **4,092,000 km²**.
 This is not the Diadem's land area, political area, active-cell count or ecological
@@ -392,8 +392,8 @@ allowance** and 1,200-cell analysis blocks; its comment excludes other process
 memory. Stage 6C5R uses **512 MiB per-site admission estimates** and explicitly says
 these are not a process RAM cap. Their existence does not establish an Atlas-wide
 1 GiB or 512 MiB working set. Sources:
-[Stage 6C constants](../shared_generator/engine/build_stage6c_100m.py),
-[Stage 6C5R constants](../shared_generator/engine/build_stage6c5r_physical_10m.py).
+[Stage 6C constants](https://github.com/Atlantispy/atlas/blob/3ed5dd95b20150553528d9e83c0520b7617652df/shared_generator/engine/build_stage6c_100m.py),
+[Stage 6C5R constants](https://github.com/Atlantispy/atlas/blob/3ed5dd95b20150553528d9e83c0520b7617652df/shared_generator/engine/build_stage6c5r_physical_10m.py).
 
 The 409.2-million-cell Diadem example makes dense per-cell Python object histories
 unsuitable as an unexamined production assumption, especially as requested coverage
