@@ -261,7 +261,6 @@ class FixtureRoutes(unittest.TestCase):
         self.assertEqual(trace_moment_width(odd), Q(1, 10**24)*Q(0.3)**2)    # exact for binary64 inputs
 
     def test_the_fixture_keeps_its_bounds_and_derived_sources(self):
-        from atlas_tectonics._private.integration import plan_preparation
         from atlas_tectonics._private.integration.heat import original_continuation  # derives at import
         # funding_transfer rewrites by plain str.replace, so its forwarding must be seen in the derived text.
         derived = original_continuation._DERIVED_TEXT
