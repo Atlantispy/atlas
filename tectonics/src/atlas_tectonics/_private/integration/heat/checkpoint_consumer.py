@@ -52,6 +52,17 @@ def _projected(meta):
     return rule
 
 
+def _in_bounds(ar, projected, e, c, t, low, high):
+    """One cell: exact stock within c*[low, high]; stored temperature by the snapshot's rule."""
+    bottom, top = ar.op('multiply', c, low), ar.op('multiply', c, high)
+    if ar.less(e, bottom) or ar.less(top, e):
+        return False
+    if projected:
+        return PUBLIC.enclosed(t, c, bottom, top, ar.public)
+    stored = ar.decode(float(t))
+    return not ar.less(stored, low) and not ar.less(high, stored)
+
+
 def _equations(ar, meta, geometry, arrays, plan, dt):
     n = len(geometry._cells)
     old, cap, source = [ar.decoded_array(arrays[name].tolist(), n)
@@ -109,10 +120,7 @@ def _equations(ar, meta, geometry, arrays, plan, dt):
         high = value if ar.less(high, value) else high
     projected = _projected(meta)
     for e, c, t in zip(new, cap, temperature, strict=True):
-        bottom, top = ar.op('multiply', c, low), ar.op('multiply', c, high)
-        public = (PUBLIC.enclosed(t, c, bottom, top, ar.public) if projected else
-                  not ar.less(ar.decode(float(t)), low) and not ar.less(high, ar.decode(float(t))))
-        if ar.less(e, bottom) or ar.less(top, e) or not public:
+        if not _in_bounds(ar, projected, e, c, t, low, high):
             raise ValueError('Stored exact/public heat leaves original loaded bounds')
     for at in range(n):
         retained = ar.op('subtract', ar.op('add', ar.op('subtract', new[at], old[at]), outward_cells[1][at]), source[at])

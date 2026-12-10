@@ -98,6 +98,16 @@ class SnapshotRuleTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 CC._projected(meta)
 
+    def test_plateau_cell_by_rule(self):
+        # aiv343 cell 422 at the exact lower bound: r1 (strict) refuses its stored E/C, r2 (projected) accepts it.
+        ar = _owner(1)
+        e, c = G.mpq(Q(15559.566813180927)), G.mpq(Q(12447.653450544753))
+        low, t = e/c, 15559.566813180927/12447.653450544753
+        self.assertLess(Q(t), Q(15559.566813180927)/Q(12447.653450544753))
+        self.assertFalse(CC._in_bounds(ar, False, e, c, t, low, low*2))
+        self.assertTrue(CC._in_bounds(ar, True, e, c, t, low, low*2))
+        self.assertFalse(CC._in_bounds(ar, True, e - G.mpq(Q(1, 10**80)), c, t, low, low*2))
+
 
 if __name__ == '__main__':
     unittest.main()
