@@ -413,6 +413,7 @@ WORKERS_SITE = 'atlas_tectonics/_private/integration/fresh_interval_driver.py'  
 LIMITS_PROBE = ('import json\nfrom atlas_tectonics._private.integration import run_prepared_restart as R\n'
                 'print(json.dumps({k: R.COMPACT_STORE_LIMITS[k] for k in ("max_store_bytes", "max_staging_bytes")}))')
 OWNED = ('adopted-', 'reader-verdict-')  # leftovers of these names are never moved: a person decides
+# Keep in sync with tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py (INTERFACE_LOG).
 INTERFACE_LOG = {'magic': b'ATEIF01\n', 'commit_magic': b'ATEICMT\n', 'max_binding': 32768, 'max_payload': 1 << 20}
 SAVE_TRIES, SAVE_WAIT_SECONDS = 150, .2     # 30 s: any open handle on the journal refuses the replace (WinError 5)
 REPARSE = stat.FILE_ATTRIBUTE_REPARSE_POINT
@@ -579,7 +580,7 @@ else:
 
 
 def _verified_grown_interface_log(sp, path, was, size_now):
-    """Verify an append-only .interfaces.log kept exact commit alignment at `was` and scans cleanly to EOF."""
+    """Verify an append-only .interfaces.log kept exact commit alignment at both `was` and `size_now`."""
     if was < 0 or size_now <= was:
         return None
     log = sp.FramedLog(path, **INTERFACE_LOG)
@@ -588,15 +589,16 @@ def _verified_grown_interface_log(sp, path, was, size_now):
         with open(plain, 'rb') as stream:
             if os.fstat(stream.fileno()).st_size != size_now:
                 return None
-            offset, start, digests = log._scan(stream, was, index=False)
-            if offset != was or start != was or digests or log.truncated_tail_bytes != 0:
-                return None
-        entry_count, scanned_bytes, tail_bytes = sp.FramedLog.scan_entries(plain, **INTERFACE_LOG)
+            for limit in (was, size_now):
+                stream.seek(0)
+                scan_log = sp.FramedLog(plain, **INTERFACE_LOG)
+                offset, start, digests = scan_log._scan(stream, limit, index=False)
+                if offset != limit or start != limit or digests or scan_log.truncated_tail_bytes != 0:
+                    return None
+                entries = scan_log.entry_count
     except (sp.SavePointCorrupt, sp.SavePointRefused, OSError):
         return None
-    if scanned_bytes != size_now:
-        return None
-    return {'was': was, 'now': size_now, 'entries': entry_count, 'truncated_tail_bytes': tail_bytes}
+    return {'was': was, 'now': size_now, 'entries': entries, 'truncated_tail_bytes': 0}
 
 
 def _long_abspath(path):

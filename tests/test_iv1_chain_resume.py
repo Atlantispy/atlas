@@ -2136,7 +2136,7 @@ class ChainRestartTests(unittest.TestCase):
             self.assertNotEqual(str(alias_root), str(long_root))
 
     def test_grown_interface_log_in_settle_and_negative_controls(self):
-        if_spec = dict(magic=b'ATEIF01\n', commit_magic=b'ATEICMT\n', max_binding=32768, max_payload=1 << 20)
+        if_spec = dict(iv1_chain.INTERFACE_LOG)
         q_spec = dict(magic=b'ATEQR01\n', commit_magic=b'ATEQCMT\n', max_binding=32768, max_payload=1 << 20)
 
         def append_entry(path: Path, spec: dict, tag: str) -> int:
@@ -2291,6 +2291,32 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(rc_ua, 1)
         self.assertEqual(out_ua['status'], 'STOPPED')
         self.assertIn('shared.interfaces.log', out_ua['stop'])
+
+        # 3f) Partial-header / truncated tail after committed prefix (e.g. committed_prefix + b'A') -> refuses
+        neg_if.write_bytes(neg_orig_if + b'A')
+        _, rc_tail, out_tail = _stage_and_run_inprocess(
+            env_neg, journal_path=j_neg_path, config_ref=cfg_neg, earlier_pkg=earlier_neg,
+            earliest_step='9-interval2-producer',
+            keeps={'queries': (True, 'moving interfaces unchanged')},
+        )
+        self.assertEqual(rc_tail, 1)
+        self.assertEqual(out_tail['status'], 'STOPPED')
+        self.assertIn('shared.interfaces.log', out_tail['stop'])
+
+        # 3g) Complete valid frame appended after committed prefix without trailing ATEICMT\n commit -> refuses
+        neg_if.write_bytes(neg_orig_if)
+        append_entry(neg_if, if_spec, 'step9-missing-commit')
+        neg_if.write_bytes(neg_if.read_bytes()[:-SP.COMMIT.size])
+        self.assertGreater(neg_if.stat().st_size, neg_was_if)
+        _, rc_nc, out_nc = _stage_and_run_inprocess(
+            env_neg, journal_path=j_neg_path, config_ref=cfg_neg, earlier_pkg=earlier_neg,
+            earliest_step='9-interval2-producer',
+            keeps={'queries': (True, 'moving interfaces unchanged')},
+        )
+        self.assertEqual(rc_nc, 1)
+        self.assertEqual(out_nc['status'], 'STOPPED')
+        self.assertIn('shared.interfaces.log', out_nc['stop'])
+
         self.assertGreater(was_q, 0)
         self.assertEqual(len(orig_if_bytes), was_if)
         self.assertEqual(len(orig_q_bytes), was_q)
