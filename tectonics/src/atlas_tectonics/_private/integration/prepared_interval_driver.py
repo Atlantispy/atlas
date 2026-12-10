@@ -471,6 +471,8 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
                 max_partition_components=MAX_PARTITION_COMPONENTS,
                 cancel=D._Cancel(guard.check), before_advance=before_advance, completed_observer=completed,
                 endpoint_checkpoints=query_checkpoints,
+                # Only the fresh-lineage joined source takes end_mesh_scope (unmonitored end mesh).
+                **({'end_mesh_scope': end_mesh_scope} if ordinary else {}),
                 ale_parallel=InterfaceParallelPolicy(**selected_ale,
                     profile_path=str(profile_path)), **options)
         finally:
@@ -497,7 +499,7 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
         component_return_counts='exclude joined ALE compute',
         cancellation='guard checks at scope boundaries; external guardian unchanged')
     with geometry_observer.observe(guard, stages, ticks, joined=joined,
-            geometry=G.enclose_differential_ale), threadpool_limits(1):
+            geometry=G.enclose_differential_ale) as end_mesh_scope, threadpool_limits(1):
         record['selector_gate_before_advance'] = selector_gate(PF)
         save()
         with ExitStack() as ref_stack:
