@@ -17,6 +17,7 @@ from fractions import Fraction as Q
 from atlas_tectonics.integration.geometry import differential_trace as T
 from atlas_tectonics.integration.coupling import regional_driving as R
 from atlas_tectonics.integration.geometry import volume as V
+from atlas_tectonics._private.integration.coupling.initial_pressure_force import trace_moment_width
 
 
 def interval_predictor(case, *, network, current, prototype, forcing, exterior, prepared, pressure,
@@ -28,19 +29,20 @@ def interval_predictor(case, *, network, current, prototype, forcing, exterior, 
     interval's own predeclared stream allowance, as for the final trace.
     """
     budget = case['budget']
+    moment_width = trace_moment_width(case['native'])
 
     def predictor_trace(interval, partition, stream_width):
         """The predictor's trace; its inputs are retained first and a refusal keeps its query."""
         from atlas_tectonics._private.integration.runtime_continuation_control import _retain_trace_failure, _retain_trace_inputs
         _retain_trace_inputs(None, partition,
             case['volume_map'], dict(plate_ids=list(plates), endpoint=None, open_side='z0',
-            max_moment_width=V._encoded(Q(1, 10**24)), max_volume_width=V._encoded(Q(stream_width)), max_leaves=64,
+            max_moment_width=V._encoded(moment_width), max_volume_width=V._encoded(Q(stream_width)), max_leaves=64,
             interval_predictor=True), budget, name='predictor-trace-inputs',
             scope='inputs of a same-parent interval-predictor trace over one candidate interval')
         try:
             return T.PreparedDifferentialTrace(prototype, case['volume_map'], interval,
                 V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget), network=network, plate_ids=plates,
-                endpoint=None, open_side='z0', max_moment_width=Q(1, 10**24),
+                endpoint=None, open_side='z0', max_moment_width=moment_width,
                 max_volume_width=stream_width, max_leaves=64, component_partition=partition,
                 interval_predictor=True, force_geometry=current, budget=budget)
         except Exception as error:

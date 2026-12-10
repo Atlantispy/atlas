@@ -257,6 +257,19 @@ class FixtureRoutes(unittest.TestCase):
         odd = SimpleNamespace(radius_m=Q(100.0), top_depth_m=Q(0.1), bottom_depth_m=Q(30.1))
         self.assertIs(type(pressure_torque_width_n_m(odd)), Q)    # exact even for binary64 inputs
 
+    def test_trace_moment_width_scales_with_the_smallest_cell_face(self):
+        from types import SimpleNamespace
+        from atlas_tectonics._private.integration.coupling.initial_pressure_force import trace_moment_width
+        for (lengths, cells), width in ((((1, 1, 1), (2, 2, 2)), Q(1, 10**24)), (((1.0, 1.0, 1.0), (2, 2, 2)), Q(1, 10**24)),
+                                        (((10.0, 10.0, 10.0), (2, 2, 2)), Q(1, 10**22)),
+                                        (((8.0, 12.0, 10.0), (4, 2, 2)), Q(4, 10**23)),
+                                        (((10.0, 10.0, 10.0), (4, 4, 4)), Q(1, 4*10**22)),
+                                        (((637100.0, 637100.0, 637100.0), (2, 2, 2)), Q(40589641, 10**20))):
+            with self.subTest(lengths=lengths, cells=cells):
+                self.assertEqual(trace_moment_width(SimpleNamespace(lengths_m=lengths, cells=cells)), width)
+        odd = SimpleNamespace(lengths_m=(0.3, 0.3, 0.3), cells=(2, 2, 2))
+        self.assertEqual(trace_moment_width(odd), Q(1, 10**24)*Q(0.3)**2)    # exact for binary64 inputs
+
     def test_the_fixture_keeps_its_bounds_and_derived_sources(self):
         from atlas_tectonics._private.integration import plan_preparation
         from atlas_tectonics._private.integration.heat import original_continuation  # derives at import
@@ -267,6 +280,11 @@ class FixtureRoutes(unittest.TestCase):
         self.assertEqual([derived.count(text) for text in ('_runtime_funding_transfer=_funding_transfer',
             'for_workflow(workflow)', 'max_leaves=pressure_max_leaves', 'max_torque_width_n_m=torque_width')],
             [2, 1, 1, 1])
+        self.assertEqual([derived.count(text) for text in ('max_moment_width=moment_width',
+            'max_moment_width=V._encoded(moment_width)', 'Q(1, 10**24)')], [1, 1, 0])
+        from atlas_tectonics._private.integration.heat import fresh_joined_control, prepared_joined_control
+        for joined in (fresh_joined_control, prepared_joined_control):
+            self.assertEqual(joined._DERIVED_TEXT.count("max_moment_width=trace_moment_width(case['native'])"), 1)
         from atlas_tectonics._private.integration import funding_transfer, runtime_continuation_control
         from pathlib import Path
         before_limits = funding_transfer.continuation_control_source(Path(runtime_continuation_control.__file__).read_text())
@@ -275,6 +293,8 @@ class FixtureRoutes(unittest.TestCase):
             self.assertNotIn('force_control', case)
             self.assertNotIn('max_thermal_span_m', case)
             self.assertEqual(case['reservoirs'][0].depth_m, Q(1, 4))
+            from atlas_tectonics._private.integration.coupling.initial_pressure_force import trace_moment_width
+            self.assertEqual(trace_moment_width(case['native']), Q(1, 10**24))    # legacy R=10 width unchanged
             # The identities the fresh reader rebuilds, as origin/remake f3649994 gives them.
             self.assertEqual(DRIVER.preparation_ids(case, None), {
                 'owner': 'fbef693d077484e54163acb1cb14c01eedbff9262e95b39d6c6168776ab40678', 'spatial_owner': None,

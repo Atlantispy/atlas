@@ -36,6 +36,17 @@ def pressure_torque_width_n_m(layer):
     """
     return Q(1, 4)*(layer.radius_m-layer.top_depth_m)**2*(layer.bottom_depth_m-layer.top_depth_m)**2/900
 
+
+def trace_moment_width(native):
+    """Q2 trace moment width scaled by the smallest native cell face area (#114, post-ALE item 1).
+
+    Enclosure rounding and pose error grow with face area. The legacy 1 m, 2x2x2 box
+    (1/4 m2 faces) keeps exactly 1e-24.
+    """
+    # shortcut: moving trace keeps the legacy 1 s reference time; revisit as a scientific decision if a future world uses longer dt
+    edges = tuple(Q(length)/n for length, n in zip(native.lengths_m, native.cells, strict=True))
+    return Q(1, 10**24)*min(edges[0]*edges[1], edges[0]*edges[2], edges[1]*edges[2])*4
+
 def check_initial_pressure_force(test, case, current, partition, spatial_state, *, prepared_control=None,
                                  force_control=ORIGINAL_CONTROL, pressure_max_leaves=4096,
                                  initial_trace_max_leaves=64):
@@ -90,7 +101,7 @@ def check_initial_pressure_force(test, case, current, partition, spatial_state, 
         basis, global_basis = force_control.basis(sphere.network, plates)
         with T.PreparedDifferentialTrace(prototype, case['volume_map'], current, layer,
                 network=sphere.network, plate_ids=plates, endpoint='current', open_side='z0',
-                max_moment_width=Q(1, 10**24), max_volume_width=0,
+                max_moment_width=trace_moment_width(native), max_volume_width=0,
                 max_leaves=initial_trace_max_leaves, budget=budget,
                 component_partition=partition) as trace, \
              T.DifferentialPlateBoundaryLift(sphere.network, prototype, case['volume_map'], trace,

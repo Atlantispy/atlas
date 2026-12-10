@@ -52,8 +52,8 @@ _EDITS = (
      "                 max_volume_width=V._encoded(Q(0)), max_leaves=64), budget)\n",
      "                 max_volume_width=V._encoded(Q(0)), max_leaves=current_trace_max_leaves), budget)\n"),
     ('current-trace-work-ceiling',
-     "                max_moment_width=Q(1, 10**24), max_volume_width=0, max_leaves=64,\n",
-     "                max_moment_width=Q(1, 10**24), max_volume_width=0, max_leaves=current_trace_max_leaves,\n"),
+     "                max_moment_width=moment_width, max_volume_width=0, max_leaves=64,\n",
+     "                max_moment_width=moment_width, max_volume_width=0, max_leaves=current_trace_max_leaves,\n"),
 )
 
 

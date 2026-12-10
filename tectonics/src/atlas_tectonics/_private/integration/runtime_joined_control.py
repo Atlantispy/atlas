@@ -17,6 +17,7 @@ import os
 import numpy as np
 
 from atlas_tectonics._fixtures.tests.i04_differential_modes import ORIGINAL_CONTROL
+from atlas_tectonics._private.integration.coupling.initial_pressure_force import trace_moment_width
 
 
 from atlas_tectonics.integration.geometry import differential_geometry as G
@@ -334,7 +335,7 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
         try:
             with T.PreparedDifferentialTrace(original_trace._native, case['volume_map'], interval,
                     V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget), network=network, plate_ids=original_trace._plate_ids,
-                    endpoint=None, open_side='z0', max_moment_width=Q(1, 10**24),
+                    endpoint=None, open_side='z0', max_moment_width=trace_moment_width(case['native']),
                     max_volume_width=width, max_leaves=final_trace_max_leaves,
                     component_partition=partition, budget=budget) as final_trace:
                 solution = iteration.certify(proposal, final_trace, bounds,

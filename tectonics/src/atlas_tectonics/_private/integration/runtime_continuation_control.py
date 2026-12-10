@@ -19,7 +19,7 @@ from atlas_tectonics.integration.coupling import driving as D
 from atlas_tectonics.integration.coupling import regional_driving as R
 
 from atlas_tectonics.integration.geometry import volume as V
-from atlas_tectonics._private.integration.coupling.initial_pressure_force import pressure_torque_width_n_m
+from atlas_tectonics._private.integration.coupling.initial_pressure_force import pressure_torque_width_n_m, trace_moment_width
 
 from atlas_tectonics.integration.geometry import wall_measures as W
 
@@ -174,13 +174,14 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
         exterior = D.balance(network, forcing, prepared=prepared,
             parent_state_id=state.result_id, interval=interval)
         basis, global_basis = force_control.basis(network, plates)
+        moment_width = trace_moment_width(native)
         _retain_trace_inputs(before['intervals']+1, partition, case['volume_map'],
-            dict(plate_ids=list(plates), endpoint='current', open_side='z0', max_moment_width=V._encoded(Q(1, 10**24)),
+            dict(plate_ids=list(plates), endpoint='current', open_side='z0', max_moment_width=V._encoded(moment_width),
                  max_volume_width=V._encoded(Q(0)), max_leaves=64), budget)
         with _current_trace(before['intervals']+1, prototype, case['volume_map'], current,
                 layer, network=network,
                 plate_ids=plates, endpoint='current', open_side='z0',
-                max_moment_width=Q(1, 10**24), max_volume_width=0, max_leaves=64,
+                max_moment_width=moment_width, max_volume_width=0, max_leaves=64,
                 component_partition=partition, budget=budget) as trace, \
              T.DifferentialPlateBoundaryLift(network, prototype, case['volume_map'], trace,
                 boundary.boundary_id, angular_rate_basis=basis,
