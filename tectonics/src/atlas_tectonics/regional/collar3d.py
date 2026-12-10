@@ -237,8 +237,11 @@ class PreparedRegionalCollar3D:
                 m.density_kg_m3*m.heat_capacity_j_kg_k, m.conductivity_w_m_k, budget=budget)
             embedding = volume_map.record()['embedding']
             rational = lambda value: Fraction(int(value[0]), int(value[1]))
-            self._basis = np.asarray([[float(rational(v)) for v in row] for row in embedding['basis']])
-            self._origin = np.asarray([float(rational(v)) for v in embedding['origin_global_m']])
+            # Exact rational origin, basis and spacing for cell_geometries/box_geometry; floats below can round.
+            self._exact = (tuple(rational(v) for v in embedding['origin_global_m']),
+                           tuple(tuple(rational(v) for v in row) for row in embedding['basis']), spacing)
+            self._basis = np.asarray([[float(v) for v in row] for row in self._exact[1]])
+            self._origin = np.asarray([float(v) for v in self._exact[0]])
             self._spacing = tuple(float(h) for h in spacing)
             self._definition = dict(schema='atlas.regional-collar-plan.v1', native_plan_id=native.plan_id,
                 volume_map_id=volume_map.volume_map_id, embedding=embedding,
@@ -287,24 +290,17 @@ class PreparedRegionalCollar3D:
     def cell_geometries(self):
         """Exact boxes for a source owner's real full-cell coverage/debit proof."""
         with self._budget.reserve(65536+4096*math.prod(self.cells), category='regional-collar-cell-geometry'):
-            origin, basis, spacing = self._embedding()
+            origin, basis, spacing = self._exact
             return tuple(CartesianCell(tuple((i-a)*h for i, a, h in zip(index, self._lower, spacing)),
                 tuple((i-a+1)*h for i, a, h in zip(index, self._lower, spacing)),
                 origin_m=origin, basis=basis, budget=self._budget) for index in np.ndindex(self.cells))
 
     def box_geometry(self):
         """The whole collar box: exactly the union of cell_geometries()."""
-        origin, basis, spacing = self._embedding()
+        origin, basis, spacing = self._exact
         return CartesianCell(tuple(-a*h for a, h in zip(self._lower, spacing)),
             tuple((n-a)*h for n, a, h in zip(self.cells, self._lower, spacing)),
             origin_m=origin, basis=basis, budget=self._budget)
-
-    def _embedding(self):
-        embedding = self._map.record()['embedding']
-        q = lambda v: Fraction(int(v[0]), int(v[1]))
-        return (tuple(q(v) for v in embedding['origin_global_m']),
-                tuple(tuple(q(v) for v in row) for row in embedding['basis']),
-                tuple(Fraction(v)/n for v, n in zip(self._native.lengths_m, self._native.cells)))
 
     def _exterior_bound(self, state, operator):
         if state.exterior_heat is None:
