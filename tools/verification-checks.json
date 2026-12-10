@@ -5,6 +5,108 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.runtime.settings-file",
+      "module": "shared/src/atlas_shared/execution/run_settings.py, tools/atlas.py",
+      "purpose": "Settings JSON, input pin, schema and selected path or contract are usable by the runtime dispatcher.",
+      "process": "Runtime dispatch",
+      "owner": "Atlas runtime tooling",
+      "consumers": [
+        "fresh runtime",
+        "prepared runtime"
+      ],
+      "classification": "END_CONSUMER_REQUIRED",
+      "classification_reason": "Issue #104 Wave 2 settings contract",
+      "classification_refs": [
+        "docs/DEVELOPMENT_TOOLS.md#one-settings-file-per-run-atlasrun-settingsv1"
+      ],
+      "entry_point": "load_settings",
+      "execution": {
+        "stages": [
+          "dispatch"
+        ],
+        "trigger": "Settings option supplied",
+        "release_state": "ON",
+        "debug_state": "ON",
+        "control": "tools/atlas.py run --settings"
+      },
+      "on_failure": "Report the input error and exit 2 before starting the runtime.",
+      "affected_by": [
+        "runtime option, settings schema or queue environment changes"
+      ],
+      "evidence": [
+        "tests/test_atlas_cli.py",
+        "tests/test_run_settings.py"
+      ]
+    },
+    {
+      "id": "atlas.runtime.settings-launch",
+      "module": "shared/src/atlas_shared/execution/run_settings.py, tools/atlas.py",
+      "purpose": "Heavy ticket resources survive settings resolution, small slots refuse, diagnostic_captures true adds --diagnostic-captures and false adds no capture flag, and an environment the OS refuses exits 2.",
+      "process": "Runtime dispatch",
+      "owner": "Atlas runtime tooling",
+      "consumers": [
+        "fresh runtime",
+        "prepared runtime"
+      ],
+      "classification": "END_CONSUMER_REQUIRED",
+      "classification_reason": "Issue #104 Wave 2 settings contract",
+      "classification_refs": [
+        "docs/DEVELOPMENT_TOOLS.md#one-settings-file-per-run-atlasrun-settingsv1"
+      ],
+      "entry_point": "resolve_run_settings",
+      "execution": {
+        "stages": [
+          "dispatch"
+        ],
+        "trigger": "Settings option supplied",
+        "release_state": "ON",
+        "debug_state": "ON",
+        "control": "tools/atlas.py run --settings"
+      },
+      "on_failure": "Report the input error and exit 2 before starting the runtime.",
+      "affected_by": [
+        "runtime option, settings schema or queue environment changes"
+      ],
+      "evidence": [
+        "tests/test_atlas_cli.py",
+        "tests/test_run_settings.py"
+      ]
+    },
+    {
+      "id": "atlas.runtime.settings-dispatch",
+      "module": "shared/src/atlas_shared/execution/run_settings.py, tools/atlas.py",
+      "purpose": "Only the supported runtime receives resolved settings. Ordinary target arguments and environment pass through.",
+      "process": "Runtime dispatch",
+      "owner": "Atlas runtime tooling",
+      "consumers": [
+        "fresh runtime",
+        "prepared runtime"
+      ],
+      "classification": "END_CONSUMER_REQUIRED",
+      "classification_reason": "Issue #104 Wave 2 settings contract",
+      "classification_refs": [
+        "docs/DEVELOPMENT_TOOLS.md#one-settings-file-per-run-atlasrun-settingsv1"
+      ],
+      "entry_point": "tools/atlas.py main",
+      "execution": {
+        "stages": [
+          "dispatch"
+        ],
+        "trigger": "Settings option supplied",
+        "release_state": "ON",
+        "debug_state": "ON",
+        "control": "tools/atlas.py run --settings"
+      },
+      "on_failure": "Report the input error and exit 2 before starting the runtime.",
+      "affected_by": [
+        "runtime option, settings schema or queue environment changes"
+      ],
+      "evidence": [
+        "tests/test_atlas_cli.py",
+        "tests/test_run_settings.py"
+      ]
+    },
+    {
       "module": "tools/verify_candidate.py",
       "process": "Development candidate qualification",
       "owner": "Atlas development tooling owner",

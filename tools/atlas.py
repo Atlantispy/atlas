@@ -1,6 +1,7 @@
 """Atlas: one command for the common tasks (#104).
 
     python -B tools/atlas.py run|check|report <target> [the target's own arguments]
+    python -B tools/atlas.py run --settings FILE [--settings-sha256 DIGEST] runtime fresh|prepared ...
     python -B tools/atlas.py develop [develop.py arguments]
 
 Each target is the existing tool, called unchanged with the same interpreter
@@ -44,6 +45,29 @@ IN_PROCESS = {
     ("report", "profile"): lambda argv: _profile(argv),
 }
 ALIASES = {"prepare-run": ("run", "prepare"), "profile": ("report", "profile")}
+SETTINGS_TARGETS = frozenset({("run", "runtime")})
+
+
+def _parse_outer(argv):
+    """Extract settings options before the command target, leaving its arguments opaque."""
+    words, options = [], {}
+    tokens = iter(argv)
+    for word in tokens:
+        flag, equals, value = word.partition("=")
+        if flag in ("--settings", "--settings-sha256"):
+            if not equals:
+                value = next(tokens, "")
+            if flag in options or not value or value.startswith("-"):
+                raise ValueError(f"duplicate or missing value for {flag}")
+            options[flag] = value
+            continue
+        words.append(word)
+        if len(words) == 2 or word in ("develop", *ALIASES, "-h", "--help"):
+            break
+    if options:
+        if "--settings" not in options or tuple(words) not in SETTINGS_TARGETS:
+            raise ValueError("--settings is supported on run runtime only and is required with --settings-sha256")
+    return [*words, *tokens], options
 
 
 def _prepare(argv):
@@ -92,7 +116,11 @@ def _usage():
 
 
 def main(argv=None):
-    argv = list(sys.argv[1:] if argv is None else argv)
+    try:
+        argv, options = _parse_outer(sys.argv[1:] if argv is None else argv)
+    except ValueError as error:
+        print(f"atlas.py: {error}", file=sys.stderr)
+        return 2
     if not argv or argv[0] in ("-h", "--help"):
         print(_usage())
         return 0 if argv else 2
@@ -112,7 +140,22 @@ def main(argv=None):
             return 2
         script, flags = SCRIPTS[group][target]
     # Everything after the target is the target's own, including --help.
-    return subprocess.run([sys.executable, *flags, str(ROOT / script), *rest], check=False).returncode
+    env = None
+    if options:
+        sys.path.insert(0, str(ROOT / "shared" / "src"))
+        from atlas_shared.execution.run_settings import load_settings, resolve_run_settings
+        try:
+            settings = load_settings(options["--settings"], options.get("--settings-sha256"))
+            resolved = resolve_run_settings(settings, argv=rest)
+        except (ValueError, OSError, RecursionError) as error:
+            print(f"atlas.py: {error}", file=sys.stderr)
+            return 2
+        env, rest = resolved["env"], resolved["argv"]
+    try:
+        return subprocess.run([sys.executable, *flags, str(ROOT / script), *rest], env=env, check=False).returncode
+    except ValueError as error:    # the OS refuses the environment or arguments, e.g. an embedded NUL; no child started
+        print(f"atlas.py: {error}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

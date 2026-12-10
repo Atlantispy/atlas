@@ -1,5 +1,6 @@
 """tools/atlas.py dispatches to the existing tools unchanged (#104)."""
 import contextlib
+import hashlib
 import io
 from pathlib import Path
 import subprocess
@@ -14,6 +15,41 @@ import atlas  # noqa: E402
 
 
 class AtlasCli(unittest.TestCase):
+    def test_settings_apply_only_before_runtime_target(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(atlas.subprocess, "run") as run:
+            path = Path(directory) / "settings.json"
+            path.write_text('{"schema":"atlas.run-settings.v1","diagnostic_captures":true}', encoding="utf-8")
+            run.return_value.returncode = 0
+            with mock.patch.dict("os.environ", {}, clear=True):
+                self.assertEqual(atlas.main(["run", "--settings", str(path), "runtime", "fresh"]), 0)
+            self.assertEqual(run.call_args.args[0][-2:], ["fresh", "--diagnostic-captures"])
+            self.assertEqual(run.call_args.kwargs["env"], {})
+            self.assertEqual(atlas.main(["run", "runtime", "--settings", "target-owned"]), 0)
+            self.assertIsNone(run.call_args.kwargs["env"])
+            self.assertEqual(run.call_args.args[0][-2:], ["--settings", "target-owned"])
+            with contextlib.redirect_stderr(io.StringIO()):
+                for target in (["run", "chain"], ["prepare-run"], ["develop"]):
+                    self.assertEqual(atlas.main(["--settings=" + str(path), *target]), 2)
+                self.assertEqual(atlas.main(["--settings-sha256=abc", "run", "runtime"]), 2)
+                for options in (["--settings", str(path), "--settings", str(path)], ["--settings"],
+                                ["--settings", str(path), "--settings-sha256", "abc"]):
+                    with self.subTest(options=options):
+                        self.assertEqual(atlas.main(["run", *options, "runtime", "fresh"]), 2)
+            data = b'{"schema":"atlas.run-settings.v1","mi_native":"off"}'
+            path.write_bytes(data)
+            with mock.patch.dict("os.environ", {"ATLAS_POOL_WIDTHS": "ambient", "PYTHONUTF8": "1"}, clear=True):
+                pin = hashlib.sha256(data).hexdigest()
+                self.assertEqual(atlas.main(["run", "--settings", str(path), "--settings-sha256", pin, "runtime", "fresh"]), 0)
+            self.assertEqual(run.call_args.kwargs["env"], {"PYTHONUTF8": "1", "ATLAS_MI_NATIVE": "off"})
+
+    def test_settings_the_os_refuses_exit_2(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            path.write_text('{"schema":"atlas.run-settings.v1","resources":"a\\u0000b"}', encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(atlas.main(["run", "--settings", str(path), "runtime", "fresh"]), 2)
+            self.assertIn("atlas.py:", err.getvalue())
+
     def test_every_script_target_exists(self):
         for group, targets in atlas.SCRIPTS.items():
             for target, (script, _) in targets.items():

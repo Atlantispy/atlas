@@ -17,6 +17,7 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Task | Implementation |
 | --- | --- |
 | Choose a worker count within a booking | [`launch_width`](../shared/src/atlas_shared/machine/resources_gate.py), [`step_down`](../shared/src/atlas_shared/machine/resources_gate.py) |
+| Read and apply runtime settings before dispatch | [`load_settings`, `validate_settings`, `resolve_run_settings`](../shared/src/atlas_shared/execution/run_settings.py) |
 | Choose jobs now or keep a rolling batch | [`schedule`](../shared/src/atlas_shared/execution/schedule.py), [`Schedule`](../shared/src/atlas_shared/execution/schedule.py) |
 | Record stages or sample available RAM | [`collect`](../shared/src/atlas_shared/execution/profiling.py), [`checkpoint`](../shared/src/atlas_shared/execution/profiling.py), [`reading`](../shared/src/atlas_shared/machine/resources_monitor.py) |
 | Choose an exact arithmetic backend | [`select`](../shared/src/atlas_shared/exact/exact_arithmetic.py), [`_exact_runtime.py`](../tectonics/src/atlas_tectonics/_exact_runtime.py) |

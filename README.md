@@ -194,6 +194,8 @@ cover fictional-world text, artwork or other non-code creative content.
 
 ## Saved runs
 
+For a fresh or prepared runtime invocation, supply [one run settings file](docs/DEVELOPMENT_TOOLS.md#one-settings-file-per-run-atlasrun-settingsv1). An interval chain uses its pinned `CHAIN-CONFIG.json`.
+
 Use the top-level launcher to prepare a new IV chain configuration before booking the run.
 
 ```text

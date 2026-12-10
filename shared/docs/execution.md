@@ -6,6 +6,8 @@ opt-in profiling. Nothing here imports a domain package.
 
 ## Public names
 
+[`run_settings.py`](../src/atlas_shared/execution/run_settings.py) supplies `load_settings`, `validate_settings` and `resolve_run_settings` to the runtime dispatcher. The dispatcher uses these only when given a settings file. The resolver prepares arguments and a child environment in memory. Heavy tickets retain their resource policy. See the [settings format](../../docs/DEVELOPMENT_TOOLS.md#one-settings-file-per-run-atlasrun-settingsv1).
+
 [`budgets.py`](../src/atlas_shared/execution/budgets.py): the byte and work ledger
 
 - `WorkBudget(max_bytes, ...)`: a parent-aware ledger of admitted bytes and work units; `reserve` charges every distinct ancestor once.

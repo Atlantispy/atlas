@@ -14,8 +14,8 @@ or a replacement for `tectonics/verify.py`; they never relax a test, a tolerance
 ## One command: `tools/atlas.py`
 
 `python -B tools/atlas.py <group> <target> [arguments]` runs the existing tool with its usual interpreter flags,
-passes every later argument (including `--help`) to it unchanged and returns its exit code. It sets no
-environment variable. `python -B tools/atlas.py --help` lists the targets.
+passes every later argument (including `--help`) to it unchanged and returns its exit code. When `--settings` is
+omitted it sets no environment variable. `python -B tools/atlas.py --help` lists the targets.
 
 | Command | Runs |
 | --- | --- |
@@ -33,6 +33,33 @@ All four use the standard library only. Invoke `verify.py` with the tested tecto
 the other three tools accept that interpreter explicitly through `--python`.
 No interpreter or private path is written into tracked files. Keep their outputs (run folders, maps,
 summaries) outside tracked files, for example under the ignored `.atlas-dev/`.
+
+### One settings file per run (`atlas.run-settings.v1`)
+
+Place the options before the runtime target:
+
+```text
+python -B tools/atlas.py run --settings settings.json --settings-sha256 DIGEST runtime fresh --profile PROFILE --profile-sha256 PIN
+```
+
+The same options work with `prepared`. The optional digest pins the raw UTF-8 file. Without the settings option the target inherits its normal environment. A chain already has its own settings in the pinned `CHAIN-CONFIG.json`.
+
+Start with `{"schema":"atlas.run-settings.v1"}`. Omitted or null fields use the defaults. The optional fields are:
+
+| Field | Values |
+| --- | --- |
+| exact_arithmetic, mi_native, interface_parallel | Respectively auto/python/gmpy2, auto/off/required, auto/serial/off |
+| resources | An ordinary ATLAS_RESOURCES setting on unqueued runs. Omit on heavy tickets, which retain their issued resources. Settings-enabled runs refuse small slots. |
+| diagnostic_captures | Boolean. True adds `--diagnostic-captures` to the runtime command; false adds nothing and does not override a profile's own captures. |
+| heat_workers_strict | Boolean. True sets ATLAS_HEAT_WORKERS_STRICT=1. |
+| plan15_assembly_contract | An object with an absolute file path in `path` and its lowercase SHA-256 in `sha256` |
+| interface_profile, focused_artifact_dir, record_spill_dir, real_input_qualification | Absolute paths. Qualification requires an existing directory. |
+| closed_graph_interval | Positive interval number |
+| caches | An object. Each of j3, width_scan, record_codec, record_emitter and heat_support takes auto, off or an absolute directory. numba_disable_jit takes a boolean and numba_cache_dir takes an absolute directory. |
+
+With settings supplied, ambient ATLAS variables and NUMBA_DISABLE_JIT are cleared before applying the file and ticket. PYTHON and RUNQ variables pass through. NUMBA_CACHE_DIR is inherited unless explicitly set. The launcher leaves output directories for their owners to create.
+
+Retain the file and its digest to identify these inputs later. The launched runtime records its profile digest, interpreter seed, launch environment, runtime identity and start-gate limits. Its receipt omits the settings digest, cache paths, interface options, artefact and spill directories, closed-graph interval and qualification path.
 
 ## When the full gate is still required
 
