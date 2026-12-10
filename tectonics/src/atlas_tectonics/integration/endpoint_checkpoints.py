@@ -847,7 +847,7 @@ class EndpointCheckpoints:
                 began = perf_counter()
                 self._compact.write(binding, key, payload, arena, self._check)
                 self.write_seconds += perf_counter()-began
-                self.written_bytes += len(payload)
+                self.written_bytes += len(binding)+len(payload)   # the record; the columnar backend's own layout is not seen here
                 self.written += 1
                 self._split_written(key)
                 return
