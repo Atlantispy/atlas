@@ -170,6 +170,7 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Compute deterministic three-vector dot products, norms and chart transforms | [`_dot3`, `_dots3`, `_norm3`, `_transform3`](../tectonics/src/atlas_tectonics/planet/spherical_geometry.py) |
 | Compute paired heat dot products | [`pair_dots`](../tectonics/src/atlas_tectonics/_private/integration/heat/compiled_dot.py) |
 | Meter a domain's workspace by measured process memory | [`Policy`, `open`, `scope`, `read_scope`, `tick`](../shared/src/atlas_shared/execution/process_meter.py), heat's [`HEAT`](../tectonics/src/atlas_tectonics/_private/integration/heat/meter_policy.py) |
+| Test a stored heat temperature against the loaded bounds | [`enclosed`](../tectonics/src/atlas_tectonics/_private/integration/heat/public_float.py): `float(E)/float(c)` must lie between the same projection of `c*lower` and `c*upper`. Readers of stored values call it; producers publishing from their exact state test exact containment and finiteness, which imply it. |
 | Select the cold heat bridge | [`selected`](../tectonics/src/atlas_tectonics/_private/integration/heat/cold_bridge.py) |
 | Construct the heat arithmetic owner and getter envelope | [`getter_envelope`, `Arithmetic`](../tectonics/src/atlas_tectonics/_private/integration/heat/finish_entry_arithmetic.py) |
 | Observe heat assembly | [`configure_assembly_observer`](../tectonics/src/atlas_tectonics/_private/integration/heat/functionals_parallel.py) |

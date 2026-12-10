@@ -311,17 +311,8 @@ class _Arithmetic:
                 break
         stocks = [self.public(e) for e in energy]
         temperatures = [e/self.public(c) for e, c in zip(stocks, cap, strict=True)]
-        public = True
-        for t in temperatures:
-            self.check()
-            if not math.isfinite(t):
-                public = False
-                break
-            self.reserve(max(self.peak_bits, 1075))
-            q = self.G.mpq(t)
-            if self.less(q, bounds[0]) or self.less(bounds[1], q):
-                public = False
-                break
+        # Exact containment implies the projected public enclosure (PUBLIC.enclosed); finiteness is what is left.
+        public = exact and all(map(math.isfinite, temperatures))
         return dict(exact_pass=exact, actual_public_pass=public,
                     enthalpy_j=stocks, temperature_k=temperatures)
 
@@ -347,12 +338,9 @@ def _public_guard(ar, low, candidate, cap, lo_faces, faces, alphas, bounds):
     failing = []
     for i, t in enumerate(final['temperature_k']):
         ar.check()
-        if not math.isfinite(t):
+        if (not math.isfinite(t) or ar.less(candidate[i], ar.op('multiply', cap[i], bounds[0]))
+                or ar.less(ar.op('multiply', cap[i], bounds[1]), candidate[i])):
             failing.append(i)
-        else:
-            q = ar.G.mpq(t)
-            if ar.less(q, bounds[0]) or ar.less(bounds[1], q):
-                failing.append(i)
     selected_cap = [cap[i] for i in failing]
     def admissible(theta):
         mark = len(ar.arrays)

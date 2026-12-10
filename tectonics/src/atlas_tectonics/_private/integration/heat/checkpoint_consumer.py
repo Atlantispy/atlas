@@ -22,6 +22,7 @@ from pathlib import Path
 import sys
 
 from atlas_tectonics._private.integration.heat import native_issuer as I
+from atlas_tectonics._private.integration.heat import public_float as PUBLIC
 from atlas_tectonics._private.integration.heat import issuer_resources as R
 from atlas_tectonics._private.integration.heat import snapshot_store as STORE
 
@@ -98,10 +99,10 @@ def _equations(ar, meta, geometry, arrays, plan, dt):
     for value in hull[1][1:]:
         low = ar.minimum(low, value)
         high = value if ar.less(high, value) else high
-    if (any(ar.less(e, ar.op('multiply', c, low)) or ar.less(ar.op('multiply', c, high), e)
-            for e,c in zip(new, cap, strict=True))
-            or any(ar.less(ar.decode(float(t)), low) or ar.less(high, ar.decode(float(t))) for t in temperature)):
-        raise ValueError('Stored exact/public heat leaves original loaded bounds')
+    for e, c, t in zip(new, cap, temperature, strict=True):
+        bottom, top = ar.op('multiply', c, low), ar.op('multiply', c, high)
+        if ar.less(e, bottom) or ar.less(top, e) or not PUBLIC.enclosed(t, c, bottom, top, ar.public):
+            raise ValueError('Stored exact/public heat leaves original loaded bounds')
     for at in range(n):
         retained = ar.op('subtract', ar.op('add', ar.op('subtract', new[at], old[at]), outward_cells[1][at]), source[at])
         represented = ar.decode(float(public[at]))

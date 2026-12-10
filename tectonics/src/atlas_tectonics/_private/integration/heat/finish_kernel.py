@@ -141,8 +141,8 @@ def _bounds(energy, capacity, bounds, check):
     stocks = [PUBLIC.public_float(e) for e in _walk(energy, check)]
     temperatures = [e/PUBLIC.public_float(c)
                     for e, c in _walk(zip(stocks, capacity, strict=True), check)]
-    public = all(math.isfinite(t) and bounds[0] <= _q(t) <= bounds[1]
-                 for t in _walk(temperatures, check))
+    # Exact containment implies the projected public enclosure (PUBLIC.enclosed); finiteness is what is left.
+    public = exact and all(math.isfinite(t) for t in _walk(temperatures, check))
     return dict(exact_pass=exact, actual_public_pass=public, enthalpy_j=stocks,
                 temperature_k=temperatures)
 
@@ -172,7 +172,7 @@ def _public_rounding_guard(low, candidate, cap, low_faces, faces, alphas, bounds
     # Only endpoint-failing cells need repeat tests; verify ALL cells once again
     # at the returned theta. This preserves the original64 predicate decisions.
     failing = [i for i, t in _walk(enumerate(final['temperature_k']), check)
-               if not math.isfinite(t) or not bounds[0] <= _q(t) <= bounds[1]]
+               if not math.isfinite(t) or not cap[i]*bounds[0] <= candidate[i] <= cap[i]*bounds[1]]
     selected_capacity = [cap[i] for i in failing]
     def admissible(theta):
         values = [low[i]+theta*difference[i] for i in _walk(failing, check)]
@@ -286,11 +286,12 @@ def _closed_guard(old, cap, low, candidate, low_faces, candidate_faces, bounds, 
         public_t_sign = A.quadratic_nonincrease(old_public_t_energy,
             [c*_q(t) for c, t in _walk(zip(cap, temperatures, strict=True), check)],
             cap, cancelled=check)
+        exact_bounds = all(c*bounds[0] <= e <= c*bounds[1] for c, e in _walk(zip(cap, energies, strict=True), check))
         flags = dict(exact_supply=exact_sign['nonincrease'],
             public_stock_supply=public_sign['nonincrease'],
             public_temperature_supply=public_t_sign['nonincrease'],
-            exact_bounds=all(c*bounds[0] <= e <= c*bounds[1] for c, e in _walk(zip(cap, energies, strict=True), check)),
-            public_bounds=all(bounds[0] <= _q(t) <= bounds[1] for t in _walk(temperatures, check)))
+            exact_bounds=exact_bounds,
+            public_bounds=exact_bounds and all(math.isfinite(t) for t in _walk(temperatures, check)))
         return dict(schema='atlas.closed-quadratic-sign-certificate.r2',
             passed=all(flags.values()), flags=flags,
             exact_h_change_certificate=exact_sign,
@@ -359,7 +360,7 @@ def _issue(old, cap, new, faces, face_ids, source, retained, target, fixed, powe
     hull = [e/c for e, c in _walk(zip(loaded, cap, strict=True), check)]+list(fixed.values())
     bounds = min(hull), max(hull)
     exact_bounds = all(c*bounds[0] <= e <= c*bounds[1] for c, e in _walk(zip(cap, new, strict=True), check))
-    public_bounds = all(bounds[0] <= _q(t) <= bounds[1] for t in _walk(temperatures, check))
+    public_bounds = exact_bounds and all(math.isfinite(t) for t in _walk(temperatures, check))
     load = [e+s for e, s in _walk(zip(old, source, strict=True), check)]
     exact_residual = _residual(new, faces, load, check)
     residual_max = max(abs(r) for r in _walk(exact_residual, check))

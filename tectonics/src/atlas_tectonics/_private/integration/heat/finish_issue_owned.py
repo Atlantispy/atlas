@@ -206,8 +206,7 @@ def _issue(ar, old, cap, new, faces, face_ids, source, retained, target, fixed, 
     exact_bounds = all(not ar.less(e, ar.op('multiply', c, bounds[0]))
                        and not ar.less(ar.op('multiply', c, bounds[1]), e)
                        for c, e in zip(cap, new, strict=True))
-    public_bounds = all(not ar.less(t, bounds[0]) and not ar.less(bounds[1], t)
-                        for t in map(ar.represented, temperatures))
+    public_bounds = exact_bounds and all(map(math.isfinite, temperatures))    # implied enclosure: PUBLIC.enclosed
     if not exact_bounds or not public_bounds:
         raise ValueError('Corrected state leaves its declared loaded/prescribed/Dirichlet convex hull')
     load = ar.array(len(old))

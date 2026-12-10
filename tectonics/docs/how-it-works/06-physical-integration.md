@@ -1025,7 +1025,10 @@ three parts:
      Radiogenic contributions are added in the original order.
   - **No new extremes.** Each of these two operations keeps every temperature between the coldest and hottest of the
     starting and boundary temperatures, so together they do too. Without internal heat sources, a step that would
-    leave that range is refused.
+    leave that range is refused. The range is enforced exactly on each cell's heat content. The stored temperature is
+    the rounded heat content divided by the rounded capacity, so a cell lying exactly at the coldest temperature can
+    store a value one rounding step below it. The stored value is therefore held to what that same rounding makes of
+    the range's ends for that cell, which exact containment guarantees.
   - **Omission.** Lateral exchange can be declared omitted only under a certified error bound, while the geometry
     stays fixed.
     - The bound is computed on the state's own columns, with the contacts and conductances a solve would use.

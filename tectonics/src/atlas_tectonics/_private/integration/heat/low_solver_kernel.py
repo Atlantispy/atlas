@@ -362,7 +362,10 @@ def _solve(prepared, old, capacity, dt, source, *, target, budget, workspace,
     _cancel(cancel)
     public_energy = list(map(float, energy))
     public_temperature = [e/float(c) for e, c in zip(public_energy, cap, strict=True)]
-    if not all(math.isfinite(value) and lower <= Q(value) <= upper for value in public_temperature):
+    if not all(c*lower <= e <= c*upper for e, c in zip(energy, cap, strict=True)):
+        raise ValueError('Exact low stock/capacity outside exact loaded bounds; no clipping')
+    # Exact containment implies the projected public enclosure (PUBLIC.enclosed); finiteness is what is left.
+    if not all(map(math.isfinite, public_temperature)):
         raise ValueError('Actual public stock/capacity outside exact loaded bounds; no clipping')
     public_exact = list(map(Q, public_energy))    # o1 (C18): one exact conversion, read-only below
     public_balance = _residual(public_exact, load, flux)
