@@ -422,10 +422,7 @@ SEALED = {'root': 'SEALED_ROOT_AWAITING_READER', 'interval': 'SEALED_INTERVAL_AW
 REOPENED = {'root': 'PASS_ROOT_REOPENED_PENDING_FINALISE', 'interval': 'PASS_INTERVAL_REOPENED_PENDING_FINALISE'}
 READER_PASS = {'root': 'PASS_ROOT_INDEPENDENT_REOPEN', 'interval': 'PASS_INTERVAL_INDEPENDENT_REOPEN'}
 ADOPTED = 'ADOPTED_AFTER_INDEPENDENT_READER'
-NUMBER = {'root': 0, 'interval': 1, 'interval2': 2}
-MODE = {'root': 'root', 'interval': 'interval', 'interval2': 'interval'}   # r21: a stage's --mode word
-STAGES = ('root', 'reader-root', 'interval', 'reader-interval')
-STAGES2 = ('interval2', 'reader-interval2')                            # r21: booked only with intervals 2
+PHASES = ('producer', 'reader', 'finalise', 'adopt')
 STRICT = 'ATLAS_HEAT_WORKERS_STRICT'                     # pool strict(): unset or '' off, '1' on, anything else fails
 FALLBACK_STAGE = 'heat-worker-fallback'                  # the guard's phase when a pass falls back (driver _stages)
 OBSERVERS = ('ATLAS_PLAN15_ASSEMBLY_CONTRACT', 'ATLAS_PLAN15_ASSEMBLY_CONTRACT_SHA256')   # pool _observer_bound()
@@ -458,26 +455,102 @@ IDENTITY_PROBE = (
 )
 
 
+def validate_intervals(intervals=1):
+    require(type(intervals) is int and intervals >= 1, 'intervals must be a positive integer (>= 1)')
+    return intervals
+
+
+def stage_name(k):
+    require(type(k) is int and k >= 0, f'invalid interval index: {k!r}')
+    return 'root' if k == 0 else 'interval' if k == 1 else f'interval{k}'
+
+
+def _stage_index_or_none(stage):
+    if type(stage) is not str:
+        return None
+    if stage == 'root':
+        return 0
+    if stage == 'interval':
+        return 1
+    if stage.startswith('interval'):
+        tail = stage[8:]
+        if tail and tail.isascii() and tail.isdigit() and tail[0] != '0':
+            value = int(tail)
+            if value >= 2:
+                return value
+    return None
+
+
+def stage_index(stage):
+    value = _stage_index_or_none(stage)
+    require(value is not None, f'invalid chain stage name: {stage!r}')
+    return value
+
+
+def stage_mode(stage):
+    return 'root' if stage_index(stage) == 0 else 'interval'
+
+
+def check3_key(k):
+    require(type(k) is int and k >= 1, f'invalid interval index for check3_key: {k!r}')
+    return 'check3' if k == 1 else f'check3_interval{k}'
+
+
+def booking_stages(intervals=1):
+    n = validate_intervals(intervals)
+    return tuple(stage for k in range(n + 1) for mode in (stage_name(k),) for stage in (mode, f'reader-{mode}'))
+
+
+def interval_steps(k):
+    mode = stage_name(k)
+    return tuple(f'{k*4+index}-{mode}-{phase}' for index, phase in enumerate(PHASES, 1))
+
+
 def chain_steps(intervals=1):
-    modes = ('root', 'interval', 'interval2')[:3 if intervals == 2 else 2]
-    return tuple(f'{NUMBER[mode]*4+index}-{mode}-{phase}' for mode in modes
-                 for index, phase in enumerate(('producer', 'reader', 'finalise', 'adopt'), 1))
+    n = validate_intervals(intervals)
+    return tuple(step for k in range(n + 1) for step in interval_steps(k))
+
+
+def _parse_step(name, *, allow_overlap=False):
+    parts = name.split('-') if type(name) is str else []
+    if len(parts) != 3 or not parts[0] or not parts[0].isascii() or not parts[0].isdigit() or parts[0][0] == '0':
+        return None
+    k = _stage_index_or_none(parts[1])
+    if k is None:
+        return None
+    number = int(parts[0])
+    if parts[2] in PHASES:
+        if number != k * 4 + PHASES.index(parts[2]) + 1:
+            return None
+        return number, k, parts[1], parts[2]
+    if allow_overlap and parts[2] == 'overlap' and number == k * 4 + 1:
+        return number, k, parts[1], parts[2]
+    return None
+
+
+def is_step(name, intervals=1):
+    n = validate_intervals(intervals)
+    parsed = _parse_step(name)
+    return parsed is not None and parsed[1] <= n
 
 
 def step_number(name):
-    return int(name.split('-')[0])
+    parsed = _parse_step(name, allow_overlap=True)
+    require(parsed is not None, f'invalid chain step name: {name!r}')
+    return parsed[0]
 
 
 def step_interval(name):
-    return (step_number(name) - 1) // 4
+    parsed = _parse_step(name, allow_overlap=True)
+    require(parsed is not None, f'invalid chain step name: {name!r}')
+    return parsed[1]
 
 
 def complete_adopted_intervals(steps):
-    expected = chain_steps(2)
     count = 0
     while (count + 1) * 4 <= len(steps):
         chunk = steps[count * 4:(count + 1) * 4]
-        if ([s.get('step') for s in chunk] == list(expected[count * 4:(count + 1) * 4])
+        if ([s.get('step') for s in chunk] == list(interval_steps(count))
                 and all(passed_in(s) and type(s.get('checkpoint')) is dict for s in chunk)):
             count += 1
         else:
@@ -487,8 +560,8 @@ def complete_adopted_intervals(steps):
 
 def folder(kind, stage):
     """r21: the package's run/reader folder of a stage (run_fresh_interval mode_output, reopen reader_output)."""
-    n = NUMBER[stage]
-    return f'{kind}-{MODE[stage]}' + ('' if n <= 1 else f'-{n:04d}')
+    n = stage_index(stage)
+    return f'{kind}-{stage_mode(stage)}' + ('' if n <= 1 else f'-{n:04d}')
 
 
 class StepLimit(Exception):
@@ -972,12 +1045,13 @@ def issue_checks(config, *, require_reviewed=True):
 
 def accepted(name):
     """The status a step's acceptance journals, from its name 'N-mode-kind'; None for any other name."""
-    parts = name.split('-') if type(name) is str else []
-    if len(parts) != 3 or parts[1] not in NUMBER:
+    parsed = _parse_step(name)
+    if parsed is None:
         return None
-    mode = MODE[parts[1]]
+    _, k, _, phase = parsed
+    mode = 'root' if k == 0 else 'interval'
     table = {'producer': SEALED, 'reader': REOPENED, 'finalise': READER_PASS, 'adopt': {mode: ADOPTED}}
-    return table[parts[2]][mode] if parts[2] in table else None
+    return table[phase][mode]
 
 
 def live_processes():
@@ -1624,6 +1698,7 @@ class Chain:
         self.env = {}                                   # built after the pre-checks, inside the journaled try
         self.journal = {'schema': JOURNAL_SCHEMA, 'config_sha256': config_sha, 'profile_sha256': self.profile_sha,
                         'chain_sha256': sha_file(__file__), 'records_mapped_against': MAPPED, 'started_utc': utc(),
+                        'intervals': config.get('intervals', 1),
                         'steps': [], 'status': 'RUNNING', 'driver_identity': process_identity(os.getpid()),
                         'child_identities': []}                                 # R-1: from the start
         _child_hook[0] = self.note_child
@@ -1754,8 +1829,7 @@ class Chain:
         require(type(only) is bool, 'package change: reader_files_only must be true or false')
         earliest = change.get('earliest_affected_step')
         if earliest is not None:
-            valid_steps = chain_steps(self.config.get('intervals', 1))
-            require(type(earliest) is str and earliest in valid_steps,
+            require(is_step(earliest, self.config.get('intervals', 1)),
                     f'package change: earliest_affected_step {earliest!r} is not a configured step')
             require(not only or earliest in FIRST_LAUNCH,
                     f'package change: reader_files_only cannot target earliest_affected_step {earliest!r}')
@@ -2132,7 +2206,7 @@ class Chain:
                     return 'guard recorded an abnormal or terminal outcome'
         except (OSError, ValueError):
             return 'unreadable producer or guard receipt'
-        if not isinstance(result, dict) or result.get('mode') != MODE[mode] or (
+        if not isinstance(result, dict) or result.get('mode') != stage_mode(mode) or (
                 result.get('profile_sha256') != self.earlier.get('profile_sha256')):
             return 'producer receipt differs'
         if stop == 'outside' and result.get('status') == 'STARTED' and result.get('errors') == []:
@@ -2196,7 +2270,7 @@ class Chain:
         record allows: the build is named by the execution identity its own journal recorded, with each family
         the record keeps. Journaled as added_argv, never part of the compared command."""
         change = self.package_change
-        families = [] if change is None or MODE[mode] != 'interval' else [
+        families = [] if change is None or stage_mode(mode) != 'interval' else [
             family for family in ('query', 'enclosure')
             if change[{'query': 'keeps_queries', 'enclosure': 'keeps_enclosure'}[family]]]
         if not families:
@@ -2390,13 +2464,13 @@ class Chain:
         s3_verdict = None
         s4_hold = None
         if not final and type(rerun_from) is str:
-            parts = rerun_from.split('-')
-            if len(parts) == 3 and parts[1] in NUMBER:
-                k = NUMBER[parts[1]]
-                if (parts[2] == 'finalise' and rerun_from == f'{k*4+3}-{parts[1]}-finalise'
+            parsed = _parse_step(rerun_from)
+            if parsed is not None:
+                _, k, _, phase = parsed
+                if (phase == 'finalise'
                         and (self.package_change is None or self.package_change['reader_files_only'])):
                     s3_verdict = f'reader-verdict-interval-{k:04d}.json'
-                elif parts[2] == 'adopt' and rerun_from == f'{k*4+4}-{parts[1]}-adopt' and self.package_change is None:
+                elif phase == 'adopt' and self.package_change is None:
                     s4_hold = {'interval-catalog.json', 'interval-catalog.json.lock',
                                f'adopted-interval-{k:04d}.json'}
         rollback_outputs = set()
@@ -2602,9 +2676,9 @@ class Chain:
 
     def preflight(self, name, argv):
         """F5/F6 before the first launch, for every producer still to run."""
-        number = int(name.split('-')[0])
-        modes = [mode for mode in ('root', 'interval', 'interval2')[:3 if self.config.get('intervals', 1) == 2 else 2]
-                 if number <= NUMBER[mode]*4+1]
+        number = step_number(name)
+        intervals = self.config.get('intervals', 1)
+        modes = [stage_name(k) for k in range(intervals + 1) if number <= k * 4 + 1]
         record = {'first_launch': name}
         if modes:
             limits = store_limits(self.config, self.env)
@@ -2614,14 +2688,18 @@ class Chain:
             free = shutil.disk_usage(self.store.parent).free
             require(free >= need, f'disk headroom {free} B < {need} B that each producer demands')
             record['disk'] = {'free_bytes': free, 'needed_bytes': need}
-        if any(MODE[mode] == 'interval' for mode in modes):          # r21: any interval producer still to run
+        if any(stage_mode(mode) == 'interval' for mode in modes):          # r21: any interval producer still to run
             record['issue'] = self.check_provider_issue()
             record['heat_workers'] = pool_workers(self.config)    # r38 E-2: 'launch'; the width is the run's own
         record['producers'] = {}
         for mode in modes:
-            launch = argv if name == f'{NUMBER[mode]*4+1}-{mode}-producer' and mode != 'interval2' else (  # D-8
-                self.producer_argv(mode, None, PLACEHOLDER) if mode == 'interval2' else
-                self.producer_argv(mode, None if mode == 'root' else (PLACEHOLDER, PLACEHOLDER)))
+            k = stage_index(mode)
+            if k >= 2:
+                launch = self.producer_argv(mode, None, PLACEHOLDER)    # D-8
+            elif name == f'{k*4+1}-{mode}-producer':
+                launch = argv
+            else:
+                launch = self.producer_argv(mode, None if k == 0 else (PLACEHOLDER, PLACEHOLDER))
             dry = [word for word in launch if word != '--launch']
             done = run_child(dry, env=self.env, cwd=self.journal_dir, capture_output=True, text=True, timeout=600)
             lines = done.stdout.strip().splitlines()
@@ -2656,10 +2734,11 @@ class Chain:
 
     def command(self, route, mode):
         spec = self.config['routes'][route]
+        k = stage_index(mode)
         return [self.config['python'], '-X', f'pycache_prefix={self.journal_dir / "pycache"}',
                 self.config['entries'][spec['entry']]['path'], *spec['words'],
-                '--profile', self.profile_path, '--profile-sha256', self.profile_sha, '--mode', MODE[mode]] + (
-                [] if NUMBER[mode] <= 1 else ['--interval', str(NUMBER[mode])])     # r21: steps 9-12
+                '--profile', self.profile_path, '--profile-sha256', self.profile_sha, '--mode', stage_mode(mode)] + (
+                [] if k <= 1 else ['--interval', str(k)])
 
     def booking(self, stage):
         value = self.config['bookings'][stage]
@@ -2752,12 +2831,15 @@ class Chain:
         return entry
 
     def stage(self, mode, seed=None, parent=None):
-        n = NUMBER[mode]
+        n = stage_index(mode)
+        if n >= 2:
+            require(is_sha(parent), f'{mode} requires parent adoption sha256')
+        pkg_mode = stage_mode(mode)
         receipt_path = self.attempt/folder('run', mode)/'run.json'
         store_names = [self.store/f'{kind}-interval-{n:04d}.json' for kind in ('runner-record', 'sealed-awaiting-reader')]
         _, peak = self.booking(mode)
         expected_outputs = [receipt_path, *store_names]
-        if MODE[mode] == 'interval':
+        if pkg_mode == 'interval':
             expected_outputs.extend(check3_artifacts(receipt_path).values())
         name, argv = f'{n*4+1}-{mode}-producer', self.producer_argv(mode, seed, parent)
         if mode in self.overlap_stages:                                   # o4
@@ -2779,16 +2861,18 @@ class Chain:
 
     def producer_checks(self, mode, entry, seed):
         """o4: stage()'s checks after the producer, moved unchanged but for the checkpoint (the caller's)."""
+        n = stage_index(mode)
+        pkg_mode = stage_mode(mode)
         run_dir = self.attempt/folder('run', mode)
         receipt_path = run_dir/'run.json'
-        require(not (self.config['capture'] and MODE[mode] == 'interval'),    # CAP: before any acceptance (C-3: not reusable)
+        require(not (self.config['capture'] and pkg_mode == 'interval'),    # CAP: before any acceptance (C-3: not reusable)
                 'capture: step 5 passed under pins issued for another identity')
         step = entry['step']
-        receipt, producer_sha = check_receipt(receipt_path, SEALED[MODE[mode]], pin=entry['outputs'][str(receipt_path)],
+        receipt, producer_sha = check_receipt(receipt_path, SEALED[pkg_mode], pin=entry['outputs'][str(receipt_path)],
                                               prior=lambda ok, what: self.prior(ok, step, what), seeded=seed is not None)
         entry['status'] = receipt['status']
-        check_heat_record(receipt, MODE[mode])
-        if MODE[mode] == 'interval':
+        check_heat_record(receipt, pkg_mode)
+        if pkg_mode == 'interval':
             entry['heat_pool'] = check_pool(receipt, parent_bound(self.config))
             checked_path = run_dir/'check3-received-r2.json'      # K1; K5: also a resume of a continuation journal
             if not self.continuation and str(checked_path) not in entry['outputs']:
@@ -2820,8 +2904,7 @@ class Chain:
             entry['check3'] = checked
             self.save()
             measured = checked['result']['measured']
-            self.journal['check3' if mode == 'interval' else 'check3_interval2'] = {   # K7; r21: interval 2's own key
-                'status': 'RECORDED', **measured}
+            self.journal[check3_key(n)] = {'status': 'RECORDED', **measured}
             if measured['heat_peak_below_reread_peak'] is not True:
                 self.journal['diagnostic_only'] = True
                 self.journal['scientific_acceptance'] = False
@@ -2838,7 +2921,8 @@ class Chain:
     def reader_steps(self, mode, receipt, producer_sha, entry=None, gate_sha=None, pair=None):
         """o4: stage()'s reader, finalise and adopt steps, moved; an overlap reader (entry) has already run, and its
         producer's entry (pair) shares the reader's checkpoint."""
-        n = NUMBER[mode]
+        n = stage_index(mode)
+        pkg_mode = stage_mode(mode)
         reader_dir = self.attempt/folder('reader', mode)            # r16 D2; r21: -0002 at interval 2
         if entry is None:
             args, peak = self.booking('reader-'+mode)
@@ -2851,7 +2935,7 @@ class Chain:
                               reader_dir/'reopen.guard-control.json'], peak, [*self.added_words(), *self.reader_profile_words])
         reopen_path = reader_dir/'reopen.json'
         step = entry['step']
-        reopen, reopen_sha = check_receipt(reopen_path, REOPENED[MODE[mode]], pin=entry['outputs'][str(reopen_path)],
+        reopen, reopen_sha = check_receipt(reopen_path, REOPENED[pkg_mode], pin=entry['outputs'][str(reopen_path)],
                                            prior=lambda ok, what: self.prior(ok, step, what))
         self.package_recorded(entry, reopen)
         guard_sha = entry['outputs'][str(reader_dir/'reopen.guard.json')]
@@ -2871,7 +2955,7 @@ class Chain:
                           '--finalise']+([] if gate_sha is None else ['--overlap-gate-sha256', gate_sha]),   # o4
                          [reader_dir/'reopen-final.json', verdict_path], None, self.added_words(finalise=True))
         final, _ = read_json(reader_dir/'reopen-final.json')
-        require(final.get('status') == READER_PASS[MODE[mode]] and final.get('errors') == [], f'{mode} finalise did not pass')
+        require(final.get('status') == READER_PASS[pkg_mode] and final.get('errors') == [], f'{mode} finalise did not pass')
         self.package_recorded(entry, final)                                 # the final record's recorded list
         verdict_sha = (sha_file(verdict_path) if 'reused_from' in entry
                        else entry['outputs'][str(verdict_path)])
@@ -2898,7 +2982,7 @@ class Chain:
         --launch wrapper (launch route r1 option B). Overlap launcher r1 s2 steps 1-7; the post-producer and reader
         checks are stage()'s own. r13: the first-launch work first; no profile hash or probe before the launch or the
         gate (K43; review W-2); each step journaled with its command; one checkpoint for the pair."""
-        n = NUMBER[mode]
+        n = stage_index(mode)
         producer_argv = self.producer_argv(mode, seed)
         producer_name = f'{n*4+1}-{mode}-producer'
         self.pause_point(producer_name)
@@ -3096,12 +3180,14 @@ class Chain:
                     self.settle_continuation()
                 if self.mixed_restart is not None:
                     self.mixed_restart.park()
-            require(self.config.get('intervals', 1) == 1 or self.package_change is None or not self.package_change['reader_files_only'],   # r27 (D-10; D-3 lifts D-7)
-                    'intervals 2: no change of reader files only (decision 617, D-10): after a change of reader files only, step 11 '
+            intervals = self.config.get('intervals', 1)
+            require(intervals == 1 or self.package_change is None or not self.package_change['reader_files_only'],   # r27 (D-10; D-3 lifts D-7)
+                    'intervals >= 2: no change of reader files only (decision 617, D-10): after a change of reader files only, step 11 '
                     'would get --reuse-previous-run, which the package takes at interval 1 only')
             self.save()
             if adopted_parent is not None:
                 self.stage('interval2', parent=adopted_parent)
+                start_k = 3
             else:
                 root_receipt, root_sha = self.stage('root')
                 stored = root_receipt.get('initial_measurement_store')
@@ -3109,9 +3195,17 @@ class Chain:
                         'run A does not name its measurement store')
                 seed = (root_sha, stored['sha256'])
                 self.stage('interval', seed=seed)
-                if self.config.get('intervals', 1) == 2:                         # r21: steps 9-12
-                    adopt = next(s for s in self.journal['steps'] if s['step'] == '8-interval-adopt')
-                    self.stage('interval2', parent=adopt['outputs'][str(self.store/'adopted-interval-0001.json')])
+                start_k = 2
+            for k in range(start_k, intervals + 1):
+                prev_k = k - 1
+                prev_adopt_step = f'{prev_k*4+4}-{stage_name(prev_k)}-adopt'
+                adopt = next(s for s in self.journal['steps'] if s['step'] == prev_adopt_step)
+                parent_path = str(self.store/f'adopted-interval-{prev_k:04d}.json')
+                parent_pin = adopt['outputs'].get(parent_path)
+                if parent_pin is None:
+                    parent_pin = next((sha for p, sha in adopt['outputs'].items() if same_path(p, parent_path)), None)
+                require(is_sha(parent_pin), f'{prev_adopt_step} did not record {parent_path}')
+                self.stage(stage_name(k), parent=parent_pin)
             if not self.launched:
                 if self.mixed_restart is None:
                     self.settle(final=True)                                   # every step reused
@@ -3124,12 +3218,13 @@ class Chain:
         except Paused as pause:                                             # B-2: ended by itself, no release needed
             self.journal.update(status='PAUSED', stop=str(pause))
         except StepLimit as limit:                                          # r20
-            steps = chain_steps(self.config.get('intervals', 1))
             step_name = str(limit)
-            if step_name in steps:
-                idx = steps.index(step_name)
-                if idx + 1 < len(steps):
-                    self.journal['unfinished_step'] = steps[idx + 1]
+            intervals = self.config.get('intervals', 1)
+            if is_step(step_name, intervals):
+                next_num = step_number(step_name) + 1
+                if next_num <= (intervals + 1) * 4:
+                    k_next = (next_num - 1) // 4
+                    self.journal['unfinished_step'] = f'{next_num}-{stage_name(k_next)}-{PHASES[(next_num - 1) % 4]}'
             self.journal.update(status='STEP_LIMIT_REACHED', step_limit=step_name)
         except ChainStop as stop:
             self.journal.update(status='STOPPED', stop=str(stop))
@@ -3378,19 +3473,18 @@ def load_config(path, pin):
             and '..' not in member.split('/') and is_sha(pool['sha256']),
             'heat_pool needs a package-relative member path and a sha256')
     pinned(config['profile'], 'profile')
-    require(config.get('intervals', 1) in (1, 2) and type(config.get('intervals', 1)) is int,   # r21
-            'intervals must be the integer 1 or 2')
-    two = config.get('intervals', 1) == 2
-    require(not two or not (config['capture'] or config['continuation'] or 'stop_after' in config or
-                            'overlap' in config), 'intervals 2 refuses capture, continuation, stop_after and overlap')
+    intervals = validate_intervals(config.get('intervals', 1))
+    multi = intervals >= 2
+    require(not multi or not (config['capture'] or config['continuation'] or 'stop_after' in config or
+                              'overlap' in config), 'intervals >= 2 refuses capture, continuation, stop_after and overlap')
     if 'adopted_interval_one_sha256' in config:
-        require(two and is_sha(config['adopted_interval_one_sha256']) and config['resume_from'] is None
+        require(multi and is_sha(config['adopted_interval_one_sha256']) and config['resume_from'] is None
                 and not config.get('open_proofs', False) and not config['record_failed_steps'],
-                'an adopted Interval 1 start needs its pin and a diagnostic Interval 2 run')
+                'an adopted Interval 1 start needs its pin and a diagnostic Interval 2+ run')
     require(type(config.get('open_proofs', False)) is bool, 'open_proofs must be true or false')   # r21
     require(not config.get('open_proofs', False) or not (config['capture'] or config['resume_from'] is not None),
             'open_proofs refuses resume_from and capture: a proof run reuses nothing')
-    stages = STAGES + (STAGES2 if two else ())
+    stages = booking_stages(intervals)
     bookings = shape(config['bookings'], set(stages), 'bookings')
     for stage in stages:
         value = shape(bookings[stage], {'bytes', 'basis'}, f'booking {stage}')
@@ -3577,16 +3671,18 @@ class MixedRestart:
     def plan(cls, chain, first):
         old = chain.earlier['steps']
         number = step_number(first)
-        modes = ('root', 'interval', 'interval2')
-        expected_steps = list(chain_steps(2))
-        require(len(old) <= len(expected_steps) and [step['step'] for step in old] == expected_steps[:len(old)],
+        expected_prefix = [
+            f'{idx + 1}-{stage_name(idx // 4)}-{PHASES[idx % 4]}'
+            for idx in range(len(old))
+        ]
+        require([step['step'] for step in old] == expected_prefix,
                 'protected restart needs sequential chain steps')
         complete_intervals = complete_adopted_intervals(old)
         trailing_steps = old[complete_intervals*4:]
         require(not any(step['step'].endswith('-adopt') and passed_in(step) and type(step.get('checkpoint')) is dict
                         for step in trailing_steps),
                 'protected restart found an adopted interval after an unadopted gap')
-        target_interval = (number - 1) // 4
+        target_interval = step_interval(first)
         if complete_intervals == 0 or target_interval >= complete_intervals:
             return None
         accepted = old[:complete_intervals*4]
@@ -3605,8 +3701,10 @@ class MixedRestart:
         previous_attempt = checkpoint_attempt(accepted[-1])
         missing_attempt = sorted(k for k, v in previous_attempt.items() if active_attempt.get(k) != v)
         require(not missing_attempt, f'earlier adopted attempt changed or vanished: {missing_attempt[:5]}')
+        total_intervals = max(chain.config.get('intervals', 1) + 1, (len(old) + 3) // 4)
         trailing_attempt_prefixes = set()
-        for trailing_mode in modes[complete_intervals:]:
+        for m in range(complete_intervals, total_intervals):
+            trailing_mode = stage_name(m)
             for kind in ('run', 'reader'):
                 fld = folder(kind, trailing_mode)
                 trailing_attempt_prefixes.update((fld, f'launch-{fld}', f'{fld}.tracking.json'))
@@ -3619,7 +3717,8 @@ class MixedRestart:
         store_files = {'interval-catalog.json'}
         optional_store_files = {'interval-catalog.json.lock'}
         preceding = None
-        for interval, mode in enumerate(modes[:complete_intervals]):
+        for interval in range(complete_intervals):
+            mode = stage_name(interval)
             steps = accepted[interval*4:interval*4+4]
             pins = cls.record_pins(chain.store, interval, steps)
             adopted = chain.store/f'adopted-interval-{interval:04d}.json'
@@ -3648,9 +3747,9 @@ class MixedRestart:
                 f'active interval store ownership missing adopted files: {missing_store[:5]}')
         allowed_trailing_store = {
             f'{stem}-interval-{m:04d}.json'
-            for m in range(complete_intervals, len(modes))
+            for m in range(complete_intervals, total_intervals)
             for stem in ('runner-record', 'sealed-awaiting-reader', 'reader-verdict')
-        } | {f'interval-{m:04d}.sqlite' for m in range(complete_intervals, len(modes))}
+        } | {f'interval-{m:04d}.sqlite' for m in range(complete_intervals, total_intervals)}
         extra_store = sorted(actual - store_files - optional_store_files)
         disallowed_extra = [name for name in extra_store if name not in allowed_trailing_store]
         require(not disallowed_extra,
@@ -3714,7 +3813,7 @@ class MixedRestart:
         return name in self.groups and (not self.resuming or not passed_in(self.chain.reusable.get(name)))
 
     def predecessor_matches(self, name):
-        interval = (int(name.split('-')[0])-1)//4
+        interval = step_interval(name)
         if interval == 0:
             return True
         disposition = next(row for row in self.intervals if row['interval'] == interval)
@@ -3743,7 +3842,7 @@ class MixedRestart:
             n = disposition['interval']
             if n in parked:
                 continue
-            stages = [name for name in self.groups if (int(name.split('-')[0])-1)//4 == n]
+            stages = sorted((name for name in self.groups if step_interval(name) == n), key=step_number)
             moves = [move for name in reversed(stages) for move in self.groups[name]]
             self.transition('park', disposition=disposition, moves=moves)
         archived = {}
@@ -3797,7 +3896,7 @@ class MixedRestart:
                     f'{name}: completed mixed transition no longer has its pinned outputs')
             c.checkpoint = completed['checkpoint']
             return
-        n = (int(name.split('-')[0])-1)//4
+        n = step_interval(name)
         disposition = next(row for row in self.intervals if row['interval'] == n)
         moves = list(self.groups[name])
         phase = name.rsplit('-', 1)[-1]

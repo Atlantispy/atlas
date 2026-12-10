@@ -345,6 +345,11 @@ def main():
         refs = [[i, cat.entries[i].logical_seal] for i in range(n)]
         parent_runner_sha = _sha_bytes((store / f'runner-record-interval-{{n-1:04d}}.json').read_bytes())
         parent_adopted_sha = _sha_bytes((store / f'adopted-interval-{{n-1:04d}}.json').read_bytes())
+        if n >= 2 and args.parent_adopted_sha256 != parent_adopted_sha:
+            raise SystemExit(
+                f'parent_adopted_sha256 mismatch for interval {{n}}: '
+                f'got {{args.parent_adopted_sha256}}, expected {{parent_adopted_sha}}'
+            )
     else:
         wf_id = _sha_bytes(b'test-workflow')
 
@@ -793,8 +798,7 @@ def _build_home(tmp_root: Path, *, version='0.1.0', runtime_tag='rt-v1', interva
 
     bookings = {
         stage: {'bytes': 1024, 'basis': 'test'}
-        for stage in ('root', 'reader-root', 'interval', 'reader-interval',
-                      *(('interval2', 'reader-interval2') if intervals == 2 else ()))
+        for stage in iv1_chain.booking_stages(intervals)
     }
     config = {
         'schema': iv1_chain.CONFIG_SCHEMA,
@@ -830,7 +834,7 @@ def _build_home(tmp_root: Path, *, version='0.1.0', runtime_tag='rt-v1', interva
         'resume_release': None,
         'capture': capture,
         'record_failed_steps': False,
-        **({'intervals': intervals} if intervals == 2 else {}),
+        **({'intervals': intervals} if intervals != 1 else {}),
         **({'open_proofs': True} if open_proofs else {}),
     }
     config_ref = _write_json(tmp_root / 'config.json', config)
@@ -2398,6 +2402,361 @@ class ChainRestartTests(unittest.TestCase):
         rc_run, out_run = _run_chain_inprocess(out['config'], env)
         self.assertEqual(rc_run, 0, out_run)
         self.assertEqual(out_run['status'], 'PASS')
+
+    def test_ivn_ordering_naming_and_validation(self):
+        # Omitted count defaults to 1 (Root + IV1 = 8 steps)
+        self.assertEqual(iv1_chain.chain_steps(), iv1_chain.chain_steps(1))
+        self.assertEqual(len(iv1_chain.chain_steps()), 8)
+        self.assertEqual(iv1_chain.chain_steps(2)[-4:], (
+            '9-interval2-producer', '10-interval2-reader', '11-interval2-finalise', '12-interval2-adopt',
+        ))
+        self.assertEqual(iv1_chain.chain_steps(3)[-4:], (
+            '13-interval3-producer', '14-interval3-reader', '15-interval3-finalise', '16-interval3-adopt',
+        ))
+
+        # Numeric ordering for n = 10 (IV10+ after IV9, never lexicographic)
+        steps10 = iv1_chain.chain_steps(10)
+        self.assertEqual(len(steps10), 44)
+        self.assertEqual([iv1_chain.step_number(s) for s in steps10], list(range(1, 45)))
+        self.assertEqual(steps10[36:40], (
+            '37-interval9-producer', '38-interval9-reader', '39-interval9-finalise', '40-interval9-adopt',
+        ))
+        self.assertEqual(steps10[40:], (
+            '41-interval10-producer', '42-interval10-reader', '43-interval10-finalise', '44-interval10-adopt',
+        ))
+        self.assertEqual(iv1_chain.step_interval('41-interval10-producer'), 10)
+        self.assertEqual(iv1_chain.step_interval('40001-interval10000-producer'), 10000)
+        self.assertEqual(iv1_chain.step_interval('40004-interval10000-adopt'), 10000)
+        self.assertEqual(iv1_chain.step_interval('5-interval-overlap'), 1)
+
+        # Folder & :04d width with natural growth beyond 9999
+        self.assertEqual(iv1_chain.folder('run', 'root'), 'run-root')
+        self.assertEqual(iv1_chain.folder('reader', 'interval'), 'reader-interval')
+        self.assertEqual(iv1_chain.folder('run', 'interval2'), 'run-interval-0002')
+        self.assertEqual(iv1_chain.folder('reader', 'interval9999'), 'reader-interval-9999')
+        self.assertEqual(iv1_chain.folder('run', 'interval10000'), 'run-interval-10000')
+        self.assertEqual([f'interval-{k:04d}' for k in (0, 1, 9999, 10000)], [
+            'interval-0000', 'interval-0001', 'interval-9999', 'interval-10000',
+        ])
+
+        # check3_key preserves legacy IV1/IV2 names and extends cleanly for k >= 3
+        self.assertEqual(iv1_chain.check3_key(1), 'check3')
+        self.assertEqual(iv1_chain.check3_key(2), 'check3_interval2')
+        self.assertEqual(iv1_chain.check3_key(3), 'check3_interval3')
+        self.assertEqual(iv1_chain.check3_key(10), 'check3_interval10')
+
+        # complete_adopted_intervals scales cleanly through IV10
+        synthetic_11 = [
+            {'step': s, 'exit': 0, 'status': iv1_chain.accepted(s), 'checkpoint': {'path': 'cp', 'sha256': '0' * 64}}
+            for s in steps10
+        ]
+        self.assertEqual(iv1_chain.complete_adopted_intervals(synthetic_11), 11)
+        self.assertEqual(iv1_chain.complete_adopted_intervals(synthetic_11[:-1]), 10)
+
+        # Reject invalid n (<= 0, bool, float, str, None), invalid stages/steps, and mismatched bookings
+        for bad_n in (0, -1, -7, True, False, 1.5, '3', None):
+            with self.subTest(bad_n=bad_n):
+                with self.assertRaises(iv1_chain.ChainStop):
+                    iv1_chain.chain_steps(bad_n)
+                with self.assertRaises(iv1_chain.ChainStop):
+                    iv1_chain.booking_stages(bad_n)
+        for bad_k in (0, -1, True, False, '2', None):
+            with self.subTest(bad_k=bad_k):
+                with self.assertRaises(iv1_chain.ChainStop):
+                    iv1_chain.check3_key(bad_k)
+        for bad_stage in ('interval0', 'interval1', 'interval02', 'interval+2', 'interval\u00b2', 2, None):
+            with self.subTest(bad_stage=bad_stage):
+                with self.assertRaises(iv1_chain.ChainStop):
+                    iv1_chain.folder('run', bad_stage)
+        for bad_step in ('0-root-producer', '13-interval2-producer', '5-interval01-producer', 'bad'):
+            with self.subTest(bad_step=bad_step):
+                with self.assertRaises(iv1_chain.ChainStop):
+                    iv1_chain.step_interval(bad_step)
+
+        # load_config validates bookings derived from shared ordering for n=3 and rejects invalid/missing bookings
+        env3 = _build_home(self.root / 'cfg_n3', intervals=3)
+        with mock.patch.object(iv1_chain, 'CHECK3_READER_SHA', env3['check3_sha']):
+            loaded3, _ = iv1_chain.load_config(env3['config_ref']['path'], env3['config_ref']['sha256'])
+            self.assertEqual(loaded3['intervals'], 3)
+            self.assertEqual(set(loaded3['bookings']), set(iv1_chain.booking_stages(3)))
+
+            bad_cfg = copy.deepcopy(env3['config'])
+            del bad_cfg['bookings']['reader-interval3']
+            bad_ref = _write_json(self.root / 'bad_cfg_missing_booking.json', bad_cfg)
+            with self.assertRaises(iv1_chain.ChainStop):
+                iv1_chain.load_config(bad_ref['path'], bad_ref['sha256'])
+
+            for bad_cfg_n in (0, -1, True, '3'):
+                c_bad = copy.deepcopy(env3['config'])
+                c_bad['intervals'] = bad_cfg_n
+                r_bad = _write_json(self.root / f'bad_cfg_n_{type(bad_cfg_n).__name__}.json', c_bad)
+                with self.assertRaises(iv1_chain.ChainStop):
+                    iv1_chain.load_config(r_bad['path'], r_bad['sha256'])
+
+            # adopted_interval_one_sha256 requires intervals >= 2
+            env1 = _build_home(self.root / 'cfg_adopted_1', intervals=1)
+            c_ad1 = copy.deepcopy(env1['config'])
+            c_ad1['adopted_interval_one_sha256'] = 'a' * 64
+            r_ad1 = _write_json(self.root / 'bad_ad1.json', c_ad1)
+            with mock.patch.object(iv1_chain, 'CHECK3_READER_SHA', env1['check3_sha']):
+                with self.assertRaises(iv1_chain.ChainStop):
+                    iv1_chain.load_config(r_ad1['path'], r_ad1['sha256'])
+
+    def test_iv3_execution_parent_binding_check3_and_recovery(self):
+        # 1) Run n=3 failing at 15-interval3-finalise, verify IV2->IV3 parent binding & distinct check3 keys
+        env = _build_home(self.root / 'iv3_exec', intervals=3)
+        rc, out_fail = _run_chain_inprocess(
+            env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '15-interval3-finalise'},
+        )
+        self.assertEqual(rc, 1)
+        self.assertEqual(out_fail['status'], 'STOPPED')
+        j_fail_path = Path(env['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        j_fail = json.loads(j_fail_path.read_bytes())
+        self.assertEqual(j_fail['intervals'], 3)
+        self.assertEqual(iv1_chain.complete_adopted_intervals(j_fail['steps']), 3)
+        self.assertEqual([s['step'] for s in j_fail['steps'] if iv1_chain.passed_in(s)][-2:],
+                         ['13-interval3-producer', '14-interval3-reader'])
+
+        # Preflight checked all 4 stages with placeholder only; actual step 13 used adopted-interval-0002.json
+        self.assertEqual(sorted(j_fail['preflight']['producers'], key=iv1_chain.stage_index),
+                         ['root', 'interval', 'interval2', 'interval3'])
+        self.assertTrue(j_fail['preflight']['producers']['interval2']['placeholder_seed'])
+        self.assertTrue(j_fail['preflight']['producers']['interval3']['placeholder_seed'])
+
+        adopted2_path = env['home'] / 'store' / 'adopted-interval-0002.json'
+        adopted2_sha = _sha_file(adopted2_path)
+        step12 = next(s for s in j_fail['steps'] if s['step'] == '12-interval2-adopt')
+        step13 = next(s for s in j_fail['steps'] if s['step'] == '13-interval3-producer')
+        self.assertEqual(step12['outputs'][str(adopted2_path)], adopted2_sha)
+        self.assertIn('--interval', step13['argv'])
+        self.assertEqual(step13['argv'][step13['argv'].index('--interval') + 1], '3')
+        self.assertEqual(step13['argv'][step13['argv'].index('--parent-adopted-sha256') + 1], adopted2_sha)
+        self.assertNotEqual(adopted2_sha, iv1_chain.PLACEHOLDER)
+        runner3 = json.loads((env['home'] / 'store' / 'runner-record-interval-0003.json').read_bytes())
+        self.assertEqual(runner3['parent_adopted_sha256'], adopted2_sha)
+
+        # Distinct check3 keys in journal and distinct output directories
+        for key in ('check3', 'check3_interval2', 'check3_interval3'):
+            self.assertEqual(j_fail[key]['status'], 'RECORDED')
+        self.assertTrue((env['home'] / 'outputs' / 'run-interval-0003' / 'run.json').is_file())
+        self.assertTrue((env['home'] / 'outputs' / 'reader-interval-0003' / 'reopen.json').is_file())
+
+        # 2) Recover cleanly at 15-interval3-finalise, reusing 1..14 and completing IV3 adoption
+        staged, rc_rec, out_rec = _stage_and_run_inprocess(
+            env, journal_path=j_fail_path, config_ref=env['config_ref'],
+            earlier_pkg=env['pkg'], earliest_step='15-interval3-finalise',
+        )
+        self.assertEqual(rc_rec, 0, out_rec)
+        self.assertEqual(out_rec['status'], 'PASS')
+        self.assertEqual(staged['predicted_first_step'], '15-interval3-finalise')
+        j_done = json.loads(Path(out_rec['journal']).read_bytes())
+        self.assertEqual(j_done['resume']['rerun_from'], '15-interval3-finalise')
+        self.assertEqual(len(j_done['resume']['reused']), 14)
+        self.assertEqual(j_done['resume']['reused'][-2:], ['13-interval3-producer', '14-interval3-reader'])
+        self.assertEqual(iv1_chain.complete_adopted_intervals(j_done['steps']), 4)
+        for key in ('check3', 'check3_interval2', 'check3_interval3'):
+            self.assertEqual(j_done[key]['status'], 'RECORDED')
+        cat, _ = _read_real_catalog(env['home'] / 'store' / 'interval-catalog.json')
+        self.assertEqual(len(cat.entries), 4)
+
+        # 3) Interrupted 13-interval3-producer recovery (outside stop with release record) resumes cleanly at step 13
+        env_int = _build_home(self.root / 'iv3_int', intervals=3)
+        rc_i, _ = _run_chain_inprocess(
+            env_int['config_ref'], env_int, env_override={'TEST_CHAIN_FAIL_STEP': '13-interval3-producer'},
+        )
+        self.assertEqual(rc_i, 1)
+        j_int_path = Path(env_int['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        j_int = json.loads(j_int_path.read_bytes())
+        j_int['status'] = 'INTERRUPTED'
+        j_int['unfinished_step'] = '13-interval3-producer'
+        j_int['steps'][12].pop('exit', None)
+        j_int['steps'][12].pop('end_utc', None)
+        j_int['steps'][12].pop('outputs', None)
+        j_int.pop('ended_utc', None)
+        j_int_path.write_bytes((json.dumps(j_int, indent=1, sort_keys=True) + '\n').encode('utf-8'))
+        rel_iv3 = _write_json(self.root / 'rel_iv3.json', {
+            'schema': 'atlas.chain-release.r1', 'journal_sha256': _sha_file(j_int_path),
+            'ticket': 'T-IV3', 'killed_utc': '2026-12-10T23:00:00Z', 'reason': 'iv3 producer interrupted',
+        })
+        staged_i, rc_ir, out_ir = _stage_and_run_inprocess(
+            env_int, journal_path=j_int_path, config_ref=env_int['config_ref'],
+            earlier_pkg=env_int['pkg'], earliest_step='13-interval3-producer',
+            release_record=rel_iv3['path'], release_sha=rel_iv3['sha256'],
+            live_procs=[{'p': os.getpid(), 'q': 0, 't': 1, 'c': 'python.exe'}],
+        )
+        self.assertEqual(rc_ir, 0, out_ir)
+        self.assertEqual(staged_i['predicted_first_step'], '13-interval3-producer')
+        j_ir = json.loads(Path(out_ir['journal']).read_bytes())
+        self.assertEqual(j_ir['resume']['rerun_from'], '13-interval3-producer')
+        self.assertEqual(j_ir['resume']['reused'], list(iv1_chain.chain_steps(2)))
+        self.assertEqual(iv1_chain.complete_adopted_intervals(j_ir['steps']), 4)
+
+        # 4) Preserve adopted_interval_one_sha256 diagnostic entry for IV2 (k=2) from an adopted IV1 home
+        env_ad = _build_home(self.root / 'iv2_from_adopted1', intervals=1)
+        rc_ad1, _ = _run_chain_inprocess(env_ad['config_ref'], env_ad)
+        self.assertEqual(rc_ad1, 0)
+        adopted1_sha = _sha_file(env_ad['home'] / 'store' / 'adopted-interval-0001.json')
+        cfg_ad2 = copy.deepcopy(env_ad['config'])
+        cfg_ad2['intervals'] = 2
+        cfg_ad2['bookings'] = {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(2)}
+        cfg_ad2['adopted_interval_one_sha256'] = adopted1_sha
+        cfg_ad2['journal_directory'] = str(env_ad['home'] / 'attempts' / 'from_adopted1' / 'journal')
+        cfg_ad2_ref = _write_json(self.root / 'cfg_ad2.json', cfg_ad2)
+        rc_ad2, out_ad2 = _run_chain_inprocess(cfg_ad2_ref, env_ad)
+        self.assertEqual(rc_ad2, 0, out_ad2)
+        j_ad2 = json.loads(Path(out_ad2['journal']).read_bytes())
+        self.assertEqual(j_ad2['adopted_interval_one_sha256'], adopted1_sha)
+        self.assertEqual([s['step'] for s in j_ad2['steps']], list(iv1_chain.interval_steps(2)))
+        self.assertEqual(j_ad2['check3_interval2']['status'], 'RECORDED')
+        self.assertNotIn('check3', j_ad2)
+
+    def test_iv3_mixed_rollback_newest_first_and_negative_controls(self):
+        # 1) Complete a fresh n=3 run (Root, IV1, IV2, IV3 all adopted)
+        env = _build_home(self.root / 'iv3_mixed', intervals=3)
+        rc, out_full = _run_chain_inprocess(env['config_ref'], env)
+        self.assertEqual(rc, 0, out_full)
+        self.assertEqual(out_full['status'], 'PASS')
+        j_path = Path(env['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        j_full = json.loads(j_path.read_bytes())
+        self.assertEqual(iv1_chain.complete_adopted_intervals(j_full['steps']), 4)
+        old_adopted2_sha = _sha_file(env['home'] / 'store' / 'adopted-interval-0002.json')
+
+        # 2) Extent-extension negative controls in chain_restart.stage_restart
+        # 2a) Refuses extending a completed n=3 PASS run to n=4
+        cfg4 = copy.deepcopy(env['config'])
+        cfg4['intervals'] = 4
+        cfg4['bookings']['interval4'] = {'bytes': 1024, 'basis': 'test'}
+        cfg4['bookings']['reader-interval4'] = {'bytes': 1024, 'basis': 'test'}
+        cfg4_ref = _write_json(self.root / 'cfg4_ext.json', cfg4)
+        with _fast_chain_patches(env):
+            refused_ext4 = chain_restart.stage_restart(
+                source_journal=j_path,
+                config_template=cfg4_ref['path'],
+                package_root=env['pkg'],
+                earliest_affected_step='13-interval3-producer',
+                launch=False,
+            )
+        self.assertFalse(refused_ext4['ok'])
+        self.assertEqual(refused_ext4['status'], 'REFUSED')
+        self.assertIn('cannot extend completed', refused_ext4['reason'])
+
+        # 2b) Refuses extending a completed n=1 PASS run (even without sibling CHAIN-CONFIG.json) to n=2/n=3
+        env1 = _build_home(self.root / 'ext_n1', intervals=1)
+        rc1, _ = _run_chain_inprocess(env1['config_ref'], env1)
+        self.assertEqual(rc1, 0)
+        j1_copy = Path(_write_json(
+            self.root / 'j1_orphan.json',
+            json.loads((Path(env1['config']['journal_directory']) / 'CHAIN-JOURNAL.json').read_bytes()),
+        )['path'])
+        cfg2_ext = copy.deepcopy(env1['config'])
+        cfg2_ext['intervals'] = 2
+        cfg2_ext['bookings']['interval2'] = {'bytes': 1024, 'basis': 'test'}
+        cfg2_ext['bookings']['reader-interval2'] = {'bytes': 1024, 'basis': 'test'}
+        cfg2_ext_ref = _write_json(self.root / 'cfg2_ext.json', cfg2_ext)
+        with _fast_chain_patches(env1):
+            refused_ext2 = chain_restart.stage_restart(
+                source_journal=j1_copy,
+                config_template=cfg2_ext_ref['path'],
+                package_root=env1['pkg'],
+                earliest_affected_step='5-interval-producer',
+                launch=False,
+            )
+        self.assertFalse(refused_ext2['ok'])
+        self.assertIn('cannot extend completed', refused_ext2['reason'])
+
+        # 2c) Refuses when source journal recorded steps beyond template's intervals (n=3 journal, n=2 template)
+        cfg2_shrink = copy.deepcopy(env['config'])
+        cfg2_shrink['intervals'] = 2
+        del cfg2_shrink['bookings']['interval3']
+        del cfg2_shrink['bookings']['reader-interval3']
+        cfg2_shrink_ref = _write_json(self.root / 'cfg2_shrink.json', cfg2_shrink)
+        with _fast_chain_patches(env):
+            refused_shrink = chain_restart.stage_restart(
+                source_journal=j_path,
+                config_template=cfg2_shrink_ref['path'],
+                package_root=env['pkg'],
+                earliest_affected_step='9-interval2-producer',
+                launch=False,
+            )
+        self.assertFalse(refused_shrink['ok'])
+        self.assertIn('beyond configured intervals=2', refused_shrink['reason'])
+
+        # 3) Version bump -> non-producer rollback into adopted IV2/IV3 refused (both stage_restart and MixedRestart.plan)
+        earlier_pkg = self.root / 'iv3_mixed_old'
+        shutil.copytree(env['pkg'], earlier_pkg)
+        new_cfg = _refresh_delivery_and_config(env, version='0.2.0', logic_tag='logic-v2')
+
+        for bad_step in ('10-interval2-reader', '14-interval3-reader'):
+            with _fast_chain_patches(env):
+                refused_nonprod = chain_restart.stage_restart(
+                    source_journal=j_path,
+                    config_template=new_cfg['path'],
+                    config_template_sha256=new_cfg['sha256'],
+                    package_root=env['pkg'],
+                    earlier_package_root=earlier_pkg,
+                    earliest_affected_step=bad_step,
+                    launch=False,
+                )
+            self.assertFalse(refused_nonprod['ok'])
+            self.assertIn('must start at an interval producer', refused_nonprod['reason'])
+
+        # Direct MixedRestart.plan refusal for non-producer step into adopted tail
+        with _fast_chain_patches(env):
+            direct_cfg_doc = copy.deepcopy(json.loads(Path(new_cfg['path']).read_bytes()))
+            direct_cfg_doc['journal_directory'] = str(env['home'] / 'attempts' / 'direct_nonprod' / 'journal')
+            direct_cfg_doc['resume_from'] = {'path': str(j_path), 'sha256': _sha_file(j_path)}
+            direct_issue = copy.deepcopy(json.loads(Path(env['issue_ref']['path']).read_bytes()))
+            direct_issue['protected_home_assignment'] = {
+                'trees': iv1_chain.protected_trees(env['profile']),
+                'exclusive_handback': 'test:10-interval2-reader',
+            }
+            direct_issue['package_change'] = chain_restart.prepare_package_change(
+                package_root=env['pkg'],
+                earlier_tree_sha256=j_full['pre_checks']['package']['tree_sha256'],
+                earlier_profile=env['profile_ref'],
+                earliest_affected_step='10-interval2-reader',
+                staging_dir=self.root / 'direct_pkg_change',
+                earlier_package_root=earlier_pkg,
+            )
+            direct_issue_ref = _write_json(self.root / 'direct_issue.json', direct_issue)
+            direct_cfg_doc['issue_record'] = {**direct_issue_ref, 'grid_path': env['config']['issue_record']['grid_path']}
+            direct_cfg_ref = _write_json(self.root / 'direct_cfg.json', direct_cfg_doc)
+            direct_loaded, direct_sha = iv1_chain.load_config(direct_cfg_ref['path'], direct_cfg_ref['sha256'])
+            adm, prof, sel = iv1_chain.load_home_owner(direct_loaded)
+            home_adm = iv1_chain.DriverHomeAdmission(
+                adm, prof['store_directory'], iv1_chain.ProtectedTransitionOwner(direct_loaded, prof),
+            )
+            c_obj = iv1_chain.Chain(direct_loaded, direct_sha, direct_cfg_ref['path'],
+                                    home_admission=home_adm, checked_profile=(prof, sel))
+            with self.assertRaisesRegex(iv1_chain.ChainStop, 'must start at its interval producer'):
+                iv1_chain.MixedRestart.plan(c_obj, '10-interval2-reader')
+
+        # 4) Positive mixed rollback to 9-interval2-producer across adopted IV2 & IV3: archives IV3 then IV2 newest first
+        staged, rc_mix, out_mix = _stage_and_run_inprocess(
+            env, journal_path=j_path, config_ref=new_cfg, earlier_pkg=earlier_pkg,
+            earliest_step='9-interval2-producer',
+        )
+        self.assertTrue(staged['ok'], staged)
+        self.assertEqual(staged['predicted_first_step'], '9-interval2-producer')
+        self.assertEqual(rc_mix, 0, out_mix)
+        self.assertEqual(out_mix['status'], 'PASS')
+
+        j_mix = json.loads(Path(out_mix['journal']).read_bytes())
+        self.assertEqual(j_mix['resume']['rerun_from'], '9-interval2-producer')
+        self.assertEqual(j_mix['resume']['reused'], list(iv1_chain.chain_steps(1)))
+        parked_intervals = [row['interval'] for row in j_mix['resume']['mixed']['committed'] if row['action'] == 'park']
+        self.assertEqual(parked_intervals, [3, 2])
+        self.assertTrue((env['home'] / 'resume-aside-1' / 'protected-0003').is_dir())
+        self.assertTrue((env['home'] / 'resume-aside-1' / 'protected-0002').is_dir())
+
+        new_adopted2_sha = _sha_file(env['home'] / 'store' / 'adopted-interval-0002.json')
+        self.assertNotEqual(new_adopted2_sha, old_adopted2_sha)
+        step13_mix = next(s for s in j_mix['steps'] if s['step'] == '13-interval3-producer')
+        self.assertEqual(step13_mix['argv'][step13_mix['argv'].index('--parent-adopted-sha256') + 1], new_adopted2_sha)
+        for key in ('check3', 'check3_interval2', 'check3_interval3'):
+            self.assertEqual(j_mix[key]['status'], 'RECORDED')
+        cat_mix, _ = _read_real_catalog(env['home'] / 'store' / 'interval-catalog.json')
+        self.assertEqual(len(cat_mix.entries), 4)
 
 
 if __name__ == '__main__':

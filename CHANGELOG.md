@@ -3,6 +3,25 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev231 - 2026-12-10
+
+- Bump `atlas-tectonics` to `0.1.0.dev231` (`tectonics/pyproject.toml`).
+- #124: generalise `tools/runs/iv1_chain.py` and `tools/runs/chain_restart.py` from the fixed 2-interval ceiling to
+  arbitrary positive integer `intervals >= 1`:
+  - Derive stage/step ordering, `:04d` folder naming (natural growth past `9999`), config `bookings`, preflight stages,
+    and per-interval CHECK3 keys (`check3`, `check3_interval2`, `check3_interval{k}`) from shared helpers (`validate_intervals`,
+    `stage_name`, `stage_index`, `interval_steps`, `chain_steps`, `step_interval`, `folder`, `check3_key`, `booking_stages`),
+    and index them in `docs/SHARED_ENGINEERING.md`.
+  - Bind each stage `k >= 2` to the preceding actual `adopted-interval-{k-1:04d}.json` output/pin while keeping
+    placeholders for preflight and preserving `adopted_interval_one_sha256` for IV2.
+  - Generalise `complete_adopted_intervals`, `settle()` S-3/S-4 holds, and `MixedRestart.plan` / `park` (newest-first
+    tail archiving, numeric step sorting, and non-producer rollback refusal) across arbitrary adopted tails.
+  - Enforce resume within the journal's configured extent in `chain_restart.stage_restart` (`RestartRefused` on
+    recorded steps beyond `intervals` or extending a completed run beyond its configured extent).
+- Add stdlib regression coverage in `tests/test_iv1_chain_resume.py` for `n=3`/`n=10`/`10000` ordering and validation,
+  IV2-to-IV3 parent binding, distinct `check3*` receipts, interrupted IV3 recovery, newest-first IV3+IV2 mixed rollback,
+  non-producer rollback refusal, `adopted_interval_one_sha256`, and extent-extension refusals.
+
 ## 0.1.0.dev230 - 2026-12-10
 
 - Bump `atlas-tectonics` to `0.1.0.dev230` (`tectonics/pyproject.toml`).

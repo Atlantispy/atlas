@@ -266,29 +266,55 @@ def _resolve_earlier_profile(earlier, journal_path, template):
     raise RestartRefused(f'could not locate earlier profile matching journal sha256 {expected_sha}')
 
 
-def _saved_frontier(earlier, steps):
+def _saved_frontier(earlier, intervals):
     by_name = {s['step']: s for s in earlier['steps']}
     released = earlier.get('status') in ('RUNNING', 'INTERRUPTED')
     last_entry = earlier['steps'][-1] if earlier['steps'] else None
-    frontier = steps[-1]
-    for name in steps:
-        old = by_name.get(name)
-        if old is None:
-            frontier = name
+    frontier = None
+    for k in range(intervals + 1):
+        for name in chain.interval_steps(k):
+            old = by_name.get(name)
+            if old is None:
+                frontier = name
+                break
+            bare_late = (
+                released and chain.passed_in(old) and 'checkpoint' not in old
+                and old is last_entry
+                and not (name.endswith('-producer') and f'{name[:-len("-producer")]}-overlap' in by_name)
+            )
+            if not chain.passed_in(old) or (not isinstance(old.get('checkpoint'), dict) and not bare_late):
+                frontier = name
+                break
+        if frontier is not None:
             break
-        bare_late = (
-            released and chain.passed_in(old) and 'checkpoint' not in old
-            and old is last_entry
-            and not (name.endswith('-producer') and f'{name[:-len("-producer")]}-overlap' in by_name)
-        )
-        if not chain.passed_in(old) or (not isinstance(old.get('checkpoint'), dict) and not bare_late):
-            frontier = name
-            break
+    if frontier is None:
+        frontier = chain.interval_steps(intervals)[-1]
     unfinished = earlier.get('unfinished_step')
-    if isinstance(unfinished, str) and unfinished in steps:
+    if isinstance(unfinished, str) and chain.is_step(unfinished, intervals):
         if chain.step_number(unfinished) < chain.step_number(frontier):
             frontier = unfinished
     return frontier
+
+
+def _earlier_extent(earlier, journal_path):
+    max_recorded = max((chain.step_interval(s['step']) for s in earlier['steps']), default=0)
+    expected_cfg_sha = earlier.get('config_sha256')
+    for config_candidate in (journal_path.parent.parent / 'CHAIN-CONFIG.json', journal_path.parent / 'CHAIN-CONFIG.json'):
+        if config_candidate.is_file():
+            try:
+                raw = config_candidate.read_bytes()
+                if hashlib.sha256(raw).hexdigest() == expected_cfg_sha:
+                    cfg = json.loads(raw)
+                    if isinstance(cfg, dict):
+                        extent = cfg.get('intervals', 1)
+                        if type(extent) is int and extent >= 1:
+                            return max(extent, max_recorded), max_recorded
+            except (OSError, ValueError):
+                pass
+    extent = earlier.get('intervals')
+    if type(extent) is int and extent >= 1:
+        return max(extent, max_recorded), max_recorded
+    return max(1, max_recorded), max_recorded
 
 
 def _verify_source_settled(check_config, profile, earlier, earlier_sha, trees):
@@ -383,7 +409,8 @@ def stage_restart(
         _require(journal_path.is_file(), f'source journal not found: {journal_path}')
         earlier, earlier_sha = chain.read_json(journal_path, source_journal_sha256)
         _require(isinstance(earlier, dict) and earlier.get('schema') in chain.EARLIER_SCHEMAS
-                 and isinstance(earlier.get('steps'), list),
+                 and isinstance(earlier.get('steps'), list)
+                 and all(isinstance(s, dict) and isinstance(s.get('step'), str) for s in earlier['steps']),
                  'source_journal is not a valid chain journal')
 
         template_path = Path(os.path.abspath(config_template))
@@ -395,10 +422,14 @@ def stage_restart(
         _require(not template.get('continuation', False), 'diagnostic restart refuses continuation=true')
 
         intervals = template.get('intervals', 1)
-        _require(type(intervals) is int and intervals in (1, 2), 'intervals must be 1 or 2')
-        valid_steps = chain.chain_steps(intervals)
-        _require(earliest_affected_step in valid_steps,
-                 f'earliest_affected_step {earliest_affected_step!r} is not a configured step {valid_steps}')
+        chain.validate_intervals(intervals)
+        _require(chain.is_step(earliest_affected_step, intervals),
+                 f'earliest_affected_step {earliest_affected_step!r} is not a configured step for intervals={intervals}')
+        earlier_extent, max_recorded = _earlier_extent(earlier, journal_path)
+        _require(max_recorded <= intervals,
+                 f'source journal recorded interval {max_recorded} beyond configured intervals={intervals}')
+        _require(earlier.get('status') not in ('PASS', 'COMPLETED_RECORDED') or intervals <= earlier_extent,
+                 f'cannot extend completed {earlier.get("status")} run from intervals={earlier_extent} to intervals={intervals}')
         _require(type(reader_files_only) is bool, 'reader_files_only must be true or false')
         _require(not reader_files_only or earliest_affected_step in chain.FIRST_LAUNCH,
                  f'reader_files_only cannot target earliest_affected_step {earliest_affected_step!r}')
@@ -431,7 +462,7 @@ def stage_restart(
 
         parsed_keeps = _parse_keeps(keeps)
         parsed_readers = _parse_readers(readers)
-        frontier = _saved_frontier(earlier, valid_steps)
+        frontier = _saved_frontier(earlier, intervals)
         then_tree = chain.member(earlier, 'pre_checks', 'package', 'tree_sha256')
         _require(chain.is_sha(then_tree), 'source journal lacks a valid package tree_sha256')
         now_tree = chain.tree_digest(pkg_root)[0]
