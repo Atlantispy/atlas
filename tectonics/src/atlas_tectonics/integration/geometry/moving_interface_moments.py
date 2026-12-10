@@ -18,6 +18,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from contextlib import ExitStack
 from fractions import Fraction as Q
+from functools import cache
 import heapq
 from itertools import combinations
 from typing import Any, cast
@@ -361,6 +362,33 @@ def _initial_edge_contains(new, face, other, arena):
             return False
         j=next(i for i,q in enumerate(direction) if q)
         return new[1]*direction[j]==other[1]*O._cross(new[0],face[0])[j]
+
+
+def _eq_sqrt_rat(c, r, k):
+    """Exact c == r*sqrt(k) for rationals c, r and k > 0."""
+    return (c == 0 and r == 0) or (c*r > 0 and c*c == r*r*k)
+
+
+def _corner_start_zero(new, face, first, corner, arena):
+    """Exact n.x == dn at t=0 on the authored chart corner x = u*e1 + v*e2.
+
+    _chart gives e1 = a/sqrt(T) and e2 = (N x a)/sqrt(S*T), with N the face
+    normal, a the first posed ray, S = N.N and T = a.a. The test is
+    alpha*sqrt(S) + beta == dn*sqrt(S*T), alpha = u*(n.a), beta = v*(n.(N x a)),
+    decided in rationals without a square root or near-zero tolerance.
+    """
+    (n, dn), normal = new, face[0]
+    with V._work((*n, dn, *normal, *first, *corner), arena.resource, pairs=16, convert_values=False):
+        arena.work(64)
+        s, t = O._dot(normal, normal), O._dot(first, first)
+        alpha, beta = corner[0]*O._dot(n, first), corner[1]*O._dot(n, O._cross(normal, first))
+        if dn == 0:
+            return _eq_sqrt_rat(-beta, alpha, s)
+        sa, sb = alpha*dn, beta*dn
+        # alpha*sqrt(S) + beta must have dn's sign before both sides are squared.
+        if not (sa*sa*s > sb*sb if sa > 0 > sb else sb*sb > sa*sa*s if sb > 0 > sa else sa > 0 or sb > 0):
+            return False
+        return _eq_sqrt_rat(dn*dn*s*t - alpha*alpha*s - beta*beta, 2*alpha*beta, s)
 
 
 def _fixed_world_line(one, two, arena):
@@ -765,12 +793,17 @@ def _authored_corner(point, active, rectangle, J):
     Both edge identities, one per axis, AND the vertex's own constant jets
     are required: an identity alone or a nearby vertex does not qualify.
     """
+    corner=_rectangle_corner(active,rectangle)
+    return corner if corner is not None and tuple(point[:2])==tuple(J.constant(q) for q in corner) else None
+
+
+def _rectangle_corner(active, rectangle):
+    """Chart coordinates of the authored rectangle corner whose two edges are active, else None."""
     edges=[edge for edge in active if isinstance(edge,tuple) and edge[0]=='rectangle']
     if len(edges)!=2 or {edge[1] for edge in edges}!={0,1}:
         return None
     ends={edge[1]:edge[2] for edge in edges}
-    corner=rectangle[0][ends[0]],rectangle[1][ends[1]]
-    return corner if tuple(point[:2])==tuple(J.constant(q) for q in corner) else None
+    return rectangle[0][ends[0]],rectangle[1][ends[1]]
 
 
 def _ray_line_sign(line, cone, point, index, weak_inside, J):
@@ -1216,6 +1249,18 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                         constraint, start_plane(('interface',)),
                         arena, face_rays=_face_rays)
             return reduced_cache[name]
+        @cache
+        def start_rays():
+            """Both rays posed at t=0, or None unless both poses are exact points."""
+            posed=[]
+            for ray in (first,second):
+                vector,_,interval=D._ray_box(D._load_vec(ray['direction']),D._load_vec(ray['angular_velocity_rad_s']),
+                    Q(0),Q(0),T.POSE_LEVEL,arena,D._history(ray.get('prior_rotations',())))
+                if any(lo!=hi for lo,hi in interval):
+                    return None
+                posed.append(vector)
+            arena.keep((*posed[0],*posed[1]),2)
+            return tuple(posed)
         def start_plane(name):
             if name in start_planes:
                 return start_planes[name]
@@ -1227,14 +1272,8 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                 if all(lo==hi for lo,hi in normal):
                     result=tuple(lo for lo,_ in normal),offset
             elif name==('interface',) or isinstance(name,tuple) and name[0]=='cone':
-                posed=[]
-                for ray in (first,second):
-                    vector,_,interval=D._ray_box(D._load_vec(ray['direction']),D._load_vec(ray['angular_velocity_rad_s']),
-                        Q(0),Q(0),T.POSE_LEVEL,arena,D._history(ray.get('prior_rotations',())))
-                    if any(lo!=hi for lo,hi in interval):
-                        break
-                    posed.append(vector)
-                if len(posed)==2:
+                posed=start_rays()
+                if posed is not None:
                     normal=O._cross(*posed)
                     result=(normal if name==('interface',) else O._cross(normal,posed[name[1]])),Q(0)
             if result is not None:
@@ -1257,16 +1296,13 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                     if other is not None:
                         result=_initial_edge_contains(new,face,other,arena)
                 if new[1]==0:
-                    for i,ray in enumerate((first,second)):
+                    for i,vector in enumerate(start_rays()):    # exact: face is not None
                         if result:
                             break
                         if ('cone',i) not in active:
                             continue
-                        vector,_,interval=D._ray_box(D._load_vec(ray['direction']),
-                            D._load_vec(ray['angular_velocity_rad_s']),Q(0),Q(0),T.POSE_LEVEL,arena,
-                            D._history(ray.get('prior_rotations',())))
                         with V._work((*new[0],*vector),arena.resource, convert_values=False):
-                            if all(lo==hi for lo,hi in interval) and O._dot(new[0],vector)==0:
+                            if O._dot(new[0],vector)==0:
                                 result=True
                                 break
                 for one,two in combinations(edges,2):
@@ -1287,6 +1323,12 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                         numerator=tuple(a[1]*x+b[1]*y for x,y in zip(bn,na))
                         result=O._dot(new[0],numerator)==new[1]*determinant
                         break
+                if not result and (name in cut_specs or isinstance(name,tuple) and name[0]=='voxel'):
+                    # Cones and flows are excluded: the clip passes decide those
+                    # chart boundaries without this start-time identity.
+                    corner=_rectangle_corner(edges,rectangle)
+                    if corner is not None:
+                        result=_corner_start_zero(new,face,start_rays()[0],corner,arena)
             if not result and not (isinstance(name, tuple) and name[0] == 'cone'):
                 need_rays = new is None or face is None or any(
                     start_plane(e) is None for e in active if e in ordered_rank)
@@ -1784,6 +1826,11 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                             p1 = min(p1, max(ends[0][1], ends[1][1]))
                             if zero_start:
                                 signs[key] = slope[0] > 0
+                        else:
+                            # A constant or non-monotone residual: the same model's leaf-wide range.
+                            reach = _taylor_range(model, value, -time_radius, time_radius, J)
+                            p0 = max(p0, reach[0])
+                            p1 = min(p1, reach[1])
                         if p0 < 0 <= p1 and key not in signs and bounds0_zero:
                             exact = exact_coefficients(identity, active)
                             if not plain:

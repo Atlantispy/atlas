@@ -3178,11 +3178,9 @@ def make_leaf_evaluator(
             return None
 
         def authored_corner_limb(pt, active):
-            edges = [edge for edge in active if isinstance(edge, tuple) and edge[0] == 'rectangle']
-            if len(edges) != 2 or {edge[1] for edge in edges} != {0, 1}:
+            corner = IM._rectangle_corner(active, rectangle)
+            if corner is None:
                 return None
-            ends = {edge[1]: edge[2] for edge in edges}
-            corner = rectangle[0][ends[0]], rectangle[1][ends[1]]
             c0, c1 = backend.constant_q(corner[0]), backend.constant_q(corner[1])
             return corner if (backend.jet_equal(pt[0], c0) and backend.jet_equal(pt[1], c1)) else None
 
@@ -3277,6 +3275,9 @@ def make_leaf_evaluator(
                         )
                         if zero_start:
                             signs[key] = slope[0] > 0
+                    else:
+                        reach = IM._taylor_range(model, d_val, -time_radius, time_radius, J)
+                        pair = max(pair[0], reach[0]), min(pair[1], reach[1])
                     if pair[0] < 0 <= pair[1] and key not in signs and bounds0_zero:
                         exact = exact_prefix()
                         factor = None if exact is None else (

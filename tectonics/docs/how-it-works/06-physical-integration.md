@@ -2178,7 +2178,13 @@ decide strictly monotone departure signs and return unresolved or tiny
 near-parallel perturbations cleanly to bisection; focused unit checks,
 three-engine parity comparisons across the native, compiled-limb and `Decimal`
 routes, and contact replays establish exact rational enclosure containment,
-deterministic ordering and clean `WorkBudget` release.
+deterministic ordering and clean `WorkBudget` release. At an authored chart
+corner, `_corner_start_zero` decides $n\cdot x(0) = d$ for a cut or voxel plane
+exactly, as $\alpha\sqrt{S} + \beta = d\sqrt{ST}$ in rationals by sign checks and
+squaring, and a midpoint slope that straddles zero still bounds the leaf by the
+same Taylor model's range, so constant residuals settle in one leaf. A residual
+identically zero along a symmetry axis, or touching zero at an interior extremum,
+still bisects.
 
 An external compiled leaf route in `_private/integration/geometry/`
 (`compiled_leaf_limbs.py` and `compiled_leaf_jets.py`) accelerates moving-interface
