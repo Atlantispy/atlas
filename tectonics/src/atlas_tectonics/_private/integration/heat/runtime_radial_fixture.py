@@ -211,8 +211,9 @@ def _build_differential_fixture(original, *, budget, reference_pa, pressure_spac
             funding = carve_basal_inventory(initial_funding, *source[:2], collar, reservoirs,
                                            budget=budget, compartment_kind='reservoir')
             state = collar.initial_state_from_funding(funding, owner)
+            # Ridge swept area grows as R**2: 1 m**2 at the fixture's R=10, so seeded worlds keep the same headroom.
             finite_rows = [r for supply in supplies for r in finite_birth_stocks(registry, supply, column,
-                native=native, sphere=sphere, finite_area_m2=Q(1), enthalpy_reference_k=1., budget=budget)]
+                native=native, sphere=sphere, finite_area_m2=(Q(radius_m)/10)**2, enthalpy_reference_k=1., budget=budget)]
             sinks = tuple(Sink(trench.boundary_id, (('test:finite-slab-receiver', 1.),))
                           for trench in sphere.network.boundaries if trench.kind == 'trench')
             for sink in sinks:
