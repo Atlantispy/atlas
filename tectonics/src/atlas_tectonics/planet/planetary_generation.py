@@ -332,7 +332,7 @@ class PlanetaryPartitionPlan:
                     budget=policy, cancel=cancel, source_bindings={'partition_generation': source})
 
 
-def prepare_planetary_partition(sphere, sites, *, limits=None, budget=None, cancel=None):
+def prepare_planetary_partition(sphere, sites, *, limits=None, budget=None, cancel=None, candidate_check=None):
     """Prepare nearest-site topology from an explicit site mapping, without RNG.
 
     Caller-authored sites are preserved as directions; no random replacement,
@@ -350,6 +350,8 @@ def prepare_planetary_partition(sphere, sites, *, limits=None, budget=None, canc
             _check_cancel(cancel)
             points[i] = read_array(sites[name], 'site')
         points = _capture_directions(points)
+        if candidate_check is not None:  # the captured directions this partition is built from, in plate-ID order
+            candidate_check(points)
         if len(names) > 1:
             from scipy.spatial import cKDTree
             nearest = cKDTree(points).query(points, k=2, workers=1)[0][:, 1]
@@ -383,13 +385,16 @@ def _restore_plan(sphere, ids, payload, identity):
     return plan
 
 
-def generate_planetary_partition(sphere, settings, *, limits=None, budget=None, cancel=None):
+def generate_planetary_partition(sphere, settings, *, limits=None, budget=None, cancel=None, candidate_check=None):
     """Generate, build and validate one complete spherical initial configuration.
 
     Candidate sites are sampled before any patch decisions. Rejections restart a
     complete labelled candidate and are recorded. A budget failure/cancellation or
     a final atlas validator failure is NOT interpreted as permission to reroll.
     No evolution, terrain target, property calibration, remote write or I/O occurs.
+    ``candidate_check(directions)`` sees each candidate's captured site directions (in plate-ID order)
+    before any topology is built (see prepare_planetary_partition) and rejects it by raising
+    PartitionCandidateError.
     """
     _check_cancel(cancel); lim = _limits(limits); policy = select_budget(budget)
     count = settings.plate_count; _preflight(count, lim)
@@ -403,7 +408,7 @@ def generate_planetary_partition(sphere, settings, *, limits=None, budget=None, 
             plan = None
             try:
                 plan = prepare_planetary_partition(sphere, dict(zip(names, sites)),
-                               limits=lim, budget=policy, cancel=cancel)
+                               limits=lim, budget=policy, cancel=cancel, candidate_check=candidate_check)
                 with policy.reserve(plan.retained_bytes_estimate, category='partition-plan-retained'):
                     provenance = {'route': 'seeded', 'settings': asdict(settings),
                         'accepted_attempt': attempt, 'candidate_count': attempt+1,

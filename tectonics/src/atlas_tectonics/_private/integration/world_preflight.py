@@ -25,9 +25,11 @@ def world_preflight(raw, budget=None):
     if not is_seeded(world):
         raise WorldSpecError('preflight checks a seeded world; the fixture needs none')
     budget = WorkBudget(256 << 20) if budget is None else budget
-    with F.seeded_physical_source(world, budget) as (source, layout):
+    provenance = {}
+    with F.seeded_physical_source(world, budget, provenance=provenance) as (source, layout):
         volume_map = F.physical_map(source, budget, cells=layout['cells'])
-        return dict(world=world, spherical_faces=len(source[0].network.face_ids),
+        return dict(world=world, partition_attempt=provenance['partition_attempt'],
+                    spherical_faces=len(source[0].network.face_ids),
                     footprint_faces=list(source[2].face_ids),
                     box_plates=list(layout['plate_ids']), collar_cells=list(layout['cells']),
                     mapped_cells=len(volume_map.record()['cell_sources']))

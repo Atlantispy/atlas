@@ -6,8 +6,8 @@ import numpy as np
 
 from atlas_shared.errors import AtlasError
 from atlas_tectonics.planet.coordinates import SphericalFrame
-from atlas_tectonics.planet.planetary_generation import (PartitionGenerationError, PlanetPartitionSettings,
-    generate_planetary_partition)
+from atlas_tectonics.planet.planetary_generation import (PartitionCandidateError, PartitionGenerationError,
+    PlanetPartitionSettings, generate_planetary_partition)
 
 from atlas_tectonics._fixtures.tests import i03_fixtures as F
 
@@ -83,21 +83,37 @@ def _sector_spans(sites):
     return rows
 
 
+def _panel_count(span_deg):
+    return max(1, math.ceil(span_deg/_MAX_PANEL_DEG - 1e-12))
+
+
 def _panels(west, east):
-    count = max(1, math.ceil((east-west)/_MAX_PANEL_DEG - 1e-12))
+    count = _panel_count(east-west)
     return [west + (east-west)*k/count for k in range(count)]
 
 
-def _three_plate_network(atlas, radius):
-    generation = atlas.descriptor()['source_bindings']['partition_generation']
-    ids, sites = generation['site_ids'], generation['site_directions']
-    spans = _sector_spans(sites)
-    # The active meridian is the boundary whose two neighbouring sectors are widest on both sides.
+def _active_sectors(sites):
+    """(left, right, far, left width, right width, room) for three sites; None if they are collinear.
+
+    The active meridian is the boundary whose two neighbouring sectors are widest on both sides; room is the
+    narrower panel either side of it (rad), which bounds the collar box.
+    """
+    s = np.asarray(sites, dtype=float)
+    if np.linalg.norm(np.cross(s[1]-s[0], s[2]-s[0])) < 1e-10:
+        return None  # the partition refuses these itself
+    spans = _sector_spans(s)
     widths = {i: east-west for i, west, east in spans}
     order = [i for i, _, _ in spans]
     k = max(range(3), key=lambda k: (min(widths[order[k]], widths[order[(k+1) % 3]]), -k))
     left, right, far = order[k], order[(k+1) % 3], order[(k+2) % 3]
     lw, rw = widths[left], widths[right]
+    return left, right, far, lw, rw, math.radians(min(lw/_panel_count(lw), rw/_panel_count(rw)))
+
+
+def _three_plate_network(atlas, radius):
+    generation = atlas.descriptor()['source_bindings']['partition_generation']
+    ids = generation['site_ids']
+    left, right, far, lw, rw, room = _active_sectors(generation['site_directions'])
     west, east, rest = _panels(-lw, 0.), _panels(0., rw), _panels(rw, 360.-lw)
     meridians = west + east + rest
     owners = [ids[left]]*len(west) + [ids[right]]*len(east) + [ids[far]]*len(rest)
@@ -108,8 +124,7 @@ def _three_plate_network(atlas, radius):
                              kinds=kinds, sphere=F.sphere(radius=radius), time_s=0.)
     faces = ('s%02d-b01' % (trench-1), 's%02d-b01' % trench)
     # The box lies across the two panels either side of the trench, so the narrower panel bounds it.
-    return (network, faces, (ids[left], ids[right]), (ids[left], ids[right], ids[far]),
-            math.radians(min(lw/trench, rw/(transform-trench))))
+    return network, faces, (ids[left], ids[right]), (ids[left], ids[right], ids[far]), room
 
 
 def _two_plate_network(atlas, radius):
@@ -136,13 +151,18 @@ def _two_plate_network(atlas, radius):
 
 
 @contextmanager
-def seeded_physical_source(world, budget, *, alpha_per_k=0.):
+def seeded_physical_source(world, budget, *, alpha_per_k=0., provenance=None):
     """The fixture's source tuple for a validated seeded ``world``, after the checks that need the generated world.
 
     Yields ``(source, layout)``: ``source`` has ``physical_source``'s shape, and ``layout`` carries the grid,
     radius, depths, the two plates either side of the box (west/south first), the reservoir depth, and the
     plates and shell geometry its ForceControl names. The cell-source mapping stays charged to ``budget`` while
     the context is open. ``alpha_per_k`` is the cohorts' declared expansivity (the producer's is .02).
+    A ``provenance`` dict receives ``partition_attempt``: the deterministic (seed, attempt) candidate accepted.
+
+    Seed-independent geometry is refused before any partition is drawn. A 3-plate candidate whose active
+    sectors are narrower than the box is rejected and the next (seed, attempt) candidate drawn, up to 4096;
+    every returned world still passes the post-build check, so no invalid seed reaches mechanics (#114).
     """
     radius, plates = world['radius_m'], world['plate_count']
     top, bottom = world['depth_range_m']
@@ -153,18 +173,15 @@ def seeded_physical_source(world, budget, *, alpha_per_k=0.):
                                  'surface patch, so a cell straddling the boundary cannot be funded correctly')
     if float(radius - bottom) >= radius:
         raise SeededWorldRefused('depth_range_m bottom is too small to resolve at this radius in binary64')
-    try:
-        atlas = generate_planetary_partition(SphericalFrame(radius, 'seeded-world-frame'),
-                                             PlanetPartitionSettings(plates, world['seed']), budget=budget)
-    except PartitionGenerationError as error:
-        raise SeededWorldRefused(f"seed {world['seed']} produced no valid {plates}-plate partition: {error}") from None
-    build = _three_plate_network if plates == 3 else _two_plate_network
-    network, faces, pair, control_plates, room = build(atlas, radius)
     across, along = (lx, ly) if plates == 3 else (ly, lx)
     half = math.asin(min(1., (across/2)/(radius-bottom)))
-    if not room > half:
-        raise SeededWorldRefused(f"seed {world['seed']} produced a narrow {plates}-plate sector ({room:.6g} rad) "
-                                 f'narrower than the collar box half-span ({half:.6g} rad); reduce lengths_m or choose another seed')
+
+    def narrow(room):
+        return SeededWorldRefused(f"seed {world['seed']} produced a narrow {plates}-plate sector ({room:.6g} rad) "
+                                  f'narrower than the collar box half-span ({half:.6g} rad); reduce lengths_m or choose another seed')
+    # No candidate can be wider than one full panel (3 plates) or the fixed 20-degree band (2 plates).
+    if not half < math.radians(_MAX_PANEL_DEG if plates == 3 else 20.):
+        raise narrow(math.radians(_MAX_PANEL_DEG if plates == 3 else 20.))
     if not math.asin(min(1., (along/2)/(radius-bottom))) < math.radians(20.):
         raise SeededWorldRefused('the collar box is wider than its 40-degree panel; reduce lengths_m')
     origin = (-lx/2, -ly/2, -(top+bottom)/2 - lz/2)
@@ -174,6 +191,24 @@ def seeded_physical_source(world, budget, *, alpha_per_k=0.):
     reserve = qz/nz/4  # r3 section 3: the seeded basal reservoir depth, used for construction too
     if not (oz - reserve > -b_ and (r+oz+qz)**2 + ox**2 + oy**2 < (r-t_)**2):
         raise SeededWorldRefused('the collar box and its basal reservoir do not fit inside the radial shell')
+
+    def wide_enough(directions):
+        sectors = _active_sectors(directions)
+        if sectors is not None and not sectors[-1] > half:
+            raise PartitionCandidateError('narrow-3-plate-sector')
+    try:
+        atlas = generate_planetary_partition(SphericalFrame(radius, 'seeded-world-frame'),
+                                             PlanetPartitionSettings(plates, world['seed'], max_attempts=4096),
+                                             budget=budget, candidate_check=wide_enough if plates == 3 else None)
+    except PartitionGenerationError as error:
+        raise SeededWorldRefused(f"seed {world['seed']} produced no valid {plates}-plate partition: {error}") from None
+    if provenance is not None:
+        generation = atlas.descriptor()['source_bindings']['partition_generation']['generation']
+        provenance['partition_attempt'] = generation['accepted_attempt']
+    build = _three_plate_network if plates == 3 else _two_plate_network
+    network, faces, pair, control_plates, room = build(atlas, radius)
+    if not room > half:  # the final authority on the built world; raises, never retries
+        raise narrow(room)
     shell = V.RadialLayer(radius, top, bottom, budget=budget)
     factor = shell.volume_per_area_m
     density = 1.1

@@ -70,6 +70,28 @@ class Placement(unittest.TestCase):
                 self.assertEqual(report['footprint_faces'], faces)
                 self.assertEqual(report['mapped_cells'], 8)
 
+    def test_a_narrow_seed_draws_its_next_candidate(self):
+        # A wide box most seeds' first candidate cannot hold; each seed moves deterministically to a later one.
+        attempts = {}
+        for seed in (42, 0):
+            report = world_preflight(world(lengths_m=[80.0, 10.0, 10.0], seed=seed))
+            attempts[seed] = report['partition_attempt']
+            self.assertEqual(world_preflight(world(lengths_m=[80.0, 10.0, 10.0], seed=seed)), report)
+        self.assertEqual(attempts, {42: 1, 0: 4})
+        self.assertEqual(world_preflight(world())['partition_attempt'], 0)
+        checked = validate_world_spec(world(lengths_m=[80.0, 10.0, 10.0]))
+        with RF.differential_fixture_for_world(checked, budget=WorkBudget(1 << 30)) as case:
+            case['force_control'].validate_case(case)
+
+    def test_impossible_boxes_refuse_before_any_partition(self):
+        with mock.patch.object(S, 'generate_planetary_partition', side_effect=AssertionError('drew a partition')):
+            for raw, text in ((world(lengths_m=[200.0, 10.0, 10.0]), 'narrow 3-plate sector'),
+                              (world(2, 100.0, lengths_m=[10.0, 80.0, 10.0]), 'narrow 2-plate sector'),
+                              (world(lengths_m=[10.0, 80.0, 10.0]), '40-degree panel'),
+                              (world(lengths_m=[10.0, 10.0, 40.0]), 'radial shell')):
+                with self.subTest(text=text), self.assertRaisesRegex(S.SeededWorldRefused, text):
+                    world_preflight(raw)
+
     def test_refusals_before_mechanics(self):
         with self.assertRaisesRegex(S.SeededWorldRefused, 'narrow 3-plate sector'):
             world_preflight(world(lengths_m=[200.0, 10.0, 10.0]))
