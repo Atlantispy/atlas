@@ -19,6 +19,11 @@ def public_float(value):
     return numerator / denominator
 
 
+# The stored heat snapshot's metadata schema names its public-bound rule: r1 snapshots were verified strictly
+# (lower <= t <= upper), r2 snapshots against the projected enclosure below.
+STRICT_SNAPSHOT, PROJECTED_SNAPSHOT = 'atlas.private.native-heat-contract.r1', 'atlas.private.native-heat-contract.r2'
+
+
 def enclosed(t, c, low_energy, high_energy, public=public_float):
     """The published temperature t = float(E)/float(c) lies in the projected enclosure of the loaded bounds:
     P(c*lower) <= t <= P(c*upper), P(x) = float(x)/float(c). Round-to-nearest and division by a positive

@@ -8,6 +8,7 @@ from fractions import Fraction as Q
 import math
 import unittest
 
+from atlas_tectonics._private.integration.heat import checkpoint_consumer as CC
 from atlas_tectonics._private.integration.heat import finish_arithmetic as A
 from atlas_tectonics._private.integration.heat import finish_kernel as FK
 from atlas_tectonics._private.integration.heat import gmp_resources as GMP
@@ -85,6 +86,17 @@ class ProducerBoundsTest(unittest.TestCase):
         below = e-Q(1, 10**80)                                           # same double, exact bound broken
         self.assertEqual(PUBLIC.public_float(below), PUBLIC.public_float(e))
         self.assertEqual(self._both([below], [c], (e/c, Q(2))), [(False, False)]*2)
+
+
+
+class SnapshotRuleTest(unittest.TestCase):
+    """The reader keeps r1 snapshots strict, checks r2 against the enclosure, and refuses any other rule."""
+    def test_dispatch(self):
+        self.assertFalse(CC._projected({'schema': PUBLIC.STRICT_SNAPSHOT}))
+        self.assertTrue(CC._projected({'schema': PUBLIC.PROJECTED_SNAPSHOT}))
+        for meta in ({}, {'schema': 'atlas.private.native-heat-contract.r3'}):
+            with self.assertRaises(ValueError):
+                CC._projected(meta)
 
 
 if __name__ == '__main__':

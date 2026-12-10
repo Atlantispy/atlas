@@ -44,6 +44,14 @@ def _bindings(call, cancel):
             fixture_status=sha256(b'fixture' if call._fixture else b'actual-owner').hexdigest())
 
 
+def _projected(meta):
+    """True for a snapshot verified against the projected public enclosure, False for a strict (r1) one."""
+    rule = {PUBLIC.PROJECTED_SNAPSHOT: True, PUBLIC.STRICT_SNAPSHOT: False}.get(meta.get('schema'))
+    if rule is None:
+        raise ValueError('Stored heat snapshot names no known public-bound rule')
+    return rule
+
+
 def _equations(ar, meta, geometry, arrays, plan, dt):
     n = len(geometry._cells)
     old, cap, source = [ar.decoded_array(arrays[name].tolist(), n)
@@ -99,9 +107,12 @@ def _equations(ar, meta, geometry, arrays, plan, dt):
     for value in hull[1][1:]:
         low = ar.minimum(low, value)
         high = value if ar.less(high, value) else high
+    projected = _projected(meta)
     for e, c, t in zip(new, cap, temperature, strict=True):
         bottom, top = ar.op('multiply', c, low), ar.op('multiply', c, high)
-        if ar.less(e, bottom) or ar.less(top, e) or not PUBLIC.enclosed(t, c, bottom, top, ar.public):
+        public = (PUBLIC.enclosed(t, c, bottom, top, ar.public) if projected else
+                  not ar.less(ar.decode(float(t)), low) and not ar.less(high, ar.decode(float(t))))
+        if ar.less(e, bottom) or ar.less(top, e) or not public:
             raise ValueError('Stored exact/public heat leaves original loaded bounds')
     for at in range(n):
         retained = ar.op('subtract', ar.op('add', ar.op('subtract', new[at], old[at]), outward_cells[1][at]), source[at])

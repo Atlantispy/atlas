@@ -14,6 +14,7 @@ import sys
 
 from atlas_tectonics._private.integration.heat import finish_kernel as A
 from atlas_tectonics._private.integration.heat import issuer_resources as R
+from atlas_tectonics._private.integration.heat import public_float as PUBLIC
 from atlas_tectonics._private.integration.heat import projection_numerics as NUMERICS
 from atlas_tectonics._private.integration.heat import heat_ledger_issuer_patch as HEAT_LEDGER
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
@@ -27,7 +28,7 @@ def _hex(value):
 def _encode(record, exact, geometry, ordered_cell_ids, arrays, state_id, dt, cancel, record_scope=None, *, issued_inputs=False):
     from atlas_tectonics._private.integration.heat.finish_issue_owned import _IssuedSealBundle
     bundled = type(record) is _IssuedSealBundle
-    metadata = dict(schema='atlas.private.native-heat-contract.r1',
+    metadata = dict(schema=PUBLIC.PROJECTED_SNAPSHOT,
         native_issue_performed=False, native_resource_admitted=False, production_acceptance=False,
         private_result_id=record.result_id if bundled else record['result_id'],
         geometry_id=geometry.geometry_id,
