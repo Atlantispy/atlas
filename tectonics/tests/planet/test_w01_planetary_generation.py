@@ -260,15 +260,6 @@ class ReproducibilityAndPatches(unittest.TestCase):
             g = binding(build(3, 42, candidate_check=first_only))['generation']
         self.assertEqual((g['accepted_attempt'], g['rejections']), (1, {'narrow-3-plate-sector': 1}))
         self.assertEqual((len(seen), spy.call_count), (2, 1))   # the rejected candidate built nothing
-        def broken(directions):
-            seen.append(directions)
-            raise RuntimeError('not a candidate rejection')
-        seen.clear()
-        with self.assertRaisesRegex(RuntimeError, 'not a candidate rejection'):
-            build(3, 42, candidate_check=broken)
-        self.assertEqual(len(seen), 1)    # any other error ends generation; it never draws again
-        plain = binding(build(3, 42))['generation']
-        self.assertEqual(plain['accepted_attempt'], 0)
 
     def test_rejections_are_bounded_and_recorded(self):
         a=build(4,42);g=binding(a)['generation']

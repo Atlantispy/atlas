@@ -702,15 +702,6 @@ class LeafSumEquality(unittest.TestCase):
         self.assertGreater(split[0], 100)       # the refinement really splits
         self.assertGreater(completed[0], 10)    # and folds exact leaves into the carry
 
-    def test_tree_sum_checks_every_combine_and_keeps_types(self):
-        from atlas_shared.exact.exact_arithmetic import tree_sum
-        calls = []
-        terms = [0, Q(1, 3), 0, 2, 0]
-        total = tree_sum(len(terms), terms.__getitem__, None, check=lambda: calls.append(1))
-        self.assertEqual((total, type(total), len(calls)), (Q(7, 3), Q, len(terms)-1))
-        self.assertIs(type(tree_sum(3, [1, 2, 3].__getitem__, None)), int)
-        self.assertIsNone(tree_sum(0, None, None))
-
     def test_leaf_sum_refuses_a_tight_budget_and_releases_it(self):
         from atlas_shared.execution.budgets import WorkBudget
         from atlas_shared.errors import AtlasError

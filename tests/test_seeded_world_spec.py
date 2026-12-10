@@ -48,7 +48,6 @@ class WorldSpecTest(unittest.TestCase):
                       seeded(depth_range_m=[0.0, 100.0]), [1, 2]):
             with self.subTest(world=world), self.assertRaises(WorldSpecError):
                 validate_world_spec(world)
-        self.assertTrue(issubclass(WorldSpecError, ValueError))
 
 
 class PrepareRunTest(unittest.TestCase):

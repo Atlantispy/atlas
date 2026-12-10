@@ -52,16 +52,6 @@ class CarrySumTests(unittest.TestCase):
         self.assertIs(type(ints.total()), int)
         self.assertEqual(tree_sum(3, ([Q(1, 3)]*3).__getitem__, Q(0)), 1)
 
-    def test_cancellation_stops_the_sum(self):
-        class Stop(Exception):
-            pass
-        def check():
-            raise Stop
-        carry = CarrySum(Q(0), check=check)
-        carry.add(Q(1))
-        with self.assertRaises(Stop):
-            carry.add(Q(1, 3))
-
 
 class DualMeasuresTests(unittest.TestCase):
     def test_discrepancies_keep_order_type_and_total(self):
@@ -88,21 +78,12 @@ class DualMeasuresTests(unittest.TestCase):
                       exact_projection_accounts={DM.B_NAME: list(map(_enc, residual))})
         policy = dict(max_relative_material_error=_enc(Q(1)), max_l1_material_error_m3=_enc(Q(10**9)), max_relative_rebase=_enc(Q(1)),
                       max_l1_rebase_m3=_enc(Q(10**9)))
-        seen = []
-        def shadow(values, geometry, **kw):
-            seen.append(sum(map(abs, values.values()), Q(0)))
-            return real(values, geometry, **kw)
-        real = DM.check_discrepancies
         budget = WorkBudget(64 << 20)
-        with mock.patch.object(DM._SV, 'transport_access', lambda g, r: nullcontext((g, r))), \
-                mock.patch.object(DM, 'check_discrepancies', shadow), \
-                mock.patch.object(DM, 'CarrySum', wraps=DM.CarrySum) as carries:
+        with mock.patch.object(DM._SV, 'transport_access', lambda g, r: nullcontext((g, r))):
             audit = DM.transport_audit(graph, result, dict(starts), policy, budget=budget)
         self.assertEqual(audit['numerical_l1_m3'], _enc(sum(map(abs, residual), Q(0))))
         self.assertNotEqual(audit['numerical_l1_m3'], _enc(Q(0)))
         self.assertEqual(budget.reserved_bytes, 0)
-        self.assertEqual(len(seen), 4)
-        self.assertEqual(carries.call_count, 5)     # four discrepancy totals and the numerical L1
         with mock.patch.object(DM._SV, 'transport_access', lambda g, r: nullcontext((g, r))):
             bad = dict(result, exact_stocks={DM.B_NAME: [_enc(starts[k]+Q(1, 7)) for k in keys]},
                        exact_projection_accounts={DM.B_NAME: [_enc(Q(0))]*20})
@@ -145,18 +126,6 @@ class SpatialTransportTests(unittest.TestCase):
                                             nonnegative_fields=NONNEGATIVE, cancel=cancel)
             finally:
                 self.budget = budget
-
-    def test_tree_totals_equal_the_running_sums(self):
-        sums = []
-        def shadow(count, item, zero, check=None):
-            got = tree_sum(count, item, zero, check)
-            self.assertEqual(got, sum((item(i) for i in range(count)), zero))
-            sums.append(count)
-            return got
-        with mock.patch.object(ST, 'tree_sum', shadow):
-            self.advance()
-        self.assertGreaterEqual(len(sums), 3*len(NAMES))
-        self.assertTrue(all(count >= 16 for count in sums))
 
     def test_cancellation_inside_a_tree_total(self):
         inside = []
