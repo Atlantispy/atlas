@@ -27,4 +27,17 @@ def enclosed(t, c, low_energy, high_energy, public=public_float):
     tests this directly. ``low_energy``/``high_energy`` are c*lower and c*upper, exact; ``public`` is the
     caller's (budgeted) conversion."""
     fc = public(c)
-    return math.isfinite(t) and public(low_energy)/fc <= t <= public(high_energy)/fc
+    return (math.isfinite(t) and math.isfinite(fc) and fc > 0
+            and _rounded(public, low_energy)/fc <= t <= _rounded(public, high_energy)/fc)
+
+
+_OVERFLOW = 2**1024-2**970      # binary64 round-to-nearest gives an infinity from here; below it, the largest double
+
+
+def _rounded(public, value):
+    """An endpoint rounded as binary64 does: an infinity at or past _OVERFLOW, otherwise the caller's conversion."""
+    if value >= _OVERFLOW:
+        return math.inf
+    if value <= -_OVERFLOW:
+        return -math.inf
+    return public(value)

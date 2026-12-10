@@ -49,6 +49,22 @@ class EnclosedTest(unittest.TestCase):
         self.assertFalse(PUBLIC.enclosed(math.nextafter(2.0/3.0, 1), Q(3), Q(1), Q(2)))
         self.assertFalse(PUBLIC.enclosed(math.inf, Q(3), Q(1), Q(2)))
         self.assertFalse(PUBLIC.enclosed(math.nan, Q(3), Q(1), Q(2)))
+        self.assertFalse(PUBLIC.enclosed(1.0, Q(0), Q(0), Q(0)))
+        self.assertFalse(PUBLIC.enclosed(-1.0, Q(-1), Q(1), Q(2)))
+
+    def test_endpoint_past_the_largest_double(self):
+        # Astra's case: c = E = 2**600, bounds (1, 2**600); c*upper = 2**1200 has no double, the cell does.
+        c = Q(2**600)
+        self.assertTrue(PUBLIC.enclosed(1.0, c, c, c*c))
+        self.assertFalse(PUBLIC.enclosed(1.0, c, c*c, c*c))         # lower endpoint past it: nothing finite passes
+
+    def test_overflow_boundary_is_round_to_nearest(self):
+        # Just below 2**1024-2**970 an endpoint rounds to the largest double, at it to infinity.
+        big, c = 2**1024-2**970, Q(1)
+        top = 1.7976931348623157e308
+        self.assertTrue(PUBLIC.enclosed(top, c, Q(big-1), Q(big)))
+        self.assertFalse(PUBLIC.enclosed(top, c, Q(big), Q(big)))
+        self.assertTrue(PUBLIC.enclosed(-top, c, -Q(big), -Q(big-1)))
 
 
 class ProducerBoundsTest(unittest.TestCase):

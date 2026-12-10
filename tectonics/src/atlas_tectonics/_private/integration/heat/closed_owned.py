@@ -194,8 +194,8 @@ def _guard(ar, old, cap, low, candidate, low_faces, candidate_faces, bounds):
         bound_check = ar.bounds(energies, cap, bounds)
         flags = dict(exact_supply=exact_sign['nonincrease'], public_stock_supply=public_sign['nonincrease'],
             public_temperature_supply=public_t_sign['nonincrease'], exact_bounds=bound_check['exact_pass'],
-            public_bounds=bound_check['actual_public_pass'])
-        return dict(schema='atlas.closed-quadratic-sign-certificate.r2', passed=all(flags.values()), flags=flags,
+            projected_public_bounds=bound_check['actual_public_pass'])
+        return dict(schema='atlas.closed-quadratic-sign-certificate.r3', passed=all(flags.values()), flags=flags,
             exact_h_change_certificate=exact_sign, public_stock_h_change_certificate=public_sign,
             public_temperature_h_change_certificate=public_t_sign, exact_source_work=G.mpq(0),
             public_source_work=G.mpq(0), reservoir_work=G.mpq(0),

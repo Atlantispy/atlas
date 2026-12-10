@@ -1025,10 +1025,7 @@ three parts:
      Radiogenic contributions are added in the original order.
   - **No new extremes.** Each of these two operations keeps every temperature between the coldest and hottest of the
     starting and boundary temperatures, so together they do too. Without internal heat sources, a step that would
-    leave that range is refused. The range is enforced exactly on each cell's heat content. The stored temperature is
-    the rounded heat content divided by the rounded capacity, so a cell lying exactly at the coldest temperature can
-    store a value one rounding step below it. The stored value is therefore held to what that same rounding makes of
-    the range's ends for that cell, which exact containment guarantees.
+    leave that range is refused.
   - **Omission.** Lateral exchange can be declared omitted only under a certified error bound, while the geometry
     stays fixed.
     - The bound is computed on the state's own columns, with the contacts and conductances a solve would use.
@@ -1891,7 +1888,11 @@ uses two-point rows where a cell cannot support its fitted row. A capacity-to-lo
 conductance ratio blends between 100 and 10,000; a capacity guard of 1,000 further
 limits the fitted share. Both owners use the same final face flux. The original
 signwise finish is retained. The heat step guarantees its energy exactly and keeps
-every temperature within the field's two bounds. It does not certify how close a
+every temperature within the field's two bounds: exactly for each cell's heat
+content, and for the stored temperature, which is the rounded heat content
+divided by the rounded capacity, within what that same rounding makes of the two
+bounds for that cell. A cell exactly at the coldest temperature can therefore
+store a value one rounding step below it. It does not certify how close a
 cell's temperature is to the solution of the heat equation. Where two admissible
 fits differ, a cell's temperature can differ by up to about a five-hundredth of the
 temperature spread over the cells its fitted rows reach; on the stored step that is
