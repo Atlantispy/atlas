@@ -23,6 +23,7 @@ import numpy as np
 from atlas_tectonics.regional.caloric import component_sum as _component_sum, component_workspace as _component_workspace
 
 from atlas_tectonics._validation import TectonicsError
+from atlas_shared.exact.exact_arithmetic import CarrySum, tree_sum
 from atlas_tectonics.integration.geometry.collar_geometry import _partition
 from atlas_tectonics.integration.coupling.exterior_mesh import ExteriorMesh
 from atlas_tectonics.integration.heat.mimetic_heat import EXTREMUM, MimeticGeometry, PreparedMimeticHeat3D, _enc, _q
@@ -612,10 +613,17 @@ class PreparedSpatialOwner:
             thermal = {row['logical_cell_id']: i for i, row in enumerate(metric['cells'])}
             cells, projection = LIVE_SPATIAL.cell_sink(self, cancel), {k: _q(v) for k, v in old['projection_accounts'].items()}
             physical_count = len(graph['cells'])
+            # Per-cell accounts carry each clipped cell's own denominator: fold them as trees (#114).
+            check = lambda: LIVE_SPATIAL.check_cancel(cancel)  # noqa: E731
+            accounts = transported['exact_projection_accounts']
             for name in self._names:
                 # Finite inventory nodes carry their OWN residual accounts; include
                 # only physical rows here so the combined workflow counts each once.
-                projection[name] += sum(map(_q, transported['exact_projection_accounts'][name][:physical_count]), Q(0))
+                column = accounts[name]
+                projection[name] += tree_sum(physical_count, lambda i, c=column: _q(c[i]), Q(0), check)
+            del accounts
+            column = None
+            deltas = {name: CarrySum(Q(0), check) for name in self._names}
             if LIVE_SPATIAL.EARLY_RELEASE:
                 # Every projection column was read once, above.
                 LIVE_SPATIAL.release_columns(transported, 'exact_projection_accounts')
@@ -630,8 +638,8 @@ class PreparedSpatialOwner:
                 # The binary HMM solve consumes projected transported energy. Its
                 # actual local energy equation supplies the signed residual below;
                 # no correction is added to the solved temperature or material.
-                projection['enthalpy_j'] += fields['enthalpy_j']-Q(float(heat.array('input_enthalpy_j')[hi]))
-                projection['enthalpy_j'] -= _q(heat_meta['exact_cell_storage_residual_j'][hi])
+                deltas['enthalpy_j'].add(fields['enthalpy_j']-Q(float(heat.array('input_enthalpy_j')[hi]))
+                                         - _q(heat_meta['exact_cell_storage_residual_j'][hi]))
                 fields['enthalpy_j'] = Q(float(heat.array('enthalpy_j')[hi]))
                 if row['kind'] == 'collar':
                     ni = row['index']
@@ -639,12 +647,15 @@ class PreparedSpatialOwner:
                         actual = (native.array('component_mass_kg')[int(name.rsplit(':', 1)[1])].flat[ni]
                                   if name.startswith('component_mass_kg:') else native.array(name).flat[ni])
                         if name != 'enthalpy_j':
-                            projection[name] += fields[name]-Q(float(actual))
+                            deltas[name].add(fields[name]-Q(float(actual)))
                 else:
                     cells.append(dict(cell_id=row['cell_id'], source_key=row['source_key'],
                         volume_m3=_enc(volume), exact={k: _enc(v) for k, v in fields.items()}))
                     if graph.get('physical_geometry_family') == 'differential-plate-component-partition-v1':
                         cast(dict, cells[-1])['geometry_volume_error_m3'] = row['geometry_volume_error_m3']
+            for name, carry in deltas.items():
+                projection[name] += carry.total()
+            del deltas
             if LIVE_SPATIAL.EARLY_RELEASE:
                 # Stock columns and the thermal lookup end with the cell loop.
                 exact = thermal = None

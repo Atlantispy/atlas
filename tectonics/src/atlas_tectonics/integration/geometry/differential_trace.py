@@ -25,6 +25,11 @@ from atlas_tectonics._validation import TectonicsError, frozen
 from atlas_tectonics._validation import shaped_finite_array
 from atlas_tectonics.regional.execution3d import SIDES, _digest_array
 from atlas_tectonics.integration.resources import _retain_failure, json_sha256
+from atlas_shared.exact.exact_arithmetic import CarrySum
+
+
+def _add_pair(left, right):
+    return left[0]+right[0], left[1]+right[1]
 
 
 POWERS = tuple((i, j) for i in range(4) for j in range(4) if (i, j) != (3, 3))
@@ -654,8 +659,10 @@ class PreparedDifferentialTrace:
                                 for component in range(3):
                                     poly = _add(poly, _mul(modes[k][component], modes[l][component]))
                                 key = mode, 3*owner+l; value = _enclosed(poly, moments)
-                                prior = exact_energy.get(key, (Q(0), Q(0)))
-                                exact_energy[key] = prior[0]+value[0], prior[1]+value[1]
+                                carry = exact_energy.get(key)
+                                if carry is None:   # summed across faces: distinct denominators (#114)
+                                    carry = exact_energy[key] = CarrySum((Q(0), Q(0)), combine=_add_pair)
+                                carry.add(value)
                     if not coverage[0] <= area*duration <= coverage[1]:
                         raise TectonicsError('owned physical faces do not enclose the complete prescribed face')
                     constraints.append(normal); flux_lo.append(target_lo); flux_hi.append(target_hi)
@@ -776,6 +783,7 @@ class PreparedDifferentialTrace:
                                     materialised.pop(sid, None)
                                     supports.pop(sid, None)
                                 support = source_owner = source = voxel = cached = None
+            exact_energy = {key: carry.total() for key, carry in exact_energy.items()}
             for (i, j), value in exact_mass.items():
                 mass[i, j] = float(value)
             for (i, j), (lo, hi) in exact_load.items():
@@ -919,13 +927,16 @@ class PreparedDifferentialTrace:
         velocity = field.ravel()[self._fixed]
         omega = tuple(Q(float(v)) for v in np.asarray(rates).ravel())
         d = tuple(Q(float(v)) for v in velocity)
+        # The mass terms share the fixed grid's denominator; the load and energy terms do not (#114).
         lo = hi = sum((value*d[i]*d[j] for (i, j), value in self._exact_mass.items()), Q(0))
+        terms = CarrySum((Q(0), Q(0)), combine=_add_pair)
         for values, coefficients in ((self._exact_load, lambda i, j: -2*d[i]*omega[j]),
                                      (self._exact_energy, lambda i, j: omega[i]*omega[j])):
             for (i, j), (a, b) in values.items():
                 coefficient = coefficients(i, j)
-                lo += coefficient*(a if coefficient >= 0 else b)
-                hi += coefficient*(b if coefficient >= 0 else a)
+                terms.add((coefficient*(a if coefficient >= 0 else b), coefficient*(b if coefficient >= 0 else a)))
+        extra_lo, extra_hi = terms.total()
+        lo, hi = lo+extra_lo, hi+extra_hi
         r = shaped_finite_array(reaction, self._full.shape[1:], 'actual native reaction', '', ' has an incompatible shape or nonfinite value').ravel()[self._fixed]
         dual = _linear_solve(self._mass, r)
         norm2 = _dual_bound(self._exact_mass, r, dual, self._lower_eigenvalue)*self._duration**2

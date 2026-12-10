@@ -172,10 +172,10 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Select the cold heat bridge | [`selected`](../tectonics/src/atlas_tectonics/_private/integration/heat/cold_bridge.py) |
 | Construct the heat arithmetic owner and getter envelope | [`getter_envelope`, `Arithmetic`](../tectonics/src/atlas_tectonics/_private/integration/heat/finish_entry_arithmetic.py) |
 | Observe heat assembly | [`configure_assembly_observer`](../tectonics/src/atlas_tectonics/_private/integration/heat/functionals_parallel.py) |
-| Sum exact rational terms with bounded live partials, optionally through a charged combine | [`tree_sum`](../shared/src/atlas_shared/exact/exact_arithmetic.py) |
+| Sum exact rational terms with bounded live partials, optionally through a charged combine; `CarrySum` when a loop streams its terms instead of indexing them | [`tree_sum`, `CarrySum`](../shared/src/atlas_shared/exact/exact_arithmetic.py) |
 | Charge a child geometry arena | [`_ChildArena`](../tectonics/src/atlas_tectonics/integration/geometry/volume_bounds.py) |
 | Size retained exact geometry values or keep a charged running total | [`_keep_bytes`, `_ScalarSum`, `NATIVE_RETAINED`](../tectonics/src/atlas_tectonics/integration/geometry/volume.py) |
-| Total an adaptive refinement's live leaves exactly, without a running sum (O(1) width guard, charged carry and tree) | [`_LeafSum`](../tectonics/src/atlas_tectonics/integration/geometry/volume.py) |
+| Total an adaptive refinement's live leaves exactly, without a running sum (O(1) width guard, charged carry and tree; the charged form of `CarrySum` that lends its partials to the guard) | [`_LeafSum`](../tectonics/src/atlas_tectonics/integration/geometry/volume.py) |
 | Read the stored exterior deviation | [`_stored_deviation`](../tectonics/src/atlas_tectonics/integration/coupling/exterior_mesh.py) |
 | Build a differential thermal mesh, native or compact, with an optional thermal-only facet span cap | [`build_differential_mesh`](../tectonics/src/atlas_tectonics/integration/geometry/differential_mesh.py) (`compact_context` selects compact output; `max_thermal_span_m` needs witness refinement and no end provider) |
 | Restore heat state from a retained binding | [`restore`](../tectonics/src/atlas_tectonics/_private/integration/heat/restored_binding.py) |

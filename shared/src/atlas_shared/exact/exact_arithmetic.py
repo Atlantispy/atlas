@@ -89,6 +89,37 @@ def tree_sum(count, item, zero, check=None, combine=None):
     return fold(0, count) if count else zero
 
 
+class CarrySum:
+    """Exact streaming sum: binary-carry partials while values arrive, then ``tree_sum``.
+
+    For a loop that cannot index its terms. At most floor(log2(n))+1 partial sums
+    are held after n ``add`` calls; ``check`` and ``combine`` follow ``tree_sum``.
+    The tectonics volume._LeafSum is the budget-charged form that also lends its
+    partials to a running total.
+    """
+    __slots__ = ('_zero', '_check', '_combine', '_levels')
+
+    def __init__(self, zero, check=None, combine=None):
+        self._zero, self._check, self._combine, self._levels = zero, check, combine, []
+
+    def add(self, item):
+        levels, check, combine = self._levels, self._check, self._combine
+        for level, held in enumerate(levels):
+            if held is None:
+                levels[level] = item
+                return
+            levels[level] = None
+            if check is not None:
+                check()
+            item = held+item if combine is None else combine(held, item)
+        levels.append(item)
+
+    def total(self):
+        carry = [held for held in self._levels if held is not None]
+        self._levels.clear()
+        return tree_sum(len(carry), carry.__getitem__, self._zero, check=self._check, combine=self._combine)
+
+
 def _canary(native, refusal_type):
     """Cheap exactness contract of the loaded library; not a test suite.
 

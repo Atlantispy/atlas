@@ -20,6 +20,8 @@ import json
 from typing import TYPE_CHECKING, Any, cast
 import weakref
 
+from atlas_shared.exact.exact_arithmetic import CarrySum, tree_sum
+
 if TYPE_CHECKING:
     from atlas_shared.execution.budgets import WorkBudget
 
@@ -244,8 +246,15 @@ The heat result remains private; this is not whole-method resource admission.
             # Heat stays encoded: do NOT re-enter Python Fraction's huge LCM path.
             projection = {k: O._q(v) for k,v in old['projection_accounts'].items() if k != 'enthalpy_j'}
             physical_count = len(graph['cells'])
+            # Per-cell accounts carry each clipped cell's own denominator: fold them as trees (#114).
+            check = lambda: R.check(cancel)  # noqa: E731
+            accounts = transported['exact_projection_accounts']
             for name in projection:
-                projection[name] += sum(map(O._q, transported['exact_projection_accounts'][name][:physical_count]), O.Q(0))
+                column = accounts[name]
+                projection[name] += tree_sum(physical_count, lambda i, c=column: O._q(c[i]), O.Q(0), check)
+            del accounts
+            column = None
+            collar_deltas = {name: CarrySum(O.Q(0), check) for name in projection}
             if LIVE_SPATIAL.EARLY_RELEASE:
                 # Each non-enthalpy projection column was read once, above.
                 LIVE_SPATIAL.release_columns(transported, 'exact_projection_accounts', keep=('enthalpy_j',))
@@ -272,7 +281,7 @@ The heat result remains private; this is not whole-method resource admission.
                         if name != 'enthalpy_j':
                             actual = (native.array('component_mass_kg')[int(name.rsplit(':', 1)[1])].flat[ni]
                                       if name.startswith('component_mass_kg:') else native.array(name).flat[ni])
-                            projection[name] += fields[name]-O.Q(float(actual))
+                            collar_deltas[name].add(fields[name]-O.Q(float(actual)))
                 else:
                     if streamed_cells:
                         enthalpy_proj = 0.0 if enthalpy_float == 0.0 else enthalpy_float
@@ -289,6 +298,9 @@ The heat result remains private; this is not whole-method resource admission.
                             volume_m3=O._enc(volume), exact={k: O._enc(v) for k,v in fields.items()}))
                     if graph.get('physical_geometry_family') == 'differential-plate-component-partition-v1':
                         cast(dict, cells[-1])['geometry_volume_error_m3'] = row['geometry_volume_error_m3']
+            for name, carry in collar_deltas.items():
+                projection[name] += carry.total()
+            del collar_deltas
             if LIVE_SPATIAL.EARLY_RELEASE:
                 # Stock columns and the thermal lookup end with the cell loop;
                 # the grouped account still holds both enthalpy slices.

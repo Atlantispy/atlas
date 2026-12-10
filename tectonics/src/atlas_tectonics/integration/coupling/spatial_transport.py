@@ -30,6 +30,7 @@ from atlas_tectonics.integration.coupling.regional_inventory import _width, _pro
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.regional.heat3d import _cancel
 from atlas_shared.execution.budgets import _GrowingLease, _preserve_workspace, _workspace
+from atlas_shared.exact.exact_arithmetic import tree_sum
 from atlas_tectonics.integration.resources import _difference_bits
 from atlas_tectonics.integration.resources import _integer_storage
 from atlas_tectonics.integration.resources import canonical_json as _json
@@ -557,6 +558,8 @@ class PreparedSpatialTransport:
         allowance = 131072+24*size+512*(nc+nf)*(len(stocks)+2)+8*nc*(min(40, nc)+8)+4*self._wide
         if self._equivariant:
             allowance += _equivariant_workspace(nc)
+        # Each cell's clipped volume has its own denominator: exact totals fold as trees (#114).
+        check = None if cancel is None else (lambda: _cancel(cancel))
         with self._operation(cancel, allowance) as leases:
             exact_old, exact_new, exact_faces, exact_residual, binary_residual, projected = {}, {}, {}, {}, {}, {}
             field_errors, iterations = {}, [0]
@@ -672,7 +675,8 @@ class PreparedSpatialTransport:
                             residual[i] -= amount; residual[j] += amount
                         binary = np.asarray(list(map(_project, new)))
                         projection = tuple(v-Q(float(f)) for v, f in zip(new, binary))
-                        error = sum(map(abs, residual), Q(0))+sum(map(abs, projection), Q(0))
+                        error = (tree_sum(len(residual), lambda i, r=residual: abs(r[i]), Q(0), check)
+                                 + tree_sum(len(projection), lambda i, p=projection: abs(p[i]), Q(0), check))
                         if error > bound:
                             raise TectonicsError(f'{name} exact local projection residual exceeds declared bound')
                         break
@@ -692,7 +696,7 @@ class PreparedSpatialTransport:
                 leases.enter_context(self._budget.reserve(16*sum(map(_width, (old, new, moved, residual, projection))),
                                                           category='spatial-transport-step'))
                 field_errors[name] = dict(sum_absolute_local_and_binary_residual=_enc(error), allowed=_enc(bound),
-                                          signed_total_projection=_enc(sum(residual, Q(0))))
+                                          signed_total_projection=_enc(tree_sum(len(residual), residual.__getitem__, Q(0), check)))
                 if refining:
                     # The error of the RECORDED stocks, from their local
                     # accounts and over the same cells: those whose old stock

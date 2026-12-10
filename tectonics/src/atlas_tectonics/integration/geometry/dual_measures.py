@@ -14,6 +14,7 @@ from atlas_tectonics.integration.coupling.spatial_transport import (_integer_sto
     _hex_pair_bits, _exact_bits, _rational_storage, _rational_encoding_storage,
     _difference_bits, _sum_profile_bits, _add_profile)
 from atlas_shared.execution.budgets import _workspace
+from atlas_shared.exact.exact_arithmetic import CarrySum
 
 B_NAME = 'material_quadrature_m3'
 _LIMITS = ('initial_relative_error', 'max_initial_width_m3',
@@ -30,12 +31,13 @@ def policy_record(policy):
 
 def check_discrepancies(values, geometry, *, relative, absolute, label):
     """No cancellation credit, cell deletion or volume floor in this gate."""
-    total = Q(0)
+    carry = CarrySum(Q(0))  # each cell's own denominator (#114)
     for key, error in values.items():
         g = geometry[key]
         if g < 0 or (not g and error) or abs(error) > relative*g:
             raise TectonicsError(label+' exceeds local allowance: '+key)
-        total += abs(error)
+        carry.add(abs(error))
+    total = Q(carry.total())
     if total > absolute:
         raise TectonicsError(label+' exceeds total L1 allowance')
     return total
@@ -123,7 +125,10 @@ def _transport_audit(graph, result, prior_geometry, policy):
             relative=relative, absolute=absolute, label='input B minus G')
         end_l1 = check_discrepancies({k: after[k]-ends[k] for k in keys}, ends,
             relative=relative, absolute=absolute, label='output B minus G')
-        numerical_l1 = sum(map(abs, residual.values()), Q(0))
+        carry = CarrySum(Q(0))
+        for value in residual.values():
+            carry.add(abs(value))
+        numerical_l1 = Q(carry.total())
         if end_l1 > input_l1+numerical_l1:
             raise TectonicsError('positive transport quadrature L1 contraction failed')
         return dict(schema='atlas.dual-measure-transport-audit.v1',
