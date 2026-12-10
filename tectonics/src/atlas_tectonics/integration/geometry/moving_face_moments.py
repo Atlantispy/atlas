@@ -973,19 +973,19 @@ def _fixed_corner_predicate(record, face, arena, *, rigid_path):
 
 
 def _shared_rotation_predicate(record, face, arena, *, order, rigid_path, ordered_edges=None):
-    """Correlated value on one moving plane and one rectangle edge.
+    """Correlated value for shared-pose moving planes on a fixed Cartesian face w.x=h_w.
 
-    For a through-origin face w.x=0, an active homogeneous plane m.x=0
-    and rectangle plane e.x=h give x=h*(w cross m)/(e.(w cross m)).
-    If the queried n and m have the SAME exact rigid pose R, their scalar
-    triple product is w.R*(m0 cross n0). Taking this small cross product
-    exactly BEFORE rotation preserves nonzero near-parallel determinants.
-    This is an alternate analytic value, never an incidence/zero claim.
+    One same-pose homogeneous plane m and rectangle edge e.x=h_e give
+    n.x=((h_e*w-h_w*e).R*(m0 cross n0))/(e.(w cross m)). Two same-pose
+    homogeneous planes m1, m2 meet the face at x=h_w*(m1 cross m2)/(w.(m1 cross m2)),
+    giving n.x=h_w*(n0.(m10 cross m20))/(w.R*(m10 cross m20)), exactly zero only
+    when n contains the m1, m2 line. Small cross products are taken in exact
+    initial coordinates before rotation, so near-parallel determinants stay nonzero.
     """
     from . import differential_geometry as G
-    if O._dot(face[0], face[3]) != 0:
-        return lambda *args: None
-    paths, pairs = {}, {}
+    w = face[3]
+    hw = O._dot(face[0], w)
+    paths, pairs, targets = {}, {}, {}
     def path(name):
         if name not in paths:
             decoded = rigid_path(record['constraints'][name])
@@ -993,12 +993,23 @@ def _shared_rotation_predicate(record, face, arena, *, order, rigid_path, ordere
                        1 if decoded is None else 4)
             paths[name] = decoded
         return paths[name]
+    def rotate(vector, theta, omega, bounds, J):
+        posed = tuple((q, q) for q in vector)
+        if any(theta):
+            posed = G._rotation_boxes(posed, theta, Q(1), Q(1), POSE_LEVEL, arena)
+        return _rotated(posed, omega, bounds, J, arena)
+    def dot(vector, weights, J):
+        total = J.z
+        for jet, weight in zip(vector, weights):
+            total = J.add(total, J.scale(jet, weight))
+        return total
     def value(name, active, bounds, J):
         if name not in record['constraints']:
             return None
         new = path(name)
         if new is None:
             return None
+        theta, omega = new[1:]
         ordered_active = (tuple(e for e in ordered_edges if e in active)
                           if ordered_edges is not None else sorted(active, key=order))
         for edge in ordered_active:
@@ -1007,7 +1018,7 @@ def _shared_rotation_predicate(record, face, arena, *, order, rigid_path, ordere
                 continue
             _, axis, end = edge
             e = face[1+axis]
-            h = O._dot(e, face[0])+face[4][axis][end]
+            h = O._dot(e, face[0])+face[4][axis][end] if hw == 0 else None    # offset faces cache h in targets
             for old_name in ordered_active:
                 if old_name not in record['constraints']:
                     continue
@@ -1025,28 +1036,53 @@ def _shared_rotation_predicate(record, face, arena, *, order, rigid_path, ordere
                 # Exact parallel planes are already covered by incidence.
                 if not any(cross):
                     continue
-                theta, omega = new[1:]
-                def rotate(vector):
-                    posed = tuple((q, q) for q in vector)
-                    if any(theta):
-                        posed = G._rotation_boxes(posed, theta, Q(1), Q(1), POSE_LEVEL, arena)
-                    return _rotated(posed, omega, bounds, J, arena)
-                moving = rotate(old[0])
-                w_cross_m = tuple(J.sub(J.scale(moving[(j+2) % 3], face[3][(j+1) % 3]),
-                    J.scale(moving[(j+1) % 3], face[3][(j+2) % 3])) for j in range(3))
-                denominator = J.z
-                for j in range(3):
-                    denominator = J.add(denominator, J.scale(w_cross_m[j], e[j]))
+                moving = rotate(old[0], theta, omega, bounds, J)
+                w_cross_m = tuple(J.sub(J.scale(moving[(j+2) % 3], w[(j+1) % 3]),
+                    J.scale(moving[(j+1) % 3], w[(j+2) % 3])) for j in range(3))
+                denominator = dot(w_cross_m, e, J)
                 if denominator[0][0] <= 0 <= denominator[0][1]:
                     continue
                 # A singular/uncertain vertex cannot use this identity; do
                 # not spend another rotation workspace on its numerator.
-                determinant = rotate(cross)
-                numerator = J.z
-                for j in range(3):
-                    numerator = J.add(numerator, J.scale(determinant[j], face[3][j]))
+                determinant = rotate(cross, theta, omega, bounds, J)
+                if hw == 0:
+                    target = w
+                else:
+                    target = targets.get(edge)
+                    if target is None:
+                        h = O._dot(e, face[0])+face[4][axis][end]
+                        with V._work((hw, h, *w, *e), arena.resource, convert_values=False):
+                            target = tuple(h*w[j]-hw*e[j] for j in range(3))
+                            arena.keep(target, 1)
+                            targets[edge] = target
+                numerator = dot(determinant, target, J)
                 arena.work(64*(ORDER+1)**2)
-                return J.scale(J.div(numerator, denominator), h)
+                quotient = J.div(numerator, denominator)
+                return J.scale(quotient, h) if hw == 0 else quotient
+        if hw == 0:
+            return None
+        homos = [(edge, old) for edge in ordered_active if edge in record['constraints']
+                 for old in (path(edge),) if old is not None and old[1:] == new[1:]]
+        for (first_name, first), (second_name, second) in combinations(homos, 2):
+            key = name, first_name, second_name
+            if key not in pairs:
+                arena.work(128)
+                with V._work((*first[0], *second[0], *new[0], hw), arena.resource, convert_values=False):
+                    cross = O._cross(first[0], second[0])
+                    scalar = hw*O._dot(new[0], cross) if any(cross) else Q(0)
+                    arena.keep((*cross, scalar), 1)
+                    pairs[key] = (cross, scalar)
+            cross, scalar = pairs[key]
+            if not any(cross):
+                continue
+            direction = rotate(cross, theta, omega, bounds, J)
+            denominator = dot(direction, w, J)
+            if denominator[0][0] <= 0 <= denominator[0][1]:
+                continue
+            if not scalar:
+                return J.z
+            arena.work(64*(ORDER+1)**2)
+            return J.div(J.constant(scalar), denominator)
         return None
     return value
 
@@ -2113,8 +2149,9 @@ def integrate(record, component, layer, face, omega, polynomials, widths, durati
     radial_cut = not _face_in_layer(face, layer)
     if radial_cut and (polynomials or moments_only):
         return None
+    face_offset = O._dot(face[0], face[3])
     shift = tuple(O._dot(face[0], tangent) for tangent in face[1:3])
-    distance_squared = O._dot(face[0], face[3])**2
+    distance_squared = face_offset**2
     disk_radii_squared = (layer.top_radius_m**2-distance_squared,
                           layer.bottom_radius_m**2-distance_squared)
     J = _Jets()
@@ -2178,11 +2215,12 @@ def integrate(record, component, layer, face, omega, polynomials, widths, durati
                                     velocity[axis]*face[4][axis][end]+velocity[2] == 0):
                                 return True
             return incidence(name, active, line_for, J) or ray_contains(name, active)
+        offset_face = bool(face_offset)
         def guard(identity, index, count, value, active):
             key = identity, index, count
             if value[0][0] < 0 <= value[0][1] and identity in signs:
                 correlated = fixed_corner(identity, active, J)
-                if correlated is None:
+                if correlated is None and (not offset_face or radius is None):
                     correlated = shared_rotation(identity, active, bounds, J)
                 if correlated is not None:
                     correlated = J.scale(correlated, signs[identity])
@@ -2195,11 +2233,15 @@ def integrate(record, component, layer, face, omega, polynomials, widths, durati
             # Earlier clipping predicates have certified the same analytic
             # vertex construction. Mean-value form retains cancellations that
             # separate coordinate intervals cannot: f(t) in f(m)+(t-m)f'(I).
-            centred = J.I.add(reference[key], J.I.mul(
-                (J.I.point(-radius)[0], J.I.point(radius)[1]), value[1]))
-            pair = max(value[0][0], centred[0]), min(value[0][1], centred[1])
-            if bounds[0] == 0 and identity in signs:
-                at_start = start_predicate(identity, active)
+            at_start = start_predicate(identity, active) if bounds[0] == 0 and identity in signs else None
+            derivatives = []
+            pair = None
+            # Offset faces take the correlated shared-pose value only when the cheaper forms leave a straddle.
+            for attempt in range(2):
+                centred = J.I.add(reference[key], J.I.mul(
+                    (J.I.point(-radius)[0], J.I.point(radius)[1]), value[1]))
+                pair = (max(value[0][0], centred[0]), min(value[0][1], centred[1])) if pair is None else (
+                    max(pair[0], value[0][0], centred[0]), min(pair[1], value[0][1], centred[1]))
                 if at_start is not None:
                     one_sided = J.I.add(J.I.point(signs[identity]*at_start),
                         J.I.mul((J.I.point(0)[0], J.I.point(bounds[1])[1]), value[1]))
@@ -2208,7 +2250,9 @@ def integrate(record, component, layer, face, omega, polynomials, widths, durati
                         if value[1][1] < 0:
                             open_signs[key] = False
                         else:
-                            coefficients = start_predicate(identity, active, derivatives=True)
+                            if not derivatives:
+                                derivatives.append(start_predicate(identity, active, derivatives=True))
+                            coefficients = derivatives[0]
                             if coefficients is not None:
                                 signed = tuple(signs[identity]*q for q in coefficients)
                                 departure, open_sign = _endpoint_departure(signed, value, bounds[1], J)
@@ -2216,9 +2260,17 @@ def integrate(record, component, layer, face, omega, polynomials, widths, durati
                                     pair = max(pair[0], departure[0]), min(pair[1], departure[1])
                                 if open_sign is not None:
                                     open_signs[key] = open_sign
-            strict_sign = _strict_interior_sign((pair, *value[1:]), bounds)
-            if strict_sign is not None:
-                open_signs[key] = strict_sign
+                strict_sign = _strict_interior_sign((pair, *value[1:]), bounds)
+                if strict_sign is not None:
+                    open_signs[key] = strict_sign
+                if (attempt or not offset_face or not pair[0] < 0 <= pair[1] or key in open_signs
+                        or identity not in signs):
+                    break
+                correlated = shared_rotation(identity, active, bounds, J)
+                if correlated is None:
+                    break
+                correlated = J.scale(correlated, signs[identity])
+                value = tuple((max(a[0], b[0]), min(a[1], b[1])) for a, b in zip(value, correlated))
             if (event_hint is not None and pair[0] < 0 <= pair[1]
                     and key not in open_signs):
                 event_hint[0] = _time_event_split(bounds, reference[key], value[1], arena)
