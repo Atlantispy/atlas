@@ -446,8 +446,41 @@ PROBE = ('import json, os, site, sys; u = site.getusersitepackages(); print(json
          '"enable_user_site": site.ENABLE_USER_SITE, "user_site": u, "user_site_exists": os.path.exists(u)}))')
 
 
-IDENTITY_PROBE = ('import json, atlas_tectonics.integration.reuse as r\n'
-                  'with r.ExecutionContext("scipy") as c: print(json.dumps(c.provenance))')
+IDENTITY_PROBE = (
+    'import hashlib, json, atlas_tectonics as a, atlas_tectonics.integration.reuse as r\n'
+    'with r.ExecutionContext("scipy") as c:\n'
+    '    rt = json.dumps({"schema": "atlas.kernel-execution.v7", "backend": c.backend, '
+    '"runtime": c._runtime}, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")\n'
+    '    print(json.dumps({**c.provenance, "runtime_sha256": hashlib.sha256(rt).hexdigest(), '
+    '"version": a.__version__}))'
+)
+
+
+def chain_steps(intervals=1):
+    modes = ('root', 'interval', 'interval2')[:3 if intervals == 2 else 2]
+    return tuple(f'{NUMBER[mode]*4+index}-{mode}-{phase}' for mode in modes
+                 for index, phase in enumerate(('producer', 'reader', 'finalise', 'adopt'), 1))
+
+
+def step_number(name):
+    return int(name.split('-')[0])
+
+
+def step_interval(name):
+    return (step_number(name) - 1) // 4
+
+
+def complete_adopted_intervals(steps):
+    expected = chain_steps(2)
+    count = 0
+    while (count + 1) * 4 <= len(steps):
+        chunk = steps[count * 4:(count + 1) * 4]
+        if ([s.get('step') for s in chunk] == list(expected[count * 4:(count + 1) * 4])
+                and all(passed_in(s) and type(s.get('checkpoint')) is dict for s in chunk)):
+            count += 1
+        else:
+            break
+    return count
 
 
 def folder(kind, stage):
@@ -768,7 +801,10 @@ def identity_check(config, environment):
     lines = done.stdout.strip().splitlines()
     require(lines, 'execution identity probe printed nothing')
     found = json.loads(lines[-1], object_pairs_hook=_unique)
-    require(type(found) is dict, f'execution identity probe: {found}')
+    require(type(found) is dict and is_sha(found.get('execution_identity'))
+            and is_sha(found.get('runtime_sha256'))
+            and type(found.get('version')) is str and bool(found['version']),
+            f'execution identity probe: {found}')
     return found
 
 
@@ -860,8 +896,9 @@ def accepted(name):
     parts = name.split('-') if type(name) is str else []
     if len(parts) != 3 or parts[1] not in NUMBER:
         return None
-    table = {'producer': SEALED, 'reader': REOPENED, 'finalise': READER_PASS, 'adopt': {parts[1]: ADOPTED}}
-    return table[parts[2]][parts[1]] if parts[2] in table else None
+    mode = MODE[parts[1]]
+    table = {'producer': SEALED, 'reader': REOPENED, 'finalise': READER_PASS, 'adopt': {mode: ADOPTED}}
+    return table[parts[2]][mode] if parts[2] in table else None
 
 
 def live_processes():
@@ -1521,6 +1558,8 @@ class Chain:
         self.run_log = None
         self.producer_profile_words = self.reader_profile_words = ()
         self.package_change = None                     # RP: set by resume_key when the rule applies
+        self.earliest_affected_step = None
+        self.checkpoint_cost = None
         self.mixed_restart = None
         self.admission_changes = set()
         self.reused_recorded = []                      # R-3: steps reused as recorded (place 3)
@@ -1582,11 +1621,14 @@ class Chain:
         if change is not None:
             for name in ('profile', 'package tree'):                # P-1, P-2 stand in for these two
                 pairs.pop(name)
+            if change.get('execution_identity_matched'):
+                pairs.pop('execution identity')
         differ = [name for name, (now, then) in pairs.items() if then is None or now != then]
         if 'post_check_failure' in self.earlier:
             differ.append('post_check_failure')
         if differ:
             self.key_differs = True                                     # S-1: no stopped store is taken
+            require(change is None, f'package change refuses resume: {differ}')
             self.stop_reuse(f'differs from the earlier journal or is not journaled there: {differ}')
         elif change is not None:
             self.brand(change)
@@ -1631,6 +1673,13 @@ class Chain:
         files, profile, readers = change.get('files'), change.get('earlier_profile'), record.get('readers')
         only = change.get('reader_files_only', False)                       # RFO
         require(type(only) is bool, 'package change: reader_files_only must be true or false')
+        earliest = change.get('earliest_affected_step')
+        if earliest is not None:
+            valid_steps = chain_steps(self.config.get('intervals', 1))
+            require(type(earliest) is str and earliest in valid_steps,
+                    f'package change: earliest_affected_step {earliest!r} is not a configured step')
+            require(not only or earliest in FIRST_LAUNCH,
+                    f'package change: reader_files_only cannot target earliest_affected_step {earliest!r}')
         keeps = change.get('keeps_queries', False)                          # KQ (U-3)
         require(type(keeps) is bool, 'package change: keeps_queries must be true or false')
         reason = change.get('keeps_queries_reason')
@@ -1686,11 +1735,35 @@ class Chain:
         require(type(earlier_profile) is dict and
                 earlier_profile == self.profile,
                 'package change P-2: the profiles differ')
-        earlier_identity = member(old, 'execution_identity', 'execution_identity')    # K43: the start value only
+        earlier_exec = member(old, 'execution_identity')
+        now_exec = member(pre, 'execution_identity')
+        earlier_identity = member(earlier_exec, 'execution_identity')    # K43: the start value only
+        now_identity = member(now_exec, 'execution_identity')
         require(is_sha(earlier_identity), 'package change: the earlier journal holds no execution identity')
+        require(is_sha(now_identity), 'package change: current execution identity missing')
+        old_rt, now_rt = member(earlier_exec, 'runtime_sha256'), member(now_exec, 'runtime_sha256')
+        old_ver, now_ver = member(earlier_exec, 'version'), member(now_exec, 'version')
+        identity_matched = now_identity == earlier_identity
+        identity_change = None
+        if identity_matched:
+            if old_rt is not None:
+                require(is_sha(old_rt) and is_sha(now_rt) and old_rt == now_rt,
+                        'package change: invalid or shifted runtime_sha256 while execution_identity matched')
+        else:
+            require(is_sha(old_rt) and is_sha(now_rt) and old_rt == now_rt,
+                    'package change: execution identity changed without matching runtime_sha256')
+            require(type(old_ver) is str and bool(old_ver) and type(now_ver) is str and bool(now_ver)
+                    and old_ver != now_ver,
+                    'package change: execution identity changed without a package version change')
+            identity_matched = True
+            identity_change = {'earlier': earlier_identity, 'current': now_identity,
+                               'earlier_version': old_ver, 'current_version': now_ver,
+                               'runtime_constituents': 'matched'}
         return {'record_sha256': record_sha, 'reviewed': record.get('status') == REVIEWED,
                 'files': files, 'earlier_tree_sha256': then_tree, 'earlier_profile': profile,
                 'runtime_identity': earlier_identity, 'reader_files_only': only,
+                'earliest_affected_step': earliest, 'execution_identity_matched': identity_matched,
+                **({'execution_identity': identity_change} if identity_change is not None else {}),
                 'keeps_queries': keeps, 'keeps_queries_reason': reason if keeps else None,       # KQ
                 'keeps_enclosure': keeps_e, 'keeps_enclosure_reason': reason_e if keeps_e else None,
                 'keeps_heat_faces': keeps_h, 'keeps_heat_faces_reason': reason_h if keeps_h else None,
@@ -1699,6 +1772,7 @@ class Chain:
     def brand(self, change):
         """RP brand (decision 129: BR3 on every save from here, BR6 as one file in the run's home above its folders)."""
         self.package_change = change
+        self.earliest_affected_step = change.get('earliest_affected_step')
         brand = {'brand': BRAND, 'reason': 'resume-across-package-change',
                  'previous_profile_sha256': change['earlier_profile']['sha256']}
         self.journal['not_scientifically_permissible'] = brand
@@ -1712,6 +1786,8 @@ class Chain:
             'keeps_heat_faces_reason': change['keeps_heat_faces_reason'],
             'keeps_measurements': change['keeps_measurements'],                                          # S-1
             'keeps_measurements_reason': change['keeps_measurements_reason']}
+        if change.get('earliest_affected_step') is not None:
+            self.journal['resume']['package_change']['earliest_affected_step'] = change['earliest_affected_step']
         if 'execution_identity' in change:
             self.journal['resume']['package_change']['execution_identity'] = change['execution_identity']
         path = self.home()/BRAND_FILE          # r24 D-1 (098861a9 s2): a branded home stays branded, both reasons kept
@@ -1777,6 +1853,7 @@ class Chain:
         self.journal['pause'] = {'request': {'path': str(taken), 'sha256': digest}, 'reason': request['reason'],
                                  'before': name, 'package_tree_sha256': member(pre, 'package', 'tree_sha256'),
                                  'interpreter_tree_sha256': member(pre, 'interpreter', 'tree_sha256')}
+        self.journal['unfinished_step'] = name
         raise Paused(f'paused by request before {name}')
 
     def pause_resume(self):
@@ -1796,9 +1873,15 @@ class Chain:
         self.journal['resume']['pause'] = {'request_sha256': (pause.get('request') or {}).get('sha256'),
                                            'before': pause.get('before'), **now, 'equal': equal}
         self.save()
-        require(equal or self.package_change is not None,
-                'B-2: the package or interpreter tree differs from the pause record and no change is recorded: '
-                'a person decides')
+        eligible = not self.key_differs and (
+            equal
+            or (self.package_change is not None
+                and pause.get('interpreter_tree_sha256') == now['interpreter_tree_sha256']
+                and pause.get('package_tree_sha256') == self.package_change['earlier_tree_sha256'])
+        )
+        require(eligible,
+                'B-2: the earlier pause failed positive eligibility checks (package, interpreter, environment, '
+                'or post-check state): a person decides')
         self.pause_proved = equal and self.package_change is None and not self.key_differs
 
     def brand_resume(self):
@@ -2076,16 +2159,22 @@ class Chain:
         ended = (self.config['record_failed_steps'] and type(old) is dict and type(old.get('exit')) is int and   # place 3
                  (self.package_change is None or self.package_change['reader_files_only']) and   # r25 F-4: a fix reruns it
                  type(old.get('end_utc')) is str and not self.released)
-        affected = name.rsplit('-', 1)[-1] in self.admission_changes and (mixed is None or deferred)
+        affected_admission = name.rsplit('-', 1)[-1] in self.admission_changes
+        affected_step = (self.earliest_affected_step is not None
+                         and step_number(name) >= step_number(self.earliest_affected_step))
+        affected = (affected_admission or affected_step) and (mixed is None or deferred)
         if deferred:
-            reason = ('shared resource admission changed' if affected else
+            reason = ('shared resource admission changed' if affected_admission else
+                      f'affected by package_change earliest_affected_step ({self.earliest_affected_step})'
+                      if affected_step else
                       'command or required receipt pin changed' if not self.same_command(name, old.get('argv'), argv) else
                       'parent adoption pin changed' if not mixed.predecessor_matches(name) else None)
             if reason is not None:
                 self.journal['resume']['mixed'].setdefault('reruns', {})[name] = reason
                 return None
         if affected:
-            why = 'a shared resource admission dependency changed'
+            why = ('a shared resource admission dependency changed' if affected_admission
+                   else f'affected by package_change earliest_affected_step ({self.earliest_affected_step})')
         elif old is None:                                           # r21: e.g. steps 9-12 after an eight-step journal
             why = 'no entry in the earlier journal'
         elif not passed and not ended:
@@ -2112,6 +2201,7 @@ class Chain:
                 self.mixed_restart = MixedRestart.plan(self, name)
                 if self.mixed_restart is not None:
                     self.journal['resume']['reason'] = f'{name}: {why}'
+                    self.reusable = {}
                     return None
             self.stop_reuse(f'{name}: {why}')
             return None
@@ -2144,6 +2234,20 @@ class Chain:
         """R1's command test; under RP (P-3) equal once the profile words are set aside, J1's being the earlier profile's.
         o4: an overlap reader's --overlap-spec value (this launcher's process and nonce) is set aside too."""
         then, now = spec_aside(then), spec_aside(now)
+        if (type(now) is list and len(now) > 2 and now[1] == '-X'
+                and now[2] == f'pycache_prefix={self.journal_dir / "pycache"}'):
+            if (type(then) is list and len(then) > 2 and then[1] == '-X'
+                    and type(then[2]) is str and then[2].startswith('pycache_prefix=')):
+                then_prefix = then[2][len('pycache_prefix='):]
+                journal_dirs = [self.resume_dir]
+                if self.mixed_restart is not None:
+                    journal_dirs.append(Path(self.mixed_restart.origin['path']).parent)
+                if (any(same_path(then_prefix, Path(jdir) / 'pycache') for jdir in journal_dirs if jdir is not None)
+                        or (Path(then_prefix).name == 'pycache' and Path(then_prefix).parent.name == 'journal'
+                            and inside(then_prefix, self.home()))):
+                    then = list(then)
+                    now = list(now)
+                    then[2] = now[2] = None
         if self.package_change is None or (self.mixed_restart is not None and not self.mixed_restart.deferred(name)
                                            and self.mixed_restart.resuming):
             return then == now
@@ -2172,12 +2276,25 @@ class Chain:
             self.checkpoint['covers'] = list(RETAINED)
             for step in self.journal['steps']:
                 step['checkpoint'] = self.checkpoint
+        self.journal.pop('unfinished_step', None)
         self.save()
+
+    def save_points_module(self):
+        if self.source_selection is None:
+            self.source_selection = profile_source_selection(self.config, self.profile)
+        return selected_diagnostic(self.source_selection, 'save_points')
 
     def write_checkpoint(self, entry):
         """R2: the three trees' file sizes (r16 D1) as found, in the step's checkpoint file (r30: also R-2's)."""
+        sp = self.save_points_module()
+        step_cost = sp.WriteCost()
         path = self.journal_dir/f'{entry["step"]}.checkpoint.json'
-        entry['checkpoint'] = self.checkpoint = live_checkpoint(self.trees, path)
+        entry['checkpoint'] = self.checkpoint = live_checkpoint(self.trees, path, write_cost=step_cost)
+        if self.checkpoint_cost is None:
+            self.checkpoint_cost = sp.WriteCost()
+        self.checkpoint_cost.bytes += step_cost.bytes
+        self.checkpoint_cost.seconds += step_cost.seconds
+        self.journal['checkpoint_write_cost'] = self.checkpoint_cost.record()
 
     def settle(self, final=False):
         """R1 before the first launch: every file of the last reused checkpoint unchanged; the rest are leftovers,
@@ -2190,6 +2307,36 @@ class Chain:
                     for path in (step.get('outputs') or {})]
         reused = {os.path.normcase(os.path.abspath(path)) for step in self.journal['steps'] if 'reused_from' in step
                   for path in (step.get('outputs') or {})}
+        rerun_from = self.journal['resume'].get('rerun_from')
+        s3_verdict = None
+        s4_hold = None
+        if not final and type(rerun_from) is str:
+            parts = rerun_from.split('-')
+            if len(parts) == 3 and parts[1] in NUMBER:
+                k = NUMBER[parts[1]]
+                if (parts[2] == 'finalise' and rerun_from == f'{k*4+3}-{parts[1]}-finalise'
+                        and (self.package_change is None or self.package_change['reader_files_only'])):
+                    s3_verdict = f'reader-verdict-interval-{k:04d}.json'
+                elif parts[2] == 'adopt' and rerun_from == f'{k*4+4}-{parts[1]}-adopt' and self.package_change is None:
+                    s4_hold = {'interval-catalog.json', 'interval-catalog.json.lock',
+                               f'adopted-interval-{k:04d}.json'}
+        rollback_outputs = set()
+        if not final and self.package_change is not None and type(rerun_from) is str:
+            old_steps = self.earlier['steps']
+            complete_intervals = complete_adopted_intervals(old_steps)
+            rerun_num = step_number(rerun_from)
+            rollback_outputs = {
+                os.path.normcase(os.path.abspath(path))
+                for step in old_steps
+                if passed_in(step)
+                and step_number(step['step']) >= rerun_num
+                and step_interval(step['step']) >= complete_intervals
+                for path in (step.get('outputs') or {})
+                if not Path(path).name.startswith('adopted-')
+            }
+        if (s3_verdict is not None
+                and os.path.normcase(os.path.abspath(self.store / s3_verdict)) in rollback_outputs):
+            s3_verdict = None
         units, keep = {}, {}
         last = next((step for step in reversed(self.journal['steps']) if 'reused_from' in step), None)
         bare = None                                 # r19 K-2: a reused producer with no checkpoint keeps its files
@@ -2200,7 +2347,7 @@ class Chain:
             kept = before.get(label)
             now = tree_inventory(root, hashed=False)[2] if os.path.lexists(root) else None
             if label == 'attempt' and not final:
-                first = self.journal['resume']['rerun_from']
+                first = rerun_from
                 if self.config.get('keep_query_leftovers') or (first == '1-root-producer' and
                         self.config.get('takes_resumed_measurements')):
                     self.partial_stop = self.partial_stop_reason(first, now or {})
@@ -2214,6 +2361,9 @@ class Chain:
             else:
                 changed = sorted(name for name, was in kept.items()
                                  if name not in now or type(was) is int and now[name] != was)   # a str is an older driver's digest
+                if label == 'store' and s4_hold is not None:
+                    changed = [name for name in changed
+                               if not (name in ('interval-catalog.json', 'interval-catalog.json.lock') and name in now)]
                 require(not changed, f'{label} files changed or vanished since the last reused step: {changed[:5]}')
                 found = {unit: {name: size for name, size in now.items() if name == unit or name.startswith(unit+'/')}
                          for unit in leftover_units(root, kept)}
@@ -2227,18 +2377,38 @@ class Chain:
                     and self.config.get('keep_query_leftovers') is True):
                 self.journal['kept_query_leftovers'] = sum(len(files) for files in found.values())  # decision 267
                 continue
+            s3_s4_hold = set()
+            if label == 'store':
+                if s3_verdict is not None and s3_verdict in found:
+                    s3_s4_hold.add(s3_verdict)
+                if s4_hold is not None:
+                    s3_s4_hold.update(s4_hold & found.keys())
             for unit, files in found.items():
+                if unit in s3_s4_hold:
+                    continue
                 for name in files:
                     path = Path(root)/name
+                    norm_path = os.path.normcase(os.path.abspath(path))
+                    if norm_path in rollback_outputs:
+                        continue
                     require(not path.name.startswith(OWNED), f'leftover {path} is an adoption or verdict file: a person decides')
-                    require(os.path.normcase(os.path.abspath(path)) in reused             # r18: held below
+                    require(norm_path in reused             # r18: held below
                             or bool(self.torn)                       # 821: from a torn output on, all run again
                             or not any(same_path(path, out) for out in produced),
                             f'leftover {path} is an output of a step journaled as passed: a person decides')
             hold = {unit: files for unit, files in found.items()          # a reused (recorded) step's output: kept
-                    if any(os.path.normcase(os.path.abspath(Path(root)/name)) in reused for name in files)
+                    if unit in s3_s4_hold
+                    or any(os.path.normcase(os.path.abspath(Path(root)/name)) in reused for name in files)
                     or bare is not None and not (label == 'attempt' and unit in bare)}           # r19 K-2
-            found = {unit: files for unit, files in found.items() if unit not in hold}
+            if label == 'store' and s4_hold is not None and '' in found:
+                kept_catalog_files = {name: size for name, size in found[''].items() if name in s4_hold}
+                other_files = {name: size for name, size in found[''].items() if name not in s4_hold}
+                if kept_catalog_files:
+                    hold = {**hold, '': kept_catalog_files}
+                found = {**{u: f for u, f in found.items() if u != ''},
+                         **({'': other_files} if other_files else {})}
+            else:
+                found = {unit: files for unit, files in found.items() if unit not in hold}
             if hold:
                 keep[label] = hold
             if found:
@@ -2304,6 +2474,7 @@ class Chain:
         producer, runtime = self.profile_sha, identity      # mixed: each step selects its actual producer below
         if mixed is None and self.package_change is not None:   # P-4: the earlier journal's identity and profile (R-2)
             runtime, producer = self.package_change['runtime_identity'], self.package_change['earlier_profile']['sha256']
+            identity = runtime
         default = {'producer_identity': producer, 'runtime_identity': runtime}
         seen, roots = dict.fromkeys(default, 0), 0
         for step in reused:
@@ -2458,6 +2629,7 @@ class Chain:
             entry['start_gate_bytes'] = RG.start_need(launch_peak)
         entry['free_cores_at_launch'] = machine_at_launch(self.config)
         entry['start_utc'] = utc()
+        self.journal['unfinished_step'] = name
         self.journal['steps'].append(entry)
         self.save()
         self.log_event('INFO', 'step_started', stamp=entry['start_utc'], step=name)
@@ -2849,10 +3021,17 @@ class Chain:
                 else:
                     self.retained_checks(checked_only=True)
             self.journal['status'] = 'COMPLETED_RECORDED' if 'recorded' in self.journal else 'PASS'   # K7; decision 285
+            self.journal.pop('unfinished_step', None)
         except Paused as pause:                                             # B-2: ended by itself, no release needed
             self.journal.update(status='PAUSED', stop=str(pause))
         except StepLimit as limit:                                          # r20
-            self.journal.update(status='STEP_LIMIT_REACHED', step_limit=str(limit))
+            steps = chain_steps(self.config.get('intervals', 1))
+            step_name = str(limit)
+            if step_name in steps:
+                idx = steps.index(step_name)
+                if idx + 1 < len(steps):
+                    self.journal['unfinished_step'] = steps[idx + 1]
+            self.journal.update(status='STEP_LIMIT_REACHED', step_limit=step_name)
         except ChainStop as stop:
             self.journal.update(status='STOPPED', stop=str(stop))
         except Exception as error:  # noqa: BLE001 - every failure is recorded and stops
@@ -3188,7 +3367,7 @@ def intent_digest(intent):
     return hashlib.sha256(json.dumps(intent, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
 
 
-def live_checkpoint(roots, path, *, replace=None):
+def live_checkpoint(roots, path, *, replace=None, write_cost=None):
     trees, members = {}, {}
     for label, root in roots.items():
         trees[label] = members[label] = None
@@ -3197,9 +3376,11 @@ def live_checkpoint(roots, path, *, replace=None):
             trees[label] = {'files': count, 'bytes': size}
     raw = json.dumps(members, sort_keys=True, separators=(',', ':')).encode('utf-8')
     digest = hashlib.sha256(raw).hexdigest()
+    step_cost = None
     if replace is not None and path.exists():
         require(sha_file(check3_ordinary_file(path)) == digest, 'live checkpoint conflicts with pending transition')
     else:
+        began = time.perf_counter()
         target = path if replace is None else path.with_suffix('.tmp')
         with target.open('xb' if replace is None else 'wb') as stream:
             stream.write(raw)
@@ -3208,7 +3389,13 @@ def live_checkpoint(roots, path, *, replace=None):
                 os.fsync(stream.fileno())
         if replace is not None:
             replace(target, path)
-    return {'path': str(path), 'sha256': digest, 'trees': trees}
+        if write_cost is not None:
+            write_cost.add(len(raw), began)
+            step_cost = write_cost.record()
+    result = {'path': str(path), 'sha256': digest, 'trees': trees}
+    if step_cost is not None:
+        result['write_cost'] = step_cost
+    return result
 
 
 def protected_trees(profile):
@@ -3235,25 +3422,24 @@ def changed_admission_steps(change, *, require_reviewed=True):
 
 class MixedRestart:
     """Keep original outputs aside until a step's new predecessor pins are known."""
-    def __init__(self, chain, aside, groups, intervals, origin, original, *, resuming=False):
+    def __init__(self, chain, aside, groups, intervals, origin, original, *, resuming=False, trailing=None):
         # F-5, as settle(): a mixed restart, planned now or recovered from its journal, keeps the completed-heat
-        # folder only under the package change's reviewed binding. Before anything is kept or journalled.
-        require(not os.path.lexists(chain.attempt.parent/'completed-heat') or chain.package_change['keeps_heat_faces'],
+        # folder only under the package change's reviewed binding.
+        require(not resuming or not os.path.lexists(chain.attempt.parent/'completed-heat')
+                or chain.package_change['keeps_heat_faces'],
                 'existing completed-heat folder lacks the reviewed retention binding')
         self.chain, self.aside, self.groups, self.intervals = chain, aside, groups, intervals
         self.origin, self.original = origin, {step['step']: step for step in original['steps']}
         self.original_identity = member(original, 'pre_checks', 'execution_identity', 'execution_identity')
         self.checked_receipts = {}
         self.resuming = resuming
+        self.trailing = trailing or {'attempt': {}, 'store': []}
 
     def expected_proof(self, name, old, from_pin):
         c = self.chain
         pre = c.journal['pre_checks']
         produced = old.get('producer_journal_sha256', old.get('reused_from', from_pin))
-        root = c.root_producers.get(name)
-        if root is not None:
-            producer, identity = root['profile']['sha256'], root['identity']
-        elif produced == self.origin['sha256']:
+        if produced == self.origin['sha256']:
             change = c.package_change
             producer, identity = change['earlier_profile']['sha256'], self.original_identity
         else:
@@ -3291,10 +3477,20 @@ class MixedRestart:
     @classmethod
     def plan(cls, chain, first):
         old = chain.earlier['steps']
-        number = int(first.split('-')[0])
-        accepted = [step for step in old if passed_in(step) and type(step.get('checkpoint')) is dict]
-        if not any(int(step['step'].split('-')[0]) > number for step in accepted):
+        number = step_number(first)
+        modes = ('root', 'interval', 'interval2')
+        expected_steps = list(chain_steps(2))
+        require(len(old) <= len(expected_steps) and [step['step'] for step in old] == expected_steps[:len(old)],
+                'protected restart needs sequential chain steps')
+        complete_intervals = complete_adopted_intervals(old)
+        trailing_steps = old[complete_intervals*4:]
+        require(not any(step['step'].endswith('-adopt') and passed_in(step) and type(step.get('checkpoint')) is dict
+                        for step in trailing_steps),
+                'protected restart found an adopted interval after an unadopted gap')
+        target_interval = (number - 1) // 4
+        if complete_intervals == 0 or target_interval >= complete_intervals:
             return None
+        accepted = old[:complete_intervals*4]
         require(diagnostic_profile(chain.profile) and not chain.config['capture'] and not chain.continuation
                 and not chain.config.get('open_proofs', False) and not chain.overlap_stages and not chain.released and
                 all(not ({'covers', 'pair'} & step['checkpoint'].keys()) for step in accepted) and
@@ -3303,26 +3499,29 @@ class MixedRestart:
         identities, unknown = recorded_identities(chain.earlier)
         require(not unknown and not any(process_alive(identity) for identity in identities),
                 'earlier driver or child still owns the passed output groups')
-        modes = ('root', 'interval', 'interval2')
-        expected_steps = [f'{NUMBER[mode]*4+index}-{mode}-{phase}' for mode in modes
-                          for index, phase in enumerate(('producer', 'reader', 'finalise', 'adopt'), 1)]
-        require([step['step'] for step in old] == expected_steps[:len(old)] and len(accepted) == len(old)
-                and len(old) % 4 == 0,
-                'protected restart needs original runner, seal, verdict and adoption pins for every active generation')
-        require(not os.path.lexists(chain.queries) or chain.package_change['keeps_queries']
-                or chain.package_change['keeps_enclosure'],
-                'existing query tree lacks the reviewed retention binding')
         aside = next(path for index in range(1, 10000)
                      if not os.path.lexists(path := chain.attempt.parent/f'resume-aside-{index}'))
         groups, intervals = {}, []
         active_attempt = tree_inventory(chain.attempt, hashed=False)[2]
-        previous_attempt = checkpoint_attempt(old[-1])
+        previous_attempt = checkpoint_attempt(accepted[-1])
+        missing_attempt = sorted(k for k, v in previous_attempt.items() if active_attempt.get(k) != v)
+        require(not missing_attempt, f'earlier adopted attempt changed or vanished: {missing_attempt[:5]}')
+        trailing_attempt_prefixes = set()
+        for trailing_mode in modes[complete_intervals:]:
+            for kind in ('run', 'reader'):
+                fld = folder(kind, trailing_mode)
+                trailing_attempt_prefixes.update((fld, f'launch-{fld}', f'{fld}.tracking.json'))
         unexpected = sorted(active_attempt.keys() - previous_attempt.keys())
-        require(not unexpected, f'earlier attempt has unassigned outputs: {unexpected[:5]}')
-        store_files = {'interval-catalog.json', 'interval-catalog.json.lock'}
+        trailing_attempt_units = {}
+        for rel in unexpected:
+            top = rel.split('/', 1)[0]
+            require(top in trailing_attempt_prefixes, f'earlier attempt has unassigned outputs: {rel}')
+            trailing_attempt_units.setdefault(top, {})[rel] = active_attempt[rel]
+        store_files = {'interval-catalog.json'}
+        optional_store_files = {'interval-catalog.json.lock'}
         preceding = None
-        for interval, mode in enumerate(modes[:len(old)//4]):
-            steps = old[interval*4:interval*4+4]
+        for interval, mode in enumerate(modes[:complete_intervals]):
+            steps = accepted[interval*4:interval*4+4]
             pins = cls.record_pins(chain.store, interval, steps)
             adopted = chain.store/f'adopted-interval-{interval:04d}.json'
             adoption, _ = read_json(check3_ordinary_file(adopted), pins[adopted.name])
@@ -3330,7 +3529,7 @@ class MixedRestart:
             require(Path(segment).name == segment and is_sha(adoption['entry']['file_sha256']),
                     'protected interval has an invalid sealed file reference')
             store_files.update((*pins, segment))
-            if interval >= (number-1)//4:
+            if interval >= target_interval:
                 archive = aside/f'protected-{interval:04d}'
                 disposition = {'interval': interval, 'archive': str(archive), 'records': pins,
                                'before': adoption['catalog_digest'],
@@ -3340,16 +3539,31 @@ class MixedRestart:
                 intervals.append(disposition)
                 for step in steps:
                     name = step['step']
-                    if int(name.split('-')[0]) >= number:
+                    if step_number(name) >= number:
                         groups[name] = cls.attempt_moves(chain.attempt, aside/'attempt', mode, step,
                                                          active_attempt)
             preceding = adoption['catalog_digest'], pins[adopted.name]
         actual = set(tree_inventory(chain.store, hashed=False)[2])
-        require(actual == store_files,
-                f'active interval store ownership differs, extra {sorted(actual-store_files)[:5]}, '
-                f'missing {sorted(store_files-actual)[:5]}')
+        missing_store = sorted(store_files - actual)
+        require(not missing_store,
+                f'active interval store ownership missing adopted files: {missing_store[:5]}')
+        allowed_trailing_store = {
+            f'{stem}-interval-{m:04d}.json'
+            for m in range(complete_intervals, len(modes))
+            for stem in ('runner-record', 'sealed-awaiting-reader', 'reader-verdict')
+        } | {f'interval-{m:04d}.sqlite' for m in range(complete_intervals, len(modes))}
+        extra_store = sorted(actual - store_files - optional_store_files)
+        disallowed_extra = [name for name in extra_store if name not in allowed_trailing_store]
+        require(not disallowed_extra,
+                f'active interval store ownership differs, extra {disallowed_extra[:5]}')
         require(number % 4 == 1, 'the first affected protected group must start at its interval producer')
-        return cls(chain, aside, groups, intervals, chain.journal['resume']['from'], chain.earlier)
+        kept_queries_before = {}
+        if target_interval > 0:
+            prev_cp_ref = accepted[target_interval*4 - 1]['checkpoint']
+            kept_queries_before = read_json(prev_cp_ref['path'], prev_cp_ref['sha256'])[0].get('queries') or {}
+        trailing = {'attempt': trailing_attempt_units, 'store': extra_store,
+                    'kept_queries_before': kept_queries_before}
+        return cls(chain, aside, groups, intervals, chain.journal['resume']['from'], chain.earlier, trailing=trailing)
 
     @staticmethod
     def record_pins(store, interval, steps):
@@ -3433,6 +3647,45 @@ class MixedRestart:
             stages = [name for name in self.groups if (int(name.split('-')[0])-1)//4 == n]
             moves = [move for name in reversed(stages) for move in self.groups[name]]
             self.transition('park', disposition=disposition, moves=moves)
+        archived = {}
+        for unit in sorted(self.trailing.get('attempt', {})):
+            src = c.attempt / unit
+            if os.path.lexists(src):
+                dst = self.aside / 'trailing' / 'attempt' / unit
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(src, dst)
+                archived.setdefault('attempt', []).append(unit)
+        for name in self.trailing.get('store', ()):
+            src = c.store / name
+            if os.path.lexists(src):
+                dst = self.aside / 'trailing' / 'store' / name
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(src, dst)
+                archived.setdefault('store', []).append(name)
+        heat = c.attempt.parent / 'completed-heat'
+        if not c.package_change['keeps_heat_faces'] and os.path.lexists(heat):
+            require(heat.is_dir() and not any(inside(heat, root) for root in c.trees.values()),
+                    f'{heat} is not a folder outside the trees')
+            dst = self.aside / 'completed-heat'
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(heat, dst)
+            archived['completed-heat'] = ['']
+        if not (c.package_change['keeps_queries'] or c.package_change['keeps_enclosure']) and os.path.lexists(c.queries):
+            kept_q = self.trailing.get('kept_queries_before') or {}
+            if kept_q:
+                now_q = tree_inventory(c.queries, hashed=False)[2]
+                changed_q = [n for n, sz in kept_q.items() if type(sz) is int and now_q.get(n) != sz]
+                require(not changed_q, f'queries files from an earlier interval changed in place: {changed_q[:5]}')
+            for unit in leftover_units(c.queries, kept_q):
+                dst = self.aside / 'queries' / unit
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(c.queries / unit, dst)
+                archived.setdefault('queries', []).append(unit)
+        if archived:
+            record['trailing_archived'] = archived
+            c.checkpoint = live_checkpoint(c.trees, c.journal_dir / 'parked-trailing.checkpoint.json',
+                                           write_cost=c.save_points_module().WriteCost())
+            c.save()
 
     def restore(self, name, check_receipt):
         c = self.chain
@@ -3544,10 +3797,7 @@ class ProtectedTransitionOwner:
         require(not unknown and not any(process_alive(identity) for identity in identities),
                 'protected transition still has an earlier driver or step process owner')
         engine = self.load_engine()
-        try:
-            from atlas_shared.execution import save_points
-        except ImportError:
-            save_points = None
+        save_points = selected_diagnostic(profile_source_selection(self.config, self.profile), 'save_points')
         from atlas_tectonics._private.integration import interval_admission
         from atlas_tectonics._private.codecs import interval_catalog
         from atlas_tectonics._private.codecs.content_cache import create_retained_scope
@@ -3599,17 +3849,16 @@ class ProtectedTransitionOwner:
                         require(sha_file(check3_ordinary_file(parent)) == planned['parent_adopted_sha256'],
                                 'retained outputs have a different parent adoption record')
                     begin()
-                durable_move = getattr(save_points, 'durable_move', None) or interval_admission.durable_move
-                durable_replace = getattr(save_points, 'durable_replace', None) or interval_admission.durable_replace
                 for source, target in moves:
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    durable_move(source, target)
+                    save_points.durable_move(source, target)
             finally:
                 scope.close()
             access.require_exclusive()
             paths = {label: Path(root) for label, root in self.trees.items()}
             checkpoint = journal_path.parent/f'protected-{intent_digest(intent)}.json'
-            return live_checkpoint(paths, checkpoint, replace=durable_replace)
+            return live_checkpoint(paths, checkpoint, replace=save_points.durable_replace,
+                                   write_cost=save_points.WriteCost())
 
     def checked_moves(self, rows, action, aside, archive, catalog, disposition, check_receipt):
         result = []

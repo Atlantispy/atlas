@@ -184,4 +184,5 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Restore from the RAM context | [`restore`](../tectonics/src/atlas_tectonics/_private/integration/heat/restored_binding_ram_context.py) |
 | Restore through RAM recovery | [`restore`](../tectonics/src/atlas_tectonics/_private/integration/heat/restored_binding_ram_recovery.py) |
 | Inventory a chain tree, digest it or find the live checkpoint | [`tree_inventory`, `tree_digest`, `live_checkpoint`](../tools/runs/iv1_chain.py) |
+| Stage a diagnostic chain restart or build its mechanical package-change record | [`stage_restart`, `prepare_package_change`](../tools/runs/chain_restart.py) |
 | Select a tracked worker and admit a queue ticket | [`worker_ticket`, `cmd_run`](../tools/runs/runq.py) |

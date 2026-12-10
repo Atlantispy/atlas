@@ -1,0 +1,2049 @@
+"""Fast stdlib regression tests for diagnostic chain restart, rollback, S-3/S-4, and WriteCost."""
+from __future__ import annotations
+
+import ast
+import contextlib
+import copy
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+TOOLS_DIR = REPO_ROOT / 'tools'
+SHARED_SRC = REPO_ROOT / 'shared' / 'src'
+TECTONICS_SRC = REPO_ROOT / 'tectonics' / 'src'
+CHAIN_RESTART = TOOLS_DIR / 'runs' / 'chain_restart.py'
+
+for _p in (str(TOOLS_DIR), str(SHARED_SRC)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+try:
+    import psutil  # noqa: F401
+except ImportError:
+    import types as _types
+    _psutil = _types.ModuleType('psutil')
+    _psutil.cpu_count = lambda logical=True: 4 if logical else 2
+    _psutil.cpu_percent = lambda interval=0.0: 10.0
+    _psutil.virtual_memory = lambda: _types.SimpleNamespace(available=8 << 30, total=16 << 30)
+    sys.modules['psutil'] = _psutil
+
+from atlas_shared.execution import save_points as SP  # noqa: E402
+from runs import chain_restart, iv1_chain  # noqa: E402
+
+
+def _with_interval_catalog(fn):
+    saved = dict(sys.modules)
+    try:
+        for pkg in ('atlas_tectonics', 'atlas_tectonics.integration', 'atlas_tectonics._private',
+                    'atlas_tectonics._private.codecs'):
+            sys.modules.setdefault(pkg, types.ModuleType(pkg))
+        base = TECTONICS_SRC / 'atlas_tectonics'
+        iv1_chain.load_module('atlas_tectonics.integration.resources', base / 'integration' / 'resources.py')
+        iv1_chain.load_module('atlas_tectonics._private.codecs.compact_contracts',
+                              base / '_private' / 'codecs' / 'compact_contracts.py')
+        return fn(iv1_chain.load_module('atlas_tectonics._private.codecs.interval_catalog',
+                                        base / '_private' / 'codecs' / 'interval_catalog.py'))
+    finally:
+        for name in list(sys.modules):
+            if name.startswith('atlas_tectonics') and name not in saved:
+                del sys.modules[name]
+
+
+def _read_real_catalog(path: Path):
+    return _with_interval_catalog(lambda ic: ic.read_catalog(path))
+
+
+def _write_prefix_catalog(path: Path, count: int) -> None:
+    raw = _with_interval_catalog(
+        lambda ic: ic.Catalog(ic.read_catalog(path)[0].workflow_id, count,
+                              ic.read_catalog(path)[0].entries[:count]).to_bytes(),
+    )
+    path.write_bytes(raw)
+
+
+def _sha_bytes(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _sha_file(path: Path) -> str:
+    return _sha_bytes(path.read_bytes())
+
+
+def _write_lf(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.replace('\r\n', '\n').encode('utf-8'))
+    return path
+
+
+def _write_json(path: Path, value) -> dict:
+    raw = (json.dumps(value, indent=1, sort_keys=True, allow_nan=False) + '\n').encode('utf-8')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(raw)
+    return {'path': str(path), 'sha256': _sha_bytes(raw)}
+
+
+def _clear_readonly(path: Path) -> None:
+    if path.exists():
+        for root, dirs, files in os.walk(path):
+            for name in (*dirs, *files):
+                p = Path(root) / name
+                try:
+                    os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+                except OSError:
+                    pass
+
+
+def _make_standin_package(pkg_root: Path, *, version: str = '0.1.0', runtime_tag: str = 'rt-v1',
+                          logic_tag: str = 'logic-v1', grid_sha: str = 'a' * 64) -> dict:
+    """Create a fast stdlib-only stand-in atlas_tectonics package in pkg_root."""
+    at = pkg_root / 'atlas_tectonics'
+    (at / 'integration').mkdir(parents=True, exist_ok=True)
+    (at / '_private' / 'codecs').mkdir(parents=True, exist_ok=True)
+    (at / '_private' / 'integration').mkdir(parents=True, exist_ok=True)
+
+    # Copy pure-stdlib real codecs & admission from the repo (zero duplicated catalog parsing).
+    for rel in (
+        'integration/resources.py',
+        '_private/codecs/compact_contracts.py',
+        '_private/codecs/interval_catalog.py',
+        '_private/integration/interval_admission.py',
+    ):
+        shutil.copyfile(TECTONICS_SRC / 'atlas_tectonics' / rel, at / rel)
+
+    _write_lf(at / '__init__.py', f'__version__ = {version!r}\n')
+    _write_lf(at / 'integration' / '__init__.py', '')
+    _write_lf(at / '_private' / '__init__.py', '')
+    _write_lf(at / '_private' / 'codecs' / '__init__.py', '')
+    _write_lf(at / '_private' / 'integration' / '__init__.py', '')
+
+    _write_lf(at / 'integration' / 'reuse.py', f"""import hashlib, json
+
+RUNTIME_TAG = {runtime_tag!r}
+
+def _canonical(v):
+    return json.dumps(v, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
+
+class ExecutionContext:
+    def __init__(self, backend='reference'):
+        from atlas_tectonics import __version__
+        self.backend = backend
+        self._runtime = {{'versions': {{'tag': RUNTIME_TAG}}, 'binaries': {{}}}}
+        self._identity = hashlib.sha256(_canonical({{
+            'schema': 'atlas.kernel-execution.v7',
+            'backend': backend,
+            'runtime': self._runtime,
+            'version': __version__,
+        }})).hexdigest()
+
+    @property
+    def identity(self):
+        return self._identity
+
+    @property
+    def provenance(self):
+        return {{'execution_identity': self._identity}}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+""")
+
+    _write_lf(at / '_private' / 'integration' / 'run_prepared_restart.py',
+              "COMPACT_STORE_LIMITS = {'max_store_bytes': 1 << 20, 'max_staging_bytes': 1 << 20}\n")
+
+    pool_path = _write_lf(at / '_private' / 'pool.py', 'POOL = True\n')
+    _write_lf(at / '_private' / 'integration' / 'fresh_interval_driver.py',
+              f"LOGIC_TAG = {logic_tag!r}\nclass P:\n    def configure(self, workers=None):\n        pass\n"
+              f"PARALLEL = P()\nPARALLEL.configure(workers=heat_workers)\n")
+    _write_lf(at / '_private' / 'grid_pin.py', f"GRID_SHA = '{grid_sha}'\nGRAPH_ID = '{'b' * 64}'\n")
+    _write_lf(at / '_private' / 'codecs' / 'content_cache.py', """from dataclasses import dataclass
+
+@dataclass
+class _Scope:
+    run_budget: object
+    def close(self):
+        pass
+
+def create_retained_scope(budget, process_epoch=None):
+    return _Scope(run_budget=budget)
+""")
+
+    _write_lf(at / '_private' / 'integration' / 'reopen_fresh_restart.py', """import hashlib, json, os, stat
+from pathlib import Path
+from atlas_shared.execution.save_points import durable_replace, flush_file
+from atlas_tectonics._private.codecs import interval_catalog as IC
+
+class _Monitor:
+    @staticmethod
+    def machine_memory():
+        return 64 << 20
+
+MONITOR = _Monitor()
+ADOPTED_SCHEMA = 'atlas.fresh-interval-adopted.v1'
+ADOPTED_STATUS = 'ADOPTED_AFTER_INDEPENDENT_READER'
+
+def park_retained_interval(store_directory, aside, interval, *, pins, parent_adopted_pin,
+                           scope, assert_exclusive, save_disposition):
+    directory = IC.safe_path(store_directory)
+    archive = IC.safe_path(aside)
+    assert_exclusive()
+    live = IC.safe_path(directory / 'interval-catalog.json')
+    saved_catalog = IC.safe_path(archive / 'interval-catalog.json')
+    adopted_path = directory / f'adopted-interval-{interval:04d}.json'
+    verdict_path = directory / f'reader-verdict-interval-{interval:04d}.json'
+    runner_path = directory / f'runner-record-interval-{interval:04d}.json'
+    sealed_path = directory / f'sealed-awaiting-reader-interval-{interval:04d}.json'
+    adopted = json.loads((adopted_path if adopted_path.exists() else archive / adopted_path.name).read_bytes())
+    entry = adopted['entry']
+    segment = directory / entry['filename']
+    with IC.publication_lock(live):
+        raw, previous = IC._read_catalog_image(saved_catalog if saved_catalog.exists() else live)
+        catalog = IC.Catalog.from_bytes(raw)
+        prefix = None
+        prefix_raw = None
+        if interval:
+            prefix_raw = IC.Catalog(catalog.workflow_id, interval, catalog.entries[:-1]).to_bytes()
+            prefix = IC.digest(prefix_raw)
+        save_disposition({
+            'interval': interval, 'before': previous, 'after': prefix,
+            'archive': str(archive), 'records': dict(pins), 'parent_adopted_sha256': parent_adopted_pin,
+            'interval_sha256': entry['file_sha256'], 'filename': entry['filename'],
+        })
+        if not saved_catalog.exists():
+            tmp = saved_catalog.with_suffix('.tmp')
+            with tmp.open('wb') as s:
+                s.write(raw)
+                flush_file(s)
+            durable_replace(tmp, saved_catalog)
+        if prefix_raw is None:
+            if live.exists():
+                live.unlink()
+        else:
+            IC._publish_checked_image(live, prefix_raw)
+        for p in (verdict_path, runner_path, sealed_path, adopted_path, segment):
+            if p.exists():
+                durable_replace(p, archive / p.name)
+    return prefix
+
+def restore_retained_interval(store_directory, disposition, *, scope, assert_exclusive,
+                              save_disposition, check_adoption=None):
+    raise RuntimeError('restore_retained_interval unused in rollback-to-rerun tests')
+""")
+
+    _write_lf(pkg_root / 'atlas_runtime.py', """import importlib, json
+from pathlib import Path
+
+def _load_engine(name, profile_path, profile_pin):
+    return importlib.import_module('atlas_tectonics._private.integration.' + name)
+""")
+
+    _write_lf(at / 'entry_producer.py', f"""import argparse, hashlib, json, os, sqlite3, sys
+from pathlib import Path
+
+PKG_ROOT = Path(__file__).resolve().parents[1]
+SHARED_SRC = Path({str(SHARED_SRC)!r})
+for p in (str(PKG_ROOT), str(SHARED_SRC)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from atlas_shared.execution import save_points as SP
+from atlas_tectonics.integration.reuse import ExecutionContext
+from atlas_tectonics._private.codecs import interval_catalog as IC
+from atlas_tectonics._private.codecs.compact_contracts import (
+    BINDING_INDEX_SCHEMA, SEGMENT_REF_SCHEMA, BindingIndexRef, LogicalIdentity, SegmentRef, SnapshotLocator,
+)
+
+QUERY_LOG = dict(magic=b'ATEQR01\\n', commit_magic=b'ATEQCMT\\n', max_binding=32768, max_payload=1 << 20)
+IF_LOG = dict(magic=b'ATEIF01\\n', commit_magic=b'ATEICMT\\n', max_binding=32768, max_payload=1 << 20)
+
+def _sha_bytes(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+def _canonical(val):
+    return json.dumps(val, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
+
+def _write_json(path, val):
+    raw = _canonical(val)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(raw)
+    return _sha_bytes(raw)
+
+def main():
+    p = argparse.ArgumentParser(allow_abbrev=False)
+    p.add_argument('subcommand', nargs='?')
+    p.add_argument('--profile', required=True)
+    p.add_argument('--profile-sha256', required=True)
+    p.add_argument('--mode', required=True, choices=('root', 'interval'))
+    p.add_argument('--interval', type=int)
+    p.add_argument('--launch', action='store_true')
+    p.add_argument('--booking-bytes', type=int)
+    p.add_argument('--booking-basis')
+    p.add_argument('--seed-receipt-sha256')
+    p.add_argument('--seed-store-sha256')
+    p.add_argument('--parent-adopted-sha256')
+    p.add_argument('--reuse-previous-run')
+    p.add_argument('--reuse-previous-run-sha256')
+    p.add_argument('--resume-measurements')
+    p.add_argument('--prior-execution-identity', action='append', default=[])
+    p.add_argument('--prior-legacy-family', action='append', default=[])
+    p.add_argument('--diagnostic-captures', action='store_true')
+    args, _ = p.parse_known_args()
+    if not args.launch:
+        print(json.dumps({{'status': 'SOURCE_BOUND_COMMAND_ONLY_NOT_ADMISSION'}}), flush=True)
+        return 0
+    profile = json.loads(Path(args.profile).read_bytes())
+    n = 0 if args.mode == 'root' else (args.interval or 1)
+    attempt = Path(profile['output_directory'])
+    store = Path(profile['store_directory'])
+    queries = Path(profile['workspace']) / profile['completed_query_directory']
+    run_dir = attempt / ('run-' + args.mode + ('' if n <= 1 else f'-{{n:04d}}'))
+    run_dir.mkdir(parents=True, exist_ok=True)
+    store.mkdir(parents=True, exist_ok=True)
+    queries.mkdir(parents=True, exist_ok=True)
+
+    with ExecutionContext('scipy') as ctx:
+        exec_id = ctx.identity
+        rt_compat = SP.runtime_compat_digest(ctx._runtime, {{'seed': 0}})
+
+    fail_step = os.environ.get('TEST_CHAIN_FAIL_STEP')
+    step_mode = 'root' if n == 0 else ('interval' if n == 1 else f'interval{{n}}')
+    if fail_step == f'{{n*4+1}}-{{step_mode}}-producer':
+        _write_json(run_dir / 'run.json', {{
+            'schema': 'atlas.fresh-interval-result.v1',
+            'mode': args.mode, 'interval': n, 'status': 'STARTED',
+            'errors': [], 'profile_sha256': args.profile_sha256,
+        }})
+        return 2
+
+    parent_seal = None
+    expected_cat = None
+    parent_runner_sha = None
+    parent_adopted_sha = None
+    refs = []
+    if n >= 1:
+        cat_path = store / 'interval-catalog.json'
+        cat, cat_sha = IC.read_catalog(cat_path)
+        wf_id = cat.workflow_id
+        parent_seal = cat.entries[n - 1].logical_seal
+        expected_cat = cat_sha
+        refs = [[i, cat.entries[i].logical_seal] for i in range(n)]
+        parent_runner_sha = _sha_bytes((store / f'runner-record-interval-{{n-1:04d}}.json').read_bytes())
+        parent_adopted_sha = _sha_bytes((store / f'adopted-interval-{{n-1:04d}}.json').read_bytes())
+    else:
+        wf_id = _sha_bytes(b'test-workflow')
+
+    seg_name = f'interval-{{n:04d}}.sqlite'
+    seg_path = store / seg_name
+    seg_raw = f'segment-interval-{{n}}-{{exec_id}}'.encode('utf-8')
+    seg_path.write_bytes(seg_raw)
+    seg_sha = _sha_bytes(seg_raw)
+    lseal = _sha_bytes(f'logical-seal-{{n}}-{{seg_sha}}'.encode('utf-8'))
+    loc = SnapshotLocator(wf_id, n, _sha_bytes(f'root-key-{{n}}'.encode('utf-8')))
+    head = SegmentRef(
+        SEGMENT_REF_SCHEMA, loc,
+        LogicalIdentity('test.state.v1', _sha_bytes(b'id'), 16), 16,
+        BindingIndexRef(BINDING_INDEX_SCHEMA, loc, _sha_bytes(b'bind'), 0),
+        _sha_bytes(b'merkle'),
+    ).to_wire()
+
+    runner_doc = {{
+        'schema': 'atlas.fresh-interval-runner-record.v1',
+        'interval': n,
+        'workflow_id': wf_id,
+        'head': head,
+        'producer_identity': args.profile_sha256,
+        'runtime_identity': exec_id,
+    }}
+    if n >= 2:
+        runner_doc['parent_runner_record_sha256'] = parent_runner_sha
+        runner_doc['parent_adopted_sha256'] = parent_adopted_sha
+    runner_sha = _write_json(store / f'runner-record-interval-{{n:04d}}.json', runner_doc)
+
+    entry_wire = {{
+        'interval': n, 'filename': seg_name, 'file_sha256': seg_sha,
+        'logical_seal': lseal,
+        'parent_interval': (n - 1 if n > 0 else None),
+        'parent_seal': parent_seal,
+        'head': head,
+        'producer_identity': args.profile_sha256,
+        'runtime_identity': exec_id,
+        'references': refs,
+    }}
+    sealed_doc = {{
+        'schema': 'atlas.fresh-interval-sealed-awaiting-reader.v1',
+        'interval': n, 'entry': entry_wire,
+        'expected_catalog_digest': expected_cat,
+        'runner_record_sha256': runner_sha,
+    }}
+    sealed_sha = _write_json(store / f'sealed-awaiting-reader-interval-{{n:04d}}.json', sealed_doc)
+
+    receipt = {{
+        'schema': 'atlas.fresh-interval-result.v1',
+        'mode': args.mode,
+        'interval': n,
+        'status': 'SEALED_ROOT_AWAITING_READER' if args.mode == 'root' else 'SEALED_INTERVAL_AWAITING_READER',
+        'errors': [],
+        'final_reserved_bytes': 0,
+        'production_acceptance': False,
+        'profile_sha256': args.profile_sha256,
+        'identities': {{'producer_identity': args.profile_sha256, 'runtime_identity': exec_id}},
+        'runner_record': {{'path': str(store / f'runner-record-interval-{{n:04d}}.json'), 'sha256': runner_sha}},
+        'sealed_awaiting_reader': {{'path': str(store / f'sealed-awaiting-reader-interval-{{n:04d}}.json'), 'sha256': sealed_sha}},
+    }}
+
+    if args.mode == 'root':
+        db_path = run_dir / 'initial-measurements.sqlite'
+        hits = misses = 0
+        if args.resume_measurements:
+            src_db = Path(args.resume_measurements) / 'initial-measurements.sqlite'
+            if src_db.is_file():
+                conn_src = sqlite3.connect(src_db)
+                rows = conn_src.execute('SELECT key, execution_identity, val FROM measurements').fetchall()
+                conn_src.close()
+                conn = sqlite3.connect(db_path)
+                conn.execute('CREATE TABLE IF NOT EXISTS measurements (key TEXT PRIMARY KEY, execution_identity TEXT, val TEXT)')
+                for k, eid, v in rows:
+                    conn.execute('INSERT OR REPLACE INTO measurements VALUES (?,?,?)', (k, eid, v))
+                hit_row = conn.execute('SELECT val FROM measurements WHERE key=? AND execution_identity=?', ('cell-0', exec_id)).fetchone()
+                if hit_row:
+                    hits += 1
+                else:
+                    misses += 1
+                    conn.execute('INSERT OR REPLACE INTO measurements VALUES (?,?,?)', ('cell-0', exec_id, 'v'))
+                conn.commit()
+                conn.close()
+        if not db_path.exists():
+            conn = sqlite3.connect(db_path)
+            conn.execute('CREATE TABLE measurements (key TEXT PRIMARY KEY, execution_identity TEXT, val TEXT)')
+            conn.execute('INSERT INTO measurements VALUES (?,?,?)', ('cell-0', exec_id, 'v'))
+            conn.commit()
+            conn.close()
+            misses = 1
+        db_sha = _sha_bytes(db_path.read_bytes())
+        receipt['initial_measurement_store'] = {{
+            'filename': 'initial-measurements.sqlite',
+            'bytes': db_path.stat().st_size,
+            'sha256': db_sha,
+            'composition': {{
+                'profile_sha256': args.profile_sha256,
+                'execution_identity': exec_id,
+                'advance_driver_sha256': '0' * 64,
+                'interpreter_seed': {{'seed': 0}},
+            }},
+            'hits': hits,
+            'misses': misses,
+        }}
+    else:
+        q_hits = if_hits = heat_hits = 0
+        q_log_path = queries / 'shared.queries.log'
+        if_log_path = queries / 'shared.interfaces.log'
+        with SP.DirectoryLock(queries):
+            q_bind, q_key = SP.producer_save_key(schema='q.v1', contract='c.v1', runtime_sha256=rt_compat,
+                                                 ledger_ancestry=[], request={{'cell': 0}})
+            q_log = SP.FramedLog(q_log_path, **QUERY_LOG).open()
+            try:
+                if q_log.read(q_bind, bytes.fromhex(q_key)) is not None:
+                    q_hits += 1
+                else:
+                    q_log.append(q_bind, _canonical({{'ans': 42, 'by': exec_id}}))
+                    q_log.flush()
+            finally:
+                q_log.close()
+
+            i_bind, i_key = SP.producer_save_key(schema='if.v1', contract='c.v1', runtime_sha256=rt_compat,
+                                                 ledger_ancestry=[], request={{'edge': 0}})
+            i_log = SP.FramedLog(if_log_path, **IF_LOG).open()
+            try:
+                if i_log.read(i_bind, bytes.fromhex(i_key)) is not None:
+                    if_hits += 1
+                else:
+                    i_log.append(i_bind, _canonical({{'edge': 1, 'by': exec_id}}))
+                    i_log.flush()
+            finally:
+                i_log.close()
+
+        heat_dir = attempt.parent / 'completed-heat'
+        heat_dir.mkdir(parents=True, exist_ok=True)
+        faces_file = heat_dir / 'saved.faces'
+        face_key_line = f'{{rt_compat}}:face-0\\n'
+        if faces_file.exists() and face_key_line in faces_file.read_text(encoding='utf-8'):
+            heat_hits += 1
+        else:
+            faces_file.write_text(face_key_line, encoding='utf-8')
+
+        prod_j = run_dir / 'run.check3-producer.jsonl'
+        samp_j = run_dir / 'run.check3-samples.jsonl'
+        prod_j.write_bytes(b'{{"phase":"endpoint-store-publish"}}\\n')
+        samp_j.write_bytes(b'{{"sample":0}}\\n')
+        guard_path = run_dir / 'run.guard.json'
+        nonce = 'a' * 32
+        parent_id = {{'pid': os.getppid(), 'created_ticks': 100}}
+        guard_doc = {{
+            'schema': 'atlas.private.continuation-guard.r3',
+            'nonce': nonce,
+            'parent': parent_id,
+            'sample_interval': 0.25,
+            'guardian': {{'pid': os.getpid()}},
+            'limits': {{'rss_bytes': 1 << 30, 'free_floor_bytes': 1 << 30}},
+            'ownership': 'test',
+            'check3_samples': {{
+                'path': str(samp_j), 'sha256': _sha_bytes(samp_j.read_bytes()),
+                'records': 1, 'complete': True, 'schema': 's.v1',
+            }},
+        }}
+        _write_json(guard_path, guard_doc)
+        receipt.update({{
+            'heat_workers_strict': True,
+            'observed_stages': ['heat-worker-fallback'],
+            'reused_initial_cache': {{'status': 'FULL_REUSE', 'counts_agree_with_bytes': True}},
+            'guard_limits': {{'rss_bytes': 1 << 30}},
+            'supervisor': {{
+                'receipt': str(guard_path), 'pid': os.getpid(),
+                'limits': {{'rss_bytes': 1 << 30, 'free_floor_bytes': 1 << 30}},
+                'ownership': 'test',
+            }},
+            'check3_producer': {{
+                'path': str(prod_j), 'sha256': _sha_bytes(prod_j.read_bytes()),
+                'records': 1, 'complete': True, 'schema': 'p.v1',
+            }},
+            'saved_hits': {{
+                'queries': q_hits, 'interfaces': if_hits, 'heat_faces': heat_hits,
+                'prior_ids': args.prior_execution_identity,
+                'prior_families': sorted(args.prior_legacy_family),
+            }},
+            'heat_first_pass': {{
+                'workers': 2,
+                'worker_problems': 0,
+                'worker_events': [],
+                'fallbacks': [],
+                'totals': {{'calls': 1, 'faces': 2, 'collected': 2, 'in_caller': 0, 'fallbacks': 0, 'restarts': 0}},
+                'calls': [{{
+                    'fallback': None, 'second_fallback': None, 'worker_traceback': None, 'restarted': False,
+                    'strict': True, 'configured': 2, 'workers': 2, 'in_caller': 0, 'collected': 2,
+                    'faces': 2, 'to_reconstruct': 2,
+                    'processes': [
+                        {{'faces': 1, 'exit_code': 0, 'candidate_heat_route': {{'route': 'compiled', 'assembly_observation': {{'status': 'NOT_BOUND'}}}}}},
+                        {{'faces': 1, 'exit_code': 0, 'candidate_heat_route': {{'route': 'compiled', 'assembly_observation': {{'status': 'NOT_BOUND'}}}}}},
+                    ],
+                }}],
+            }},
+        }})
+    _write_json(run_dir / 'run.json', receipt)
+    return 0
+
+if __name__ == '__main__':
+    raise SystemExit(main())
+""")
+
+    _write_lf(at / 'entry_reader.py', f"""import argparse, hashlib, json, os, sys
+from pathlib import Path
+
+PKG_ROOT = Path(__file__).resolve().parents[1]
+SHARED_SRC = Path({str(SHARED_SRC)!r})
+for p in (str(PKG_ROOT), str(SHARED_SRC)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from atlas_shared.execution.save_points import durable_replace, flush_file
+from atlas_tectonics.integration.reuse import ExecutionContext
+from atlas_tectonics._private.codecs import interval_catalog as IC
+from atlas_tectonics._private.codecs.compact_contracts import (
+    BINDING_INDEX_SCHEMA, SEGMENT_REF_SCHEMA, BindingIndexRef, LogicalIdentity, SegmentRef, SnapshotLocator,
+)
+
+def _sha_bytes(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+def _canonical(val):
+    return json.dumps(val, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
+
+def _write_json(path, val):
+    raw = _canonical(val)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(raw)
+    return _sha_bytes(raw)
+
+def main():
+    p = argparse.ArgumentParser(allow_abbrev=False)
+    p.add_argument('--profile', required=True)
+    p.add_argument('--profile-sha256', required=True)
+    p.add_argument('--mode', required=True, choices=('root', 'interval'))
+    p.add_argument('--interval', type=int)
+    p.add_argument('--launch', action='store_true')
+    p.add_argument('--finalise', action='store_true')
+    p.add_argument('--adopt', action='store_true')
+    p.add_argument('--producer-receipt-sha256')
+    p.add_argument('--reopen-receipt-sha256')
+    p.add_argument('--guard-receipt-sha256')
+    p.add_argument('--guard-control-sha256')
+    p.add_argument('--verdict-sha256')
+    p.add_argument('--booking-bytes', type=int)
+    p.add_argument('--booking-basis')
+    p.add_argument('--reuse-previous-run')
+    p.add_argument('--reuse-previous-run-sha256')
+    p.add_argument('--record-failed-prior', action='store_true')
+    args, _ = p.parse_known_args()
+    profile = json.loads(Path(args.profile).read_bytes())
+    n = 0 if args.mode == 'root' else (args.interval or 1)
+    attempt = Path(profile['output_directory'])
+    store = Path(profile['store_directory'])
+    reader_dir = attempt / ('reader-' + args.mode + ('' if n <= 1 else f'-{{n:04d}}'))
+    reader_dir.mkdir(parents=True, exist_ok=True)
+    with ExecutionContext('scipy') as ctx:
+        exec_id = ctx.identity
+
+    fail_step = os.environ.get('TEST_CHAIN_FAIL_STEP')
+    step_mode = 'root' if n == 0 else ('interval' if n == 1 else f'interval{{n}}')
+    step_kind = 'reader' if args.launch else ('finalise' if args.finalise else 'adopt')
+    step_offset = 2 if args.launch else (3 if args.finalise else 4)
+    if fail_step == f'{{n*4+step_offset}}-{{step_mode}}-{{step_kind}}':
+        return 2
+
+    if args.launch:
+        status = 'PASS_ROOT_REOPENED_PENDING_FINALISE' if args.mode == 'root' else 'PASS_INTERVAL_REOPENED_PENDING_FINALISE'
+        _write_json(reader_dir / 'reopen.json', {{
+            'schema': 'atlas.fresh-interval-reopen-result.v1',
+            'status': status, 'errors': [], 'final_reserved_bytes': 0, 'production_acceptance': False,
+            'identities': {{'producer_identity': args.profile_sha256, 'runtime_identity': exec_id}},
+            'view_digest': _sha_bytes(f'view-{{n}}'.encode('utf-8')),
+            'accepted_catalog_digest': _sha_bytes(b'cat'),
+            'pid': os.getpid(), 'widths': {{}}, 'width_gate': {{'passed': True}},
+        }})
+        _write_json(reader_dir / 'reopen.guard.json', {{'status': 'STOPPED'}})
+        _write_json(reader_dir / 'reopen.guard-control.json', {{'ok': True}})
+        return 0
+
+    if args.finalise:
+        sealed = json.loads((store / f'sealed-awaiting-reader-interval-{{n:04d}}.json').read_bytes())
+        runner_sha = _sha_bytes((store / f'runner-record-interval-{{n:04d}}.json').read_bytes())
+        reopen = json.loads((reader_dir / 'reopen.json').read_bytes())
+        verdict = {{
+            'schema': 'atlas.fresh-interval-reader-verdict.v1',
+            'status': 'PASS_ROOT_INDEPENDENT_REOPEN' if args.mode == 'root' else 'PASS_INTERVAL_INDEPENDENT_REOPEN',
+            'interval': n, 'entry': sealed['entry'], 'runner_record_sha256': runner_sha,
+            'view_digest': reopen['view_digest'], 'accepted_catalog_digest': reopen['accepted_catalog_digest'],
+            'producer_receipt_sha256': args.producer_receipt_sha256,
+            'reopen_receipt_sha256': args.reopen_receipt_sha256,
+            'reader_pid': reopen['pid'], 'widths': reopen['widths'], 'width_gate': reopen['width_gate'],
+        }}
+        verdict_file = store / f'reader-verdict-interval-{{n:04d}}.json'
+        verdict_raw = _canonical(verdict)
+        if os.path.lexists(verdict_file) and verdict_file.read_bytes() == verdict_raw:
+            verdict_sha = _sha_bytes(verdict_raw)
+        else:
+            with verdict_file.open('xb') as s:
+                s.write(verdict_raw)
+                flush_file(s)
+            verdict_sha = _sha_bytes(verdict_raw)
+        _write_json(reader_dir / 'reopen-final.json', {{
+            'schema': 'atlas.fresh-interval-reopen-final.v1',
+            'status': verdict['status'], 'mode': args.mode, 'errors': [],
+            'verdict_sha256': verdict_sha, 'width_gate_passed': True,
+        }})
+        return 0
+
+    if args.adopt:
+        verdict = json.loads((store / f'reader-verdict-interval-{{n:04d}}.json').read_bytes())
+        runner = json.loads((store / f'runner-record-interval-{{n:04d}}.json').read_bytes())
+        sealed = json.loads((store / f'sealed-awaiting-reader-interval-{{n:04d}}.json').read_bytes())
+        entry = sealed['entry']
+        cat_path = store / 'interval-catalog.json'
+        expected = sealed['expected_catalog_digest']
+        promoted = False
+        if cat_path.exists():
+            cat, cat_sha = IC.read_catalog(cat_path)
+            if cat.entries and cat.entries[-1].to_wire() == entry and cat_sha != expected:
+                promoted = True
+                catalog_digest = cat_sha
+        if not promoted:
+            if cat_path.exists():
+                prev_cat, prev_sha = IC.read_catalog(cat_path)
+                entries = (*prev_cat.entries, IC.CatalogEntry.from_wire(entry))
+                new_cat = IC.Catalog(prev_cat.workflow_id, len(entries), entries)
+                catalog_digest = IC.publish_catalog(cat_path, new_cat, expected_digest=prev_sha)
+            else:
+                new_cat = IC.Catalog(runner['workflow_id'], 1, (IC.CatalogEntry.from_wire(entry),))
+                catalog_digest = IC.publish_catalog(cat_path, new_cat, expected_digest=None)
+        adopted_path = store / f'adopted-interval-{{n:04d}}.json'
+        value = {{
+            'schema': 'atlas.fresh-interval-adopted.v1',
+            'status': 'ADOPTED_AFTER_INDEPENDENT_READER',
+            'interval': n, 'entry': entry,
+            'catalog_digest': catalog_digest, 'catalog_sha256': _sha_bytes(cat_path.read_bytes()),
+            'verdict_sha256': args.verdict_sha256,
+            'runner_record_sha256': verdict['runner_record_sha256'],
+            'adopter_pid': os.getpid(),
+        }}
+        if adopted_path.exists():
+            earlier = json.loads(adopted_path.read_bytes())
+            if not (earlier.keys() == value.keys() and all(earlier[k] == value[k] for k in value if k != 'adopter_pid')):
+                raise SystemExit('S-4: adoption record mismatch')
+            pin = _sha_bytes(_canonical(earlier))
+        else:
+            raw = _canonical(value)
+            with adopted_path.open('xb') as s:
+                s.write(raw)
+                flush_file(s)
+            pin = _sha_bytes(raw)
+        print(json.dumps({{'status': 'ADOPTED_AFTER_INDEPENDENT_READER', 'adopted': str(adopted_path), 'sha256': pin}}), flush=True)
+        return 0
+    return 1
+
+if __name__ == '__main__':
+    raise SystemExit(main())
+""")
+
+    return {
+        'root': pkg_root,
+        'pool': pool_path,
+        'producer': at / 'entry_producer.py',
+        'reader': at / 'entry_reader.py',
+        'grid_pin': at / '_private' / 'grid_pin.py',
+    }
+
+
+def _build_home(tmp_root: Path, *, version='0.1.0', runtime_tag='rt-v1', intervals=1,
+                diagnostic=True, capture=False, open_proofs=False) -> dict:
+    pkg_dir = tmp_root / 'tectonics' / 'src'
+    shared_dest = tmp_root / 'shared' / 'src' / 'atlas_shared'
+    shutil.copytree(SHARED_SRC / 'atlas_shared', shared_dest, ignore=shutil.ignore_patterns('__pycache__'))
+    grid_data = {'graph_id': 'b' * 64, 'partition_id': 'c' * 64}
+    grid_ref = _write_json(tmp_root / 'grid.json', grid_data)
+    pkg = _make_standin_package(pkg_dir, version=version, runtime_tag=runtime_tag, grid_sha=grid_ref['sha256'])
+
+    mat_path = _write_lf(tmp_root / 'materialiser.py',
+                         'from pathlib import Path\n'
+                         'def delivery_inventory(root, *, members=None):\n'
+                         '    if members is not None:\n'
+                         '        return sorted(members)\n'
+                         '    root = Path(root)\n'
+                         '    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())\n')
+    mat_sha = _sha_file(mat_path)
+    _, _, _, members = iv1_chain.tree_digest(pkg_dir)
+    deliv_sha = _sha_bytes(json.dumps(sorted(members), sort_keys=True, separators=(',', ':')).encode('utf-8'))
+
+    check3_reader = _write_lf(tmp_root / 'check3_reader.py', """def evaluate(*args, **kwargs):
+    return {
+        'schema': 'atlas.check3.sampled-result.r2', 'status': 'RECORDED',
+        'sampled_only': True, 'continuous_peak_guarantee': False, 'scientific_acceptance': False,
+        'measured': {
+            'heat_peak_tree_rss_bytes': 1024, 'heat_samples': 2,
+            'reread_peak_tree_rss_bytes': 2048, 'reread_samples': 2,
+            'reread_bracket_ns': 100, 'sample_interval_ns': 50,
+            'comparison_decidable': True, 'heat_peak_below_reread_peak': True,
+        },
+    }
+""")
+    check3_sha = _sha_file(check3_reader)
+
+    interp_dir = tmp_root / 'interp'
+    interp_dir.mkdir(parents=True, exist_ok=True)
+    _write_lf(interp_dir / 'marker.txt', 'interp\n')
+
+    home = tmp_root / 'home'
+    home.mkdir(parents=True, exist_ok=True)
+    profile = {
+        'schema': 'atlas.fresh-interval-profile.v2',
+        'workspace': str(tmp_root),
+        'native_root': 'tectonics/src',
+        'output_directory': str(home / 'outputs'),
+        'store_directory': str(home / 'store'),
+        'completed_query_directory': 'home/queries',
+        'completed_query_limits': {'max_store_bytes': 1 << 20, 'max_entries': 1000},
+        'qualification_status': (iv1_chain.DIAGNOSTIC if diagnostic else 'QUALIFIED_PROOF_CANDIDATE'),
+    }
+    profile_ref = _write_json(tmp_root / 'profile.json', profile)
+
+    red_sha = 'd' * 64
+    issue = {
+        'status': 'REVIEWED',
+        'readers': ['reviewer'],
+        'grid': {'sha256': grid_ref['sha256'], 'graph_id': 'b' * 64, 'partition_id': 'c' * 64,
+                 'pinned_as': 'grid_pin.py:1 GRID_SHA'},
+        'content': {
+            'reduction': {'sha256': red_sha},
+            'graph': {'id': 'b' * 64, 'digest': 'e' * 64, 'receipt_sha256': 'f' * 64,
+                      'reference_id': 'b' * 64, 'reference_digest': 'e' * 64, 'reference_receipt_sha256': 'f' * 64},
+            'partition': {'id': 'c' * 64, 'digest': '1' * 64, 'receipt_sha256': '2' * 64,
+                          'reference_id': 'c' * 64, 'reference_digest': '1' * 64, 'reference_receipt_sha256': '2' * 64},
+        },
+        'pins': [{
+            'file': 'atlas_tectonics/_private/grid_pin.py', 'line': 2, 'name': 'GRAPH_ID',
+            'value': 'b' * 64, 'live_route': True,
+            'issue': {'identity': '3' * 64, 'inputs': {'grid_sha256': grid_ref['sha256']}},
+        }],
+    }
+    issue_ref = _write_json(tmp_root / 'issue.json', issue)
+
+    bookings = {
+        stage: {'bytes': 1024, 'basis': 'test'}
+        for stage in ('root', 'reader-root', 'interval', 'reader-interval',
+                      *(('interval2', 'reader-interval2') if intervals == 2 else ()))
+    }
+    config = {
+        'schema': iv1_chain.CONFIG_SCHEMA,
+        'python': sys.executable,
+        'interpreter': {'root': str(interp_dir)},
+        'package': {'root': str(pkg_dir), 'top_level': ['atlas_tectonics']},
+        'pth': None,
+        'delivery': {'materialiser': {'path': str(mat_path), 'sha256': mat_sha},
+                     'inventory_root': str(pkg_dir), 'sha256': deliv_sha},
+        'entries': {
+            'producer': {'path': str(pkg['producer']), 'sha256': _sha_file(pkg['producer'])},
+            'reader': {'path': str(pkg['reader']), 'sha256': _sha_file(pkg['reader'])},
+        },
+        'routes': {
+            'producer': {'entry': 'producer', 'words': ['fresh']},
+            'reader': {'entry': 'reader', 'words': []},
+        },
+        'layout_check': None,
+        'environment': {'ATLAS_HEAT_WORKERS_STRICT': '1'},
+        'profile': profile_ref,
+        'journal_directory': str(home / 'attempts' / 'initial' / 'journal'),
+        'bookings': bookings,
+        'heat_workers': 2,
+        'heat_pool': {'member': 'atlas_tectonics/_private/pool.py', 'sha256': _sha_file(pkg['pool'])},
+        'ram_wait_seconds': 2,
+        'ram_poll_seconds': 0.05,
+        'cores_sample_seconds': 0.01,
+        'check3': {'reader': {'path': str(check3_reader), 'sha256': check3_sha},
+                   'heat_phases': list(iv1_chain.CHECK3_PHASES), 'clock': iv1_chain.CHECK3_CLOCK},
+        'resume_from': None,
+        'issue_record': {**issue_ref, 'grid_path': grid_ref['path']},
+        'continuation': False,
+        'resume_release': None,
+        'capture': capture,
+        'record_failed_steps': False,
+        **({'intervals': intervals} if intervals == 2 else {}),
+        **({'open_proofs': True} if open_proofs else {}),
+    }
+    config_ref = _write_json(tmp_root / 'config.json', config)
+    return {
+        'tmp': tmp_root, 'pkg': pkg_dir, 'home': home, 'profile': profile,
+        'profile_ref': profile_ref, 'issue_ref': issue_ref, 'config': config,
+        'config_ref': config_ref, 'check3_sha': check3_sha, 'interp_dir': interp_dir,
+    }
+
+
+_EXITED_DRIVER = None
+
+
+def _dead_driver_identity() -> dict:
+    global _EXITED_DRIVER
+    if _EXITED_DRIVER is None:
+        with subprocess.Popen([sys.executable, '-B', '-c', 'pass']) as proc:
+            ident = iv1_chain.process_identity(proc.pid)
+            proc.wait()
+        _EXITED_DRIVER = ident
+    return dict(_EXITED_DRIVER)
+
+
+def _exec_probe_or_script(argv, *, env=None, stdout_stream=None, stderr_stream=None):
+    """Execute -B -c PROBE or stand-in step script in-process while preserving sys state."""
+    saved_argv = sys.argv[:]
+    saved_path = sys.path[:]
+    saved_env = os.environ.copy()
+    saved_mods = {k: v for k, v in sys.modules.items() if k.startswith('atlas_tectonics')}
+    for k in list(saved_mods):
+        sys.modules.pop(k, None)
+    out_buf = io.StringIO() if stdout_stream is None else None
+    err_buf = io.StringIO() if stderr_stream is None else None
+    rc = 0
+    try:
+        if env is not None:
+            os.environ.clear()
+            os.environ.update(env)
+        with contextlib.redirect_stdout(out_buf or stdout_stream), contextlib.redirect_stderr(err_buf or stderr_stream):
+            try:
+                if len(argv) >= 3 and argv[1:3] == ['-B', '-c']:
+                    code = argv[3]
+                    pkg_dir = env.get('_TEST_PKG_DIR') if env else None
+                    if pkg_dir:
+                        sys.path.insert(0, pkg_dir)
+                    exec(compile(code, '<probe>', 'exec'), {'__name__': '__main__'})
+                else:
+                    script_idx = next(i for i, a in enumerate(argv[1:], 1) if not a.startswith('-') and not a.startswith('pycache_prefix='))
+                    script_path = argv[script_idx]
+                    sys.argv = [script_path, *argv[script_idx + 1:]]
+                    runpy.run_path(script_path, run_name='__main__')
+            except SystemExit as exc:
+                if isinstance(exc.code, int):
+                    rc = exc.code
+                elif exc.code is None:
+                    rc = 0
+                else:
+                    print(exc.code, file=sys.stderr)
+                    rc = 1
+    finally:
+        sys.argv[:] = saved_argv
+        sys.path[:] = saved_path
+        os.environ.clear()
+        os.environ.update(saved_env)
+        for k in [m for m in sys.modules if m.startswith('atlas_tectonics')]:
+            sys.modules.pop(k, None)
+        sys.modules.update(saved_mods)
+    return rc, (out_buf.getvalue() if out_buf is not None else ''), (err_buf.getvalue() if err_buf is not None else '')
+
+
+class _FakePopen:
+    def __init__(self, argv, *, env=None, cwd=None, stdout=None, stderr=None, text=False, **_kwargs):
+        self.argv = list(argv)
+        self.env = env
+        self.pid = _dead_driver_identity()['pid']
+        self._stdout = stdout
+        self._stderr = stderr
+        self._text = text
+        self._rc = None
+        self._out_text = ''
+        self._err_text = ''
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def _run(self):
+        if self._rc is not None:
+            return
+        if self._stdout in (None, subprocess.PIPE) or self._stderr in (None, subprocess.PIPE):
+            self._rc, self._out_text, self._err_text = _exec_probe_or_script(self.argv, env=self.env)
+        else:
+            out_s = io.TextIOWrapper(self._stdout, encoding='utf-8', write_through=True)
+            err_s = io.TextIOWrapper(self._stderr, encoding='utf-8', write_through=True)
+            try:
+                self._rc, _, _ = _exec_probe_or_script(self.argv, env=self.env, stdout_stream=out_s, stderr_stream=err_s)
+            finally:
+                out_s.detach()
+                err_s.detach()
+
+    def communicate(self, timeout=None):
+        self._run()
+        if self._text:
+            return self._out_text, self._err_text
+        return self._out_text.encode('utf-8'), self._err_text.encode('utf-8')
+
+    def wait(self, timeout=None):
+        self._run()
+        return self._rc
+
+    def poll(self):
+        return self._rc
+
+    def kill(self):
+        pass
+
+
+@contextlib.contextmanager
+def _fast_chain_patches(env_data: dict, *, live_procs=None):
+    interp_root = str(env_data['interp_dir'])
+    FakeProbe = {
+        'executable': sys.executable, 'prefix': interp_root, 'base_prefix': interp_root,
+        'path': [str(env_data['pkg'])], 'hash_randomization': 0, 'dont_write_bytecode': 1,
+        'enable_user_site': False, 'user_site': '', 'user_site_exists': False,
+    }
+
+    def fake_interp(config):
+        return {'tree_sha256': iv1_chain.tree_digest(config['interpreter']['root'])[0],
+                'files': 1, 'bytes': 7, 'pth_files': []}
+
+    orig_run_child = iv1_chain.run_child
+    orig_proc_id = iv1_chain.process_identity
+    dead_pid = _dead_driver_identity()['pid']
+
+    def routed_run_child(argv, *, timeout, capture_output=False, text=False, **kwargs):
+        env = dict(kwargs.get('env') or os.environ)
+        env['_TEST_PKG_DIR'] = str(env_data['pkg'])
+        if Path(argv[0]).resolve() == Path(sys.executable).resolve():
+            rc, out_s, err_s = _exec_probe_or_script(argv, env=env)
+            return subprocess.CompletedProcess(
+                argv, rc,
+                out_s if text else out_s.encode('utf-8'),
+                err_s if text else err_s.encode('utf-8'),
+            )
+        kwargs['env'] = env
+        return orig_run_child(argv, timeout=timeout, capture_output=capture_output, text=text, **kwargs)
+
+    def routed_popen(argv, **kwargs):
+        env = dict(kwargs.get('env') or os.environ)
+        env['_TEST_PKG_DIR'] = str(env_data['pkg'])
+        kwargs['env'] = env
+        return _FakePopen(argv, **kwargs)
+
+    def routed_proc_id(pid):
+        if pid in (os.getpid(), dead_pid):
+            return _dead_driver_identity()
+        return orig_proc_id(pid)
+
+    patches = [
+        mock.patch.object(iv1_chain, 'interpreter_checks', side_effect=fake_interp),
+        mock.patch.object(iv1_chain, 'probe_check', return_value=FakeProbe),
+        mock.patch.object(iv1_chain, 'run_child', side_effect=routed_run_child),
+        mock.patch.object(iv1_chain.subprocess, 'Popen', side_effect=routed_popen),
+        mock.patch.object(iv1_chain, 'process_identity', side_effect=routed_proc_id),
+        mock.patch.object(iv1_chain, 'CHECK3_READER_SHA', env_data['check3_sha']),
+    ]
+    if live_procs is not None:
+        patches.append(mock.patch.object(iv1_chain, 'live_processes', return_value=live_procs))
+    with contextlib.ExitStack() as stack:
+        for p in patches:
+            stack.enter_context(p)
+        saved_path = sys.path[:]
+        saved_mods = {k: v for k, v in sys.modules.items() if k.startswith('atlas_tectonics')}
+        for k in list(saved_mods):
+            sys.modules.pop(k, None)
+        sys.path.insert(0, str(env_data['pkg']))
+        try:
+            yield
+        finally:
+            sys.path[:] = saved_path
+            for k in [m for m in sys.modules if m.startswith('atlas_tectonics')]:
+                sys.modules.pop(k, None)
+            sys.modules.update(saved_mods)
+
+
+def _run_chain_inprocess(config_ref: dict, env_data: dict, *, env_override=None, live_procs=None) -> tuple[int, dict]:
+    buf = io.StringIO()
+    with _fast_chain_patches(env_data, live_procs=live_procs):
+        old_env = os.environ.copy()
+        try:
+            if env_override:
+                os.environ.update(env_override)
+            with contextlib.redirect_stdout(buf):
+                rc = iv1_chain.main(['--config', config_ref['path'], '--config-sha256', config_ref['sha256']])
+        finally:
+            os.environ.clear()
+            os.environ.update(old_env)
+    lines = [l for l in buf.getvalue().strip().splitlines() if l]
+    last = lines[-1]
+    if last.startswith('[NOT SCIENTIFICALLY PERMISSIBLE] '):
+        last = last[len('[NOT SCIENTIFICALLY PERMISSIBLE] '):]
+    return rc, json.loads(last)
+
+
+def _refresh_delivery_and_config(env_data: dict, *, version=None, runtime_tag=None, logic_tag=None,
+                                 extra_config=None) -> dict:
+    """Recompute delivery digest & entry hashes after editing package source files."""
+    pkg = env_data['pkg']
+    if version is not None:
+        _write_lf(pkg / 'atlas_tectonics' / '__init__.py', f'__version__ = {version!r}\n')
+    if runtime_tag is not None:
+        reuse_p = pkg / 'atlas_tectonics' / 'integration' / 'reuse.py'
+        text = reuse_p.read_text(encoding='utf-8')
+        old_line = next(l for l in text.splitlines() if l.startswith('RUNTIME_TAG = '))
+        _write_lf(reuse_p, text.replace(old_line, f'RUNTIME_TAG = {runtime_tag!r}'))
+    if logic_tag is not None:
+        drv_p = pkg / 'atlas_tectonics' / '_private' / 'integration' / 'fresh_interval_driver.py'
+        text = drv_p.read_text(encoding='utf-8')
+        old_line = next(l for l in text.splitlines() if l.startswith('LOGIC_TAG = '))
+        _write_lf(drv_p, text.replace(old_line, f'LOGIC_TAG = {logic_tag!r}'))
+    _, _, _, members = iv1_chain.tree_digest(pkg)
+    deliv_sha = _sha_bytes(json.dumps(sorted(members), sort_keys=True, separators=(',', ':')).encode('utf-8'))
+    cfg = copy.deepcopy(env_data['config'])
+    cfg['delivery']['sha256'] = deliv_sha
+    cfg['entries']['producer']['sha256'] = _sha_file(pkg / 'atlas_tectonics' / 'entry_producer.py')
+    cfg['entries']['reader']['sha256'] = _sha_file(pkg / 'atlas_tectonics' / 'entry_reader.py')
+    cfg['heat_pool']['sha256'] = _sha_file(pkg / 'atlas_tectonics' / '_private' / 'pool.py')
+    if extra_config:
+        cfg.update(extra_config)
+    return _write_json(env_data['tmp'] / 'config_updated.json', cfg)
+
+
+def _stage_and_run_inprocess(env_data: dict, *, journal_path: Path, config_ref: dict, earlier_pkg: Path,
+                             earliest_step: str, keeps=None, release_record=None, release_sha=None,
+                             reader_files_only=False, live_procs=None) -> tuple[dict, int, dict]:
+    with _fast_chain_patches(env_data, live_procs=live_procs):
+        staged = chain_restart.stage_restart(
+            source_journal=journal_path,
+            config_template=config_ref['path'],
+            config_template_sha256=config_ref['sha256'],
+            package_root=env_data['pkg'],
+            earlier_package_root=earlier_pkg,
+            earliest_affected_step=earliest_step,
+            keeps=keeps,
+            release_record=release_record,
+            release_sha256=release_sha,
+            reader_files_only=reader_files_only,
+            launch=False,
+        )
+    if not staged['ok']:
+        return staged, 1, {}
+    rc, out = _run_chain_inprocess(staged['config'], env_data, live_procs=live_procs)
+    return staged, rc, out
+
+
+class ChainRestartTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(lambda: (_clear_readonly(Path(self.temp.name)), self.temp.cleanup()))
+        self.root = Path(self.temp.name)
+
+    def _run_cli(self, *args: str, check3_sha: str | None = None, inprocess: bool = False) -> tuple[int, dict]:
+        if inprocess:
+            buf = io.StringIO()
+            with mock.patch.object(iv1_chain, 'CHECK3_READER_SHA', check3_sha or iv1_chain.CHECK3_READER_SHA):
+                with contextlib.redirect_stdout(buf):
+                    code = chain_restart.main(list(args))
+            return code, json.loads(buf.getvalue().strip().splitlines()[-1])
+        if check3_sha is None:
+            cmd = [sys.executable, '-B', '-I', str(CHAIN_RESTART), *args]
+        else:
+            shim = (
+                'import sys; '
+                f'sys.path[:0] = [{str(TOOLS_DIR)!r}, {str(SHARED_SRC)!r}]; '
+                'from runs import iv1_chain, chain_restart; '
+                f'iv1_chain.CHECK3_READER_SHA = {check3_sha!r}; '
+                'raise SystemExit(chain_restart.main(sys.argv[1:]))'
+            )
+            cmd = [sys.executable, '-B', '-I', '-c', shim, *args]
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        return proc.returncode, json.loads(proc.stdout.strip().splitlines()[-1])
+
+    def test_cli_boundary_and_refusals(self):
+        env = _build_home(self.root)
+        rc, _ = _run_chain_inprocess(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'})
+        self.assertEqual(rc, 1)
+        j_path = Path(env['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        self.assertTrue(j_path.is_file())
+
+        earlier_pkg = self.root / 'pkg_old'
+        shutil.copytree(env['pkg'], earlier_pkg)
+        new_cfg = _refresh_delivery_and_config(env, logic_tag='logic-v2')
+
+        # Missing --earliest-affected-step -> exit 1, nullable fields
+        code, out = self._run_cli(
+            '--source-journal', str(j_path),
+            '--config-template', new_cfg['path'],
+            '--package-root', str(env['pkg']),
+            '--earlier-package-root', str(earlier_pkg),
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(out['status'], 'REFUSED')
+        self.assertFalse(out['ok'])
+        self.assertIsNone(out['config'])
+        self.assertIsNone(out['profile'])
+        self.assertIsNone(out['issue_record'])
+        self.assertIsNone(out['predicted_first_step'])
+        self.assertIsNone(out['actual_rerun_from'])
+        self.assertIsNone(out['rerun_from_mismatch'])
+        self.assertIn('earliest_affected_step', out['reason'])
+
+        # Target home != source home -> Slice 1 in-place only refusal (exit 1)
+        other_home = self.root / 'other_home'
+        other_home.mkdir()
+        code, out = self._run_cli(
+            '--source-journal', str(j_path),
+            '--config-template', new_cfg['path'],
+            '--package-root', str(env['pkg']),
+            '--earlier-package-root', str(earlier_pkg),
+            '--earliest-affected-step', '5-interval-producer',
+            '--target-home', str(other_home),
+            inprocess=True,
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(out['status'], 'REFUSED')
+        self.assertIsNone(out['config'])
+        self.assertIn('in-place', out['reason'])
+
+        # Missing keeps reason -> exit 1
+        code, out = self._run_cli(
+            '--source-journal', str(j_path),
+            '--config-template', new_cfg['path'],
+            '--package-root', str(env['pkg']),
+            '--earlier-package-root', str(earlier_pkg),
+            '--earliest-affected-step', '5-interval-producer',
+            '--keeps-json', json.dumps({'queries': [True, '   ']}),
+            inprocess=True,
+        )
+        self.assertEqual(code, 1)
+        self.assertIsNone(out['config'])
+
+        # Non-diagnostic profile -> exit 1
+        proof_prof = copy.deepcopy(env['profile'])
+        proof_prof['qualification_status'] = 'PROOF'
+        proof_ref = _write_json(self.root / 'proof_profile.json', proof_prof)
+        j_proof = json.loads(j_path.read_bytes())
+        j_proof['profile_sha256'] = proof_ref['sha256']
+        j_proof_path = _write_json(self.root / 'proof_journal.json', j_proof)['path']
+        proof_cfg = copy.deepcopy(json.loads(Path(new_cfg['path']).read_bytes()))
+        proof_cfg['profile'] = proof_ref
+        proof_cfg_ref = _write_json(self.root / 'proof_cfg.json', proof_cfg)
+        code, out = self._run_cli(
+            '--source-journal', j_proof_path,
+            '--config-template', proof_cfg_ref['path'],
+            '--package-root', str(env['pkg']),
+            '--earlier-package-root', str(earlier_pkg),
+            '--earliest-affected-step', '5-interval-producer',
+            inprocess=True,
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(out['status'], 'REFUSED')
+        self.assertIsNone(out['config'])
+
+        # Release record without sha -> exit 1
+        code, out = self._run_cli(
+            '--source-journal', str(j_path),
+            '--config-template', new_cfg['path'],
+            '--package-root', str(env['pkg']),
+            '--earlier-package-root', str(earlier_pkg),
+            '--earliest-affected-step', '5-interval-producer',
+            '--release-record', str(self.root / 'rel.json'),
+            inprocess=True,
+        )
+        self.assertEqual(code, 1)
+        self.assertIsNone(out['config'])
+
+        # Valid CLI staging (--no-launch default) -> exit 0, STAGED with predicted_first_step
+        code, out = self._run_cli(
+            '--source-journal', str(j_path),
+            '--config-template', new_cfg['path'],
+            '--package-root', str(env['pkg']),
+            '--earlier-package-root', str(earlier_pkg),
+            '--earliest-affected-step', '5-interval-producer',
+            '--keeps-json', json.dumps({'queries': [True, 'geometry unchanged']}),
+            check3_sha=env['check3_sha'],
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(out['status'], 'STAGED')
+        self.assertTrue(out['ok'])
+        self.assertTrue(out['in_place'])
+        self.assertEqual(out['predicted_first_step'], '5-interval-producer')
+        self.assertIsNone(out['actual_rerun_from'])
+        self.assertIsNone(out['rerun_from_mismatch'])
+        self.assertEqual(out['earliest_affected_step'], '5-interval-producer')
+        self.assertEqual(out['kept_saves'], ['queries'])
+        self.assertIsNone(out['chain_exit'])
+        self.assertTrue(Path(out['config']['path']).is_file())
+        self.assertTrue(Path(out['issue_record']['path']).is_file())
+        self.assertFalse(Path(out['journal']).exists())
+
+        # reader_files_only refusal on producer + launch=True contract (actual_rerun_from, rerun_from_mismatch, exit 0/75/1)
+        with mock.patch.object(iv1_chain, 'CHECK3_READER_SHA', env['check3_sha']):
+            refused_rfo = chain_restart.stage_restart(
+                source_journal=j_path,
+                config_template=new_cfg['path'],
+                package_root=env['pkg'],
+                earlier_package_root=earlier_pkg,
+                earliest_affected_step='5-interval-producer',
+                reader_files_only=True,
+            )
+            self.assertFalse(refused_rfo['ok'])
+            self.assertIn('reader_files_only', refused_rfo['reason'])
+
+            def _mock_launch_journal(journal_json_obj, returncode, stdout_text):
+                def fake_run(cmd, **_kw):
+                    cfg_arg = cmd[cmd.index('--config') + 1]
+                    j_target = Path(json.loads(Path(cfg_arg).read_bytes())['journal_directory']) / 'CHAIN-JOURNAL.json'
+                    j_target.parent.mkdir(parents=True, exist_ok=True)
+                    j_target.write_bytes(json.dumps(journal_json_obj).encode('utf-8'))
+                    return subprocess.CompletedProcess(cmd, returncode, stdout=stdout_text, stderr='')
+                return fake_run
+
+            with mock.patch.object(chain_restart.subprocess, 'run',
+                                   side_effect=_mock_launch_journal(
+                                       {'status': 'PASS', 'resume': {'rerun_from': '5-interval-producer'}},
+                                       0, '[NOT SCIENTIFICALLY PERMISSIBLE] {"status":"PASS"}\n')):
+                launched_ok = chain_restart.stage_restart(
+                    source_journal=j_path,
+                    config_template=new_cfg['path'],
+                    package_root=env['pkg'],
+                    earlier_package_root=earlier_pkg,
+                    earliest_affected_step='5-interval-producer',
+                    launch=True,
+                )
+            self.assertTrue(launched_ok['ok'])
+            self.assertEqual(launched_ok['status'], 'PASS')
+            self.assertEqual(launched_ok['chain_exit'], 0)
+            self.assertEqual(launched_ok['actual_rerun_from'], '5-interval-producer')
+            self.assertIs(launched_ok['rerun_from_mismatch'], False)
+
+            with mock.patch.object(chain_restart.subprocess, 'run',
+                                   side_effect=_mock_launch_journal(
+                                       {'status': 'PAUSED', 'resume': {'rerun_from': '6-interval-reader'}},
+                                       iv1_chain.PAUSED_EXIT, '{"status":"PAUSED","stop":"paused"}\n')):
+                code_p, out_p = self._run_cli(
+                    '--source-journal', str(j_path),
+                    '--config-template', new_cfg['path'],
+                    '--package-root', str(env['pkg']),
+                    '--earlier-package-root', str(earlier_pkg),
+                    '--earliest-affected-step', '5-interval-producer',
+                    '--launch',
+                    check3_sha=env['check3_sha'],
+                    inprocess=True,
+                )
+            self.assertEqual(code_p, iv1_chain.PAUSED_EXIT)
+            self.assertEqual(out_p['status'], 'PAUSED')
+            self.assertEqual(out_p['actual_rerun_from'], '6-interval-reader')
+            self.assertIs(out_p['rerun_from_mismatch'], True)
+
+            fake_stop = subprocess.CompletedProcess(
+                ['py'], 1, stdout='{"status":"STOPPED","stop":"simulated stop"}\n', stderr='')
+            with mock.patch.object(chain_restart.subprocess, 'run', return_value=fake_stop):
+                launched_fail = chain_restart.stage_restart(
+                    source_journal=j_path,
+                    config_template=new_cfg['path'],
+                    package_root=env['pkg'],
+                    earlier_package_root=earlier_pkg,
+                    earliest_affected_step='5-interval-producer',
+                    launch=True,
+                )
+            self.assertFalse(launched_fail['ok'])
+            self.assertEqual(launched_fail['status'], 'STOPPED')
+            self.assertEqual(launched_fail['chain_exit'], 1)
+            self.assertIsNone(launched_fail['actual_rerun_from'])
+            self.assertIsNone(launched_fail['rerun_from_mismatch'])
+            self.assertEqual(launched_fail['reason'], 'simulated stop')
+
+        # HomeBusy refusal when driver_claim is held -> exit 1
+        ia = iv1_chain.load_module(
+            '_test_ia',
+            TECTONICS_SRC / 'atlas_tectonics' / '_private' / 'integration' / 'interval_admission.py',
+        )
+        with ia.driver_claim(env['home'] / 'store'):
+            code, out = self._run_cli(
+                '--source-journal', str(j_path),
+                '--config-template', new_cfg['path'],
+                '--package-root', str(env['pkg']),
+                '--earlier-package-root', str(earlier_pkg),
+                '--earliest-affected-step', '5-interval-producer',
+                inprocess=True,
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(out['status'], 'REFUSED')
+        self.assertIsNone(out['config'])
+
+    def test_root_s1_source_edit_vs_version_bump(self):
+        # 1) Source-only edit mid-Root (INTERRUPTED outside stop) with keeps_measurements=True -> S-1 SQLite hit
+        env = _build_home(self.root / 's1_src')
+        rc, _ = _run_chain_inprocess(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '1-root-producer'})
+        self.assertEqual(rc, 1)
+        run_root = env['home'] / 'outputs' / 'run-root'
+        run_root.mkdir(parents=True, exist_ok=True)
+        j_path = Path(env['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        j_old = json.loads(j_path.read_bytes())
+        j_old['status'] = 'INTERRUPTED'
+        j_old['steps'][0].pop('exit', None)
+        j_old['steps'][0].pop('end_utc', None)
+        j_old['steps'][0].pop('outputs', None)
+        j_old.pop('ended_utc', None)
+        j_path.write_bytes((json.dumps(j_old, indent=1, sort_keys=True) + '\n').encode('utf-8'))
+        old_id = j_old['pre_checks']['execution_identity']['execution_identity']
+        conn = sqlite3.connect(run_root / 'initial-measurements.sqlite')
+        conn.execute('CREATE TABLE measurements (key TEXT PRIMARY KEY, execution_identity TEXT, val TEXT)')
+        conn.execute('INSERT INTO measurements VALUES (?,?,?)', ('cell-0', old_id, 'v'))
+        conn.commit()
+        conn.close()
+        rel1 = _write_json(self.root / 'rel_s1_src.json', {
+            'schema': 'atlas.chain-release.r1', 'journal_sha256': _sha_file(j_path),
+            'ticket': 'T-S1', 'killed_utc': '2026-12-10T20:00:00Z', 'reason': 's1 outside stop',
+        })
+
+        earlier_pkg = self.root / 's1_src_old'
+        shutil.copytree(env['pkg'], earlier_pkg)
+        new_cfg = _refresh_delivery_and_config(env, logic_tag='logic-v2',
+                                               extra_config={'takes_resumed_measurements': True})
+        staged, rc, out = _stage_and_run_inprocess(
+            env, journal_path=j_path, config_ref=new_cfg, earlier_pkg=earlier_pkg,
+            earliest_step='1-root-producer',
+            keeps={'measurements': (True, 'root cell calculation unchanged')},
+            release_record=rel1['path'], release_sha=rel1['sha256'],
+            live_procs=[{'p': os.getpid(), 'q': 0, 't': 1, 'c': 'python.exe'}],
+        )
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out['status'], 'PASS')
+        j_new = json.loads(Path(out['journal']).read_bytes())
+        self.assertEqual(j_new['resume']['rerun_from'], '1-root-producer')
+        self.assertTrue(j_new['resume']['measurements']['taken'])
+        root_receipt = json.loads((env['home'] / 'outputs' / 'run-root' / 'run.json').read_bytes())
+        self.assertEqual(root_receipt['initial_measurement_store']['hits'], 1)
+        self.assertEqual(root_receipt['initial_measurement_store']['misses'], 0)
+        self.assertTrue((env['home'] / iv1_chain.BRAND_FILE).is_file())
+        # Step checkpoint write_cost recorded in journal/checkpoint metadata, NOT inside file on disk
+        step1_cp = j_new['steps'][0]['checkpoint']
+        self.assertIn('write_cost', step1_cp)
+        self.assertEqual(step1_cp['write_cost']['written_bytes'], Path(step1_cp['path']).stat().st_size)
+        self.assertGreaterEqual(step1_cp['write_cost']['write_seconds'], 0.0)
+        self.assertNotIn('write_cost', json.loads(Path(step1_cp['path']).read_bytes()))
+        self.assertEqual(j_new['checkpoint_write_cost']['written_bytes'],
+                         sum(s['checkpoint']['write_cost']['written_bytes'] for s in j_new['steps']))
+
+        # 2) Version bump mid-Root with keeps_measurements=True -> safely misses without error
+        env2 = _build_home(self.root / 's1_ver')
+        rc, _ = _run_chain_inprocess(env2['config_ref'], env2, env_override={'TEST_CHAIN_FAIL_STEP': '1-root-producer'})
+        self.assertEqual(rc, 1)
+        j2_path = Path(env2['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        j2_old = json.loads(j2_path.read_bytes())
+        j2_old['status'] = 'INTERRUPTED'
+        j2_old['steps'][0].pop('exit', None)
+        j2_old['steps'][0].pop('end_utc', None)
+        j2_old['steps'][0].pop('outputs', None)
+        j2_old.pop('ended_utc', None)
+        j2_path.write_bytes((json.dumps(j2_old, indent=1, sort_keys=True) + '\n').encode('utf-8'))
+        old_id2 = j2_old['pre_checks']['execution_identity']['execution_identity']
+        run_root2 = env2['home'] / 'outputs' / 'run-root'
+        run_root2.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(run_root2 / 'initial-measurements.sqlite')
+        conn.execute('CREATE TABLE measurements (key TEXT PRIMARY KEY, execution_identity TEXT, val TEXT)')
+        conn.execute('INSERT INTO measurements VALUES (?,?,?)', ('cell-0', old_id2, 'v'))
+        conn.commit()
+        conn.close()
+        rel2 = _write_json(self.root / 'rel_s1_ver.json', {
+            'schema': 'atlas.chain-release.r1', 'journal_sha256': _sha_file(j2_path),
+            'ticket': 'T-S1-v', 'killed_utc': '2026-12-10T20:00:00Z', 'reason': 's1 outside stop',
+        })
+        earlier_pkg2 = self.root / 's1_ver_old'
+        shutil.copytree(env2['pkg'], earlier_pkg2)
+        new_cfg2 = _refresh_delivery_and_config(env2, version='0.2.0',
+                                                extra_config={'takes_resumed_measurements': True})
+        _, rc, out = _stage_and_run_inprocess(
+            env2, journal_path=j2_path, config_ref=new_cfg2, earlier_pkg=earlier_pkg2,
+            earliest_step='1-root-producer',
+            keeps={'measurements': (True, 'safe miss check on version bump')},
+            release_record=rel2['path'], release_sha=rel2['sha256'],
+            live_procs=[{'p': os.getpid(), 'q': 0, 't': 1, 'c': 'python.exe'}],
+        )
+        self.assertEqual(rc, 0, out)
+        j2_new = json.loads(Path(out['journal']).read_bytes())
+        self.assertTrue(j2_new['resume']['measurements']['taken'])
+        root_receipt2 = json.loads((env2['home'] / 'outputs' / 'run-root' / 'run.json').read_bytes())
+        self.assertEqual(root_receipt2['initial_measurement_store']['hits'], 0)
+        self.assertEqual(root_receipt2['initial_measurement_store']['misses'], 1)
+
+    def test_interval_mid_stage_reuse_keeps_true_vs_false_across_version_bump(self):
+        env = _build_home(self.root / 'iv_keep')
+        # First complete steps 1..4 cleanly, then start step 5 which writes real FramedLog + heat faces and fails
+        rc, _ = _run_chain_inprocess(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'})
+        self.assertEqual(rc, 1)
+        j_path = Path(env['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        j_old = json.loads(j_path.read_bytes())
+        # Verify unfinished_step recorded on failed step 5, then drop it to also prove old-journal tolerance
+        self.assertEqual(j_old.get('unfinished_step'), '5-interval-producer')
+        j_old.pop('unfinished_step')
+        j_path.write_bytes((json.dumps(j_old, indent=1, sort_keys=True) + '\n').encode('utf-8'))
+
+        # Pre-seed queries FramedLog + completed-heat/saved.faces from old build (same runtime_compat_digest!)
+        queries_dir = env['home'] / 'queries'
+        queries_dir.mkdir(parents=True, exist_ok=True)
+        rt_compat = SP.runtime_compat_digest({'versions': {'tag': 'rt-v1'}, 'binaries': {}}, {'seed': 0})
+        q_bind, _ = SP.producer_save_key(schema='q.v1', contract='c.v1', runtime_sha256=rt_compat,
+                                         ledger_ancestry=[], request={'cell': 0})
+        i_bind, _ = SP.producer_save_key(schema='if.v1', contract='c.v1', runtime_sha256=rt_compat,
+                                         ledger_ancestry=[], request={'edge': 0})
+        q_log = SP.FramedLog(queries_dir / 'shared.queries.log',
+                             magic=b'ATEQR01\n', commit_magic=b'ATEQCMT\n',
+                             max_binding=32768, max_payload=1 << 20).open()
+        q_log.append(q_bind, b'{"ans":42}')
+        q_log.flush()
+        q_log.close()
+        i_log = SP.FramedLog(queries_dir / 'shared.interfaces.log',
+                             magic=b'ATEIF01\n', commit_magic=b'ATEICMT\n',
+                             max_binding=32768, max_payload=1 << 20).open()
+        i_log.append(i_bind, b'{"edge":1}')
+        i_log.flush()
+        i_log.close()
+        heat_dir = env['home'] / 'completed-heat'
+        heat_dir.mkdir(parents=True, exist_ok=True)
+        (heat_dir / 'saved.faces').write_text(f'{rt_compat}:face-0\n', encoding='utf-8')
+
+        # 1) Version bump with keeps_*=True: F2 passes on 1-root-producer, hits > 0, no aside move
+        earlier_pkg = self.root / 'iv_keep_old'
+        shutil.copytree(env['pkg'], earlier_pkg)
+        new_cfg = _refresh_delivery_and_config(env, version='0.2.0', logic_tag='logic-v2')
+        staged, rc, out = _stage_and_run_inprocess(
+            env, journal_path=j_path, config_ref=new_cfg, earlier_pkg=earlier_pkg,
+            earliest_step='5-interval-producer',
+            keeps={
+                'queries': (True, 'geometry queries unaffected'),
+                'enclosure': (True, 'enclosures unaffected'),
+                'heat_faces': (True, 'heat faces unaffected'),
+            },
+        )
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out['status'], 'PASS')
+        j_new = json.loads(Path(out['journal']).read_bytes())
+        self.assertNotIn('unfinished_step', j_new)
+        self.assertEqual(j_new['resume']['rerun_from'], '5-interval-producer')
+        self.assertEqual(j_new['resume']['reused'],
+                         ['1-root-producer', '2-root-reader', '3-root-finalise', '4-root-adopt'])
+        self.assertEqual(j_new['retained_checks']['identity'],
+                         j_old['pre_checks']['execution_identity']['execution_identity'])
+        self.assertGreater(j_new.get('kept_query_leftovers', 0), 0)
+        self.assertFalse((env['home'] / 'resume-aside-1' / 'queries').exists())
+        self.assertFalse((env['home'] / 'resume-aside-1' / 'completed-heat').exists())
+        iv_receipt = json.loads((env['home'] / 'outputs' / 'run-interval' / 'run.json').read_bytes())
+        self.assertEqual(iv_receipt['saved_hits']['queries'], 1)
+        self.assertEqual(iv_receipt['saved_hits']['interfaces'], 1)
+        self.assertEqual(iv_receipt['saved_hits']['heat_faces'], 1)
+        self.assertEqual(iv_receipt['saved_hits']['prior_families'], ['enclosure', 'query'])
+        self.assertTrue((env['home'] / iv1_chain.BRAND_FILE).is_file())
+
+        # 2) keeps_*=False -> moves queries and completed-heat into resume-aside-N, zero hits
+        env_no = _build_home(self.root / 'iv_drop')
+        rc, _ = _run_chain_inprocess(env_no['config_ref'], env_no,
+                                     env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'})
+        self.assertEqual(rc, 1)
+        j_no_path = Path(env_no['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        q_no = env_no['home'] / 'queries'
+        q_no.mkdir(parents=True, exist_ok=True)
+        q_log2 = SP.FramedLog(q_no / 'shared.queries.log',
+                              magic=b'ATEQR01\n', commit_magic=b'ATEQCMT\n',
+                              max_binding=32768, max_payload=1 << 20).open()
+        q_log2.append(q_bind, b'{"ans":42}')
+        q_log2.flush()
+        q_log2.close()
+        (env_no['home'] / 'completed-heat').mkdir(parents=True, exist_ok=True)
+        (env_no['home'] / 'completed-heat' / 'saved.faces').write_text(f'{rt_compat}:face-0\n', encoding='utf-8')
+        earlier_no = self.root / 'iv_drop_old'
+        shutil.copytree(env_no['pkg'], earlier_no)
+        cfg_no = _refresh_delivery_and_config(env_no, version='0.2.0')
+        _, rc, out = _stage_and_run_inprocess(
+            env_no, journal_path=j_no_path, config_ref=cfg_no, earlier_pkg=earlier_no,
+            earliest_step='5-interval-producer',
+            keeps={'queries': (False, None), 'heat_faces': (False, None)},
+        )
+        self.assertEqual(rc, 0, out)
+        self.assertTrue((env_no['home'] / 'resume-aside-1' / 'queries' / 'shared.queries.log').is_file())
+        self.assertTrue((env_no['home'] / 'resume-aside-1' / 'completed-heat' / 'saved.faces').is_file())
+        iv_receipt_no = json.loads((env_no['home'] / 'outputs' / 'run-interval' / 'run.json').read_bytes())
+        self.assertEqual(iv_receipt_no['saved_hits']['queries'], 0)
+        self.assertEqual(iv_receipt_no['saved_hits']['interfaces'], 0)
+        self.assertEqual(iv_receipt_no['saved_hits']['heat_faces'], 0)
+
+    def test_earlier_affected_step_rollback_iv2_and_unadopted(self):
+        # 1) Adopted 0 & 1 (catalog [0, 1]), steps 9 & 10 PASSED, step 11 failed ->
+        #    (c) unchanged package respects frontier without orphaned attempts;
+        #    (b) MixedRestart rollback to 5-interval-producer parks IV1 & passed trailing 9-10 without torn_outputs!
+        env = _build_home(self.root / 'rollback_iv2', intervals=2)
+        rc, _ = _run_chain_inprocess(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '11-interval2-finalise'})
+        self.assertEqual(rc, 1)
+        j_path = Path(env['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        j_before = json.loads(j_path.read_bytes())
+        self.assertEqual([s['step'] for s in j_before['steps'] if iv1_chain.passed_in(s)][-2:],
+                         ['9-interval2-producer', '10-interval2-reader'])
+
+        # (c) Unchanged package with earliest_affected_step < frontier uses frontier & no protected_home_assignment
+        attempts_before = {p.name for p in (env['home'] / 'attempts').iterdir()}
+        with _fast_chain_patches(env):
+            staged_unchanged = chain_restart.stage_restart(
+                source_journal=j_path,
+                config_template=env['config_ref']['path'],
+                package_root=env['pkg'],
+                earlier_package_root=env['pkg'],
+                earliest_affected_step='6-interval-reader',
+                launch=False,
+            )
+            refused_orphans = chain_restart.stage_restart(
+                source_journal=j_path,
+                config_template=env['config_ref']['path'],
+                package_root=env['pkg'],
+                earlier_package_root=env['pkg'],
+                earliest_affected_step='5-interval-producer',
+                issue_record_path=self.root / 'does_not_exist.json',
+                launch=False,
+            )
+        self.assertFalse(refused_orphans['ok'])
+        attempts_after_refusal = {p.name for p in (env['home'] / 'attempts').iterdir()}
+        self.assertEqual(attempts_after_refusal - attempts_before, {Path(staged_unchanged['config']['path']).parent.name})
+        self.assertTrue(staged_unchanged['ok'], staged_unchanged)
+        self.assertFalse(staged_unchanged['package_change'])
+        self.assertEqual(staged_unchanged['predicted_first_step'], '11-interval2-finalise')
+        unchanged_issue = json.loads(Path(staged_unchanged['issue_record']['path']).read_bytes())
+        self.assertNotIn('protected_home_assignment', unchanged_issue)
+
+        # (a) Resume that unchanged IV2 journal from 11-interval2-finalise cleanly reuses steps 9 & 10 (accepted('interval2')!)
+        env_iv2_res = _build_home(self.root / 'iv2_direct_resume', intervals=2)
+        rc_pre, _ = _run_chain_inprocess(env_iv2_res['config_ref'], env_iv2_res,
+                                         env_override={'TEST_CHAIN_FAIL_STEP': '11-interval2-finalise'})
+        self.assertEqual(rc_pre, 1)
+        j_iv2_res = Path(env_iv2_res['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        staged_iv2, rc_iv2, out_iv2 = _stage_and_run_inprocess(
+            env_iv2_res, journal_path=j_iv2_res, config_ref=env_iv2_res['config_ref'],
+            earlier_pkg=env_iv2_res['pkg'], earliest_step='11-interval2-finalise',
+        )
+        self.assertEqual(rc_iv2, 0, out_iv2)
+        self.assertEqual(staged_iv2['predicted_first_step'], '11-interval2-finalise')
+        j_iv2_done = json.loads(Path(out_iv2['journal']).read_bytes())
+        self.assertEqual(j_iv2_done['resume']['rerun_from'], '11-interval2-finalise')
+        self.assertIn('9-interval2-producer', j_iv2_done['resume']['reused'])
+        self.assertIn('10-interval2-reader', j_iv2_done['resume']['reused'])
+
+        # (b) Now patch env with source-only edit affecting 5-interval-producer while 9 & 10 passed in earlier journal
+        earlier_pkg = self.root / 'rollback_iv2_old'
+        shutil.copytree(env['pkg'], earlier_pkg)
+        new_cfg = _refresh_delivery_and_config(env, logic_tag='logic-v2')
+        staged, rc, out = _stage_and_run_inprocess(
+            env, journal_path=j_path, config_ref=new_cfg, earlier_pkg=earlier_pkg,
+            earliest_step='5-interval-producer',
+        )
+        self.assertEqual(staged['predicted_first_step'], '5-interval-producer')
+        self.assertEqual(rc, 0, out)
+        j_new = json.loads(Path(out['journal']).read_bytes())
+        self.assertEqual(j_new['resume']['rerun_from'], '5-interval-producer')
+        self.assertEqual(j_new['resume']['reused'],
+                         ['1-root-producer', '2-root-reader', '3-root-finalise', '4-root-adopt'])
+        self.assertTrue(j_new['resume']['reason'].startswith('5-interval-producer:'))
+        self.assertNotIn('torn_outputs', j_new['resume'])
+        self.assertIn('mixed', j_new['resume'])
+        self.assertTrue((env['home'] / 'resume-aside-1' / 'protected-0001').is_dir())
+        self.assertTrue((env['home'] / 'resume-aside-1' / 'trailing' / 'attempt' / 'run-interval-0002').is_dir())
+        self.assertTrue((env['home'] / 'resume-aside-1' / 'trailing' / 'attempt' / 'reader-interval-0002').is_dir())
+        # Mixed protected transition checkpoint also carries SP.WriteCost in journal without polluting file
+        mixed_cp = j_new['resume']['mixed']['committed'][0]['checkpoint']
+        self.assertIn('write_cost', mixed_cp)
+        self.assertEqual(mixed_cp['write_cost']['written_bytes'], Path(mixed_cp['path']).stat().st_size)
+        self.assertNotIn('write_cost', json.loads(Path(mixed_cp['path']).read_bytes()))
+        # Parked-trailing checkpoint ALSO records SP.WriteCost cleanly
+        parked_cp = Path(out['journal']).parent / 'parked-trailing.checkpoint.json'
+        self.assertTrue(parked_cp.is_file())
+        self.assertNotIn('write_cost', json.loads(parked_cp.read_bytes()))
+        # Verify final catalog holds all 3 intervals cleanly
+        cat, _ = _read_real_catalog(env['home'] / 'store' / 'interval-catalog.json')
+        self.assertEqual(len(cat.entries), 3)
+
+        # 2) Unadopted steps 5..7 passed, 8 failed, fix affects 5-interval-producer -> settles 5..7 cleanly to aside
+        env_un = _build_home(self.root / 'rollback_unadopted')
+        rc, _ = _run_chain_inprocess(env_un['config_ref'], env_un, env_override={'TEST_CHAIN_FAIL_STEP': '8-interval-adopt'})
+        self.assertEqual(rc, 1)
+        j_un_path = Path(env_un['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        earlier_un = self.root / 'rollback_unadopted_old'
+        shutil.copytree(env_un['pkg'], earlier_un)
+        cfg_un = _refresh_delivery_and_config(env_un, logic_tag='logic-v2')
+        staged_un, rc, out = _stage_and_run_inprocess(
+            env_un, journal_path=j_un_path, config_ref=cfg_un, earlier_pkg=earlier_un,
+            earliest_step='5-interval-producer',
+        )
+        self.assertEqual(staged_un['predicted_first_step'], '5-interval-producer')
+        self.assertEqual(rc, 0, out)
+        j_un_new = json.loads(Path(out['journal']).read_bytes())
+        self.assertEqual(j_un_new['resume']['rerun_from'], '5-interval-producer')
+        self.assertTrue((env_un['home'] / 'resume-aside-1' / 'store' / 'reader-verdict-interval-0001.json').is_file())
+
+    def test_s3_s4_recovery_and_tamper_refusals(self):
+        # 1) S-3 interrupted during 7-interval-finalise (verdict written, reopen-final.json partial)
+        env3 = _build_home(self.root / 's3')
+        rc, _ = _run_chain_inprocess(env3['config_ref'], env3)
+        self.assertEqual(rc, 0)
+        # Reconstruct interrupted S-3 state from clean PASS run (steps 1..6 passed, step 7 interrupted)
+        j3_path = Path(env3['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        j3 = json.loads(j3_path.read_bytes())
+        j3['steps'] = j3['steps'][:6]
+        j3['status'] = 'INTERRUPTED'
+        j3['unfinished_step'] = '7-interval-finalise'
+        j3.pop('ended_utc', None)
+        j3['child_identities'] = []
+        j3['driver_identity'] = {'pid': 99999999, 'created_ticks': 1}
+        for s in j3['steps']:
+            s['identity'] = {'pid': 99999999, 'created_ticks': 1}
+        j3_path.write_bytes((json.dumps(j3, indent=1, sort_keys=True) + '\n').encode('utf-8'))
+        # Remove interval 1 adoption & catalog entry 1 so store is at pre-adopt S-3 state
+        store3 = env3['home'] / 'store'
+        (store3 / 'adopted-interval-0001.json').unlink()
+        _write_prefix_catalog(store3 / 'interval-catalog.json', 1)
+        # Keep verdict in place, keep partial reopen-final.json in attempt
+        rel_ref = _write_json(self.root / 'release_s3.json', {
+            'schema': 'atlas.chain-release.r1',
+            'journal_sha256': _sha_file(j3_path),
+            'ticket': 'T-S3', 'killed_utc': '2026-12-10T20:00:00Z', 'reason': 's3 test',
+        })
+        staged3, rc, out3 = _stage_and_run_inprocess(
+            env3, journal_path=j3_path, config_ref=env3['config_ref'], earlier_pkg=env3['pkg'],
+            earliest_step='7-interval-finalise',
+            release_record=rel_ref['path'], release_sha=rel_ref['sha256'],
+            live_procs=[{'p': os.getpid(), 'q': 0, 't': 1, 'c': 'python.exe'}],
+        )
+        self.assertEqual(rc, 0, out3)
+        j3_new = json.loads(Path(out3['journal']).read_bytes())
+        self.assertEqual(j3_new['resume']['rerun_from'], '7-interval-finalise')
+        self.assertIn('reader-verdict-interval-0001.json', j3_new['resume']['kept']['store'])
+        self.assertTrue((env3['home'] / 'resume-aside-1' / 'attempt' / 'reader-interval' / 'reopen-final.json').is_file())
+
+        # 2) S-4 interrupted during 8-interval-adopt (sub-state A: catalog [0, 1] promoted before adopted file written)
+        j4_path = Path(out3['journal'])
+        j4 = json.loads(j4_path.read_bytes())
+        j4['steps'] = j4['steps'][:7]
+        j4['status'] = 'STOPPED'
+        j4['unfinished_step'] = '8-interval-adopt'
+        j4_path.write_bytes((json.dumps(j4, indent=1, sort_keys=True) + '\n').encode('utf-8'))
+        adopted_p = env3['home'] / 'store' / 'adopted-interval-0001.json'
+        adopted_p.unlink()
+        (env3['home'] / 'store' / 'interval-catalog.json.lock').write_bytes(b'\0')
+        _, rc, out4a = _stage_and_run_inprocess(
+            env3, journal_path=j4_path, config_ref=env3['config_ref'], earlier_pkg=env3['pkg'],
+            earliest_step='8-interval-adopt',
+        )
+        self.assertEqual(rc, 0, out4a)
+        self.assertEqual(json.loads(Path(out4a['journal']).read_bytes())['resume']['rerun_from'], '8-interval-adopt')
+
+        # Sub-state B: adopted-interval-0001.json also written before driver noticed
+        j4['steps'] = json.loads(Path(out4a['journal']).read_bytes())['steps'][:7]
+        j4_path.write_bytes((json.dumps(j4, indent=1, sort_keys=True) + '\n').encode('utf-8'))
+        (env3['home'] / 'store' / 'interval-catalog.json.lock').write_bytes(b'')
+        _, rc, out4 = _stage_and_run_inprocess(
+            env3, journal_path=j4_path, config_ref=env3['config_ref'], earlier_pkg=env3['pkg'],
+            earliest_step='8-interval-adopt',
+        )
+        self.assertEqual(rc, 0, out4)
+        j4_new = json.loads(Path(out4['journal']).read_bytes())
+        self.assertEqual(j4_new['resume']['rerun_from'], '8-interval-adopt')
+
+        # 2b) S-3 with reader_files_only=True preserves verdict when interrupted mid-step-7
+        env3_rfo = _build_home(self.root / 's3_rfo')
+        rc_pre, _ = _run_chain_inprocess(env3_rfo['config_ref'], env3_rfo,
+                                         env_override={'TEST_CHAIN_FAIL_STEP': '7-interval-finalise'})
+        self.assertEqual(rc_pre, 1)
+        j3_rfo_path = Path(env3_rfo['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        j3_rfo = json.loads(j3_rfo_path.read_bytes())
+        j3_rfo['status'] = 'INTERRUPTED'
+        j3_rfo['unfinished_step'] = '7-interval-finalise'
+        j3_rfo_path.write_bytes((json.dumps(j3_rfo, indent=1, sort_keys=True) + '\n').encode('utf-8'))
+        # Seed pre-finalise reader-verdict-interval-0001.json (written before kill)
+        store_rfo = env3_rfo['home'] / 'store'
+        sealed_rfo = json.loads((store_rfo / 'sealed-awaiting-reader-interval-0001.json').read_bytes())
+        runner_rfo_sha = _sha_file(store_rfo / 'runner-record-interval-0001.json')
+        reopen_rfo_p = env3_rfo['home'] / 'outputs' / 'reader-interval' / 'reopen.json'
+        reopen_rfo = json.loads(reopen_rfo_p.read_bytes())
+        (store_rfo / 'reader-verdict-interval-0001.json').write_bytes(
+            json.dumps({
+                'schema': 'atlas.fresh-interval-reader-verdict.v1',
+                'status': 'PASS_INTERVAL_INDEPENDENT_REOPEN',
+                'interval': 1, 'entry': sealed_rfo['entry'], 'runner_record_sha256': runner_rfo_sha,
+                'view_digest': reopen_rfo['view_digest'],
+                'accepted_catalog_digest': reopen_rfo['accepted_catalog_digest'],
+                'producer_receipt_sha256': j3_rfo['steps'][4]['outputs'][str(env3_rfo['home'] / 'outputs' / 'run-interval' / 'run.json')],
+                'reopen_receipt_sha256': j3_rfo['steps'][5]['outputs'][str(reopen_rfo_p)],
+                'reader_pid': reopen_rfo['pid'], 'widths': reopen_rfo['widths'],
+                'width_gate': reopen_rfo['width_gate'],
+            }, sort_keys=True, separators=(',', ':')).encode('utf-8')
+        )
+        earlier_s3 = self.root / 's3_rfo_old'
+        shutil.copytree(env3_rfo['pkg'], earlier_s3)
+        cfg_s3_rfo = _refresh_delivery_and_config(env3_rfo, logic_tag='reader-fix')
+        rel_rfo = _write_json(self.root / 'rel_s3_rfo.json', {
+            'schema': 'atlas.chain-release.r1', 'journal_sha256': _sha_file(j3_rfo_path),
+            'ticket': 'T-S3-rfo', 'killed_utc': '2026-12-10T20:00:00Z', 'reason': 's3 rfo',
+        })
+        _, rc_rfo, out_rfo = _stage_and_run_inprocess(
+            env3_rfo, journal_path=j3_rfo_path, config_ref=cfg_s3_rfo, earlier_pkg=earlier_s3,
+            earliest_step='7-interval-finalise', reader_files_only=True,
+            release_record=rel_rfo['path'], release_sha=rel_rfo['sha256'],
+            live_procs=[{'p': os.getpid(), 'q': 0, 't': 1, 'c': 'python.exe'}],
+        )
+        self.assertEqual(rc_rfo, 0, out_rfo)
+        self.assertIn('reader-verdict-interval-0001.json',
+                      json.loads(Path(out_rfo['journal']).read_bytes())['resume']['kept']['store'])
+
+        # 2c) S-4 k=0 (4-root-adopt) interrupted holding .lock before interval-catalog.json exists
+        env0 = _build_home(self.root / 's4_k0')
+        rc0, _ = _run_chain_inprocess(env0['config_ref'], env0, env_override={'TEST_CHAIN_FAIL_STEP': '4-root-adopt'})
+        self.assertEqual(rc0, 1)
+        j0_path = Path(env0['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        j0 = json.loads(j0_path.read_bytes())
+        j0['steps'] = j0['steps'][:3]
+        j0['status'] = 'STOPPED'
+        j0_path.write_bytes((json.dumps(j0, indent=1, sort_keys=True) + '\n').encode('utf-8'))
+        (env0['home'] / 'store' / 'interval-catalog.json.lock').write_bytes(b'\0')
+        _, rc0_res, out0_res = _stage_and_run_inprocess(
+            env0, journal_path=j0_path, config_ref=env0['config_ref'], earlier_pkg=env0['pkg'],
+            earliest_step='4-root-adopt',
+        )
+        self.assertEqual(rc0_res, 0, out0_res)
+
+        # 3) S-4 negative controls: tampered catalog / mutated adopted-interval-0001.json refused cleanly by adopt on rerun
+        cat_backup = (env3['home'] / 'store' / 'interval-catalog.json').read_bytes()
+        (env3['home'] / 'store' / 'interval-catalog.json').write_bytes(b'not json')
+        _, rc_cat, out_cat = _stage_and_run_inprocess(
+            env3, journal_path=j4_path, config_ref=env3['config_ref'], earlier_pkg=env3['pkg'],
+            earliest_step='8-interval-adopt',
+        )
+        self.assertEqual(rc_cat, 1)
+        self.assertEqual(out_cat['status'], 'STOPPED')
+        (env3['home'] / 'store' / 'interval-catalog.json').write_bytes(cat_backup)
+        for bad_field, bad_val in (('verdict_sha256', 'f' * 64), ('entry', {'bad': 1})):
+            orig_bytes = adopted_p.read_bytes()
+            try:
+                bad_doc = json.loads(orig_bytes)
+                bad_doc[bad_field] = bad_val
+                adopted_p.write_bytes(json.dumps(bad_doc, sort_keys=True, separators=(',', ':')).encode('utf-8'))
+                _, rc_bad, out_bad = _stage_and_run_inprocess(
+                    env3, journal_path=j4_path, config_ref=env3['config_ref'], earlier_pkg=env3['pkg'],
+                    earliest_step='8-interval-adopt',
+                )
+                self.assertEqual(rc_bad, 1)
+                self.assertEqual(out_bad['status'], 'STOPPED')
+                err_log = (Path(out_bad['journal']).parent / '8-interval-adopt.stderr.log').read_text(encoding='utf-8')
+                self.assertIn('S-4:', err_log)
+            finally:
+                adopted_p.write_bytes(orig_bytes)
+
+        # 4) Promoted catalog at wrong step refuses without discarding segment; unpromoted OWNED leftover refuses
+        j_wrong = json.loads(j4_path.read_bytes())
+        j_wrong['steps'] = j_wrong['steps'][:5]  # stops at 6-interval-reader, while catalog/verdict/adopted exist!
+        j_wrong_path = Path(_write_json(j4_path.parent / 's4_wrong.json', j_wrong)['path'])
+        _, rc_wrong, out_wrong = _stage_and_run_inprocess(
+            env3, journal_path=j_wrong_path, config_ref=env3['config_ref'], earlier_pkg=env3['pkg'],
+            earliest_step='6-interval-reader',
+        )
+        self.assertEqual(rc_wrong, 1)
+        self.assertIn('interval-catalog.json', out_wrong['stop'])
+        self.assertTrue((env3['home'] / 'store' / 'interval-0001.sqlite').is_file())
+        # Revert catalog to [0], restore .lock to 1 byte (\0), and remove adopted-interval-0001.json so verdict hits OWNED
+        (env3['home'] / 'store' / 'adopted-interval-0001.json').unlink()
+        (env3['home'] / 'store' / 'interval-catalog.json.lock').write_bytes(b'\0')
+        _write_prefix_catalog(env3['home'] / 'store' / 'interval-catalog.json', 1)
+        _, rc_owned, out_owned = _stage_and_run_inprocess(
+            env3, journal_path=j_wrong_path, config_ref=env3['config_ref'], earlier_pkg=env3['pkg'],
+            earliest_step='6-interval-reader',
+        )
+        self.assertEqual(rc_owned, 1)
+        self.assertIn('adoption or verdict file', out_owned['stop'])
+
+        # 5) Direct unit verification of reopen_fresh_restart.py:1333-1337 S-4 check (205924b4)
+        src = (TECTONICS_SRC / 'atlas_tectonics' / '_private' / 'integration' / 'reopen_fresh_restart.py').read_text(encoding='utf-8')
+        tree = ast.parse(src)
+        adopt_node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'adopt')
+        adopt_node.decorator_list = []
+        s4_store = self.root / 'direct_s4_store'
+        s4_store.mkdir()
+        cat_file = s4_store / 'interval-catalog.json'
+        cat_file.write_bytes(b'{"entries":[],"generation":1}')
+        cat_sha = _sha_file(cat_file)
+        verdict_pin = '1' * 64
+        runner_sha = '2' * 64
+        entry_val = {'filename': 'interval-0001.sqlite', 'file_sha256': '3' * 64, 'logical_seal': '4' * 64}
+        adopted_file = s4_store / 'adopted-interval-0001.json'
+        ns = {
+            'os': os, 'gc': __import__('gc'), 'sys': sys, 'json': json, 'Path': Path,
+            'sha256': hashlib.sha256, 'ADOPTED_SCHEMA': 'atlas.fresh-interval-adopted.v1',
+            'ADOPTED_STATUS': 'ADOPTED_AFTER_INDEPENDENT_READER',
+            'require': lambda ok, msg: (_ for _ in ()).throw(ValueError(msg)) if not ok else None,
+            'adopted_path': lambda s, i: s / f'adopted-interval-{i:04d}.json',
+            'adoption_inputs': lambda s, i, v, a: ({'runner_record_sha256': runner_sha}, {'workflow_id': 'w', 'head': {}}, {'entry': entry_val, 'expected_catalog_digest': '0' * 64}),
+            'publish_closed_graph': lambda *a: None,
+            'emit': lambda *a: None,
+            'MONITOR': type('M', (), {'machine_memory': staticmethod(lambda: 1 << 20)})(),
+            'RUN': type('R', (), {'file_hash': staticmethod(_sha_file), 'ordinary': staticmethod(lambda p: p)})(),
+            'F': type('F', (), {
+                'FreshSources': staticmethod(lambda p: None),
+                'interval_number': staticmethod(lambda m, i: 1),
+                'CATALOG': 'interval-catalog.json',
+                'canonical': staticmethod(lambda v: json.dumps(v, sort_keys=True, separators=(',', ':')).encode('utf-8')),
+                'read_record': staticmethod(lambda p, schema=None: json.loads(p.read_bytes())),
+                'write_durable': staticmethod(lambda p, v: '0' * 64),
+            })(),
+        }
+        # Inject minimal atlas_tectonics / atlas_shared stubs for adopt()'s local imports
+        fake_is = type('IS', (), {
+            'IntervalStoreSet': type('S', (), {
+                'open_catalog': staticmethod(lambda c, scope=None: type('Inst', (), {
+                    'catalog_digest': cat_sha,
+                    'head': type('H', (), {'to_wire': staticmethod(lambda: entry_val)})(),
+                    'close': staticmethod(lambda: None),
+                })()),
+            }),
+        })
+        fake_cc = type('CC', (), {'create_retained_scope': staticmethod(lambda b, process_epoch=None: type('Sc', (), {'close': staticmethod(lambda: None)})())})
+        fake_contracts = type('C', (), {'SegmentRef': type('SR', (), {'from_wire': staticmethod(lambda h: h)})})
+        saved_mods = dict(sys.modules)
+        try:
+            for pkg in ('atlas_tectonics', 'atlas_tectonics._private', 'atlas_tectonics._private.codecs'):
+                sys.modules.setdefault(pkg, types.ModuleType(pkg))
+            sys.modules['atlas_tectonics._private.codecs.interval_store_set'] = fake_is
+            sys.modules['atlas_tectonics._private.codecs.content_cache'] = fake_cc
+            sys.modules['atlas_tectonics._private.codecs.compact_contracts'] = fake_contracts
+            exec(compile(ast.Module(body=[adopt_node], type_ignores=[]), 'rfr_adopt', 'exec'), ns)
+            prof_obj = type('P', (), {'record': staticmethod(lambda: {'store_directory': str(s4_store)})})()
+            for field, bad_v in (
+                ('verdict_sha256', '9' * 64),
+                ('entry', dict(entry_val, file_sha256='8' * 64)),
+                ('catalog_digest', '7' * 64),
+                ('catalog_sha256', '6' * 64),
+                ('runner_record_sha256', '5' * 64),
+            ):
+                bad = {
+                    'schema': 'atlas.fresh-interval-adopted.v1',
+                    'status': 'ADOPTED_AFTER_INDEPENDENT_READER',
+                    'interval': 1, 'entry': entry_val,
+                    'catalog_digest': cat_sha, 'catalog_sha256': cat_sha,
+                    'verdict_sha256': verdict_pin, 'runner_record_sha256': runner_sha,
+                    'adopter_pid': 123,
+                }
+                bad[field] = bad_v
+                adopted_file.write_bytes(json.dumps(bad, sort_keys=True, separators=(',', ':')).encode('utf-8'))
+                with self.assertRaisesRegex(ValueError, 'S-4: the adoption record on disk is not this adoption'):
+                    ns['adopt'](prof_obj, mode='interval', verdict_sha256=verdict_pin)
+            # Also verify review_approval_sha256 mismatch and valid idempotent replay with changed adopter_pid
+            approval_sha = 'a' * 64
+            valid_with_approval = {
+                'schema': 'atlas.fresh-interval-adopted.v1',
+                'status': 'ADOPTED_AFTER_INDEPENDENT_READER',
+                'interval': 1, 'entry': entry_val,
+                'catalog_digest': cat_sha, 'catalog_sha256': cat_sha,
+                'verdict_sha256': verdict_pin, 'runner_record_sha256': runner_sha,
+                'adopter_pid': 9999999, 'review_approval_sha256': approval_sha,
+            }
+            adopted_file.write_bytes(json.dumps(valid_with_approval, sort_keys=True, separators=(',', ':')).encode('utf-8'))
+            # Without approval_sha256 -> key mismatch refuses; with mismatched approval_sha256 -> refuses
+            with self.assertRaisesRegex(ValueError, 'S-4: the adoption record on disk is not this adoption'):
+                ns['adopt'](prof_obj, mode='interval', verdict_sha256=verdict_pin)
+            with self.assertRaisesRegex(ValueError, 'S-4: the adoption record on disk is not this adoption'):
+                ns['adopt'](prof_obj, mode='interval', verdict_sha256=verdict_pin, approval_sha256='b' * 64)
+            # Valid idempotent replay with changed adopter_pid succeeds!
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(ns['adopt'](prof_obj, mode='interval', verdict_sha256=verdict_pin,
+                                             approval_sha256=approval_sha), 0)
+                valid_plain = {k: v for k, v in valid_with_approval.items() if k != 'review_approval_sha256'}
+                adopted_file.write_bytes(json.dumps(valid_plain, sort_keys=True, separators=(',', ':')).encode('utf-8'))
+                self.assertEqual(ns['adopt'](prof_obj, mode='interval', verdict_sha256=verdict_pin), 0)
+        finally:
+            sys.modules.clear()
+            sys.modules.update(saved_mods)
+
+    def test_negative_controls_runtime_env_interp_post_check_and_proof_isolation(self):
+        self.assertEqual(iv1_chain.OUTSIDE_STOP_PROVED, {})
+        env = _build_home(self.root / 'neg')
+        rc, _ = _run_chain_inprocess(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'})
+        self.assertEqual(rc, 1)
+        j_path = Path(env['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        earlier_pkg = self.root / 'neg_old'
+        shutil.copytree(env['pkg'], earlier_pkg)
+
+        # 1) Version bump + runtime_sha256 shift -> refuses; malformed non-SHA old runtime_sha256 even when id matches -> refuses!
+        cfg_rt = _refresh_delivery_and_config(env, version='0.2.0', runtime_tag='rt-v2')
+        _, rc, out = _stage_and_run_inprocess(
+            env, journal_path=j_path, config_ref=cfg_rt, earlier_pkg=earlier_pkg,
+            earliest_step='5-interval-producer',
+        )
+        self.assertEqual(rc, 1)
+        self.assertEqual(out['status'], 'STOPPED')
+        self.assertIn('runtime_sha256', out['stop'])
+
+        # Reset runtime_tag, test malformed non-SHA runtime_sha256 when execution_identity matches
+        cfg_src = _refresh_delivery_and_config(env, version='0.1.0', runtime_tag='rt-v1', logic_tag='logic-v2')
+        j_bad_rt = json.loads(j_path.read_bytes())
+        j_bad_rt['pre_checks']['execution_identity']['runtime_sha256'] = 'not-a-sha'
+        j_bad_rt_path = Path(_write_json(self.root / 'j_bad_rt.json', j_bad_rt)['path'])
+        _, rc_bad_rt, out_bad_rt = _stage_and_run_inprocess(
+            env, journal_path=j_bad_rt_path, config_ref=cfg_src, earlier_pkg=earlier_pkg,
+            earliest_step='5-interval-producer',
+        )
+        self.assertEqual(rc_bad_rt, 1)
+        self.assertEqual(out_bad_rt['status'], 'STOPPED')
+        self.assertIn('runtime_sha256', out_bad_rt['stop'])
+
+        # 2) Environment mismatch even with package_change -> refuses (STOPPED)!
+        cfg_env_doc = copy.deepcopy(json.loads(Path(cfg_src['path']).read_bytes()))
+        cfg_env_doc['environment']['ATLAS_EXTRA'] = 'changed'
+        cfg_env = _write_json(self.root / 'cfg_env.json', cfg_env_doc)
+        _, rc, out = _stage_and_run_inprocess(
+            env, journal_path=j_path, config_ref=cfg_env, earlier_pkg=earlier_pkg,
+            earliest_step='5-interval-producer',
+        )
+        self.assertEqual(rc, 1)
+        self.assertEqual(out['status'], 'STOPPED')
+        self.assertIn('environment', out['stop'])
+
+        # 3) PAUSED journal with package_change + interpreter mismatch / post_check_failure -> refuses!
+        j_paused = json.loads(j_path.read_bytes())
+        j_paused['status'] = 'PAUSED'
+        j_paused['steps'] = j_paused['steps'][:4]
+        j_paused['pause'] = {
+            'request': {'path': 'req.json', 'sha256': 'a' * 64},
+            'reason': 'pause', 'before': '5-interval-producer',
+            'package_tree_sha256': j_paused['pre_checks']['package']['tree_sha256'],
+            'interpreter_tree_sha256': j_paused['pre_checks']['interpreter']['tree_sha256'],
+        }
+        j_paused['post_check_failure'] = 'bad'
+        j_paused_path = Path(_write_json(self.root / 'paused_postfail.json', j_paused)['path'])
+        _, rc, out = _stage_and_run_inprocess(
+            env, journal_path=j_paused_path, config_ref=cfg_src, earlier_pkg=earlier_pkg,
+            earliest_step='5-interval-producer',
+        )
+        self.assertEqual(rc, 1)
+        self.assertIn('post_check_failure', out['stop'])
+
+        # Interpreter mismatch on PAUSED journal with package_change -> refuses!
+        j_paused.pop('post_check_failure')
+        j_paused_ok = Path(_write_json(self.root / 'paused_ok.json', j_paused)['path'])
+        _write_lf(env['interp_dir'] / 'marker.txt', 'interp-changed\n')
+        _, rc, out = _stage_and_run_inprocess(
+            env, journal_path=j_paused_ok, config_ref=cfg_src, earlier_pkg=earlier_pkg,
+            earliest_step='5-interval-producer',
+        )
+        self.assertEqual(rc, 1)
+        self.assertIn('interpreter tree', out['stop'])
+
+        # 4) Positive STEP_LIMIT_REACHED + package_change and PAUSED + package_change both succeed
+        env_p = _build_home(self.root / 'paused_pos')
+        cfg_lim = copy.deepcopy(env_p['config'])
+        cfg_lim['stop_after'] = '1-root-producer'
+        cfg_lim['journal_directory'] = str(env_p['home'] / 'attempts' / 'limit' / 'journal')
+        cfg_lim_ref = _write_json(self.root / 'cfg_lim.json', cfg_lim)
+        rc_lim, out_lim = _run_chain_inprocess(cfg_lim_ref, env_p)
+        self.assertEqual(rc_lim, 0, out_lim)
+        self.assertEqual(out_lim['status'], 'STEP_LIMIT_REACHED')
+        j_lim = json.loads(Path(out_lim['journal']).read_bytes())
+        self.assertEqual(j_lim.get('unfinished_step'), '2-root-reader')
+        earlier_p = self.root / 'paused_pos_old'
+        shutil.copytree(env_p['pkg'], earlier_p)
+        cfg_p_upd = _refresh_delivery_and_config(env_p, logic_tag='logic-v2')
+        staged_lim, rc_lim2, out_lim2 = _stage_and_run_inprocess(
+            env_p, journal_path=Path(out_lim['journal']), config_ref=cfg_p_upd,
+            earlier_pkg=earlier_p, earliest_step='2-root-reader',
+        )
+        self.assertEqual(rc_lim2, 0, out_lim2)
+        self.assertEqual(staged_lim['predicted_first_step'], '2-root-reader')
+        self.assertEqual(out_lim2['status'], 'PASS')
+
+        # PAUSED + package_change -> PASS (reusing steps 1..4 cleanly under B-2 positive eligibility)
+        j_p2 = json.loads(j_path.read_bytes())
+        j_p2['status'] = 'PAUSED'
+        j_p2['steps'] = j_p2['steps'][:4]
+        j_p2['unfinished_step'] = '5-interval-producer'
+        j_p2['pause'] = {
+            'request': {'path': 'req.json', 'sha256': 'a' * 64},
+            'reason': 'operator pause', 'before': '5-interval-producer',
+            'package_tree_sha256': j_p2['pre_checks']['package']['tree_sha256'],
+            'interpreter_tree_sha256': j_p2['pre_checks']['interpreter']['tree_sha256'],
+        }
+        j_p2_path = Path(_write_json(j_path.parent / 'CHAIN-JOURNAL-PAUSED.json', j_p2)['path'])
+        _write_lf(env['interp_dir'] / 'marker.txt', 'interp\n')
+        staged_p, rc_p, out_p = _stage_and_run_inprocess(
+            env, journal_path=j_p2_path, config_ref=cfg_src, earlier_pkg=earlier_pkg,
+            earliest_step='5-interval-producer',
+        )
+        self.assertEqual(rc_p, 0, out_p)
+        self.assertEqual(out_p['status'], 'PASS')
+        self.assertEqual(staged_p['predicted_first_step'], '5-interval-producer')
+        self.assertTrue((env['home'] / iv1_chain.BRAND_FILE).is_file())
+
+        # Arbitrary non-attempt pycache_prefix in argv[2] is NOT masked by same_command() -> refuses reuse of step 1
+        j_arb = json.loads(j_path.read_bytes())
+        j_arb['steps'][0]['argv'][2] = f'pycache_prefix={self.root / "unrelated_cache"}'
+        j_arb_path = Path(_write_json(j_path.parent / 'CHAIN-JOURNAL-ARB-X.json', j_arb)['path'])
+        _, rc_arb, out_arb = _stage_and_run_inprocess(
+            env, journal_path=j_arb_path, config_ref=cfg_src, earlier_pkg=earlier_pkg,
+            earliest_step='5-interval-producer',
+        )
+        self.assertEqual(rc_arb, 1)
+        self.assertEqual(out_arb['status'], 'STOPPED')
+        self.assertEqual(json.loads(Path(out_arb['journal']).read_bytes())['resume']['reason'],
+                         '1-root-producer: its command differs')
+
+
+if __name__ == '__main__':
+    unittest.main()
