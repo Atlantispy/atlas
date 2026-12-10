@@ -46,17 +46,21 @@ def _compare_power(numerator, denominator, exponent, cancelled, G):
     return G.cmp(numerator, denominator*power) if exponent >= 0 else G.cmp(numerator*power, denominator)
 
 
-def dec(value, *, context=None, cancelled=None, evidence=None):
+def dec(value, *, context=None, cancelled=None, evidence=None, _gmp=None):
     """Same numeric value, Decimal tuple and flags as integer/integer division.
 
 ``context=None`` uses (and signals into) the current context, like the frozen
 ``dec``. Explicit contexts are never installed globally. Cancellation occurs
 between exact scalar operations. Evidence is optional caller-owned metadata.
+``_gmp``: the selected library, for a caller already holding it.
 """
     _check(cancelled)
-    G = _library()
+    G = _library() if _gmp is None else _gmp
     context = getcontext() if context is None else context
-    numerator, denominator = _integer(value.numerator, G), _integer(value.denominator, G)
+    if type(value) is G.mpq:
+        numerator, denominator = value.numerator, value.denominator
+    else:
+        numerator, denominator = _integer(value.numerator, G), _integer(value.denominator, G)
     if context.rounding != ROUND_HALF_EVEN or context.clamp != 0 or not denominator:
         if evidence is not None:
             evidence.update(route='ORIGINAL_DECIMAL_INTEGER_DIVISION_FALLBACK',
@@ -70,9 +74,11 @@ between exact scalar operations. Evidence is optional caller-owned metadata.
         return context.create_decimal(Decimal((sign, (0,), 0)))
     numerator, denominator = abs(numerator), abs(denominator)
     exponent = numerator.num_digits(10)-denominator.num_digits(10)
+    lowered = False
     while _compare_power(numerator, denominator, exponent, cancelled, G) < 0:
-        exponent -= 1
-    while _compare_power(numerator, denominator, exponent+1, cancelled, G) >= 0:
+        exponent, lowered = exponent-1, True
+    # A lowering ended just below a power already shown to exceed the value, so the raise loop can only start without one.
+    while not lowered and _compare_power(numerator, denominator, exponent+1, cancelled, G) >= 0:
         exponent += 1
     quantum = max(exponent-context.prec+1, context.Etiny())
     work_exponent = quantum-2

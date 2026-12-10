@@ -453,10 +453,11 @@ def _correct(ar, low, cap, low_faces, high_faces, bounds, permitted):
             alpha = up[1][i] if nonnegative else down[1][i]
             if j is not None:
                 alpha = ar.minimum(alpha, down[1][j] if nonnegative else up[1][j])
-            ar.put(limited, i, ar.op('add', limited[1][i], ar.op('multiply', alpha, delta)))
+            step = ar.op('multiply', alpha, delta)
+            ar.put(limited, i, ar.op('add', limited[1][i], step))
             if j is not None:
-                ar.put(limited, j, ar.op('subtract', limited[1][j], ar.op('multiply', alpha, delta)))
-            ar.put(limited_faces, f, (i, j, ar.op('subtract', lo, ar.op('multiply', alpha, delta))))
+                ar.put(limited, j, ar.op('subtract', limited[1][j], step))
+            ar.put(limited_faces, f, (i, j, ar.op('subtract', lo, step)))
             ar.put(limited_alphas, f, alpha)
         energy, faces, alphas = limited[1], limited_faces[1], limited_alphas[1]
         branch = 'UNCHANGED_SIGNWISE_FCT_FALLBACK'

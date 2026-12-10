@@ -83,9 +83,9 @@ class OwnedAssessment(B.OwnedAssembly):
 
 def _rounded(bounds, label, gmp, cancel=None):
     lo, hi = bounds
-    lower = dec(lo, cancelled=cancel)
+    lower = dec(lo, cancelled=cancel, _gmp=gmp)
     equal = lo == hi
-    upper = lower if equal else dec(hi, cancelled=cancel)    # an equal pair is decoded once
+    upper = lower if equal else dec(hi, cancelled=cancel, _gmp=gmp)    # an equal pair is decoded once
     if not lower.is_finite() or not upper.is_finite() or lower != upper:
         raise UnresolvedRounding(label+': endpoint Decimal-80 rounding differs or is nonfinite')
     if equal:
@@ -151,12 +151,50 @@ def _face_settings(context, gmp):
             context.Emax, context.clamp, context.capitals, tuple(context.traps.items()))
 
 
+def _bounds(pair, gmp):
+    if type(pair) is tuple and len(pair) == 2 and type(pair[0]) is gmp.mpq and type(pair[1]) is gmp.mpq:
+        return pair
+    return tuple(B._q(value, gmp) for value in pair)
+
+
+def _contribution(kind, bounds, sign, exact_boundary, index):
+    # Owners were validated as exact integer +/-1; _bounds has already made both endpoints immutable GMP rationals.
+    if kind == 'cell':
+        return bounds if sign == 1 else (-bounds[1], -bounds[0])
+    return B._scale(bounds, sign*exact_boundary[index])
+
+
+def _contributions(rows, wanted, exact_boundary, gmp, zero, cancel):
+    """The nonzero contributions to the wanted aggregates, in face/key/owner encounter order: rows already passed."""
+    found = {}
+    for row in rows:
+        B._check(cancel)
+        fid = row['face_id']
+        owners = tuple(tuple(owner) for owner in row['owners'])
+        for key in row['ordered_keys']:
+            key = tuple(key)
+            kind, index = key
+            bounds = None
+            for owner, sign in owners:
+                label_key = ('operator', owner, index) if kind == 'cell' else ('wall', owner, None)
+                if label_key not in wanted:
+                    continue
+                bounds = _bounds(row['bounds'][key], gmp) if bounds is None else bounds
+                contribution = _contribution(kind, bounds, sign, exact_boundary, index)
+                if contribution != zero:
+                    found.setdefault(label_key, []).append(Contribution(fid, key, sign, contribution))
+    return found
+
+
 def _assemble(rows, cell_count, boundary, *, witness, cancel, gmp, collect, owned=False,
               _face_pass=None, _refined=None):
     if not isinstance(witness, dict) or not witness:
         raise ValueError('Explicit nonempty witness required')
     witness_json = json.dumps(witness, sort_keys=True, separators=(',', ':'), allow_nan=False)
     boundary_identity = B._boundary_signature(boundary, gmp, cancel)
+    exact_boundary = {key: value for key, _, value, _ in boundary_identity}
+    # An owned concrete row list is read again only if an aggregate fails; any other input is read once.
+    replay = collect and owned and type(rows) in (list, tuple)
     with localcontext() as context:
         context.prec, context.rounding = 80, ROUND_HALF_EVEN
         record_pass = owned and _face_pass is not None
@@ -166,7 +204,7 @@ def _assemble(rows, cell_count, boundary, *, witness, cancel, gmp, collect, owne
         op = [{} for _ in range(cell_count)]
         wall = [zero for _ in range(cell_count)]
         certified_rows, face_ids, face_order = [], set(), []
-        contributors = {} if collect else None
+        contributors = {} if collect and not replay else None
         for row in rows:
             B._check(cancel)
             fid = row['face_id']
@@ -186,26 +224,23 @@ def _assemble(rows, cell_count, boundary, *, witness, cancel, gmp, collect, owne
                 kind, index = key
                 if kind != 'cell' and boundary[index][0] != ('temperature' if kind == 'wall' else 'power'):
                     raise ValueError('Boundary observation kind does not match its declaration')
-                bounds = tuple(B._q(value, gmp) for value in row['bounds'][key])
-                word = (dec(bounds[0], cancelled=cancel) if reuse_row else
+                bounds = _bounds(row['bounds'][key], gmp)
+                word = (dec(bounds[0], cancelled=cancel, _gmp=gmp) if reuse_row else
                         _rounded(bounds, face_label, gmp, cancel))
                 weights.append((key, word))
                 for owner, sign in owners:
                     B._check(cancel)
+                    contribution = _contribution(kind, bounds, sign, exact_boundary, index)
                     if kind == 'cell':
-                        # Owners were validated as exact integer +/-1 above;
-                        # _q has already made both endpoints immutable GMP rationals.
-                        contribution = bounds if sign == 1 else (-bounds[1], -bounds[0])
                         if not owned or index in op[owner]:
                             op[owner][index] = B._add(op[owner].get(index, zero), contribution)
                         else:
                             op[owner][index] = contribution
                         label_key = ('operator', owner, index)
                     else:
-                        contribution = B._scale(bounds, sign*B._q(boundary[index][1], gmp))
                         wall[owner] = B._add(wall[owner], contribution)
                         label_key = ('wall', owner, None)
-                    if collect and contribution != zero:
+                    if contributors is not None and contribution != zero:
                         contributors.setdefault(label_key, []).append(Contribution(fid, key, sign, contribution))
             certified_rows.append(CertifiedFace(fid, owners, tuple(weights)))
         if record_pass:
@@ -222,8 +257,7 @@ def _assemble(rows, cell_count, boundary, *, witness, cancel, gmp, collect, owne
                 error.args = (label+error.args[0],)
                 if not collect:
                     raise
-                issues.append(AmbiguousAggregate(label, kind, owner, column, bounds,
-                    tuple(contributors.get((kind, owner, column), ())), str(error)))
+                issues.append((label, kind, owner, column, bounds, str(error)))
                 return None  # Never exposed as a partial numerical certificate.
         for i, row in enumerate(op):
             entries = []
@@ -239,6 +273,11 @@ def _assemble(rows, cell_count, boundary, *, witness, cancel, gmp, collect, owne
             B._check(cancel)
             rounded_wall.append(rounded_or_issue(bounds, 'wall', i))
         if issues:
+            if replay:
+                contributors = _contributions(rows, {issue[1:4] for issue in issues}, exact_boundary, gmp, zero, cancel)
+            issues = [AmbiguousAggregate(label, kind, owner, column, bounds,
+                                         tuple(contributors.get((kind, owner, column), ())), detail)
+                      for label, kind, owner, column, bounds, detail in issues]
             requested = {part.face_id for item in issues for part in item.contributions}
             return RefinementRequired(cell_count, tuple(issues),
                 tuple(fid for fid in face_order if fid in requested), context_signature=B.context_signature(context),

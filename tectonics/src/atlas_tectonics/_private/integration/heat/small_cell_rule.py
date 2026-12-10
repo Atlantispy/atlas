@@ -96,6 +96,10 @@ def shares(prepared, capacity, dt, *, cancel=None):
 def apply(system, plan, capacity, dt, boundary, *, cancel=None):
     """A new rounded system with the guard and the range blend applied to the certified one, and the three counts.
     The certified system is not changed; its witness is kept whole inside the new one, marked as derived."""
+    from atlas_tectonics._exact_runtime import selected
+    from atlas_tectonics._private.integration.heat.rational_decimal_kernel import dec
+    gmp = selected.library()
+    poll = None if cancel is None else lambda: _check(cancel)
     prec, rounding, emin, emax, clamp = system.context_signature
     dtq, counts, face_share, low_rows = _q(dt), plan['counts'], plan['face_share'], plan['low_rows']
     rows, changed = list(system.rows), set()
@@ -104,7 +108,9 @@ def apply(system, plan, capacity, dt, boundary, *, cancel=None):
         context.prec, context.rounding, context.Emin, context.Emax, context.clamp = prec, rounding, emin, emax, clamp
 
         def r80(q):
-            return Decimal(q.numerator)/Decimal(q.denominator)
+            if gmp is None:
+                return Decimal(q.numerator)/Decimal(q.denominator)
+            return dec(q, context=context, cancelled=poll, _gmp=gmp)   # same value and flags, no huge Decimal ints
 
         for f, face in enumerate(rows):
             _check(cancel)
