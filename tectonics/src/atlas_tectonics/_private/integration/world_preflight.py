@@ -39,9 +39,12 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) != 1:
         raise SystemExit('usage: world_preflight WORLD.json')
-    with open(argv[0], encoding='utf-8') as stream:
-        raw = json.load(stream)
     try:
+        try:
+            with open(argv[0], encoding='utf-8') as stream:
+                raw = json.load(stream)
+        except (OSError, ValueError) as error:    # unreadable, not UTF-8 or not JSON
+            raise WorldSpecError('WORLD.json unreadable: %s' % error) from error
         report = dict(status='PASS', **world_preflight(raw))
     except (WorldSpecError, F.SeededWorldRefused, TectonicsError, MemoryLimitError) as error:
         print(json.dumps(dict(status='REFUSED', reason=str(error)), sort_keys=True))

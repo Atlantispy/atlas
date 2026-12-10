@@ -129,6 +129,10 @@ class Placement(unittest.TestCase):
             with mock.patch.object(PREFLIGHT, 'WorkBudget', lambda size: WorkBudget(1 << 16)):
                 status, report = run(json.dumps(world()))
             self.assertEqual((status, report['status']), (2, 'REFUSED'))
+            self.assertEqual(run('{not json')[0], 2)
+            with mock.patch('sys.stdout', new=io.StringIO()) as out:
+                self.assertEqual(PREFLIGHT.main([os.path.join(folder, 'missing.json')]), 2)
+            self.assertEqual(json.loads(out.getvalue())['status'], 'REFUSED')
 
 
 class SeededFixture(unittest.TestCase):
