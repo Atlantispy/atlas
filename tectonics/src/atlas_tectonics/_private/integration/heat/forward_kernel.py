@@ -387,7 +387,7 @@ frame disappears before the returned result graph replaces its entire stack.
                         low = retain(LIFE.compact(item, budget=budget, source=side, cancelled=check))
                 if saves is not None and saved_low is None:
                     saves.save('low', lambda: dict(low=ORDER._finish_view(low.value, order, incidence, check)),
-                               budget=budget, view_bytes=SAVES.held(dict(low=low.value)))
+                               budget=budget, view_bytes=SAVES.held(dict(low=low.value)), check=check)
                 rows, proof = row_owner.value
                 witness = proof
                 assessment = None
@@ -501,7 +501,7 @@ frame disappears before the returned result graph replaces its entire stack.
                     budget=budget, cancel=check))
             if saves is not None and pair is None:
                 saves.save('low-high', dict(low=finish_inputs.value['low'], high=finish_inputs.value['high']),
-                           budget=budget)
+                           budget=budget, check=check)
             original_old, original_capacity, original_source = ordered['original_inputs']
             DOOR.offer(original_old, original_capacity, dt, original_source, normalized, prepared['face_ids'],
                 finish_inputs.value['low'], finish_inputs.value['high'], target, budget=budget)

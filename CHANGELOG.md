@@ -3,6 +3,18 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev248 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev248`.
+- #91 Slice 2 fix: the heat's LOW and LOW+HIGH predictor saves (`predictor_saves.save`) stream their JSON to the
+  file a megabyte at a time (`door.write_view`, the same bytes as `json.dumps` of `door._view`) and call the heat's
+  guard after each chunk. In the live Root to IV1 resume test (dev246, IV1 at R = 100 m) the whole-text save of a
+  454 MB LOW file held the process for about 14 s with no process-meter reading; the next reading stood 405 MB above
+  its reservation (allowed 268 MB) and the heat stopped. A guard refusal during a save now stops the heat as
+  elsewhere; a refused booking or disk error is still only noted.
+- Tests: the streamed file equals the whole text at chunk sizes 1, 7 and 1 MiB; the guard runs through a save and its
+  refusal stops it with nothing written.
+
 ## 0.1.0.dev247 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev247` (`tectonics/pyproject.toml`).

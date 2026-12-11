@@ -65,6 +65,32 @@ class SavePoint(TestCase):
             again.save('low-high', taken, budget=WorkBudget(64 << 20))
             self.assertEqual(again._path('low-high').read_bytes(), data)
 
+    def test_the_streamed_file_is_the_whole_text(self):
+        views = dict(low=_low(), high=_high())
+        whole = json.dumps(dict(schema=SAVES.SCHEMA, views={n: DOOR._view(v, n == 'low') for n, v in views.items()}),
+                           sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
+        for chunk in (1, 7, 1 << 20):
+            with self.subTest(chunk=chunk), _folder(), mock.patch.object(SAVES, 'CHUNK', chunk):
+                saves = SAVES.open_saves('call-a')
+                saves.save('low-high', views, budget=WorkBudget(64 << 20))
+                self.assertEqual((saves.written, saves.notes), (['low-high'], []))
+                self.assertEqual(saves._path('low-high').read_bytes(), whole)
+
+    def test_the_guard_reads_through_a_save_and_its_refusal_stops(self):
+        calls = []
+        with _folder(), mock.patch.object(SAVES, 'CHUNK', 7):
+            saves = SAVES.open_saves('call-a')
+            saves.save('low', dict(low=_low()), budget=WorkBudget(64 << 20), check=lambda: calls.append(1))
+            self.assertGreater(len(calls), 3)
+            self.assertEqual(saves.written, ['low'])
+
+            def refuse():
+                raise MemoryLimitError('the meter refused')
+            other = SAVES.open_saves('call-b')
+            with self.assertRaises(MemoryLimitError):
+                other.save('low', dict(low=_low()), budget=WorkBudget(64 << 20), check=refuse)
+            self.assertFalse(other._path('low').exists())                # nothing half written
+
     def test_another_call_is_unfinished_and_a_committed_file_that_does_not_read_stops(self):
         with _folder():
             saves = SAVES.open_saves('call-a')

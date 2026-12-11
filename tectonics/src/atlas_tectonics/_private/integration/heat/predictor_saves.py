@@ -24,6 +24,7 @@ from atlas_tectonics._private.integration.heat import functionals_parallel as FP
 
 SCHEMA = 'atlas.private.heat-predictor-save.r4'
 KINDS = {'low': ('low',), 'low-high': ('low', 'high')}
+CHUNK = 1 << 20                  # bytes of text held before each write
 
 
 def open_saves(identity):
@@ -74,10 +75,13 @@ ALLOWANCE an entry, and an entry takes at least 8 bytes of text."""
                 raise ValueError(f'{path.name}: a saved predictor view that does not decode: {error}') from error
         return views
 
-    def save(self, kind, views, *, budget, view_bytes=0):
+    def save(self, kind, views, *, budget, view_bytes=0, check=None):
         """Write the FINISH views; ``views`` may be a callable making them, ``view_bytes`` then the bytes they take.
 
-A refused booking or a disk error is noted, never raised: the heat goes on without the save."""
+A refused booking or a disk error is noted, never raised: the heat goes on without the save. ``check`` (the heat's
+guard) runs after every CHUNK written, so the process meter keeps reading through a long save; what it raises
+stops the heat as anywhere else."""
+        stopped = []
         try:
             booking = budget.reserve(view_bytes, category='heat-predictor-save-views')
             booking.__enter__()
@@ -86,22 +90,46 @@ A refused booking or a disk error is noted, never raised: the heat goes on witho
             return
         try:
             views = views() if callable(views) else views
-            size = DOOR.COPIES*(view_bytes or held(views))
-            with budget.reserve(size, category='heat-predictor-save-text'):
-                body = {name: DOOR._view(view, name == 'low') for name, view in views.items()}
-                views = None
-                data = json.dumps(dict(schema=SCHEMA, views=body), sort_keys=True, separators=(',', ':'),
-                                  allow_nan=False).encode('utf-8')
-                body = None
+            # Streamed a CHUNK at a time: a whole text and the body's small lists, freed at once, left their
+            # arenas resident above the returned booking, and the process meter refused the heat (aiv345-live).
+            with budget.reserve(2*CHUNK, category='heat-predictor-save-text'):
                 self.folder.mkdir(exist_ok=True)
                 SP.plain_path(self.folder, directory=True)      # a folder reached through a link is refused
                 began = perf_counter()
-                SP.atomic_write(self._path(kind), data)
-                self.cost.add(len(data), began)
+                written = [0]
+
+                def write(stream):
+                    buffer = bytearray()
+
+                    def put(text):
+                        buffer.extend(text.encode('utf-8'))
+                        if len(buffer) >= CHUNK:
+                            stream.write(buffer)
+                            written[0] += len(buffer)
+                            buffer.clear()
+                            if check is not None:
+                                try:
+                                    check()
+                                except BaseException as error:
+                                    stopped.append(error)
+                                    raise
+                    put('{"schema":'+json.dumps(SCHEMA)+',"views":{')
+                    for n, name in enumerate(sorted(views)):
+                        put(('' if n == 0 else ',')+json.dumps(name)+':')
+                        DOOR.write_view(put, views[name], name == 'low')
+                    put('}}')
+                    stream.write(buffer)
+                    written[0] += len(buffer)
+                SP.atomic_write(self._path(kind), write, encoding=None)
+                self.cost.add(written[0], began)
             self.written.append(kind)
         except MemoryLimitError as error:
+            if stopped:
+                raise
             self.notes.append(f'{kind}: not saved, the budget refused the text: {error}')
         except (OSError, ValueError) as error:      # ValueError: the refusal of a folder that is not plain
+            if stopped:
+                raise
             self.notes.append(f'{kind}: not saved: {type(error).__name__}: {error}')
         finally:
             booking.__exit__(None, None, None)

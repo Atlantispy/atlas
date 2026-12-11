@@ -81,6 +81,26 @@ def _view(view, energy):
     return out
 
 
+def write_view(put, view, energy):
+    """Send json.dumps(_view(view, energy), sort_keys=True, separators=(',', ':')) to ``put`` piece by piece: the
+    same text, without building the view's millions of small lists at once (#91: the predictor saves)."""
+    dump = json.dumps
+    evidence = view['evidence']
+    if energy:
+        put('{"energy":['+','.join(dump(_exact(e), separators=(',', ':')) for e in view['energy'])+'],')
+    else:
+        put('{')
+    put('"evidence":{"absolute_target_decimal":'+dump(_exact(evidence['absolute_target_decimal']), separators=(',', ':'))
+        +',"raw_outward_energy_decimal":[')
+    for n, raw in enumerate(evidence['raw_outward_energy_decimal']):
+        put('[' if n == 0 else ',[')
+        for m, (i, middle, e) in enumerate(raw):
+            put(('' if m == 0 else ',')+dump([int(i), middle, _exact(e)], sort_keys=True, separators=(',', ':'),
+                                             allow_nan=False))
+        put(']')
+    put(']}}')
+
+
 def offer(old, capacity, dt, source, boundary, face_ids, low, high, target, *, budget):
     """Write FINISH's ten inputs to <folder>/heat-door-record.json, before FINISH runs."""
     global last
