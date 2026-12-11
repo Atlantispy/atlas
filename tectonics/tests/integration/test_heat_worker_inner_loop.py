@@ -143,6 +143,16 @@ class ExactGrowthAndBasisFastPathTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
         self.assertEqual((b_fast.reserved_bytes, b_ref.reserved_bytes), (0, 0))
 
+    def _assert_exact_mpq_rejects_wide(self, wide, peak_bits):
+        self.assertGreater(wide.bit_length(), peak_bits)
+        for value, check_sizeof in (
+            (Q(wide, 3), True),
+            (G.mpz(wide), False),
+            (wide, False),
+            (G.mpq(wide, 3), False),
+        ):
+            self.assertIsNone(SBR._exact_mpq(value, check_sizeof, peak_bits))
+
     def test_basis_point_flux_multiply_fast_and_high_bit_slow_parity(self):
         centre = (Q(1, 4), Q(-1, 2), Q(3, 8))
         samples = [
@@ -183,11 +193,8 @@ class ExactGrowthAndBasisFastPathTests(unittest.TestCase):
             self.assertEqual(bf.arena.operations, bs.arena.operations)
 
             # Bit-width check in _exact_mpq rejects wide Fraction/mpz/int/mpq BEFORE GMP conversion.
-            wide = (1 << 5000) + 1
-            self.assertIsNone(SBR._exact_mpq(Q(wide, 3), True, bf.arena.peak_bits))
-            self.assertIsNone(SBR._exact_mpq(G.mpz(wide), False, bf.arena.peak_bits))
-            self.assertIsNone(SBR._exact_mpq(wide, False, bf.arena.peak_bits))
-            self.assertIsNone(SBR._exact_mpq(G.mpq(wide, 3), False, bf.arena.peak_bits))
+            wide = (1 << (bf.arena.peak_bits + 64)) + 1
+            self._assert_exact_mpq_rejects_wide(wide, bf.arena.peak_bits)
             self.assertIsNone(SBR._exact_mpq(Q(1, 2), False, bf.arena.peak_bits, allow_fraction=False))
 
             # Single-pass generator in Basis.multiply is not exhausted before falling back on wide elements.
@@ -221,6 +228,31 @@ class ExactGrowthAndBasisFastPathTests(unittest.TestCase):
             bf.op = rec_op
             bf.point(samples[1])
             self.assertGreater(len(op_calls), 0)
+        self.assertEqual((b_fast.reserved_bytes, b_slow.reserved_bytes), (0, 0))
+
+    def test_basis_recycled_high_limb_mpq_and_raised_peak_bits_rejection(self):
+        # Recycled free-list high-limb mpq instances can raise peak_bits above 5001 via Basis.q;
+        # width checks must stay relative to bf.arena.peak_bits rather than a fixed threshold.
+        tmp = G.mpq((1 << 4000) + 1, (1 << 4000) + 3)
+        del tmp
+        recycled = G.mpq(1, 12)
+        centre = (Q(0), Q(0), Q(0))
+        samples = [(Q(1), Q(0), Q(0))]
+        b_fast, b_slow = WorkBudget(1 << 32), WorkBudget(1 << 32)
+        with SBR.basis(centre, samples, budget=b_fast) as o1, SBR.basis(centre, samples, budget=b_slow) as o2:
+            bf, bs = o1.value, o2.value
+            pt = (recycled, G.mpq(1, 3), G.mpq(1, 5))
+            got = bf.point(pt)
+            want = bs._point_slow(pt)
+            bs._vector()
+            self.assertEqual(got, want)
+            self.assertEqual(bf.arena.operations, bs.arena.operations)
+            self.assertEqual(bf.arena.peak_bits, bs.arena.peak_bits)
+
+            bf.arena.reserve(6000)
+            self.assertGreater(bf.arena.peak_bits, 5001)
+            wide = (1 << (bf.arena.peak_bits + 64)) + 1
+            self._assert_exact_mpq_rejects_wide(wide, bf.arena.peak_bits)
         self.assertEqual((b_fast.reserved_bytes, b_slow.reserved_bytes), (0, 0))
 
 

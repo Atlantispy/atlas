@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev258 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev258` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
+- Tests (`tectonics/tests/integration/test_heat_worker_inner_loop.py`): derive the `_exact_mpq` overflow probe width in `test_basis_point_flux_multiply_fast_and_high_bit_slow_parity` dynamically from `bf.arena.peak_bits` (`(1 << (bf.arena.peak_bits + 64)) + 1` with `wide.bit_length() > bf.arena.peak_bits`) rather than assuming `bf.arena.peak_bits < 5001` when `gmpy2` reuses a high-limb-capacity free-list `mpq`, and add `test_basis_recycled_high_limb_mpq_and_raised_peak_bits_rejection`.
+
 ## 0.1.0.dev257 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev257` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
