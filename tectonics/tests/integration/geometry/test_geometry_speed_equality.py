@@ -1,4 +1,5 @@
 """Old route against new route on fixed operands, work_units compared (geometry speed plan)."""
+import ast
 from collections import Counter
 from contextlib import contextmanager
 from fractions import Fraction as Q
@@ -803,6 +804,253 @@ class AxialSeparatorZeroVolume(unittest.TestCase):
         phase = 1/12
         x, y = x*math.cos(phase)-y*math.sin(phase), x*math.sin(phase)+y*math.cos(phase)
         self.assertTrue(0 < x < 1 and -1 < y < 1 and 0 < z < 1)
+
+
+class DifferentialGeometryResidentParity(unittest.TestCase):
+    """#68: 3-site differential_geometry B._resident() parity (GMP vs pure-Python fallback)."""
+
+    @staticmethod
+    def _interval_fixture(budget):
+        interval = object.__new__(DG.DifferentialInterval)
+        object.__setattr__(interval, '_json', b'{"orientation_work_units":0}')
+        object.__setattr__(interval, '_resource', budget)
+        object.__setattr__(interval, '_interval_id', '0' * 64)
+        ray_w = _vec(0, 0, Q(1, 20))
+        record = dict(
+            radius_m=DG._qtext(Q(4)),
+            start_time_s=DG._qtext(Q(0)),
+            end_time_s=DG._qtext(Q(1)),
+            duration_s=DG._qtext(Q(1)),
+            plate_angular_velocity_rad_s={1: ray_w},
+            plate_ids=[1],
+            ownership_fans=[
+                dict(plate_id=1, ray_ids=['a', 'b', 'c']),
+                dict(plate_id=1, ray_ids=['b', 'd', 'c']),
+            ],
+            rays={
+                'a': dict(direction=_vec(1, 0, 0), angular_velocity_rad_s=ray_w, prior_rotations=[]),
+                'b': dict(direction=_vec(0, 1, 0), angular_velocity_rad_s=ray_w, prior_rotations=[]),
+                'c': dict(direction=_vec(0, 0, 1), angular_velocity_rad_s=ray_w, prior_rotations=[]),
+                'd': dict(direction=_vec(-1, 0, 0), angular_velocity_rad_s=ray_w, prior_rotations=[]),
+            },
+        )
+        return interval, record, ray_w
+
+    def _assert_pure_fractions(self, value):
+        if isinstance(value, tuple):
+            for item in value:
+                self._assert_pure_fractions(item)
+        elif value is not None:
+            self.assertIs(type(value), Q)
+            self.assertIs(type(value.numerator), int)
+            self.assertIs(type(value.denominator), int)
+
+    def _assert_tight_refusal(self, fn, *, peak=None, frame=None, needle=None, nonzero=()):
+        if peak is None:
+            big = WorkBudget(1 << 30)
+            out = fn(big)
+            del out
+            peak = big.peak_reserved_bytes
+            self.assertEqual(big.reserved_bytes, 0)
+        tight = WorkBudget(peak - 1)
+
+        def capture():
+            try:
+                fn(tight)
+            except MemoryLimitError as exc:
+                names = []
+                tb = exc.__traceback__
+                while tb is not None:
+                    names.append(tb.tb_frame.f_code.co_name)
+                    tb = tb.tb_next
+                return str(exc), names
+            return None
+
+        caught = capture()
+        self.assertIsNotNone(caught)
+        msg, names = caught
+        if needle is not None:
+            self.assertIn(needle, msg)
+        for key in nonzero:
+            self.assertIn(f"'{key}': ", msg)
+            self.assertNotIn(f"'{key}': 0,", msg)
+            self.assertNotIn(f"'{key}': 0}}", msg)
+        if frame is not None:
+            self.assertIn(frame, names)
+        self.assertEqual(tight.reserved_bytes, 0)
+        return msg, peak
+
+    def _exercise(self):
+        # 1. _angular_possible: positive (separated=False) + cache hit, polyhedral zero, moving error > 0, peak - 1.
+        omega, duration = (Q(0), Q(0), Q(1, 20)), Q(1)
+        c_ang = {
+            'c_pos': dict(kind='rotated-normal', normal=_vec(1, 0, 0), angular_velocity_rad_s=_vec(*omega)),
+            'c_neg': dict(kind='rotated-normal', normal=_vec(-1, 0, 0), angular_velocity_rad_s=_vec(*omega)),
+            'c_y': dict(kind='rotated-normal', normal=_vec(0, 1, 0), angular_velocity_rad_s=_vec(*omega)),
+            'c_move': dict(kind='moving-ray-edge', rays=[
+                dict(direction=_vec(0, 0, 1), angular_velocity_rad_s=_vec(0, 0, Q(1, 10))),
+                dict(direction=_vec(1, 0, 1), angular_velocity_rad_s=_vec(0, 0, Q(1, 10))),
+            ]),
+        }
+        owner_rays = (dict(direction=_vec(1, 1, 0), angular_velocity_rad_s=_vec(*omega)),)
+        b1 = WorkBudget(1 << 30)
+        with B._Arena(b1) as arena:
+            cache, frames, poses = DG._AngularCache(arena), {}, DG._PoseCache(arena)
+            r_pos = DG._angular_possible((('c_pos', 1), ('c_y', 1)), c_ang, omega, duration, arena,
+                                         cache, owner_rays, _frames=frames, _poses=poses)
+            wu_pos = arena.work_units
+            r_hit = DG._angular_possible((('c_pos', 1), ('c_y', 1)), c_ang, omega, duration, arena,
+                                         cache, owner_rays, _frames=frames, _poses=poses)
+            wu_hit = arena.work_units - wu_pos
+            before = arena.work_units
+            r_zero = DG._angular_possible((('c_pos', 1), ('c_neg', 1), ('c_y', 1)), c_ang, omega, duration, arena,
+                                          None, (), _frames=frames, _poses=poses)
+            wu_zero = arena.work_units - before
+            before = arena.work_units
+            r_move = DG._angular_possible((('c_move', 1), ('c_y', 1)), c_ang, omega, duration, arena,
+                                          None, (), _frames=frames, _poses=poses)
+            wu_move = arena.work_units - before
+        self.assertEqual((r_pos, r_hit, r_zero, r_move), (True, True, False, True))
+        self.assertGreater(wu_pos, 0)
+        self.assertEqual(wu_hit, 0)
+        self.assertGreater(wu_zero, 0)
+        self.assertGreater(wu_move, 0)
+        self.assertEqual(b1.reserved_bytes, 0)
+
+        def run_ang(b):
+            with B._Arena(b) as arena:
+                return DG._angular_possible((('c_pos', 1), ('c_y', 1)), c_ang, omega, duration, arena, None, ())
+        _, ang_peak = self._assert_tight_refusal(run_ang, frame='_clip')
+
+        # 2. partition_physical_support: _source_chart carried_prefix + _AngularCache, exclusion subtract, peak - 1.
+        b2_chart = WorkBudget(1 << 30)
+        interval, record, ray_w = self._interval_fixture(b2_chart)
+        layer = V.RadialLayer(4, 0, 4, budget=b2_chart)
+        voxel = V.CartesianCell((-1, -1, 0), (1, 1, 2), budget=b2_chart)
+        chart = dict(
+            constraints={
+                'sc0': dict(kind='fixed-plane', normal=_vec(0, 0, 1), offset=DG._qtext(Q(0))),
+                'sc1': dict(kind='rotated-normal', normal=_vec(0, 1, 0), angular_velocity_rad_s=ray_w),
+            },
+            literals=[('sc0', 1), ('sc1', 1)],
+        )
+        with B._Arena(b2_chart) as cache_arena:
+            ac, pc = DG._AngularCache(cache_arena), DG._PoseCache(cache_arena)
+            sup_chart = DG.partition_physical_support(
+                interval, 1, layer, voxel, source_key=['chart', 0], kind='inherited',
+                max_components=16, budget=b2_chart, _source_chart=chart,
+                _angular_cache=ac, _pose_cache=pc, _interval_record=record,
+            )
+            chart_rec = sup_chart.record()
+            chart_res = (sup_chart.support_id, sup_chart._json, chart_rec['work_units'],
+                         len(chart_rec['components']), len(ac.fans))
+            del sup_chart
+        del interval, layer, voxel
+        self.assertGreater(chart_res[2], 0)
+        self.assertEqual((chart_res[3], chart_res[4]), (2, 2))
+        self.assertEqual(b2_chart.reserved_bytes, 0)
+
+        def run_excl(b):
+            ti, tr, _ = self._interval_fixture(b)
+            tl = V.RadialLayer(4, 0, 4, budget=b)
+            tv = V.CartesianCell((-1, -1, 0), (1, 1, 2), budget=b)
+            te = (V.CartesianCell((0, 0, 0), (Q(1, 2), Q(1, 2), 1), budget=b),)
+            return DG.partition_physical_support(
+                ti, 1, tl, tv, source_key=['excl', 0], kind='inherited',
+                exclusion_cells=te, max_components=16, budget=b, _interval_record=tr,
+            )
+
+        b2_excl = WorkBudget(1 << 30)
+        sup_excl = run_excl(b2_excl)
+        excl_rec = sup_excl.record()
+        excl_res = (sup_excl.support_id, sup_excl._json, excl_rec['work_units'], len(excl_rec['components']))
+        del sup_excl
+        self.assertGreater(excl_res[2], 0)
+        self.assertEqual(excl_res[3], 9)
+        self.assertEqual(b2_excl.reserved_bytes, 0)
+        excl_msg, _ = self._assert_tight_refusal(
+            run_excl, peak=b2_excl.peak_reserved_bytes, needle='differential partition',
+            nonzero=('vertices', 'coordinate_bits'),
+        )
+        excl_info = ast.literal_eval(excl_msg.split('; differential partition ', 1)[1])
+
+        # 3. _component_volume_leaf & _component_cube_from_poly: repeat_volume, bottom_surrogate, loose_witness, peak - 1.
+        b3 = WorkBudget(1 << 30)
+        with B._Arena(b3) as arena:
+            res_a = DG._component_volume_leaf(
+                V.RadialLayer(10, 0, 9, budget=b3), V.CartesianCell((2, 2, 2), (4, 4, 4), budget=b3),
+                (('f0', 1),), {'f0': dict(kind='fixed-plane', normal=_vec(1, 0, 0), offset=DG._qtext(Q(3)))},
+                Q(0), 0, arena, witness_point=True,
+            )
+            wu_a = arena.work_units
+            res_b = DG._component_volume_leaf(
+                V.RadialLayer(6, 1, 3, budget=b3), V.CartesianCell((3, -1, -1), (7, 1, 1), budget=b3),
+                (('f0', 1),), {'f0': dict(kind='fixed-plane', normal=_vec(0, 1, 0), offset=DG._qtext(Q(0)))},
+                Q(0), 0, arena, witness_point=True,
+            )
+            wu_b = arena.work_units - wu_a
+        self.assertEqual(b3.reserved_bytes, 0)
+
+        def run_loose(b):
+            with B._Arena(b) as arena:
+                res = DG._component_volume_leaf(
+                    V.RadialLayer(5, Q(1, 2), 2, budget=b), V.CartesianCell((-2, -2, 2), (2, 2, 6), budget=b),
+                    (('f0', 1), ('f1', 1)),
+                    {'f0': dict(kind='fixed-plane', normal=_vec(1, 0, 0), offset=DG._qtext(Q(0))),
+                     'f1': dict(kind='fixed-plane', normal=_vec(0, 1, 0), offset=DG._qtext(Q(0)))},
+                    Q(0), 0, arena, witness_point=True, _loose_witness=True,
+                )
+                return res, arena.work_units
+
+        b3_loose = WorkBudget(1 << 30)
+        res_c, wu_c = run_loose(b3_loose)
+        self.assertEqual(b3_loose.reserved_bytes, 0)
+        self.assertEqual(res_a, ((Q(4), Q(4)), (Q(7, 2), Q(3), Q(3))))
+        self.assertEqual(res_b, ((Q(14, 5), Q(4)), (Q(37, 10), Q(1, 2), Q(0))))
+        self.assertEqual(res_c, ((Q(1, 512), Q(81, 8)), (Q(1), Q(1), Q(4))))
+        self._assert_pure_fractions((res_a, res_b, res_c))
+        self.assertGreater(wu_a, 0)
+        self.assertGreater(wu_b, 0)
+        self.assertGreater(wu_c, 0)
+        self._assert_tight_refusal(run_loose, peak=b3_loose.peak_reserved_bytes, frame='_component_cube_from_poly')
+
+        K = B._resident()
+        to_native = getattr(K, '_native', lambda q: q)
+        retained_coords = (
+            *(q for bounds, pt in (res_a, res_b, res_c) for q in (*bounds, *(pt or ()))),
+            *(W._decode(pair) for key in ('lower_m', 'upper_m') for pair in excl_rec['voxel'][key]),
+        )
+        native_coords = tuple(to_native(q) for q in retained_coords)
+        coord_bits = tuple(K._bits(v) for v in native_coords)
+        keep_size = V._keep_bytes(native_coords, len(native_coords), bits=K._bits)
+
+        parity_payload = (
+            (r_pos, r_hit, r_zero, r_move, wu_pos, wu_hit, wu_zero, wu_move),
+            chart_res,
+            excl_res,
+            (res_a, res_b, res_c, wu_a, wu_b, wu_c),
+            (coord_bits, keep_size, (excl_info['vertices'], excl_info['coordinate_bits'])),
+        )
+        peaks_tuple = (
+            b1.peak_reserved_bytes,
+            ang_peak,
+            b2_chart.peak_reserved_bytes,
+            b2_excl.peak_reserved_bytes,
+            b3.peak_reserved_bytes,
+            b3_loose.peak_reserved_bytes,
+        )
+        return parity_payload, peaks_tuple
+
+    def test_three_sites_resident_parity(self):
+        with mock.patch.object(B, '_resident', return_value=B):
+            py_out, py_peaks = self._exercise()
+        if B._gmp is None:
+            self.skipTest('native GMP resident mode unavailable')
+        self.assertIs(B._resident(), B._gmp)
+        gmp_out, gmp_peaks = self._exercise()
+        self.assertEqual(gmp_out, py_out)
+        for py_peak, gmp_peak in zip(py_peaks, gmp_peaks, strict=True):
+            self.assertGreaterEqual(gmp_peak, py_peak)
 
 
 if __name__ == '__main__':

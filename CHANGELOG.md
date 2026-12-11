@@ -3,6 +3,18 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev268 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev268` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
+- Geometry parity tests (`tectonics/tests/integration/geometry/test_geometry_speed_equality.py`, #68):
+  - Add `DifferentialGeometryResidentParity.test_three_sites_resident_parity`, verifying pure-Python `Fraction`
+    fallback parity against live GMP (`B._resident() is B._gmp`) across all three `differential_geometry.py`
+    `B._resident()` sites (`_angular_possible`, `partition_physical_support`, and `_component_volume_leaf` /
+    `_component_cube_from_poly`), including pure-`int` `Fraction` fields, per-call `work_units` deltas,
+    coordinate bit-count parity (`K._bits`, `V._keep_bytes`, and Site 2 refusal `coordinate_bits`), unrestricted
+    `gmp_peak >= py_peak` ordering across all six measured fixtures, and `peak_reserved_bytes - 1`
+    `MemoryLimitError` zero-leak unwind on both routes.
+
 ## 0.1.0.dev267 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev267` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
