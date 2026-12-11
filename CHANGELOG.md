@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev235 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev235` (`tectonics/pyproject.toml`).
+- `tectonics/tests/integration/test_end_mesh_query_saves.py`: use a package-relative import for `test_pose_rounding_width` so the test resolves under both `tests.integration` and `tectonics.tests.integration`, and propagate `sys.path` (mapping empty entries to `os.getcwd()`) into the child `PYTHONPATH` in `test_seeded_run` so seeded subprocess discovery succeeds when `tectonics/` is added only to `sys.path`.
+
 ## 0.1.0.dev234 - 2026-12-11
 
 - Bump `atlas-shared` to `0.1.32` (`shared/pyproject.toml`, `tectonics/pyproject.toml`) and `atlas-tectonics` to `0.1.0.dev234` (`tectonics/pyproject.toml`).

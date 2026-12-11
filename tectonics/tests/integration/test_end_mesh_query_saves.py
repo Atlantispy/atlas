@@ -12,7 +12,7 @@ from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration import endpoint_checkpoints as EC
 from atlas_tectonics.integration.geometry import differential_geometry as D
 from atlas_tectonics.integration.geometry import differential_mesh as H
-from tectonics.tests.integration import test_pose_rounding_width as POSE
+from . import test_pose_rounding_width as POSE
 
 SEEDED = os.environ.get('PYTHONHASHSEED') == '0' and sys.flags.hash_randomization == 0
 
@@ -97,8 +97,10 @@ class SelectedRouteForwardsTheStore(unittest.TestCase):
 
     @unittest.skipIf(SEEDED, 'already seeded')
     def test_seeded_run(self):
+        env = dict(os.environ, PYTHONHASHSEED='0',
+                   PYTHONPATH=os.pathsep.join(dict.fromkeys(p or os.getcwd() for p in sys.path)))
         done = subprocess.run([sys.executable, '-B', '-m', 'unittest', '-q', f'{__name__}.EndMeshQuerySaves'],
-                              env=dict(os.environ, PYTHONHASHSEED='0'), capture_output=True, text=True, timeout=600)
+                              env=env, capture_output=True, text=True, timeout=600)
         self.assertEqual(done.returncode, 0, done.stderr[-2000:])
         self.assertIn('Ran 2 tests', done.stderr)
 
