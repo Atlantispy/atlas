@@ -19,7 +19,14 @@ from atlas_tectonics.integration.geometry import volume_bounds as B
 from atlas_tectonics.integration.geometry import volume_overlap as O
 from atlas_tectonics.integration.geometry import wall_measures as W
 from atlas_shared.exact.exact_arithmetic import reduced_fraction
+from atlas_tectonics._exact_runtime import selected
 from atlas_tectonics.integration.resources import canonical_json
+
+_lib = selected.library()
+_MPQ = None if _lib is None else _lib.mpq
+_MPQ_ZERO = None if _MPQ is None else _MPQ(0)
+_Q_ZERO = Q(0)
+_GMP_EXACT = None if B._gmp is None else B._gmp._exact
 
 # Pose width (c): the stored deviation sum is an outward bound with a short dyadic
 # denominator, at most 2**-DEVIATION_STORED_BITS above the exact sum relative.
@@ -51,11 +58,17 @@ def _hash(record):
 
 
 def _enc(q):
-    return V._encoded(Q(q))
+    kind = type(q)
+    if (_MPQ is not None and kind is _MPQ) or kind is Q:
+        return [hex(q.numerator), hex(q.denominator)]
+    if kind is int:
+        return [hex(q), '0x1']
+    q = Q(q)
+    return [hex(q.numerator), hex(q.denominator)]
 
 
 def _point(p):
-    return list(map(_enc, p))
+    return [_enc(q) for q in p]
 
 
 def resolve_physical_support(record, cell):
@@ -87,25 +100,72 @@ def _face_normal(ring):
     order as three separate passes over the ring would take, so the vector is
     unchanged for every numeric type.
     """
-    nx = ny = nz = 0
-    for (ax, ay, az), (bx, by, bz) in zip(ring, ring[1:]+ring[:1]):
+    if not ring:
+        return 0, 0, 0
+    nx = ny = nz = _MPQ_ZERO if (_MPQ is not None and type(ring[0][0]) is _MPQ) else 0
+    ax, ay, az = ring[0]
+    for bx, by, bz in ring[1:]:
         nx += ay*bz-az*by; ny += az*bx-ax*bz; nz += ax*by-ay*bx
+        ax, ay, az = bx, by, bz
+    bx, by, bz = ring[0]
+    nx += ay*bz-az*by; ny += az*bx-ax*bz; nz += ax*by-ay*bx
     return nx/2, ny/2, nz/2
 
 
-def _face_metrics(ring):
-    normal = _face_normal(ring)
-    if not any(normal):
+def _face_metrics(ring, plane=None):
+    if len(ring) < 3:
         return None
-    axis = max(range(3), key=lambda j: abs(normal[j]))
-    u, v = (axis+1) % 3, (axis+2) % 3
+    if plane is None:
+        normal = _face_normal(ring)
+        n0, n1, n2 = normal
+        if not (n0 or n1 or n2):
+            return None
+        an0, an1, an2 = abs(n0), abs(n1), abs(n2)
+        if an0 >= an1 and an0 >= an2:
+            u, v = 1, 2
+        elif an1 >= an2:
+            u, v = 0, 2
+        else:
+            u, v = 0, 1
+        zero = _MPQ_ZERO if (_MPQ is not None and (type(n0) is _MPQ or type(n1) is _MPQ or type(n2) is _MPQ)) else _Q_ZERO
+    else:
+        p0, p1, p2, _ = plane
+        ap0, ap1, ap2 = abs(p0), abs(p1), abs(p2)
+        if ap0 >= ap1 and ap0 >= ap2:
+            drop, u, v = 0, 1, 2
+        elif ap1 >= ap2:
+            drop, u, v = 1, 0, 2
+        else:
+            drop, u, v = 2, 0, 1
+        r00 = ring[0][0]
+        zero = _MPQ_ZERO if (_MPQ is not None and type(r00) is _MPQ) else _Q_ZERO
     # Twice each fan triangle's signed area: the /2 and /3 cancel into one exact division at the end.
-    mx = my = mz = weight2 = Q(0)
+    mx = my = mz = weight2 = zero
     a = ring[0]
-    for b, c in zip(ring[1:-1], ring[2:]):
-        signed2 = (b[u]-a[u])*(c[v]-a[v])-(b[v]-a[v])*(c[u]-a[u])
+    a0, a1, a2 = a
+    au, av = a[u], a[v]
+    b = ring[1]
+    b0, b1, b2 = b
+    bu, bv = b[u], b[v]
+    for c in ring[2:]:
+        c0, c1, c2 = c
+        cu, cv = c[u], c[v]
+        signed2 = (bu-au)*(cv-av)-(bv-av)*(cu-au)
         weight2 += signed2
-        mx += signed2*(a[0]+b[0]+c[0]); my += signed2*(a[1]+b[1]+c[1]); mz += signed2*(a[2]+b[2]+c[2])
+        mx += signed2*(a0+b0+c0); my += signed2*(a1+b1+c1); mz += signed2*(a2+b2+c2)
+        b0, b1, b2, bu, bv = c0, c1, c2, cu, cv
+    if not weight2:
+        return None
+    if plane is not None:
+        if drop == 0:
+            nd = weight2/2
+            normal = (nd, nd*p1/p0, nd*p2/p0)
+        elif drop == 1:
+            nd = -weight2/2
+            normal = (nd*p0/p1, nd, nd*p2/p1)
+        else:
+            nd = weight2/2
+            normal = (nd*p0/p2, nd*p1/p2, nd)
     denominator = 3*weight2
     return normal, (mx/denominator, my/denominator, mz/denominator)
 
@@ -113,20 +173,31 @@ def _face_metrics(ring):
 def _cell_metrics(poly, arena, kernel=None):
     points = B._points(poly)
     if not points:
-        return Q(0), None
-    with (kernel or B)._arithmetic(tuple(q for p in points for q in p), arena.resource):
+        return (_MPQ_ZERO if (_MPQ is not None and kernel is not None and kernel is not B) else _Q_ZERO), None
+    with (kernel or B)._arithmetic([q for p in points for q in p], arena.resource):
         ox, oy, oz = points[0]
+        zero = _MPQ_ZERO if (_MPQ is not None and (type(ox) is _MPQ or (kernel is not None and kernel is not B))) else _Q_ZERO
         # Six times each tetrahedron's volume: the /6 and /4 cancel into one exact division at the end.
-        mx = my = mz = volume6 = Q(0)
+        mx = my = mz = volume6 = zero
         for ring in poly:
+            if len(ring) < 3:
+                continue
             ax, ay, az = ring[0]
+            if ax == ox and ay == oy and az == oz:
+                continue
             dax, day, daz = ax-ox, ay-oy, az-oz
-            for (bx, by, bz), (cx, cy, cz) in zip(ring[1:-1], ring[2:]):
-                dbx, dby, dbz, dcx, dcy, dcz = bx-ox, by-oy, bz-oz, cx-ox, cy-oy, cz-oz
+            bx, by, bz = ring[1]
+            dbx, dby, dbz = bx-ox, by-oy, bz-oz
+            oxax, oyay, ozaz = ox+ax, oy+ay, oz+az
+            for cx, cy, cz in ring[2:]:
+                dcx, dcy, dcz = cx-ox, cy-oy, cz-oz
                 part6 = dax*(dby*dcz-dbz*dcy)+day*(dbz*dcx-dbx*dcz)+daz*(dbx*dcy-dby*dcx)
-                volume6 += part6
-                mx += part6*(ox+ax+bx+cx); my += part6*(oy+ay+by+cy); mz += part6*(oz+az+bz+cz)
-        if volume6 == 0:
+                if part6:
+                    volume6 += part6
+                    mx += part6*(oxax+bx+cx); my += part6*(oyay+by+cy); mz += part6*(ozaz+bz+cz)
+                bx, by, bz = cx, cy, cz
+                dbx, dby, dbz = dcx, dcy, dcz
+        if not volume6:
             return volume6/6, None
         denominator = 4*volume6
         return volume6/6, (mx/denominator, my/denominator, mz/denominator)
@@ -137,29 +208,68 @@ def _normalised_face(ring, gmp=None):
     # _face_metrics equals the largest normal component of any closed ring, so
     # the centroid it would also compute cannot fail where this normal is nonzero.
     normal = _face_normal(ring)
-    if not any(normal):
+    n0, n1, n2 = normal
+    if not (n0 or n1 or n2):
         return None
-    plane = O._plane(normal, O._dot(normal, ring[0]), gmp=gmp)
-    orientation = 1 if next(q for q in plane[:3] if q) > 0 else -1
-    plane = tuple(orientation*q for q in plane)
-    drop = max(range(3), key=lambda j: abs(plane[j]))
-    axes = tuple(j for j in range(3) if j != drop)
-    poly = tuple((p[axes[0]], p[axes[1]]) for p in ring)
-    signed = sum(a[0]*b[1]-a[1]*b[0] for a, b in zip(poly, poly[1:]+poly[:1]))
+    r0 = ring[0]
+    plane = O._plane(normal, n0*r0[0]+n1*r0[1]+n2*r0[2], gmp=gmp)
+    p0, p1, p2, p3 = plane
+    lead = p0 if p0 else (p1 if p1 else p2)
+    orientation = 1 if lead > 0 else -1
+    if orientation < 0:
+        p0, p1, p2, p3 = -p0, -p1, -p2, -p3
+        plane = (p0, p1, p2, p3)
+    ap0, ap1, ap2 = abs(p0), abs(p1), abs(p2)
+    if ap0 >= ap1 and ap0 >= ap2:
+        u, v = 1, 2
+    elif ap1 >= ap2:
+        u, v = 0, 2
+    else:
+        u, v = 0, 1
+    poly = tuple([(p[u], p[v]) for p in ring])
+    ax, ay = poly[0]
+    signed = _MPQ_ZERO if (_MPQ is not None and type(ax) is _MPQ) else 0
+    px, py = ax, ay
+    for bx, by in poly[1:]:
+        signed += px*by-py*bx
+        px, py = bx, by
+    signed += px*ay-py*ax
     if signed < 0:
-        poly = tuple(reversed(poly))
+        poly = poly[::-1]
     # Geometric order: start at the least rotation, so a hole's cut follows its geometry, not the names upstream.
-    poly = min(poly[k:]+poly[:k] for k in range(len(poly)))
+    least = min(poly)
+    if poly.count(least) == 1:
+        start = poly.index(least)
+        if start:
+            poly = poly[start:]+poly[:start]
+    else:
+        poly = min(poly[k:]+poly[:k] for k in range(len(poly)))
     return plane, orientation, poly
 
 
 def _lines(poly):
-    return tuple((a[1]-b[1], b[0]-a[0], a[0]*b[1]-a[1]*b[0])
-                 for a, b in zip(poly, poly[1:]+poly[:1]))
+    if not poly:
+        return ()
+    out = []
+    ax, ay = poly[0]
+    px, py = ax, ay
+    for bx, by in poly[1:]:
+        out.append((py-by, bx-px, px*by-py*bx))
+        px, py = bx, by
+    out.append((py-ay, ax-px, px*ay-py*ax))
+    return tuple(out)
 
 
 def _area(poly):
-    return sum((a[0]*b[1]-a[1]*b[0] for a, b in zip(poly, poly[1:]+poly[:1])), Q(0))/2 if poly else Q(0)
+    if not poly:
+        return _Q_ZERO
+    ax, ay = poly[0]
+    total = _MPQ_ZERO if (_MPQ is not None and (type(ax) is _MPQ or type(ay) is _MPQ)) else _Q_ZERO
+    px, py = ax, ay
+    for bx, by in poly[1:]:
+        total += px*by-py*bx
+        px, py = bx, by
+    return (total+(px*ay-py*ax))/2
 
 
 def _intersection(a, b, arena):
@@ -179,7 +289,8 @@ def _subtract(poly, holes, arena):
             inside = part
             for line in _lines(hole):
                 arena.work(16+32*len(inside))
-                outside = W._clip2(inside, tuple(-q for q in line), arena)
+                l0, l1, l2 = line
+                outside = W._clip2(inside, (-l0, -l1, -l2), arena)
                 if _area(outside) > 0:
                     remaining.append(outside)
                 arena.work(16+32*len(inside))
@@ -200,28 +311,52 @@ def _unmatched_parts(poly, holes, matched_areas, arena, kernel=None):
     helper alone is not an overlap validator for caller-authored holes.
     """
     arena.work(8*len(poly)+len(matched_areas)+2)
-    with (kernel or B)._arithmetic(tuple(q for p in poly for q in p)+tuple(matched_areas), arena.resource):
+    with (kernel or B)._arithmetic([q for p in poly for q in p]+list(matched_areas), arena.resource):
         original = _area(poly)
-        covered = sum(matched_areas, Q(0))
+        zero = _MPQ_ZERO if (kernel is not None and kernel is not B and _MPQ is not None) else _Q_ZERO
+        covered = sum(matched_areas, zero)
         if covered == original:
             return ()
     return _subtract(poly, holes, arena)
 
 
 def _ring3(plane, poly):
-    drop = max(range(3), key=lambda j: abs(plane[j]))
-    axes = tuple(j for j in range(3) if j != drop)
-    points = []
-    for u, v in poly:
-        p = [Q(0)]*3
-        p[axes[0]], p[axes[1]] = u, v
-        p[drop] = (plane[3]-plane[axes[0]]*u-plane[axes[1]]*v)/plane[drop]
-        points.append(tuple(p))
-    points = tuple(sorted(set(points)))
-    indices = O._face(points, tuple(range(len(points))), plane[:3])
-    ring = tuple(points[i] for i in indices)
-    start = min(range(len(ring)), key=lambda i: ring[i])
-    return ring[start:]+ring[:start]
+    p0, p1, p2, p3 = plane
+    ap0, ap1, ap2 = abs(p0), abs(p1), abs(p2)
+    if ap0 >= ap1 and ap0 >= ap2:
+        drop, a0, a1 = 0, 1, 2
+    elif ap1 >= ap2:
+        drop, a0, a1 = 1, 0, 2
+    else:
+        drop, a0, a1 = 2, 0, 1
+    ca0, ca1, cd = plane[a0], plane[a1], plane[drop]
+    ordered = sorted(set(poly))
+    halves = []
+    for seq in (ordered, reversed(ordered)):
+        half = []
+        for p in seq:
+            px, py = p
+            while len(half) > 1:
+                ax, ay = half[-2]
+                bx, by = half[-1]
+                if (bx-ax)*(py-ay)-(by-ay)*(px-ax) > 0:
+                    break
+                half.pop()
+            half.append(p)
+        halves.append(half[:-1])
+    hull = halves[0]+halves[1]
+    if len(hull) < 3:
+        raise TypeError('degenerate face polygon cannot form a 3D ring')
+    if (cd > 0) if drop == 1 else (cd < 0):
+        hull.reverse()
+    if drop == 0:
+        ring = tuple([((p3-ca0*u-ca1*v)/cd, u, v) for u, v in hull])
+    elif drop == 1:
+        ring = tuple([(u, (p3-ca0*u-ca1*v)/cd, v) for u, v in hull])
+    else:
+        ring = tuple([(u, v, (p3-ca0*u-ca1*v)/cd) for u, v in hull])
+    start = ring.index(min(ring))
+    return ring[start:]+ring[:start] if start else ring
 
 
 def _candidate_pairs(entries, arena, keep=None):
@@ -236,8 +371,20 @@ def _candidate_pairs(entries, arena, keep=None):
     extents = []
     for _, _, poly in entries:
         arena.work(4*len(poly))
-        extents.append(tuple(v for k in range(2) for v in (min(p[k] for p in poly), max(p[k] for p in poly))))
-    (arena.keep if keep is None else keep)(tuple(v for bounds in extents for v in bounds), len(entries))
+        x0, y0 = poly[0]
+        xmin = xmax = x0
+        ymin = ymax = y0
+        for x, y in poly[1:]:
+            if x < xmin:
+                xmin = x
+            elif x > xmax:
+                xmax = x
+            if y < ymin:
+                ymin = y
+            elif y > ymax:
+                ymax = y
+        extents.append((xmin, xmax, ymin, ymax))
+    (arena.keep if keep is None else keep)([v for bounds in extents for v in bounds], len(entries))
     arena.work(len(entries)*max(1, len(entries).bit_length()))
     order = sorted(range(len(entries)), key=lambda i: (extents[i][0], i))
     active, pairs = [], []
@@ -259,6 +406,12 @@ def _candidate_pairs(entries, arena, keep=None):
 def _cleared(values, gmp=None):
     """The same exact rationals as integers over one positive denominator (native integers for gmp)."""
     if gmp is not None:
+        if len(values) == 3:
+            v0, v1, v2 = values
+            denom, numer = gmp.denom, gmp.numer
+            d0, d1, d2 = denom(v0), denom(v1), denom(v2)
+            scale = gmp.lcm(d0, d1, d2)
+            return (numer(v0)*(scale//d0), numer(v1)*(scale//d1), numer(v2)*(scale//d2)), scale
         denominators = tuple(map(gmp.denom, values))
         scale = gmp.lcm(*denominators)
         return tuple(gmp.numer(q)*(scale//d) for q, d in zip(values, denominators, strict=True)), scale
@@ -276,14 +429,37 @@ def _signed_face(face, sign, centre, centre_scale, *, exact=None, gmp=None):
     Assembly can pass its retained exact (centroid, area vector). Aggregate
     callers use the encoded face record; gmp decodes it to native rationals.
     """
-    decode = W._decode if gmp is None else (lambda pair: W._decode_mpq(pair, gmp.mpq))
-    normal = (map(decode, face['area_vector_m2']) if exact is None else exact[1])
-    area, area_scale = _cleared(tuple(sign*q for q in normal), gmp)
-    at, at_scale = _cleared(tuple(map(decode, face['centroid_m'])) if exact is None else exact[0], gmp)
-    moments = [p*q for p in at for q in area]
+    if gmp is None:
+        normal = (map(W._decode, face['area_vector_m2']) if exact is None else exact[1])
+        area, area_scale = _cleared(tuple(sign*q for q in normal))
+        at, at_scale = _cleared(tuple(map(W._decode, face['centroid_m'])) if exact is None else exact[0])
+    else:
+        mpq = gmp.mpq
+        if exact is None:
+            av = face['area_vector_m2']
+            cm = face['centroid_m']
+            av0, av1, av2 = av
+            cm0, cm1, cm2 = cm
+            normal = (mpq(int(av0[0], 16), int(av0[1], 16)),
+                      mpq(int(av1[0], 16), int(av1[1], 16)),
+                      mpq(int(av2[0], 16), int(av2[1], 16)))
+            at_vals = (mpq(int(cm0[0], 16), int(cm0[1], 16)),
+                       mpq(int(cm1[0], 16), int(cm1[1], 16)),
+                       mpq(int(cm2[0], 16), int(cm2[1], 16)))
+        else:
+            at_vals, normal = exact
+        if sign == -1:
+            normal = (-normal[0], -normal[1], -normal[2])
+        elif sign != 1:
+            normal = tuple([sign*q for q in normal])
+        area, area_scale = _cleared(normal, gmp)
+        at, at_scale = _cleared(at_vals, gmp)
+    ax, ay, az = at
+    r0, r1, r2 = area
+    moments = [ax*r0, ax*r1, ax*r2, ay*r0, ay*r1, ay*r2, az*r0, az*r1, az*r2]
     nonpositive = ((moments[0]+moments[4]+moments[8])*centre_scale
-                   <= (area[0]*centre[0]+area[1]*centre[1]+area[2]*centre[2])*at_scale)
-    return nonpositive, ([q*at_scale for q in area]+moments, area_scale*at_scale)
+                   <= (r0*centre[0]+r1*centre[1]+r2*centre[2])*at_scale)
+    return nonpositive, ([r0*at_scale, r1*at_scale, r2*at_scale]+moments, area_scale*at_scale)
 
 
 def _closure_fails(terms, volume):
@@ -326,8 +502,8 @@ def _admitted_closure_fails(terms, volume, budget):
 
 
 def _encoders(kernel):
-    """(scalar, point) record encoders: native values leave as the reference's reduced Fractions."""
-    if kernel is None:
+    """(scalar, point) record encoders: native values leave without intermediate Fraction allocation."""
+    if kernel is None or (_GMP_EXACT is not None and getattr(kernel, '_exact', None) is _GMP_EXACT):
         return _enc, _point
 
     def enc(q):
@@ -347,7 +523,7 @@ def _native_poly(poly, native):
         if q is None:
             q = made[id(p)] = native.adopt(p)
         return q
-    return tuple(tuple(map(point, ring)) for ring in poly)
+    return tuple([tuple([point(p) for p in ring]) for ring in poly])
 
 
 def _assemble(candidates, arena):
@@ -377,7 +553,7 @@ def _assembled(candidates, arena, kernel, native):
             settled = native.settle_retained((volume,) if centre is None else (volume, *centre))
             volume, centre = settled[0], None if centre is None else settled[1:]
         shapes[key] = volume, centre
-        for ring_index, ring in enumerate(poly):
+        for ring in poly:
             item = _normalised_face(ring, gmp)
             if item is not None:
                 plane, sign, flat = item
@@ -386,11 +562,11 @@ def _assembled(candidates, arena, kernel, native):
                 handle = cells[key] if capture else key
                 groups.setdefault(plane, []).append((handle, sign, flat))
     faces, face_keys = [], {}
-    def issue(plane, poly, owners):
+    def issue(plane, poly, owners, encoded_plane):
         ring = _ring3(plane, poly)
-        normal, centre = _face_metrics(ring)
+        normal, centre = _face_metrics(ring, plane)
         vertices = [point(p) for p in ring]
-        key = _hash(dict(plane=list(map(_enc, plane)), vertices=vertices))
+        key = _hash(dict(plane=encoded_plane, vertices=vertices))
         owners = sorted(owners, key=lambda owner: -owner[1])  # owners by sign, +1 first
         kinds = {cells[c]['kind'] for c, _ in owners}
         kind = 'collar-exterior' if kinds == {'collar', 'exterior'} else 'interior' if len(owners) == 2 else 'boundary'
@@ -406,6 +582,7 @@ def _assembled(candidates, arena, kernel, native):
         for c, sign in owners:
             cells[c]['faces'].append([key, sign])
     for plane, entries in sorted(groups.items()):
+        encoded_plane = [_enc(q) for q in plane]
         opposite = {i: [] for i in range(len(entries))}
         matched_areas = {i: [] for i in range(len(entries))}
         # The extents are vertices _native_poly already settled: only the reference allowance is new.
@@ -433,7 +610,7 @@ def _assembled(candidates, arena, kernel, native):
                                        (type(capture_error).__name__, capture_error))
                 raise error
             arena.work(8*len(shared)+2)
-            with (kernel or B)._arithmetic(tuple(q for p in shared for q in p), arena.resource):
+            with (kernel or B)._arithmetic([q for p in shared for q in p], arena.resource):
                 area = _area(shared)
             # One rational is shared by the two incident lists. This charge
             # retains its actual width plus both new list references.
@@ -443,11 +620,11 @@ def _assembled(candidates, arena, kernel, native):
                 (area,) = native.retain_values((area,), 2)
             matched_areas[i].append(area); matched_areas[j].append(area)
             opposite[i].append(poly_b); opposite[j].append(poly_a)
-            issue(plane, shared, ((a, sign_a), (b, sign_b)))
+            issue(plane, shared, ((a, sign_a), (b, sign_b)), encoded_plane)
         for i, (handle, sign, poly) in enumerate(entries):
             key = handle['cell_id'] if capture else handle
             for remaining in _unmatched_parts(poly, opposite[i], matched_areas[i], arena, kernel):
-                issue(plane, remaining, ((key, sign),))
+                issue(plane, remaining, ((key, sign),), encoded_plane)
     # A numerical order is set by geometry, never by a hash, an id or a set.
     faces.sort(key=lambda f: face_keys[f['face_id']])
     for a, b in zip(faces, faces[1:]):

@@ -15,7 +15,8 @@ import math
 import weakref
 from typing import Any
 
-from atlas_shared.exact.exact_arithmetic import CarrySum
+from atlas_shared.exact.exact_arithmetic import CarrySum, reduced_fraction
+from atlas_tectonics._exact_runtime import selected
 
 from . import volume as V
 from . import volume_bounds as B
@@ -125,7 +126,9 @@ def _aggregate_cells(cells, faces, groups, boxes, arena):
 
 def _aggregated(cells, faces, groups, boxes, arena, route, native):
     gmp = None if route is None else route._library
-    decode = W._decode if gmp is None else (lambda pair: W._decode_mpq(pair, gmp.mpq))
+    mpq = None if gmp is None else gmp.mpq
+    zero = Q(0) if mpq is None else mpq(0)
+    decode = W._decode if mpq is None else (lambda pair: W._decode_mpq(pair, mpq))
     enc, encode_point = E._encoders(route)
     by_piece = {c['cell_id']: c for c in cells}
     signs = {c['cell_id']: dict(c['faces']) for c in cells}
@@ -135,11 +138,23 @@ def _aggregated(cells, faces, groups, boxes, arena, route, native):
         grouped.setdefault(groups.get(key, key), []).append(cell)
     merged, metrics = {}, {}
     for key, pieces in grouped.items():
-        volumes = [decode(c['volume_m3']) for c in pieces]
-        volume = sum(volumes, Q(0))
-        centre = tuple(sum((v*decode(c['centroid_m'][j]) for v, c in zip(volumes, pieces, strict=True)), Q(0))/volume
-                       for j in range(3))
-        merged[key] = dict(pieces[0], cell_id=key, volume_m3=enc(volume), centroid_m=encode_point(centre), faces=[])
+        if len(pieces) == 1:
+            p0 = pieces[0]
+            volume = decode(p0['volume_m3'])
+            c0, c1, c2 = p0['centroid_m']
+            centre = (decode(c0), decode(c1), decode(c2))
+            merged[key] = dict(p0, cell_id=key, volume_m3=p0['volume_m3'], centroid_m=list(p0['centroid_m']), faces=[])
+        else:
+            volumes = [decode(c['volume_m3']) for c in pieces]
+            volume = sum(volumes, zero)
+            mx = my = mz = zero
+            for v, c in zip(volumes, pieces, strict=True):
+                c0, c1, c2 = c['centroid_m']
+                mx += v*decode(c0)
+                my += v*decode(c1)
+                mz += v*decode(c2)
+            centre = (mx/volume, my/volume, mz/volume)
+            merged[key] = dict(pieces[0], cell_id=key, volume_m3=enc(volume), centroid_m=encode_point(centre), faces=[])
         if native is not None:
             volume, *centre = native.settle_retained((volume, *centre))
         # The stored record decodes to these same values: kept, not decoded again below.
@@ -167,23 +182,46 @@ def _aggregated(cells, faces, groups, boxes, arena, route, native):
             planes = []
             for fid, sign in cell['faces']:
                 face = by_face[fid]
-                normal = tuple(sign*W._decode(q) for q in face['area_vector_m2'])
-                point = tuple(map(W._decode, face['centroid_m']))
-                planes.append((*normal, O._dot(normal, point)))
-            kernel = B._box(boxes[key])
-            for plane in planes:
-                kernel = B._clip(kernel, plane, arena)
-                if not kernel:
-                    break
-            volume, candidate = E._cell_metrics(kernel, arena)
-            if volume <= 0 or any(O._dot(p[:3], candidate) >= p[3] for p in planes):
-                raise V.VolumeError('aggregated thermal cell has no strict star-shaped kernel; refine physical partition')
-            centre = candidate
+                av0, av1, av2 = face['area_vector_m2']
+                cm0, cm1, cm2 = face['centroid_m']
+                n0, n1, n2 = sign*decode(av0), sign*decode(av1), sign*decode(av2)
+                planes.append((n0, n1, n2, n0*decode(cm0)+n1*decode(cm1)+n2*decode(cm2)))
+            if route is not None:
+                with B._ChildArena(arena) as owner:
+                    kpoly = None
+                    try:
+                        kpoly = route._owned_box(boxes[key], owner)
+                        for rp in planes:
+                            # exact_gmp._plane calls V._bits, which requires int/Fraction rather than mpq.
+                            plane_q = rp if mpq is None else tuple(map(reduced_fraction, rp))
+                            kpoly = route._clip(kpoly, route._plane(plane_q), owner)
+                            if not kpoly:
+                                break
+                        volume, candidate = E._cell_metrics(kpoly, owner, route)
+                        c0, c1, c2 = candidate if candidate is not None else (zero, zero, zero)
+                        if volume <= 0 or any(p[0]*c0+p[1]*c1+p[2]*c2 >= p[3] for p in planes):
+                            raise V.VolumeError('aggregated thermal cell has no strict star-shaped kernel; refine physical partition')
+                        centre = native.settle_retained(candidate)
+                        kpoly = None
+                    except BaseException:
+                        kpoly = None  # noqa: F841 -- cleared before owner unwinds
+                        raise
+                encoded_centre = encode_point(centre)
+            else:
+                kernel = B._box(boxes[key])
+                for plane in planes:
+                    kernel = B._clip(kernel, plane, arena)
+                    if not kernel:
+                        break
+                volume, candidate = E._cell_metrics(kernel, arena)
+                c0, c1, c2 = candidate if candidate is not None else (Q(0), Q(0), Q(0))
+                if volume <= 0 or any(p[0]*c0+p[1]*c1+p[2]*c2 >= p[3] for p in planes):
+                    raise V.VolumeError('aggregated thermal cell has no strict star-shaped kernel; refine physical partition')
+                encoded_centre = E._point(candidate)
+                centre = candidate if native is None else native.adopt(candidate)
             cell['volume_centroid_m'] = cell['centroid_m']
-            cell['centroid_m'] = E._point(centre)
+            cell['centroid_m'] = encoded_centre
             cell['metric_point_kind'] = 'strict kernel point; not the volume centroid'
-            if native is not None:
-                centre = native.adopt(centre)
         # The closure and first-moment identity holds about every point or
         # none (E._closure_fails), so it is the same about a kernel point.
         if E._admitted_closure_fails([term for _, term in rows], cell_volume, arena.resource):
@@ -904,23 +942,38 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
         basal = f.get('basal_inventory')
         native_boxes = [boxes[k] for k in by_cell if by_cell[k]['kind'] == 'collar']
         required_thermal = []
+        lib = selected.library()
+        mpq = None if (lib is None or B._resident() is B) else lib.mpq
+        fdec = W._decode if mpq is None else (lambda pair: W._decode_mpq(pair, mpq))
         for face in faces:
-            points = tuple(tuple(map(W._decode, p)) for p in face['vertices_m'][:3])
+            v0, v1, v2 = face['vertices_m'][:3]
+            p0 = (fdec(v0[0]), fdec(v0[1]), fdec(v0[2]))
+            p1 = (fdec(v1[0]), fdec(v1[1]), fdec(v1[2]))
+            p2 = (fdec(v2[0]), fdec(v2[1]), fdec(v2[2]))
             cartesian = []
             for key in face['owners']:
                 box = boxes[key]
-                local = tuple(tuple(sum(box.basis[i][j]*(p[i]-box.origin_m[i]) for i in range(3))
-                                    for j in range(3)) for p in points)
+                ox, oy, oz = box.origin_m
+                b0, b1, b2 = box.basis
+                dx0, dy0, dz0 = p0[0]-ox, p0[1]-oy, p0[2]-oz
+                dx1, dy1, dz1 = p1[0]-ox, p1[1]-oy, p1[2]-oz
+                dx2, dy2, dz2 = p2[0]-ox, p2[1]-oy, p2[2]-oz
                 for j in range(3):
+                    b0j, b1j, b2j = b0[j], b1[j], b2[j]
+                    l0 = b0j*dx0+b1j*dy0+b2j*dz0
+                    l1 = b0j*dx1+b1j*dy1+b2j*dz1
+                    l2 = b0j*dx2+b1j*dy2+b2j*dz2
                     for e, coordinate in enumerate((box.lower_m[j], box.upper_m[j])):
-                        if all(p[j] == coordinate for p in local):
+                        if l0 == coordinate and l1 == coordinate and l2 == coordinate:
                             cartesian.append(dict(cell_id=key, physical_voxel_id=box.cell_id,
                                 axis=j, end=e, local_coordinate_m=E._enc(coordinate)))
             if cartesian:
                 face.update(geometry_kind='cartesian', cartesian_support=cartesian,
                     relative_advection='actual native flow or issued component face-time measure')
-            elif any(all(O._dot(p[:3], x) == p[3] for x in points)
-                     for key in face['owners'] for p in radials.get(key, ())):
+            elif any((pl[0]*p0[0]+pl[1]*p0[1]+pl[2]*p0[2] == pl[3] and
+                      pl[0]*p1[0]+pl[1]*p1[1]+pl[2]*p1[2] == pl[3] and
+                      pl[0]*p2[0]+pl[1]*p2[1]+pl[2]*p2[2] == pl[3])
+                     for key in face['owners'] for pl in radials.get(key, ())):
                 face.update(geometry_kind='radial-facet',
                     relative_advection='zero on actual spherical radial interface, not surrogate facet')
             else:
