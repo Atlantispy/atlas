@@ -4004,44 +4004,14 @@ def ensure_warm_cache(
     source_identity: str | None = None,
 ) -> tuple[str, str]:
     """Select immutable ``(cache_dir, cache_key)`` under ``cache_root``; warm in isolated subprocess if absent."""
-    import numba
-    import subprocess
-    from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options, clean_child_env
-
-    if numba.config.DISABLE_JIT:
-        raise _J3RouteError('jit_disabled', 'Cannot prewarm J-3 Numba cache when NUMBA_DISABLE_JIT is enabled')
-    resolved_source = source_identity if source_identity is not None else (os.environ.get('ATLAS_J3_SOURCE_IDENTITY') or None)
-    cache_key = cache_generation(source_identity=resolved_source)
-    root_path = Path(cache_root).resolve()
-    cache_dir = root_path / cache_key
-    if not is_safe_cache_dir(cache_dir):
-        raise _J3RouteError('unsafe_cache_dir', f'Numba cache directory must stay outside package trees: {cache_dir}')
-    prov_path = cache_dir / _PROVENANCE_FILENAME
-    if prov_path.is_file():
-        return str(cache_dir), cache_key
-
-    search_paths: list[str] = []
-    for candidate in (
-        str(_JETS_PATH.parents[4]),
-        str(_JETS_PATH.parents[6] / 'shared' / 'src'),
-        *(p for p in sys.path if p),
-    ):
-        if candidate not in search_paths:
-            search_paths.append(candidate)
-    script = (
-        f'import sys\n'
-        f'sys.path[:0] = {search_paths!r}\n'
-        f'from atlas_tectonics._private.integration.geometry import compiled_leaf_jets as J3\n'
-        f'J3.prewarm_cache({str(root_path)!r}, lock=False, source_identity={resolved_source!r})\n'
+    return _NUMBA_CACHE.ensure_warm_cache_with_key(
+        cache_root,
+        cache_key_fn=lambda src: cache_generation(source_identity=src),
+        prewarm_module=__name__,
+        label='J-3',
+        source_identity=source_identity,
+        env_source_identity='ATLAS_J3_SOURCE_IDENTITY',
     )
-    env = clean_child_env()
-    env['NUMBA_NUM_THREADS'] = '1'
-    subprocess.run(
-        [sys.executable, *bytecode_options(protect_sources=True), '-s', '-P', '-c', script],
-        env=env,
-        check=True,
-    )
-    return str(cache_dir), cache_key
 
 
 def _load_cached_entrypoints() -> None:

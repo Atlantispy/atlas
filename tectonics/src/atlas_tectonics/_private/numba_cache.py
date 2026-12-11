@@ -45,14 +45,34 @@ def fallback_route_reason(error: BaseException) -> str:
     return f'unavailable:{type(error).__name__}'
 
 
+def _module_roots(mod: Any) -> tuple[Path, ...]:
+    if mod_file := getattr(mod, '__file__', None):
+        return (Path(mod_file).resolve().parent,)
+    return tuple(Path(p).resolve() for p in (getattr(mod, '__path__', None) or ()))
+
+
+def _package_roots() -> tuple[Path, ...]:
+    import atlas_shared
+    import atlas_tectonics
+
+    return (*_module_roots(atlas_tectonics), *_module_roots(atlas_shared))
+
+
 def protected_package_roots() -> tuple[Path, ...]:
     """Package and source roots where Numba disk caches must never be written."""
-    here = Path(__file__).resolve()
-    roots = [here.parents[1], here.parents[2]]  # atlas_tectonics, tectonics/src
-    shared_src = here.parents[4] / 'shared' / 'src'
-    if shared_src.exists():
-        roots.append(shared_src)
-    return tuple(p.resolve() for p in roots)
+    return tuple(dict.fromkeys(
+        root
+        for pkg in _package_roots()
+        for root in (pkg, pkg.parent)
+    ))
+
+
+def package_search_paths() -> list[str]:
+    """Deduplicated import roots for isolated child prewarm subprocesses."""
+    return list(dict.fromkeys((
+        *(str(pkg.parent) for pkg in _package_roots()),
+        *(p for p in sys.path if p),
+    )))
 
 
 def default_cache_root(name: str, *, env_var: str | None = None) -> Path:
@@ -368,11 +388,10 @@ def prewarm_cache(
     return str(cache_dir), prov
 
 
-def ensure_warm_cache(
+def ensure_warm_cache_with_key(
     cache_root: str | os.PathLike[str],
     *,
-    schema: str,
-    source_paths: Sequence[str | os.PathLike[str]],
+    cache_key_fn: Callable[[str | None], str],
     prewarm_module: str,
     prewarm_attr: str = 'prewarm_cache',
     label: str,
@@ -391,7 +410,7 @@ def ensure_warm_cache(
         source_identity if source_identity is not None
         else ((os.environ.get(env_source_identity) or None) if env_source_identity else None)
     )
-    cache_key = cache_generation(schema=schema, source_paths=source_paths, source_identity=resolved_source)
+    cache_key = cache_key_fn(resolved_source)
     root_path = Path(cache_root).resolve()
     cache_dir = root_path / cache_key
     if not is_safe_cache_dir(cache_dir):
@@ -400,15 +419,7 @@ def ensure_warm_cache(
     if prov_path.is_file():
         return str(cache_dir), cache_key
 
-    here = Path(__file__).resolve()
-    search_paths: list[str] = []
-    for candidate in (
-        str(here.parents[2]),
-        str(here.parents[4] / 'shared' / 'src'),
-        *(p for p in sys.path if p),
-    ):
-        if candidate not in search_paths:
-            search_paths.append(candidate)
+    search_paths = package_search_paths()
     script = (
         f'import importlib, sys\n'
         f'sys.path[:0] = {search_paths!r}\n'
@@ -423,6 +434,33 @@ def ensure_warm_cache(
         check=True,
     )
     return str(cache_dir), cache_key
+
+
+def ensure_warm_cache(
+    cache_root: str | os.PathLike[str],
+    *,
+    schema: str,
+    source_paths: Sequence[str | os.PathLike[str]],
+    prewarm_module: str,
+    prewarm_attr: str = 'prewarm_cache',
+    label: str,
+    source_identity: str | None = None,
+    env_source_identity: str | None = None,
+) -> tuple[str, str]:
+    """Select immutable ``(cache_dir, cache_key)`` under ``cache_root``; warm in isolated subprocess if absent."""
+    return ensure_warm_cache_with_key(
+        cache_root,
+        cache_key_fn=lambda src: cache_generation(
+            schema=schema,
+            source_paths=source_paths,
+            source_identity=src,
+        ),
+        prewarm_module=prewarm_module,
+        prewarm_attr=prewarm_attr,
+        label=label,
+        source_identity=source_identity,
+        env_source_identity=env_source_identity,
+    )
 
 
 def install_cached_route(

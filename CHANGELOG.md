@@ -3,6 +3,22 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev266 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev266` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
+- Packaging & Numba cache (`tectonics/src/atlas_tectonics/__init__.py`,
+  `tectonics/src/atlas_tectonics/_private/numba_cache.py`,
+  `tectonics/src/atlas_tectonics/_private/integration/geometry/compiled_leaf_jets.py`,
+  `docs/SHARED_ENGINEERING.md`, #69):
+  - Guard the sibling `shared/src` `sys.path` fallback in `atlas_tectonics/__init__.py` to `src`-layout
+    checkouts/bundles with `__file__` present so wheel installs never escape `site-packages`.
+  - Resolve protected package roots (`protected_package_roots`) and isolated child import roots
+    (`package_search_paths`) from live imported `atlas_tectonics` and `atlas_shared` (`__file__` or `__path__`
+    for namespace packages, returning empty safely for frozen modules without `__file__`/`__path__`), removing
+    ancestor-depth `shared/src` traversal.
+  - Extract `numba_cache.ensure_warm_cache_with_key` (keeping `numba_cache.ensure_warm_cache`'s required
+    `schema`/`source_paths` signature unchanged) and delegate `compiled_leaf_jets.ensure_warm_cache` to it.
+
 ## 0.1.0.dev265 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev265` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).

@@ -7,13 +7,14 @@ import importlib.util as _util
 import sys as _sys
 from pathlib import Path as _Path
 
-if _util.find_spec('atlas_shared') is None:  # checkout and desktop payload both hold shared/src beside tectonics/
-    _sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / 'shared' / 'src'))
+_file = globals().get('__file__')
+_here = _Path(_file).resolve() if _file else None
+if _here is not None and _util.find_spec('atlas_shared') is None and len(_here.parents) > 3 and _here.parents[1].name == 'src':  # checkout and desktop payload both hold shared/src beside tectonics/
+    _sys.path.insert(0, str(_here.parents[3] / 'shared' / 'src'))
 # tectonics/pyproject.toml is the one version source. A src layout (checkout, unpacked sdist, desktop
 # payload) must carry its own manifest: another installed wheel's metadata would mislabel this tree's
 # execution identity. Only an installed layout reads wheel metadata.
-_here = _Path(__file__).resolve()
-if len(_here.parents) > 2 and _here.parents[1].name == 'src':
+if _here is not None and len(_here.parents) > 2 and _here.parents[1].name == 'src':
     import tomllib as _tomllib
     _manifest = _here.parents[2] / 'pyproject.toml'
     try:
@@ -28,7 +29,7 @@ else:
     from importlib.metadata import version as _dist_version
     __version__ = _dist_version('atlas-tectonics')
     del _dist_version
-del _util, _sys, _Path, _here
+del _util, _sys, _Path, _file, _here
 
 from ._validation import TectonicsError
 from atlas_tectonics.planet.parameters import FlexureParameters, PeriodicGrid1D, ThermalParameters, PlateCoolingParameters, identity
