@@ -204,19 +204,22 @@ class EntryArithmeticTests(unittest.TestCase):
             ws.resize_before_allocation_or_after_drop = spy_resize
             ar = E.Arithmetic(ws, G, GMP, 2, 2, 1, lambda: False)
             resizes.clear()
-            small = [G.mpq(i + 1, i + 7) for i in range(20)]
+            # Sort descending by byte footprint so recycled gmpy2 buffers never grow _getter_reserved mid-loop.
+            small = sorted([G.mpq(i + 1, i + 7) for i in range(20)], key=sys.getsizeof, reverse=True)
             for q in small:
                 ar.shape(q)
             # Only the very first non-int lookup grows _getter_reserved; the next 19 do not churn WorkBudget.
             self.assertEqual(len(resizes), 1)
             first_reserved = ar._getter_reserved
             self.assertGreater(first_reserved, 0)
-            huge = G.mpq((1 << 4096) + 3, (1 << 4096) + 5)
+            # Size huge above small[0]'s footprint so recycled buffers cannot satisfy huge without resizing.
+            huge_bits = max(4096, sys.getsizeof(small[0]) * 8 + 256)
+            huge = G.mpq((1 << huge_bits) + 3, (1 << huge_bits) + 5)
             ar.shape(huge)
             self.assertEqual(len(resizes), 2)
             self.assertGreater(ar._getter_reserved, first_reserved)
             self.assertEqual(ar.getter_operations, 21)
-            self.assertGreaterEqual(ar.inspected_peak_bits, 4097)
+            self.assertGreaterEqual(ar.inspected_peak_bits, huge_bits + 1)
             # Repeated lookup of int or already-covered size triggers zero resizes.
             ar.shape(42)
             ar.shape(small[0])

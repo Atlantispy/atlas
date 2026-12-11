@@ -613,12 +613,12 @@ status `REUSE_MISS_RECOMPUTE` and the reason, and exits with code 76. The
 caller then runs this tree's producer and recomputes, and the ordinary reader
 that follows finds its paths free. Differences that would make the reuse
 unsound in any tree (a release receipt, another query-store setting, the
-override on a proof-mode producer) still refuse. The
-[case-file tests](../../tests/integration/test_reuse_previous_run_cases.py),
-[override tests](../../tests/integration/test_reuse_override_proof_r1.py) and
-[miss tests](../../tests/integration/test_reuse_miss_r1.py) check this at the
-plan, the producer check and the three reader entry points; no run has
-exercised a miss.
+override on a proof-mode producer) still refuse.
+[reuse_previous_run.py](../../src/atlas_tectonics/_private/integration/reuse_previous_run.py)
+implements this plan, identity-miss and exit-76 miss-reporting contract; the
+frozen-code reuse test files (`test_reuse_previous_run_cases.py`,
+`test_reuse_override_proof_r1.py` and `test_reuse_miss_r1.py`) were retired in
+`825db245`, and no live run has exercised a miss.
 
 An interrupted diagnostic root can reuse the component measurements SQLite has
 committed. With `takes_resumed_measurements` enabled, the chain settles the

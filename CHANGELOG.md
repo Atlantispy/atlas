@@ -3,6 +3,20 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev263 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev263` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
+- Tests (`tectonics/tests/integration/test_heat_finish_serial.py`): in
+  `EntryArithmeticTests.test_monotonic_getter_reserved_avoids_churn_and_settle_cleans_up`, sort `small` by descending
+  `sys.getsizeof` so `small[0]` claims the high-water buffer footprint across recycled `gmpy2` `mpq` objects in the
+  same worker, and size `huge` from `max(4096, sys.getsizeof(small[0]) * 8 + 256)` bits (asserting
+  `inspected_peak_bits >= huge_bits + 1`).
+- Docs (`tectonics/docs/how-it-works/03-coupling-and-reliability.md`): replace the three dead relative links to
+  retired frozen-code reuse tests (`test_reuse_previous_run_cases.py`, `test_reuse_override_proof_r1.py`,
+  `test_reuse_miss_r1.py`, removed in `825db245`) with
+  `../../src/atlas_tectonics/_private/integration/reuse_previous_run.py` and note that no live run has exercised a
+  miss.
+
 ## 0.1.0.dev262 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev262` (no `atlas-shared` change).
