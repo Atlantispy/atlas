@@ -27,11 +27,20 @@ OLD = '''\
             return (), poly
         if min(row[0] for row in rows.values()) >= 0:
             return poly, ()
+        row_bytes = 256*len(rows)+4*sum((n.bit_length()+(common*d).bit_length()+7)//8
+                                      for n, d in rows.values())
+        cache_bytes = 1024+768*sum(map(len, poly))+row_bytes
+        with arena.resource.reserve(cache_bytes, category='curved-clip-edge-cache'):
 '''
 NEW = '''\
-        rows, high, low = {}, 0, 0
-        for point, (num, den) in zip(points, _numerators(points, coeff)):
-            rows[point] = num, den
+        c0, c1, c2, c3 = coeff
+        nums, dens, high, low = [], [], 0, 0
+        for x, y, z in points:
+            dx, dy, dz = _denom(x), _denom(y), _denom(z)
+            den = _lcm(dx, dy, dz)
+            num = c0*_numer(x)*(den//dx)+c1*_numer(y)*(den//dy)+c2*_numer(z)*(den//dz)-c3*den
+            nums.append(num)
+            dens.append(den)
             if num > high:
                 high = num
             elif num < low:
@@ -40,6 +49,13 @@ NEW = '''\
             return (), poly
         if low >= 0:
             return poly, ()
+        row_bits = 0
+        for n, d in zip(nums, dens, strict=True):
+            row_bits += (n.bit_length()+(common*d).bit_length()+7)//8
+        row_bytes = 256*len(points)+4*row_bits
+        cache_bytes = 1024+768*sum(map(len, poly))+row_bytes
+        with arena.resource.reserve(cache_bytes, category='curved-clip-edge-cache'):
+            rows = {point: (n, d) for point, n, d in zip(points, nums, dens, strict=True)}
 '''
 MUTANTS = [
     ('largest never recorded', '                high = num\n', '                pass\n'),

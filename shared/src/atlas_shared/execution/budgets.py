@@ -11,9 +11,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 from __future__ import annotations
 from atlas_shared.errors import AtlasError
 from contextlib import ExitStack, contextmanager
+import functools
 import sys
 import threading
 import weakref
+
+_MISSING = object()
 
 
 class MemoryLimitError(ValueError, AtlasError):
@@ -285,6 +288,31 @@ class WorkBudget:
                 _release(charged, count)
 
 
+def _charge_node(node, count, category):
+    categories = node._categories
+    prev_cat = categories.get(category)
+    if prev_cat is not None:
+        label = category
+    elif len(categories) < 63:
+        label, prev_cat = category, 0
+    else:
+        label = 'other'
+        prev_cat = categories.get('other', 0)
+    new_used = node._used + count
+    node._used = new_used
+    if new_used > node._peak:
+        node._peak = new_used
+    new_cat = prev_cat + count
+    categories[label] = new_cat
+    category_peaks = node._category_peaks
+    prev_peak = category_peaks.get(label)
+    if prev_peak is None:
+        category_peaks[label] = new_cat if new_cat > 0 else 0
+    elif new_cat > prev_peak:
+        category_peaks[label] = new_cat
+    return (node, label)
+
+
 def _admit_budgets(count: int, *budgets: WorkBudget, category: str = 'work', _optional=False):
     """Atomically charge overlapping budgets once; no partial request charges.
 
@@ -296,57 +324,111 @@ def _admit_budgets(count: int, *budgets: WorkBudget, category: str = 'work', _op
     revoke one registered optional owner outside all locks, then retry once;
     only an unresolved shortfall counts the original refusal on every ledger.
     """
-    chains = []
-    for budget in budgets:
+    if not budgets:
+        raise ValueError("at least one budget required")
+    if len(budgets) == 1:
+        budget = budgets[0]
         scope = budget._scope
         if scope is not None:
             budget = scope.admit(budget, count, category)
-        chains.append(budget._ordered)
-    if not chains:
-        raise ValueError("at least one budget required")
-    ordered = chains[0] if len(chains) == 1 else sorted(
-        {id(node): node for chain in chains for node in chain}.values(), key=id)
+        ordered = budget._ordered
+    else:
+        seen = {}
+        for budget in budgets:
+            scope = budget._scope
+            if scope is not None:
+                budget = scope.admit(budget, count, category)
+            for node in budget._ordered:
+                seen[id(node)] = node
+        ordered = tuple(seen.values()) if len(seen) == 1 else sorted(seen.values(), key=id)
+    if len(ordered) == 1:
+        node = ordered[0]
+        attempted = False
+        while True:
+            revoker = None
+            with node._lock:
+                if (node._returned or node._ticket_returns
+                        or node._return_draining is not None
+                        or node._return_active is not None):
+                    node._settle()
+                if count > node._max_bytes - node._used:
+                    if _optional:
+                        return None
+                    if not attempted:
+                        revoker = node._revoker
+                    if revoker is None:
+                        node._refusals += 1
+                        raise MemoryLimitError("projected combined workspace exceeds memory budget")
+                else:
+                    return [_charge_node(node, count, category)]
+            # Never stop workers or wait on their owner while holding a ledger
+            # lock. A failed stop aborts here without releasing any owned charges.
+            revoker.revoke()
+            attempted = True
     attempted = False
     while True:
         revoker = None
         with _BudgetLocks(ordered):
+            shortfall = False
             for node in ordered:
-                node._settle()
-            if any(count > node._max_bytes - node._used for node in ordered):
+                if (node._returned or node._ticket_returns
+                        or node._return_draining is not None
+                        or node._return_active is not None):
+                    node._settle()
+                if count > node._max_bytes - node._used:
+                    shortfall = True
+                    if not _optional and not attempted and node._revoker is not None:
+                        revoker = node._revoker
+            if shortfall:
                 if _optional:
                     return None
-                if not attempted:
-                    for node in ordered:
-                        if count > node._max_bytes - node._used and node._revoker is not None:
-                            revoker = node._revoker
                 if revoker is None:
                     for node in ordered:
                         node._refusals += 1
                     raise MemoryLimitError("projected combined workspace exceeds memory budget")
             else:
-                charged = []
-                for node in ordered:
-                    label = category if category in node._categories or len(node._categories) < 63 else 'other'
-                    node._used += count
-                    node._peak = max(node._peak, node._used)
-                    node._categories[label] = node._categories.get(label, 0) + count
-                    node._category_peaks[label] = max(node._category_peaks.get(label, 0), node._categories[label])
-                    charged.append((node, label))
-                return charged
+                return [_charge_node(node, count, category) for node in ordered]
         # Never stop workers or wait on their owner while holding a ledger
         # lock. A failed stop aborts here without releasing any owned charges.
         revoker.revoke()
         attempted = True
 
 
-@contextmanager
+class _BudgetReservation:
+    """Lightweight single-shot reservation context manager."""
+    __slots__ = ('_count', '_budgets', '_category', '_charged', '_entered')
+
+    def __init__(self, count, budgets, category):
+        self._count = count
+        self._budgets = budgets
+        self._category = category
+        self._charged = None
+        self._entered = False
+
+    def __enter__(self):
+        if self._entered:
+            raise RuntimeError('reservation cannot be entered twice')
+        self._entered = True
+        self._charged = _admit_budgets(self._count, *self._budgets, category=self._category)
+
+    def __exit__(self, *args):
+        charged = self._charged
+        if charged is not None:
+            self._charged = None
+            _release(charged, self._count)
+        return False
+
+    def __call__(self, func):
+        @functools.wraps(func)
+        def inner(*args, **kwargs):
+            with _BudgetReservation(self._count, self._budgets, self._category):
+                return func(*args, **kwargs)
+        return inner
+
+
 def reserve_budgets(count: int, *budgets: WorkBudget, category: str = 'work'):
     """Atomically reserve related budgets; release this charge on exit."""
-    charged = _admit_budgets(count, *budgets, category=category)
-    try:
-        yield
-    finally:
-        _release(charged, count)
+    return _BudgetReservation(count, budgets, category)
 
 
 class _GrowingLease:
@@ -355,6 +437,8 @@ class _GrowingLease:
     Like _Arena/ExitStack, the ledger itself is single-owner, not concurrently
     mutated. Shared WorkBudgets retain their existing atomic admission locks.
     """
+    __slots__ = ('budgets', 'charges', 'closed')
+
     def __init__(self, *budgets):
         self.budgets, self.charges, self.closed = budgets, {}, False
 
@@ -363,29 +447,57 @@ class _GrowingLease:
 
     def add(self, count, *, category='work'):
         charged = _admit_budgets(count, *self.budgets, category=category)
+        charges = self.charges
+        if len(charged) == 1:
+            key = charged[0]
+            prior = _MISSING
+            mutated = False
+            try:
+                # A ledger-allocation exception must return just this increment,
+                # leaving the already-owned charges intact for normal unwind.
+                prior = charges.get(key, _MISSING)
+                new_val = count if prior is _MISSING else prior + count
+                charges[key] = new_val
+                mutated = True
+            except BaseException:
+                if mutated:
+                    if prior is _MISSING:
+                        charges.pop(key, None)
+                    else:
+                        charges[key] = prior
+                _release(charged, count)
+                raise
+            return
+        priors = None
+        applied = 0
         try:
-            # A ledger-allocation exception must return just this increment,
-            # leaving the already-owned charges intact for normal unwind.
-            updated = dict(self.charges)
-            for node, label in charged:
-                key = (node, label)
-                updated[key] = updated.get(key, 0)+count
+            priors = [charges.get(key, _MISSING) for key in charged]
+            values = [count if prior is _MISSING else prior + count for prior in priors]
+            for key, val in zip(charged, values, strict=True):
+                charges[key] = val
+                applied += 1
         except BaseException:
+            for i in range(applied):
+                key, prior = charged[i], priors[i]
+                if prior is _MISSING:
+                    charges.pop(key, None)
+                else:
+                    charges[key] = prior
             _release(charged, count)
             raise
-        self.charges = updated
 
     def __exit__(self, *args):
         if not self.closed:
             self.closed = True
             charged, self.charges = self.charges, {}
-            for (node, label), count in charged.items():
-                _release(((node, label),), count)
+            for key, count in charged.items():
+                _release((key,), count)
         return False
 
 
 class _GrowingPredicateLease(_GrowingLease):
     """Cumulative unit charges with the same ancestor/atomic/release policy."""
+    __slots__ = ()
     def __init__(self, *budgets):
         super().__init__(*(budget._predicate_work for budget in budgets))
 
@@ -468,6 +580,31 @@ def _release(charged, count, *, _ticket=None):
     is free, otherwise its next holder applies it before using the account. Refusal and admission stay atomic.
     """
     if _ticket is None:
+        if len(charged) == 1:
+            node, label = charged[0]
+            if node._lock.acquire(blocking=False):
+                applied = False
+                try:
+                    # Resume any interrupted _return_active transaction before mutating _used/_categories.
+                    if node._return_active is not None:
+                        node._settle()
+                    new_used = node._used - count
+                    new_cat = node._categories[label] - count
+                    node._used = new_used
+                    node._categories[label] = new_cat
+                    applied = True
+                    if (node._returned or node._ticket_returns
+                            or node._return_draining is not None):
+                        node._settle()
+                except BaseException:
+                    if not applied:
+                        node._returned.append((count, label))
+                    raise
+                finally:
+                    node._lock.release()
+            else:
+                node._returned.append((count, label))
+            return
         for node, label in charged:
             node._returned.append((count, label))
     else:

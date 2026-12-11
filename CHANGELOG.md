@@ -3,6 +3,32 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev245 - 2026-12-11
+
+- Bump `atlas-shared` to `0.1.34` (`shared/pyproject.toml`) and `atlas-tectonics` to `0.1.0.dev245` with
+  `atlas-shared[storage]==0.1.34` (`tectonics/pyproject.toml`).
+- #68 Wave 3B (`budgets.py` + `exact_gmp.py` fast paths; exact rational outputs, `WorkBudget` totals, and failure
+  tracebacks unchanged):
+  - `shared/src/atlas_shared/execution/budgets.py`: fast-path single-budget no-parent `_admit_budgets` and `_release`
+    directly under `node._lock` (sharing `_charge_node` and preserving multi-budget `_BudgetLocks` order, `_scope`,
+    and nonblocking GC finalizer queueing); replace `@contextmanager` in `reserve_budgets()` with `__slots__`
+    `_BudgetReservation` (with single-shot `__enter__` guard and `__call__` decorator support; updated
+    `partition_routing_patch._guard_charges` to read `_charged`/`_count`); update
+    `_GrowingLease.add()` in-place without `dict(self.charges)` copies while preserving atomic rollback on
+    `MemoryLimitError` and mid-write failures across existing and new keys.
+  - `tectonics/src/atlas_tectonics/integration/geometry/exact_gmp.py`: replace `@contextmanager` `_work()` with
+    `__slots__` `_Work` (`__enter__ = _work` preserving `_work` traceback locals `bits`, `pairs` via
+    `budget.reserve`); flatten `_row()`, `_cut()`, `_volume()`, and `_all_beyond`/`_all_within` (`_all_side`) to
+    avoid generator/dict allocations on non-straddling polyhedra, `face[1:] + face[:1]` per-face slicing, and
+    `O._minus` generator calls while keeping exact bit-for-bit rationals and `WorkBudget` admissions.
+  - Single-core A/B `MEASURED` medians (`814c1114` vs `HEAD`, 9 alternating trials pinned to core 0,
+    `OPENBLAS_NUM_THREADS=1`, peak RSS `76.5 -> 76.5 MB`, exact digest/stat parity):
+    `_GrowingLease.add` 100k increments `178.45 -> 73.16 ms` (`2.44x`); single-budget `reserve` 50k
+    `131.36 -> 61.81 ms` (`2.13x`); multi-budget `reserve_budgets` 20k `91.01 -> 73.58 ms` (`1.24x`);
+    `exact_gmp` clip/split/volume workload `283.57 -> 219.58 ms` (`1.29x`).
+- Tests: `tectonics/tests/integration/test_wave3b_budgets_gmp.py` and updated `NEW`/`OLD` block in
+  `tectonics/tests/integration/test_exact_clip_r4.py`.
+
 ## 0.1.0.dev244 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev244` and `atlas-shared` to `0.1.33` (`save_points.FramedLog.read(verify=)`).

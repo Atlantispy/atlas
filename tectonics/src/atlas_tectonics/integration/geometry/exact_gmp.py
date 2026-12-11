@@ -45,7 +45,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
 
-from contextlib import contextmanager, ExitStack
+from contextlib import ExitStack
 from fractions import Fraction
 from atlas_shared.exact.accounting import keep_bytes_from_payload, work_bytes
 from atlas_shared.exact.exact_arithmetic import reduced_fraction
@@ -225,9 +225,11 @@ def _row(plane):
 
     Called only inside a lease that has admitted the plane's entries.
     """
-    source = plane.source
-    common = _lcm(*(mpz(v.denominator) for v in source))
-    return tuple(mpz(v.numerator)*(common//v.denominator) for v in source), common
+    s0, s1, s2, s3 = plane.source
+    d0, d1, d2, d3 = s0.denominator, s1.denominator, s2.denominator, s3.denominator
+    common = _lcm(d0, d1, d2, d3)
+    return (mpz(s0.numerator)*(common//d0), mpz(s1.numerator)*(common//d1),
+            mpz(s2.numerator)*(common//d2), mpz(s3.numerator)*(common//d3)), common
 
 
 def _settle(point):
@@ -353,15 +355,46 @@ def _volume_exact(poly, arena):
     return _volume(poly, arena, _consume=_exact)
 
 
-@contextmanager
+class _Work:
+    """Lightweight workspace guard preserving _work(bits, pairs) traceback locals."""
+    __slots__ = ('bits', 'count', 'budget', 'pairs', '_guard')
+
+    def __init__(self, bits, count, budget, pairs=0):
+        self.bits = bits
+        self.count = count
+        self.budget = budget
+        self.pairs = pairs
+        self._guard = None
+
+    def _work(self):
+        bits, pairs = self.bits, self.pairs
+        guard = self.budget.reserve(work_bytes(bits, self.count, pairs=pairs),
+                                    category='i03-physical-volume')
+        guard.__enter__()
+        if bits > CEILING_BITS:
+            try:
+                raise V.VolumeError(
+                    'exact operands exceed the GMP route ceiling of 2**27 bits in one step; '
+                    'use ATLAS_EXACT_ARITHMETIC=python')
+            except BaseException as exc:
+                guard.__exit__(type(exc), exc, exc.__traceback__)
+                raise
+        self._guard = guard
+
+    __enter__ = _work
+
+    def __exit__(self, kind, error, traceback):
+        guard = self._guard
+        if guard is not None:
+            self._guard = None
+            return guard.__exit__(kind, error, traceback)
+        return False
+
+
 def _work(bits, count, budget, *, pairs=0):
     # integration_volume._work's allowance for the same operands. Its name and
     # the bits/pairs locals are what a failure report reads from the traceback.
-    with budget.reserve(work_bytes(bits, count, pairs=pairs), category='i03-physical-volume'):
-        if bits > CEILING_BITS:
-            raise V.VolumeError('exact operands exceed the GMP route ceiling of 2**27 bits in one step; '
-                                'use ATLAS_EXACT_ARITHMETIC=python')
-        yield
+    return _Work(bits, count, budget, pairs)
 
 
 class _Res(tuple):
@@ -666,6 +699,23 @@ def _split(poly, plane, arena):
     return _cut(poly, plane, arena, True)
 
 
+def _clean_face(ring):
+    if len(ring) < 3:
+        return None
+    prev = ring[-1]
+    unique = []
+    for p in ring:
+        if p != prev:
+            unique.append(p)
+            prev = p
+    if len(unique) >= 3:
+        u0 = unique[0]
+        for i in range(1, len(unique)-1):
+            if _noncollinear(u0, unique[i], unique[i+1]):
+                return tuple(unique)
+    return None
+
+
 def _cut(poly, plane, arena, split):
     """(outside, inside); outside is meaningful only when split."""
     if not poly:
@@ -687,9 +737,14 @@ def _cut(poly, plane, arena, split):
         # Every plane entry is an exact int/Fraction with positive denominator,
         # so common is positive. It cancels from both edge-plane distances in
         # t = na*db/(na*db-nb*da). Keep the OLD scaled-width guard below.
-        rows, high, low = {}, 0, 0
-        for point, (num, den) in zip(points, _numerators(points, coeff)):
-            rows[point] = num, den
+        c0, c1, c2, c3 = coeff
+        nums, dens, high, low = [], [], 0, 0
+        for x, y, z in points:
+            dx, dy, dz = _denom(x), _denom(y), _denom(z)
+            den = _lcm(dx, dy, dz)
+            num = c0*_numer(x)*(den//dx)+c1*_numer(y)*(den//dy)+c2*_numer(z)*(den//dz)-c3*den
+            nums.append(num)
+            dens.append(den)
             if num > high:
                 high = num
             elif num < low:
@@ -698,18 +753,30 @@ def _cut(poly, plane, arena, split):
             return (), poly
         if low >= 0:
             return poly, ()
-        row_bytes = 256*len(rows)+4*sum((n.bit_length()+(common*d).bit_length()+7)//8
-                                      for n, d in rows.values())
+        row_bits = 0
+        for n, d in zip(nums, dens, strict=True):
+            row_bits += (n.bit_length()+(common*d).bit_length()+7)//8
+        row_bytes = 256*len(points)+4*row_bits
         cache_bytes = 1024+768*sum(map(len, poly))+row_bytes
         with arena.resource.reserve(cache_bytes, category='curved-clip-edge-cache'):
+            rows = {point: (n, d) for point, n, d in zip(points, nums, dens, strict=True)}
             intersections, fresh = {}, {}
             try:
                 faces, outer, cap = [], [], set()
                 for face in poly:
-                    out, rest = [], []
-                    for a, b in zip(face, face[1:]+face[:1]):
-                        na, da = rows[a]
-                        nb, db = rows[b]
+                    n_verts = len(face)
+                    if not n_verts:
+                        continue
+                    out = []
+                    rest = [] if split else None
+                    a0 = a = face[0]
+                    na0, da0 = na, da = rows[a]
+                    for idx in range(1, n_verts+1):
+                        if idx < n_verts:
+                            b = face[idx]
+                            nb, db = rows[b]
+                        else:
+                            b, nb, db = a0, na0, da0
                         if na <= 0:
                             out.append(a)
                             if na == 0:
@@ -721,23 +788,30 @@ def _cut(poly, plane, arena, split):
                             if point is None:
                                 numerator = na*db
                                 t = mpq(numerator, numerator-nb*da)
-                                point, row = _settle(tuple(a[j]+t*(b[j]-a[j]) for j in range(3)))
+                                point, row = _settle((a[0]+t*(b[0]-a[0]), a[1]+t*(b[1]-a[1]), a[2]+t*(b[2]-a[2])))
                                 fresh[point] = row
                                 intersections[a, b] = point
                                 intersections[b, a] = point
                             out.append(point)
-                            rest.append(point)
+                            if split:
+                                rest.append(point)
                             cap.add(point)
-                    for ring, kept in ((out, faces), (rest, outer))[:1+split]:
-                        if len(ring) >= 3:
-                            unique = tuple(p for i, p in enumerate(ring) if p != ring[i-1])
-                            if len(unique) >= 3 and any(_noncollinear(unique[0], unique[i], unique[i+1])
-                                                        for i in range(1, len(unique)-1)):
-                                kept.append(unique)
-                cap = tuple(sorted(cap))
+                        a, na, da = b, nb, db
+                    cleaned = _clean_face(out)
+                    if cleaned is not None:
+                        faces.append(cleaned)
+                    if split:
+                        cleaned = _clean_face(rest)
+                        if cleaned is not None:
+                            outer.append(cleaned)
+                cap = tuple(sorted(cap)) if len(cap) >= 3 else ()
+                if split:
+                    normals = ((outer, (-c0, -c1, -c2, -c3)), (faces, coeff))
+                else:
+                    normals = ((faces, coeff),)
                 results = []
-                for kept, normal in ((outer, tuple(-c for c in coeff)), (faces, coeff))[not split:]:
-                    if len(cap) >= 3:
+                for kept, normal in normals:
+                    if cap:
                         ring = _cap_face(cap, tuple(range(len(cap))), normal, poly, fresh, arena.resource)
                         if ring is not None:
                             kept.append(tuple(cap[i] for i in ring))
@@ -783,32 +857,45 @@ def _volume(poly, arena, *, _consume=None):
     arena.work(8+4*sum(map(len, poly)))
     with _work(poly.bits, 3*len(points), arena.resource):
         _counts[_VOLUME] += 1
-        origin, six_volume = points[0], mpq(0)
+        origin, six_volume = points[0], _zero
         bits = poly.bits+len(points)*poly.info[origin][0]
         storage = 1024+512*len(points)+4*((4*bits+8*len(points)+7)//8)
         with arena.resource.reserve(storage, category='curved-volume-integer-vectors'):
+            ox, oy, oz = origin
             vectors = {}
             for point in points:
                 if point == origin:
                     continue
-                x, y, z = O._minus(point, origin)
+                x, y, z = point[0]-ox, point[1]-oy, point[2]-oz
                 dx, dy, dz = _denom(x), _denom(y), _denom(z)
                 den = _lcm(dx, dy, dz)
                 vectors[point] = (_numer(x)*(den//dx), _numer(y)*(den//dy), _numer(z)*(den//dz)), den
             for face in poly:
-                if face[0] == origin:
+                f0 = face[0]
+                if f0 == origin:
                     continue
-                a, da = vectors[face[0]]
-                for i in range(1, len(face)-1):
-                    if face[i] == origin or face[i+1] == origin:
+                n_face = len(face)
+                if n_face < 3:
+                    continue
+                a, da = vectors[f0]
+                a0, a1, a2 = a
+                b_pt = face[1]
+                b_row = None if b_pt == origin else vectors[b_pt]
+                for i in range(2, n_face):
+                    c_pt = face[i]
+                    if c_pt == origin:
+                        b_row = None
                         continue
-                    b, db = vectors[face[i]]
-                    c, dc = vectors[face[i+1]]
-                    determinant = (a[0]*(b[1]*c[2]-b[2]*c[1])
-                                   +a[1]*(b[2]*c[0]-b[0]*c[2])
-                                   +a[2]*(b[0]*c[1]-b[1]*c[0]))
-                    if determinant:
-                        six_volume += mpq(determinant, da*db*dc)
+                    c_row = vectors[c_pt]
+                    if b_row is not None:
+                        (b0, b1, b2), db = b_row
+                        (c0, c1, c2), dc = c_row
+                        determinant = (a0*(b1*c2-b2*c1)
+                                       +a1*(b2*c0-b0*c2)
+                                       +a2*(b0*c1-b1*c0))
+                        if determinant:
+                            six_volume += mpq(determinant, da*db*dc)
+                    b_row = c_row
             result = six_volume/6
             return result if _consume is None else _consume(result)
 
@@ -824,25 +911,32 @@ def _barycentre_admitted(poly, arena):
         return _barycentre(poly)
 
 
+def _all_side(plane, points, resource, poly, desired):
+    decision = _filtered_relation(plane, points, resource, desired, poly)
+    if decision is not None:
+        return decision
+    (c0, c1, c2, c3), _ = _row(plane)
+    if desired < 0:
+        c0, c1, c2, c3 = -c0, -c1, -c2, -c3
+    for x, y, z in points:
+        dx, dy, dz = _denom(x), _denom(y), _denom(z)
+        den = _lcm(dx, dy, dz)
+        if c0*_numer(x)*(den//dx)+c1*_numer(y)*(den//dy)+c2*_numer(z)*(den//dz)-c3*den < 0:
+            return False
+    return True
+
+
 def _all_beyond(plane, points, *, resource=None, poly=None):
     """Every vertex has normal.x >= limit: exact halfspace broad phase.
 
     Called under the leaf's outer lease, which admits the plane. The vertices
     are those of the already retained polyhedron, as on the reference route.
     """
-    decision = _filtered_relation(plane, points, resource, 1, poly)
-    if decision is not None:
-        return decision
-    coeff, _ = _row(plane)
-    return all(num >= 0 for num, _ in _numerators(points, coeff))
+    return _all_side(plane, points, resource, poly, 1)
 
 
 def _all_within(plane, points, *, resource=None, poly=None):
-    decision = _filtered_relation(plane, points, resource, -1, poly)
-    if decision is not None:
-        return decision
-    coeff, _ = _row(plane)
-    return all(num <= 0 for num, _ in _numerators(points, coeff))
+    return _all_side(plane, points, resource, poly, -1)
 
 
 def _series(s, width, order, shift, arena, carry=None):

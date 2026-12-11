@@ -170,9 +170,13 @@ def _plain_bytes(value):
 def _guard_charges(guard):
     """(budget, category, bytes) admitted by an entered reserve or try_reserve guard; None once it has exited.
 
-    Both are generator context managers in atlas_tectonics.resources. While one is entered, its suspended
-    generator's frame holds the admitted (budget, category) pairs and the byte count.
+    While entered, a reservation guard holds its admitted (budget, category) pairs and byte count directly on
+    ``_charged``/``_count`` (or on its suspended generator frame for ``try_reserve``).
     """
+    charged = getattr(guard, '_charged', None)
+    if charged is not None:
+        count = guard._count
+        return [(node, label, count) for node, label in charged]
     frame = getattr(getattr(guard, 'gen', None), 'gi_frame', None)
     if frame is None:
         return None
