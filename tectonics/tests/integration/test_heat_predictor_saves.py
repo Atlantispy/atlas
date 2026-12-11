@@ -86,10 +86,22 @@ class SavePoint(TestCase):
 
             def refuse():
                 raise MemoryLimitError('the meter refused')
-            other = SAVES.open_saves('call-b')
+            other, budget = SAVES.open_saves('call-b'), WorkBudget(64 << 20)
             with self.assertRaises(MemoryLimitError):
-                other.save('low', dict(low=_low()), budget=WorkBudget(64 << 20), check=refuse)
-            self.assertFalse(other._path('low').exists())                # nothing half written
+                other.save('low', dict(low=_low()), budget=budget, check=refuse)
+            with self.assertRaises(MemoryLimitError):                   # the guard inside views() stops too
+                other.save('low', lambda: refuse(), budget=budget, view_bytes=1)
+            self.assertEqual(budget.reserved_bytes, 0)
+            self.assertEqual([p.name for p in other.folder.iterdir() if 'call' not in p.name
+                              and not p.name.startswith(saves.key)], [])  # nothing half written, no temporary
+
+    def test_each_energy_is_its_own_piece(self):
+        low = _low()
+        low['energy'] = [Q(k, 3) for k in range(1, 2001)]
+        pieces = []
+        DOOR.write_view(pieces.append, low, True)
+        self.assertLess(max(map(len, pieces)), 128)      # not one ~20,000-character array
+        self.assertEqual(''.join(pieces), json.dumps(DOOR._view(low, True), sort_keys=True, separators=(',', ':')))
 
     def test_another_call_is_unfinished_and_a_committed_file_that_does_not_read_stops(self):
         with _folder():

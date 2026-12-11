@@ -11,9 +11,16 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
   guard after each chunk. In the live Root to IV1 resume test (dev246, IV1 at R = 100 m) the whole-text save of a
   454 MB LOW file held the process for about 14 s with no process-meter reading; the next reading stood 405 MB above
   its reservation (allowed 268 MB) and the heat stopped. A guard refusal during a save now stops the heat as
-  elsewhere; a refused booking or disk error is still only noted.
-- Tests: the streamed file equals the whole text at chunk sizes 1, 7 and 1 MiB; the guard runs through a save and its
-  refusal stops it with nothing written.
+  elsewhere, as does a refusal of the meter itself in a booking or in making the views; a budget's refused booking or
+  a disk error is still only noted. Energies are streamed one at a time too.
+- #91 Slice 2 fix: `predictor_saves.take` reads and decodes a saved file as one declared metered step
+  (`process_meter.burst`, as `geometry_inventory` does for its single `json.loads`), so the step's closing reading
+  brings the lease to what the process keeps. The second live resume (dev248) stopped in `prepare-issued-metric-low`:
+  after taking the 454 MB LOW file the process stood 738 MB above its last reading against 560 MB allowed (the views'
+  booking and the margin); a 1M-entry probe kept 1.9 times `held()` after a take.
+- Tests: the streamed file equals the whole text at chunk sizes 1, 7 and 1 MiB; the guard runs through a save, and
+  its refusal, or one inside making the views, stops it with nothing written and nothing left booked; each energy is
+  its own piece.
 
 ## 0.1.0.dev247 - 2026-12-11
 

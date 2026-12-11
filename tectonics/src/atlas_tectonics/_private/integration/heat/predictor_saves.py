@@ -4,18 +4,20 @@
 snapshot's content identity) in the save folder the restart selected takes the LOW and HIGH pair and runs only
 FINISH and what follows it, or takes LOW alone and runs the rest without the LOW solve. FINISH, projection and publication always run live. Each file holds the predictor fields FINISH consumes, in the
 heat door's exact encoding (door._view; floats are not saved: FINISH's other inputs are recomputed). Files sit
-beside the saved faces (functionals_parallel.FACES_VARIABLE) as plain JSON written whole (atomic_write), so a file
+beside the saved faces (functionals_parallel.FACES_VARIABLE) as plain JSON streamed to a temporary file and committed whole (atomic_write), so a file
 that exists is complete and is read back as it is, not hashed again. Resume never redoes: an absent file is
 unfinished work and is computed; a committed file that cannot be read, decoded or held within the budget stops the
 heat (recoverable: the save stays for the next resume). Without the folder or
 an identity nothing is saved or taken.
 """
+from contextlib import ExitStack
 import hashlib
 import json
 import os
 from pathlib import Path
 from time import perf_counter
 
+from atlas_shared.execution import process_meter as METER
 from atlas_shared.execution import save_points as SP
 from atlas_shared.execution.budgets import MemoryLimitError
 
@@ -59,8 +61,12 @@ ALLOWANCE an entry, and an entry takes at least 8 bytes of text."""
             SP.plain_path(path, directory=False)
         except FileNotFoundError:                           # no save: unfinished work; any other error stops
             return None
-        size = path.stat().st_size
-        with budget.reserve((DOOR.COPIES+DOOR.ALLOWANCE//8)*size, category='heat-predictor-save-read'):
+        size = (DOOR.COPIES+DOOR.ALLOWANCE//8)*path.stat().st_size
+        # One json.loads and its decoding, no safe point inside: in a metered heat a declared single step, whose
+        # closing reading brings the lease to what the process keeps (the decoded views and the parse's freed
+        # arenas stood about 1.9 times held() in the live resume test, above a booking of the views alone).
+        with (METER.burst(budget, size) if METER.active(budget) is not None
+              else budget.reserve(size, category='heat-predictor-save-read')):
             found = json.loads(path.read_bytes())
             if type(found) is not dict or found.get('schema') != SCHEMA:
                 raise ValueError(f'{path.name}: a saved predictor file of another format')
@@ -78,61 +84,58 @@ ALLOWANCE an entry, and an entry takes at least 8 bytes of text."""
     def save(self, kind, views, *, budget, view_bytes=0, check=None):
         """Write the FINISH views; ``views`` may be a callable making them, ``view_bytes`` then the bytes they take.
 
-A refused booking or a disk error is noted, never raised: the heat goes on without the save. ``check`` (the heat's
-guard) runs after every CHUNK written, so the process meter keeps reading through a long save; what it raises
-stops the heat as anywhere else."""
-        stopped = []
-        try:
-            booking = budget.reserve(view_bytes, category='heat-predictor-save-views')
-            booking.__enter__()
-        except MemoryLimitError as error:
-            self.notes.append(f'{kind}: not saved, the budget refused the booking: {error}')
-            return
-        try:
+A refused booking or a disk error is noted and the heat goes on without the save. The text is streamed a CHUNK at a
+time and ``check`` (the heat's guard) runs after each, so the process meter keeps reading through a long save; a
+refusal of the guard or of the meter itself (in a booking or in ``views``) stops the heat as anywhere else."""
+        with ExitStack() as bookings:
+            if not self._booked(bookings, kind, budget, view_bytes, 'heat-predictor-save-views'):
+                return
             views = views() if callable(views) else views
-            # Streamed a CHUNK at a time: a whole text and the body's small lists, freed at once, left their
-            # arenas resident above the returned booking, and the process meter refused the heat (aiv345-live).
-            with budget.reserve(2*CHUNK, category='heat-predictor-save-text'):
+            if not self._booked(bookings, kind, budget, 2*CHUNK, 'heat-predictor-save-text'):
+                return
+            written = [0]
+
+            def write(stream):
+                buffer = bytearray()
+
+                def put(piece):
+                    buffer.extend(piece.encode('utf-8'))
+                    if len(buffer) >= CHUNK:
+                        stream.write(buffer)
+                        written[0] += len(buffer)
+                        buffer.clear()
+                        if check is not None:
+                            check()
+                put('{"schema":'+json.dumps(SCHEMA)+',"views":{')
+                for n, name in enumerate(sorted(views)):
+                    put(('' if n == 0 else ',')+json.dumps(name)+':')
+                    DOOR.write_view(put, views[name], name == 'low')
+                put('}}')
+                if buffer:
+                    stream.write(buffer)
+                    written[0] += len(buffer)
+            try:
                 self.folder.mkdir(exist_ok=True)
                 SP.plain_path(self.folder, directory=True)      # a folder reached through a link is refused
                 began = perf_counter()
-                written = [0]
-
-                def write(stream):
-                    buffer = bytearray()
-
-                    def put(text):
-                        buffer.extend(text.encode('utf-8'))
-                        if len(buffer) >= CHUNK:
-                            stream.write(buffer)
-                            written[0] += len(buffer)
-                            buffer.clear()
-                            if check is not None:
-                                try:
-                                    check()
-                                except BaseException as error:
-                                    stopped.append(error)
-                                    raise
-                    put('{"schema":'+json.dumps(SCHEMA)+',"views":{')
-                    for n, name in enumerate(sorted(views)):
-                        put(('' if n == 0 else ',')+json.dumps(name)+':')
-                        DOOR.write_view(put, views[name], name == 'low')
-                    put('}}')
-                    stream.write(buffer)
-                    written[0] += len(buffer)
                 SP.atomic_write(self._path(kind), write, encoding=None)
-                self.cost.add(written[0], began)
-            self.written.append(kind)
+            except (OSError, SP.SavePointRefused) as error:
+                self.notes.append(f'{kind}: not saved: {type(error).__name__}: {error}')
+                return
+            self.cost.add(written[0], began)
+        self.written.append(kind)
+
+    def _booked(self, bookings, kind, budget, size, category):
+        """Whether ``bookings`` took the booking; a budget's refusal is noted, the meter's own refusal stops."""
+        try:
+            bookings.enter_context(budget.reserve(size, category=category))
         except MemoryLimitError as error:
-            if stopped:
+            meter = METER.active(budget)
+            if meter is not None and meter.failed:
                 raise
-            self.notes.append(f'{kind}: not saved, the budget refused the text: {error}')
-        except (OSError, ValueError) as error:      # ValueError: the refusal of a folder that is not plain
-            if stopped:
-                raise
-            self.notes.append(f'{kind}: not saved: {type(error).__name__}: {error}')
-        finally:
-            booking.__exit__(None, None, None)
+            self.notes.append(f'{kind}: not saved, the budget refused {category}: {error}')
+            return False
+        return True
 
     def record(self):
         return dict(key=self.key, taken=self.taken, written=self.written, notes=self.notes, **self.cost.record())

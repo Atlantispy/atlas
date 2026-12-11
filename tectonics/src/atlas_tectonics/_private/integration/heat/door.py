@@ -84,19 +84,22 @@ def _view(view, energy):
 def write_view(put, view, energy):
     """Send json.dumps(_view(view, energy), sort_keys=True, separators=(',', ':')) to ``put`` piece by piece: the
     same text, without building the view's millions of small lists at once (#91: the predictor saves)."""
-    dump = json.dumps
+    def dump(value):
+        return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
     evidence = view['evidence']
     if energy:
-        put('{"energy":['+','.join(dump(_exact(e), separators=(',', ':')) for e in view['energy'])+'],')
+        put('{"energy":[')
+        for n, e in enumerate(view['energy']):
+            put(('' if n == 0 else ',')+dump(_exact(e)))
+        put('],')
     else:
         put('{')
-    put('"evidence":{"absolute_target_decimal":'+dump(_exact(evidence['absolute_target_decimal']), separators=(',', ':'))
+    put('"evidence":{"absolute_target_decimal":'+dump(_exact(evidence['absolute_target_decimal']))
         +',"raw_outward_energy_decimal":[')
     for n, raw in enumerate(evidence['raw_outward_energy_decimal']):
         put('[' if n == 0 else ',[')
         for m, (i, middle, e) in enumerate(raw):
-            put(('' if m == 0 else ',')+dump([int(i), middle, _exact(e)], sort_keys=True, separators=(',', ':'),
-                                             allow_nan=False))
+            put(('' if m == 0 else ',')+dump([int(i), middle, _exact(e)]))
         put(']')
     put(']}}')
 
