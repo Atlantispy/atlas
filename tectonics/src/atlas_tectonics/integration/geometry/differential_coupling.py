@@ -44,7 +44,11 @@ PROPOSAL_EFFORT = _paths('attempt')
 
 
 def _issue(cls, record, resource, **objects):
-    encoded = canonical_json(record)
+    return _hold(cls, canonical_json(record), resource, **objects)
+
+
+def _hold(cls, encoded, resource, **objects):
+    """A holder of issued bytes with its retained lease: _issue, and a saved solution's restore."""
     guard = resource.reserve(8192+4*len(encoded), category='differential-coupling-receipt')
     guard.__enter__()
     try:
@@ -356,6 +360,28 @@ class PreparedDifferentialIteration:
             retry='same immutable source/audit and accepted parent; workflow CAS only, never a consumed heat token')
         return _issue(DifferentialIntervalSolution, record, self._budget, proposal=proposal,
                       trace_audit=audit, bounds=bounds, graph=graph)
+
+    def saved_certify(self, saves, proposal, bounds, settings, certify):
+        """``certify()`` of this proposal, or its saved solution: a save game of the final trace and exact
+        closure (#91 Slice 3). ``saves`` is the interval's completed-query store, or None for no saves;
+        ``settings`` names the final trace's limits. A solution certified here is saved for a restart."""
+        if not hasattr(saves, 'solution_before'):
+            return certify()
+        request = dict(iteration_id=self.iteration_id, proposal_id=proposal.proposal_id, bounds_id=bounds.bounds_id,
+                       spatial_state_id=self._spatial_state.state_id, finite_state_id=self._finite.state_id,
+                       settings=settings)
+
+        def restore(solution_json, audit_json, graph_json, graph_id):
+            from atlas_tectonics.integration.coupling import spatial_ale as A
+            graph = A._restore(A.SpatialALEGraph, graph_json, self._budget, content_id=graph_id,
+                               physical_surfaces=getattr(bounds, '_physical_surfaces', None))
+            return _hold(DifferentialIntervalSolution, solution_json, self._budget, proposal=proposal,
+                          trace_audit=T._hold_audit(audit_json, self._budget), bounds=bounds, graph=graph)
+        solution = saves.solution_before(request, self._budget, restore)
+        if solution is None:
+            solution = certify()
+            saves.solution_after(solution, self._budget)
+        return solution
 
     def close(self):
         if self._guard is not None:

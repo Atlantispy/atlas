@@ -3,6 +3,30 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev243 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev243` (`tectonics/pyproject.toml`).
+- #91 Slice 3, part 1: the final trace and exact closure are a save game. `PreparedDifferentialIteration.saved_certify`
+  certifies through the interval's completed-query store (`EndpointCheckpoints.solution_before/after`): after
+  certifying it saves an index (the solution and trace-audit records, the closed graph's size and id) and the graph's
+  bytes, index last. A restart of an interval that stopped after this stage reads them and rebuilds the solution
+  around this process's own proposal and bounds, without building the final trace (up to 2^19 leaves) or closing the
+  graph again; the aiv343 IV1 spent about 92 s here. The key is the iteration, proposal, bounds, spatial and finite
+  state ids and the trace settings under the runtime digest, which names no package version (and no ledger
+  limits), so a save survives a package change. A request with no save is unfinished work; a save that is there is
+  read as written: an index that is not of this request (its schema, binding, sizes or records), a linked file or a
+  ledger without room stops the interval rather than being redone. The writer reserves memory for the index before
+  making it, bounds it by the reader's limit, counts entries and bytes only for what it writes, and after a process stopped between the two files writes only
+  the owed index. The saves sit with the enclosure in the query store, so `keeps_enclosure` keeps or sets aside
+  both. Both joined controls take the change through one text edit (`geometry/solution_save_patch`),
+  so their derived-text digests change. The run record's `completed_queries.solution` gives the status.
+- `differential_trace._hold_audit` and `differential_coupling._hold`: holders of issued bytes, shared by the issue
+  and the restore (which so takes the saved bytes without decoding and re-encoding them).
+- Tests: `test_interval_solution_saves`, through real store opens under `PYTHONHASHSEED=0` (a restart reads the
+  saved solution with equal solution, audit and graph ids; another build resumes it; a bad index or a ledger
+  without room stops without certifying; a graph left by a stopped save is not written or counted again; another
+  proposal is unfinished work; no store certifies; an unreadable save stops; both joined controls are wired).
+
 ## 0.1.0.dev242 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev242` (`tectonics/pyproject.toml`).

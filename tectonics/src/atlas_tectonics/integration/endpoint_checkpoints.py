@@ -38,6 +38,10 @@ MAX_ENCLOSURE_INDEX = 16 << 20
 ENDPOINT_QUERY_CONTRACT = 'atlas.endpoint-query-save.v1'
 INTERFACE_QUERY_CONTRACT = 'atlas.moving-interface-save.v1'
 ENCLOSURE_SAVE_CONTRACT = 'atlas.spatial-ale-enclosure-save.v1'
+# #91 Slice 3: the certified interval solution (final trace audit and exact closure) after the enclosure. It sits
+# with the enclosure in this store, so keeps_enclosure keeps or sets aside both; its key names no package version.
+SOLUTION_SCHEMA = 'private.completed-interval-solution.v1'
+SOLUTION_SAVE_CONTRACT = 'atlas.interval-solution-save.v1'
 # The contracts whose results the builds before these keys also produced: only while a family is still at
 # this contract may a named earlier build's saves of it be read.
 LEGACY_CONTRACTS = {'query': 'atlas.endpoint-query-save.v1', 'enclosure': 'atlas.spatial-ale-enclosure-save.v1'}
@@ -159,6 +163,8 @@ class EndpointCheckpoints:
         self._held_work = 0
         # The completed enclosure of this open, if one is saved or restored: a status for the run's record.
         self.enclosure, self._enclosure = None, None
+        # The certified solution of this open, saved or restored (#91 Slice 3): a status for the run's record.
+        self.solution, self._solution = None, None
 
     def _live(self, *, strict=False):
         poll = self.cancel if strict or self._routine_poll is None else self._routine_poll
@@ -679,6 +685,93 @@ class EndpointCheckpoints:
         self.enclosure = dict(status='saved', key=key, bounds_bytes=len(encoded), stored_bytes=stored,
                               surfaces=count, work_units=work, seconds=round(perf_counter()-begun, 3),
                               cpu_seconds=round(process_time()-cpu, 3))
+
+    def _solution_paths(self, key):
+        from atlas_shared.execution import byte_frames
+        return (self.directory/(key+'.solution-index'+byte_frames.SUFFIX),
+                self.directory/(key+'.solution-graph'+byte_frames.SUFFIX))
+
+    def solution_before(self, request, budget, restore):
+        """The saved certified solution of exactly this request, else None (#91 Slice 3, a save game).
+
+        ``restore(solution_json, audit_json, graph_json, graph_id)`` issues it. The key names no package version,
+        so a save survives a package change (``keeps_enclosure`` keeps or sets it aside with the enclosure). A
+        request with no save is unfinished work and the caller certifies; a save that is there is taken as written
+        by solution_after, and one that cannot be read stops the interval rather than being redone.
+        """
+        from atlas_shared.execution import byte_frames
+        self._solution = self.solution = None
+        self._live()
+        binding, key = SP.producer_save_key(schema=SOLUTION_SCHEMA, contract=SOLUTION_SAVE_CONTRACT,
+                                            runtime_sha256=self._runtime_digest, ledger_ancestry=None, request=request)
+        index_path, graph_path = self._solution_paths(key)
+        self._solution = (binding, key, index_path, graph_path)
+        if not SP._plain_or_absent(index_path):
+            self.solution = dict(status='miss', key=key, reason='no completed save for this request')
+            return None
+        SP.plain_path(graph_path, directory=False)
+        with ExitStack() as held:
+            index = json.loads(byte_frames.read(index_path, limit=MAX_ENCLOSURE_INDEX, admit=lambda stated:
+                held.enter_context(budget.reserve(65536+4*stated, category='solution-checkpoint-index'))))
+            size = index.get('graph_bytes') if type(index) is dict else None
+            if (type(size) is not int or size <= 0 or index.get('schema') != SOLUTION_SCHEMA
+                    or index.get('binding') != binding.decode('ascii')
+                    or not all(type(index.get(name)) is str for name in ('solution', 'audit', 'graph_id'))):
+                raise CheckpointRefused('saved solution index is not of this request')
+            held.enter_context(budget.reserve(65536+2*size, category='solution-checkpoint-read'))
+            graph = byte_frames.read(graph_path, expect=size)
+            self._check()
+            result = restore(index['solution'].encode('ascii'), index['audit'].encode('ascii'), graph,
+                             index['graph_id'])
+            del graph
+        self.solution = dict(status='restored', key=key, graph_bytes=size)
+        self._solution = None
+        return result
+
+    def solution_after(self, solution, budget):
+        """Save the solution just certified for the request of solution_before. Never fails the interval: a save
+        that cannot be made is a status, and the next restart certifies again."""
+        pending, self._solution = self._solution, None
+        if pending is None:
+            return
+        from atlas_shared.execution import byte_frames
+        binding, key, index_path, graph_path = pending
+        try:
+            graph = solution.graph._json
+            if type(graph) is not bytes or not graph:
+                raise CheckpointRefused('this closed graph is not held in a form the save keeps exactly')
+            if SP._plain_or_absent(index_path):
+                raise FileExistsError(index_path.name)
+            # A graph frame already there is a process stopped between the two files: only the index is owed.
+            owed = 0 if SP._plain_or_absent(graph_path) else len(graph)
+            records = len(solution._json)+len(solution.trace_audit._json)
+            if self._entries+(2 if owed else 1) > self.max_entries:
+                raise CheckpointRefused('checkpoint disk quota exhausted')
+            self._check()
+            with ExitStack() as held:
+                # The index's JSON (escaped records: at most twice their bytes) and its frame's scratch, before
+                # the index is made.
+                held.enter_context(budget.reserve(byte_frames.scratch_bytes()+65536+6*records,
+                                                  category='solution-checkpoint-write'))
+                index = SP.canonical(dict(schema=SOLUTION_SCHEMA, binding=binding.decode('ascii'),
+                    solution=solution._json.decode('ascii'), audit=solution.trace_audit._json.decode('ascii'),
+                    graph_bytes=len(graph), graph_id=solution.graph.geometry_id))
+                if len(index) > MAX_ENCLOSURE_INDEX:
+                    raise CheckpointRefused('solution index exceeds its bound')
+                if self._used+owed+len(index) > self.max_store_bytes:
+                    raise CheckpointRefused('checkpoint disk quota exhausted')
+                if owed:
+                    self._used += byte_frames.write(graph_path, graph, digest=False)['stored_bytes']
+                    self._entries += 1
+                # The index is written last: a graph frame without it is never read as a save.
+                self._used += byte_frames.write(index_path, index, digest=False)['stored_bytes']
+                self._entries += 1
+        except CancelledError:
+            raise
+        except Exception as error:
+            self.solution = dict(status='not saved', key=key, reason='%s: %s' % (type(error).__name__, str(error)[:256]))
+            return
+        self.solution = dict(status='saved', key=key, graph_bytes=len(graph))
 
     def _read_file(self, binding, key, arena, *, binding_digest):
         # Legacy entries remain readable, even when the successor writes columns.

@@ -1103,18 +1103,22 @@ def audit_interval_solution(trace, native_faces, force_exchange, *,
             force_virtual_work_relative_residual=force['virtual_work_relative_residual'],
             velocity_replaced=False, source_heat_reapplied=False,
             scope='final actual-rate FE trace/work only; matching exact directed material/GCL closure still mandatory')
-        encoded = D._json(record)
-        guard = budget.reserve(8192+4*len(encoded), category='differential-final-trace-retained')
-        guard.__enter__()
-        try:
-            result = object.__new__(IntervalTraceAudit)
-            object.__setattr__(result, '_json', encoded)
-            object.__setattr__(result, '_resource', budget)
-            weakref.finalize(result, guard.__exit__, None, None, None)
-            return result
-        except BaseException:
-            guard.__exit__(None, None, None)
-            raise
+        return _hold_audit(D._json(record), budget)
+
+
+def _hold_audit(encoded, budget):
+    """An IntervalTraceAudit of issued bytes, with its retained lease: issue, and a saved solution's restore."""
+    guard = budget.reserve(8192+4*len(encoded), category='differential-final-trace-retained')
+    guard.__enter__()
+    try:
+        result = object.__new__(IntervalTraceAudit)
+        object.__setattr__(result, '_json', encoded)
+        object.__setattr__(result, '_resource', budget)
+        weakref.finalize(result, guard.__exit__, None, None, None)
+        return result
+    except BaseException:
+        guard.__exit__(None, None, None)
+        raise
 
 from atlas_tectonics._private.integration.geometry.partition_routing_patch import (retain_support as _retain_support,
     CompactSupport as _CompactSupport, as_native_with_record as _as_native_with_record)
