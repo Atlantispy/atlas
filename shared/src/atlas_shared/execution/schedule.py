@@ -72,16 +72,16 @@ SCALE = (0.25, 2.0)  # bounds of that rescaling
 HANDBACK_MIN_SCALE = 0.5  # hand-back floor: the class estimate is already the lower quartile
 PROBATION = 3        # finished batches before the realised saving may stop the schedule
 REPLAN = 64          # requests the parent passes before a declined plan is looked at again
-BACKOFF = 16         # a plan declined again and again is looked at this many times less often
+BACKOFF = 4          # a plan declined again and again is looked at this many times less often
 RECENT = 8           # launched batches named in the report
 OVERSHOOT = 1.25     # below its target a batch takes no request that would carry it further than this
 GROW = 2.0           # past its target a batch grows no further than this, and only while nobody would wait
 PARTIAL = 0.5        # share of the target a batch needs before it is cut while more may still be offered
 RATED = 0.1          # share of the target of class-estimated work a batch needs to rate its class estimates
 PREFERRED = 0.5      # a batch nobody waits for is started only if it brings this share of the best in sight
-DEFER = 15.0         # seconds before a first session the machine gates refused is looked for again
-DEFER_MAX = 120.0    # the interval doubles up to this
-DEFERRALS = 24       # refused first opens before the pass stops looking (about 45 minutes)
+DEFER = 5.0          # seconds before a first session the machine gates refused is looked for again
+DEFER_MAX = 30.0     # the interval doubles up to this
+DEFERRALS = 48       # refused first opens before the pass stops looking (about 23 minutes)
 LATER = object()     # what session() returns when only the machine gates refused: open again later
 _FAILED = object()   # a guarded step of the schedule's own raised, and the schedule has stopped
 
@@ -260,7 +260,9 @@ class Schedule:
     request fits the optional transport, and ``weigh(job)`` names what it
     would ship as (identity, encoded bytes) pairs, of which one batch holds
     at most ``capacity`` bytes. ``adoption`` is the share of a request's
-    exact prefix the parent still pays when a worker answers it.
+    exact prefix the parent still pays when a worker answers it; at ``0.0``
+    the parent adopts every shipped item directly, so avoided time is
+    ``expected`` (plus any unshared shortcut prefix) without ``/ s`` scaling.
     No method raises an Exception of its own: a failure here is a recorded
     reason to stop. ``advance`` and ``reached`` let through what the session
     raises, which is an unconfirmed worker shutdown and nothing else.
@@ -303,7 +305,7 @@ class Schedule:
         self._stretch, self._head = [0.0, 0.0], None
         self._plans, self._captured, self._spans, self._ready = {}, set(), {}, deque()
         self._probation_avoided = self._probation_spent = self._attributed_overhead = 0.0
-        self._sight, self._free, self._wanted = 0.0, 0, 0
+        self._sight, self._tail_sight, self._free, self._wanted = 0.0, 0.0, 0, 0
         self._again, self._declined = None, 0
         self._retry, self._deferrals = None, 0
         self.totals = dict(batches=0, jobs=0, expected_seconds=0.0, avoided_seconds=0.0, finished=0,
@@ -325,24 +327,37 @@ class Schedule:
         sight = 0.0 if found is None else found[0]
         self.ahead.append([job, prefix, None, label, exact, sight, False])
         self._sight += sight
+        if self._tail_sight is not None:
+            self._tail_sight += sight
         self._free += 1
         self.offered += 1
         if len(self.ahead) > self.totals['longest_lookahead']:
             self.totals['longest_lookahead'] = len(self.ahead)
+
+    def _tail_sight_seconds(self):
+        if self._tail_sight is None:
+            tail = 0.0
+            for entry in reversed(self.ahead):
+                if entry[2] is not None:
+                    break
+                tail += entry[5]
+            self._tail_sight = tail
+        return self._tail_sight
 
     def hungry(self):
         """Whether the router should show more: never beyond the horizon, nor beyond a round of work.
 
         A round is the target seconds for the parent and for each worker, and
         at least two unassigned requests for each of them: a request that is
-        a batch of its own must not hide the ones behind it. A plan that found
-        too little behind the parent's own stretch asks for as much again.
+        a batch of its own must not hide the ones behind it, and the tail
+        behind the last held batch keeps at least one target in sight. A plan
+        that found too little behind the parent's own stretch asks for as much again.
         """
         lanes = self.workers+1
         return (not self.closed and not self._closing and self.stopped is None
                 and len(self.ahead) < (min(self.horizon, max(self.replan, 2*lanes)) if self._paused else self.horizon)
                 and (self.offered < self._wanted or self._sight*self.scale < lanes*self.target
-                     or self._free < 2*lanes))
+                     or self._free < 2*lanes or self._tail_sight_seconds()*self.scale < self.target))
 
     def _pass_span(self, passed):
         passed['batch'] = None
@@ -375,6 +390,12 @@ class Schedule:
                 kept, self._head = False, entry
                 if self.stopped is None:
                     self._why = 'batch handed back'
+            if not self.ahead:
+                self._tail_sight = 0.0
+            elif entry[2] is not None:
+                if not ((self.live and self.live[-1]['last'] > self.position)
+                        or (self.pending and self.pending[-1][1] > self.position)):
+                    self._tail_sight = max(0.0, self._sight)
         position, self.position = self.position, self.position+1
         while self.live and self.live[0]['last'] < position:
             passed = self.live.popleft()
@@ -382,6 +403,10 @@ class Schedule:
                 # Stops a worker nobody will ask; an unconfirmed stop propagates from the session.
                 self.session.retire(passed['batch'])
             self._pass_span(passed)
+        if not self.ahead:
+            self._tail_sight = 0.0
+        elif not self.live and not self.pending:
+            self._tail_sight = max(0.0, self._sight)
         return kept
 
     def checkpoint_consumed(self):
@@ -518,7 +543,8 @@ class Schedule:
         adopted_pref = 0.0 if s is None else s*pref
         shortcut_pref = 0.0 if s is None else (1.0-s)*pref
         avoided = 0.0 if expected <= 0 else (
-            expected+pref*(1.0-self.adoption) if (s is None or given)
+            expected+shortcut_pref if self.adoption == 0.0
+            else expected+pref*(1.0-self.adoption) if (s is None or given)
             else (expected/s if s > 0 else 0.0)+pref*(1.0-self.adoption))
         return plain, exact, pref, high, expected, avoided, adopted_pref, shortcut_pref
 
@@ -723,6 +749,7 @@ class Schedule:
             if not returned:
                 self._sight -= entry[5]
                 self._free -= 1
+        self._tail_sight = None
         # live is kept in order of 'last' (a cut re-sorts it): the new batch goes after its equals, as a sort would put it.
         at = len(self.live)
         while at and self.live[at-1]['last'] > held['last']:
@@ -752,6 +779,7 @@ class Schedule:
                 )
             self.pending.extend(rows)
         if cuts:
+            self._tail_sight = None
             self.pending = deque(sorted(self.pending, key=lambda row: row[1]))
             self.live = deque(sorted(self.live, key=lambda row: row['last']))
             self._again = None
@@ -823,6 +851,7 @@ class Schedule:
         if position >= self.position and entry[2] is not None:
             entry[2], entry[6] = None, marker
             self._sight += entry[5]
+            self._tail_sight = None
             self._free += 1
 
     def _release_pending(self, session, permanent):
@@ -983,13 +1012,12 @@ class Schedule:
         if it ran everything that no batch holds yet. A window slides along
         the requests a worker may take: it grows while it can, and where it
         cannot, it is one candidate batch; then its first request is left to
-        the parent and it moves on. The first candidate behind every batch
-        still running that the parent would not wait for is started, if it
-        pays and brings at least half of what the best candidate would.
-        Otherwise the candidate that brings the parent furthest forward is,
-        if that pays; while the router still has more to show for a window
-        that is too small to judge, that second choice waits for it except
-        for wall spans that cannot grow any further.
+        the parent and it moves on. The earliest candidate that the parent would
+        not wait for is started, if it pays and brings at least half of what
+        the best candidate would. Otherwise the candidate that brings the parent
+        furthest forward is, if that pays; while the router still has more to
+        show for a window that is too small to judge, that second choice waits
+        for it except for wall spans that cannot grow any further.
         """
         session = self.session
         self._price(session)
@@ -1049,7 +1077,6 @@ class Schedule:
             # The full span is closed even without a following request. Its shorter
             # suffixes can still grow, so leave them for the next router window.
             spans.append(window.span())
-        behind = max((gate[0] for gate in gates), default=-1)
         best = short = None
         rated = []
         for span in spans:
@@ -1070,7 +1097,7 @@ class Schedule:
                 if short is None or value > short[0]:
                     short = value, count, cost
                 continue
-            if not wait and rows[start][1] > behind:
+            if not wait:
                 rated.append((value, span, finish, last))
             if best is None or value > best[0]:
                 best = value, span, finish, last
@@ -1084,7 +1111,12 @@ class Schedule:
                 chosen = best[1:]
         if chosen is not None:
             (start, count, cost, prefix, _, _, high, _), finish, last = chosen
-            return [row[0] for row in rows[start:start+count]], cost, prefix, high, finish, rows[start][1], last
+            if (self._cutoff() is not None and self._beyond() > 0
+                    and len(self.ahead) < self._full_window
+                    and cost < min(0.25*self.target, max(self.worth, 0.5))):
+                starved = True
+            else:
+                return [row[0] for row in rows[start:start+count]], cost, prefix, high, finish, rows[start][1], last
         if starved:
             # The router is asked for as much again as the lookahead holds, and at least one of its windows.
             self._wanted = self.offered+max(REPLAN, len(self.ahead))
@@ -1303,6 +1335,7 @@ class Schedule:
             self._plans.clear()
         self._captured.clear()
         self.ahead.clear()
+        self._tail_sight = 0.0
         self.live.clear()
         self.pending.clear()
         self._head = None

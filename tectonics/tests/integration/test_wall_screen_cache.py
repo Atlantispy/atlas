@@ -366,6 +366,74 @@ class WallScreenCacheTests(unittest.TestCase):
             rolling.close()
             del boxes
 
+    def test_screen_off_survives_noisy_64_window_and_disables_after_512_net_negative(self):
+        rolling, parent, components, boxes = _make_rolling_walls(self.budget)
+        try:
+            row0 = self.supports[0]
+            k0 = row0["components"][0]["logical_cell_id"]
+            self._seed_class(rolling, components, boxes, k0, row0, row0["components"][0], 2, 0, mean_s=0.01)
+            ticks = [0.0]
+            screen_calls = [0]
+
+            def fake_perf():
+                ticks[0] += 0.002
+                return ticks[0]
+
+            def fake_integrator(*args, **kwargs):
+                screen_calls[0] += 1
+                return "integrator"
+
+            with mock.patch.object(SEL, "perf_counter", side_effect=fake_perf), \
+                 mock.patch.object(D.WallParallelSession, "_screen", side_effect=fake_integrator):
+                window64 = [dict(key=k0, support=self.handles[0], axis=2, end=0, query=True) for _ in range(64)]
+                rolling.offer(window64)
+                self.assertEqual(rolling.report["screen"]["screened"], 64)
+                self.assertFalse(rolling.report["screen"]["off"])
+
+                # 447 more undecided walls (511 total < 512): still stays enabled.
+                rolling.offer(window64 * 6 + window64[:63])
+                self.assertEqual(rolling.report["screen"]["screened"], 511)
+                self.assertFalse(rolling.report["screen"]["off"])
+
+                # Crossing 512 cumulative screened walls with seconds >= saved disables screening.
+                rolling.offer(window64[:1])
+                self.assertEqual(rolling.report["screen"]["screened"], 512)
+                self.assertGreater(rolling.report["screen"]["seconds"], rolling.report["screen"]["saved"])
+                self.assertTrue(rolling.report["screen"]["off"])
+                self.assertIsNone(rolling._screen_cache[0])
+
+                calls_at_disable = screen_calls[0]
+                rolling.offer(window64[:8])
+                self.assertEqual(screen_calls[0], calls_at_disable)
+        finally:
+            rolling.close()
+            del boxes
+            gc.collect()
+
+        # Net-positive cumulative screening stays enabled past 512 screened walls.
+        rolling_pos, _, components_pos, boxes_pos = _make_rolling_walls(self.budget)
+        try:
+            row0 = self.supports[0]
+            k0 = row0["components"][0]["logical_cell_id"]
+            self._seed_class(rolling_pos, components_pos, boxes_pos, k0, row0, row0["components"][0], 2, 0, mean_s=0.5)
+            ticks = [0.0]
+
+            def fast_perf():
+                ticks[0] += 0.0005
+                return ticks[0]
+
+            with mock.patch.object(SEL, "perf_counter", side_effect=fast_perf), \
+                 mock.patch.object(D.WallParallelSession, "_screen", side_effect=lambda *a, **k: "decided"):
+                window64 = [dict(key=k0, support=self.handles[0], axis=2, end=0, query=True) for _ in range(64)]
+                rolling_pos.offer(window64 * 8)
+            self.assertEqual(rolling_pos.report["screen"]["screened"], 512)
+            self.assertGreater(rolling_pos.report["screen"]["saved"], rolling_pos.report["screen"]["seconds"])
+            self.assertFalse(rolling_pos.report["screen"]["off"])
+        finally:
+            rolling_pos.close()
+            del boxes_pos
+            gc.collect()
+
 
 if __name__ == "__main__":
     unittest.main()

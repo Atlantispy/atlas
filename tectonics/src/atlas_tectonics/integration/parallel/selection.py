@@ -515,7 +515,8 @@ class _Observer:
             recorded=self._kept, discarded=self._calls-self._kept, observer_error=self.error)
 
     def _integrator(self, measured):
-        return MOMENTS in measured
+        return MOMENTS in measured or (isinstance(measured, dict)
+                                       and measured.get('rule') == 'exact-zero-area-from-complementary-moving-cuts')
 
     def _class_token(self, key, name, other):
         return other is not None, PF.component_walls(self.components[key][1], self.boxes, self.walls)
@@ -527,6 +528,35 @@ class _Observer:
         self._exact.append((PF.exact_key(measured['support_id'], key, name, measured.get('other_support_id'),
             other, measured['max_width_m3'], measured['max_leaves']),
             [route, seconds, work, measured.get('leaves', 1)]))
+
+
+def _kept_rss(worker):
+    """Resident bytes currently held by a kept worker, live from owned processes or last reported RSS."""
+    if getattr(worker, 'exited', False) or getattr(worker, 'cancelled', False):
+        return 0
+    owned = getattr(worker, '_owned', None)
+    if owned is not None:
+        lock = getattr(worker, 'lock', None)
+        if lock is None:
+            items = tuple(owned.items())
+        else:
+            with lock:
+                items = tuple(owned.items())
+        if not items:
+            return 0
+        import psutil
+        alive = getattr(worker, '_alive', None)
+        total = 0
+        for identity, proc in items:
+            if alive is not None and not alive(identity, proc):
+                continue
+            try:
+                total += proc.memory_info().rss
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+        return total
+    rss = getattr(worker, 'rss', None)
+    return rss if type(rss) is int and rss > 0 else 0
 
 
 class _Automatic:
@@ -810,31 +840,48 @@ class _Automatic:
             # parent slept through the sample, so the core it will go on
             # using looked idle: workers need that many free cores beside it.
             logical, busy, load = machine['logical_cpus'], machine['busy_cores'], machine['load_percent']
-            free, memory = RG.free_cores(machine, cores), effective_available_memory(machine, chosen)
+            free, raw_memory = RG.free_cores(machine, cores), effective_available_memory(machine, chosen)
             one = policy.child_bytes+D.CHILD_BASELINE
-            # Free memory counts a worker at its pool's largest measured peak, at the allowance before one.
-            peak = self._times.peak((self.family, 'worker', 'peak')) or one
+            # Cold fallback bounds worker RSS above measured IV1/IV2 child peaks (175/378 MiB) without full CHILD_BASELINE.
+            peak = self._times.peak((self.family, 'worker', 'peak')) or max(
+                policy.child_bytes+(128 << 20), self._times.peak(('wall', 'worker', 'peak')) or 0)
             fixed = D.PARENT_STORAGE+PARENT_FIXED_EXTRA+256*len(nodes_for((budget,)))
             free_bytes, free_units = budget.available_bytes, budget._predicate_work.available_bytes
             shared = self.shared_session
-            if shared is not None and shared.active() and shared.budget is budget:
-                free_bytes += shared.held_bytes()
-                if free_units is not None:
-                    free_units += shared.held_units()
+            kept_rss = ()
+            if shared is not None and shared.active():
+                if getattr(shared, 'budget', None) is budget:
+                    free_bytes += shared.held_bytes()
+                    if free_units is not None:
+                        free_units += shared.held_units()
+                kept_rss = sorted((rss for rss in (_kept_rss(w) for w in (getattr(shared, 'kept', None) or ()))
+                                   if rss > 0), reverse=True)
+            parent_growth = 0
             if policy.parent_peaks is not None:
                 real_peak, logical_peak = policy.parent_peaks
                 current_rss = psutil.Process().memory_info().rss
-                memory = max(0, memory-max(0, real_peak-current_rss))
+                parent_growth = max(0, real_peak-current_rss)
                 # logical_peak (logical_budget_final.peak_reserved_bytes) is the parent interval's whole-budget peak
                 # including prior pool reservations, retained conservatively as an upper bound against root max_bytes.
                 free_bytes = min(free_bytes, max(0, _root_budget_max(budget)-logical_peak))
+            memory = max(0, raw_memory-parent_growth)
+            memory_cap = (chosen['memory_bytes']+RG.RESERVE_BYTES
+                          if chosen['mode'] != 'manual' and chosen['memory_bytes'] is not None else None)
+
+            def _memory_fits(n):
+                avail = memory
+                if kept_rss:
+                    credit = sum(min(rss, peak) for rss in kept_rss[:n])
+                    base = raw_memory+credit if memory_cap is None else min(raw_memory+credit, memory_cap)
+                    avail = max(0, base-parent_growth)
+                return avail >= n*peak+policy.ram_reserve_bytes and RG.under_guard(n, peak, avail)
+
             limits = (
                 ('cpu', dict(physical_cores=cores, logical_cpus=logical, busy_cpus=round(busy, 2),
                              free_cores=round(free, 2), idle_cores=round(cores*(1-load/100), 2)),
                  lambda n: free >= n+1, 'fewer free cores than the parent and its workers need'),
                 ('memory', dict(available_bytes=memory, per_worker_bytes=peak, reserve_bytes=policy.ram_reserve_bytes),
-                 lambda n: memory >= n*peak+policy.ram_reserve_bytes and RG.under_guard(n, peak, memory),
-                 'not enough free physical memory beside the reserve'),
+                 _memory_fits, 'not enough free physical memory beside the reserve'),
                 ('budget', dict(available_bytes=free_bytes, fixed_bytes=fixed, per_worker_bytes=one+raw_capacity(0)),
                  lambda n: fixed+n*(one+raw_capacity(0)) <= policy.budget_fraction*free_bytes,
                  'the optional envelope exceeds the allowed fraction of the available budget'),
@@ -844,6 +891,11 @@ class _Automatic:
             for name, value, fits, refusal in limits:
                 workers = RG.step_down(workers, fits)
                 if not self._gate(name, dict(value, workers=workers), workers > 0):
+                    if name == 'cpu' and not _memory_fits(1):
+                        self._gate('memory', dict(available_bytes=memory, per_worker_bytes=peak,
+                                                  reserve_bytes=policy.ram_reserve_bytes, workers=0), False)
+                        self._serial('memory', 'not enough free physical memory beside the reserve')
+                        return False
                     self._serial(name, refusal)
                     return False
             self.workers = self.decision['plan']['workers'] = workers
@@ -1541,14 +1593,15 @@ class _Rolling:
         """The schedule's first batch is worth starting: live machine gates, then the shared session.
 
         Machine gates are momentary hints (nothing is reserved), so their refusal
-        defers the open (RB.LATER) and immediately retires surplus idle workers; a
+        defers the open (RB.LATER), retiring surplus idle workers on a memory
+        refusal while keeping warm workers across transient CPU deferrals; a
         refused session or its funding still stops.
         """
         parent, policy = self.parent, self.policy
         shared = getattr(parent, 'shared_session', None)
         refusal = self._machine()
         if refusal is not None:
-            if shared is not None and shared.active():
+            if refusal[0] == 'memory' and shared is not None and shared.active():
                 shared.admit_workers(0)
             return self._refused(refusal)
         kind, width_text, batch_seconds = self._batch_spec()
@@ -1829,8 +1882,8 @@ class _RollingWalls(_Rolling):
         screen = self.report['screen']
         screen['seconds'] += window[0]
         screen['saved'] += window[1]
-        if window[0] and window[0] >= window[1]:
-            screen['off'] = True    # the screen cost this window more worker seconds than it saved
+        if not screen['off'] and screen['screened'] >= 512 and screen['seconds'] >= screen['saved']:
+            screen['off'] = True    # cumulative screening cost exceeded worker seconds saved after warm-up
             self._screen_cache[0] = None    # nothing is screened again this pass
 
     def _screen(self, schedule, job, label, window):
@@ -1977,7 +2030,7 @@ class _RollingWalls(_Rolling):
 
 class _RollingInterfaces(_Rolling):
     """The moving-interface pass. The enclosure's own observer keeps the store's clean-timing rules."""
-    family, adoption = 'interface', 0.5
+    family, adoption = 'interface', 0.0
 
     def __init__(self, parent, jobs):
         self.order, self.jobs, self.left = deque(), None, 0
@@ -2078,7 +2131,6 @@ class _RollingInterfaces(_Rolling):
         if schedule is None or jobs is None:
             return
         try:
-            prefix = self._typical_prefix()
             while schedule.hungry():
                 job = next(jobs, None)
                 if job is None:
@@ -2097,7 +2149,7 @@ class _RollingInterfaces(_Rolling):
                     if held is not None:
                         exact = (held[1], 1.25*held[1]) if held[0] == 'integrator' else (0.0, 0.0)
                 self.order.append((key, name, other))
-                schedule.offer(job, prefix, self._label(key, other is not None), exact)
+                schedule.offer(job, 0.0, self._label(key, other is not None), exact)
         except Exception as error:
             schedule._stop('schedule error', _text(error))
 

@@ -63,9 +63,14 @@ class EndpointLookahead(unittest.TestCase):
         self.assertEqual(_pass([(1, 8.0)] * 64)[0], [6])
         # Four deferred first opens with a 64-job horizon, and a second class learned while the
         # fourth waits: the due retry reads unread supports again and tries its open.
-        opened, ae = _pass([(1, 2.5)] * 70 + [(2, 2.0)] * 200, defer=4, batch_jobs=64, horizon=64)
-        self.assertEqual(opened, [6, 12, 24, 48, 103])
-        self.assertIsNone(ae.schedule.stopped)
+        with mock.patch.object(SEL.RB, "DEFER", 15.0), mock.patch.object(SEL.RB, "DEFER_MAX", 120.0):
+            opened, ae = _pass([(1, 2.5)] * 70 + [(2, 2.0)] * 200, defer=4, batch_jobs=64, horizon=64)
+            self.assertEqual(opened, [6, 12, 24, 48, 103])
+            self.assertIsNone(ae.schedule.stopped)
+        # Default DEFER=5.0, DEFER_MAX=30.0 schedule retries at +5, +10, +20, then +30 s once class 2 wakes at 65.
+        opened_default, ae_default = _pass([(1, 1.0)] * 60 + [(2, 1.0)] * 200, defer=4, batch_jobs=64, horizon=64)
+        self.assertEqual(opened_default, [6, 11, 21, 66, 96])
+        self.assertIsNone(ae_default.schedule.stopped)
 
     def test_classes_learned_below_threshold_read_one_horizon(self):
         # 0.01 s jobs never reach 120 s; classes keep crossing minimum_samples after the

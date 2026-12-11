@@ -6,14 +6,18 @@ import unittest
 from unittest.mock import patch
 
 from atlas_shared.execution.schedule import Schedule
+from atlas_shared.execution import budgets as BUDGETS
+from atlas_shared.execution import schedule as RB
+from atlas_shared.execution.owner import RevocableOwner
 from atlas_shared.machine import resources_monitor as MON
 from atlas_tectonics.integration import resources as R
-from atlas_shared.execution import budgets as BUDGETS
+from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.parallel import dispatch as D
+from atlas_tectonics.integration.parallel import profile as PF
+from atlas_tectonics.integration.parallel import selection as SEL
 from atlas_tectonics.integration.parallel.binding import OwnedBatchDispatch, VOLUME_SCHEMA
 from atlas_tectonics.integration.parallel.initial_parallel import InitialParallelSession
-from atlas_shared.execution.owner import RevocableOwner
-from atlas_tectonics.integration.parallel.results import FitWitness, SlotLease
+from atlas_tectonics.integration.parallel.results import FitWitness, SlotLease, raw_capacity
 
 
 def _schedule():
@@ -633,6 +637,399 @@ class EndpointVolumeScheduleTests(unittest.TestCase):
             sess.kept.clear()
             sess.batches.clear()
             sess.close()
+
+
+class ColdPlannerTests(unittest.TestCase):
+    def setUp(self):
+        MON._run.clear()
+        MON._unsaved.clear()
+        self._saved_stored = MON._stored
+        MON._stored = {}
+
+    def tearDown(self):
+        MON._run.clear()
+        MON._unsaved.clear()
+        MON._stored = self._saved_stored
+
+    def _machine(self, available_bytes, *, physical_cores=8, busy_cores=0.0):
+        return {
+            'physical_cores': physical_cores,
+            'logical_cpus': physical_cores,
+            'load_percent': 0.0,
+            'busy_cores': busy_cores,
+            'available_bytes': available_bytes,
+            'total_bytes': max(available_bytes, 16 << 30),
+        }
+
+    def test_cold_peak_kept_rss_credit_oom_guards_and_cpu_non_kill(self):
+        import psutil
+        budget = BUDGETS.WorkBudget(16 << 30, max_predicate_work_units=1 << 40)
+        policy = SEL.InterfaceParallelPolicy(
+            mode='auto', workers=4, child_bytes=320 << 20, ram_reserve_bytes=2 << 30,
+        )
+        # Cold fallback is 448 MiB (320 + 128 MiB), while budget gate keeps one = 320 + 496 MiB.
+        # Under 4000 MiB free: 2 workers fit at 448 MiB (under_guard: 2*450 = 900 <= 4000 - 3072 = 928),
+        # whereas old 816 MiB fallback would admit at most 1 worker (2*818 = 1636 > 928).
+        probe = SEL._Automatic()
+        probe.policy, probe.budget, probe.workers = policy, budget, 2
+        with patch.object(MON, 'reading', return_value=self._machine(4000 << 20)):
+            self.assertTrue(probe._resources())
+        self.assertEqual(probe.workers, 2)
+        mem_gate = next(g for g in probe.decision['gates'] if g['gate'] == 'memory')
+        bud_gate = next(g for g in probe.decision['gates'] if g['gate'] == 'budget')
+        self.assertEqual(mem_gate['value']['per_worker_bytes'], (320 + 128) << 20)
+        self.assertEqual(bud_gate['value']['per_worker_bytes'], (320 << 20) + D.CHILD_BASELINE + raw_capacity(0))
+
+        # Cold interface peak uses max(child_bytes + 128 MiB, wall peak).
+        probe_wall = SEL._Automatic()
+        probe_wall.policy, probe_wall.budget, probe_wall.workers = policy, budget, 2
+        probe_wall._times.add(('wall', 'worker', 'peak'), 460 << 20)
+        with patch.object(MON, 'reading', return_value=self._machine(4500 << 20)):
+            self.assertTrue(probe_wall._resources())
+        mem_gate_wall = next(g for g in probe_wall.decision['gates'] if g['gate'] == 'memory')
+        self.assertEqual(mem_gate_wall['value']['per_worker_bytes'], 460 << 20)
+
+        # Already-resident shared.kept RSS (per-worker clamped at peak) unlocks
+        # 2 warm workers at 3450 MiB (3450 + 600 = 4050 >= 3972), while 3 workers step down (4150 < 4422).
+        shared = SimpleNamespace(
+            active=lambda: True, budget=budget, held_bytes=lambda: 0, held_units=lambda: 0,
+            kept=[SimpleNamespace(rss=300 << 20), SimpleNamespace(rss=100 << 20), SimpleNamespace(rss=300 << 20)],
+        )
+        probe_kept = SEL._Automatic()
+        probe_kept.policy, probe_kept.budget, probe_kept.workers = policy, budget, 3
+        probe_kept._times.add(('wall', 'worker', 'peak'), 300 << 20)
+        probe_kept.shared_session = shared
+        with patch.object(MON, 'reading', return_value=self._machine(3450 << 20)):
+            self.assertTrue(probe_kept._resources())
+        self.assertEqual(probe_kept.workers, 2)
+
+        # Live _owned processes take live RSS and ignore dead entries (never trusting stale .rss).
+        live_worker = SimpleNamespace(
+            rss=50 << 20,
+            _owned={(1, 1.0): SimpleNamespace(memory_info=lambda: SimpleNamespace(rss=300 << 20)),
+                    (2, 1.0): SimpleNamespace(memory_info=lambda: SimpleNamespace(rss=900 << 20))},
+            _alive=lambda ident, proc: ident[0] == 1,
+        )
+        dead_worker = SimpleNamespace(
+            rss=300 << 20,
+            _owned={(3, 1.0): SimpleNamespace(memory_info=lambda: SimpleNamespace(rss=300 << 20))},
+            _alive=lambda ident, proc: False,
+        )
+        self.assertEqual(SEL._kept_rss(live_worker), 300 << 20)
+        self.assertEqual(SEL._kept_rss(dead_worker), 0)
+
+        # OOM guards: credit is capped at n*peak (a 900 MiB worker cannot subsidize RESERVE/FLOOR/LAUNCHER),
+        # and parent_peaks further growth still constrains avail before clamping at zero.
+        fake_proc = SimpleNamespace(memory_info=lambda: SimpleNamespace(rss=1000 << 20))
+        oom_policy = SEL.InterfaceParallelPolicy(
+            mode='auto', workers=2, child_bytes=320 << 20, ram_reserve_bytes=2 << 30,
+            parent_peaks=(2000 << 20, 0),
+        )
+        oom_shared = SimpleNamespace(
+            active=lambda: True, budget=budget, held_bytes=lambda: 0, held_units=lambda: 0,
+            kept=[SimpleNamespace(rss=900 << 20)],
+        )
+        probe_oom = SEL._Automatic()
+        probe_oom.policy, probe_oom.budget, probe_oom.workers = oom_policy, budget, 1
+        probe_oom.shared_session = oom_shared
+        with patch.object(psutil, 'Process', return_value=fake_proc), \
+             patch.object(MON, 'reading', return_value=self._machine(3700 << 20)):
+            # raw=3700 + min(384, 900)=4084 - parent_growth(1000)=3084 -> under_guard(1, 384, 3084): 386 > 12 -> False!
+            self.assertFalse(probe_oom._resources())
+
+        # _Rolling._open keeps warm workers across 'cpu' deferrals and only admits 0 on 'memory'.
+        store = PF.open_store(None)[0]
+        code = 'b' * 64
+        record = PF.current_binding(budget, code=code, family='interface')
+        admit_calls = []
+        warm_shared = SimpleNamespace(
+            active=lambda: True, admit_workers=lambda n: admit_calls.append(n),
+        )
+        parent = SimpleNamespace(
+            policy=SEL.InterfaceParallelPolicy(mode='auto', workers=2, batch_seconds=10.0, horizon=64, batch_jobs=8),
+            budget=budget, store=store, code=code, leaves=8, bucket=0, width_text='0x1',
+            admitted=True, observer=SimpleNamespace(instrumented=False, session=None),
+            decision={'binding': dict(record, timing_changed=False), 'reason': None},
+            shared_session=warm_shared,
+        )
+        rolling = SEL._Rolling(parent)
+        rolling.family = 'interface'
+        with patch.object(rolling, '_machine', return_value=('cpu', 'busy')):
+            self.assertIs(rolling._open(), RB.LATER)
+        self.assertEqual(admit_calls, [])
+        with patch.object(rolling, '_machine', return_value=('memory', 'tight')):
+            self.assertIs(rolling._open(), RB.LATER)
+        self.assertEqual(admit_calls, [0])
+
+    def test_complementary_cut_integrator_and_zero_adoption_pricing(self):
+        observer = SEL._Observer(8, 0, 16)
+        self.assertTrue(observer._integrator({'rule': 'exact-zero-area-from-complementary-moving-cuts'}))
+        self.assertTrue(observer._integrator({'moving_interface_moments': {}}))
+        self.assertFalse(observer._integrator({'rule': 'exact-zero-area-from-actual-halfspace-pair'}))
+        self.assertFalse(observer._integrator({'rule': 'exact-zero-relative-flux-on-material-transported-plane'}))
+
+        # End-to-end through _Observer.interface -> recorded as integrator, not shortcut.
+        budget = BUDGETS.WorkBudget(64 << 20, max_predicate_work_units=1 << 30)
+        box = V.CartesianCell((0, 0, 0), (1, 1, 1), budget=budget)
+        observer.lookahead({'c0': (None, {'voxel_index': [0, 0, 0]}, None)}, {(0, 0, 0): box})
+        observer.begin_interface()
+        observer.interface('c0', 'f0', None, {
+            'support_id': 's0', 'max_width_m3': ['0x1', '0x1'], 'max_leaves': 8, 'leaves': 1,
+            'work_units': 256, 'rule': 'exact-zero-area-from-complementary-moving-cuts',
+        }, 1.25)
+        self.assertIsNone(observer.error)
+        observed, _ = observer.collect()
+        cls_row = next(iter(observed['classes'].values()))
+        self.assertEqual(cls_row['integrator'], 1)
+        self.assertEqual(cls_row['shortcut'], 0)
+
+        # _RollingInterfaces offers 0.0 prefix and adoption == 0.0.
+        self.assertEqual(SEL._RollingInterfaces.adoption, 0.0)
+        store = PF.open_store(None)[0]
+        code = 'c' * 64
+        record = PF.current_binding(budget, code=code, family='interface')
+        parent = SimpleNamespace(
+            policy=SEL.InterfaceParallelPolicy(mode='auto', workers=2, batch_seconds=10.0, batch_jobs=8, horizon=64),
+            budget=budget, store=store, code=code, leaves=8, bucket=0, width_text='0x1',
+            admitted=True,
+            observer=SimpleNamespace(instrumented=False, session=None,
+                                     components={'c0': (None, {'voxel_index': [0, 0, 0]}, None)},
+                                     boxes={(0, 0, 0): box}),
+            decision={'binding': dict(record, timing_changed=False), 'reason': None},
+        )
+        jobs = [(SimpleNamespace(support_id='s0'), 'c0', 'f0', {})]
+        rolling_if = SEL._RollingInterfaces(parent, lambda: iter(jobs))
+        rolling_if.prefix = [10, 5.0]  # _typical_prefix() is 0.5, yet offers 0.0
+        rolling_if.jobs = iter(jobs)
+        rolling_if.left = 1
+        rolling_if.schedule.ahead.clear()
+        rolling_if._fill()
+        self.assertEqual(rolling_if.schedule.ahead[-1][1], 0.0)
+
+        # Schedule._price_member: adoption == 0.0 never divides expected by s.
+        sched_zero = RB.Schedule(
+            session=None, estimate=lambda label: (0.05, 1.0), beyond=lambda: 0,
+            workers=2, batch_seconds=10.0, batch_jobs=100, horizon=256,
+            minimum_seconds=0.1, benefit_ratio=1.0, timeout_seconds=60.0,
+            adoption=0.0, share=lambda label: 0.05,
+        )
+        sched_zero.offer('j0', 0.0, 'mixed')
+        priced = sched_zero._price_member(sched_zero.ahead[0])
+        self.assertAlmostEqual(priced[5], 0.05)  # not 0.05 / 0.05 = 1.0
+        sched_zero.offer('j1', 0.4, 'mixed-pref')
+        priced_pref = sched_zero._price_member(sched_zero.ahead[1])
+        self.assertAlmostEqual(priced_pref[5], 0.05 + 0.95 * 0.4)
+        # Positive adoption (e.g. walls at 1.0) still divides expected by s.
+        sched_wall = RB.Schedule(
+            session=None, estimate=lambda label: (0.5, 1.0), beyond=lambda: 0,
+            workers=2, batch_seconds=10.0, batch_jobs=100, horizon=256,
+            minimum_seconds=0.1, benefit_ratio=1.0, timeout_seconds=60.0,
+            adoption=1.0, share=lambda label: 0.25,
+        )
+        sched_wall.offer('w0', 0.4, 'wall-cls')
+        self.assertAlmostEqual(sched_wall._price_member(sched_wall.ahead[0])[5], 2.0)
+
+    def test_hungry_tail_sight_forward_span_packing_and_micro_batch_deferral(self):
+        # 1. hungry() keeps filling when tail behind last held batch has < target sight.
+        sched_h = RB.Schedule(
+            session=None, estimate=lambda label: (1.0, 1.25), beyond=lambda: 0,
+            workers=2, batch_seconds=10.0, batch_jobs=8, horizon=256,
+            minimum_seconds=0.1, benefit_ratio=1.0, timeout_seconds=60.0,
+        )
+        for i in range(44):
+            sched_h.offer(('job', i), 0.0, 'cls')
+        held_members = [sched_h.ahead[i] for i in range(35, 40)]
+        sched_h._launched({'index': 0}, held_members, 5.0, 0.0, 5.0, 35, 39, 60.0)
+        # Front has 35 s >= lanes*target (30 s) and _free = 39 >= 2*lanes (6), but tail has only 4 s < 10 s.
+        self.assertTrue(sched_h.hungry())
+        for i in range(44, 50):
+            sched_h.offer(('job', i), 0.0, 'cls')
+        self.assertFalse(sched_h.hungry())
+        for _ in range(40):
+            sched_h.reached()
+        self.assertAlmostEqual(sched_h._tail_sight_seconds(), 10.0)
+
+        # 2. Earliest zero-wait span packs forward even when a held batch sits behind it.
+        now = [0.0]
+        sess = _HandbackSession(workers=2, batch_seconds=10.0)
+        sched_f = RB.Schedule(
+            session=lambda: sess, estimate=lambda label: (1.0, 1.25), beyond=lambda: 0,
+            workers=2, batch_seconds=10.0, batch_jobs=10, horizon=256,
+            minimum_seconds=0.1, benefit_ratio=1.0, timeout_seconds=60.0,
+            cutoff_seconds=10.0, clock=lambda: now[0],
+        )
+        sched_f.session = sess
+        # 10s of earlier work (0..9), 10s zero-wait batch candidate (10..19), more work (20..34),
+        # running batch B0 at 35..44 (finish 20.0 <= reached 35.0), and tail batch candidate (45..54).
+        for i in range(55):
+            sched_f.offer(('job', i), 0.0, 'cls')
+        b0 = sess.launch([('job', i) for i in range(35, 45)], 60.0)
+        sched_f._launched(b0, [sched_f.ahead[i] for i in range(35, 45)], 10.0, 0.0, 20.0, 35, 44, 60.0)
+        chosen = sched_f._choose(0.0, 10)
+        self.assertIsNotNone(chosen)
+        self.assertEqual((chosen[5], chosen[6]), (10, 19))
+
+        # Negative control: if B0 finishes late (estimate=40.0 > reached=35.0), span 10..19 is blocked by gates.
+        sched_f._spans[b0['index']]['estimate'] = 40.0
+        sched_f.live[0]['estimate'] = 40.0
+        chosen_blocked = sched_f._choose(0.0, 10)
+        self.assertIsNotNone(chosen_blocked)
+        self.assertGreater(chosen_blocked[5], 44)
+
+        # 3. Micro-batch deferral when cutoff is set, beyond > 0, and len(ahead) < _full_window.
+        beyond = [500]
+        sess_m = _HandbackSession(workers=2, batch_seconds=10.0)
+        sched_m = RB.Schedule(
+            session=lambda: sess_m, estimate=lambda label: (0.2, 0.25), beyond=lambda: beyond[0],
+            workers=2, batch_seconds=10.0, batch_jobs=8, horizon=256,
+            minimum_seconds=0.0, benefit_ratio=1.0, timeout_seconds=60.0,
+            cutoff_seconds=10.0,
+        )
+        sched_m.session = sess_m
+        for i in range(5):
+            sched_m.offer(('job', i), 0.0, 'cls')
+        # Simulate a held batch blocking positions 1..4 so only a 1-job 0.2s span precedes it.
+        b_m = sess_m.launch([('job', i) for i in range(1, 5)], 60.0)
+        sched_m._launched(b_m, [sched_m.ahead[i] for i in range(1, 5)], 0.8, 0.0, 0.8, 1, 4, 60.0)
+        self.assertIsNone(sched_m._choose(0.0, 8))
+        self.assertEqual(sched_m.reason, 'lookahead still growing')
+        # At end of pass (_beyond == 0), the small remaining batch is no longer deferred.
+        beyond[0] = 0
+        chosen_end = sched_m._choose(0.0, 8)
+        self.assertIsNotNone(chosen_end)
+        self.assertEqual((chosen_end[5], chosen_end[6]), (0, 0))
+
+    def test_kept_rss_per_worker_cap_and_child_lifecycle(self):
+        budget = BUDGETS.WorkBudget(16 << 30, max_predicate_work_units=1 << 40)
+        policy = SEL.InterfaceParallelPolicy(
+            mode='auto', workers=2, child_bytes=320 << 20, ram_reserve_bytes=2 << 30,
+        )
+        shared = SimpleNamespace(
+            active=lambda: True, budget=budget, held_bytes=lambda: 0, held_units=lambda: 0,
+            kept=[SimpleNamespace(rss=700 << 20)],
+        )
+        probe = SEL._Automatic()
+        probe.policy, probe.budget, probe.workers = policy, budget, 2
+        probe.shared_session = shared
+        with patch.object(MON, 'reading', return_value=self._machine(3400 << 20)):
+            self.assertTrue(probe._resources())
+        # One 700 MiB kept worker credits at most 1*peak (448 MiB), not 700 MiB:
+        # 3400 + 448 = 3848 MiB fits 1 worker (3522 MiB) but cannot admit 2 (3972 MiB).
+        self.assertEqual(probe.workers, 1)
+        mem_gate = next(g for g in probe.decision['gates'] if g['gate'] == 'memory')
+        self.assertEqual(mem_gate['value']['per_worker_bytes'], 448 << 20)
+
+        exited_child = SimpleNamespace(rss=300 << 20, exited=True, cancelled=False)
+        cancelled_child = SimpleNamespace(rss=300 << 20, exited=False, cancelled=True)
+        empty_owned_child = SimpleNamespace(rss=300 << 20, exited=False, cancelled=False, _owned={})
+        simple_mock = SimpleNamespace(rss=300 << 20)
+        self.assertEqual(SEL._kept_rss(exited_child), 0)
+        self.assertEqual(SEL._kept_rss(cancelled_child), 0)
+        self.assertEqual(SEL._kept_rss(empty_owned_child), 0)
+        self.assertEqual(SEL._kept_rss(simple_mock), 300 << 20)
+
+        observer = SEL._Observer(8, 0, 16)
+        self.assertFalse(observer._integrator(('exact-zero-area-from-complementary-moving-cuts',)))
+
+    def test_cut_handback_with_holes_preserves_tail_sight(self):
+        sess = _HandbackSession(workers=2, batch_seconds=20.0)
+        sched = RB.Schedule(
+            session=lambda: sess,
+            estimate=lambda label: (50.0, 62.5) if label == 'hole' else (1.0, 1.25),
+            beyond=lambda: 0,
+            workers=2,
+            batch_seconds=20.0,
+            batch_jobs=8,
+            horizon=64,
+            minimum_seconds=0.1,
+            benefit_ratio=1.0,
+            timeout_seconds=60.0,
+            cutoff_seconds=20.0,
+        )
+        sched.session = sess
+        for job, label in (('j0', 'cls'), ('j1', 'cls'), ('j2', 'cls'),
+                           ('j3', 'hole'), ('j4', 'cls'), ('j5', 'cls')):
+            sched.offer(job, 0.0, label)
+        batch = sess.launch(['j0', 'j4'], 60.0)
+        sched._launched(
+            batch, [sched.ahead[0], sched.ahead[4]], 2.0, 0.0, 2.0, 0, 4, 60.0,
+            positions=[0, 4],
+        )
+        self.assertAlmostEqual(sched._tail_sight_seconds(), 1.0)
+
+        # Cut after j0: held['last'] drops to 0 while j4 remains in self.pending ahead of j5.
+        sess.receive(batch, body_seconds=1.0, cut_at=1)
+        sched._cuts(sess)
+        self.assertEqual(len(sched.pending), 1)
+        self.assertAlmostEqual(sched._tail_sight_seconds(), 1.0)
+
+        # Consume j0 (pos 0), then j1 (pos 1): live empties after pos 1 while j4 is still pending.
+        self.assertFalse(sched.reached())
+        self.assertAlmostEqual(sched._tail_sight_seconds(), 1.0)
+        self.assertTrue(sched.reached())
+        self.assertFalse(sched.live)
+        self.assertEqual(len(sched.pending), 1)
+
+        # Reaching hole j2 (pos 2) must not reset _tail_sight to self._sight (51.0).
+        self.assertTrue(sched.reached())
+        self.assertAlmostEqual(sched._tail_sight, 1.0)
+        self.assertAlmostEqual(sched._tail_sight_seconds(), 1.0)
+
+    def test_combined_cpu_and_memory_refusal_retires_kept_workers(self):
+        # When both CPU and physical memory fail on the same sample, _resources reports 'memory'
+        # so _Rolling._open retires idle kept workers instead of masking RAM pressure behind 'cpu'.
+        budget = BUDGETS.WorkBudget(16 << 30, max_predicate_work_units=1 << 40)
+        policy = SEL.InterfaceParallelPolicy(mode='auto', workers=4, child_bytes=320 << 20, ram_reserve_bytes=2 << 30)
+        shared = SimpleNamespace(
+            active=lambda: True, budget=budget, held_bytes=lambda: 0, held_units=lambda: 0,
+            kept=[SimpleNamespace(rss=200 << 20)],
+        )
+        probe = SEL._Automatic()
+        probe.policy, probe.budget, probe.workers = policy, budget, 4
+        probe.shared_session = shared
+        with patch.object(MON, 'reading', return_value={
+            'physical_cores': 8, 'logical_cpus': 16, 'busy_cores': 7.8, 'load_percent': 97.5,
+            'available_bytes': 1 << 30, 'total_bytes': 32 << 30,
+        }):
+            ok = probe._resources(retry_sample=False)
+        self.assertFalse(ok)
+        self.assertEqual(probe.decision['gates'][-1]['gate'], 'memory')
+        self.assertIn('memory', probe.decision['reason'])
+
+    def test_reached_across_held_batch_keeps_tail_sight_cached_and_adoption_zero_declines(self):
+        # Consuming front members of a held batch while later held members remain leaves _tail_sight cached (not None).
+        sched = RB.Schedule(
+            session=None, estimate=lambda label: (1.0, 1.25), beyond=lambda: 0,
+            workers=2, batch_seconds=10.0, batch_jobs=8, horizon=64,
+            minimum_seconds=0.1, benefit_ratio=1.0, timeout_seconds=60.0,
+        )
+        for i in range(6):
+            sched.offer(('j', i), 0.0, 'cls')
+        sched._launched({'index': 0}, [sched.ahead[0], sched.ahead[1], sched.ahead[2]], 3.0, 0.0, 3.0, 0, 2, 60.0)
+        self.assertAlmostEqual(sched._tail_sight_seconds(), 3.0)
+        self.assertFalse(sched.reached())  # pos 0 (held; pos 1,2 still held)
+        self.assertIsNotNone(sched._tail_sight)
+        self.assertAlmostEqual(sched._tail_sight, 3.0)
+        self.assertFalse(sched.reached())  # pos 1 (held; pos 2 still held)
+        self.assertAlmostEqual(sched._tail_sight, 3.0)
+        self.assertFalse(sched.reached())  # pos 2 (last held -> tail becomes remaining unheld _sight)
+        self.assertAlmostEqual(sched._tail_sight, 3.0)
+        self.assertTrue(sched.reached())   # pos 3 (first unheld pop after last held -> retires batch & syncs tail)
+        self.assertAlmostEqual(sched._tail_sight, 2.0)
+        self.assertAlmostEqual(sched._tail_sight_seconds(), 2.0)
+
+        # adoption == 0.0: parent adopts 100% of every shipped item so avoided = expected (not expected/s),
+        # preventing a low-share class with tiny expected work from over-inflating avoided and starting a losing batch.
+        sched_low = RB.Schedule(
+            session=None, estimate=lambda label: (0.05, 1.0), beyond=lambda: 0,
+            workers=2, batch_seconds=10.0, batch_jobs=8, horizon=64,
+            minimum_seconds=0.1, benefit_ratio=2.0, timeout_seconds=60.0,
+            adoption=0.0, share=lambda label: 0.01,
+        )
+        for i in range(4):
+            sched_low.offer(('m', i), 0.0, 'tiny-share')
+        # With expected=0.05 and s=0.01: avoided is 0.05 (not 5.0), so 4 items give 0.20s avoided vs overhead -> declined.
+        self.assertAlmostEqual(sched_low._price_member(sched_low.ahead[0])[5], 0.05)
 
 
 if __name__ == '__main__':
