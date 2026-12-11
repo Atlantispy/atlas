@@ -76,6 +76,22 @@ class Growth:
         return self.operand_bits+sum(self.expression_integer_bits)+self.result.bits
 
 
+def growth_bits(operation, a, b, c, d):
+    """Return ``(numerator_bits, denominator_bits, widths)`` for one exact operation."""
+    if operation in ('add', 'subtract'):
+        ad, cb = _product_bits(a, d), _product_bits(c, b)
+        n = (ad if ad > cb else cb)+(1 if ad and cb else 0)
+        denominator = b+d
+        return n, denominator, (ad, cb, n, denominator)
+    if operation == 'multiply':
+        n, denominator = _product_bits(a, c), b+d
+        return n, denominator, (n, denominator)
+    if operation == 'divide':
+        n, denominator = _product_bits(a, d), b+c
+        return n, denominator, (n, denominator)
+    raise ValueError('operation must be add, subtract, multiply or divide')
+
+
 def operation_growth(operation, left, right, *, divisor_is_nonzero=False):
     """Advance exact growth for a/b +/- c/d, products, or nonzero divisors.
 
@@ -86,21 +102,9 @@ def operation_growth(operation, left, right, *, divisor_is_nonzero=False):
     Shapes can be upper bounds, so a positive bit bound alone does not establish
     a nonzero divisor. Division requires the caller's separate nonzero check.
     """
-    a, b = left.numerator_bits, left.denominator_bits
-    c, d = right.numerator_bits, right.denominator_bits
-    if operation in ('add', 'subtract'):
-        ad, cb = _product_bits(a, d), _product_bits(c, b)
-        n = max(ad, cb)+(1 if ad and cb else 0)
-        denominator = b+d
-        widths = (ad, cb, n, denominator)
-    elif operation == 'multiply':
-        n, denominator = _product_bits(a, c), b+d
-        widths = (n, denominator)
-    elif operation == 'divide':
-        n, denominator = _product_bits(a, d), b+c
-        widths = (n, denominator)
-    else:
-        raise ValueError('operation must be add, subtract, multiply or divide')
+    n, denominator, widths = growth_bits(
+        operation, left.numerator_bits, left.denominator_bits,
+        right.numerator_bits, right.denominator_bits)
     return Growth(RationalShape(n, denominator), widths, left.bits+right.bits)
 
 

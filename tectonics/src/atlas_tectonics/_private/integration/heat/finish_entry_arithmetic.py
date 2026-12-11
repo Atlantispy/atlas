@@ -34,7 +34,7 @@ def getter_envelope(resources, reported_bytes):
             + 2*resources.native_slot_allowance(resources.RationalShape(bits, 1)))
 
 
-def _parts(value, resources):
+def _part_bits(value):
     # Separate statements and explicit drops ensure at most one large getter
     # copy survives at once. This frame is gone before the lease shrinks.
     part = value.numerator
@@ -43,46 +43,61 @@ def _parts(value, resources):
     part = value.denominator
     denominator = part.bit_length()
     del part
-    return resources.RationalShape(numerator, denominator)
+    return numerator, denominator
+
+
+def _parts(value, resources):
+    return resources.RationalShape(*_part_bits(value))
 
 
 class Arithmetic(C._Arithmetic):
-    """Same fixed operations; part getters have their own transient owner."""
+    """Same fixed operations; part getters use a monotonic transient envelope."""
     def __init__(self, workspace, gmp, resources, n, f, initial_bits, check, *, extra_fixed_bytes=0):
         self.getter_operations = self.getter_peak_bytes = self.inspected_peak_bits = 0
+        self._last_getter_size = -1
+        self._last_getter_envelope = 0
         super().__init__(workspace, gmp, resources, n, f, 1, check,
                          extra_fixed_bytes=extra_fixed_bytes)
 
-    def shape(self, value):
+    def _shape_bits(self, value):
         if type(value) is int:
-            return self.R.RationalShape(max(1, value.bit_length()), 1)
+            return max(1, value.bit_length()), 1
         self.check()
-        before = self.workspace.lease.count
-        extra = getter_envelope(self.R, sys.getsizeof(value))
-        # Do not use finally to take release credit: an escaping getter frame
-        # could still own a part. The ordinary failure-owner contract applies.
-        self.workspace.resize_before_allocation_or_after_drop(before+extra)
-        shape = _parts(value, self.R)
+        reported = sys.getsizeof(value)
+        if reported == self._last_getter_size:
+            extra = self._last_getter_envelope
+        else:
+            extra = getter_envelope(self.R, reported)
+            self._last_getter_size = reported
+            self._last_getter_envelope = extra
+        if extra > self._getter_reserved:
+            # Reserve the higher getter envelope monotonically; do not shrink
+            # per lookup so repeated inspections avoid WorkBudget resize churn.
+            # Settle releases _getter_reserved once all getter frames are gone.
+            self.workspace.resize_before_allocation_or_after_drop(
+                self.workspace.lease.count+(extra-self._getter_reserved))
+            self._getter_reserved = extra
+        numerator, denominator = _part_bits(value)
         self.getter_operations += 1
-        self.getter_peak_bytes = max(self.getter_peak_bytes, extra)
-        self.inspected_peak_bits = max(self.inspected_peak_bits,
-                                       shape.numerator_bits, shape.denominator_bits)
-        self.workspace.resize_before_allocation_or_after_drop(before)
-        return shape
+        if extra > self.getter_peak_bytes:
+            self.getter_peak_bytes = extra
+        peak = numerator if numerator > denominator else denominator
+        if peak > self.inspected_peak_bits:
+            self.inspected_peak_bits = peak
+        return numerator, denominator
 
     def equal(self, left, right):
-        # shape owns its transient getters and drops them before return.
+        # _shape_bits admits getter copies monotonically before extracting parts.
         # Renew a full scalar envelope for the actual component widths before
         # the following four getter copies can coexist. Do not add opposite
         # denominator widths: no such products are executed here.
-        a, b = self.shape(left), self.shape(right)
-        parts = (a.numerator_bits, a.denominator_bits,
-                 b.numerator_bits, b.denominator_bits)
+        an, ad = self._shape_bits(left)
+        bn, bd = self._shape_bits(right)
+        parts = (an, ad, bn, bd)
         required_part_bits = max(parts)
         self.reserve(required_part_bits)
         self.equality_evidence = dict(part_bits=parts, required_part_bits=required_part_bits,
-            unused_cross_product_bits=max(a.numerator_bits+b.denominator_bits,
-                                          b.numerator_bits+a.denominator_bits))
+            unused_cross_product_bits=max(an+bd, bn+ad))
         ln, ld = (left, 1) if type(left) is int else (left.numerator, left.denominator)
         rn, rd = (right, 1) if type(right) is int else (right.numerator, right.denominator)
         self.operations += 1

@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev250 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev250` (`tectonics/pyproject.toml`; no `atlas-shared` change).
+- #115 Item #2 Heat Finish Cheaper-Serial (`Arm A`): reduce per-cell, per-bisection, `WorkBudget` resize, MPFR context, and JSON seal overhead across heat finish while preserving exact `result_id` and output parity, `WorkBudget` reservations, cancellation polls, and closed-guard tick hooks:
+  - `tectonics/src/atlas_tectonics/_private/integration/heat/finish_entry_arithmetic.py`, `correction_owned.py`, & `gmp_resources.py`: share `gmp_resources.growth_bits` between `operation_growth` and `_Arithmetic.op`; replace per-lookup `WorkBudget` resize churn with a monotonic `_getter_reserved` envelope and a single O(1) last-size cache (`_last_getter_size`/`_last_getter_envelope`, released on `settle`), skip `RationalShape` allocations on internal `_bits` lookups via `_shape_bits` / `_fast_shape`, fast-path installed `native_slot_bytes` and cached `_fixed_peak`, coalesce same-denominator tree terms in `_tree`, and reuse shared `shape`, `_charge_with_bits`, and `_put_charged`.
+  - `tectonics/src/atlas_tectonics/_private/integration/heat/finish_arithmetic.py` & `closed_owned.py`: inline direct MPFR interval ops in `quadratic_nonincrease` (dropping per-term `Arithmetic.point`/`add`/`mul` wrappers), reuse prebuilt `(delta, sigma, inv_2c)` factors, hoist per-cell `inv_2c` (stored with its metadata inside the admitted array, `+128 B/cell`) and `c*bounds` precomputations out of bisection, cache `state(theta)` / `states` for endpoint reuse, and avoid duplicate `_bits(inv_q)` / `WorkBudget` charges. Note: short-circuiting `certificate(..., states=None)` on `passed=False` returns before subsequent public/temperature `_quadratic` calls run (skipping any exact-fallback bit-limit refusal at an already-failing `theta` while preserving the identical `passed` verdict).
+  - `tectonics/src/atlas_tectonics/_private/integration/heat/finish_issue_owned.py`: stream canonical JSON bytes (accepting `str` subclasses in `emit_key`) and compute the SHA-256 `result_id` preimage in one pass via `_seal_record` (omitting the trailing comma when `result_id` sorts first so the preimage stays valid canonical JSON), fuse `load` / `loaded_residual` / `hull`, and sum exterior faces with `CarrySum`.
+- Docs: update `docs/SHARED_ENGINEERING.md` with the monotonic getter envelope (`_getter_reserved`, released on `settle`).
+- Tests & single-core A/B `MEASURED` parity (exact `result_id` parity; whole-interval impact remains open for `#62`): add `tectonics/tests/integration/test_heat_finish_serial.py`; `3.13x` `theta=1` & `12.00x` bisect on 1/10-scale (`n=123, nf=2,821`); `2.88x` `theta=1` & `5.26 s` bisect on IV2-scale (`n=1,230, nf=28,214`).
+
 ## 0.1.0.dev249 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev249` (`tectonics/pyproject.toml`; no `atlas-shared` change).

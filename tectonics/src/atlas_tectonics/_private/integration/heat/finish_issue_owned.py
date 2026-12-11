@@ -22,11 +22,13 @@ from concurrent.futures import CancelledError
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from hashlib import sha256
+from json.encoder import encode_basestring_ascii
 import math
 import sys
 from types import MappingProxyType
 import weakref
 
+from atlas_shared.exact.exact_arithmetic import CarrySum
 from atlas_tectonics._private.integration.heat import correction_owned as O
 from atlas_tectonics._private.integration.heat import finish_entry_arithmetic as E
 from atlas_tectonics._private.integration.heat import finish_codec_inventory as C
@@ -100,10 +102,11 @@ class _IssueArithmetic(E.Arithmetic):
         return result
 
     def total(self, values):
-        result = 0
+        carry = CarrySum(0, combine=lambda left, right: self.op('add', left, right))
         for value in values:
-            result = self.op('add', result, value)
-        return result
+            self.check()
+            carry.add(value)
+        return carry.total()
 
     def represented(self, value):
         self.reserve(max(self.peak_bits, 1075))
@@ -146,32 +149,34 @@ def _codec_plan(record, ar):
     fixed binary64 repr bound. Containers/frames were admitted separately.
     """
     component = text = 0
+    mpq_type = ar._mpq_type
 
     def count(value):
         nonlocal component, text
         ar.check()
-        if type(value) is str:
+        t = type(value)
+        if t is str:
             text = max(text, len(value))
             return C.json_text_chars(len(value))
-        if type(value) is ar.G.mpq:
-            shape = ar.shape(value)
-            numerator_digits = C.decimal_digit_bound(shape.numerator_bits)
-            denominator_digits = C.decimal_digit_bound(shape.denominator_bits)
+        if t is mpq_type:
+            numerator_bits, denominator_bits = ar._bits(value)
+            numerator_digits = C.decimal_digit_bound(numerator_bits)
+            denominator_digits = C.decimal_digit_bound(denominator_bits)
             component = max(component, numerator_digits+1, denominator_digits)
             return C._rational_chars_from_digits(numerator_digits, denominator_digits)
-        if type(value) is bool:
+        if t is bool:
             return 5
         if value is None:
             return 4
-        if type(value) is int:
+        if t is int:
             width = C.decimal_digit_bound(value.bit_length())+int(value < 0)
             component = max(component, width)
             return width
-        if type(value) is float:
+        if t is float:
             return 32
-        if type(value) in (list, tuple):
+        if t in (list, tuple):
             return 2+max(0, len(value)-1)+sum(count(v) for v in value)
-        if type(value) is dict:
+        if t is dict:
             return 2+max(0, len(value)-1)+sum(count(k)+1+count(v) for k, v in value.items())
         raise TypeError('Unexpected fixed issue codec value')
 
@@ -185,17 +190,23 @@ def _issue(ar, old, cap, new, faces, face_ids, source, retained, target, fixed, 
     stocks = [ar.public(e) for e in new]
     temperatures = [e/c for e, c in zip(stocks, cap_public, strict=True)]
     exterior = {f for f, (_, j, _) in enumerate(faces) if j is None}
-    for f in exterior-set(fixed):
+    non_fixed_exterior = exterior-set(fixed)
+    for f in non_fixed_exterior:
         if not ar.equal(faces[f][2], powers.get(f, 0)):
             raise ValueError('An exterior prescribed transfer changed or an undeclared face is non-insulated')
-    loaded = ar.array(len(old))
+    load = ar.array(len(old))
     for i, (e, s) in enumerate(zip(old, source, strict=True)):
-        ar.put(loaded, i, ar.op('add', e, s))
-    for f in exterior-set(fixed):
-        i = faces[f][0]
-        ar.put(loaded, i, ar.op('subtract', loaded[1][i], faces[f][2]))
+        ar.put(load, i, ar.op('add', e, s))
+    if non_fixed_exterior:
+        loaded = ar.copy(load[1])
+        for f in non_fixed_exterior:
+            i = faces[f][0]
+            ar.put(loaded, i, ar.op('subtract', loaded[1][i], faces[f][2]))
+        loaded_vals = loaded[1]
+    else:
+        loaded_vals = load[1]
     hull = ar.array(len(old)+len(fixed))
-    for i, (e, c) in enumerate(zip(loaded[1], cap, strict=True)):
+    for i, (e, c) in enumerate(zip(loaded_vals, cap, strict=True)):
         ar.put(hull, i, ar.op('divide', e, c))
     for i, value in enumerate(fixed.values(), start=len(old)):
         ar.put(hull, i, value)
@@ -209,9 +220,6 @@ def _issue(ar, old, cap, new, faces, face_ids, source, retained, target, fixed, 
     public_bounds = exact_bounds and all(map(math.isfinite, temperatures))    # implied enclosure: PUBLIC.enclosed
     if not exact_bounds or not public_bounds:
         raise ValueError('Corrected state leaves its declared loaded/prescribed/Dirichlet convex hull')
-    load = ar.array(len(old))
-    for i, (e, s) in enumerate(zip(old, source, strict=True)):
-        ar.put(load, i, ar.op('add', e, s))
     exact_residual = ar.loaded_residual(new, faces, load[1])
     if any(not ar.equal(a, b) for a, b in zip(exact_residual, retained, strict=True)):
         raise ValueError('Corrected result changed the declared exact per-cell ledger residual')
@@ -234,11 +242,12 @@ def _issue(ar, old, cap, new, faces, face_ids, source, retained, target, fixed, 
     # then their sum. Interior denominators never enter this global reduction.
     total = ar.total(ar.op('subtract', energy, b)
                      for energy, b in zip(public_stocks[1], load[1], strict=True))
-    outward = ar.G.mpq(0)
+    outward_carry = CarrySum(ar.G.mpq(0), combine=lambda left, right: ar.op('add', left, right))
     for i, j, amount in faces:
         check()
         if j is None:
-            outward = ar.op('add', outward, amount)
+            outward_carry.add(amount)
+    outward = outward_carry.total()
     global_total = ar.op('add', total, outward)
     boundary_energy = outward if exterior else 0
     source_total = ar.total(source)
@@ -351,22 +360,101 @@ def _attach_issued_bundle(sealed_output, record, sealed, budget):
 
 
 def _seal_record(record, check):
-    """Encode the fixed issue schema, whose result_id sorts after capacity."""
-    encoder = K._encoder()
-    record['result_id'] = '0'*64
+    """Encode a record canonically with result_id omitted from the preimage."""
+    G = K.A.exact_library()
+    mpq_type = G.mpq if G is not None else None
+    encoder = None
     data = bytearray(b'{')
+
+    def emit_key(key):
+        t = type(key)
+        if t is str or isinstance(key, str):
+            data.extend(encode_basestring_ascii(key).encode('ascii'))
+            return
+        if key is True:
+            token = b'"true"'
+        elif key is False:
+            token = b'"false"'
+        elif key is None:
+            token = b'"null"'
+        elif t is int:
+            token = b'"'+str(key).encode('ascii')+b'"'
+        elif t is float:
+            if not math.isfinite(key):
+                raise ValueError('Out of range float values are not JSON compliant: '+repr(key))
+            token = b'"'+repr(key).encode('ascii')+b'"'
+        else:
+            raise TypeError(f'keys must be str, int, float, bool or None, not {t.__name__}')
+        data.extend(token)
+
+    def emit(value):
+        nonlocal encoder
+        t = type(value)
+        if t is mpq_type:
+            # Matches K._encode_rational -> ["num","den"] without JSONEncoder generator chunks.
+            data.extend(b'["')
+            data.extend(value.numerator.digits(10).encode('ascii'))
+            data.extend(b'","')
+            data.extend(value.denominator.digits(10).encode('ascii'))
+            data.extend(b'"]')
+            return
+        if t is str:
+            data.extend(encode_basestring_ascii(value).encode('ascii'))
+            return
+        if t is int:
+            data.extend(str(value).encode('ascii'))
+            return
+        if t is float:
+            if not math.isfinite(value):
+                raise ValueError('Out of range float values are not JSON compliant: '+repr(value))
+            data.extend(repr(value).encode('ascii'))
+            return
+        if t is bool:
+            data.extend(b'true' if value else b'false')
+            return
+        if value is None:
+            data.extend(b'null')
+            return
+        if t is list or t is tuple:
+            data.extend(b'[')
+            for index, item in enumerate(value):
+                check()
+                if index:
+                    data.extend(b',')
+                emit(item)
+            data.extend(b']')
+            return
+        if t is dict:
+            data.extend(b'{')
+            for index, key in enumerate(sorted(value)):
+                check()
+                if index:
+                    data.extend(b',')
+                emit_key(key)
+                data.extend(b':')
+                emit(value[key])
+            data.extend(b'}')
+            return
+        if encoder is None:
+            encoder = K._encoder()
+        for chunk in encoder.iterencode(value):
+            check()
+            data.extend(chunk.encode('ascii'))
+
+    record['result_id'] = '0'*64
     for index, key in enumerate(sorted(record)):
         check()
         field_start = len(data)
         if index:
             data.extend(b',')
-        data.extend(encoder.encode(key).encode('ascii'))
+        emit_key(key)
         data.extend(b':')
-        for chunk in encoder.iterencode(record[key]):
-            check()
-            data.extend(chunk.encode('ascii'))
+        emit(record[key])
         if key == 'result_id':
-            omitted_start, omitted_end = field_start, len(data)
+            omitted_start = field_start
+            id_end = len(data)
+            # Omit the trailing comma when result_id is first so the preimage stays valid canonical JSON.
+            omitted_end = id_end+1 if index == 0 and len(record) > 1 else id_end
     data.extend(b'}')
     digest = sha256()
     with memoryview(data) as view:
@@ -376,7 +464,7 @@ def _seal_record(record, check):
                 digest.update(view[offset:min(last, offset+1024*1024)])
     check()
     result_id = digest.hexdigest()
-    data[omitted_end-65:omitted_end-1] = result_id.encode('ascii')
+    data[id_end-65:id_end-1] = result_id.encode('ascii')
     record['result_id'] = result_id
     return bytes(data)
 

@@ -16,6 +16,7 @@ history and all three returned certificates are unchanged.
 """
 
 from concurrent.futures import CancelledError
+import math
 import sys
 
 from atlas_tectonics._private.integration.heat import correction_owned as C
@@ -24,14 +25,16 @@ from atlas_tectonics._private.integration.heat import finish_entry_arithmetic as
 
 
 
-def _proof_numbers(value):
+def _proof_numbers(value, mpq_type=None):
+    if mpq_type is None:
+        mpq_type = A.exact_library().mpq
     if isinstance(value, dict):
         for item in value.values():
-            yield from _proof_numbers(item)
+            yield from _proof_numbers(item, mpq_type)
     elif isinstance(value, (tuple, list)):
         for item in value:
-            yield from _proof_numbers(item)
-    elif type(value) is A.exact_library().mpq:
+            yield from _proof_numbers(item, mpq_type)
+    elif type(value) is mpq_type:
         yield value
 
 
@@ -53,7 +56,7 @@ def _quadratic_workspace(resources, peak_bits, endpoint_n, endpoint_d, precision
                 maximum=maximum, additional=maximum-existing)
 
 
-def _quadratic(ar, old, new, cap):
+def _quadratic(ar, old, new, cap, *, _inv_2c=None):
     """Fund unchanged A call from ACTUAL factors, not recursive virtual widths.
 
     For nonzero q with N/D part bits, 2**(N-D-1)<=abs(q)<2**(N-D+1).
@@ -67,23 +70,36 @@ def _quadratic(ar, old, new, cap):
     factors = ar.array(len(old))
     maximum_exp, minimum_quantum, total_exp = None, None, None
     precision = 2560
+    mpq_type = ar._mpq_type
+    tuple_hdr = sys.getsizeof((None, None, None))
+    one_q, two_q = mpq_type(1), mpq_type(2)
     for i, (a, b, c) in enumerate(zip(old, new, cap, strict=True)):
-        triple = (ar.op('subtract', b, a), ar.op('add', b, a),
-                  ar.op('divide', ar.G.mpq(1), ar.op('multiply', ar.G.mpq(2), c)))
-        ar.put(factors, i, triple)
-        upper, quantum, zero = 0, 0, False
-        for q in triple:
-            s = ar.shape(q)
-            zero = zero or not q
-            exponent = s.numerator_bits-s.denominator_bits
-            upper += exponent+2
-            quantum += exponent-precision-2
-        if zero:
-            continue
-        upper += 2  # the two rounded interval products
-        maximum_exp = upper if maximum_exp is None else max(maximum_exp, upper)
-        minimum_quantum = quantum if minimum_quantum is None else min(minimum_quantum, quantum)
-        total_exp = upper+1 if total_exp is None else max(total_exp, upper)+1
+        delta = ar.op('subtract', b, a)
+        sigma = ar.op('add', b, a)
+        if _inv_2c is not None:
+            inv_q, inv_exp, inv_charge = _inv_2c[i]
+        else:
+            if type(delta) is not mpq_type:
+                delta = mpq_type(delta)
+            if type(sigma) is not mpq_type:
+                sigma = mpq_type(sigma)
+            inv_q = ar.op('divide', one_q, ar.op('multiply', two_q, c))
+            inv_s = ar._bits(inv_q)
+            inv_exp = inv_s[0]-inv_s[1]
+            inv_charge = ar._charge_with_bits(inv_q, *inv_s) if type(inv_q) is mpq_type else ar.charge(inv_q)
+        triple = (delta, sigma, inv_q)
+        ds, ss = ar._bits(delta), ar._bits(sigma)
+        d_charge = ar._charge_with_bits(delta, *ds) if type(delta) is mpq_type else ar.charge(delta)
+        s_charge = ar._charge_with_bits(sigma, *ss) if type(sigma) is mpq_type else ar.charge(sigma)
+        ar._put_charged(factors, i, triple, tuple_hdr+d_charge+s_charge+inv_charge)
+        if delta and sigma and inv_q:
+            exp_d = ds[0]-ds[1]
+            exp_s = ss[0]-ss[1]
+            upper = (exp_d+2)+(exp_s+2)+(inv_exp+2)+2  # includes the two rounded interval products
+            quantum = (exp_d-precision-2)+(exp_s-precision-2)+(inv_exp-precision-2)
+            maximum_exp = upper if maximum_exp is None else max(maximum_exp, upper)
+            minimum_quantum = quantum if minimum_quantum is None else min(minimum_quantum, quantum)
+            total_exp = upper+1 if total_exp is None else max(total_exp, upper)+1
     if total_exp is None:
         endpoint_n, endpoint_d = 1, 1
     else:
@@ -102,16 +118,16 @@ def _quadratic(ar, old, new, cap):
              + 32*ar.R.native_slot_allowance(ar.R.RationalShape(65536, 65536)))
     ar.containers += extra
     ar.reserve(ar.peak_bits)
-    result = A.quadratic_nonincrease(old, new, cap, cancelled=ar.check)
+    result = A.quadratic_nonincrease(old, new, cap, cancelled=ar.check, _factors=factors[1])
     # Only this successful return establishes that A's producer frame and
     # native work are gone. Retain the full maximum envelope until proofs have
     # been inspected and copied; getter scratch is admitted separately by E.
     # An escaping A frame never reaches the release credit below.
     # Result GMP endpoints are no larger than the prospective export slots.
     # Copy references into a charged array BEFORE releasing transient funding.
-    proof = list(_proof_numbers(result))
+    proof = list(_proof_numbers(result, mpq_type))
     for q in proof:
-        s = ar.shape(q)
+        ar._bits(q)
     del factors, triple
     # Factor array belongs only to the completed A call; returned proof does
     # not borrow it. Keep result references in scalar/proof allowance here.
@@ -155,61 +171,135 @@ def _reused_certificate(ar, theta, reused, energies, faces):
 
 def _guard(ar, old, cap, low, candidate, low_faces, candidate_faces, bounds):
     G = ar.G
+    mpq_type = G.mpq
+    if any(type(v) is not mpq_type for seq in (old, cap, low, candidate, bounds) for v in seq):
+        old = [v if type(v) is mpq_type else mpq_type(v) for v in old]
+        cap = [v if type(v) is mpq_type else mpq_type(v) for v in cap]
+        low = [v if type(v) is mpq_type else mpq_type(v) for v in low]
+        candidate = [v if type(v) is mpq_type else mpq_type(v) for v in candidate]
+        bounds = (bounds[0] if type(bounds[0]) is mpq_type else mpq_type(bounds[0]),
+                  bounds[1] if type(bounds[1]) is mpq_type else mpq_type(bounds[1]))
+    same_owners = True
     for lo, hi in zip(low_faces, candidate_faces, strict=True):
         ar.check()
+        if (lo[0], lo[1]) != (hi[0], hi[1]):
+            same_owners = False
+    if any(type(lo[2]) is not mpq_type for lo in low_faces):
+        low_faces = [(lo[0], lo[1], lo[2] if type(lo[2]) is mpq_type else mpq_type(lo[2])) for lo in low_faces]
+    if any(type(hi[2]) is not mpq_type for hi in candidate_faces):
+        candidate_faces = [(hi[0], hi[1], hi[2] if type(hi[2]) is mpq_type else mpq_type(hi[2]))
+                           for hi in candidate_faces]
     residual = _residual(ar, low, low_faces, old)
-    difference, dq = ar.array(len(low)), ar.array(len(low_faces))
-    for i, (e, f) in enumerate(zip(low, candidate, strict=True)):
-        ar.put(difference, i, ar.op('subtract', f, e))
-    for f, (lo, hi) in enumerate(zip(low_faces, candidate_faces, strict=True)):
-        ar.put(dq, f, ar.op('subtract', hi[2], lo[2]))
     old_stock, cap_float = [ar.public(e) for e in old], [ar.public(c) for c in cap]
     old_temperature = [e/c for e, c in zip(old_stock, cap_float, strict=True)]
-    old_public = ar.copy([G.mpq(e) for e in old_stock])[1]
+    old_public = ar.copy([mpq_type(e) for e in old_stock])[1]
     old_t = ar.array(len(cap))
+    c_lo, c_hi = ar.array(len(cap)), ar.array(len(cap))
+    inv_2c_arr = ar.array(len(cap))
+    one_q, two_q = mpq_type(1), mpq_type(2)
     for i, (c, t) in enumerate(zip(cap, old_temperature, strict=True)):
-        ar.put(old_t, i, ar.op('multiply', c, G.mpq(t)))
+        ar.put(old_t, i, ar.op('multiply', c, mpq_type(t)))
+        ar.put(c_lo, i, ar.op('multiply', c, bounds[0]))
+        ar.put(c_hi, i, ar.op('multiply', c, bounds[1]))
+        inv_q = ar.op('divide', one_q, ar.op('multiply', two_q, c))
+        inv_s = ar._bits(inv_q)
+        inv_charge = ar._charge_with_bits(inv_q, *inv_s)
+        # Store (inv_q, exp_hint, charge) inside the admitted array; +128 B covers the 3-tuple and ints.
+        ar._put_charged(inv_2c_arr, i, (inv_q, inv_s[0]-inv_s[1], inv_charge), inv_charge+128)
+    difference = None
+    dq = None
+    last_state = None
+    zero, one = mpq_type(0), mpq_type(1)
 
-    def state(theta):
-        energies, faces = ar.array(len(low)), ar.array(len(low_faces))
-        for i, (e, d) in enumerate(zip(low, difference[1], strict=True)):
-            ar.put(energies, i, ar.op('add', e, ar.op('multiply', theta, d)))
-        for f, (lo, change) in enumerate(zip(low_faces, dq[1], strict=True)):
-            ar.put(faces, f, (lo[0], lo[1], ar.op('add', lo[2], ar.op('multiply', theta, change))))
-        stocks = [ar.public(e) for e in energies[1]]
-        temperatures = [e/c for e, c in zip(stocks, cap_float, strict=True)]
-        return energies[1], faces[1], stocks, temperatures
+    def state(theta, *, with_faces=True, with_public=True):
+        nonlocal dq, last_state
+        if not theta:
+            energies = low
+            faces = low_faces if with_faces else None
+        elif theta == one:
+            energies = candidate
+            faces = (candidate_faces if same_owners
+                     else [(lo[0], lo[1], hi[2]) for lo, hi in zip(low_faces, candidate_faces, strict=True)]
+                     ) if with_faces else None
+        else:
+            if last_state is not None and last_state[0] == theta:
+                energies = last_state[1]
+            else:
+                energies_arr = ar.array(len(low))
+                for i, (e, d) in enumerate(zip(low, difference[1], strict=True)):
+                    ar.put(energies_arr, i, ar.op('add', e, ar.op('multiply', theta, d)) if d else e)
+                energies = energies_arr[1]
+                if with_public:
+                    last_state = (theta, energies)
+            if with_faces:
+                if dq is None:
+                    dq = ar.array(len(low_faces))
+                    for f, (lo, hi) in enumerate(zip(low_faces, candidate_faces, strict=True)):
+                        ar.put(dq, f, ar.op('subtract', hi[2], lo[2]))
+                faces_arr = ar.array(len(low_faces))
+                for f, (lo, change) in enumerate(zip(low_faces, dq[1], strict=True)):
+                    q = ar.op('add', lo[2], ar.op('multiply', theta, change)) if change else lo[2]
+                    ar.put(faces_arr, f, (lo[0], lo[1], q))
+                faces = faces_arr[1]
+            else:
+                faces = None
+        if with_public:
+            stocks = [ar.public(e) for e in energies]
+            temperatures = [e/c for e, c in zip(stocks, cap_float, strict=True)]
+        else:
+            stocks = temperatures = None
+        return energies, faces, stocks, temperatures
 
     def certificate(theta, states=None):
-        energies, faces, stocks, temperatures = state(theta)
+        energies, faces, stocks, temperatures = state(theta, with_faces=states is not None)
         if states is not None:
             states[theta] = (theta, energies, faces)
-        exact_sign = _quadratic(ar, old, energies, cap)
-        public_energy = ar.copy([G.mpq(e) for e in stocks])[1]
-        public_sign = _quadratic(ar, old_public, public_energy, cap)
+        exact_sign = _quadratic(ar, old, energies, cap, _inv_2c=inv_2c_arr[1])
+        if states is None and not exact_sign['nonincrease']:
+            return dict(passed=False)
+        exact_bounds = True
+        for e, lo_b, hi_b in zip(energies, c_lo[1], c_hi[1], strict=True):
+            ar.check()
+            if ar.less(e, lo_b) or ar.less(hi_b, e):
+                exact_bounds = False
+                break
+        projected_bounds = exact_bounds and all(map(math.isfinite, temperatures))
+        if states is None and not projected_bounds:
+            return dict(passed=False)
+        public_energy = ar.copy([mpq_type(e) for e in stocks])[1]
+        public_sign = _quadratic(ar, old_public, public_energy, cap, _inv_2c=inv_2c_arr[1])
+        if states is None and not public_sign['nonincrease']:
+            return dict(passed=False)
         t_energy = ar.array(len(cap))
         for i, (c, t) in enumerate(zip(cap, temperatures, strict=True)):
-            ar.put(t_energy, i, ar.op('multiply', c, G.mpq(t)))
-        public_t_sign = _quadratic(ar, old_t[1], t_energy[1], cap)
-        bound_check = ar.bounds(energies, cap, bounds)
+            ar.put(t_energy, i, ar.op('multiply', c, mpq_type(t)))
+        public_t_sign = _quadratic(ar, old_t[1], t_energy[1], cap, _inv_2c=inv_2c_arr[1])
+        if states is None and not public_t_sign['nonincrease']:
+            return dict(passed=False)
         flags = dict(exact_supply=exact_sign['nonincrease'], public_stock_supply=public_sign['nonincrease'],
-            public_temperature_supply=public_t_sign['nonincrease'], exact_bounds=bound_check['exact_pass'],
-            projected_public_bounds=bound_check['actual_public_pass'])
+            public_temperature_supply=public_t_sign['nonincrease'], exact_bounds=exact_bounds,
+            projected_public_bounds=projected_bounds)
         return dict(schema='atlas.closed-quadratic-sign-certificate.r3', passed=all(flags.values()), flags=flags,
             exact_h_change_certificate=exact_sign, public_stock_h_change_certificate=public_sign,
-            public_temperature_h_change_certificate=public_t_sign, exact_source_work=G.mpq(0),
-            public_source_work=G.mpq(0), reservoir_work=G.mpq(0),
+            public_temperature_h_change_certificate=public_t_sign, exact_source_work=zero,
+            public_source_work=zero, reservoir_work=zero,
             quadratic_expansion_equivalence='algebraic: direct exact energy difference equals the unmaterialised a*theta^2+b*theta+c',
             exact_change_values_available_only_within_materialised_fallback_certificates=True)
 
-    states, zero, one = {}, G.mpq(0), G.mpq(1)
+    states = {}
     low_check, full_check = certificate(zero, states), certificate(one, states)
     issued = {zero: (*states[zero], low_check), one: (*states[one], full_check)}
     del states
     # Each bool is the passed flag of a certificate computed directly at that
     # exact theta, so only a directly tested state replaces the lower endpoint.
     known = {zero: low_check['passed'], one: full_check['passed']}
+    if not full_check['passed']:
+        difference = ar.array(len(low))
+        for i, (e, f) in enumerate(zip(low, candidate, strict=True)):
+            ar.put(difference, i, ar.op('subtract', f, e))
+
     def admissible(theta):
+        nonlocal last_state
         if theta in known:
             return known[theta]
         mark = len(ar.arrays)
@@ -217,6 +307,7 @@ def _guard(ar, old, cap, low, candidate, low_faces, candidate_faces, bounds):
         passed = cert['passed']
         del cert
         ar.drop_to(mark)
+        last_state = None
         known[theta] = passed
         return passed
     try:
@@ -229,7 +320,7 @@ def _guard(ar, old, cap, low, candidate, low_faces, candidate_faces, bounds):
     # test cannot see a broken correction; only here is the handed-in state's ledger tested.
     reused = issued.get(theta)
     checked = certificate(theta) if reused is None else None
-    energies, faces, _, _ = state(theta)
+    energies, faces, _, _ = state(theta, with_faces=True, with_public=False)
     if reused is not None:
         checked = _reused_certificate(ar, theta, reused, energies, faces)
     del issued, reused
@@ -237,7 +328,7 @@ def _guard(ar, old, cap, low, candidate, low_faces, candidate_faces, bounds):
         exact_cell_ledger_unchanged=True, face_owner_order_unchanged=True,
         one_shared_opposite_transfer_per_interior_face=True, exterior_transfers_exactly_zero=True,
         identity='sum_i(dE_i) = -sum_f(exterior dq_f) = 0; interior dq cancels by incidence',
-        exact_total_stock_change=G.mpq(0), route='EXACT_PER_CELL_LEDGER_AND_SHARED_FACE_IDENTITY',
+        exact_total_stock_change=zero, route='EXACT_PER_CELL_LEDGER_AND_SHARED_FACE_IDENTITY',
         global_corrected_stock_sum_materialised=False)
     return dict(exact_energy=energies, physical_faces=faces, theta=theta, certificate=checked,
         selection=selection, low_endpoint_certificate=low_check, full_endpoint_certificate=full_check)

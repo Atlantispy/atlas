@@ -29,6 +29,10 @@ def exact_library():
 
 def rational(value):
     G = exact_library()
+    if G is None:
+        if isinstance(value, (tuple, list)):
+            return Q(int(value[0]), int(value[1]))
+        return Q(value)
     if isinstance(value, G.mpq):
         return value
     if isinstance(value, (tuple, list)):
@@ -39,6 +43,7 @@ def rational(value):
 
 def feasible_scalar(predicate):
     G = exact_library()
+    rat = Q if G is None else G.mpq
     history = []
 
     def test(theta):
@@ -46,10 +51,10 @@ def feasible_scalar(predicate):
         history.append(dict(theta=theta, passed=passed))
         return passed
 
-    if test(G.mpq(1)):
-        return G.mpq(1), dict(status='FULL_CANDIDATE_CERTIFIED', refinements=0,
+    if test(rat(1)):
+        return rat(1), dict(status='FULL_CANDIDATE_CERTIFIED', refinements=0,
                               evaluations=history, maximality_claimed=False)
-    lower, upper = G.mpq(0), G.mpq(1)
+    lower, upper = rat(0), rat(1)
     for _ in range(64):
         middle = (lower+upper)/2
         if test(middle):
@@ -58,7 +63,7 @@ def feasible_scalar(predicate):
             upper = middle
     # A7: explicit, so optimised Python cannot strip them; a bare AssertionError, exactly what the former
     # asserts raised, so every caller and record sees the same refusal.
-    if upper-lower != G.mpq(1, 2**64):
+    if upper-lower != rat(1, 2**64):
         raise AssertionError
     if not predicate(lower):
         raise AssertionError
@@ -82,19 +87,36 @@ class SupplyGuardRefused(ValueError, AtlasError):
         self.evidence = evidence
 
 
+def _mul_interval(a0, a1, b0, b1, down_mul, up_mul):
+    """Exact directed interval product preserving MPFR rounding modes and traps."""
+    if a0 >= 0 and b0 >= 0:
+        return down_mul(a0, b0), up_mul(a1, b1)
+    if a1 <= 0 and b1 <= 0:
+        return down_mul(a1, b1), up_mul(a0, b0)
+    if a0 >= 0 and b1 <= 0:
+        return down_mul(a1, b0), up_mul(a0, b1)
+    if a1 <= 0 and b0 >= 0:
+        return down_mul(a0, b1), up_mul(a1, b0)
+    return (min(down_mul(a0, b0), down_mul(a0, b1), down_mul(a1, b0), down_mul(a1, b1)),
+            max(up_mul(a0, b0), up_mul(a0, b1), up_mul(a1, b0), up_mul(a1, b1)))
+
+
 class Arithmetic:
     """Explicit contexts prevent dependence on or changes to global precision."""
     def __init__(self, precision, cancelled=None, evidence=None):
         G = exact_library()
+        if G is None:
+            raise RuntimeError('Selected gmpy2 backend is required for MPFR interval arithmetic')
         self.backend = G
+        self.precision = precision
         options = dict(precision=precision, trap_underflow=True, trap_overflow=True,
                        trap_invalid=True, trap_divzero=True, trap_erange=True)
         self.down = G.context(**options, round=G.RoundDown)
         self.up = G.context(**options, round=G.RoundUp)
         self.near = G.context(**options, round=G.RoundToNearest)
         self.cancelled, self.evidence = cancelled, evidence
-        with self.near:
-            self.zero, self.one = G.mpfr(0), G.mpfr(1)
+        self.zero = G.mpfr(0, precision, self.near)
+        self.one = G.mpfr(1, precision, self.near)
 
     def check(self, phase):
         if self.evidence is not None:
@@ -105,11 +127,8 @@ class Arithmetic:
     def point(self, q):
         G = self.backend
         self.check('directed-input')
-        with self.down:
-            lo = G.mpfr(q)
-        with self.up:
-            hi = G.mpfr(q)
-        return lo, hi
+        prec = self.precision
+        return G.mpfr(q, prec, self.down), G.mpfr(q, prec, self.up)
 
     def add(self, a, b):
         self.check('interval-add')
@@ -117,12 +136,12 @@ class Arithmetic:
 
     def mul(self, a, b):
         self.check('interval-product')
-        return (min(self.down.mul(x, y) for x in a for y in b),
-                max(self.up.mul(x, y) for x in a for y in b))
+        return _mul_interval(a[0], a[1], b[0], b[1], self.down.mul, self.up.mul)
 
 
-def _quadratic_q(value):
-    G = exact_library()
+def _quadratic_q(value, G=None):
+    if G is None:
+        G = exact_library()
     try:
         return G.mpq(value)
     except (ValueError, TypeError, OverflowError, ZeroDivisionError) as error:
@@ -130,7 +149,7 @@ def _quadratic_q(value):
 
 def quadratic_nonincrease(old, new, capacity, *, precisions=(320, 640, 1280, 2560),
                           exact_fallback=True, exact_fallback_bit_limit=65536,
-                          cancelled=None, evidence=None):
+                          cancelled=None, evidence=None, _factors=None):
     """Return a certified boolean for sum(new^2-old^2)/(2*C)<=0, or refuse.
 
     All three arrays must have the same nonzero length; capacities are positive.
@@ -139,6 +158,8 @@ def quadratic_nonincrease(old, new, capacity, *, precisions=(320, 640, 1280, 256
     This helper performs no native WorkBudget admission or runtime guarantee.
     """
     G = exact_library()
+    if G is None:
+        raise RuntimeError('Selected gmpy2 backend is required for MPFR interval arithmetic')
 
     def check():
         if cancelled is not None and cancelled():
@@ -149,29 +170,50 @@ def quadratic_nonincrease(old, new, capacity, *, precisions=(320, 640, 1280, 256
         predicate='sum_i((new_i-old_i)*(new_i+old_i)/(2*C_i)) <= 0',
         physical_predicate_changed=False, native_workbudget_admitted=False,
         exact_fallback_bit_limit=exact_fallback_bit_limit, attempts=[], exact_fallback_executed=False)
-    factors = []
-    for before, after, cap in zip(old, new, capacity, strict=True):
-        check()
-        before, after, cap = _quadratic_q(before), _quadratic_q(after), _quadratic_q(cap)
-        factors.append((after-before, after+before, G.mpq(1)/(2*cap)))
+    mpq_type = G.mpq
+    if _factors is None:
+        factors = []
+        for before, after, cap in zip(old, new, capacity, strict=True):
+            check()
+            if type(before) is not mpq_type:
+                before = _quadratic_q(before, G)
+            if type(after) is not mpq_type:
+                after = _quadratic_q(after, G)
+            if type(cap) is not mpq_type:
+                cap = _quadratic_q(cap, G)
+            factors.append((after-before, after+before, mpq_type(1)/(2*cap)))
+    else:
+        factors = _factors
 
     def issue(route, bounds, precision, exact=None):
         check()
         audit.update(route=route, precision_bits=precision, bounds=bounds,
             nonincrease=(exact <= 0 if exact is not None else bounds[1] <= 0),
             exact_change=exact, exact_numeric_value_materialised=exact is not None,
-            exact_zero_proved=bounds == (G.mpq(0), G.mpq(0)))
+            exact_zero_proved=bounds == (mpq_type(0), mpq_type(0)))
         return dict(audit)
 
+    mpfr = G.mpfr
     for precision in precisions:
         check()
         ar = Arithmetic(precision, cancelled=check)
-        total = (ar.zero, ar.zero)
+        down, up = ar.down, ar.up
+        down_add, up_add = down.add, up.add
+        down_mul, up_mul = down.mul, up.mul
+        total_lo = total_hi = ar.zero
         for delta, sigma, factor in factors:
-            ar.check('quadratic-interval-term')
-            term = ar.mul(ar.mul(ar.point(delta), ar.point(sigma)), ar.point(factor))
-            total = ar.add(total, term)
-        bounds = tuple(map(G.mpq, total))
+            check()
+            p0, p1 = _mul_interval(
+                mpfr(delta, precision, down), mpfr(delta, precision, up),
+                mpfr(sigma, precision, down), mpfr(sigma, precision, up),
+                down_mul, up_mul)
+            t0, t1 = _mul_interval(
+                p0, p1,
+                mpfr(factor, precision, down), mpfr(factor, precision, up),
+                down_mul, up_mul)
+            total_lo = down_add(total_lo, t0)
+            total_hi = up_add(total_hi, t1)
+        bounds = (mpq_type(total_lo), mpq_type(total_hi))
         audit['attempts'].append(dict(precision_bits=precision, bounds=bounds,
                                      status='SIGN_PROVED' if bounds[1] <= 0 or bounds[0] > 0 else 'ZERO_STRADDLING'))
         if bounds[1] <= 0:
@@ -220,13 +262,14 @@ def paired_global_balance(final_energy, loaded_energy, physical_faces, *, cancel
     Inputs are read-only. No global residual array is materialised or summed.
     """
     G = exact_library()
+    rat_zero = Q(0) if G is None else G.mpq(0)
 
     def check():
         if cancel is not None and cancel():
             raise CancelledError('Exact paired global balance cancelled')
 
     check()
-    total = G.mpq(0)
+    total = rat_zero
     for energy, load in zip(final_energy, loaded_energy, strict=True):
         check()
         total += rational(energy)-rational(load)
@@ -242,7 +285,7 @@ def paired_global_balance(final_energy, loaded_energy, physical_faces, *, cancel
             interior_count += 1
     boundary_count = len(exits)
     # Exterior transfers have unrelated wide denominators: pairwise sums keep them narrow.
-    outward = tree_sum(boundary_count, exits.__getitem__, G.mpq(0), check)
+    outward = tree_sum(boundary_count, exits.__getitem__, rat_zero, check)
     check()
     return dict(total=total+outward, outward=outward, interior_faces=interior_count,
                 boundary_faces=boundary_count)
