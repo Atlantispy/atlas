@@ -5,7 +5,9 @@ import random
 import unittest
 from unittest import mock
 
+from atlas_tectonics._private.integration.heat import correction_owned as O
 from atlas_tectonics._private.integration.heat import endpoint_assembly as B
+from atlas_tectonics._private.integration.heat import gmp_resources as GMP
 from atlas_tectonics._private.integration.heat import rational_decimal_kernel as K
 from atlas_tectonics._private.integration.heat import small_cell_rule as S
 from atlas_tectonics._private.integration.heat import unit_owner_interval_assembly as A
@@ -63,18 +65,25 @@ def _tuples(system):
 
 
 class SmallCellRounding(unittest.TestCase):
-    def test_gmp_and_decimal_division_agree(self):
+    def _args(self, low):
         system = _assemble(_rows(G), owned=False, collect=False)
         plan = dict(counts=[2, 2, 1], face_share={'f0': Q(1, 2), 'f1': Q(1, 3), 'f2': Q(1)},
-                    low_rows={fid: [(k, Q(1, 13)) for k, _ in face.weights]
+                    low_rows={fid: [(k, low) for k, _ in face.weights]
                               for fid, face in ((f.face_id, f) for f in system.rows)})
-        args = (system, plan, [Q(10**9)]*3, Q(1, 10), BOUNDARY)
-        with_gmp = S.apply(*args)
-        with mock.patch('atlas_tectonics._exact_runtime.selected.library', return_value=None):
-            without = S.apply(*args)
-        self.assertEqual(with_gmp, without)
-        self.assertEqual(_tuples(with_gmp[0]), _tuples(without[0]))
-        self.assertTrue(with_gmp[1]['faces_blended_by_range'])
+        return (system, plan, [Q(10**9)]*3, Q(1, 10), BOUNDARY)
+
+    def test_gmp_and_decimal_division_agree(self):
+        # small rationals take Decimal division, huge ones (past SMALL_BITS) dec: both equal the plain division
+        for low in (Q(1, 13), Q(1, 13**600)):
+            args = self._args(low)
+            with mock.patch.object(K, 'dec', wraps=K.dec) as spy:
+                with_gmp = S.apply(*args)
+            self.assertEqual(spy.called, low.denominator.bit_length() > S.SMALL_BITS)
+            with mock.patch('atlas_tectonics._exact_runtime.selected.library', return_value=None):
+                without = S.apply(*args)
+            self.assertEqual(with_gmp, without)
+            self.assertEqual(_tuples(with_gmp[0]), _tuples(without[0]))
+            self.assertTrue(with_gmp[1]['faces_blended_by_range'])
         inside, exited, real = [], [], K.dec
 
         def entered(*a, **k):      # cancel only once a conversion has begun: the stop comes from dec's own poll
@@ -85,6 +94,29 @@ class SmallCellRounding(unittest.TestCase):
         with mock.patch.object(K, 'dec', entered), self.assertRaises(RuntimeError):
             S.apply(*args, cancel=lambda: bool(inside))
         self.assertEqual((inside, exited), ([True], []))
+
+
+class _Workspace:
+    class lease:
+        count = 0
+
+    def resize_before_allocation_or_after_drop(self, amount):
+        self.lease.count = amount
+
+
+class LimitedCorrection(unittest.TestCase):
+    def test_fct_fallback_steps_are_alpha_times_delta(self):
+        # cells at 5 J of a [0, 10] J range: the full correction (8 J and 1 J into cell 0) overshoots, so Zalesak
+        # limits both faces by cell 0's 5/9; each face and cell takes one alpha*delta (#68 Wave 2)
+        m = G.mpq
+        low_faces, high_faces = [(0, 1, m(0)), (0, None, m(0))], [(0, 1, m(-8)), (0, None, m(-1))]
+        ar = O._Arithmetic(_Workspace(), G, GMP, 2, 2, 1075, lambda: False)
+        energy, faces, alphas, evidence = O._correct(ar, [m(5), m(5)], [m(1), m(1)], low_faces, high_faces,
+                                                     (m(0), m(10)), {1})
+        self.assertEqual(evidence['branch'], 'UNCHANGED_SIGNWISE_FCT_FALLBACK')
+        self.assertEqual([Q(a) for a in alphas], [Q(5, 9)]*2)
+        self.assertEqual([(i, j, Q(q)) for i, j, q in faces], [(0, 1, Q(-40, 9)), (0, None, Q(-5, 9))])
+        self.assertEqual([Q(e) for e in energy], [Q(10), Q(5, 9)])
 
 
 class ExponentSearch(unittest.TestCase):

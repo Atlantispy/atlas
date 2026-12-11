@@ -93,6 +93,9 @@ def shares(prepared, capacity, dt, *, cancel=None):
     return dict(face_share=face_share, counts=count, low_rows=low_rows, exact_rows=exact_rows)
 
 
+SMALL_BITS = 1800      # #68 Wave 2: Decimal division is faster below this size, GMP's dec above it
+
+
 def apply(system, plan, capacity, dt, boundary, *, cancel=None):
     """A new rounded system with the guard and the range blend applied to the certified one, and the three counts.
     The certified system is not changed; its witness is kept whole inside the new one, marked as derived."""
@@ -108,9 +111,11 @@ def apply(system, plan, capacity, dt, boundary, *, cancel=None):
         context.prec, context.rounding, context.Emin, context.Emax, context.clamp = prec, rounding, emin, emax, clamp
 
         def r80(q):
-            if gmp is None:
+            # same value and flags either way; dec pays off past ~1,850-2,000 bits (measured single-core), so
+            # Decimal division stays below SMALL_BITS
+            if gmp is None or max(q.numerator.bit_length(), q.denominator.bit_length()) <= SMALL_BITS:
                 return Decimal(q.numerator)/Decimal(q.denominator)
-            return dec(q, context=context, cancelled=poll, _gmp=gmp)   # same value and flags, no huge Decimal ints
+            return dec(q, context=context, cancelled=poll, _gmp=gmp)
 
         for f, face in enumerate(rows):
             _check(cancel)
