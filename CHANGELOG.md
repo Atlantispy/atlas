@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev240 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev240` (`tectonics/pyproject.toml`).
+- Docs after the seeded-world IV2 pass (#114): `README.md`, `docs/CURRENT_STATE.md` and the seeded-world section of
+  `tectonics/docs/how-it-works/06-physical-integration.md` record that a seeded three-plate world (seed 42,
+  R = 100 m) passed Root, IV1 and IV2 independent reopen and adoption, the IV2 pass as a diagnostic run resumed across
+  a package change (branded not scientifically permissible), with its end mesh, phase times and heat-worker peaks.
+  A two-plate full chain remains unverified.
+
 ## 0.1.0.dev239 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev239` (`tectonics/pyproject.toml`).

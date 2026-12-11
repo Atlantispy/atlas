@@ -2353,8 +2353,16 @@ the span from geometry coverage complete to heat projection and endpoint publica
 complete (transport included) took 349 s on the fixture and 1,074 s on the seeded world: 3.08 times
 as long for 3.08 times as many faces. Two workloads do not establish a general scaling
 law. With endpoint workers active, IV1 took 1,721 s from producer start to adoption,
-against 2,082 s for the same world when the end mesh ran serially. A two-plate full
-chain has not been verified.
+against 2,082 s for the same world when the end mesh ran serially.
+
+IV2 on the same world also passes independent reopen and adoption. That run resumed after a
+package change (steps 1 to 8 reused from the earlier build, 9 to 12 run on the new one), so it is
+branded not scientifically permissible; it is a diagnostic result, not a scientific one. Its end
+thermal mesh has 1,230 cells and 28,214 faces, with a volume bound of 55.63% of its width. The IV2
+producer took about 2,400 s: face reconstruction 739 s, differential geometry 665 s, the heat
+forward step 203 s and the finish correction 174 s are the largest parts. Five heat workers
+collected all 11,260 faces with no fallback, each staying below the 384 MiB worker allowance
+(largest working set 371 MiB). A two-plate full chain has not been verified.
 
 The [optimisation reference](../OPTIMISATION_REFERENCE.md) brings the wider methods
 and measurements together. Component selection, installed delivery, default

@@ -100,7 +100,7 @@ Historical measurements live with their owner records, not in this front page.
 
 The code produces several output families rather than just a rendered map:
 
-- **Tectonics interval products:** the IV interval chain, prepared with `tools/atlas.py prepare-run` (see [saved runs](#saved-runs)), writes interval reports, adopted state and completed geometry queries under each run's save directory. The chain currently builds only its fixed regression world (three plates on a 10 m sphere); user-specified seeded worlds are tracked in [#114](https://github.com/Atlantispy/atlas/issues/114).
+- **Tectonics interval products:** the IV interval chain, prepared with `tools/atlas.py prepare-run` (see [saved runs](#saved-runs)), writes interval reports, adopted state and completed geometry queries under each run's save directory. Besides its fixed regression world (three plates on a 10 m sphere), a profile's `world` block runs the chain on a seeded two- or three-plate world; a seeded three-plate world has passed Root, IV1 and IV2 as a diagnostic run ([#114](https://github.com/Atlantispy/atlas/issues/114)). Full-planet tiling and more plates are not yet supported.
 - **Checkpoints and restart state:** the tectonics [`CompactRestartStore`](tectonics/src/atlas_tectonics/_private/codecs/compact_restart_store.py) and [`IntervalStoreSet`](tectonics/src/atlas_tectonics/_private/codecs/interval_store_set.py) keep restartable state as Blosc2-compressed (zstd) arrays.
 - **Historical Diadem products.** The [archived builders](docs/RETIRED.md) produced 100 m and 10 m terrain, population and species census products, and Parquet and CSV exports.
 
