@@ -68,23 +68,13 @@ class _Growth(L.RationalGrowth):
 
 
 _UNIT_SHAPE = (1, 1, True)
-_SLOT_CONST = L._FRACTION_ZERO_SIZE+2*sys.getsizeof(0)
-_INT_DIGIT_BYTES = sys.int_info.sizeof_digit
-_INT_DIGIT_BITS = sys.int_info.bits_per_digit
-
-
-def _slot_bytes(n, d, native_slot_bytes):
-    return (
-        _SLOT_CONST
-        +_INT_DIGIT_BYTES*((n+_INT_DIGIT_BITS-1)//_INT_DIGIT_BITS+(d+_INT_DIGIT_BITS-1)//_INT_DIGIT_BITS)
-        +native_slot_bytes(n, d)
-    )
 
 
 def _plan(face, metadata_bytes, ar):
     R = ar.resources
     cancel = ar.cancel
     op_raw = L.op_raw
+    slot_bytes = L.slot_bytes
     native_slot_bytes = R.native_slot_bytes
     bits = ar.expression_bits
     ops = ar.operations
@@ -93,7 +83,7 @@ def _plan(face, metadata_bytes, ar):
         R._installed_policy()
 
         def slot(n, d):
-            return _slot_bytes(n, d, native_slot_bytes)
+            return slot_bytes(n, d, native_slot_bytes)
 
         def do_op(operation, left, right):
             nonlocal bits, ops, gen
@@ -101,12 +91,12 @@ def _plan(face, metadata_bytes, ar):
             if total > bits:
                 bits = total
             ops += 1
-            gen += _slot_bytes(res[0], res[1], native_slot_bytes)
+            gen += slot_bytes(res[0], res[1], native_slot_bytes)
             return res
     else:
         def slot(n, d):
             R._installed_policy()
-            return _slot_bytes(n, d, native_slot_bytes)
+            return slot_bytes(n, d, native_slot_bytes)
 
         def do_op(operation, left, right):
             nonlocal bits, ops, gen

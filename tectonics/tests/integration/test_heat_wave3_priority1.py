@@ -646,6 +646,8 @@ class SharedShapePrimitivesTests(unittest.TestCase):
                 self.assertEqual(got_d, (want_d.numerator, want_d.denominator, want_d.dyadic))
             self.assertEqual(R.native_slot_bytes(a_t[0], a_t[1]),
                              R.native_slot_allowance(R.RationalShape(a_t[0], a_t[1])))
+            self.assertEqual(L.slot_bytes(a_t[0], a_t[1]), ar.slot(sa))
+            self.assertEqual(L.slot_bytes(a_t[0], a_t[1], R.native_slot_bytes), ar.slot(sa))
         with self.assertRaisesRegex(ValueError, 'operation must be add, subtract, multiply or divide'):
             L.op_raw('power', (1, 1, True), (1, 1, True))
 

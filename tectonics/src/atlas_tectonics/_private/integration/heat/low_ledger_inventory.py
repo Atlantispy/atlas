@@ -36,11 +36,26 @@ ZERO = I.Shape(1, 1, True)
 PUBLIC_BINARY64 = I.Shape(2098, 1075, True)
 # L1: a Fraction's fixed __slots__ instance size, which slot() used to measure on every call.
 _FRACTION_ZERO_SIZE = sys.getsizeof(Fraction(0))
+_SLOT_BASE = _FRACTION_ZERO_SIZE+2*sys.getsizeof(0)
+_INT_DIGIT_BYTES = sys.int_info.sizeof_digit
+_INT_DIGIT_BITS = sys.int_info.bits_per_digit
 
 
 def _py_int(bits):
     # L1: slot()'s per-call lambda, unchanged, defined once.
-    return sys.getsizeof(0)+sys.int_info.sizeof_digit*((bits+sys.int_info.bits_per_digit-1)//sys.int_info.bits_per_digit)
+    return sys.getsizeof(0)+_INT_DIGIT_BYTES*((bits+_INT_DIGIT_BITS-1)//_INT_DIGIT_BITS)
+
+
+def slot_bytes(n_bits, d_bits, native_slot_bytes=None):
+    """Return Python Fraction plus GMP recycled-slot bytes for ``(n_bits, d_bits)``; caller checks ``_installed_policy()``."""
+    if native_slot_bytes is None:
+        from atlas_tectonics._private.integration.heat import gmp_resources as R
+        native_slot_bytes = R.native_slot_bytes
+    return (
+        _SLOT_BASE
+        +_INT_DIGIT_BYTES*((n_bits+_INT_DIGIT_BITS-1)//_INT_DIGIT_BITS+(d_bits+_INT_DIGIT_BITS-1)//_INT_DIGIT_BITS)
+        +native_slot_bytes(n_bits, d_bits)
+    )
 
 
 def _check(cancel):
@@ -186,19 +201,14 @@ class RationalGrowth:
 
     def slot(self, value):
         # All possible Fraction and mpq generations charged, not alias-deduced.
-        # L1: the same reads of value and self.resources, in the same order and number, as the
-        # original; Fraction(0)'s size is a process constant and py_int is defined once.
-        python = _FRACTION_ZERO_SIZE+_py_int(value.numerator)+_py_int(value.denominator)
         R = self.resources
         n, d = value.numerator, value.denominator
         if type(n) is int and type(d) is int and n >= 0 and d >= 1:
-            # RationalShape(n, d) cannot refuse these widths. The policy check still runs on
-            # every call; then native_slot_allowance's formula, literally.
+            # RationalShape(n, d) cannot refuse these widths; preserve the per-call policy check.
             R._installed_policy()
-            native = R.native_slot_bytes(n, d)
-        else:
-            native = R.native_slot_allowance(R.RationalShape(n, d))
-        return (python+native)
+            return slot_bytes(n, d, R.native_slot_bytes)
+        python = _FRACTION_ZERO_SIZE+_py_int(n)+_py_int(d)
+        return (python+R.native_slot_allowance(R.RationalShape(n, d)))
 
     def scalar_work(self, *, rational_slots=12):
         bits = self.expression_bits
