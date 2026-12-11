@@ -2861,6 +2861,627 @@ class ChainRestartTests(unittest.TestCase):
         cat_mix, _ = _read_real_catalog(env['home'] / 'store' / 'interval-catalog.json')
         self.assertEqual(len(cat_mix.entries), 4)
 
+    def _stage_cont_and_run_inprocess(
+        self, env_data: dict, *, journal_path: Path, config_ref: dict, extend_to: int,
+        earlier_pkg: Path | None = None, earliest_step: str | None = None,
+        keeps=None, bookings=None, issue_record_path=None, env_override=None,
+    ) -> tuple[dict, int, dict]:
+        with _fast_chain_patches(env_data):
+            staged = chain_restart.stage_continuation(
+                source_journal=journal_path,
+                config_template=config_ref['path'],
+                config_template_sha256=config_ref['sha256'],
+                package_root=env_data['pkg'],
+                extend_to=extend_to,
+                earlier_package_root=earlier_pkg,
+                earliest_affected_step=earliest_step,
+                keeps=keeps,
+                bookings=bookings,
+                issue_record_path=issue_record_path,
+                launch=False,
+            )
+        if not staged['ok']:
+            return staged, 1, {}
+        rc, out = _run_chain_inprocess(staged['config'], env_data, env_override=env_override)
+        return staged, rc, out
+
+    def test_ivn_clean_pass_continuation_and_argv_parity(self):
+        # 1) Argv parity: with the same home/profile/journal_dir, Chain(intervals=k) and
+        #    Chain(intervals=n) generate byte-identical argv for all Steps 1..4*(k+1), and fresh runs for
+        #    intervals=2 vs intervals=3 match on every command structure/booking/mode/interval token for Steps 1..12.
+        env_p2 = _build_home(self.root / 'parity_2', intervals=2)
+        cfg_p3 = copy.deepcopy(env_p2['config'])
+        cfg_p3['intervals'] = 3
+        cfg_p3['bookings'] = {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(3)}
+        cfg_p3_ref = _write_json(self.root / 'cfg_parity_3.json', cfg_p3)
+        with mock.patch.object(iv1_chain, 'CHECK3_READER_SHA', env_p2['check3_sha']):
+            l2, s2 = iv1_chain.load_config(env_p2['config_ref']['path'], env_p2['config_ref']['sha256'])
+            l3, s3 = iv1_chain.load_config(cfg_p3_ref['path'], cfg_p3_ref['sha256'])
+            _, prof2, sel2 = iv1_chain.load_home_owner(l2)
+            c2 = iv1_chain.Chain(l2, s2, env_p2['config_ref']['path'], checked_profile=(prof2, sel2))
+            c3 = iv1_chain.Chain(l3, s3, cfg_p3_ref['path'], checked_profile=(prof2, sel2))
+        for k in range(3):
+            mode = iv1_chain.stage_name(k)
+            seed = ('1' * 64, '2' * 64) if k == 1 else None
+            parent = '3' * 64 if k >= 2 else None
+            self.assertEqual(c2.producer_argv(mode, seed, parent), c3.producer_argv(mode, seed, parent))
+            self.assertEqual(c2.command('reader', mode), c3.command('reader', mode))
+            self.assertEqual(c2.booking(mode), c3.booking(mode))
+            self.assertEqual(c2.booking(f'reader-{mode}'), c3.booking(f'reader-{mode}'))
+
+        rc_p2, out_p2 = _run_chain_inprocess(env_p2['config_ref'], env_p2)
+        self.assertEqual(rc_p2, 0, out_p2)
+        j_p2 = json.loads(Path(out_p2['journal']).read_bytes())
+
+        env_p3 = _build_home(self.root / 'parity_3', intervals=3)
+        rc_p3, out_p3 = _run_chain_inprocess(env_p3['config_ref'], env_p3)
+        self.assertEqual(rc_p3, 0, out_p3)
+        j_p3 = json.loads(Path(out_p3['journal']).read_bytes())
+
+        sha_flags = {'--producer-receipt-sha256', '--reopen-receipt-sha256', '--guard-receipt-sha256',
+                     '--guard-control-sha256', '--verdict-sha256', '--seed-receipt-sha256',
+                     '--seed-store-sha256', '--parent-adopted-sha256'}
+
+        def norm_argv(argv, pkg_dir, prof_path, prof_sha):
+            words = iv1_chain.profile_words(list(argv), str(prof_path), prof_sha)
+            assert words is not None
+            if len(words) > 2 and words[1] == '-X' and words[2].startswith('pycache_prefix='):
+                words[2] = 'pycache_prefix=<attempt>'
+            out = []
+            mask_next = False
+            for w in words:
+                if mask_next:
+                    out.append('<sha256>')
+                    mask_next = False
+                else:
+                    out.append(w.replace(str(pkg_dir), '<pkg>') if isinstance(w, str) else w)
+                    if w in sha_flags:
+                        mask_next = True
+            return out
+
+        for st2, st3 in zip(j_p2['steps'], j_p3['steps'][:12], strict=True):
+            self.assertEqual(st2['step'], st3['step'])
+            self.assertEqual(
+                norm_argv(st2['argv'], env_p2['pkg'], env_p2['tmp'] / 'profile.json', env_p2['profile_ref']['sha256']),
+                norm_argv(st3['argv'], env_p3['pkg'], env_p3['tmp'] / 'profile.json', env_p3['profile_ref']['sha256']),
+            )
+
+        # 2) 2 -> 3 clean PASS continuation on non-diagnostic AND diagnostic profiles:
+        #    preserves 0..2 bookings via CLI --extend-to 3 --bookings-json, unbranded, real IV2->IV3 parent sha256!
+        env2 = _build_home(self.root / 'cont_2_to_3', intervals=2, diagnostic=False)
+        rc2, out2 = _run_chain_inprocess(env2['config_ref'], env2)
+        self.assertEqual(rc2, 0, out2)
+        self.assertEqual(out2['status'], 'PASS')
+        j2_path = Path(out2['journal'])
+        j2_sha = _sha_file(j2_path)
+        adopted2_sha = _sha_file(env2['home'] / 'store' / 'adopted-interval-0002.json')
+
+        # Supply IV2 config (stages 0..2 only) + --bookings-json for interval3 / reader-interval3 via CLI
+        extra_bookings = {
+            'interval3': {'bytes': 2048, 'basis': 'cli-iv3'},
+            'reader-interval3': {'bytes': 1536, 'basis': 'cli-reader-iv3'},
+        }
+        code_cli, staged_cli = self._run_cli(
+            '--source-journal', str(j2_path),
+            '--config-template', env2['config_ref']['path'],
+            '--package-root', str(env2['pkg']),
+            '--extend-to', '3',
+            '--bookings-json', json.dumps(extra_bookings),
+            check3_sha=env2['check3_sha'],
+            inprocess=True,
+        )
+        self.assertEqual(code_cli, 0, staged_cli)
+        self.assertEqual(staged_cli['status'], 'STAGED')
+        self.assertEqual(staged_cli['predicted_first_step'], '13-interval3-producer')
+        staged_cfg = json.loads(Path(staged_cli['config']['path']).read_bytes())
+        self.assertEqual(staged_cfg['intervals'], 3)
+        self.assertEqual(staged_cfg['continuation'], {'source_intervals': 2})
+        for st in iv1_chain.booking_stages(2):
+            self.assertEqual(staged_cfg['bookings'][st], env2['config']['bookings'][st])
+        self.assertEqual(staged_cfg['bookings']['interval3'], extra_bookings['interval3'])
+        self.assertEqual(staged_cfg['bookings']['reader-interval3'], extra_bookings['reader-interval3'])
+
+        rc23, out23 = _run_chain_inprocess(staged_cli['config'], env2)
+        self.assertEqual(rc23, 0, out23)
+        self.assertEqual(out23['status'], 'PASS')
+        self.assertFalse((env2['home'] / iv1_chain.BRAND_FILE).exists())
+        j23 = json.loads(Path(out23['journal']).read_bytes())
+        self.assertNotIn('not_scientifically_permissible', j23)
+        self.assertTrue(j23['resume']['brand_rule']['continuation_clean'])
+        self.assertEqual(j23['resume']['reused'], list(iv1_chain.chain_steps(2)))
+        self.assertEqual(j23['resume']['rerun_from'], '13-interval3-producer')
+        self.assertEqual(j23['continued_from'], {
+            'path': str(j2_path),
+            'sha256': j2_sha,
+            'status': 'PASS',
+            'source_intervals': 2,
+            'target_intervals': 3,
+            'adopted_intervals': 3,
+            'first_executed_step': '13-interval3-producer',
+        })
+        self.assertEqual(list(j23['preflight']['producers']), ['interval3'])
+        step13 = next(s for s in j23['steps'] if s['step'] == '13-interval3-producer')
+        self.assertEqual(step13['argv'][step13['argv'].index('--parent-adopted-sha256') + 1], adopted2_sha)
+        self.assertEqual(iv1_chain.complete_adopted_intervals(j23['steps']), 4)
+        for key in ('check3', 'check3_interval2', 'check3_interval3'):
+            self.assertEqual(j23[key]['status'], 'RECORDED')
+        cat23, _ = _read_real_catalog(env2['home'] / 'store' / 'interval-catalog.json')
+        self.assertEqual(len(cat23.entries), 4)
+
+        # 3) 1 -> 2 clean PASS continuation: reuses Steps 1..8 (without mutating step 5 checkpoint/check3),
+        #    unbranded, real IV1->IV2 --parent-adopted-sha256!
+        env1 = _build_home(self.root / 'cont_1_to_2', intervals=1)
+        rc1, out1 = _run_chain_inprocess(env1['config_ref'], env1)
+        self.assertEqual(rc1, 0, out1)
+        self.assertEqual(out1['status'], 'PASS')
+        j1_path = Path(out1['journal'])
+        j1 = json.loads(j1_path.read_bytes())
+        adopted1_sha = _sha_file(env1['home'] / 'store' / 'adopted-interval-0001.json')
+
+        staged12, rc12, out12 = self._stage_cont_and_run_inprocess(
+            env1, journal_path=j1_path, config_ref=env1['config_ref'], extend_to=2,
+            bookings={'interval2': {'bytes': 1024, 'basis': 'iv2'}, 'reader-interval2': {'bytes': 1024, 'basis': 'riv2'}},
+        )
+        self.assertTrue(staged12['ok'], staged12)
+        self.assertEqual(rc12, 0, out12)
+        self.assertEqual(out12['status'], 'PASS')
+        self.assertFalse((env1['home'] / iv1_chain.BRAND_FILE).exists())
+        j12 = json.loads(Path(out12['journal']).read_bytes())
+        self.assertNotIn('not_scientifically_permissible', j12)
+        self.assertEqual(j12['resume']['reused'], list(iv1_chain.chain_steps(1)))
+        self.assertEqual(list(j12['preflight']['producers']), ['interval2'])
+        self.assertEqual(j12['continued_from']['source_intervals'], 1)
+        self.assertEqual(j12['continued_from']['target_intervals'], 2)
+        self.assertEqual(j12['continued_from']['adopted_intervals'], 2)
+        self.assertEqual(j12['continued_from']['first_executed_step'], '9-interval2-producer')
+        self.assertEqual(j12['steps'][4]['checkpoint'], j1['steps'][4]['checkpoint'])
+        self.assertNotIn('covers', j12['steps'][4]['checkpoint'])
+        self.assertFalse((env1['home'] / 'outputs' / 'run-interval' / 'check3-received-r2.json').exists())
+        step9 = next(s for s in j12['steps'] if s['step'] == '9-interval2-producer')
+        self.assertEqual(step9['argv'][step9['argv'].index('--parent-adopted-sha256') + 1], adopted1_sha)
+        self.assertEqual(iv1_chain.complete_adopted_intervals(j12['steps']), 3)
+        cat12, _ = _read_real_catalog(env1['home'] / 'store' / 'interval-catalog.json')
+        self.assertEqual(len(cat12.entries), 3)
+
+    def test_iv3_continuation_failure_recovered_by_stage_restart_from_emitted_files(self):
+        env = _build_home(self.root / 'iv3_cont_recover', intervals=2)
+        rc2, out2 = _run_chain_inprocess(env['config_ref'], env)
+        self.assertEqual(rc2, 0, out2)
+        j2_path = Path(out2['journal'])
+
+        cfg3_tmpl = copy.deepcopy(env['config'])
+        cfg3_tmpl['bookings'] = {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(3)}
+        cfg3_tmpl_ref = _write_json(self.root / 'cfg3_tmpl.json', cfg3_tmpl)
+
+        # Fail mid-IV3 during 2 -> 3 continuation at 15-interval3-finalise
+        cont_staged, rc_fail, out_fail = self._stage_cont_and_run_inprocess(
+            env, journal_path=j2_path, config_ref=cfg3_tmpl_ref, extend_to=3,
+            env_override={'TEST_CHAIN_FAIL_STEP': '15-interval3-finalise'},
+        )
+        self.assertTrue(cont_staged['ok'], cont_staged)
+        self.assertEqual(rc_fail, 1)
+        self.assertEqual(out_fail['status'], 'STOPPED')
+        emitted_cfg = Path(cont_staged['config']['path'])
+        emitted_journal = Path(out_fail['journal'])
+        self.assertEqual(json.loads(emitted_cfg.read_bytes())['continuation'], {'source_intervals': 2})
+
+        # Recover directly from the failed extension's actual emitted CHAIN-JOURNAL.json + CHAIN-CONFIG.json!
+        with _fast_chain_patches(env):
+            rec_staged = chain_restart.stage_restart(
+                source_journal=emitted_journal,
+                config_template=emitted_cfg,
+                config_template_sha256=cont_staged['config']['sha256'],
+                package_root=env['pkg'],
+                earliest_affected_step='15-interval3-finalise',
+                launch=False,
+            )
+        self.assertTrue(rec_staged['ok'], rec_staged)
+        self.assertEqual(rec_staged['predicted_first_step'], '15-interval3-finalise')
+        rec_cfg_doc = json.loads(Path(rec_staged['config']['path']).read_bytes())
+        self.assertIs(rec_cfg_doc['continuation'], False)
+        self.assertEqual(rec_cfg_doc['intervals'], 3)
+        self.assertEqual(rec_cfg_doc['bookings'], json.loads(emitted_cfg.read_bytes())['bookings'])
+
+        rc_rec, out_rec = _run_chain_inprocess(rec_staged['config'], env)
+        self.assertEqual(rc_rec, 0, out_rec)
+        self.assertEqual(out_rec['status'], 'PASS')
+        j_rec = json.loads(Path(out_rec['journal']).read_bytes())
+        self.assertEqual(j_rec['resume']['rerun_from'], '15-interval3-finalise')
+        self.assertEqual(j_rec['resume']['reused'], list(iv1_chain.chain_steps(3)[:14]))
+        self.assertEqual(iv1_chain.complete_adopted_intervals(j_rec['steps']), 4)
+        cat_rec, _ = _read_real_catalog(env['home'] / 'store' / 'interval-catalog.json')
+        self.assertEqual(len(cat_rec.entries), 4)
+
+        # Legacy continuation=True remains rejected by stage_restart even with intervals=1
+        legacy_tmpl = copy.deepcopy(env['config'])
+        legacy_tmpl['intervals'] = 1
+        legacy_tmpl['continuation'] = True
+        legacy_tmpl['bookings'] = {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(1)}
+        legacy_tmpl_ref = _write_json(self.root / 'legacy_cont_true_tmpl.json', legacy_tmpl)
+        with _fast_chain_patches(env):
+            refused_legacy = chain_restart.stage_restart(
+                source_journal=j2_path,
+                config_template=legacy_tmpl_ref['path'],
+                package_root=env['pkg'],
+                earliest_affected_step='5-interval-producer',
+                launch=False,
+            )
+        self.assertFalse(refused_legacy['ok'])
+        self.assertIn('continuation=true', refused_legacy['reason'])
+
+    def test_reviewed_package_change_continuation_and_negative_controls(self):
+        # 1) Positive reviewed package_change continuation (2 -> 3, version bump 0.1.0 -> 0.2.0 + logic-v2,
+        #    earliest_affected_step='13-interval3-producer', keeps.queries=True)
+        env = _build_home(self.root / 'pkg_cont', intervals=2)
+        rc2, out2 = _run_chain_inprocess(env['config_ref'], env)
+        self.assertEqual(rc2, 0, out2)
+        j2_path = Path(out2['journal'])
+
+        earlier_pkg = self.root / 'pkg_cont_old'
+        shutil.copytree(env['pkg'], earlier_pkg)
+        new_cfg_ref = _refresh_delivery_and_config(
+            env, version='0.2.0', logic_tag='logic-v2',
+            extra_config={
+                'intervals': 3,
+                'bookings': {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(3)},
+            },
+        )
+        staged, rc, out = self._stage_cont_and_run_inprocess(
+            env, journal_path=j2_path, config_ref=new_cfg_ref, extend_to=3,
+            earlier_pkg=earlier_pkg, earliest_step='13-interval3-producer',
+            keeps={'queries': (True, 'queries unchanged')},
+        )
+        self.assertTrue(staged['ok'], staged)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out['status'], 'PASS')
+        j_done = json.loads(Path(out['journal']).read_bytes())
+        self.assertIn('not_scientifically_permissible', j_done)
+        self.assertEqual(j_done['not_scientifically_permissible']['reason'], 'resume-across-package-change')
+        self.assertTrue((env['home'] / iv1_chain.BRAND_FILE).is_file())
+        self.assertEqual(j_done['resume']['reused'], list(iv1_chain.chain_steps(2)))
+        self.assertEqual(iv1_chain.complete_adopted_intervals(j_done['steps']), 4)
+
+        # 2) Negative controls for package_change continuation (all on a clean IV2 PASS home)
+        env_neg = _build_home(self.root / 'pkg_cont_neg', intervals=2)
+        rc_n, out_n = _run_chain_inprocess(env_neg['config_ref'], env_neg)
+        self.assertEqual(rc_n, 0, out_n)
+        jn_path = Path(out_n['journal'])
+        jn_sha = _sha_file(jn_path)
+        earlier_neg = self.root / 'pkg_cont_neg_old'
+        shutil.copytree(env_neg['pkg'], earlier_neg)
+        cfg_n = _refresh_delivery_and_config(
+            env_neg, logic_tag='logic-v2',
+            extra_config={
+                'intervals': 3,
+                'bookings': {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(3)},
+            },
+        )
+
+        # 2a) earliest_affected_step <= 12 refused in both stage_continuation and direct iv1_chain
+        for bad_step in ('12-interval2-adopt', '9-interval2-producer', '5-interval-producer'):
+            with _fast_chain_patches(env_neg):
+                refused_step = chain_restart.stage_continuation(
+                    source_journal=jn_path, config_template=cfg_n['path'],
+                    package_root=env_neg['pkg'], extend_to=3,
+                    earlier_package_root=earlier_neg, earliest_affected_step=bad_step,
+                )
+            self.assertFalse(refused_step['ok'])
+            self.assertIn('adopted intervals', refused_step['reason'])
+
+        direct_pkg_change = chain_restart.prepare_package_change(
+            package_root=env_neg['pkg'],
+            earlier_tree_sha256=json.loads(jn_path.read_bytes())['pre_checks']['package']['tree_sha256'],
+            earlier_profile=env_neg['profile_ref'],
+            earliest_affected_step='12-interval2-adopt',
+            staging_dir=self.root / 'direct_bad_step_pc',
+            earlier_package_root=earlier_neg,
+        )
+        direct_issue = copy.deepcopy(json.loads(Path(env_neg['issue_ref']['path']).read_bytes()))
+        direct_issue['package_change'] = direct_pkg_change
+        direct_issue_ref = _write_json(self.root / 'direct_bad_step_issue.json', direct_issue)
+        direct_cfg = copy.deepcopy(json.loads(Path(cfg_n['path']).read_bytes()))
+        direct_cfg['journal_directory'] = str(env_neg['home'] / 'attempts' / 'direct_bad_step' / 'journal')
+        direct_cfg['resume_from'] = {'path': str(jn_path), 'sha256': jn_sha}
+        direct_cfg['continuation'] = {'source_intervals': 2}
+        direct_cfg['issue_record'] = {**direct_issue_ref, 'grid_path': env_neg['config']['issue_record']['grid_path']}
+        direct_cfg_ref = _write_json(self.root / 'direct_bad_step_cfg.json', direct_cfg)
+        rc_d, out_d = _run_chain_inprocess(direct_cfg_ref, env_neg)
+        self.assertEqual(rc_d, 1)
+        self.assertEqual(out_d['status'], 'STOPPED')
+        self.assertIn('adopted intervals', out_d['stop'])
+
+        # 2b) keeps.measurements=True, unreviewed issue_record, non-diagnostic profile, reader_files_only=True refused
+        with _fast_chain_patches(env_neg):
+            refused_km = chain_restart.stage_continuation(
+                source_journal=jn_path, config_template=cfg_n['path'],
+                package_root=env_neg['pkg'], extend_to=3,
+                earlier_package_root=earlier_neg, earliest_affected_step='13-interval3-producer',
+                keeps={'measurements': (True, 'keep root measurements')},
+            )
+        self.assertFalse(refused_km['ok'])
+        self.assertIn('measurements', refused_km['reason'])
+
+        draft_issue = copy.deepcopy(json.loads(Path(env_neg['issue_ref']['path']).read_bytes()))
+        draft_issue['status'] = 'DRAFT'
+        draft_issue_ref = _write_json(self.root / 'draft_issue_cont.json', draft_issue)
+        with _fast_chain_patches(env_neg):
+            refused_unrev = chain_restart.stage_continuation(
+                source_journal=jn_path, config_template=cfg_n['path'],
+                package_root=env_neg['pkg'], extend_to=3,
+                earlier_package_root=earlier_neg, earliest_affected_step='13-interval3-producer',
+                issue_record_path=draft_issue_ref['path'],
+            )
+        self.assertFalse(refused_unrev['ok'])
+        self.assertIn('REVIEWED', refused_unrev['reason'])
+
+        # Direct iv1_chain refuses reader_files_only=True on package_change continuation
+        rfo_pc = copy.deepcopy(direct_pkg_change)
+        rfo_pc['earliest_affected_step'] = '13-interval3-producer'
+        rfo_pc['reader_files_only'] = True
+        rfo_issue = copy.deepcopy(json.loads(Path(env_neg['issue_ref']['path']).read_bytes()))
+        rfo_issue['package_change'] = rfo_pc
+        rfo_issue_ref = _write_json(self.root / 'rfo_cont_issue.json', rfo_issue)
+        rfo_cfg = copy.deepcopy(direct_cfg)
+        rfo_cfg['journal_directory'] = str(env_neg['home'] / 'attempts' / 'direct_rfo' / 'journal')
+        rfo_cfg['issue_record'] = {**rfo_issue_ref, 'grid_path': env_neg['config']['issue_record']['grid_path']}
+        rfo_cfg_ref = _write_json(self.root / 'rfo_cont_cfg.json', rfo_cfg)
+        rc_rfo, out_rfo = _run_chain_inprocess(rfo_cfg_ref, env_neg)
+        self.assertEqual(rc_rfo, 1)
+        self.assertIn('reader_files_only', out_rfo['stop'])
+
+        # 2c) Non-empty changed_admission_steps refused without branding home
+        gate_file = env_neg['pkg'] / 'atlas_shared' / 'machine' / 'resources_gate.py'
+        gate_file.parent.mkdir(parents=True, exist_ok=True)
+        _write_lf(gate_file, '# synthetic admission change\n')
+        _write_lf(env_neg['pkg'] / 'atlas_tectonics' / '_private' / 'integration' / 'fresh_interval_driver.py',
+                  (earlier_neg / 'atlas_tectonics' / '_private' / 'integration' / 'fresh_interval_driver.py').read_text(encoding='utf-8'))
+        cfg_adm = _refresh_delivery_and_config(
+            env_neg,
+            extra_config={
+                'intervals': 3,
+                'bookings': {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(3)},
+            },
+        )
+        with _fast_chain_patches(env_neg):
+            refused_adm = chain_restart.stage_continuation(
+                source_journal=jn_path, config_template=cfg_adm['path'],
+                package_root=env_neg['pkg'], extend_to=3,
+                earlier_package_root=earlier_neg, earliest_affected_step='13-interval3-producer',
+            )
+        self.assertFalse(refused_adm['ok'])
+        self.assertIn('admission', refused_adm['reason'])
+        self.assertFalse((env_neg['home'] / iv1_chain.BRAND_FILE).exists())
+
+        # 2d) Non-diagnostic profile with package_change refused
+        env_nondiag = _build_home(self.root / 'pkg_cont_nondiag', intervals=2, diagnostic=False)
+        rc_nd, out_nd = _run_chain_inprocess(env_nondiag['config_ref'], env_nondiag)
+        self.assertEqual(rc_nd, 0, out_nd)
+        earlier_nd = self.root / 'pkg_cont_nondiag_old'
+        shutil.copytree(env_nondiag['pkg'], earlier_nd)
+        cfg_nd = _refresh_delivery_and_config(
+            env_nondiag, logic_tag='logic-v2',
+            extra_config={
+                'intervals': 3,
+                'bookings': {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(3)},
+            },
+        )
+        with _fast_chain_patches(env_nondiag):
+            refused_nd = chain_restart.stage_continuation(
+                source_journal=Path(out_nd['journal']), config_template=cfg_nd['path'],
+                package_root=env_nondiag['pkg'], extend_to=3,
+                earlier_package_root=earlier_nd, earliest_affected_step='13-interval3-producer',
+            )
+        self.assertFalse(refused_nd['ok'])
+        self.assertIn('DIAGNOSTIC', refused_nd['reason'])
+
+    def test_continuation_negative_controls_and_strict_reuse(self):
+        # 1) Base completed IV2 PASS home + STOPPED home
+        env = _build_home(self.root / 'cont_neg', intervals=2)
+        rc2, out2 = _run_chain_inprocess(env['config_ref'], env)
+        self.assertEqual(rc2, 0, out2)
+        j2_path = Path(out2['journal'])
+        j2 = json.loads(j2_path.read_bytes())
+        j2_sha = _sha_file(j2_path)
+
+        cfg3 = copy.deepcopy(env['config'])
+        cfg3['intervals'] = 3
+        cfg3['bookings'] = {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(3)}
+        cfg3_ref = _write_json(self.root / 'neg_cfg3.json', cfg3)
+
+        # 1a) load_config validation for continuation values & legacy True >= 2
+        with mock.patch.object(iv1_chain, 'CHECK3_READER_SHA', env['check3_sha']):
+            for bad_cont in (True, {'source_intervals': 0}, {'source_intervals': 3},
+                             {'source_intervals': True}, {'source_intervals': 2, 'extra': 1}, {}, 'yes', 2):
+                c_bad = copy.deepcopy(cfg3)
+                c_bad['resume_from'] = {'path': str(j2_path), 'sha256': j2_sha}
+                c_bad['continuation'] = bad_cont
+                r_bad = _write_json(self.root / f'bad_cont_{abs(hash(str(bad_cont)))}.json', c_bad)
+                with self.assertRaises(iv1_chain.ChainStop):
+                    iv1_chain.load_config(r_bad['path'], r_bad['sha256'])
+
+        # 1b) target <= source refused in stage_continuation
+        for bad_target in (2, 1, 0, True):
+            with _fast_chain_patches(env):
+                refused_t = chain_restart.stage_continuation(
+                    source_journal=j2_path, config_template=cfg3_ref['path'],
+                    package_root=env['pkg'], extend_to=bad_target,
+                )
+            self.assertFalse(refused_t['ok'])
+
+        # 1c) Missing bookings for k+1..N refused; modifying preserved 0..k bookings refused
+        with _fast_chain_patches(env):
+            refused_missing_b = chain_restart.stage_continuation(
+                source_journal=j2_path, config_template=env['config_ref']['path'],
+                package_root=env['pkg'], extend_to=3,
+            )
+            self.assertFalse(refused_missing_b['ok'])
+            self.assertIn('booking', refused_missing_b['reason'])
+
+            refused_mod_b = chain_restart.stage_continuation(
+                source_journal=j2_path, config_template=cfg3_ref['path'],
+                package_root=env['pkg'], extend_to=3,
+                bookings={'root': {'bytes': 9999, 'basis': 'tampered'}},
+            )
+            self.assertFalse(refused_mod_b['ok'])
+            self.assertIn('preserved stage', refused_mod_b['reason'])
+
+        # 1d) Ordinary continuation: False extension refused directly in iv1_chain
+        c_false_ext = copy.deepcopy(cfg3)
+        c_false_ext['continuation'] = False
+        c_false_ext['resume_from'] = {'path': str(j2_path), 'sha256': j2_sha}
+        c_false_ext['journal_directory'] = str(env['home'] / 'attempts' / 'false_ext' / 'journal')
+        r_false_ext = _write_json(self.root / 'false_ext.json', c_false_ext)
+        rc_fe, out_fe = _run_chain_inprocess(r_false_ext, env)
+        self.assertEqual(rc_fe, 1)
+        self.assertEqual(out_fe['status'], 'REFUSED')
+        self.assertIn('cannot extend PASS run beyond configured intervals=2', out_fe['error'])
+
+        # 1e) Non-PASS (STOPPED / PAUSED / COMPLETED_RECORDED) and unfinished_step / post_check_failure / overlap refused
+        for label, mutator in (
+            ('STOPPED', lambda doc: doc.update(status='STOPPED', stop='failed')),
+            ('PAUSED', lambda doc: doc.update(status='PAUSED', pause={
+                'request': {'path': 'req.json', 'sha256': 'a' * 64}, 'reason': 'pause', 'before': '9-interval2-producer',
+                'package_tree_sha256': doc['pre_checks']['package']['tree_sha256'],
+                'interpreter_tree_sha256': doc['pre_checks']['interpreter']['tree_sha256'],
+            })),
+            ('COMPLETED_RECORDED', lambda doc: doc.update(status='COMPLETED_RECORDED', recorded=[{'step': '1-root-producer'}])),
+            ('unfinished_step', lambda doc: doc.update(unfinished_step='13-interval3-producer')),
+            ('post_check_failure', lambda doc: doc.update(post_check_failure='bad')),
+            ('overlap_step', lambda doc: doc['steps'].append({'step': '5-interval-overlap'})),
+        ):
+            j_bad = copy.deepcopy(j2)
+            mutator(j_bad)
+            j_bad_ref = _write_json(self.root / f'j_bad_{label}.json', j_bad)
+            with _fast_chain_patches(env):
+                ref_sc = chain_restart.stage_continuation(
+                    source_journal=j_bad_ref['path'], config_template=cfg3_ref['path'],
+                    package_root=env['pkg'], extend_to=3,
+                )
+            self.assertFalse(ref_sc['ok'], label)
+
+            c_direct = copy.deepcopy(cfg3)
+            c_direct['continuation'] = {'source_intervals': 2}
+            c_direct['resume_from'] = j_bad_ref
+            c_direct['journal_directory'] = str(env['home'] / 'attempts' / f'dir_bad_{label}' / 'journal')
+            r_direct = _write_json(self.root / f'c_bad_{label}.json', c_direct)
+            rc_db, out_db = _run_chain_inprocess(r_direct, env)
+            self.assertEqual(rc_db, 1, label)
+            self.assertIn(out_db['status'], ('REFUSED', 'STOPPED'))
+
+        # 1f) Legacy PASS journal without 'intervals' & without sibling config works for k == max_recorded, refuses mismatch
+        j2_legacy = copy.deepcopy(j2)
+        j2_legacy.pop('intervals', None)
+        j2_legacy_ref = _write_json(self.root / 'j2_legacy_orphan.json', j2_legacy)
+        with _fast_chain_patches(env):
+            ok_legacy = chain_restart.stage_continuation(
+                source_journal=j2_legacy_ref['path'], config_template=cfg3_ref['path'],
+                package_root=env['pkg'], extend_to=3,
+            )
+            self.assertTrue(ok_legacy['ok'], ok_legacy)
+            shutil.rmtree(Path(ok_legacy['config']['path']).parent)
+
+        c_bad_k = copy.deepcopy(cfg3)
+        c_bad_k['continuation'] = {'source_intervals': 1}
+        c_bad_k['resume_from'] = j2_legacy_ref
+        c_bad_k['journal_directory'] = str(env['home'] / 'attempts' / 'bad_k_legacy' / 'journal')
+        r_bad_k = _write_json(self.root / 'c_bad_k.json', c_bad_k)
+        rc_bk, out_bk = _run_chain_inprocess(r_bad_k, env)
+        self.assertEqual(rc_bk, 1)
+        self.assertEqual(out_bk['status'], 'REFUSED')
+
+        # 1g) Disallowed leftover (OWNED file in queries/) with keep_query_leftovers=True refused before keep_queries_eligible!
+        owned_in_queries = env['home'] / 'queries' / 'adopted-interval-0003.json'
+        owned_in_queries.write_text('{}', encoding='utf-8')
+        try:
+            c_owned = copy.deepcopy(cfg3)
+            c_owned['continuation'] = {'source_intervals': 2}
+            c_owned['keep_query_leftovers'] = True
+            c_owned['resume_from'] = {'path': str(j2_path), 'sha256': j2_sha}
+            c_owned['journal_directory'] = str(env['home'] / 'attempts' / 'owned_q' / 'journal')
+            r_owned = _write_json(self.root / 'c_owned_q.json', c_owned)
+            rc_oq, out_oq = _run_chain_inprocess(r_owned, env)
+            self.assertEqual(rc_oq, 1)
+            self.assertEqual(out_oq['status'], 'STOPPED')
+            self.assertIn('adoption or verdict file', out_oq['stop'])
+        finally:
+            owned_in_queries.unlink(missing_ok=True)
+
+        # 1h) Tampered/missing step 5 output inside 1..12 refused via stop_reuse (no fallback/rerun)
+        step5_receipt = env['home'] / 'outputs' / 'run-interval' / 'run.json'
+        step5_backup = step5_receipt.read_bytes()
+        try:
+            step5_receipt.write_bytes(b'{"tampered":true}')
+            c_torn = copy.deepcopy(cfg3)
+            c_torn['continuation'] = {'source_intervals': 2}
+            c_torn['resume_from'] = {'path': str(j2_path), 'sha256': j2_sha}
+            c_torn['journal_directory'] = str(env['home'] / 'attempts' / 'torn_s5' / 'journal')
+            r_torn = _write_json(self.root / 'c_torn.json', c_torn)
+            rc_t, out_t = _run_chain_inprocess(r_torn, env)
+            self.assertEqual(rc_t, 1)
+            self.assertEqual(out_t['status'], 'STOPPED')
+            self.assertIn('continuation refuses:', out_t['stop'])
+        finally:
+            step5_receipt.write_bytes(step5_backup)
+
+        # 1i) Missing adopted output (adopted-interval-0002.json) refused by both stage_continuation and direct iv1_chain
+        adopted2 = env['home'] / 'store' / 'adopted-interval-0002.json'
+        adopted2_bytes = adopted2.read_bytes()
+        try:
+            adopted2.unlink()
+            with _fast_chain_patches(env):
+                ref_miss_ad = chain_restart.stage_continuation(
+                    source_journal=j2_path, config_template=cfg3_ref['path'],
+                    package_root=env['pkg'], extend_to=3,
+                )
+            self.assertFalse(ref_miss_ad['ok'])
+            self.assertIn('adopted-interval-0002.json', ref_miss_ad['reason'])
+
+            c_miss = copy.deepcopy(cfg3)
+            c_miss['continuation'] = {'source_intervals': 2}
+            c_miss['resume_from'] = {'path': str(j2_path), 'sha256': j2_sha}
+            c_miss['journal_directory'] = str(env['home'] / 'attempts' / 'miss_ad2' / 'journal')
+            r_miss = _write_json(self.root / 'c_miss_ad.json', c_miss)
+            rc_m, out_m = _run_chain_inprocess(r_miss, env)
+            self.assertEqual(rc_m, 1)
+            self.assertEqual(out_m['status'], 'STOPPED')
+            self.assertIn('continuation refuses:', out_m['stop'])
+        finally:
+            adopted2.write_bytes(adopted2_bytes)
+
+        # 2) Heterogeneous 2-generation PASS journal fails closed in retained_checks() on 2 -> 3 continuation
+        env_het = _build_home(self.root / 'cont_het', intervals=2)
+        rc_h1, _ = _run_chain_inprocess(
+            env_het['config_ref'], env_het, env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'},
+        )
+        self.assertEqual(rc_h1, 1)
+        jh1_path = Path(env_het['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        earlier_het = self.root / 'cont_het_old'
+        shutil.copytree(env_het['pkg'], earlier_het)
+        cfg_h2 = _refresh_delivery_and_config(
+            env_het, version='0.2.0',
+            extra_config={
+                'intervals': 2,
+                'bookings': {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(2)},
+            },
+        )
+        _, rc_h2, out_h2 = _stage_and_run_inprocess(
+            env_het, journal_path=jh1_path, config_ref=cfg_h2, earlier_pkg=earlier_het,
+            earliest_step='5-interval-producer',
+        )
+        self.assertEqual(rc_h2, 0, out_h2)
+        self.assertEqual(out_h2['status'], 'PASS')
+
+        cfg_h3 = copy.deepcopy(json.loads(Path(cfg_h2['path']).read_bytes()))
+        cfg_h3['intervals'] = 3
+        cfg_h3['bookings'] = {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(3)}
+        cfg_h3_ref = _write_json(self.root / 'cfg_h3.json', cfg_h3)
+        _, rc_h3, out_h3 = self._stage_cont_and_run_inprocess(
+            env_het, journal_path=Path(out_h2['journal']), config_ref=cfg_h3_ref, extend_to=3,
+        )
+        self.assertEqual(rc_h3, 1)
+        self.assertEqual(out_h3['status'], 'STOPPED')
+        self.assertIn('runtime_identity differs from its producer proof', out_h3['stop'])
+
 
 if __name__ == '__main__':
     unittest.main()

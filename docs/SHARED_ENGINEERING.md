@@ -188,5 +188,6 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Restore through RAM recovery | [`restore`](../tectonics/src/atlas_tectonics/_private/integration/heat/restored_binding_ram_recovery.py) |
 | Inventory a chain tree, digest it or find the live checkpoint | [`tree_inventory`, `tree_digest`, `live_checkpoint`](../tools/runs/iv1_chain.py) |
 | Enumerate, validate or map IV(n) chain steps, folders and CHECK3 journal keys | [`validate_intervals`, `stage_name`, `stage_index`, `interval_steps`, `chain_steps`, `step_interval`, `folder`, `check3_key`](../tools/runs/iv1_chain.py) |
-| Stage a diagnostic chain restart or build its mechanical package-change record | [`stage_restart`, `prepare_package_change`](../tools/runs/chain_restart.py) |
+| Determine an earlier journal's configured interval extent, enforce resume bounds and validate `continuation` | [`pinned_sibling_config`, `earlier_extent`, `validate_resume_extent`, `validate_continuation`](../tools/runs/iv1_chain.py) |
+| Stage a diagnostic chain restart, clean IV(n) continuation or mechanical package-change record | [`stage_restart`, `stage_continuation`, `prepare_package_change`](../tools/runs/chain_restart.py) |
 | Select a tracked worker and admit a queue ticket | [`worker_ticket`, `cmd_run`](../tools/runs/runq.py) |

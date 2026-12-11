@@ -3,6 +3,32 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev237 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev237` (`tectonics/pyproject.toml`).
+- #124 Slice 2: clean continuation from an adopted homogeneous `PASS` IV(k) chain to IV(n) (`1 <= k < n`):
+  - Promote shared extent/continuation helpers (`pinned_sibling_config`, `earlier_extent`, `validate_resume_extent`,
+    `validate_continuation`) into `tools/runs/iv1_chain.py`, index them in `docs/SHARED_ENGINEERING.md`, and enforce
+    `intervals <= earlier_extent` (with the conservative legacy fallback `1 <= intervals <= max_recorded`) on ordinary
+    `resume_from` runs (`continuation: False`).
+  - Support `continuation: {'source_intervals': k}` (`1 <= k < intervals`) in `CHAIN-CONFIG.json` while preserving legacy
+    `continuation: true` strictly for `intervals == 1`: requires `earlier['status'] == 'PASS'`, zero `unfinished_step` /
+    `post_check_failure` / `recorded`, sequential `chain_steps(k)` with `complete_adopted_intervals == k + 1`, matching
+    configured extent, strict reuse of all Steps `1..4*(k+1)` (no fallback/rerun via `stop_reuse`), existing `settle()`
+    (rejecting disallowed leftovers before `keep_queries_eligible` omits them), existing `retained_checks()` (failing
+    closed on heterogeneous receipts), unbranded same-package execution (`brand_resume`), `journal['continued_from']`
+    provenance, preflight scoped to `k+1..intervals`, and real `--parent-adopted-sha256` from `adopted-interval-{k:04d}.json`.
+  - Support reviewed `package_change` continuations requiring a diagnostic profile, `REVIEWED` issue record,
+    `earliest_affected_step > 4*(k+1)`, empty `changed_admission_steps`, `reader_files_only=False`, and `keeps.measurements=False`.
+  - Add `stage_continuation` and CLI `--extend-to N` (`--bookings-json`) in `tools/runs/chain_restart.py` using cheap
+    shape/path/JSON checks on adopted store records (without SQLite hashing), preserving stages `0..k` bookings and
+    requiring bookings for `k+1..N`; normalise emitted `continuation: {'source_intervals': k}` templates to `False` in
+    `stage_restart` so failed IV3 continuations recover directly from their emitted files while legacy `continuation=true`
+    remains refused.
+  - Add stdlib regression tests in `tests/test_iv1_chain_resume.py` covering `2 -> 3` and `1 -> 2` clean `PASS`
+    continuations, `1..4*(k+1)` argv parity, executable mid-IV3 continuation recovery, reviewed `package_change`
+    continuations, disallowed-leftover ordering, and negative controls.
+
 ## 0.1.0.dev236 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev236` (`tectonics/pyproject.toml`).

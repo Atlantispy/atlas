@@ -565,6 +565,83 @@ def folder(kind, stage):
     return f'{kind}-{stage_mode(stage)}' + ('' if n <= 1 else f'-{n:04d}')
 
 
+def pinned_sibling_config(earlier, journal_path, home=None):
+    """Return the parsed sibling CHAIN-CONFIG.json matching earlier['config_sha256'], or None."""
+    expected_cfg_sha = earlier.get('config_sha256') if type(earlier) is dict else None
+    journal_path = Path(journal_path)
+    candidates = [journal_path.parent.parent / 'CHAIN-CONFIG.json', journal_path.parent / 'CHAIN-CONFIG.json']
+    if home is not None:
+        candidates.append(Path(home) / 'CHAIN-CONFIG.json')
+    seen = set()
+    for config_candidate in candidates:
+        norm = _norm_path(config_candidate)
+        if norm in seen:
+            continue
+        seen.add(norm)
+        if os.path.lexists(config_candidate):
+            try:
+                raw = config_candidate.read_bytes()
+                cfg = json.loads(raw)
+            except (OSError, ValueError) as error:
+                raise ChainStop(f'unreadable or corrupt sibling config {config_candidate}: {error}') from error
+            if hashlib.sha256(raw).hexdigest() == expected_cfg_sha:
+                require(isinstance(cfg, dict), f'pinned sibling config must be a JSON object: {config_candidate}')
+                return cfg
+    return None
+
+
+def earlier_extent(earlier, journal_path, home=None):
+    """Return (configured_extent_or_None, max_recorded_interval) from earlier journal or pinned sibling config."""
+    steps = earlier.get('steps') if type(earlier) is dict else None
+    require(type(steps) is list and all(type(s) is dict and type(s.get('step')) is str for s in steps),
+            'earlier journal lacks a valid steps list')
+    max_recorded = max((step_interval(s['step']) for s in steps), default=0)
+    if 'intervals' in earlier:
+        extent = earlier['intervals']
+        validate_intervals(extent)
+        return extent, max_recorded
+    cfg = pinned_sibling_config(earlier, journal_path, home)
+    if cfg is not None:
+        extent = cfg.get('intervals', 1)
+        validate_intervals(extent)
+        return extent, max_recorded
+    return None, max_recorded
+
+
+def validate_resume_extent(earlier, journal_path, intervals, home=None):
+    """Enforce intervals <= earlier_extent (or conservative legacy fallback 1 <= intervals <= max_recorded)."""
+    validate_intervals(intervals)
+    extent, max_recorded = earlier_extent(earlier, journal_path, home)
+    require(max_recorded <= intervals,
+            f'source journal recorded interval {max_recorded} beyond configured intervals={intervals}')
+    if extent is not None:
+        require(intervals <= extent,
+                f'cannot extend {earlier.get("status")} run beyond configured intervals={extent} '
+                f'(requested intervals={intervals}): use a continuation')
+    else:
+        require(max_recorded >= 1 and intervals <= max_recorded,
+                f"cannot determine earlier run's configured extent for intervals={intervals}: "
+                f"missing earlier['intervals'] and matching pinned CHAIN-CONFIG.json "
+                f'(recorded max interval={max_recorded})')
+    return extent, max_recorded
+
+
+def validate_continuation(continuation, intervals=1):
+    """Validate config['continuation'] (bool or {'source_intervals': k} with 1 <= k < intervals)."""
+    validate_intervals(intervals)
+    if type(continuation) is bool:
+        require(not continuation or intervals == 1, 'legacy continuation=true requires intervals=1')
+        return None
+    if type(continuation) is dict:
+        require(set(continuation) == {'source_intervals'},
+                "continuation dict must hold only 'source_intervals'")
+        k = continuation['source_intervals']
+        require(type(k) is int and not isinstance(k, bool) and 1 <= k < intervals,
+                f"continuation source_intervals must be an integer 1 <= k < intervals ({intervals})")
+        return k
+    require(False, "continuation must be true, false, or {'source_intervals': k}")
+
+
 class StepLimit(Exception):
     """r20: the configured last step passed; the chain ends here."""
 
@@ -1721,6 +1798,7 @@ class Chain:
         self.pause_proved, self.brand_checked = False, False   # B-2, B-1
         self.torn = []                                 # 821: outputs of a reused step that failed their digest
         self.continuation = config['continuation']
+        self.source_intervals = validate_continuation(self.continuation, config.get('intervals', 1))
         resume = config['resume_from']
         if resume is not None:
             earlier, digest = read_json(resume['path'], resume['sha256'])
@@ -1736,7 +1814,9 @@ class Chain:
                                       'rerun_from': None, 'reason': None}
             if release is not None:
                 self.journal['resume']['release'] = release
-        if self.continuation:
+            if self.continuation is False:
+                validate_resume_extent(earlier, resume['path'], config.get('intervals', 1), self.home())
+        if self.continuation is True:
             old = self.earlier
             require(old.get('schema') == CONTINUE_FROM, f'continuation reads only an {CONTINUE_FROM} journal')
             require(old.get('status') == 'STOPPED' and old.get('stop') == CONTINUE_STOP,
@@ -1746,6 +1826,35 @@ class Chain:
             require(type(old.get('storage')) is dict and
                     {str(self.store), str(self.attempt)} <= set(old['storage']),
                     'continuation: the earlier journal lists no storage for the store and attempt trees')
+        elif self.source_intervals is not None:
+            old = self.earlier
+            source_k = self.source_intervals
+            target_n = config.get('intervals', 1)
+            require(old.get('status') == 'PASS',
+                    f'continuation requires a PASS source journal, got {old.get("status")!r}')
+            require('unfinished_step' not in old and 'post_check_failure' not in old and 'recorded' not in old,
+                    'continuation refuses a journal with unfinished_step, post_check_failure, or recorded items')
+            expected_steps = list(chain_steps(source_k))
+            require([s['step'] for s in old['steps']] == expected_steps,
+                    f'continuation requires exact sequential steps for source_intervals={source_k}')
+            require(complete_adopted_intervals(old['steps']) == source_k + 1,
+                    f'continuation requires all {source_k + 1} intervals cleanly adopted with checkpoints')
+            extent, max_recorded = earlier_extent(old, resume['path'], self.home())
+            if extent is not None:
+                require(extent == source_k,
+                        f'continuation source_intervals={source_k} differs from earlier configured intervals={extent}')
+            else:
+                require(max_recorded == source_k,
+                        f'continuation source_intervals={source_k} differs from recorded extent {max_recorded}')
+            self.journal['continued_from'] = {
+                'path': resume['path'],
+                'sha256': digest,
+                'status': old['status'],
+                'source_intervals': source_k,
+                'target_intervals': target_n,
+                'adopted_intervals': source_k + 1,
+                'first_executed_step': interval_steps(source_k + 1)[0],
+            }
 
     def stop_reuse(self, reason):
         """This step and every later one rerun."""
@@ -1786,13 +1895,17 @@ class Chain:
             require(change is None, f'package change refuses resume: {differ}')
             self.stop_reuse(f'differs from the earlier journal or is not journaled there: {differ}')
         elif change is not None:
-            self.brand(change)
-            self.admission_changes = changed_admission_steps(
+            admission_changes = changed_admission_steps(
                 change, require_reviewed=not (diagnostic_profile(self.profile) and not self.config['capture']))
+            if self.source_intervals is not None:
+                require(not admission_changes,
+                        f'package change continuation refuses shared resource admission changes: {sorted(admission_changes)}')
+            self.brand(change)
+            self.admission_changes = admission_changes
 
     def reopen_mixed_restart(self):
         record = member(self.earlier, 'resume', 'mixed')
-        if record is None:
+        if record is None or self.continuation:
             return
         require(not self.key_differs and self.home_admission is not None and self.home_admission.owner.assigned(),
                 'pending mixed history requires its matching diagnostic home and admitting owner')
@@ -1824,7 +1937,7 @@ class Chain:
         change = record.get('package_change')
         if type(change) is not dict or change.get('earlier_tree_sha256') != then_tree:
             return None
-        require(not self.continuation, 'package change: a continuation is refused')
+        require(self.continuation is not True, 'package change: a continuation is refused')
         files, profile, readers = change.get('files'), change.get('earlier_profile'), record.get('readers')
         only = change.get('reader_files_only', False)                       # RFO
         require(type(only) is bool, 'package change: reader_files_only must be true or false')
@@ -1855,6 +1968,18 @@ class Chain:
         reason_m = change.get('keeps_measurements_reason')
         require(not keeps_m or type(reason_m) is str and bool(reason_m.strip()),
                 'package change: keeps_measurements true needs keeps_measurements_reason, the fix reviewer\'s reason')
+        if self.source_intervals is not None:
+            require(diagnostic_profile(self.profile),
+                    'package change continuation requires a diagnostic profile')
+            require(record.get('status') == REVIEWED,
+                    'package change continuation requires a REVIEWED issue record')
+            require(not only, 'package change continuation refuses reader_files_only')
+            require(not keeps_m, 'package change continuation refuses keeps_measurements')
+            require(earliest is not None and is_step(earliest, self.config.get('intervals', 1)),
+                    'package change continuation requires a valid earliest_affected_step')
+            require(step_number(earliest) > 4 * (self.source_intervals + 1),
+                    f'package change continuation cannot target earliest_affected_step {earliest!r} '
+                    f'inside adopted intervals 0..{self.source_intervals}')
 
         def named(row):
             return (type(row) is dict and type(row.get('path')) is str and row['path'] and
@@ -2054,12 +2179,15 @@ class Chain:
                  and os.path.lexists(self.attempt.parent/'completed-heat') else []))
         taken = list(r['reused']) + left
         clean = self.pause_proved and not left and 'leftovers' not in r
+        clean_continuation = (self.source_intervals is not None and self.package_change is None
+                              and not self.key_differs and not left and 'leftovers' not in r)
         stop = self.stop_kind()
         missing = [held[0] for held in self.arm_kinds() if not self.kind_proved(held)] if stop == 'outside' else []
         outside = stop == 'outside' and not missing and self.package_change is None and not self.key_differs
         r['brand_rule'] = {'change': 'package' if self.package_change is not None else 'none', 'taken': taken,
-                           'pause_proved_clean': clean, 'stop': stop, 'kinds_not_proved': missing}
-        if self.package_change is None and taken and not clean and not outside:
+                           'pause_proved_clean': clean, 'stop': stop, 'kinds_not_proved': missing,
+                           **({'continuation_clean': clean_continuation} if self.source_intervals is not None else {})}
+        if self.package_change is None and taken and not clean and not clean_continuation and not outside:
             self.brand_recorded('resume-after-stop', change='none', taken=taken, stop=stop, kinds_not_proved=missing)
         elif outside and taken:                                   # 815, 818: as a pause
             pre = self.journal['pre_checks']
@@ -2071,10 +2199,10 @@ class Chain:
         self.save()
 
     def heat_of_passed_step(self):
-        """Item 4 (2f05ebed; N-66): at a pause the completed-heat folder is a passed interval producer's saved result,
-        not a leftover, key or no key: it stays in place and is not listed."""
-        return self.stop_kind() == 'pause' and any(passed_in(step) and step['step'].endswith('-producer')
-                                                   and 'interval' in step['step'] for step in self.earlier['steps'])
+        """Item 4 (2f05ebed; N-66): at a pause or clean continuation, completed-heat of a passed interval producer stays."""
+        return ((self.stop_kind() == 'pause' or self.source_intervals is not None)
+                and any(passed_in(step) and step['step'].endswith('-producer')
+                        and 'interval' in step['step'] for step in self.earlier['steps']))
 
     def stop_kind(self):
         """B-1 (815, 818): how the earlier chain ended, by its journal. RUNNING or INTERRUPTED with no failed exit of a
@@ -2309,7 +2437,7 @@ class Chain:
                      not passed_in(self.reusable.get(name[:-len('-producer')]+'-reader')))
         late = (self.released and bare and not paired and                    # R-2: killed before its checkpoint
                 old is self.earlier['steps'][-1])
-        passed = passed_in(old) and (type(old.get('checkpoint')) is dict or self.continuation or late or pair_half)
+        passed = passed_in(old) and (type(old.get('checkpoint')) is dict or self.continuation is True or late or pair_half)
         ended = (self.config['record_failed_steps'] and type(old) is dict and type(old.get('exit')) is int and   # place 3
                  (self.package_change is None or self.package_change['reader_files_only']) and   # r25 F-4: a fix reruns it
                  type(old.get('end_utc')) is str and not self.released)
@@ -2351,7 +2479,7 @@ class Chain:
         if why is not None:
             if deferred:
                 raise ChainStop(f'{name}: restored outputs failed acceptance: {why}')
-            if affected and self.mixed_restart is None and self.home_admission is not None and self.home_admission.owner.assigned():
+            if not self.continuation and affected and self.mixed_restart is None and self.home_admission is not None and self.home_admission.owner.assigned():
                 self.mixed_restart = MixedRestart.plan(self, name)
                 if self.mixed_restart is not None:
                     self.journal['resume']['reason'] = f'{name}: {why}'
@@ -2415,7 +2543,7 @@ class Chain:
         an overlap producer's entry; the one checkpoint, taken after both ended, marks both."""
         restored = ('reused_from' in entry and self.mixed_restart is not None
                     and self.mixed_restart.deferred(entry['step']))
-        if 'reused_from' in entry and not restored and not (self.continuation and entry['step'] == RETAINED[-1]):
+        if 'reused_from' in entry and not restored and not (self.continuation is True and entry['step'] == RETAINED[-1]):
             return
         if self.recorded_step(entry['step']):                       # a recorded step gets no checkpoint
             return
@@ -2453,7 +2581,7 @@ class Chain:
     def settle(self, final=False):
         """R1 before the first launch: every file of the last reused checkpoint unchanged; the rest are leftovers,
         journaled with sizes (r16 D1) and then renamed aside. final (nothing launched): there must be none."""
-        if self.continuation:                                   # K1: checked once at the start instead
+        if self.continuation is True:                                   # K1: checked once at the start instead
             return
         before = (dict.fromkeys(self.trees) if self.checkpoint is None else
                   read_json(self.checkpoint['path'], self.checkpoint['sha256'])[0])
@@ -2545,12 +2673,7 @@ class Chain:
                     self.save()
                 found = {unit: {name: size for name, size in now.items() if name == unit or name.startswith(unit+'/')}
                          for unit in leftover_units(root, kept)}
-            # Each saved result is verified against its own request and digests when read, so the saves of a
-            # producer that failed are kept as those of one that stopped cleanly are. Any other unclean stop
-            # (a differing key, a torn or unreadable receipt, a guard) still moves them aside.
-            if found and keep_queries_eligible:
-                self.journal['kept_query_leftovers'] = sum(len(files) for files in found.values())  # decision 267
-                continue
+            # Reject disallowed leftovers before keep_queries_eligible can omit them.
             s3_s4_hold = set()
             if label == 'store':
                 if s3_verdict is not None and s3_verdict in found:
@@ -2570,6 +2693,12 @@ class Chain:
                             or bool(self.torn)                       # 821: from a torn output on, all run again
                             or not any(same_path(path, out) for out in produced),
                             f'leftover {path} is an output of a step journaled as passed: a person decides')
+            # Each saved result is verified against its own request and digests when read, so the saves of a
+            # producer that failed are kept as those of one that stopped cleanly are. Any other unclean stop
+            # (a differing key, a torn or unreadable receipt, a guard) still moves them aside.
+            if found and keep_queries_eligible:
+                self.journal['kept_query_leftovers'] = sum(len(files) for files in found.values())  # decision 267
+                continue
             hold = {unit: files for unit, files in found.items()          # a reused (recorded) step's output: kept
                     if unit in s3_s4_hold
                     or any(_norm_path(Path(root)/name) in reused for name in files)
@@ -2876,10 +3005,12 @@ class Chain:
         if pkg_mode == 'interval':
             entry['heat_pool'] = check_pool(receipt, parent_bound(self.config))
             checked_path = run_dir/'check3-received-r2.json'      # K1; K5: also a resume of a continuation journal
-            if not self.continuation and str(checked_path) not in entry['outputs']:
+            if self.continuation is not True and not any(same_path(p, checked_path) for p in entry['outputs']):
                 checked_path = run_dir/'check3-received.json'
             if 'reused_from' in entry and self.package_change is not None:      # P-6 (decision 300, ruling 7)
                 pin = entry['outputs'].get(str(checked_path))
+                if pin is None:
+                    pin = next((sha for p, sha in entry['outputs'].items() if same_path(p, checked_path)), None)
                 require(is_sha(pin), 'package change P-6: the reused step 5 journals no CHECK3 receiving')
                 checked, checked_sha = read_json(checked_path, pin)
             else:
@@ -2893,7 +3024,7 @@ class Chain:
                     self.save()
                     self.prior(False, step, 'interval CHECK3 INVALID_EVIDENCE: '+str(error))    # r15: rule 4; switch off: r14's stop
                     return receipt, producer_sha
-                if 'reused_from' in entry and not self.continuation and checked_path.is_file():     # R1; r15: a step reused as ended has none
+                if 'reused_from' in entry and self.continuation is not True and checked_path.is_file():     # R1; r15: a step reused as ended has none
                     require(checked_path.read_text(encoding='utf-8') ==
                             json.dumps(checked, indent=1, sort_keys=True, allow_nan=False),
                             'interval CHECK3 receiving on the reused bytes differs from the journaled record')
@@ -3177,7 +3308,7 @@ class Chain:
                 self.carry_brand(branded)                                     # S-5: before the first step
                 if self.earlier.get('status') in ('PAUSED', 'STEP_LIMIT_REACHED'):
                     self.pause_resume()                                       # B-2: before anything is reused
-                if self.continuation:
+                if self.continuation is True:
                     self.settle_continuation()
                 if self.mixed_restart is not None:
                     self.mixed_restart.park()
@@ -3476,8 +3607,8 @@ def load_config(path, pin):
     pinned(config['profile'], 'profile')
     intervals = validate_intervals(config.get('intervals', 1))
     multi = intervals >= 2
-    require(not multi or not (config['capture'] or config['continuation'] or 'stop_after' in config or
-                              'overlap' in config), 'intervals >= 2 refuses capture, continuation, stop_after and overlap')
+    require(not multi or not (config['capture'] or config['continuation'] is True or 'stop_after' in config or
+                              'overlap' in config), 'intervals >= 2 refuses capture, legacy continuation=true, stop_after and overlap')
     if 'adopted_interval_one_sha256' in config:
         require(multi and is_sha(config['adopted_interval_one_sha256']) and config['resume_from'] is None
                 and not config.get('open_proofs', False) and not config['record_failed_steps'],
@@ -3500,7 +3631,7 @@ def load_config(path, pin):
     if config['resume_from'] is not None:
         pinned(config['resume_from'], 'resume_from')
         require(Path(config['resume_from']['path']).is_absolute(), 'resume_from needs an absolute journal path')
-    require(type(config['continuation']) is bool, 'continuation must be true or false')
+    validate_continuation(config['continuation'], intervals)
     require(not config['continuation'] or config['resume_from'] is not None, 'continuation needs resume_from')
     require(type(config['capture']) is bool, 'capture must be true or false')
     require(not (config['capture'] and config['continuation']), 'capture refuses a continuation')

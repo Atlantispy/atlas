@@ -53,29 +53,34 @@ def _write_json_exclusive(path, value):
     return {'path': str(path), 'sha256': hashlib.sha256(raw).hexdigest()}
 
 
-def _parse_keeps(keeps):
-    normalized = {family: (False, None) for family in KEEPS_FAMILIES}
-    if keeps is None:
-        return normalized
-    if isinstance(keeps, (str, Path)):
-        raw = str(keeps)
+def _parse_json_mapping(raw_or_path, label):
+    if isinstance(raw_or_path, (str, Path)):
+        raw = str(raw_or_path)
         if raw.lstrip().startswith('{'):
             try:
                 data = json.loads(raw)
             except ValueError as error:
-                raise RestartRefused(f'invalid keeps JSON: {error}') from error
+                raise RestartRefused(f'invalid {label} JSON: {error}') from error
         else:
             path = Path(raw)
-            _require(path.is_file(), f'keeps JSON file not found: {path}')
+            _require(path.is_file(), f'{label} JSON file not found: {path}')
             try:
                 data = json.loads(path.read_text(encoding='utf-8'))
             except (OSError, ValueError) as error:
-                raise RestartRefused(f'unreadable keeps JSON file {path}: {error}') from error
-    elif isinstance(keeps, dict):
-        data = keeps
+                raise RestartRefused(f'unreadable {label} JSON file {path}: {error}') from error
+    elif isinstance(raw_or_path, dict):
+        data = raw_or_path
     else:
-        raise RestartRefused('keeps must be a mapping, JSON string, or file path')
-    _require(isinstance(data, dict), 'keeps must decode to a JSON object')
+        raise RestartRefused(f'{label} must be a mapping, JSON string, or file path')
+    _require(isinstance(data, dict), f'{label} must decode to a JSON object')
+    return data
+
+
+def _parse_keeps(keeps):
+    normalized = {family: (False, None) for family in KEEPS_FAMILIES}
+    if keeps is None:
+        return normalized
+    data = _parse_json_mapping(keeps, 'keeps')
     unknown = sorted(set(data) - set(KEEPS_FAMILIES))
     _require(not unknown, f'unknown keeps family name(s): {unknown}')
     for family, value in data.items():
@@ -93,6 +98,100 @@ def _parse_keeps(keeps):
         else:
             normalized[family] = (False, None)
     return normalized
+
+
+def _validate_booking_entry(stage, value):
+    _require(isinstance(value, dict) and set(value) == {'bytes', 'basis'},
+             f'booking for {stage!r} must hold exactly bytes and basis')
+    _require(type(value['bytes']) is int and not isinstance(value['bytes'], bool) and value['bytes'] > 0
+             and isinstance(value['basis'], str) and bool(value['basis']) and not value['basis'].startswith('-'),
+             f'booking for {stage!r} is not a positive integer with a basis')
+    return {'bytes': value['bytes'], 'basis': value['basis']}
+
+
+def _bookings_from_steps(earlier, source_k):
+    extracted = {}
+    steps = earlier.get('steps', ())
+    for k in range(source_k + 1):
+        mode = chain.stage_name(k)
+        for stage, idx in ((mode, k * 4), (f'reader-{mode}', k * 4 + 1)):
+            argv = steps[idx].get('argv') if idx < len(steps) else None
+            if not isinstance(argv, list):
+                continue
+            try:
+                b_idx = argv.index('--booking-bytes') + 1
+                basis_idx = argv.index('--booking-basis') + 1
+                extracted[stage] = _validate_booking_entry(stage, {
+                    'bytes': int(argv[b_idx]),
+                    'basis': argv[basis_idx],
+                })
+            except (ValueError, IndexError, RestartRefused):
+                continue
+    return extracted
+
+
+def _resolve_continuation_bookings(earlier, journal_path, home, template, bookings_arg, source_k, target_n):
+    tmpl_bookings = template.get('bookings')
+    _require(isinstance(tmpl_bookings, dict), 'config template lacks a bookings mapping')
+    override = _parse_json_mapping(bookings_arg, 'bookings') if bookings_arg is not None else {}
+    preserved_stages = chain.booking_stages(source_k)
+    target_stages = chain.booking_stages(target_n)
+    target_set = set(target_stages)
+    unknown = sorted(set(override) - target_set)
+    _require(not unknown, f'unknown booking stage(s): {unknown}')
+    sibling_cfg = chain.pinned_sibling_config(earlier, journal_path, home)
+    sibling_bookings = sibling_cfg.get('bookings') if isinstance(sibling_cfg, dict) and isinstance(sibling_cfg.get('bookings'), dict) else {}
+    step_bookings = _bookings_from_steps(earlier, source_k)
+    resolved = {}
+    for stage in preserved_stages:
+        if stage in sibling_bookings:
+            raw = sibling_bookings[stage]
+        elif stage in step_bookings:
+            raw = step_bookings[stage]
+        else:
+            _require(stage in tmpl_bookings, f'missing booking for preserved stage {stage!r}')
+            raw = tmpl_bookings[stage]
+        resolved[stage] = _validate_booking_entry(stage, raw)
+        if stage in override:
+            _require(_validate_booking_entry(stage, override[stage]) == resolved[stage],
+                     f'continuation cannot modify preserved stage {stage!r} booking')
+    for stage in target_stages:
+        if stage in resolved:
+            continue
+        if stage in override:
+            raw = override[stage]
+        elif stage in tmpl_bookings:
+            raw = tmpl_bookings[stage]
+        else:
+            raise RestartRefused(f'continuation requires booking for stage {stage!r}')
+        resolved[stage] = _validate_booking_entry(stage, raw)
+    return resolved
+
+
+def _verify_adopted_records(earlier, source_trees, source_k):
+    """Cheap shape/path/JSON validation of adopted outputs 0..source_k without hashing SQLite stores."""
+    store_dir = Path(source_trees['store'])
+    _require(store_dir.is_dir(), f'source store directory missing: {store_dir}')
+    catalog_raw = store_dir / 'interval-catalog.json'
+    _require(catalog_raw.is_file(), f'source interval catalog missing: {catalog_raw}')
+    catalog_path = chain.check3_ordinary_file(catalog_raw)
+    _require(catalog_path.stat().st_size > 0, f'source interval catalog is empty: {catalog_path}')
+    steps = earlier['steps']
+    for i in range(source_k + 1):
+        adopt_step = steps[i * 4 + 3]
+        adopted_raw = store_dir / f'adopted-interval-{i:04d}.json'
+        _require(adopted_raw.is_file(), f'adopted output missing for interval {i}: {adopted_raw}')
+        adopted_path = chain.check3_ordinary_file(adopted_raw)
+        adopted_doc, adopted_sha = chain.read_json(adopted_path)
+        _require(isinstance(adopted_doc, dict) and adopted_doc.get('status') == chain.ADOPTED
+                 and adopted_doc.get('interval') == i,
+                 f'adopted record for interval {i} is invalid: {adopted_path}')
+        outputs = adopt_step.get('outputs') or {}
+        recorded_sha = outputs.get(str(adopted_path))
+        if recorded_sha is None:
+            recorded_sha = next((sha for p, sha in outputs.items() if chain.same_path(p, adopted_path)), None)
+        _require(recorded_sha == adopted_sha,
+                 f'adopted record sha256 mismatch for interval {i}: {adopted_path}')
 
 
 def _parse_readers(readers):
@@ -296,36 +395,6 @@ def _saved_frontier(earlier, intervals):
     return frontier
 
 
-def _earlier_extent(earlier, journal_path, home=None):
-    max_recorded = max((chain.step_interval(s['step']) for s in earlier['steps']), default=0)
-    if 'intervals' in earlier:
-        extent = earlier['intervals']
-        chain.validate_intervals(extent)
-        return extent, max_recorded
-    expected_cfg_sha = earlier.get('config_sha256')
-    candidates = [journal_path.parent.parent / 'CHAIN-CONFIG.json', journal_path.parent / 'CHAIN-CONFIG.json']
-    if home is not None:
-        candidates.append(home / 'CHAIN-CONFIG.json')
-    seen = set()
-    for config_candidate in candidates:
-        norm = chain._norm_path(config_candidate)
-        if norm in seen:
-            continue
-        seen.add(norm)
-        if os.path.lexists(config_candidate):
-            try:
-                raw = config_candidate.read_bytes()
-                cfg = json.loads(raw)
-            except (OSError, ValueError) as error:
-                raise RestartRefused(f'unreadable or corrupt sibling config {config_candidate}: {error}') from error
-            if hashlib.sha256(raw).hexdigest() == expected_cfg_sha:
-                _require(isinstance(cfg, dict), f'pinned sibling config must be a JSON object: {config_candidate}')
-                extent = cfg.get('intervals', 1)
-                chain.validate_intervals(extent)
-                return extent, max_recorded
-    return None, max_recorded
-
-
 def _verify_source_settled(check_config, profile, earlier, earlier_sha, trees):
     if earlier.get('status') in ('RUNNING', 'INTERRUPTED'):
         tree_paths = {k: Path(v) for k, v in trees.items()}
@@ -381,6 +450,112 @@ def _refused_result(reason, *, home=None, earliest_affected_step=None, predicted
     }
 
 
+def _load_common_inputs(
+    *,
+    source_journal,
+    config_template,
+    package_root,
+    source_journal_sha256=None,
+    config_template_sha256=None,
+    target_home=None,
+    issue_record_path=None,
+    mode_label='diagnostic restart',
+):
+    if source_journal_sha256 is not None:
+        _require(chain.is_sha(source_journal_sha256), 'source_journal_sha256 must be a 64-hex SHA-256')
+    if config_template_sha256 is not None:
+        _require(chain.is_sha(config_template_sha256), 'config_template_sha256 must be a 64-hex SHA-256')
+
+    journal_path = Path(os.path.abspath(source_journal))
+    _require(journal_path.is_file(), f'source journal not found: {journal_path}')
+    earlier, earlier_sha = chain.read_json(journal_path, source_journal_sha256)
+    _require(isinstance(earlier, dict) and earlier.get('schema') in chain.EARLIER_SCHEMAS
+             and isinstance(earlier.get('steps'), list)
+             and all(isinstance(s, dict) and isinstance(s.get('step'), str) for s in earlier['steps']),
+             'source_journal is not a valid chain journal')
+
+    template_path = Path(os.path.abspath(config_template))
+    _require(template_path.is_file(), f'config template not found: {template_path}')
+    template, _ = chain.read_json(template_path, config_template_sha256)
+    _require(isinstance(template, dict), 'config template must be a JSON object')
+    _require(not template.get('capture', False), f'{mode_label} refuses capture=true')
+    _require(not template.get('open_proofs', False), f'{mode_label} refuses open_proofs=true')
+
+    earlier_profile_ref, source_profile = _resolve_earlier_profile(earlier, journal_path, template)
+    source_trees = chain.protected_trees(source_profile)
+    home = Path(os.path.commonpath(list(source_trees.values())))
+    if target_home is not None:
+        resolved_target = Path(os.path.abspath(target_home))
+        _require(chain.same_path(resolved_target, home),
+                 f'in-place staging only (target_home {resolved_target} != source home {home})')
+
+    pkg_root = Path(os.path.abspath(package_root))
+    _require(isinstance(template.get('package'), dict), 'config template lacks a package mapping')
+    check_config = copy.deepcopy(template)
+    check_config['profile'] = dict(earlier_profile_ref)
+    tmpl_pkg_root = check_config['package'].get('root')
+    if not (isinstance(tmpl_pkg_root, str) and chain.same_path(tmpl_pkg_root, pkg_root)):
+        check_config['package'] = dict(check_config['package'], root=str(pkg_root))
+    check_config['resume_from'] = {'path': str(journal_path), 'sha256': earlier_sha}
+
+    tmpl_issue = template.get('issue_record')
+    _require(isinstance(tmpl_issue, dict) and isinstance(tmpl_issue.get('grid_path'), str),
+             'config template lacks issue_record.grid_path')
+    base_issue_raw = issue_record_path or tmpl_issue.get('path')
+    _require(isinstance(base_issue_raw, str) and bool(base_issue_raw.strip()),
+             'base issue_record path is missing')
+    base_issue_src = Path(os.path.abspath(base_issue_raw))
+    _require(base_issue_src.is_file(), f'base issue_record not found: {base_issue_src}')
+    base_issue_pin = (None if issue_record_path is not None else tmpl_issue.get('sha256'))
+    issue_doc, _ = chain.read_json(base_issue_src, base_issue_pin)
+    _require(isinstance(issue_doc, dict), 'issue_record must be a JSON object')
+
+    return (journal_path, earlier, earlier_sha, template, earlier_profile_ref,
+            source_profile, source_trees, home, pkg_root, check_config, tmpl_issue, issue_doc)
+
+
+def _launch_staged_chain(staged_config, config_ref, result, predicted_first_step):
+    cmd = [
+        staged_config['python'], '-B', '-I',
+        str(Path(__file__).resolve().parent / 'iv1_chain.py'),
+        '--config', config_ref['path'],
+        '--config-sha256', config_ref['sha256'],
+    ]
+    completed = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    chain_journal_path = Path(result['journal'])
+    printed = {}
+    if completed.stdout.strip():
+        last_line = completed.stdout.strip().splitlines()[-1]
+        if last_line.startswith('[NOT SCIENTIFICALLY PERMISSIBLE] '):
+            last_line = last_line[len('[NOT SCIENTIFICALLY PERMISSIBLE] '):]
+        try:
+            printed = json.loads(last_line)
+        except ValueError:
+            printed = {}
+    journal_data = None
+    if chain_journal_path.is_file():
+        try:
+            journal_data = json.loads(chain_journal_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            journal_data = None
+    status = (journal_data or {}).get('status') or printed.get('status') or ('PASS' if completed.returncode == 0 else 'STOPPED')
+    reason = (journal_data or {}).get('stop') or printed.get('stop') or printed.get('error')
+    if not reason and completed.returncode != 0 and completed.stderr.strip():
+        reason = completed.stderr.strip()[-300:]
+    actual_rerun_from = ((journal_data or {}).get('resume') or {}).get('rerun_from')
+    mismatch = None if actual_rerun_from is None else (actual_rerun_from != predicted_first_step)
+    result.update(
+        status=status,
+        ok=status in ('PASS', 'STEP_LIMIT_REACHED'),
+        actual_rerun_from=actual_rerun_from,
+        rerun_from_mismatch=mismatch,
+        chain_exit=completed.returncode,
+        reason=reason,
+        error=None if status in ('PASS', 'STEP_LIMIT_REACHED') else reason,
+    )
+    return result
+
+
 def stage_restart(
     *,
     source_journal,
@@ -409,67 +584,36 @@ def stage_restart(
                  'release_record and release_sha256 must be provided together')
         if release_sha256 is not None:
             _require(chain.is_sha(release_sha256), 'release_sha256 must be a 64-hex SHA-256')
-        if source_journal_sha256 is not None:
-            _require(chain.is_sha(source_journal_sha256), 'source_journal_sha256 must be a 64-hex SHA-256')
-        if config_template_sha256 is not None:
-            _require(chain.is_sha(config_template_sha256), 'config_template_sha256 must be a 64-hex SHA-256')
-
-        journal_path = Path(os.path.abspath(source_journal))
-        _require(journal_path.is_file(), f'source journal not found: {journal_path}')
-        earlier, earlier_sha = chain.read_json(journal_path, source_journal_sha256)
-        _require(isinstance(earlier, dict) and earlier.get('schema') in chain.EARLIER_SCHEMAS
-                 and isinstance(earlier.get('steps'), list)
-                 and all(isinstance(s, dict) and isinstance(s.get('step'), str) for s in earlier['steps']),
-                 'source_journal is not a valid chain journal')
-
-        template_path = Path(os.path.abspath(config_template))
-        _require(template_path.is_file(), f'config template not found: {template_path}')
-        template, _ = chain.read_json(template_path, config_template_sha256)
-        _require(isinstance(template, dict), 'config template must be a JSON object')
-        _require(not template.get('capture', False), 'diagnostic restart refuses capture=true')
-        _require(not template.get('open_proofs', False), 'diagnostic restart refuses open_proofs=true')
-        _require(not template.get('continuation', False), 'diagnostic restart refuses continuation=true')
-
-        intervals = template.get('intervals', 1)
-        chain.validate_intervals(intervals)
-        _require(chain.is_step(earliest_affected_step, intervals),
-                 f'earliest_affected_step {earliest_affected_step!r} is not a configured step for intervals={intervals}')
         _require(type(reader_files_only) is bool, 'reader_files_only must be true or false')
-        _require(not reader_files_only or earliest_affected_step in chain.FIRST_LAUNCH,
-                 f'reader_files_only cannot target earliest_affected_step {earliest_affected_step!r}')
 
-        earlier_profile_ref, source_profile = _resolve_earlier_profile(earlier, journal_path, template)
+        (journal_path, earlier, earlier_sha, template, earlier_profile_ref,
+         source_profile, source_trees, home, pkg_root, check_config, tmpl_issue, issue_doc) = _load_common_inputs(
+            source_journal=source_journal,
+            config_template=config_template,
+            package_root=package_root,
+            source_journal_sha256=source_journal_sha256,
+            config_template_sha256=config_template_sha256,
+            target_home=target_home,
+            issue_record_path=issue_record_path,
+            mode_label='diagnostic restart',
+        )
         _require(chain.diagnostic_profile(source_profile),
                  'diagnostic restart requires qualification_status DIAGNOSTIC_UNCERTIFIED_NO_QUALIFICATION')
 
-        source_trees = chain.protected_trees(source_profile)
-        home = Path(os.path.commonpath(list(source_trees.values())))
-        if target_home is not None:
-            resolved_target = Path(os.path.abspath(target_home))
-            _require(chain.same_path(resolved_target, home),
-                     f'Slice 1 supports in-place restarts only (target_home {resolved_target} != source home {home})')
+        intervals = template.get('intervals', 1)
+        chain.validate_intervals(intervals)
+        tmpl_cont = template.get('continuation', False)
+        _require(tmpl_cont is not True, 'diagnostic restart refuses continuation=true')
+        chain.validate_continuation(tmpl_cont, intervals)
 
-        earlier_extent, max_recorded = _earlier_extent(earlier, journal_path, home)
-        _require(max_recorded <= intervals,
-                 f'source journal recorded interval {max_recorded} beyond configured intervals={intervals}')
-        if earlier_extent is not None:
-            _require(intervals <= earlier_extent,
-                     f'cannot extend {earlier.get("status")} run beyond configured intervals={earlier_extent} '
-                     f'(requested intervals={intervals}): use a continuation')
-        else:
-            _require(max_recorded >= 1 and intervals <= max_recorded,
-                     f"cannot determine earlier run's configured extent for intervals={intervals}: "
-                     f"missing earlier['intervals'] and matching pinned CHAIN-CONFIG.json "
-                     f'(recorded max interval={max_recorded})')
+        _require(chain.is_step(earliest_affected_step, intervals),
+                 f'earliest_affected_step {earliest_affected_step!r} is not a configured step for intervals={intervals}')
+        _require(not reader_files_only or earliest_affected_step in chain.FIRST_LAUNCH,
+                 f'reader_files_only cannot target earliest_affected_step {earliest_affected_step!r}')
 
-        pkg_root = Path(os.path.abspath(package_root))
-        _require(isinstance(template.get('package'), dict), 'config template lacks a package mapping')
-        check_config = copy.deepcopy(template)
-        check_config['profile'] = dict(earlier_profile_ref)
-        tmpl_pkg_root = check_config['package'].get('root')
-        if not (isinstance(tmpl_pkg_root, str) and chain.same_path(tmpl_pkg_root, pkg_root)):
-            check_config['package'] = dict(check_config['package'], root=str(pkg_root))
-        check_config['resume_from'] = {'path': str(journal_path), 'sha256': earlier_sha}
+        chain.validate_resume_extent(earlier, journal_path, intervals, home)
+
+        check_config['continuation'] = False
         check_config['resume_release'] = (
             {'path': os.path.abspath(release_record), 'sha256': release_sha256}
             if release_record is not None else None
@@ -495,18 +639,6 @@ def stage_restart(
         if needs_mixed:
             _require(chain.step_number(predicted_first_step) % 4 == 1,
                      f'affected rollback across adopted interval(s) must start at an interval producer, got {predicted_first_step}')
-
-        tmpl_issue = template.get('issue_record')
-        _require(isinstance(tmpl_issue, dict) and isinstance(tmpl_issue.get('grid_path'), str),
-                 'config template lacks issue_record.grid_path')
-        base_issue_raw = issue_record_path or tmpl_issue.get('path')
-        _require(isinstance(base_issue_raw, str) and bool(base_issue_raw.strip()),
-                 'base issue_record path is missing')
-        base_issue_src = Path(os.path.abspath(base_issue_raw))
-        _require(base_issue_src.is_file(), f'base issue_record not found: {base_issue_src}')
-        base_issue_pin = (None if issue_record_path is not None else tmpl_issue.get('sha256'))
-        issue_doc, _ = chain.read_json(base_issue_src, base_issue_pin)
-        _require(isinstance(issue_doc, dict), 'issue_record must be a JSON object')
 
         packet_dir = None
         packet_dir = new_attempt(home)
@@ -593,46 +725,191 @@ def stage_restart(
     }
     if not launch:
         return result
+    return _launch_staged_chain(staged_config, config_ref, result, predicted_first_step)
 
-    cmd = [
-        staged_config['python'], '-B', '-I',
-        str(Path(__file__).resolve().parent / 'iv1_chain.py'),
-        '--config', config_ref['path'],
-        '--config-sha256', config_ref['sha256'],
-    ]
-    completed = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    chain_journal_path = Path(journal_target)
-    printed = {}
-    if completed.stdout.strip():
-        last_line = completed.stdout.strip().splitlines()[-1]
-        if last_line.startswith('[NOT SCIENTIFICALLY PERMISSIBLE] '):
-            last_line = last_line[len('[NOT SCIENTIFICALLY PERMISSIBLE] '):]
-        try:
-            printed = json.loads(last_line)
-        except ValueError:
-            printed = {}
-    journal_data = None
-    if chain_journal_path.is_file():
-        try:
-            journal_data = json.loads(chain_journal_path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            journal_data = None
-    status = (journal_data or {}).get('status') or printed.get('status') or ('PASS' if completed.returncode == 0 else 'STOPPED')
-    reason = (journal_data or {}).get('stop') or printed.get('stop') or printed.get('error')
-    if not reason and completed.returncode != 0 and completed.stderr.strip():
-        reason = completed.stderr.strip()[-300:]
-    actual_rerun_from = ((journal_data or {}).get('resume') or {}).get('rerun_from')
-    mismatch = None if actual_rerun_from is None else (actual_rerun_from != predicted_first_step)
-    result.update(
-        status=status,
-        ok=status in ('PASS', 'STEP_LIMIT_REACHED'),
-        actual_rerun_from=actual_rerun_from,
-        rerun_from_mismatch=mismatch,
-        chain_exit=completed.returncode,
-        reason=reason,
-        error=None if status in ('PASS', 'STEP_LIMIT_REACHED') else reason,
-    )
-    return result
+
+def stage_continuation(
+    *,
+    source_journal,
+    config_template,
+    package_root,
+    extend_to,
+    source_journal_sha256=None,
+    config_template_sha256=None,
+    earlier_package_root=None,
+    earliest_affected_step=None,
+    keeps=None,
+    target_home=None,
+    issue_record_path=None,
+    readers=None,
+    bookings=None,
+    launch=False,
+):
+    """Validate, stage, and optionally launch an IV(k) -> IV(N) clean PASS continuation."""
+    home = None
+    predicted_first_step = None
+    try:
+        chain.validate_intervals(extend_to)
+        (journal_path, earlier, earlier_sha, template, earlier_profile_ref,
+         source_profile, source_trees, home, pkg_root, check_config, tmpl_issue, issue_doc) = _load_common_inputs(
+            source_journal=source_journal,
+            config_template=config_template,
+            package_root=package_root,
+            source_journal_sha256=source_journal_sha256,
+            config_template_sha256=config_template_sha256,
+            target_home=target_home,
+            issue_record_path=issue_record_path,
+            mode_label='continuation',
+        )
+        _require(earlier.get('status') == 'PASS',
+                 f'continuation requires a PASS source journal, got {earlier.get("status")!r}')
+        _require('unfinished_step' not in earlier and 'post_check_failure' not in earlier and 'recorded' not in earlier,
+                 'continuation refuses a journal with unfinished_step, post_check_failure, or recorded items')
+        _require(template.get('continuation', False) is not True, 'continuation refuses legacy continuation=true')
+        _require('overlap' not in template and 'stop_after' not in template,
+                 'continuation refuses overlap and stop_after templates')
+
+        extent, max_recorded = chain.earlier_extent(earlier, journal_path, home)
+        if extent is not None:
+            source_k = extent
+        else:
+            _require(max_recorded >= 1,
+                     "cannot determine earlier run's configured extent: "
+                     "missing earlier['intervals'] and matching pinned CHAIN-CONFIG.json")
+            source_k = max_recorded
+        _require(source_k < extend_to,
+                 f'continuation requires target intervals > source_intervals ({extend_to} <= {source_k})')
+        _require([s['step'] for s in earlier['steps']] == list(chain.chain_steps(source_k)),
+                 f'continuation requires exact sequential steps for source_intervals={source_k}')
+        _require(chain.complete_adopted_intervals(earlier['steps']) == source_k + 1,
+                 f'continuation requires all {source_k + 1} intervals cleanly adopted with checkpoints')
+        _verify_adopted_records(earlier, source_trees, source_k)
+
+        staged_bookings = _resolve_continuation_bookings(
+            earlier, journal_path, home, template, bookings, source_k, extend_to,
+        )
+        check_config['intervals'] = extend_to
+        check_config['continuation'] = {'source_intervals': source_k}
+        check_config['bookings'] = staged_bookings
+        check_config['resume_release'] = None
+        check_config.pop('adopted_interval_one_sha256', None)
+        chain.profile_source_selection(check_config, source_profile)
+        _verify_source_settled(check_config, source_profile, earlier, earlier_sha, source_trees)
+
+        parsed_keeps = _parse_keeps(keeps)
+        _require(not parsed_keeps['measurements'][0], 'package change continuation refuses keeps.measurements=true')
+        parsed_readers = _parse_readers(readers)
+
+        then_tree = chain.member(earlier, 'pre_checks', 'package', 'tree_sha256')
+        _require(chain.is_sha(then_tree), 'source journal lacks a valid package tree_sha256')
+        now_tree = chain.tree_digest(pkg_root)[0]
+        has_pkg_change = now_tree != then_tree
+        predicted_first_step = chain.interval_steps(source_k + 1)[0]
+
+        if earliest_affected_step is not None:
+            _require(isinstance(earliest_affected_step, str) and bool(earliest_affected_step.strip()),
+                     'earliest_affected_step must be a non-empty string')
+            _require(chain.is_step(earliest_affected_step, extend_to),
+                     f'earliest_affected_step {earliest_affected_step!r} is not a configured step for intervals={extend_to}')
+            _require(chain.step_number(earliest_affected_step) > 4 * (source_k + 1),
+                     f'continuation cannot target earliest_affected_step {earliest_affected_step!r} '
+                     f'inside adopted intervals 0..{source_k}')
+        if has_pkg_change:
+            _require(chain.diagnostic_profile(source_profile),
+                     'package change continuation requires qualification_status DIAGNOSTIC_UNCERTIFIED_NO_QUALIFICATION')
+            _require(issue_doc.get('status') == chain.REVIEWED,
+                     'package change continuation requires a REVIEWED issue record')
+            _require(earliest_affected_step is not None,
+                     'package change continuation requires earliest_affected_step')
+
+        packet_dir = None
+        packet_dir = new_attempt(home)
+        if has_pkg_change:
+            pkg_change = prepare_package_change(
+                package_root=pkg_root,
+                earlier_tree_sha256=then_tree,
+                earlier_profile=earlier_profile_ref,
+                earliest_affected_step=earliest_affected_step,
+                staging_dir=packet_dir / 'package-change',
+                earlier_package_root=earlier_package_root,
+                keeps=parsed_keeps,
+                reader_files_only=False,
+            )
+            admission_changes = chain.changed_admission_steps(
+                dict(pkg_change, reviewed=True), require_reviewed=True,
+            )
+            _require(not admission_changes,
+                     f'package change continuation refuses shared resource admission changes: {sorted(admission_changes)}')
+        else:
+            pkg_change = None
+
+        staged_issue = copy.deepcopy(issue_doc)
+        if parsed_readers is not None:
+            staged_issue['readers'] = parsed_readers
+        if pkg_change is not None:
+            issue_readers = staged_issue.get('readers')
+            _require(
+                isinstance(issue_readers, list) and bool(issue_readers)
+                and all(isinstance(r, str) and bool(r.strip()) for r in issue_readers),
+                'package_change requires issue_record.readers to be a non-empty list of non-empty strings',
+            )
+            staged_issue['package_change'] = pkg_change
+        else:
+            staged_issue.pop('package_change', None)
+        staged_issue.pop('protected_home_assignment', None)
+        issue_ref = _write_json_exclusive(packet_dir / 'ISSUE-RECORD.json', staged_issue)
+
+        staged_config = copy.deepcopy(check_config)
+        staged_config['journal_directory'] = str(packet_dir / 'journal')
+        staged_config['issue_record'] = {
+            **issue_ref,
+            'grid_path': os.path.abspath(tmpl_issue['grid_path']),
+        }
+        staged_config['capture'] = False
+        keep_leftovers = parsed_keeps['queries'][0] or parsed_keeps['enclosure'][0] or parsed_keeps['heat_faces'][0]
+        if pkg_change is not None or keep_leftovers:
+            staged_config['keep_query_leftovers'] = bool(keep_leftovers)
+        if pkg_change is not None:
+            staged_config['takes_resumed_measurements'] = False
+
+        config_ref = _write_json_exclusive(packet_dir / 'CHAIN-CONFIG.json', staged_config)
+        chain.load_config(config_ref['path'], config_ref['sha256'])
+    except (RestartRefused, chain.ChainStop, ValueError, OSError) as error:
+        if 'packet_dir' in locals() and packet_dir is not None and packet_dir.exists():
+            shutil.rmtree(packet_dir, ignore_errors=True)
+        return _refused_result(
+            str(error),
+            home=home,
+            earliest_affected_step=earliest_affected_step if isinstance(earliest_affected_step, str) else None,
+            predicted_first_step=predicted_first_step,
+            in_place=target_home is None or (home is not None and chain.same_path(Path(target_home), home)),
+        )
+
+    kept_saves = [family for family, (flag, _) in parsed_keeps.items() if flag]
+    journal_target = str(packet_dir / 'journal' / 'CHAIN-JOURNAL.json')
+    result = {
+        'status': 'STAGED',
+        'ok': True,
+        'in_place': True,
+        'home': str(home),
+        'config': config_ref,
+        'profile': earlier_profile_ref,
+        'issue_record': issue_ref,
+        'source_journal': {'path': str(journal_path), 'sha256': earlier_sha},
+        'journal': journal_target,
+        'earliest_affected_step': earliest_affected_step,
+        'predicted_first_step': predicted_first_step,
+        'actual_rerun_from': None,
+        'rerun_from_mismatch': None,
+        'package_change': pkg_change is not None,
+        'kept_saves': kept_saves,
+        'chain_exit': None,
+        'reason': None,
+        'error': None,
+    }
+    if not launch:
+        return result
+    return _launch_staged_chain(staged_config, config_ref, result, predicted_first_step)
 
 
 class _JsonArgumentParser(argparse.ArgumentParser):
@@ -656,28 +933,52 @@ def main(argv=None):
     parser.add_argument('--issue-record')
     parser.add_argument('--readers', '--reader', action='append', dest='readers')
     parser.add_argument('--reader-files-only', action='store_true')
+    parser.add_argument('--extend-to', type=int)
+    parser.add_argument('--bookings-json')
     launch_group = parser.add_mutually_exclusive_group()
     launch_group.add_argument('--launch', action='store_true')
     launch_group.add_argument('--no-launch', action='store_true')
     try:
         args = parser.parse_args(argv)
-        result = stage_restart(
-            source_journal=args.source_journal,
-            source_journal_sha256=args.source_journal_sha256,
-            config_template=args.config_template,
-            config_template_sha256=args.config_template_sha256,
-            package_root=args.package_root,
-            earliest_affected_step=args.earliest_affected_step,
-            earlier_package_root=args.earlier_package_root,
-            keeps=args.keeps_json,
-            target_home=args.target_home,
-            release_record=args.release_record,
-            release_sha256=args.release_sha256,
-            issue_record_path=args.issue_record,
-            readers=args.readers,
-            reader_files_only=args.reader_files_only,
-            launch=bool(args.launch),
-        )
+        if args.extend_to is not None:
+            _require(args.release_record is None and args.release_sha256 is None,
+                     'continuation refuses --release-record / --release-sha256')
+            _require(not args.reader_files_only, 'continuation refuses --reader-files-only')
+            result = stage_continuation(
+                source_journal=args.source_journal,
+                source_journal_sha256=args.source_journal_sha256,
+                config_template=args.config_template,
+                config_template_sha256=args.config_template_sha256,
+                package_root=args.package_root,
+                extend_to=args.extend_to,
+                earlier_package_root=args.earlier_package_root,
+                earliest_affected_step=args.earliest_affected_step,
+                keeps=args.keeps_json,
+                target_home=args.target_home,
+                issue_record_path=args.issue_record,
+                readers=args.readers,
+                bookings=args.bookings_json,
+                launch=bool(args.launch),
+            )
+        else:
+            _require(args.bookings_json is None, '--bookings-json requires --extend-to')
+            result = stage_restart(
+                source_journal=args.source_journal,
+                source_journal_sha256=args.source_journal_sha256,
+                config_template=args.config_template,
+                config_template_sha256=args.config_template_sha256,
+                package_root=args.package_root,
+                earliest_affected_step=args.earliest_affected_step,
+                earlier_package_root=args.earlier_package_root,
+                keeps=args.keeps_json,
+                target_home=args.target_home,
+                release_record=args.release_record,
+                release_sha256=args.release_sha256,
+                issue_record_path=args.issue_record,
+                readers=args.readers,
+                reader_files_only=args.reader_files_only,
+                launch=bool(args.launch),
+            )
     except (RestartRefused, SystemExit) as error:
         if isinstance(error, SystemExit):
             return error.code if isinstance(error.code, int) else 0
