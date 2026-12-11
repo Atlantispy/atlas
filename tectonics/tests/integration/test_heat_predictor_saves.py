@@ -87,6 +87,7 @@ class SavePoint(TestCase):
             zero['energy'][0] = ['1', '0']
             for data in (b'', b'[]', json.dumps(dict(schema='other', views={})).encode(),
                          json.dumps(dict(schema=SAVES.SCHEMA, views=[])).encode(),
+                         json.dumps(dict(schema=SAVES.SCHEMA, views=dict(low=5))).encode(),
                          json.dumps(dict(schema=SAVES.SCHEMA, views=dict(low=no_energy))).encode(),
                          json.dumps(dict(schema=SAVES.SCHEMA, views=dict(low=zero))).encode()):
                 saves._path('low').write_bytes(data)
@@ -97,6 +98,7 @@ class SavePoint(TestCase):
         with _folder() as folder:
             os.environ[FP.FACES_VARIABLE] = str(folder/'made')
             saves = SAVES.open_saves('call-a')
+            self.assertIsNone(saves.take('low', budget=WorkBudget(64 << 20)))     # no folder yet: unfinished
             saves.save('low', dict(low=_low()), budget=WorkBudget(64 << 20))
             self.assertEqual((saves.written, saves.notes), (['low'], []))
 

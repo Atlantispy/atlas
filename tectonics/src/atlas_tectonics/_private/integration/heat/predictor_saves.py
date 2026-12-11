@@ -45,9 +45,6 @@ class Saves:
     def _path(self, kind):
         return self.folder/f'{self.key}.heat-{kind}.json'
 
-    def any(self):
-        return any(os.path.lexists(self._path(kind)) for kind in KINDS)
-
     def take(self, kind, *, budget):
         """{name: FINISH view} of a saved predictor set, or None when there is none. A committed file that cannot be
 read, decoded or booked raises (MemoryLimitError, OSError or ValueError): it is never recomputed in its place. The
@@ -56,9 +53,11 @@ caller records the kind in ``taken`` once it keeps the views and skips the stage
 The caller books the views it keeps (held()); the text and its parse are booked here while held: the door's
 ALLOWANCE an entry, and an entry takes at least 8 bytes of text."""
         path = self._path(kind)
-        if not os.path.lexists(path):
+        try:
+            SP.plain_path(self.folder, directory=True)      # a folder reached through a link is refused, as in save()
+            SP.plain_path(path, directory=False)
+        except FileNotFoundError:                           # no save: unfinished work; any other error stops
             return None
-        SP.plain_path(path, directory=False)
         size = path.stat().st_size
         with budget.reserve((DOOR.COPIES+DOOR.ALLOWANCE//8)*size, category='heat-predictor-save-read'):
             found = json.loads(path.read_bytes())
@@ -66,7 +65,8 @@ ALLOWANCE an entry, and an entry takes at least 8 bytes of text."""
                 raise ValueError(f'{path.name}: a saved predictor file of another format')
             body = found.get('views')
             found = None
-            if type(body) is not dict or set(body) != set(KINDS[kind]) or 'energy' not in body['low']:
+            if (type(body) is not dict or set(body) != set(KINDS[kind]) or type(body['low']) is not dict
+                    or 'energy' not in body['low']):
                 raise ValueError(f'{path.name}: a saved predictor file without the views FINISH reads')
             try:
                 views = {name: DOOR._decoded_view(body[name]) for name in KINDS[kind]}

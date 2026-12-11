@@ -1119,6 +1119,37 @@ class ChainRestartTests(unittest.TestCase):
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
         return proc.returncode, json.loads(proc.stdout.strip().splitlines()[-1])
 
+    def test_same_package_keeps_set_the_config_only_when_asked(self):
+        # #91 Slice 2c: an asked-for discard is written as false; omitted keeps leave the template's own settings
+        env = _build_home(self.root)
+        rc, _ = _run_chain_inprocess(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'})
+        self.assertEqual(rc, 1)
+        j_path = Path(env['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        template = dict(json.loads(Path(env['config_ref']['path']).read_bytes()), keep_query_leftovers=False,
+                        takes_resumed_measurements=True)
+        template_ref = _write_json(self.root / 'same_pkg_template.json', template)
+        discard = {family: (False, None) for family in chain_restart.KEEPS_FAMILIES}
+        both = {'queries': (False, None), 'enclosure': (False, None), 'heat_faces': (False, None)}
+        for keeps, expected in ((discard, (False, False)), (None, (False, True)), ({}, (False, True)),
+                                ({'measurements': (False, None)}, (False, False)), (both, (False, True)),
+                                ({'queries': (True, 'q'), 'enclosure': (True, 'e')}, (True, True))):
+            with _fast_chain_patches(env):
+                staged = chain_restart.stage_restart(
+                    source_journal=j_path, config_template=template_ref['path'], package_root=env['pkg'],
+                    earliest_affected_step='5-interval-producer', keeps=keeps, launch=False)
+            self.assertTrue(staged['ok'], staged)
+            config = json.loads(Path(staged['config']['path']).read_bytes())
+            self.assertEqual((config['keep_query_leftovers'], config['takes_resumed_measurements']), expected)
+            shutil.rmtree(Path(staged['config']['path']).parent)
+        # one config key covers the query leftovers and the completed heat here: naming them apart is refused
+        for keeps in ({'heat_faces': (False, None)}, {'queries': (False, None), 'enclosure': (False, None)}):
+            with _fast_chain_patches(env):
+                staged = chain_restart.stage_restart(
+                    source_journal=j_path, config_template=template_ref['path'], package_root=env['pkg'],
+                    earliest_affected_step='5-interval-producer', keeps=keeps, launch=False)
+            self.assertFalse(staged['ok'])
+            self.assertIn('share', staged['reason'])
+
     def test_cli_boundary_and_refusals(self):
         env = _build_home(self.root)
         rc, _ = _run_chain_inprocess(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'})
@@ -1231,7 +1262,7 @@ class ChainRestartTests(unittest.TestCase):
         self.assertIsNone(out['actual_rerun_from'])
         self.assertIsNone(out['rerun_from_mismatch'])
         self.assertEqual(out['earliest_affected_step'], '5-interval-producer')
-        self.assertEqual(out['kept_saves'], ['queries'])
+        self.assertEqual(out['kept_saves'], ['queries', 'enclosure', 'heat_faces', 'measurements'])   # #91 Slice 2c: unnamed families are kept
         self.assertIsNone(out['chain_exit'])
         self.assertTrue(Path(out['config']['path']).is_file())
         self.assertTrue(Path(out['issue_record']['path']).is_file())
@@ -1465,18 +1496,14 @@ class ChainRestartTests(unittest.TestCase):
         heat_dir.mkdir(parents=True, exist_ok=True)
         (heat_dir / 'saved.faces').write_text(f'{rt_compat}:face-0\n', encoding='utf-8')
 
-        # 1) Version bump with keeps_*=True: F2 passes on 1-root-producer, hits > 0, no aside move
+        # 1) Version bump with no keeps named (#91 Slice 2c: Resume keeps completed work by default): F2 passes on
+        # 1-root-producer, hits > 0, no aside move
         earlier_pkg = self.root / 'iv_keep_old'
         shutil.copytree(env['pkg'], earlier_pkg)
         new_cfg = _refresh_delivery_and_config(env, version='0.2.0', logic_tag='logic-v2')
         staged, rc, out = _stage_and_run_inprocess(
             env, journal_path=j_path, config_ref=new_cfg, earlier_pkg=earlier_pkg,
-            earliest_step='5-interval-producer',
-            keeps={
-                'queries': (True, 'geometry queries unaffected'),
-                'enclosure': (True, 'enclosures unaffected'),
-                'heat_faces': (True, 'heat faces unaffected'),
-            },
+            earliest_step='5-interval-producer', keeps=None,
         )
         self.assertEqual(rc, 0, out)
         self.assertEqual(out['status'], 'PASS')
@@ -1519,7 +1546,7 @@ class ChainRestartTests(unittest.TestCase):
         _, rc, out = _stage_and_run_inprocess(
             env_no, journal_path=j_no_path, config_ref=cfg_no, earlier_pkg=earlier_no,
             earliest_step='5-interval-producer',
-            keeps={'queries': (False, None), 'heat_faces': (False, None)},
+            keeps={'queries': (False, None), 'enclosure': (False, None), 'heat_faces': (False, None)},  # the explicit discard
         )
         self.assertEqual(rc, 0, out)
         self.assertTrue((env_no['home'] / 'resume-aside-1' / 'queries' / 'shared.queries.log').is_file())
@@ -2188,7 +2215,7 @@ class ChainRestartTests(unittest.TestCase):
             },
         })
 
-        # 2) keeps_enclosure=True (with keeps_queries=False) also accepts grown .interfaces.log
+        # 2) keeps_enclosure=True (queries omitted, so kept: #91 Slice 2c) also accepts grown .interfaces.log
         env_enc = _build_home(self.root / 'grown_if_enc', intervals=2)
         rc_pre, _ = _run_chain_inprocess(env_enc['config_ref'], env_enc,
                                          env_override={'TEST_CHAIN_FAIL_STEP': '9-interval2-producer'})
@@ -3176,6 +3203,9 @@ class ChainRestartTests(unittest.TestCase):
             staging_dir=self.root / 'direct_bad_step_pc',
             earlier_package_root=earlier_neg,
         )
+        # #91 Slice 2c: a record that leaves measurements out takes none on a continuation (and true is refused)
+        direct_pkg_change.pop('keeps_measurements')
+        direct_pkg_change.pop('keeps_measurements_reason')
         direct_issue = copy.deepcopy(json.loads(Path(env_neg['issue_ref']['path']).read_bytes()))
         direct_issue['package_change'] = direct_pkg_change
         direct_issue_ref = _write_json(self.root / 'direct_bad_step_issue.json', direct_issue)

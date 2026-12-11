@@ -133,5 +133,17 @@ class JoinedRestore(unittest.TestCase):
             _, live = self._received(folder, restored, 1)
             self.assertRaises(iv1_chain.ChainStop, iv1_chain.restored_agrees, live, pool)
 
+class KeepsDefault(unittest.TestCase):
+    def test_kept_unless_discarded_and_the_query_store_is_one_decision(self):
+        from runs import chain_restart
+        kept = chain_restart._parse_keeps(None)
+        self.assertEqual({family for family, (keep, _) in kept.items() if keep}, set(chain_restart.KEEPS_FAMILIES))
+        both = chain_restart._parse_keeps({'queries': [False, None], 'enclosure': [False, None]})
+        self.assertEqual((both['queries'], both['heat_faces'][0]), ((False, None), True))
+        for one in ('queries', 'enclosure'):        # they share the query store
+            with self.assertRaises(chain_restart.RestartRefused):
+                chain_restart._parse_keeps({one: [False, None]})
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,4 +1,8 @@
-"""Fast-loop r39 = r38 (e67f5afe) + design diffgeom-phase-optimisation-r1 section MA (G3, G6, G7, G13): the
+"""#91 Slice 2c (dev239): Resume resumes, never redoes. Each package_change keeps_* family (queries, enclosure,
+heat_faces, measurements) is kept when the record leaves it out (KEPT_BY_DEFAULT); false is the explicit discard.
+A package change continuation, which resumes no producer part way, still takes no resumed measurements.
+
+Fast-loop r39 = r38 (e67f5afe) + design diffgeom-phase-optimisation-r1 section MA (G3, G6, G7, G13): the
   package's machine monitor and resources gate, loaded by path from the package root the chain runs, replace
   the driver's own copies. A start waits for the gate's start_need (was gate_bytes, the same bytes); free memory
   is the monitor's; the launch's core reading is one monitor reading over cores_sample_seconds, its free cores the
@@ -122,7 +126,7 @@ Fast-loop r24 = r23 (1e044605) + U-1 (decisions 709, 716; step5-save-as-it-goes-
   HEAT   a resume moves the step's completed-heat folder aside unless the query entries are kept.
 
 Fast-loop r23 = r22 (e8a7b524) + U-3 (decision 710; step5-save-as-it-goes-r1 098861a9 s4; review N-6):
-  KQ     issue record package_change.keeps_queries (bool, default false) and, when true, keeps_queries_reason (a
+  KQ     issue record package_change.keeps_queries (bool, default false; true from Slice 2c) and, when true, keeps_queries_reason (a
          non-empty string: the fix reviewer's reason that no changed file can alter a geometry query's result).
          With it and keep_query_leftovers true, a resume across that change leaves the stopped step's query
          entries in place and journals their count, as MSS does without a change. Both are journaled in
@@ -652,6 +656,11 @@ class ChainStop(Exception):
 
 class Paused(Exception):
     """B-2: a pause by request at a step boundary; the chain ends PAUSED."""
+
+
+# #91 Slice 2c: Resume resumes, never redoes. A package change keeps each completed-work family its record leaves out;
+# false is the explicit discard.
+KEPT_BY_DEFAULT = 'resume keeps completed work (default); false is the explicit discard'
 
 
 def require(condition, message):
@@ -1973,25 +1982,27 @@ class Chain:
                     f'package change: earliest_affected_step {earliest!r} is not a configured step')
             require(not only or earliest in FIRST_LAUNCH,
                     f'package change: reader_files_only cannot target earliest_affected_step {earliest!r}')
-        keeps = change.get('keeps_queries', False)                          # KQ (U-3)
+        keeps = change.get('keeps_queries', True)                          # KQ (U-3)
         require(type(keeps) is bool, 'package change: keeps_queries must be true or false')
-        reason = change.get('keeps_queries_reason')
+        reason = change.get('keeps_queries_reason', KEPT_BY_DEFAULT if 'keeps_queries' not in change else None)
         require(not keeps or type(reason) is str and bool(reason.strip()),
                 'package change: keeps_queries true needs keeps_queries_reason, the fix reviewer\'s reason '
                 '(review N-6)')
-        keeps_e = change.get('keeps_enclosure', False)                      # the saved enclosures, as keeps_queries
+        keeps_e = change.get('keeps_enclosure', True)                      # the saved enclosures, as keeps_queries
         require(type(keeps_e) is bool, 'package change: keeps_enclosure must be true or false')
-        reason_e = change.get('keeps_enclosure_reason')
+        reason_e = change.get('keeps_enclosure_reason', KEPT_BY_DEFAULT if 'keeps_enclosure' not in change else None)
         require(not keeps_e or type(reason_e) is str and bool(reason_e.strip()),
                 'package change: keeps_enclosure true needs keeps_enclosure_reason, the reason of the fix reviewer')
-        keeps_h = change.get('keeps_heat_faces', False)                     # the saved heat faces, as keeps_queries
+        keeps_h = change.get('keeps_heat_faces', True)                     # the saved heat faces, as keeps_queries
         require(type(keeps_h) is bool, 'package change: keeps_heat_faces must be true or false')
-        reason_h = change.get('keeps_heat_faces_reason')
+        reason_h = change.get('keeps_heat_faces_reason', KEPT_BY_DEFAULT if 'keeps_heat_faces' not in change else None)
         require(not keeps_h or type(reason_h) is str and bool(reason_h.strip()),
                 'package change: keeps_heat_faces true needs keeps_heat_faces_reason, the reason of the fix reviewer')
-        keeps_m = change.get('keeps_measurements', False)                   # S-1 (F-6), as keeps_queries
+        require(keeps == keeps_e, 'package change: keeps_queries and keeps_enclosure share the query store: '
+                'keep both or discard both')
+        keeps_m = change.get('keeps_measurements', self.source_intervals is None)   # S-1 (F-6); a continuation takes none
         require(type(keeps_m) is bool, 'package change: keeps_measurements must be true or false')
-        reason_m = change.get('keeps_measurements_reason')
+        reason_m = change.get('keeps_measurements_reason', KEPT_BY_DEFAULT if 'keeps_measurements' not in change else None)
         require(not keeps_m or type(reason_m) is str and bool(reason_m.strip()),
                 'package change: keeps_measurements true needs keeps_measurements_reason, the fix reviewer\'s reason')
         if self.source_intervals is not None:
@@ -2000,7 +2011,8 @@ class Chain:
             require(record.get('status') == REVIEWED,
                     'package change continuation requires a REVIEWED issue record')
             require(not only, 'package change continuation refuses reader_files_only')
-            require(not keeps_m, 'package change continuation refuses keeps_measurements')
+            require(not keeps_m, 'package change continuation refuses keeps_measurements')   # its issuer writes false
+            keeps_m, reason_m = False, None                     # a continuation resumes no producer part way
             require(earliest is not None and is_step(earliest, self.config.get('intervals', 1)),
                     'package change continuation requires a valid earliest_affected_step')
             require(step_number(earliest) > 4 * (self.source_intervals + 1),
@@ -2656,7 +2668,9 @@ class Chain:
             now = tree_inventory(root, hashed=False)[2] if os.path.lexists(root) else None
             if label == 'attempt' and not final:
                 first = rerun_from
-                if self.config.get('keep_query_leftovers') or (first == '1-root-producer' and
+                keeping = (self.package_change['keeps_queries'] or self.package_change['keeps_heat_faces']
+                           if self.package_change is not None else self.config.get('keep_query_leftovers', True))
+                if keeping or (first == '1-root-producer' and
                         self.config.get('takes_resumed_measurements')):
                     self.partial_stop = self.partial_stop_reason(first, now or {})
                     if self.partial_stop:
@@ -2667,9 +2681,9 @@ class Chain:
             keep_queries_eligible = (
                 label == 'queries' and not final
                 and self.partial_stop in (None, 'producer did not stop cleanly')
-                and (self.package_change is None or self.package_change['keeps_queries']
-                     or self.package_change['keeps_enclosure'])
-                and self.config.get('keep_query_leftovers') is True
+                # #91 Slice 2c: across a package change its record decides; without one the config (kept unless false)
+                and (self.package_change['keeps_queries'] if self.package_change is not None
+                     else self.config.get('keep_query_leftovers', True) is True)
             )
             if kept is None:
                 found = {'': now}
@@ -2749,7 +2763,8 @@ class Chain:
         heat = self.attempt.parent/'completed-heat'   # r24 (098861a9 s3): the step's home, RFI:1537; no tree
         # As the queries: each saved face is checked against its own inputs when read, so the faces of a producer
         # that failed are kept, and across a package change only when its record says keeps_heat_faces (F-5).
-        if not final and os.path.lexists(heat) and (self.config.get('keep_query_leftovers') is not True
+        if not final and os.path.lexists(heat) and (self.package_change is None      # Slice 2c: as the queries
+                and self.config.get('keep_query_leftovers', True) is not True
                 and not self.heat_of_passed_step()                    # item 4: a passed step's, at a pause
                 or self.package_change is not None and not self.package_change['keeps_heat_faces']
                 or self.partial_stop not in (None, 'producer did not stop cleanly')):
@@ -3668,7 +3683,7 @@ def load_config(path, pin):
     require(not (config['capture'] and config['continuation']), 'capture refuses a continuation')
     require(type(config['record_failed_steps']) is bool, 'record_failed_steps must be true or false')   # decision 285
     require(not (config['capture'] and config['record_failed_steps']), 'capture refuses record_failed_steps')   # R-5
-    require(type(config.get('keep_query_leftovers', False)) is bool, 'keep_query_leftovers must be true or false')  # MSS
+    require(type(config.get('keep_query_leftovers', True)) is bool, 'keep_query_leftovers must be true or false')  # MSS
     require(type(config.get('takes_resumed_measurements', False)) is bool,                                       # F-9
             'takes_resumed_measurements must be true or false')
     require(type(config.get('diagnostic_captures', False)) is bool,

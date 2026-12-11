@@ -292,7 +292,7 @@ frame disappears before the returned result graph replaces its entire stack.
         order, incidence = ordered['canonical_to_original'], ordered['original_incidence']
         # #91 Slice 2: a restart of this call takes its saved FINISH views (LOW and HIGH, else LOW); FINISH runs live.
         taken = None
-        if saves is not None and saves.any():
+        if saves is not None:
             taken = saves.take('low-high', budget=budget) or saves.take('low', budget=budget)
             if taken is not None:
                 # a pair bypasses the inverse map FINISH's inputs are built with; LOW alone still restores HIGH.

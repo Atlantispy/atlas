@@ -3,6 +3,35 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev239 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev239` (`tectonics/pyproject.toml`).
+- #91 Slice 2c: Resume resumes, never redoes. A package-change restart keeps every completed-work family its keeps
+  leave out (queries and enclosure, heat faces with the saved predictors, measurements), so nothing is moved aside or
+  recomputed because the code changed; `false` in `--keeps-json` (or the issue record) is the explicit discard.
+  `chain_restart` takes the default from `iv1_chain.KEPT_BY_DEFAULT`, journaled as the reason. Queries and enclosure
+  share the query store, so they are one decision: keeping one and discarding the other is refused. A resume with no
+  `keep_query_leftovers` in its config now keeps the stopped step's query entries and completed heat (the key's
+  default is true; false still moves them aside); an unclean stop still moves them aside. Only the families the keeps
+  name change the staged config (`chain_restart._keeps_config`): `measurements` sets `takes_resumed_measurements`,
+  and without a package change `queries`/`enclosure`/`heat_faces` set `keep_query_leftovers`, which there covers both
+  the query leftovers and the completed heat, so naming them apart (an omitted one is kept) is refused; `{}` or no
+  keeps leave the template's settings. Across a package change `settle()` takes the queries and the completed heat
+  from the record's own families, not from that config key, and so also classifies the stop (an unclean stop still
+  moves them aside). A package-change continuation still
+  takes no resumed measurements (it resumes no producer part way): its issuer writes `keeps_measurements` false, a
+  record that leaves it out takes none, and the chain refuses it true whatever its reason. The provenance brand is unchanged. Issue records staged before dev239
+  recorded an omitted family as false and are read as that discard: restage to keep.
+- `predictor_saves.take` opens the save directly (no `any()` pre-check): a missing folder or file is unfinished
+  work, any other error (a linked folder, a refused read) stops; a `views.low` that is not an object is a
+  `ValueError`.
+- Tests: `test_same_package_keeps_set_the_config_only_when_asked` (no keeps, `{}`, one family, a full or partial
+  discard; a split of queries and heat refused);
+  `test_interval_mid_stage_reuse_keeps_true_vs_false_across_version_bump` resumes mid-step with no keeps
+  named and reuses the queries, interfaces and heat faces, then discards explicitly; `test_cli_boundary_and_refusals`
+  stages every family kept when the keeps name one; `tests/test_check_pool_restored.py` (keeps default and the
+  one query-store decision); `test_heat_predictor_saves.py` (no folder is unfinished; a non-object LOW view stops).
+
 ## 0.1.0.dev238 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev238` (`tectonics/pyproject.toml`).

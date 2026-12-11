@@ -27,6 +27,7 @@ from atlas_shared.execution.run_layout import new_attempt  # noqa: E402
 from runs import iv1_chain as chain  # noqa: E402
 
 KEEPS_FAMILIES = ('queries', 'enclosure', 'heat_faces', 'measurements')
+KEPT_BY_DEFAULT = chain.KEPT_BY_DEFAULT      # #91 Slice 2c: a family the keeps leave out is kept
 
 
 class RestartRefused(ValueError):
@@ -76,8 +77,22 @@ def _parse_json_mapping(raw_or_path, label):
     return data
 
 
+def _keeps_config(config, keeps, parsed, pkg_change):
+    """#91 Slice 2c: only the families the keeps name change the staged config; the rest keep the template's settings.
+    Across a package change the record's own families decide the queries and the heat. Without one, the single
+    keep_query_leftovers covers both, so naming them differently is refused."""
+    named = set(_parse_json_mapping(keeps, 'keeps')) if keeps is not None else set()
+    if 'measurements' in named:
+        config['takes_resumed_measurements'] = parsed['measurements'][0]
+    if pkg_change is None and named & {'queries', 'enclosure', 'heat_faces'}:
+        values = {parsed['queries'][0], parsed['heat_faces'][0]}     # an omitted one is kept
+        _require(len(values) == 1, 'without a package change the query leftovers and the completed heat share '
+                 'keep_query_leftovers: name them alike')
+        config['keep_query_leftovers'] = values.pop()
+
+
 def _parse_keeps(keeps):
-    normalized = {family: (False, None) for family in KEEPS_FAMILIES}
+    normalized = {family: (True, KEPT_BY_DEFAULT) for family in KEEPS_FAMILIES}
     if keeps is None:
         return normalized
     data = _parse_json_mapping(keeps, 'keeps')
@@ -97,6 +112,8 @@ def _parse_keeps(keeps):
             normalized[family] = (True, reason.strip())
         else:
             normalized[family] = (False, None)
+    _require(normalized['queries'][0] == normalized['enclosure'][0],
+             'keeps queries and enclosure share the query store: keep both or discard both')
     return normalized
 
 
@@ -610,6 +627,7 @@ def stage_restart(
         chain.profile_source_selection(check_config, source_profile)
         _verify_source_settled(check_config, source_profile, earlier, earlier_sha, source_trees)
 
+        keeps = None if keeps is None else _parse_json_mapping(keeps, 'keeps')     # read once
         parsed_keeps = _parse_keeps(keeps)
         parsed_readers = _parse_readers(readers)
         frontier = _saved_frontier(earlier, intervals)
@@ -669,13 +687,7 @@ def stage_restart(
         }
         staged_config['continuation'] = False
         staged_config['capture'] = False
-        keep_leftovers = parsed_keeps['queries'][0] or parsed_keeps['enclosure'][0] or parsed_keeps['heat_faces'][0]
-        if pkg_change is not None or keep_leftovers:
-            staged_config['keep_query_leftovers'] = bool(keep_leftovers)
-        if parsed_keeps['measurements'][0]:
-            staged_config['takes_resumed_measurements'] = True
-        elif pkg_change is not None:
-            staged_config['takes_resumed_measurements'] = False
+        _keeps_config(staged_config, keeps, parsed_keeps, pkg_change)
 
         config_ref = _write_json_exclusive(packet_dir / 'CHAIN-CONFIG.json', staged_config)
         chain.load_config(config_ref['path'], config_ref['sha256'])
@@ -785,8 +797,12 @@ def stage_continuation(
         chain.profile_source_selection(check_config, source_profile)
         _verify_source_settled(check_config, source_profile, earlier, earlier_sha, source_trees)
 
+        keeps = None if keeps is None else _parse_json_mapping(keeps, 'keeps')     # read once: what was asked for
         parsed_keeps = _parse_keeps(keeps)
-        _require(not parsed_keeps['measurements'][0], 'package change continuation refuses keeps.measurements=true')
+        # a continuation resumes no producer part way, so it has no resumed measurement to keep (only an explicit ask refuses)
+        _require('measurements' not in (keeps or {}) or not parsed_keeps['measurements'][0],
+                 'package change continuation refuses keeps.measurements=true')
+        parsed_keeps['measurements'] = (False, None)
         parsed_readers = _parse_readers(readers)
 
         then_tree = chain.member(earlier, 'pre_checks', 'package', 'tree_sha256')
@@ -855,9 +871,7 @@ def stage_continuation(
             'grid_path': os.path.abspath(tmpl_issue['grid_path']),
         }
         staged_config['capture'] = False
-        keep_leftovers = parsed_keeps['queries'][0] or parsed_keeps['enclosure'][0] or parsed_keeps['heat_faces'][0]
-        if pkg_change is not None or keep_leftovers:
-            staged_config['keep_query_leftovers'] = bool(keep_leftovers)
+        _keeps_config(staged_config, keeps, parsed_keeps, pkg_change)
         if pkg_change is not None:
             staged_config['takes_resumed_measurements'] = False
 
