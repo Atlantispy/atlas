@@ -604,6 +604,7 @@ def round_bounds(bounds):
 # H3: compiled interval dot batches (private_heat_compiled_dot_r1).
 _H3_NAME = 'private_heat_compiled_dot_r1'
 _h3_route = []  # per-process route choice
+_enclosure_route = []  # per-process compiled enclosure helper route
 
 
 def _h3_module():
@@ -633,6 +634,20 @@ def _h3_module():
     return _h3_route[0][0]
 
 
+def _enclosure_module():
+    """Compiled Gram/inverse/enclosure module loaded after H3; None falls back to H3/Python."""
+    if _h3_module() is None:
+        return None
+    if not _enclosure_route:
+        try:
+            from atlas_tectonics._private.integration.heat import compiled_enclosure as module
+        except Exception as error:
+            _enclosure_route.append((None, 'unavailable: %s: %s' % (type(error).__name__, error)))
+            return None
+        _enclosure_route.append((module, 'compiled'))
+    return _enclosure_route[0][0]
+
+
 def h3_status():
     module = _h3_module()
     return dict(route=_h3_route[0][1],
@@ -642,6 +657,15 @@ def h3_status():
 def _h3_plain(ar):
     """A plain Arithmetic: not a subclass, no instance-level replacement of a method used."""
     return type(ar) is Arithmetic and not any(name in ar.__dict__ for name in ('check', 'point', 'dot', 'mul', 'add'))
+
+
+def _enclosure_plain(ar):
+    """Plain Arithmetic with untouched settings, contexts >= 2 bits and no cancel callback."""
+    return (_h3_plain(ar)
+            and not any(name in ar.__dict__ for name in ('sub', 'absmax', 'midpoint'))
+            and ar.cancelled is None
+            and ar.down.precision >= 2
+            and _c3_settings(ar) == _c3_expected(ar))
 
 
 def _h3_batch(ar, x_rows, y_rows, gram=False):
@@ -698,11 +722,8 @@ class Arithmetic:
 
     def point(self, q):
         self.check('directed-input')
-        with self.down:
-            lo = G.mpfr(q)
-        with self.up:
-            hi = G.mpfr(q)
-        return lo, hi
+        down, up = self.down, self.up
+        return G.mpfr(q, down.precision, down), G.mpfr(q, up.precision, up)
 
     def add(self, a, b):
         self.check('interval-add')
@@ -787,6 +808,19 @@ class Arithmetic:
 def approximate_inverse(a, arithmetic):
     """Untrusted point proposal; only the subsequent interval proof admits it."""
     ar, n = arithmetic, len(a)
+    if n and _enclosure_plain(ar):
+        enc = _enclosure_module()
+        if enc is not None:
+            ar.check('approximate-inverse-pivot')
+            try:
+                status, result = enc.approximate_inverse_batch(a, ar.down.precision)
+            except enc.Unavailable:
+                pass
+            else:
+                if status == -2:
+                    raise Unresolved('Rounded proposal has zero pivot; no rank conclusion')
+                ar.check('approximate-inverse-row')
+                return result
     rows = [[ar.midpoint(v) for v in row]+[ar.one if i == j else ar.zero for j in range(n)]
             for i, row in enumerate(a)]
     for j in range(n):
@@ -810,9 +844,39 @@ def solve_enclosure(matrix, rhs, *, precision, cancelled=None, evidence=None):
     """Return bounds on the exact full-rank Gram dual; no exact Gram created."""
     ar = Arithmetic(precision, cancelled, evidence)
     n = len(rhs)
-    m = [[ar.point(q) for q in row] for row in matrix]
+    if type(ar) is Arithmetic and ar.cancelled is None:
+        if ar.evidence is not None and (any(matrix) or rhs):
+            ar.evidence['phase'] = 'directed-input'
+        down, up, mpfr = ar.down, ar.up, G.mpfr
+        dp, upp = down.precision, up.precision
+        m = [[(mpfr(q, dp, down), mpfr(q, upp, up)) for q in row] for row in matrix]
+        b = [(mpfr(q, dp, down), mpfr(q, upp, up)) for q in rhs]
+    else:
+        m = [[ar.point(q) for q in row] for row in matrix]
+        b = [ar.point(q) for q in rhs]
     ar.converted = matrix, m   # for physical_bounds of this attempt (CK3:95-97)
-    b = [ar.point(q) for q in rhs]
+    if n and matrix and _enclosure_plain(ar):
+        enc = _enclosure_module()
+        if enc is not None:
+            ar.check('interval-product')
+            try:
+                status, bounds, rho, radius, m_addrs = enc.solve_enclosure_batch(m, b, precision, check=ar.check)
+            except enc.Unavailable:
+                pass
+            else:
+                if status == -2:
+                    ar.check('approximate-inverse-pivot')
+                    raise Unresolved('Rounded proposal has zero pivot; no rank conclusion')
+                if status == -3:
+                    ar.check('interval-subtract')
+                    raise Unresolved('Inverse defect norm is not certified below one')
+                if status == -4:
+                    ar.check('interval-add')
+                    raise Unresolved('Nonfinite proved error radius')
+                ar._m_addrs = matrix, m, *m_addrs
+                ar.check('dual-certified')
+                return bounds, ar, dict(precision_bits=precision, rank=n,
+                                        inverse_defect_upper=rho, dual_radius_upper=radius)
     columns = list(zip(*m, strict=True))
     a = _h3_batch(ar, columns, columns, gram=True)
     if a is None:
@@ -864,6 +928,7 @@ def solve_enclosure(matrix, rhs, *, precision, cancelled=None, evidence=None):
 
 def physical_bounds(matrix, dual, keys, base_keys, signed_tau, conversion, ar, *, _keys_unique=False):
     rows = dots = None
+    addrs = ar.__dict__.pop('_m_addrs', None)
     if _h3_plain(ar) and _h3_module() is not None:
         try:
             held = ar.__dict__.pop('converted', None)
@@ -875,7 +940,18 @@ def physical_bounds(matrix, dual, keys, base_keys, signed_tau, conversion, ar, *
             # r1's own interleaved expression below, so the first exception is r1's.
             rows = None
     if rows is not None:
-        dots = _h3_batch(ar, rows, [dual])
+        if (addrs is not None and addrs[0] is matrix and addrs[1] is rows
+                and _enclosure_plain(ar)):
+            enc = _enclosure_module()
+            if enc is not None:
+                ar.check('interval-product')
+                try:
+                    mv = enc.matvec_dots(rows, addrs[2], addrs[3], addrs[4], dual, ar.down.precision)
+                    dots = [(v,) for v in mv]
+                except enc.Unavailable:
+                    dots = None
+        if dots is None:
+            dots = _h3_batch(ar, rows, [dual])
     if dots is None:
         result = {key: ar.dot([ar.point(q) for q in row], dual)
                   for key, row in zip(keys, matrix, strict=True)}
@@ -974,21 +1050,20 @@ def certified_weights(matrix, rhs, keys, base_keys, signed_tau, conversion, *,
 # integer is needed under clamp=0. Other contexts retain the original route.
 # Not a complete reconstruction, native method or allocator/RSS proof.
 
-def _round_bounds(bounds, cancelled, *, _return_exact=False):
-    lo, hi = bounds
-    with localcontext() as context:
-        context.prec = 80
-        context.rounding = ROUND_HALF_EVEN
-        exact_lo = G.mpq(lo)
-        a = DECIMAL.dec(exact_lo, context=context, cancelled=cancelled)
-    if hi is lo and cancelled is None:
-        exact_hi, b = exact_lo, a
-    else:
+def _round_bounds(bounds, cancelled, *, _return_exact=False, _context=None):
+    if _context is None:
         with localcontext() as context:
             context.prec = 80
             context.rounding = ROUND_HALF_EVEN
-            exact_hi = exact_lo if hi is lo else G.mpq(hi)
-            b = DECIMAL.dec(exact_hi, context=context, cancelled=cancelled)
+            return _round_bounds(bounds, cancelled, _return_exact=_return_exact, _context=context)
+    lo, hi = bounds
+    exact_lo = lo if type(lo) is G.mpq else G.mpq(lo)
+    a = DECIMAL.dec(exact_lo, context=_context, cancelled=cancelled, _gmp=G)
+    if hi is lo and cancelled is None:
+        exact_hi, b = exact_lo, a
+    else:
+        exact_hi = exact_lo if hi is lo else (hi if type(hi) is G.mpq else G.mpq(hi))
+        b = DECIMAL.dec(exact_hi, context=_context, cancelled=cancelled, _gmp=G)
     if a != b or (a.is_zero() and a.is_signed() != b.is_signed()):
         raise Unresolved('Enclosure crosses a Decimal80 rounding boundary')
     return (a, (exact_lo, exact_hi)) if _return_exact else a
@@ -1075,14 +1150,17 @@ def _attempt(matrix, rhs, keys, base_keys, signed_tau, conversion, physical, *,
             rounded = {} if retain_decimal else None
             # A standalone caller's callback can observe the original two export stages.
             exact_bounds = None if not private_output and cancelled is not None else {}
-            for key, value in bounds.items():
-                INVENTORY.check(cancelled)
-                if exact_bounds is None:
-                    rounded[key] = _round_bounds(value, cancelled)
-                elif rounded is None:
-                    exact_bounds[key] = _round_bounds(value, cancelled, _return_exact=True)[1]
-                else:
-                    rounded[key], exact_bounds[key] = _round_bounds(value, cancelled, _return_exact=True)
+            with localcontext() as round_context:
+                round_context.prec = 80
+                round_context.rounding = ROUND_HALF_EVEN
+                for key, value in bounds.items():
+                    INVENTORY.check(cancelled)
+                    if exact_bounds is None:
+                        rounded[key] = _round_bounds(value, cancelled, _context=round_context)
+                    elif rounded is None:
+                        exact_bounds[key] = _round_bounds(value, cancelled, _return_exact=True, _context=round_context)[1]
+                    else:
+                        rounded[key], exact_bounds[key] = _round_bounds(value, cancelled, _return_exact=True, _context=round_context)
             proof['exact_singleton_observation_coefficients'] = len(physical)
             if exact_bounds is None:
                 exact_bounds = {key: exact_pair(bound) for key, bound in bounds.items()}

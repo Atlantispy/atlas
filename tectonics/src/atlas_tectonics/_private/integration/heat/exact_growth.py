@@ -28,8 +28,8 @@ class Arithmetic:
         R = self.R
         if self.cancelled is not None and self.cancelled():
             raise CancelledError('Exact scalar growth admission cancelled')
-        bits = max(1, bits)
-        peak = max(self.peak_bits, bits)
+        bits = 1 if bits < 1 else bits
+        peak = self.peak_bits if self.peak_bits >= bits else bits
         envelope = self._envelope
         if envelope is not None and envelope[0] is peak and envelope[4] is R:
             # This peak was fully computed and checked with this R: its slot allowance cannot
@@ -40,7 +40,7 @@ class Arithmetic:
                 total = envelope[3]
             else:
                 slot = R.native_slot_allowance(R.RationalShape(peak, peak))
-                total = containers+(slots+64)*slot+R.native_workspace_allowance(8*peak, self.slots+64)
+                total = containers+(slots+64)*slot+R.native_workspace_allowance(8*peak, slots+64)
                 self._envelope = ((peak, slots, containers, total, R)
                                   if type(peak) is int and type(slots) is int and type(containers) is int else None)
         else:
@@ -50,7 +50,7 @@ class Arithmetic:
             # 64 additional slots; the workspace policy separately funds scratch.
             containers = self.containers
             slots = self.slots
-            total = containers+(slots+64)*slot+R.native_workspace_allowance(8*peak, self.slots+64)
+            total = containers+(slots+64)*slot+R.native_workspace_allowance(8*peak, slots+64)
             self._envelope = ((peak, slots, containers, total, R)
                               if type(peak) is int and type(slots) is int and type(containers) is int else None)
         if total > self.workspace.lease.count:
@@ -70,26 +70,36 @@ class Arithmetic:
 
     def q(self, value):
         width = None
-        m = self._shape
-        if type(m) is _MethodType and m.__func__ is _BASE_SHAPE and m.__self__ is self:
-            G = self.G
-            if G is self.R.G:
-                # H1c: max(shape.numerator, shape.denominator) of _shape, without building the shape.
-                kind = type(value)
-                if kind in (int, G.mpz):
-                    n = self._integer
-                    if type(n) is _MethodType and n.__func__ is _BASE_INTEGER and n.__self__ is self:
-                        width = max(1, value.bit_length())
-                elif kind is G.mpq:
-                    width = max(1, value.numerator.bit_length(), value.denominator.bit_length())
-                else:
-                    raise TypeError('Already owned exact GMP rational required')
+        cls = type(self)
+        inst = self.__dict__
+        R = self.R
+        G = self.G
+        if cls._shape is _BASE_SHAPE and '_shape' not in inst and G is R.G:
+            # H1c: max(shape.numerator, shape.denominator) of _shape, without building the shape.
+            kind = type(value)
+            if kind is int or kind is G.mpz:
+                if cls._integer is _BASE_INTEGER and '_integer' not in inst:
+                    width = value.bit_length() or 1
+            elif kind is G.mpq:
+                nb = value.numerator.bit_length() or 1
+                db = value.denominator.bit_length()
+                width = nb if nb >= db else db
+            else:
+                raise TypeError('Already owned exact GMP rational required')
         if width is None:
             shape = self._shape(value)
-            width = max(shape.numerator, shape.denominator)
+            width = shape.numerator if shape.numerator >= shape.denominator else shape.denominator
+        env = self._envelope
+        if (self.cancelled is None and width <= self.peak_bits
+                and cls.reserve is _BASE_RESERVE and 'reserve' not in inst
+                and env is not None and env[0] is self.peak_bits and env[4] is R
+                and env[1] is self.slots and env[2] is self.containers
+                and env[3] <= self.workspace.lease.count):
+            self.operations += 1
+            return value if type(value) is G.mpq else G.mpq(value)
         self.reserve(width)
         self.operations += 1
-        return self.G.mpq(value)
+        return G.mpq(value)
 
     def lcm(self, a, b):
         self.reserve(self._integer(a)+self._integer(b))
@@ -123,49 +133,62 @@ class Arithmetic:
 
     def rational(self, operation, a, b):
         R = self.R
+        G = self.G
+        cls = type(self)
+        inst = self.__dict__
         width = None
-        m = self._shape
-        if type(m) is _MethodType and m.__func__ is _BASE_SHAPE and m.__self__ is self:
-            G = self.G
-            if G is R.G:
-                # H1c: R.operation_growth's reserved width from the operand widths (all >= 1).
-                p = s = None
-                kind = type(a)
-                if kind in (int, G.mpz):
-                    n = self._integer
-                    if type(n) is _MethodType and n.__func__ is _BASE_INTEGER and n.__self__ is self:
-                        p, r = max(1, a.bit_length()), 1
-                elif kind is G.mpq:
-                    p, r = max(1, a.numerator.bit_length()), a.denominator.bit_length()
+        if cls._shape is _BASE_SHAPE and '_shape' not in inst and G is R.G:
+            # H1c: R.operation_growth's reserved width from the operand widths (all >= 1).
+            p = s = None
+            kind = type(a)
+            if kind is G.mpq:
+                p = a.numerator.bit_length() or 1
+                r = a.denominator.bit_length()
+            elif kind is int or kind is G.mpz:
+                if cls._integer is _BASE_INTEGER and '_integer' not in inst:
+                    p, r = a.bit_length() or 1, 1
+            else:
+                raise TypeError('Already owned exact GMP rational required')
+            if p is not None:
+                kind = type(b)
+                if kind is G.mpq:
+                    s = b.numerator.bit_length() or 1
+                    t = b.denominator.bit_length()
+                elif kind is int or kind is G.mpz:
+                    if cls._integer is _BASE_INTEGER and '_integer' not in inst:
+                        s, t = b.bit_length() or 1, 1
                 else:
                     raise TypeError('Already owned exact GMP rational required')
-                if p is not None:
-                    kind = type(b)
-                    if kind in (int, G.mpz):
-                        n = self._integer
-                        if type(n) is _MethodType and n.__func__ is _BASE_INTEGER and n.__self__ is self:
-                            s, t = max(1, b.bit_length()), 1
-                    elif kind is G.mpq:
-                        s, t = max(1, b.numerator.bit_length()), b.denominator.bit_length()
-                    else:
-                        raise TypeError('Already owned exact GMP rational required')
-                if s is not None:
-                    if operation in ('add', 'subtract'):
-                        width = max(max(p+t, s+r)+1, r+t)
-                    elif operation == 'multiply':
-                        width = max(p+s, r+t)
-                    elif operation == 'divide':
-                        width = max(p+t, r+s)
-                    else:
-                        raise ValueError('operation must be add, subtract, multiply or divide')
+            if s is not None:
+                if operation == 'multiply':
+                    w1, w2 = p+s, r+t
+                    width = w1 if w1 >= w2 else w2
+                elif operation == 'add' or operation == 'subtract':
+                    a1, a2 = p+t, s+r
+                    w1 = (a1 if a1 >= a2 else a2)+1
+                    w2 = r+t
+                    width = w1 if w1 >= w2 else w2
+                elif operation == 'divide':
+                    w1, w2 = p+t, r+s
+                    width = w1 if w1 >= w2 else w2
+                else:
+                    raise ValueError('operation must be add, subtract, multiply or divide')
         if width is None:
             left, right = self._shape(a), self._shape(b)
             growth = R.operation_growth(operation,
                 R.RationalShape(left.numerator, left.denominator),
                 R.RationalShape(right.numerator, right.denominator), divisor_is_nonzero=True)
             width = max(growth.expression_integer_bits+(growth.result.numerator_bits, growth.result.denominator_bits))
-        self.reserve(width)
-        self.operations += 1
+        env = self._envelope
+        if (self.cancelled is None and width <= self.peak_bits
+                and cls.reserve is _BASE_RESERVE and 'reserve' not in inst
+                and env is not None and env[0] is self.peak_bits and env[4] is R
+                and env[1] is self.slots and env[2] is self.containers
+                and env[3] <= self.workspace.lease.count):
+            self.operations += 1
+        else:
+            self.reserve(width)
+            self.operations += 1
         if operation == 'add':
             return a+b
         if operation == 'subtract':
@@ -175,8 +198,6 @@ class Arithmetic:
         return a/b
 
 
-# H1c r3: the base methods whose results q() and rational() inline. The inline route runs only
-# when self._shape (and, for an integer operand, self._integer) is the base function bound to
-# the instance.
-_BASE_INTEGER, _BASE_SHAPE = Arithmetic._integer, Arithmetic._shape
-from types import MethodType as _MethodType  # noqa: E402
+# The base methods whose results q() and rational() inline without MethodType allocation
+# when the class/instance did not override or shadow _shape, _integer or reserve.
+_BASE_INTEGER, _BASE_SHAPE, _BASE_RESERVE = Arithmetic._integer, Arithmetic._shape, Arithmetic.reserve

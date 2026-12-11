@@ -17,6 +17,7 @@ from decimal import Decimal, localcontext
 from fractions import Fraction
 from operator import itemgetter
 from atlas_shared.exact.exact_arithmetic import CarrySum, reduced_fraction
+from atlas_tectonics._private.integration.heat.rational_decimal_kernel import SMALL_BITS
 import json
 
 RANGE_LOW = 100
@@ -134,9 +135,6 @@ def shares(prepared, capacity, dt, *, cancel=None):
     return dict(face_share=face_share, counts=count, low_rows=low_rows, exact_rows=exact_rows)
 
 
-SMALL_BITS = 1800      # #68 Wave 2: Decimal division is faster below this size, GMP's dec above it
-
-
 def apply(system, plan, capacity, dt, boundary, *, cancel=None):
     """A new rounded system with the guard and the range blend applied to the certified one, and the three counts.
     The certified system is not changed; its witness is kept whole inside the new one, marked as derived."""
@@ -171,7 +169,7 @@ def apply(system, plan, capacity, dt, boundary, *, cancel=None):
             # Decimal division stays below SMALL_BITS
             if gmp is None:
                 return Decimal(val.numerator)/Decimal(val.denominator)
-            if max(val.numerator.bit_length(), val.denominator.bit_length()) <= SMALL_BITS:
+            if val.numerator.bit_length() <= SMALL_BITS and val.denominator.bit_length() <= SMALL_BITS:
                 return Decimal(int(val.numerator))/Decimal(int(val.denominator))
             return dec(val, context=context, cancelled=poll, _gmp=gmp)
 

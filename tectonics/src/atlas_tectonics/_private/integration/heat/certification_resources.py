@@ -66,6 +66,14 @@ def metadata_bytes(matrix, rhs, conversion, tau, G, cancel):
                 +R.native_workspace_allowance(8*largest, 32)), largest
 
 
+def _shell_rank_precision_limit_raw(m, n, max_diff, G):
+    context = G.context()
+    limit = min(context.emax, -context.emin) - 2
+    if n >= limit.bit_length():
+        return 0
+    return limit // ((1 << n) + 4) - (4*(1+max_diff) + m + 3*n + 16)
+
+
 def _shell_rank_precision_limit(shapes, target, G):
     """Sufficient MPFR exponent headroom through the singular Gram refusal.
 
@@ -84,48 +92,95 @@ def _shell_rank_precision_limit(shapes, target, G):
     Summing this geometric series costs at most 2**n*(L+U+2). Four more
     multiples cover the RHS product, inverse defect dots and row sums.
     """
-    n = len(target)
-    context = G.context()
-    limit = min(context.emax, -context.emin) - 2
-    if n >= limit.bit_length():
-        return 0
-    e = 1 + max(abs(s.numerator - s.denominator) for row in chain(shapes, (target,)) for s in row)
-    return limit // ((1 << n) + 4) - (4*e + len(shapes) + 3*n + 16)
+    max_diff = max(abs(s.numerator - s.denominator) for row in chain(shapes, (target,)) for s in row)
+    return _shell_rank_precision_limit_raw(len(shapes), len(target), max_diff, G)
+
+
+def _raw_shape(value, mpq_type, ar):
+    if type(value) is mpq_type:
+        nb = value.numerator.bit_length() or 1
+        db = value.denominator.bit_length()
+        return nb, db, value.denominator.bit_count() == 1
+    s = ar.q(value)
+    return s.numerator, s.denominator, s.dyadic
 
 
 def screen_plan(matrix, rhs, conversion, tau, G, R, cancel, *, _with_support=False, _shell_rank_limited=False):
     """Bound singleton constraint division, base jump and encoded witnesses."""
     ar = L.RationalGrowth(G, R, cancel)
     m, n = len(matrix), len(rhs)
-    target = [ar.q(v) for v in rhs]
-    factors, jump = [ar.q(v) for v in conversion], ar.q(tau)
-    shapes = [[ar.q(v) for v in row] for row in matrix]
-    exact_slots = codec = 0
-    support = [] if _with_support else None
-    for j in range(n):
-        # Screen every possible singleton without selecting a tolerance rank.
-        supported = None
+    if cancel is not None:
+        target = [ar.q(v) for v in rhs]
+        factors, jump = [ar.q(v) for v in conversion], ar.q(tau)
+        shapes = [[ar.q(v) for v in row] for row in matrix]
+        exact_slots = codec = 0
+        support = [] if _with_support else None
+        for j in range(n):
+            # Screen every possible singleton without selecting a tolerance rank.
+            supported = None
+            for i, row in enumerate(matrix):
+                if row[j]:
+                    if supported is None:
+                        supported = i
+                    else:
+                        supported = -1
+                        break
+            if support is not None:
+                support.append(supported)
+            if supported is not None and supported >= 0:
+                value = ar.op('divide', target[j], shapes[supported][j])
+                output = ar.op('multiply', ar.op('add', value, jump), factors[supported])
+                value, output = ar.choice([value]), ar.choice([output])
+                exact_slots += 8*(ar.slot(value)+ar.slot(output))
+                # At most n witnesses, each containing coefficient/target/value.
+                for shape in (ar.choice([row[j] for row in shapes]), target[j], value):
+                    rs = R.RationalShape(shape.numerator, shape.denominator)
+                    codec += 3*R.hex_buffers_allowance(rs, ascii_copies=2, utf8_copies=0)
+        counts = (('observations', m), ('columns', n))
+        if _shell_rank_limited and support is not None and None not in support:
+            counts += (('shell_rank_precision_limit', _shell_rank_precision_limit(shapes, target, G)),)
+    else:
+        mpq_type = G.mpq
+        target_raw = [_raw_shape(v, mpq_type, ar) for v in rhs]
+        factors_raw = [_raw_shape(v, mpq_type, ar) for v in conversion]
+        jump_raw = _raw_shape(tau, mpq_type, ar)
+        support = [None]*n
+        shapes_raw = []
+        max_diff = max((abs(nb - db) for nb, db, _ in target_raw), default=0)
         for i, row in enumerate(matrix):
-            if row[j]:
-                if supported is None:
-                    supported = i
-                else:
-                    supported = -1
-                    break
-        if support is not None:
-            support.append(supported)
-        if supported is not None and supported >= 0:
-            value = ar.op('divide', target[j], shapes[supported][j])
-            output = ar.op('multiply', ar.op('add', value, jump), factors[supported])
-            value, output = ar.choice([value]), ar.choice([output])
-            exact_slots += 8*(ar.slot(value)+ar.slot(output))
-            # At most n witnesses, each containing coefficient/target/value.
-            for shape in (ar.choice([row[j] for row in shapes]), target[j], value):
-                rs = R.RationalShape(shape.numerator, shape.denominator)
-                codec += 3*R.hex_buffers_allowance(rs, ascii_copies=2, utf8_copies=0)
-    counts = (('observations', m), ('columns', n))
-    if _shell_rank_limited and support is not None and None not in support:
-        counts += (('shell_rank_precision_limit', _shell_rank_precision_limit(shapes, target, G)),)
+            row_raw = []
+            for j, v in enumerate(row):
+                t = _raw_shape(v, mpq_type, ar)
+                row_raw.append(t)
+                d = t[0]-t[1]
+                if d < 0:
+                    d = -d
+                if d > max_diff:
+                    max_diff = d
+                if j < n and v:
+                    cur = support[j]
+                    if cur is None:
+                        support[j] = i
+                    elif cur >= 0:
+                        support[j] = -1
+            shapes_raw.append(row_raw)
+        exact_slots = codec = 0
+        if any(s is not None and s >= 0 for s in support):
+            jump = I.Shape(*jump_raw)
+            for j, supported in enumerate(support):
+                if supported is not None and supported >= 0:
+                    tj = I.Shape(*target_raw[j])
+                    value = ar.op('divide', tj, I.Shape(*shapes_raw[supported][j]))
+                    output = ar.op('multiply', ar.op('add', value, jump), I.Shape(*factors_raw[supported]))
+                    value, output = ar.choice([value]), ar.choice([output])
+                    exact_slots += 8*(ar.slot(value)+ar.slot(output))
+                    col_shapes = ar.choice([I.Shape(*row[j]) for row in shapes_raw])
+                    for shape in (col_shapes, tj, value):
+                        rs = R.RationalShape(shape.numerator, shape.denominator)
+                        codec += 3*R.hex_buffers_allowance(rs, ascii_copies=2, utf8_copies=0)
+        counts = (('observations', m), ('columns', n))
+        if _shell_rank_limited and _with_support and None not in support:
+            counts += (('shell_rank_precision_limit', _shell_rank_precision_limit_raw(m, n, max_diff, G)),)
     plan = Plan('exact-singleton-screen', (
         ('exact_values_and_generations', exact_slots), ('encoded_witnesses', codec),
         ('containers_and_all_attempt_audits', D.CONTAINER_UNIT*(12*m+40*n+256)),

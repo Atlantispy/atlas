@@ -288,6 +288,8 @@ def _addresses(rows, length, keep):
     another thread replaces it in a caller's container.
     """
     lo, hi = [], []
+    lo_append, hi_append = lo.append, hi.append
+    mpfr_type = G.mpfr
     for row in rows:
         if len(row) != length:
             raise Unavailable('rows of unequal length')
@@ -295,13 +297,17 @@ def _addresses(rows, length, keep):
             if type(pair) is not tuple or len(pair) != 2:
                 raise Unavailable('interval is not a 2-tuple')
             a, b = pair
-            if type(a) is not G.mpfr or type(b) is not G.mpfr:
+            if type(a) is not mpfr_type or type(b) is not mpfr_type:
                 raise Unavailable('interval endpoint is not an mpfr')
-            keep.append(pair)
-            lo.append(id(a)+MPFR_OFFSET)
-            hi.append(id(b)+MPFR_OFFSET)
+            lo_append(id(a))
+            hi_append(id(b))
+        keep.extend(row)
     shape = (len(rows), length)
-    return np.array(lo, dtype=np.int64).reshape(shape), np.array(hi, dtype=np.int64).reshape(shape)
+    lo_arr = np.array(lo, dtype=np.int64).reshape(shape)
+    lo_arr += MPFR_OFFSET
+    hi_arr = np.array(hi, dtype=np.int64).reshape(shape)
+    hi_arr += MPFR_OFFSET
+    return lo_arr, hi_arr
 
 
 def pair_dots(x_rows, y_rows, down, up, *, gram=False, check=None):
@@ -322,12 +328,16 @@ def pair_dots(x_rows, y_rows, down, up, *, gram=False, check=None):
     x_lo, x_hi = _addresses(x_rows, length, keep)
     y_lo, y_hi = (x_lo, x_hi) if gram else _addresses(y_rows, length, keep)
     count = nx*ny
-    lows = [G.mpfr(0, precision) for _ in range(count)]
-    highs = [G.mpfr(0, precision) for _ in range(count)]
-    scratch = [G.mpfr(0, precision) for _ in range(8)]
-    out_lo = np.array([id(v)+MPFR_OFFSET for v in lows], dtype=np.int64)
-    out_hi = np.array([id(v)+MPFR_OFFSET for v in highs], dtype=np.int64)
-    tmp = np.array([id(v)+MPFR_OFFSET for v in scratch], dtype=np.int64)
+    mpfr = G.mpfr
+    lows = [mpfr(0, precision) for _ in range(count)]
+    highs = [mpfr(0, precision) for _ in range(count)]
+    scratch = [mpfr(0, precision) for _ in range(8)]
+    out_lo = np.fromiter(map(id, lows), dtype=np.int64, count=count)
+    out_lo += MPFR_OFFSET
+    out_hi = np.fromiter(map(id, highs), dtype=np.int64, count=count)
+    out_hi += MPFR_OFFSET
+    tmp = np.fromiter(map(id, scratch), dtype=np.int64, count=8)
+    tmp += MPFR_OFFSET
     rcs_lo = np.zeros(count, dtype=np.int32)
     rcs_hi = np.zeros(count, dtype=np.int32)
     step = max(1, BLOCK_PRODUCTS//(ny*length))

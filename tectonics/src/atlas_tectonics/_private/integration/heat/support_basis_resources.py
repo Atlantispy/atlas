@@ -21,6 +21,21 @@ from atlas_tectonics._private.integration.heat import exact_growth as E
 from atlas_tectonics._private.integration.heat import low_ledger_inventory as L
 
 G = F.G
+_MPQ_ZERO = None if G is None else G.mpq(0)
+_MPQ_ONE = None if G is None else G.mpq(1)
+_AVG_INDEX = {
+    (0, 0, 0): 0, (1, 0, 0): 1, (0, 1, 0): 2, (0, 0, 1): 3,
+    (2, 0, 0): 4, (1, 1, 0): 5, (1, 0, 1): 6, (0, 2, 0): 7, (0, 1, 1): 8, (0, 0, 2): 9,
+}
+_POINT_SPECS = tuple(F.EXPONENTS)
+_FLUX_SPECS = tuple(
+    (
+        e0, _AVG_INDEX[(e0-1, e1, e2)] if e0 else -1,
+        e1, _AVG_INDEX[(e0, e1-1, e2)] if e1 else -1,
+        e2, _AVG_INDEX[(e0, e1, e2-1)] if e2 else -1,
+    )
+    for e0, e1, e2 in F.EXPONENTS
+)
 # compiled_heat_support.plan_and_lower once installed; loaded on a worker's first support call, after it is ready.
 _compiled_plan = None
 LOWER_BYTES = 8    # per observation: the compiled lower bound, a binary64 array, before it becomes the screen's list
@@ -247,6 +262,46 @@ def support(observations, centre, *, budget, minimum=40, cancelled=None, resourc
         raise
 
 
+def _exact_mpq(value, check_sizeof, peak_bits, allow_fraction=True):
+    """Return ``(G.mpq(value), max_bit_length)`` if ``value`` uses the standard GMP route and fits ``peak_bits``."""
+    kind = type(value)
+    if kind is G.mpq:
+        if check_sizeof and 8*sys.getsizeof(value) > peak_bits:
+            return None
+        nb = value.numerator.bit_length() or 1
+        db = value.denominator.bit_length()
+        bits = nb if nb >= db else db
+        return (value, bits) if bits <= peak_bits else None
+    if kind is Fraction:
+        if not allow_fraction:
+            return None
+        nb = value.numerator.bit_length() or 1
+        db = value.denominator.bit_length()
+        bits = nb if nb >= db else db
+        if bits > peak_bits:
+            return None
+        return G.mpq(value.numerator, value.denominator), bits
+    if kind is int:
+        if check_sizeof and 8*sys.getsizeof(value) > peak_bits:
+            return None
+        bits = value.bit_length() or 1
+        if bits > peak_bits:
+            return None
+        return G.mpq(value), bits
+    if kind is G.mpz:
+        bits = value.bit_length() or 1
+        if bits > peak_bits:
+            return None
+        return G.mpq(value), bits
+    return None
+
+
+def _mpq_bits(q):
+    nb = q.numerator.bit_length() or 1
+    db = q.denominator.bit_length()
+    return nb if nb >= db else db
+
+
 class _BasisBase:
     """Borrowed owned builder. Every output remains charged until owner closes."""
     def __init__(self, arena, centre, points):
@@ -265,10 +320,39 @@ class _BasisBase:
         if self.scale < extent:
             self.scale = self.op('multiply', self.scale, 2)
         self._scale_sq = self.op('multiply', self.scale, self.scale)
+        self._inv_scale = _MPQ_ONE / self.scale
+        self._inv_scale_sq = _MPQ_ONE / self._scale_sq
+        self._origin_bits = max(_mpq_bits(v) for v in self.origin)
+        self._scale_bits = _mpq_bits(self.scale)
+        self._scale_sq_bits = _mpq_bits(self._scale_sq)
+
+    def _fast_ready(self):
+        cls = type(self)
+        inst = self.__dict__
+        if cls is Basis:
+            q_ok = cls.q is _BASIS_Q
+        elif cls is _BasisBase:
+            q_ok = cls.q is _BASE_BASIS_Q
+        else:
+            return False
+        if not (q_ok and cls.op is _BASE_BASIS_OP and cls._vector is _BASE_BASIS_VEC
+                and 'q' not in inst and 'op' not in inst and '_vector' not in inst):
+            return False
+        arena = self.arena
+        if (type(arena) is not E.Arithmetic or arena.cancelled is not None
+                or arena.G is not G or 'reserve' in arena.__dict__
+                or type(arena).reserve is not E._BASE_RESERVE):
+            return False
+        env = arena._envelope
+        return (env is not None and env[0] is arena.peak_bits and env[4] is arena.R
+                and env[1] is arena.slots and env[2] is arena.containers
+                and env[3] <= arena.workspace.lease.count)
 
     def q(self, value):
         if type(value) is Fraction:
-            self.arena.reserve(max(1, value.numerator.bit_length(), value.denominator.bit_length()))
+            nb = value.numerator.bit_length() or 1
+            db = value.denominator.bit_length()
+            self.arena.reserve(nb if nb >= db else db)
             self.arena.operations += 1
             return G.mpq(value.numerator, value.denominator)
         return self.arena.q(value)
@@ -290,8 +374,7 @@ class _BasisBase:
         self.arena.reserve(self.arena.peak_bits)
         self.vectors += 1
 
-    def point(self, point):
-        self._vector()
+    def _point_slow(self, point):
         coordinate = [self.op('divide', self.op('subtract', self.q(a), b), self.scale)
                       for a, b in zip(point, self.origin, strict=True)]
         # Each power from the one before: the same multiplications at the same widths, once each.
@@ -316,8 +399,46 @@ class _BasisBase:
             result.append(self.q(1) if product is None else product)
         return result
 
-    def flux(self, face_point, normal, moment, conductivity):
+    def point(self, point):
         self._vector()
+        if self._fast_ready() and type(point) in (list, tuple) and len(point) == 3:
+            peak = self.arena.peak_bits
+            is_basis = type(self) is Basis
+            p0 = _exact_mpq(point[0], is_basis, peak)
+            p1 = _exact_mpq(point[1], is_basis, peak)
+            p2 = _exact_mpq(point[2], is_basis, peak)
+            if p0 is not None and p1 is not None and p2 is not None:
+                p_max = max(p0[1], p1[1], p2[1], self._origin_bits, self._scale_bits)
+                if 3*p_max+1 <= peak:
+                    o0, o1, o2 = self.origin
+                    inv_scale = self._inv_scale
+                    c0 = (p0[0]-o0)*inv_scale
+                    c1 = (p1[0]-o1)*inv_scale
+                    c2 = (p2[0]-o2)*inv_scale
+                    if 3*max(_mpq_bits(c0), _mpq_bits(c1), _mpq_bits(c2)) <= peak:
+                        one = _MPQ_ONE
+                        c0_2 = c0*c0
+                        c1_2 = c1*c1
+                        c2_2 = c2*c2
+                        row0 = (one, c0, c0_2, c0_2*c0)
+                        row1 = (one, c1, c1_2, c1_2*c1)
+                        row2 = (one, c2, c2_2, c2_2*c2)
+                        self.arena.operations += 33
+                        result = []
+                        for e0, e1, e2 in _POINT_SPECS:
+                            if not e0 and not e1 and not e2:
+                                result.append(one)
+                            else:
+                                prod = row0[e0] if e0 else None
+                                if e1:
+                                    prod = row1[e1] if prod is None else prod*row1[e1]
+                                if e2:
+                                    prod = row2[e2] if prod is None else prod*row2[e2]
+                                result.append(prod)
+                        return result
+        return self._point_slow(point)
+
+    def _flux_slow(self, face_point, normal, moment, conductivity):
         mean = [self.op('divide', self.op('subtract', self.q(a), b), self.scale)
                 for a, b in zip(face_point, self.origin, strict=True)]
         square = self._scale_sq
@@ -355,8 +476,103 @@ class _BasisBase:
             result.append(self.op('multiply', neg_k, total))
         return result
 
+    def flux(self, face_point, normal, moment, conductivity):
+        self._vector()
+        if (self._fast_ready() and type(face_point) in (list, tuple) and type(normal) in (list, tuple)
+                and type(moment) in (list, tuple) and len(face_point) == 3 and len(normal) == 3
+                and len(moment) >= 3):
+            peak = self.arena.peak_bits
+            is_basis = type(self) is Basis
+            fp0 = _exact_mpq(face_point[0], is_basis, peak)
+            fp1 = _exact_mpq(face_point[1], is_basis, peak)
+            fp2 = _exact_mpq(face_point[2], is_basis, peak)
+            n0 = _exact_mpq(normal[0], is_basis, peak)
+            n1 = _exact_mpq(normal[1], is_basis, peak)
+            n2 = _exact_mpq(normal[2], is_basis, peak)
+            kq = _exact_mpq(conductivity, is_basis, peak)
+            if (fp0 is not None and fp1 is not None and fp2 is not None
+                    and n0 is not None and n1 is not None and n2 is not None and kq is not None
+                    and type(moment[0]) in (list, tuple) and type(moment[1]) in (list, tuple)
+                    and type(moment[2]) in (list, tuple)
+                    and len(moment[0]) >= 3 and len(moment[1]) >= 3 and len(moment[2]) >= 3):
+                m00 = _exact_mpq(moment[0][0], is_basis, peak)
+                m01 = _exact_mpq(moment[0][1], is_basis, peak)
+                m02 = _exact_mpq(moment[0][2], is_basis, peak)
+                m11 = _exact_mpq(moment[1][1], is_basis, peak)
+                m12 = _exact_mpq(moment[1][2], is_basis, peak)
+                m22 = _exact_mpq(moment[2][2], is_basis, peak)
+                if (m00 is not None and m01 is not None and m02 is not None
+                        and m11 is not None and m12 is not None and m22 is not None):
+                    p_fp = max(fp0[1], fp1[1], fp2[1], self._origin_bits, self._scale_bits)
+                    max_mom = max(m00[1], m01[1], m02[1], m11[1], m12[1], m22[1])
+                    if 3*p_fp+1 <= peak and max_mom+self._scale_sq_bits <= peak:
+                        o0, o1, o2 = self.origin
+                        inv_s = self._inv_scale
+                        inv_sq = self._inv_scale_sq
+                        mean0 = (fp0[0]-o0)*inv_s
+                        mean1 = (fp1[0]-o1)*inv_s
+                        mean2 = (fp2[0]-o2)*inv_s
+                        mom00 = m00[0]*inv_sq
+                        mom01 = m01[0]*inv_sq
+                        mom02 = m02[0]*inv_sq
+                        mom11 = m11[0]*inv_sq
+                        mom12 = m12[0]*inv_sq
+                        mom22 = m22[0]*inv_sq
+                        m_bits = max(_mpq_bits(mean0), _mpq_bits(mean1), _mpq_bits(mean2))
+                        w_bits = max(_mpq_bits(mom00), _mpq_bits(mom01), _mpq_bits(mom02),
+                                     _mpq_bits(mom11), _mpq_bits(mom12), _mpq_bits(mom22))
+                        if 2*m_bits+w_bits+1 <= peak:
+                            a200 = mean0*mean0+mom00
+                            a110 = mean0*mean1+mom01
+                            a101 = mean0*mean2+mom02
+                            a020 = mean1*mean1+mom11
+                            a011 = mean1*mean2+mom12
+                            a002 = mean2*mean2+mom22
+                            a_bits = max(_mpq_bits(a200), _mpq_bits(a110), _mpq_bits(a101),
+                                         _mpq_bits(a020), _mpq_bits(a011), _mpq_bits(a002), m_bits)
+                            k_bits = max(n0[1], n1[1], n2[1], kq[1])
+                            if k_bits+3*(k_bits+2+a_bits+self._scale_bits)+1 <= peak:
+                                avgs = (_MPQ_ONE, mean0, mean1, mean2, a200, a110, a101, a020, a011, a002)
+                                qn0, qn1, qn2 = n0[0]*inv_s, n1[0]*inv_s, n2[0]*inv_s
+                                ns0 = (None, qn0, qn0*2, qn0*3)
+                                ns1 = (None, qn1, qn1*2, qn1*3)
+                                ns2 = (None, qn2, qn2*2, qn2*3)
+                                zero = _MPQ_ZERO
+                                neg_k = -kq[0]
+                                self.arena.operations += 200
+                                result = []
+                                for e0, i0, e1, i1, e2, i2 in _FLUX_SPECS:
+                                    if not e0 and not e1 and not e2:
+                                        result.append(zero)
+                                        continue
+                                    acc = ns0[e0]*avgs[i0] if e0 else zero
+                                    if e1:
+                                        acc = acc+ns1[e1]*avgs[i1]
+                                    if e2:
+                                        acc = acc+ns2[e2]*avgs[i2]
+                                    result.append(neg_k*acc)
+                                return result
+        return self._flux_slow(face_point, normal, moment, conductivity)
+
     def multiply(self, values, factor):
         self._vector()
+        if self._fast_ready() and type(values) in (list, tuple):
+            peak = self.arena.peak_bits
+            fq = _exact_mpq(factor, type(self) is Basis, peak)
+            if fq is not None:
+                qf, f_bits = fq
+                qvals, max_v = [], 1
+                for v in values:
+                    vq = _exact_mpq(v, False, peak, allow_fraction=False)
+                    if vq is None:
+                        qvals = None
+                        break
+                    qvals.append(vq[0])
+                    if vq[1] > max_v:
+                        max_v = vq[1]
+                if qvals is not None and f_bits+max_v <= peak:
+                    self.arena.operations += 2*len(qvals)
+                    return [qf*v for v in qvals]
         return [self.op('multiply', self.q(factor), value) for value in values]
 
     def target(self, gradient, left, right, signed_tau):
@@ -376,6 +592,10 @@ class Basis(_BasisBase):
         if type(value) in (int, G.mpq):
             self.arena.reserve(max(1, 8*sys.getsizeof(value)))
         return super().q(value)
+
+
+_BASE_BASIS_Q, _BASE_BASIS_OP, _BASE_BASIS_VEC = _BasisBase.q, _BasisBase.op, _BasisBase._vector
+_BASIS_Q = Basis.q
 
 
 def basis(centre, sample_points, *, budget, cancelled=None):

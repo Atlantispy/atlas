@@ -24,6 +24,8 @@ from concurrent.futures import CancelledError
 from decimal import Decimal, ROUND_HALF_EVEN, getcontext
 from operator import index
 
+SMALL_BITS = 1800  # Decimal integer division is faster below this width; GMP guard route above it
+
 def _library():
     from atlas_tectonics._exact_runtime import selected
     result = selected.library()
@@ -55,10 +57,32 @@ between exact scalar operations. Evidence is optional caller-owned metadata.
 ``_gmp``: the selected library, for a caller already holding it.
 """
     _check(cancelled)
-    G = _library() if _gmp is None else _gmp
     context = getcontext() if context is None else context
-    if type(value) is G.mpq:
+    G = _library() if _gmp is None else _gmp
+    if G is not None and type(value) is G.mpq:
         numerator, denominator = value.numerator, value.denominator
+        if evidence is None and numerator.bit_length() <= SMALL_BITS and denominator.bit_length() <= SMALL_BITS:
+            _check(cancelled)
+            return context.divide(Decimal(int(numerator)), Decimal(int(denominator)))
+    elif type(value.numerator) is int and type(value.denominator) is int:
+        numerator, denominator = value.numerator, value.denominator
+        if evidence is None and numerator.bit_length() <= SMALL_BITS and denominator.bit_length() <= SMALL_BITS:
+            _check(cancelled)
+            return context.divide(Decimal(numerator), Decimal(denominator))
+        if G is None:
+            if evidence is not None:
+                evidence.update(route='ORIGINAL_DECIMAL_INTEGER_DIVISION_FALLBACK',
+                    reason='No native GMP library selected')
+            _check(cancelled)
+            return context.divide(Decimal(numerator), Decimal(denominator))
+        numerator, denominator = G.mpz(numerator), G.mpz(denominator)
+    elif G is None:
+        numerator, denominator = index(value.numerator), index(value.denominator)
+        if evidence is not None:
+            evidence.update(route='ORIGINAL_DECIMAL_INTEGER_DIVISION_FALLBACK',
+                reason='No native GMP library selected')
+        _check(cancelled)
+        return context.divide(Decimal(numerator), Decimal(denominator))
     else:
         numerator, denominator = _integer(value.numerator, G), _integer(value.denominator, G)
     if context.rounding != ROUND_HALF_EVEN or context.clamp != 0 or not denominator:
@@ -104,5 +128,6 @@ between exact scalar operations. Evidence is optional caller-owned metadata.
             rounding_quantum=quantum, bounded_coefficient_digits=len(digits),
             exact_guard_remainder_zero=not bool(remainder))
     _check(cancelled)
-    exact_surrogate = Decimal((sign, tuple(ord(c)-48 for c in digits), work_exponent))
+    prefix = '-' if sign else ''
+    exact_surrogate = Decimal(f'{prefix}{digits}e{work_exponent}' if work_exponent else f'{prefix}{digits}')
     return context.create_decimal(exact_surrogate)
