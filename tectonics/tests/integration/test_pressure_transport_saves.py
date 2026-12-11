@@ -1016,14 +1016,16 @@ class PressureAndTransportSaves(unittest.TestCase):
         idx_path.unlink()
         byte_frames.write(idx_path, json.dumps(good_idx).encode(), digest=False)
 
-        # Symlink refusal on blob_before / family_log (real symlink when permitted, mocked lexists fallback otherwise).
-        try:
-            idx_path.unlink()
-            os.symlink(data_path, idx_path)
-            symlink_created = True
-        except OSError:
-            symlink_created = False
+        # Symlink refusal on blob_before (real symlink when permitted, mocked fallback otherwise),
+        # plus store-reopen refusal when a symlink already exists on disk.
         with EC.EndpointCheckpoints(blob_dir, context=ctx, budget=check_b) as saves:
+            idx_path.unlink()
+            try:
+                os.symlink(data_path, idx_path)
+                symlink_created = True
+            except OSError:
+                symlink_created = False
+                byte_frames.write(idx_path, json.dumps(good_idx).encode(), digest=False)
             if symlink_created:
                 with self.assertRaises(EC.CheckpointRefused):
                     saves.blob_before('pressure', 's.v1', 'c.v1', req, check_b, restore_ok)
@@ -1032,6 +1034,12 @@ class PressureAndTransportSaves(unittest.TestCase):
                     with self.assertRaises(EC.CheckpointRefused):
                         saves.blob_before('pressure', 's.v1', 'c.v1', req, check_b, restore_ok)
         self.assertEqual(check_b.reserved_bytes, 0)
+        if symlink_created:
+            with self.assertRaises(SP.SavePointRefused):
+                with EC.EndpointCheckpoints(blob_dir, context=ctx, budget=check_b):
+                    pass
+            idx_path.unlink()
+            self.assertEqual(check_b.reserved_bytes, 0)
 
         # 2. Corrupt family_log stops with CheckpointRefused and reserved_bytes == 0.
         fam_dir = self.directory / 'fam_err'

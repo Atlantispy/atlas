@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev261 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev261` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
+- Tests (`tectonics/tests/integration/test_pressure_transport_saves.py`): in
+  `test_corrupt_truncated_symlink_budget_check_and_meter_error_handling`, open `EndpointCheckpoints` on the plain
+  directory before replacing `idx_path` with a symlink (restoring the plain index frame when symlink creation
+  raises `OSError`) so `blob_before` exercises `EC.CheckpointRefused`, then verify reopening the store with the
+  symlink present raises `SP.SavePointRefused` before unlinking it.
+
 ## 0.1.0.dev260 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev260` (no `atlas-shared` change).
