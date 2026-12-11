@@ -238,6 +238,21 @@ def _beside(solve, stop):
     return thread, box, events
 
 
+def _forward_info(info, began, amount, proof, refinements, small_counts):
+    info.update(physical_scratch_order=ORDER.POLICY,
+        public_cell_and_face_order_preserved=True,
+        connected_seconds=perf_counter()-began, reconstruction=proof,
+        selective_refinements=refinements, small_cell_rule=small_counts,
+        numerical_pipeline='ISSUED_METRIC_DERIVED_LOW_CERTIFIED_HIGH_CONSERVATIVE_FINISH',
+        native_forward_origin=False, production_acceptance=False, native_heat_dispatch_enabled=False,
+        prospective_stage_ownership=True, caller_diagnostic_byte_allowances=False,
+        allocator_or_rss_bound=False, whole_method_memory_inventory_certified=False,
+        orchestration_accounted_bytes=amount, completed_stage_output_custody=True,
+        high_backend='MPFR512_PARTIAL_PIVOT_SAME_DECIMAL80_SYSTEM',
+        result_owner_contract='Borrow only while returned owner and caller input owners remain live')
+    return info
+
+
 def _run(geometry, old, capacity, dt, source, boundary, k, target, budget, check, stage, observe, issued=False,
          owned_guard=False, counts=None, sealed_output=None, saves=None):
     """Own all producer frames until success; return before final union transfer.
@@ -279,6 +294,12 @@ frame disappears before the returned result graph replaces its entire stack.
                                    category='heat-completed-reconstruction-proof'))
 
     try:
+        # #91 Slice B: when the complete finish issue is saved, restore it before geometry, order, or predictors.
+        saved_issue = None if saves is None else saves.take_finish('issue', budget, check=check)
+        if saved_issue is not None:
+            stage('finish-conservative-ledger')
+            result, info = FINISH._restore_issue(saved_issue, len(old), work, budget, check, began, amount, saves)
+            return SPARSE.P.OwnedSolve((result, _forward_info(info, began, amount, None, [], None)), work)
         stage('prepare-issued-metric-low')
         startup = complete(GEOMETRY.prepare(geometry, k, boundary, budget=budget, cancel=check, _trusted=True))
         normalized = startup.value['prepared']['boundary']
@@ -508,22 +529,14 @@ frame disappears before the returned result graph replaces its entire stack.
                 finish_inputs.value['low'], finish_inputs.value['high'], target, budget=budget)
             finished = retain(FINISH.finish(original_old, original_capacity, dt, original_source, normalized,
                 prepared['face_ids'], finish_inputs.value['low'], finish_inputs.value['high'], target,
-                cancelled=check, budget=budget, observe=observe, _sealed_output=sealed_output))
+                cancelled=check, budget=budget, observe=observe, _sealed_output=sealed_output, saves=saves,
+                issue_checked=True))
             result, info = finished.value
-        info.update(physical_scratch_order=ORDER.POLICY,
-            public_cell_and_face_order_preserved=True,
-            connected_seconds=perf_counter()-began, reconstruction=proof,
-            selective_refinements=refinements, small_cell_rule=small_counts, numerical_pipeline='ISSUED_METRIC_DERIVED_LOW_CERTIFIED_HIGH_CONSERVATIVE_FINISH',
-            native_forward_origin=False, production_acceptance=False, native_heat_dispatch_enabled=False,
-            prospective_stage_ownership=True, caller_diagnostic_byte_allowances=False,
-            allocator_or_rss_bound=False, whole_method_memory_inventory_certified=False,
-            orchestration_accounted_bytes=amount, completed_stage_output_custody=True,
-            high_backend='MPFR512_PARTIAL_PIVOT_SAME_DECIMAL80_SYSTEM',
-            result_owner_contract='Borrow only while returned owner and caller input owners remain live')
         # Plain fixed owner is the lifetime helper's recognised type. This
         # value joins independently owned stage/proof graphs. No stage closes
         # here: the complete union is admitted AFTER this producer frame exits.
-        return SPARSE.P.OwnedSolve((result, info), work)
+        return SPARSE.P.OwnedSolve(
+            (result, _forward_info(info, began, amount, proof, refinements, small_counts)), work)
     except BaseException:
         work.__exit__(*sys.exc_info())
         raise

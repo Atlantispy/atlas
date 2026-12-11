@@ -24,24 +24,42 @@ _spec.loader.exec_module(KERNEL)
 TOTALS = dict(calls=0, faces=0, collected=0, in_caller=0, fallbacks=0, restarts=0)
 
 
-def receipt(*taken, live=False, faces=0):
+def receipt(*taken, finish=None, live=False, faces=0):
     pool = dict(workers=7, totals=dict(TOTALS, faces=faces, collected=faces), calls=[], fallbacks=[],
                 worker_problems=0, worker_events=[])
     if live:
         pool['totals']['calls'] = 1
-    paths = [dict(face_rows_reused=0, predictor_saves=dict(taken=list(kinds))) for kinds in taken]
-    return dict(heat_first_pass=pool, **({'f13_paths': paths} if taken else {}))
+    if finish is None:
+        paths = [dict(face_rows_reused=0, predictor_saves=dict(taken=list(kinds))) for kinds in taken]
+    else:
+        paths = [dict(face_rows_reused=0, predictor_saves=dict(taken=list(kinds), finish_taken=list(fin)))
+                 for kinds, fin in zip(taken, finish, strict=True)]
+    return dict(heat_first_pass=pool, **({'f13_paths': paths} if paths else {}))
 
 
 class RestoredPool(unittest.TestCase):
-    def test_every_call_restored_from_its_pair_passes(self):
+    def test_every_call_restored_from_its_pair_or_issue_passes(self):
         found = iv1_chain.check_pool(receipt(['low-high']), None)
-        self.assertEqual((found['calls_total'], found['restored_pairs']), (0, 1))
+        self.assertEqual((found['calls_total'], found['restored_pairs'], found['restored_issues']), (0, 1, 0))
+        issue_only = iv1_chain.check_pool(receipt([], finish=[['issue']]), None)
+        self.assertEqual((issue_only['calls_total'], issue_only['restored_pairs'], issue_only['restored_issues']),
+                         (0, 0, 1))
+        mixed = iv1_chain.check_pool(receipt(['low-high'], [], finish=[['correction'], ['issue']]), None)
+        self.assertEqual((mixed['calls_total'], mixed['restored_pairs'], mixed['restored_issues']), (0, 1, 1))
 
     def test_an_empty_report_without_the_record_stops(self):
         for case in (receipt(), receipt(['low']), receipt([]), receipt(['low-high'], ['low']),
+                     receipt([], finish=[['correction']]), receipt([], finish=[['guard']]),
+                     receipt(['low'], finish=[['issue']]),
                      receipt(['low-high'], live=True), receipt(['low-high'], faces=3),
-                     dict(receipt(), nested=dict(f13_paths=[dict(predictor_saves=dict(taken=['low-high']))]))):
+                     receipt([], finish=[['issue']], live=True), receipt([], finish=[['issue']], faces=3),
+                     dict(receipt(), f13_paths=[dict(face_rows_reused=0, predictor_saves=dict(
+                         finish_taken=['issue']))]),
+                     dict(receipt(), f13_paths=[dict(face_rows_reused=0, predictor_saves=dict(
+                         taken=None, finish_taken=['issue']))]),
+                     dict(receipt(), nested=dict(f13_paths=[dict(predictor_saves=dict(taken=['low-high']))])),
+                     dict(receipt(), nested=dict(f13_paths=[dict(predictor_saves=dict(
+                         taken=[], finish_taken=['issue']))]))):
             with self.assertRaises(iv1_chain.ChainStop):
                 iv1_chain.check_pool(case, None)
 
@@ -132,6 +150,18 @@ class JoinedRestore(unittest.TestCase):
             self.assertEqual((checked['result']['entries'], pool['calls_total']), (0, 0))
             _, live = self._received(folder, restored, 1)
             self.assertRaises(iv1_chain.ChainStop, iv1_chain.restored_agrees, live, pool)
+
+            issue_dir = folder/'issue'
+            issue_dir.mkdir()
+            issue_saves = KERNEL.SAVES.open_saves('call-issue')
+            issue_saves.finish_taken.append('issue')
+            issue_restored = dict(receipt(), f13_paths=[dict(face_rows_reused=0, predictor_saves=issue_saves.record())])
+            received_i, checked_i = self._received(issue_dir, issue_restored, 0)
+            pool_i = iv1_chain.check_pool(received_i, None)
+            iv1_chain.restored_agrees(checked_i, pool_i)
+            self.assertEqual((pool_i['restored_pairs'], pool_i['restored_issues']), (0, 1))
+            _, live_i = self._received(issue_dir, issue_restored, 1)
+            self.assertRaises(iv1_chain.ChainStop, iv1_chain.restored_agrees, live_i, pool_i)
 
 class KeepsDefault(unittest.TestCase):
     def test_kept_unless_discarded_and_the_query_store_is_one_decision(self):

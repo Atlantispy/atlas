@@ -1601,7 +1601,7 @@ def check_rows(rows, bound):
 
 
 def restored_agrees(checked, pool):
-    """#91 Slice 2b: CHECK3 has no reconstruction entry exactly when the pool shows every heat call reopened its pair."""
+    """#91 Slice 2b / Slice B: CHECK3 has no reconstruction entry iff every heat call restored its pair or issue."""
     result = checked.get('result') if type(checked) is dict else None
     entries = result.get('entries') if type(result) is dict else None
     calls = pool.get('calls_total') if type(pool) is dict else None
@@ -1655,19 +1655,27 @@ def check_pool(receipt, bound):
     # neither allowed none may remain, whether or not every call was kept (only the last 16 are, pool r4 :187).
     require(totals['in_caller'] == 0, 'pool totals show faces computed in the caller')
     if not calls:
-        # #91 Slice 2b: no live pool call is lawful only when every heat call took its saved LOW and HIGH views, as
-        # the kernel's own record says (it lists a kind as taken only once it kept the views and skipped the faces).
+        # #91 Slice 2b / Slice B: no live pool call is lawful only when every heat call took its saved LOW+HIGH pair
+        # or bypassed directly to its saved complete FINISH issue, as the kernel's own record says.
         # An empty report alone also fits heat that ran in the caller (R6-1), so it still stops.
         paths = receipt.get('f13_paths')      # the guard's own record of each forward advance (forward_kernel.advance)
-        require(totals['calls'] == totals['faces'] == totals['collected'] == 0 and type(paths) is list and bool(paths)
-                and all(
-                    type(row) is dict and type(row.get('predictor_saves')) is dict
-                    and row['predictor_saves'].get('taken') == ['low-high'] for row in paths),
-                'pool report lacks calls, and not every heat call was restored from its saved pair')
+
+        def _restored(row):
+            if type(row) is not dict or type(row.get('predictor_saves')) is not dict:
+                return False
+            saves = row['predictor_saves']
+            return (saves.get('taken') == ['low-high']
+                    or (saves.get('taken') == [] and saves.get('finish_taken') == ['issue']))
+
+        require(totals['calls'] == totals['faces'] == totals['collected'] == 0
+                and type(paths) is list and bool(paths) and all(_restored(row) for row in paths),
+                'pool report lacks calls, and not every heat call was restored from its saved pair or finish issue')
+        restored_pairs = sum(1 for row in paths if row['predictor_saves'].get('taken') == ['low-high'])
+        restored_issues = len(paths) - restored_pairs
         return {'workers': workers, 'calls_total': 0, 'calls_kept': 0, 'workers_per_call': [], 'faces_per_worker': [],
                 'in_caller_total': 0, 'worker_problems': problems, 'all_calls_kept': True, 'faces': totals['faces'],
                 'assembly_observer_bound': bound, 'route_counts': {}, 'largest_call_all_workers_computed': None,
-                'restored_pairs': len(paths)}
+                'restored_pairs': restored_pairs, 'restored_issues': restored_issues}
     used, worker_faces, largest = [], [], None
     for call in calls:
         require(call.get('fallback') is None and call.get('second_fallback') is None and
