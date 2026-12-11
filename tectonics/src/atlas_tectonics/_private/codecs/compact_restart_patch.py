@@ -4,10 +4,10 @@ Applied to reviewed sources at composition time. No frozen source is edited,
 no scientific issuer is replaced, and cold readers retain full validation.
 """
 import json
-import re
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 import sys
+import threading
 
 # WP16, capture-digest generation 2026-10-16: the pre-advance bounds operand is
 # written as an atlas.diagnostic-capture.v1 file (exact bytes, zstd level 3) instead
@@ -174,56 +174,746 @@ def coverage_projection(mesh, *, budget, check):
     del projected, header, owner
 
 
-_JSON_TOKEN = re.compile(rb'[\[\]{}]|"(?:[^"\\]|\\.)*"')
+_MAX_SCAN_DEPTH = 1024
+_CHECK_CHUNK = 1 << 20
+_JIT_MIN_BYTES = 1_048_576
+_SCAN_LOCK = threading.Lock()
+_COMPILED_SCANNER: list[object] = [None]
+
+# Byte class LUT inside JSON strings: 0=plain ASCII (0x20..0x7F except " and \), 1=", 2=\, 3=ctrl, 4=UTF-8 (>=0x80).
+_STR_LUT_BYTES = bytes(
+    3 if b < 0x20 else (1 if b == 34 else (2 if b == 92 else (0 if b < 0x80 else 4)))
+    for b in range(256)
+)
 
 
-def member_span(blob, name, check=None, *, start=0):
+def _scan_json_object(
+    data,
+    limit,
+    at_eof,
+    state,
+    st_kind,
+    st_state,
+    out_spans,
+    found_flags,
+    req_buf,
+    req_offs,
+    req_lens,
+    str_lut,
+):
+    """Early-exit RFC 8259 JSON object scanner; identical logic runs under @njit and pure Python."""
+    phase = state[0]
+    pos = state[1]
+    sp = state[2]
+    top_ks = state[3]
+    top_ke = state[4]
+    top_vs = state[5]
+    top_k_esc = state[6]
+    str_top_k = state[7]
+    str_top_v = state[8]
+    str_esc = state[9]
+    str_has_esc = state[10]
+    utf8_rem = state[11]
+    utf8_lo = state[12]
+    utf8_hi = state[13]
+    num_st = state[14]
+    num_top_v = state[15]
+    lit_kind = state[16]
+    lit_idx = state[17]
+    lit_top_v = state[18]
+    cur_match = state[19]
+    has_pend = state[20]
+    pend_ve = state[21]
+    remaining = state[22]
+    k_count = state[23]
+    max_stack = len(st_kind)
+    rc = 1
+
+    while True:
+        if pos >= limit:
+            break
+
+        if phase == 1:
+            b = data[pos]
+            while b == 32 or b == 9 or b == 10 or b == 13:
+                pos += 1
+                if pos >= limit:
+                    break
+                b = data[pos]
+            if pos >= limit:
+                break
+            top_st = st_state[sp - 1]
+            if top_st <= 1:
+                if b == 34:
+                    if sp == 1:
+                        top_ks = pos
+                        str_top_k = 1
+                    else:
+                        str_top_k = 0
+                    str_top_v = 0
+                    str_esc = 0
+                    str_has_esc = 0
+                    utf8_rem = 0
+                    st_state[sp - 1] = 2
+                    pos += 1
+                    if not str_top_k:
+                        while pos < limit and str_lut[data[pos]] == 0:
+                            pos += 1
+                        if pos < limit and data[pos] == 34:
+                            pos += 1
+                            continue
+                    phase = 2
+                    continue
+                if b == 125 and top_st == 0:
+                    sp -= 1
+                    pos += 1
+                    if sp == 0:
+                        phase = 6
+                        rc = 0
+                        break
+                    if sp == 1:
+                        has_pend = 1
+                        pend_ve = pos
+                    continue
+                rc = -1
+                break
+            if top_st == 2:
+                if b == 58:
+                    st_state[sp - 1] = 3
+                    pos += 1
+                    continue
+                rc = -1
+                break
+            if top_st == 4:
+                if b == 44 or b == 125:
+                    if has_pend:
+                        has_pend = 0
+                        if cur_match >= 0:
+                            base = cur_match * 2
+                            out_spans[base] = top_vs
+                            out_spans[base + 1] = pend_ve
+                            if found_flags[cur_match] == 0:
+                                found_flags[cur_match] = 1
+                                remaining -= 1
+                            cur_match = -1
+                            if remaining == 0:
+                                phase = 6
+                                rc = 0
+                                break
+                if b == 44:
+                    st_state[sp - 1] = 1
+                    pos += 1
+                    continue
+                if b == 125:
+                    sp -= 1
+                    pos += 1
+                    if sp == 0:
+                        phase = 6
+                        rc = 0
+                        break
+                    if sp == 1:
+                        has_pend = 1
+                        pend_ve = pos
+                    continue
+                rc = -1
+                break
+            if top_st == 7:
+                if b == 44:
+                    st_state[sp - 1] = 6
+                    pos += 1
+                    continue
+                if b == 93:
+                    sp -= 1
+                    pos += 1
+                    if sp == 1:
+                        has_pend = 1
+                        pend_ve = pos
+                    continue
+                rc = -1
+                break
+            if b == 93 and top_st == 5:
+                sp -= 1
+                pos += 1
+                if sp == 1:
+                    has_pend = 1
+                    pend_ve = pos
+                continue
+            if sp == 1:
+                top_vs = pos
+            if b == 123 or b == 91:
+                if sp >= max_stack:
+                    rc = 2
+                    break
+                st_state[sp - 1] = 4 if st_kind[sp - 1] == 1 else 7
+                st_kind[sp] = 1 if b == 123 else 0
+                st_state[sp] = 0 if b == 123 else 5
+                sp += 1
+                pos += 1
+                continue
+            st_state[sp - 1] = 4 if st_kind[sp - 1] == 1 else 7
+            if b == 34:
+                str_top_k = 0
+                str_top_v = 1 if sp == 1 else 0
+                str_esc = 0
+                str_has_esc = 0
+                utf8_rem = 0
+                pos += 1
+                if not str_top_v:
+                    while pos < limit and str_lut[data[pos]] == 0:
+                        pos += 1
+                    if pos < limit and data[pos] == 34:
+                        pos += 1
+                        continue
+                phase = 2
+                continue
+            if b == 45 or (48 <= b <= 57):
+                num_top_v = 1 if sp == 1 else 0
+                num_st = 0 if b == 45 else (1 if b == 48 else 2)
+                pos += 1
+                phase = 3
+                continue
+            if b == 116:
+                lit_top_v = 1 if sp == 1 else 0
+                lit_kind = 0
+                lit_idx = 1
+                pos += 1
+                phase = 4
+                continue
+            if b == 102:
+                lit_top_v = 1 if sp == 1 else 0
+                lit_kind = 1
+                lit_idx = 1
+                pos += 1
+                phase = 4
+                continue
+            if b == 110:
+                lit_top_v = 1 if sp == 1 else 0
+                lit_kind = 2
+                lit_idx = 1
+                pos += 1
+                phase = 4
+                continue
+            rc = -1
+            break
+        elif phase == 2:
+            if str_esc == 0 and utf8_rem == 0:
+                while pos < limit and str_lut[data[pos]] == 0:
+                    pos += 1
+                if pos >= limit:
+                    break
+                b = data[pos]
+                if b == 34:
+                    pos += 1
+                    if str_top_k:
+                        top_ke = pos
+                        top_k_esc = str_has_esc
+                        if str_has_esc:
+                            phase = 1
+                            rc = 4
+                            break
+                        top_ks_inner = top_ks + 1
+                        klen = (pos - 1) - top_ks_inner
+                        matched = -1
+                        for j in range(k_count):
+                            if req_lens[j] == klen:
+                                off = req_offs[j]
+                                eq = 1
+                                for m in range(klen):
+                                    if data[top_ks_inner + m] != req_buf[off + m]:
+                                        eq = 0
+                                        break
+                                if eq:
+                                    matched = j
+                                    break
+                        cur_match = matched
+                    elif str_top_v:
+                        has_pend = 1
+                        pend_ve = pos
+                    phase = 1
+                    continue
+                if b == 92:
+                    str_esc = 1
+                    str_has_esc = 1
+                    pos += 1
+                    continue
+                if b < 0x20:
+                    rc = -1
+                    break
+                if 0xC2 <= b <= 0xDF:
+                    utf8_rem = 1
+                    utf8_lo = 0x80
+                    utf8_hi = 0xBF
+                elif b == 0xE0:
+                    utf8_rem = 2
+                    utf8_lo = 0xA0
+                    utf8_hi = 0xBF
+                elif (0xE1 <= b <= 0xEC) or (0xEE <= b <= 0xEF):
+                    utf8_rem = 2
+                    utf8_lo = 0x80
+                    utf8_hi = 0xBF
+                elif b == 0xED:
+                    utf8_rem = 2
+                    utf8_lo = 0x80
+                    utf8_hi = 0x9F
+                elif b == 0xF0:
+                    utf8_rem = 3
+                    utf8_lo = 0x90
+                    utf8_hi = 0xBF
+                elif 0xF1 <= b <= 0xF3:
+                    utf8_rem = 3
+                    utf8_lo = 0x80
+                    utf8_hi = 0xBF
+                elif b == 0xF4:
+                    utf8_rem = 3
+                    utf8_lo = 0x80
+                    utf8_hi = 0x8F
+                else:
+                    rc = -1
+                    break
+                pos += 1
+                continue
+            if utf8_rem > 0:
+                b = data[pos]
+                if b < utf8_lo or b > utf8_hi:
+                    rc = -1
+                    break
+                utf8_rem -= 1
+                utf8_lo = 0x80
+                utf8_hi = 0xBF
+                pos += 1
+                continue
+            b = data[pos]
+            if str_esc == 1:
+                if b == 34 or b == 92 or b == 47 or b == 98 or b == 102 or b == 110 or b == 114 or b == 116:
+                    str_esc = 0
+                    pos += 1
+                    continue
+                if b == 117:
+                    str_esc = 2
+                    pos += 1
+                    continue
+                rc = -1
+                break
+            if not ((48 <= b <= 57) or (65 <= b <= 70) or (97 <= b <= 102)):
+                rc = -1
+                break
+            str_esc += 1
+            if str_esc == 6:
+                str_esc = 0
+            pos += 1
+            continue
+        elif phase == 3:
+            while pos < limit:
+                b = data[pos]
+                if num_st == 0:
+                    if b == 48:
+                        num_st = 1
+                        pos += 1
+                    elif 49 <= b <= 57:
+                        num_st = 2
+                        pos += 1
+                    else:
+                        rc = -1
+                        break
+                elif num_st == 1:
+                    if b == 46:
+                        num_st = 3
+                        pos += 1
+                    elif b == 101 or b == 69:
+                        num_st = 5
+                        pos += 1
+                    else:
+                        if num_top_v:
+                            has_pend = 1
+                            pend_ve = pos
+                        phase = 1
+                        break
+                elif num_st == 2:
+                    if 48 <= b <= 57:
+                        pos += 1
+                    elif b == 46:
+                        num_st = 3
+                        pos += 1
+                    elif b == 101 or b == 69:
+                        num_st = 5
+                        pos += 1
+                    else:
+                        if num_top_v:
+                            has_pend = 1
+                            pend_ve = pos
+                        phase = 1
+                        break
+                elif num_st == 3:
+                    if 48 <= b <= 57:
+                        num_st = 4
+                        pos += 1
+                    else:
+                        rc = -1
+                        break
+                elif num_st == 4:
+                    if 48 <= b <= 57:
+                        pos += 1
+                    elif b == 101 or b == 69:
+                        num_st = 5
+                        pos += 1
+                    else:
+                        if num_top_v:
+                            has_pend = 1
+                            pend_ve = pos
+                        phase = 1
+                        break
+                elif num_st == 5:
+                    if b == 43 or b == 45:
+                        num_st = 6
+                        pos += 1
+                    elif 48 <= b <= 57:
+                        num_st = 7
+                        pos += 1
+                    else:
+                        rc = -1
+                        break
+                elif num_st == 6:
+                    if 48 <= b <= 57:
+                        num_st = 7
+                        pos += 1
+                    else:
+                        rc = -1
+                        break
+                else:
+                    if 48 <= b <= 57:
+                        pos += 1
+                    else:
+                        if num_top_v:
+                            has_pend = 1
+                            pend_ve = pos
+                        phase = 1
+                        break
+            if rc < 0:
+                break
+        elif phase == 4:
+            while pos < limit:
+                b = data[pos]
+                if lit_kind == 0:
+                    want = 114 if lit_idx == 1 else (117 if lit_idx == 2 else 101)
+                    tlen = 4
+                elif lit_kind == 1:
+                    want = 97 if lit_idx == 1 else (108 if lit_idx == 2 else (115 if lit_idx == 3 else 101))
+                    tlen = 5
+                else:
+                    want = 117 if lit_idx == 1 else 108
+                    tlen = 4
+                if b != want:
+                    rc = -1
+                    break
+                pos += 1
+                lit_idx += 1
+                if lit_idx == tlen:
+                    if lit_top_v:
+                        has_pend = 1
+                        pend_ve = pos
+                    phase = 1
+                    break
+            if rc < 0:
+                break
+        elif phase == 0:
+            while pos < limit:
+                b = data[pos]
+                if b == 32 or b == 9 or b == 10 or b == 13:
+                    pos += 1
+                else:
+                    break
+            if pos >= limit:
+                break
+            b = data[pos]
+            if b == 123:
+                st_kind[0] = 1
+                st_state[0] = 0
+                sp = 1
+                pos += 1
+                if remaining == 0:
+                    phase = 6
+                    rc = 0
+                    break
+                phase = 1
+            elif b == 91 or b == 34 or b == 45 or (48 <= b <= 57) or b == 116 or b == 102 or b == 110:
+                rc = -2
+                break
+            else:
+                rc = -1
+                break
+        else:
+            rc = 0
+            break
+
+    if rc == 1 and pos == limit and at_eof:
+        if phase != 6:
+            rc = -1
+
+    state[0] = phase
+    state[1] = pos
+    state[2] = sp
+    state[3] = top_ks
+    state[4] = top_ke
+    state[5] = top_vs
+    state[6] = top_k_esc
+    state[7] = str_top_k
+    state[8] = str_top_v
+    state[9] = str_esc
+    state[10] = str_has_esc
+    state[11] = utf8_rem
+    state[12] = utf8_lo
+    state[13] = utf8_hi
+    state[14] = num_st
+    state[15] = num_top_v
+    state[16] = lit_kind
+    state[17] = lit_idx
+    state[18] = lit_top_v
+    state[19] = cur_match
+    state[20] = has_pend
+    state[21] = pend_ve
+    state[22] = remaining
+    return rc
+
+
+def _compiled_scanner():
+    cached = _COMPILED_SCANNER[0]
+    if cached is not None:
+        return cached
+    with _SCAN_LOCK:
+        cached = _COMPILED_SCANNER[0]
+        if cached is not None:
+            return cached
+        try:
+            import numba
+            import numpy as np
+        except ImportError:
+            _COMPILED_SCANNER[0] = False
+            return False
+        if bool(getattr(numba.config, 'DISABLE_JIT', False)):
+            _COMPILED_SCANNER[0] = False
+            return False
+        compiled = numba.njit(cache=False)(_scan_json_object)
+        lut = np.frombuffer(_STR_LUT_BYTES, dtype=np.uint8)
+        _COMPILED_SCANNER[0] = (compiled, np, lut)
+        return _COMPILED_SCANNER[0]
+
+
+def _nonfinite_json(value):
+    raise json.JSONDecodeError('Out of range float values are not JSON compliant: ' + value, '', 0)
+
+
+def _byte_view(blob):
+    view = memoryview(blob)
+    try:
+        if view.ndim != 1 or view.itemsize != 1 or not view.c_contiguous:
+            raise TypeError('contiguous 1-D single-byte buffer required')
+        if view.format == 'B':
+            return view
+        casted = view.cast('B')
+        view.release()
+        return casted
+    except BaseException:
+        view.release()
+        raise
+
+
+def _member_spans_impl(blob, names, check=None, *, start=0, budget=None, use_jit=None):
+    requested = tuple(dict.fromkeys(names))
+    for name in requested:
+        if not isinstance(name, str):
+            raise TypeError('JSON member names must be strings')
+    with _byte_view(blob) as octets:
+        total = len(octets)
+        if type(start) is not int or start < 0 or start > total:
+            raise ValueError('invalid JSON scan start offset')
+        if start == total:
+            raise json.JSONDecodeError('Expecting value', '', start)
+
+        k_count = len(requested)
+        key_bound = 4 * sum(len(n) for n in requested)
+        should_jit = (total >= _JIT_MIN_BYTES) if use_jit is None else bool(use_jit)
+        backend = _compiled_scanner() if should_jit else False
+        stack_cap = 64
+
+        with ExitStack() as held:
+            if budget is not None:
+                held.enter_context(
+                    budget.reserve(
+                        65536 + 128 * k_count + 4 * key_bound,
+                        category='selective-bounds-scan',
+                    )
+                )
+            data = None
+            req_buf = None
+            try:
+                req_parts = []
+                req_offs_list = []
+                req_lens_list = []
+                buf_len = 0
+                for name in requested:
+                    try:
+                        raw_key = name.encode('utf-8')
+                    except UnicodeEncodeError:
+                        raw_key = None
+                    if raw_key is None:
+                        req_offs_list.append(0)
+                        req_lens_list.append(-1)
+                    else:
+                        req_offs_list.append(buf_len)
+                        req_lens_list.append(len(raw_key))
+                        req_parts.append(raw_key)
+                        buf_len += len(raw_key)
+                req_buf_bytes = b''.join(req_parts)
+                wanted_idx = {name: i for i, name in enumerate(requested)}
+                slot_count = max(1, k_count)
+
+                if backend:
+                    scanner, np, str_lut = backend
+                    data = np.frombuffer(octets, dtype=np.uint8)
+                    state = np.zeros(24, dtype=np.int64)
+                    st_kind = np.empty(stack_cap, dtype=np.uint8)
+                    st_state = np.empty(stack_cap, dtype=np.uint8)
+                    out_spans = np.empty(slot_count * 2, dtype=np.int64)
+                    found_flags = np.zeros(slot_count, dtype=np.uint8)
+                    req_buf = np.frombuffer(req_buf_bytes if req_buf_bytes else b'\x00', dtype=np.uint8)
+                    req_offs = np.asarray(req_offs_list if k_count else (0,), dtype=np.int64)
+                    req_lens = np.asarray(req_lens_list if k_count else (0,), dtype=np.int64)
+                else:
+                    scanner = _scan_json_object
+                    data = octets
+                    str_lut = _STR_LUT_BYTES
+                    state = [0] * 24
+                    st_kind = bytearray(stack_cap)
+                    st_state = bytearray(stack_cap)
+                    out_spans = [0] * (slot_count * 2)
+                    found_flags = bytearray(slot_count)
+                    req_buf = req_buf_bytes if req_buf_bytes else b'\x00'
+                    req_offs = req_offs_list if k_count else [0]
+                    req_lens = req_lens_list if k_count else [0]
+                state[1] = start
+                state[19] = -1
+                state[22] = k_count
+                state[23] = k_count
+
+                while True:
+                    if check is not None:
+                        check()
+                    pos = int(state[1])
+                    limit = total if check is None else min(total, pos + _CHECK_CHUNK)
+                    at_eof = 1 if limit == total else 0
+                    rc = scanner(
+                        data,
+                        limit,
+                        at_eof,
+                        state,
+                        st_kind,
+                        st_state,
+                        out_spans,
+                        found_flags,
+                        req_buf,
+                        req_offs,
+                        req_lens,
+                        str_lut,
+                    )
+                    if rc == 0:
+                        break
+                    if rc == 1:
+                        continue
+                    if rc == 2:
+                        if stack_cap >= _MAX_SCAN_DEPTH:
+                            raise ValueError('JSON nesting depth exceeds %d' % _MAX_SCAN_DEPTH)
+                        new_stack = min(_MAX_SCAN_DEPTH, stack_cap * 2)
+                        if backend:
+                            nk = np.empty(new_stack, dtype=np.uint8)
+                            ns = np.empty(new_stack, dtype=np.uint8)
+                            nk[:stack_cap] = st_kind
+                            ns[:stack_cap] = st_state
+                            st_kind, st_state = nk, ns
+                        else:
+                            st_kind.extend(bytearray(new_stack - stack_cap))
+                            st_state.extend(bytearray(new_stack - stack_cap))
+                        stack_cap = new_stack
+                        continue
+                    if rc == 4:
+                        ks, ke = int(state[3]), int(state[4])
+                        lease = (
+                            nullcontext()
+                            if budget is None
+                            else budget.reserve(4096 + 6 * (ke - ks), category='selective-bounds-key-decode')
+                        )
+                        with lease:
+                            idx = wanted_idx.get(json.loads(bytes(octets[ks:ke]).decode('utf-8')), -1)
+                        state[19] = idx
+                        continue
+                    if rc == -2:
+                        raise ValueError('expected a JSON object at byte %d' % int(state[1]))
+                    raise json.JSONDecodeError('malformed JSON', '', int(state[1]))
+
+                for i in range(k_count):
+                    if not found_flags[i]:
+                        raise KeyError(requested[i])
+                return {
+                    requested[i]: (int(out_spans[i * 2]), int(out_spans[i * 2 + 1]))
+                    for i in range(k_count)
+                }
+            finally:
+                data = None
+                req_buf = None
+
+
+def member_span(blob, name, check=None, *, start=0, budget=None):
     """Where the value of top-level member ``name`` lies in one JSON object's bytes: (start, end)."""
-    return member_spans(blob, (name,), check, start=start)[name]
+    return member_spans(blob, (name,), check, start=start, budget=budget)[name]
 
 
-def member_spans(blob, names, check=None, *, start=0):
+def member_spans(blob, names, check=None, *, start=0, budget=None):
     """Where the values of top-level members ``names`` lie in one JSON object's bytes: {name: (start, end)}.
 
-    For a reader that needs a few members of a large record, found in one pass
-    whatever their order. Nothing beyond the last of them is read, and their
-    bytes are the record's own, so decoding them gives what decoding the whole
-    record would give for them. KeyError if one is absent.
-    Only for bytes this program issued (canonical, no repeated key): the rest
-    of the record is not parsed, so damage after the last member is not noticed.
-    ``check`` is called as the scan proceeds, so a caller can cancel it.
+    For a reader that needs a few members of a large program-issued record, found in one pass
+    whatever their order and stopping immediately once all requested names are found. Uses pure
+    Python below ``_JIT_MIN_BYTES`` (1 MiB) and lazy ``@njit`` at or above it. ``KeyError`` if any
+    requested name is absent.
+    ``check`` is called periodically as the scan proceeds so a caller can cancel it.
     ``start``: where the object opens in ``blob``, for one nested in a larger record.
     """
-    wanted, found, depth, begun, name = {json.dumps(n).encode('ascii'): n for n in names}, {}, 0, None, None
-    for count, token in enumerate(_JSON_TOKEN.finditer(blob, start)):
-        if check is not None and not count % 4096:
-            check()
-        opens = blob[token.start():token.start()+1]      # the first byte alone: a long string is not copied to test it
-        if opens in b'[{':
-            depth += 1
-        elif opens in b']}':
-            depth -= 1
-            if not depth:
-                break
-        elif begun is None and depth == 1 and token.group() in wanted:
-            colon = token.end()
-            while blob[colon:colon+1].isspace():
-                colon += 1
-            if blob[colon:colon+1] != b':':
-                continue                                        # a value that happens to equal the name
-            begun = colon+1
-            while blob[begun:begun+1].isspace():
-                begun += 1
-            name = wanted[token.group()]
-            if blob[begun:begun+1] in b'[{"':
-                continue
-            # a number, true, false or null
-            found[name], begun = (begun, min(at for at in (blob.find(b',', begun), blob.find(b'}', begun)) if at >= 0)), None
-        if begun is not None and depth == 1:
-            found[name], begun = (begun, token.end()), None
-        if len(found) == len(wanted):
-            return found
-    raise KeyError(next(n for n in names if n not in found))
+    return _member_spans_impl(blob, names, check=check, start=start, budget=budget, use_jit=None)
+
+
+def read_object_members(blob, names, *, budget=None, check=None, start=0):
+    """Decode only top-level ``names`` from a JSON object buffer, skipping unselected members.
+
+    Stops scanning once all requested ``names`` are found (leaving trailing/unselected members such
+    as ``physical_measure_receipts`` unparsed) while charging ``budget`` before copying or decoding
+    selected member slices and rejecting non-finite constants.
+    """
+    requested = tuple(dict.fromkeys(names))
+    for name in requested:
+        if not isinstance(name, str):
+            raise TypeError('JSON member names must be strings')
+    spans = member_spans(blob, requested, check=check, start=start, budget=budget)
+    if not requested:
+        return {}
+    from atlas_tectonics._private.codecs.mesh_tables import _decode_charge_funded
+    with _byte_view(blob) as octets, ExitStack() as held:
+        result = {}
+        for name in requested:
+            if check is not None:
+                check()
+            s, e = spans[name]
+            span_len = e - s
+            with octets[s:e] as span_view:
+                if budget is not None:
+                    charge = _decode_charge_funded(span_view, budget)
+                    with budget.reserve(65536 + span_len, category='selective-bounds-span-copy'):
+                        part = bytes(span_view)
+                        held.enter_context(budget.reserve(charge, category='selective-bounds-decode'))
+                        result[name] = json.loads(part, parse_constant=_nonfinite_json)
+                        del part
+                else:
+                    part = bytes(span_view)
+                    result[name] = json.loads(part, parse_constant=_nonfinite_json)
+                    del part
+        return result
 
 
 @contextmanager

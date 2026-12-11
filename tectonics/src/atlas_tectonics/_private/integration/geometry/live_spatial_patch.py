@@ -243,6 +243,15 @@ def holder_member(holder, name, default=None):
             return json.loads(part)
 
 
+def holder_members(holder, names, *, budget=None):
+    """Selected top-level members of a bytes-held holder's record, leaving unselected members unread."""
+    payload = holder._json
+    if LIVE_COMPOSITE.is_compact(payload):
+        raise ContractError('a packed holder is read through record_access, not holder_members')
+    from atlas_tectonics._private.codecs.compact_restart_patch import read_object_members
+    return read_object_members(payload, names, budget=holder._resource if budget is None else budget)
+
+
 def holder_bytes(holder):
     payload = holder._json
     return payload.identity().canonical_bytes if LIVE_COMPOSITE.is_compact(payload) else len(payload)

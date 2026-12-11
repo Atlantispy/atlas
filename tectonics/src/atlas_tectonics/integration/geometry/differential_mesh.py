@@ -259,7 +259,7 @@ def _booked_end_volumes(closed_graph, budget):
     """
     from atlas_tectonics._private.codecs.compact_restart_patch import member_spans
     blob, names = closed_graph._json, ('cells', 'inactive_zero_measure_cells')    # a later member's row overrides
-    found, decode, booked = member_spans(blob, names), json.JSONDecoder().raw_decode, {}
+    found, decode, booked = member_spans(blob, names, budget=budget), json.JSONDecoder().raw_decode, {}
     # Four bytes a byte read: the widest a text copy of a member can be.
     with budget.reserve(65536+4*sum(end-start for start, end in found.values()),
                         category='differential-thermal-mesh-closure-view'):
@@ -776,7 +776,21 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
     if (type(thermal_subdivisions) is not int or thermal_subdivisions < 1 or
             thermal_subdivisions & (thermal_subdivisions-1) or thermal_subdivisions**3 > max_leaves):
         raise V.VolumeError('shared dyadic thermal subdivision within the declared leaf ceiling required')
-    f, b = funding.descriptor(), bounds.record()
+    f = funding.descriptor()
+    if type(bounds) is SpatialALEBounds and type(bounds._json) is bytes:
+        from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
+        b = LIVE_SPATIAL.holder_members(
+            bounds,
+            (
+                'cells', 'grid_id', 'grid_lines', 'interval_id',
+                'parent_partition_id', 'partition_id',
+                endpoint + '_support_id', endpoint + '_time_s',
+                'trajectory_id' if endpoint == 'end' else 'prior_trajectory_id',
+            ),
+            budget=budget,
+        )
+    else:
+        b = bounds.record()
     booked = None
     if closed_graph is not None:
         booked = _booked_end_volumes(closed_graph, budget)
