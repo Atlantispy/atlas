@@ -110,6 +110,11 @@ def _installed_policy():
         raise RuntimeError('GMP accounting policy requires the reviewed installed backend')
 
 
+def native_slot_bytes(n_bits, d_bits):
+    """Recycled-block byte allowance for rational bit widths (caller checks ``_installed_policy()``)."""
+    return 160+8*(max(64, (n_bits+63)//64+2)+max(64, (d_bits+63)//64+2))
+
+
 def native_slot_allowance(shape):
     """Geometry's measured recycled-block allowance, NOT a proved capacity cap.
 
@@ -118,9 +123,7 @@ def native_slot_allowance(shape):
     shape rather than its reduced output shape, and settle in the admitted scope.
     """
     _installed_policy()
-    limbs = sum(max(64, (b+63)//64+2) for b in
-                (shape.numerator_bits, shape.denominator_bits))
-    return 160+8*limbs
+    return native_slot_bytes(shape.numerator_bits, shape.denominator_bits)
 
 
 def native_workspace_allowance(bits, count, *, pairs=0):

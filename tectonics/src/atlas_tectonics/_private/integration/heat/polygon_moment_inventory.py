@@ -67,52 +67,141 @@ class _Growth(L.RationalGrowth):
         return self.retain(shape)
 
 
+_UNIT_SHAPE = (1, 1, True)
+_SLOT_CONST = L._FRACTION_ZERO_SIZE+2*sys.getsizeof(0)
+_INT_DIGIT_BYTES = sys.int_info.sizeof_digit
+_INT_DIGIT_BITS = sys.int_info.bits_per_digit
+
+
+def _slot_bytes(n, d, native_slot_bytes):
+    return (
+        _SLOT_CONST
+        +_INT_DIGIT_BYTES*((n+_INT_DIGIT_BITS-1)//_INT_DIGIT_BITS+(d+_INT_DIGIT_BITS-1)//_INT_DIGIT_BITS)
+        +native_slot_bytes(n, d)
+    )
+
+
 def _plan(face, metadata_bytes, ar):
+    R = ar.resources
+    cancel = ar.cancel
+    op_raw = L.op_raw
+    native_slot_bytes = R.native_slot_bytes
+    bits = ar.expression_bits
+    ops = ar.operations
+    gen = ar.generated_bytes
+    if cancel is None:
+        R._installed_policy()
+
+        def slot(n, d):
+            return _slot_bytes(n, d, native_slot_bytes)
+
+        def do_op(operation, left, right):
+            nonlocal bits, ops, gen
+            res, total = op_raw(operation, left, right)
+            if total > bits:
+                bits = total
+            ops += 1
+            gen += _slot_bytes(res[0], res[1], native_slot_bytes)
+            return res
+    else:
+        def slot(n, d):
+            R._installed_policy()
+            return _slot_bytes(n, d, native_slot_bytes)
+
+        def do_op(operation, left, right):
+            nonlocal bits, ops, gen
+            _check(cancel)
+            res, total = op_raw(operation, left, right)
+            if total > bits:
+                bits = total
+            ops += 1
+            gen += slot(res[0], res[1])
+            return res
+
     def vector(raw):
-        return tuple(ar.retain(_hex_shape(pair)) for pair in raw)
+        nonlocal gen
+        out = []
+        for pair in raw:
+            shape = (max(1, 4*len(pair[0])), max(1, 4*len(pair[1])), False)
+            gen += slot(shape[0], shape[1])
+            out.append(shape)
+        return tuple(out)
 
     def sub(a, b):
-        return tuple(ar.op('subtract', x, y) for x, y in zip(a, b, strict=True))
+        return tuple(do_op('subtract', x, y) for x, y in zip(a, b, strict=True))
 
     def cross(a, b):
-        return tuple(ar.op('subtract', ar.op('multiply', a[i], b[j]),
-                          ar.op('multiply', a[j], b[i])) for i, j in ((1, 2), (2, 0), (0, 1)))
+        return tuple(do_op('subtract', do_op('multiply', a[i], b[j]),
+                           do_op('multiply', a[j], b[i])) for i, j in ((1, 2), (2, 0), (0, 1)))
 
     def dot(a, b):
-        return ar.total(ar.op('multiply', x, y) for x, y in zip(a, b, strict=True))
+        acc = _UNIT_SHAPE
+        for x, y in zip(a, b, strict=True):
+            acc = do_op('add', acc, do_op('multiply', x, y))
+        return acc
 
-    two, twelve = (ar.q(value) for value in (2, 12))
+    if cancel is not None:
+        _check(cancel)
+        _check(cancel)
+    two, twelve = (2, 1, True), (4, 1, True)
     points = [vector(p) for p in face['vertices_m']]
     centre, normal = vector(face['centroid_m']), vector(face['area_vector_m2'])
     count = len(points)
     square = dot(normal, normal)
     shifted = [sub(p, centre) for p in points]
     fan = [(shifted[0], a, b) for a, b in zip(shifted[1:-1], shifted[2:], strict=True)]
-    areas = [tuple(ar.op('divide', v, two) for v in cross(sub(b, a), sub(c, a))) for a, b, c in fan]
+    areas = [tuple(do_op('divide', v, two) for v in cross(sub(b, a), sub(c, a))) for a, b, c in fan]
     for j in range(3):
-        ar.total(v[j] for v in areas)
+        acc = _UNIT_SHAPE
+        for v in areas:
+            acc = do_op('add', acc, v[j])
     # Either orientation is a magnitude-one multiplier: it cannot enlarge value bits.
-    weights = [ar.op('divide', ar.op('multiply', ONE, dot(a, normal)), square) for a in areas]
-    output = []
+    weights = [do_op('divide', do_op('multiply', _UNIT_SHAPE, dot(a, normal)), square) for a in areas]
+    tri_sums = []
+    for tri in fan:
+        s_row = []
+        for k in range(3):
+            before_ops, before_gen = ops, gen
+            acc = _UNIT_SHAPE
+            for v in tri:
+                acc = do_op('add', acc, v[k])
+            s_row.append(acc)
+            # Original 3x3 loop sums v[i] and v[j] across 9 (i, j) pairs = 6 evaluations per (tri, k).
+            ops += 5*(ops-before_ops)
+            gen += 5*(gen-before_gen)
+        tri_sums.append(tuple(s_row))
+    grid = [[None, None, None], [None, None, None], [None, None, None]]
     for i in range(3):
-        row = []
-        for j in range(3):
+        for j in range(i, 3):
+            before_ops, before_gen = ops, gen
             terms = []
-            for w, tri in zip(weights, fan, strict=True):
-                diagonal = ar.total(ar.op('multiply', v[i], v[j]) for v in tri)
-                product = ar.op('multiply', ar.total(v[i] for v in tri), ar.total(v[j] for v in tri))
-                terms.append(ar.op('divide', ar.op('multiply', w, ar.op('add', diagonal, product)), twelve))
-            shape = ar.total(terms)
-            row.append((shape.numerator, shape.denominator))
-        output.append(tuple(row))
+            for w, tri, s in zip(weights, fan, tri_sums, strict=True):
+                diagonal = _UNIT_SHAPE
+                for v in tri:
+                    diagonal = do_op('add', diagonal, do_op('multiply', v[i], v[j]))
+                product = do_op('multiply', s[i], s[j])
+                terms.append(do_op('divide', do_op('multiply', w, do_op('add', diagonal, product)), twelve))
+            shape = _UNIT_SHAPE
+            for term in terms:
+                shape = do_op('add', shape, term)
+            pair = (shape[0], shape[1])
+            grid[i][j] = pair
+            if i != j:
+                grid[j][i] = pair
+                ops += ops-before_ops
+                gen += gen-before_gen
+    output = tuple(tuple(row) for row in grid)
+    ar.expression_bits = bits
+    ar.operations = ops
+    ar.generated_bytes = gen
     # Width-derived parsing is funded too: int(base16), Fraction normalisation,
     # comparisons/hash temporaries, and all separately retained output values.
-    components = (('all_generated_exact_scalars', ar.generated_bytes),
+    components = (('all_generated_exact_scalars', gen),
         ('polygon_containers_and_validation', L.CONTAINER_UNIT*(80*count+128)),
         ('maximum_expression_workspace', ar.scalar_work(rational_slots=32)),
-        ('owned_result_and_plan', L.CONTAINER_UNIT*128+sum(ar.slot(I.Shape(nb, db, False))
+        ('owned_result_and_plan', L.CONTAINER_UNIT*128+sum(slot(nb, db)
              for row in output for nb, db in row)))
-    plan = MomentPlan(metadata_bytes, components, count, ar.operations, tuple(output), ar.expression_bits)
+    plan = MomentPlan(metadata_bytes, components, count, ops, output, bits)
     plan.total_bytes
     return plan
 

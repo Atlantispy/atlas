@@ -264,6 +264,7 @@ class _BasisBase:
         self.scale = G.mpq(2)**exponent
         if self.scale < extent:
             self.scale = self.op('multiply', self.scale, 2)
+        self._scale_sq = self.op('multiply', self.scale, self.scale)
 
     def q(self, value):
         if type(value) is Fraction:
@@ -300,37 +301,59 @@ class _BasisBase:
             for _ in range(3):
                 row.append(self.op('multiply', row[-1], value))
             powers.append(row)
+        p0, p1, p2 = powers
         result = []
-        for exponent in F.EXPONENTS:
-            product = self.q(1)
-            for row, power in zip(powers, exponent, strict=True):
-                product = self.op('multiply', product, row[power])
-            result.append(product)
+        for e0, e1, e2 in F.EXPONENTS:
+            product = None
+            if e0:
+                product = p0[e0]
+            if e1:
+                v1 = p1[e1]
+                product = v1 if product is None else self.op('multiply', product, v1)
+            if e2:
+                v2 = p2[e2]
+                product = v2 if product is None else self.op('multiply', product, v2)
+            result.append(self.q(1) if product is None else product)
         return result
 
     def flux(self, face_point, normal, moment, conductivity):
         self._vector()
         mean = [self.op('divide', self.op('subtract', self.q(a), b), self.scale)
                 for a, b in zip(face_point, self.origin, strict=True)]
-        square, averages = self.op('multiply', self.scale, self.scale), {}
-        def average(exponent):
-            # Each distinct average worked out once per call: exact values, so every use is equal.
-            if exponent not in averages:
-                indices = [i for i, power in enumerate(exponent) for _ in range(power)]
-                if not indices:
-                    averages[exponent] = self.q(1)
-                elif len(indices) == 1:
-                    averages[exponent] = mean[indices[0]]
-                else:
-                    i, j = indices
-                    averages[exponent] = self.op('add', self.op('multiply', mean[i], mean[j]),
-                        self.op('divide', self.q(moment[i][j]), square))
-            return averages[exponent]
-        return [self.op('multiply', -self.q(conductivity), self.total(
-                    self.op('divide', self.op('multiply', self.op('multiply', self.q(normal[j]), power),
-                        average(tuple(p-int(i == j) for i, p in enumerate(exponent)))), self.scale)
-                    for j, power in enumerate(exponent) if power))
-                for exponent in F.EXPONENTS]
+        square = self._scale_sq
+        neg_k = -self.q(conductivity)
+        normals = tuple(self.q(v) for v in normal)
+        powers_q = (None, self.q(1), self.q(2), self.q(3))
+        moments = {(i, j): self.op('divide', self.q(moment[i][j]), square)
+                   for i in range(3) for j in range(i, 3)}
+        m0, m1, m2 = mean
+        averages = {
+            (0, 0, 0): powers_q[1],
+            (1, 0, 0): m0,
+            (0, 1, 0): m1,
+            (0, 0, 1): m2,
+            (2, 0, 0): self.op('add', self.op('multiply', m0, m0), moments[(0, 0)]),
+            (1, 1, 0): self.op('add', self.op('multiply', m0, m1), moments[(0, 1)]),
+            (1, 0, 1): self.op('add', self.op('multiply', m0, m2), moments[(0, 2)]),
+            (0, 2, 0): self.op('add', self.op('multiply', m1, m1), moments[(1, 1)]),
+            (0, 1, 1): self.op('add', self.op('multiply', m1, m2), moments[(1, 2)]),
+            (0, 0, 2): self.op('add', self.op('multiply', m2, m2), moments[(2, 2)]),
+        }
+        scale = self.scale
+        result = []
+        for e0, e1, e2 in F.EXPONENTS:
+            total = self.q(0)
+            if e0:
+                term = self.op('divide', self.op('multiply', self.op('multiply', normals[0], powers_q[e0]), averages[(e0-1, e1, e2)]), scale)
+                total = self.op('add', total, term)
+            if e1:
+                term = self.op('divide', self.op('multiply', self.op('multiply', normals[1], powers_q[e1]), averages[(e0, e1-1, e2)]), scale)
+                total = self.op('add', total, term)
+            if e2:
+                term = self.op('divide', self.op('multiply', self.op('multiply', normals[2], powers_q[e2]), averages[(e0, e1, e2-1)]), scale)
+                total = self.op('add', total, term)
+            result.append(self.op('multiply', neg_k, total))
+        return result
 
     def multiply(self, values, factor):
         self._vector()

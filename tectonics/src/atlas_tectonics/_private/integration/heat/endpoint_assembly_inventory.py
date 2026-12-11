@@ -23,21 +23,53 @@ class Shape:
     dyadic: bool
 
 
-def add_shape(a, b):
-    if a.dyadic and b.dyadic:
-        d = max(a.denominator, b.denominator)
-        return Shape(max(a.numerator+d-a.denominator,
-                         b.numerator+d-b.denominator)+1, d, True)
-    return Shape(max(a.numerator+b.denominator, b.numerator+a.denominator)+1,
-                 a.denominator+b.denominator, False)
+def add_shape_raw(an, ad, ay, bn, bd, by):
+    """Advance two ``(n_bits, d_bits, dyadic)`` shapes under addition."""
+    if ay and by:
+        d = ad if ad >= bd else bd
+        rn = an+d-ad
+        alt = bn+d-bd
+        if alt > rn:
+            rn = alt
+        return rn+1, d, True
+    rn = an+bd
+    alt = bn+ad
+    if alt > rn:
+        rn = alt
+    return rn+1, ad+bd, False
 
 
-def multiply_shape(a, b):
-    dyadic = a.dyadic and b.dyadic
+def multiply_shape_raw(an, ad, ay, bn, bd, by):
+    """Advance two ``(n_bits, d_bits, dyadic)`` shapes under multiplication."""
+    dyadic = ay and by
     # For dyadic shapes keep the EXACT virtual power-of-two denominator,
     # even if the real arithmetic reduces it. An overstated denominator
     # without a matching numerator rescale would invalidate later alignment.
-    return Shape(a.numerator+b.numerator, a.denominator+b.denominator-int(dyadic), dyadic)
+    return an+bn, ad+bd-int(dyadic), dyadic
+
+
+def shape_tuple(value, mpq_type, *, refusal='Unsupported owned rational type'):
+    """Return ``(n_bits, d_bits, dyadic)`` for a rational ``mpq``, ``Fraction``, ``int`` or ``float``."""
+    kind = type(value)
+    if kind is mpq_type or kind is Fraction:
+        n, d = value.numerator, value.denominator
+    elif kind is int:
+        n, d = value, 1
+    elif kind is float:
+        n, d = value.as_integer_ratio()
+    else:
+        raise ValueError(refusal)
+    return max(1, n.bit_length()), d.bit_length(), d.bit_count() == 1
+
+
+def add_shape(a, b):
+    return Shape(*add_shape_raw(a.numerator, a.denominator, a.dyadic,
+                                b.numerator, b.denominator, b.dyadic))
+
+
+def multiply_shape(a, b):
+    return Shape(*multiply_shape_raw(a.numerator, a.denominator, a.dyadic,
+                                     b.numerator, b.denominator, b.dyadic))
 
 
 @dataclass(frozen=True)
@@ -98,15 +130,7 @@ def derive(rows, cells, boundary, *, witness, budget, cancel=None):
 
         def shape(value):
             check()
-            if type(value) in (Fraction, gmp.mpq):
-                n, d = value.numerator, value.denominator
-            elif type(value) is int:
-                n, d = value, 1
-            elif type(value) is float:
-                n, d = value.as_integer_ratio()
-            else:
-                raise ValueError('Unsupported owned rational type')
-            return Shape(max(1, n.bit_length()), d.bit_length(), d.bit_count() == 1)
+            return Shape(*shape_tuple(value, gmp.mpq))
 
         zero = Shape(1, 1, True)
         wall = [[zero, zero] for _ in range(cells)]

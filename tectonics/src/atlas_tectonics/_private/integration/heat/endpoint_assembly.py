@@ -111,6 +111,18 @@ def _library():
 
 
 def _q(value, gmp):
+    kind = type(value)
+    if kind is gmp.mpq:
+        return value
+    if kind is D:
+        try:
+            return gmp.mpq(*value.as_integer_ratio())
+        except (TypeError, ValueError, OverflowError, ZeroDivisionError) as error:
+            raise ValueError('Finite exact rational endpoint/value required') from error
+    if kind is Q:
+        return gmp.mpq(value.numerator, value.denominator)
+    if kind is int:
+        return gmp.mpq(value)
     if isinstance(value, gmp.mpq):
         return value
     try:
@@ -142,10 +154,11 @@ def _rounded(bounds, label, gmp, cancel=None):
     # dec: the same Decimal, tuple and flags as Decimal(n)/Decimal(d) in the current context.
     lo, hi = bounds
     lower = dec(lo, cancelled=cancel)
-    upper = lower if lo == hi else dec(hi, cancelled=cancel)    # an equal pair is decoded once
+    equal = lo is hi or lo == hi
+    upper = lower if equal else dec(hi, cancelled=cancel)    # an equal pair is decoded once
     if not lower.is_finite() or not upper.is_finite() or lower != upper:
         raise UnresolvedRounding(label+': endpoint Decimal-80 rounding differs or is nonfinite')
-    if lo == hi:
+    if equal:
         return lower
     if not lower:
         raise UnresolvedRounding(label+': non-singleton zero is not an exact-zero proof')
@@ -177,10 +190,24 @@ def _defer(terms, bounds):
         terms[1].append(hi)
 
 
+def _fold_terms(items, zero, check):
+    count = len(items)
+    if count == 0:
+        return zero
+    if count == 1:
+        return items[0]
+    if count == 2:
+        left, right = items[0], items[1]
+        if check is not None:
+            check()
+        return left+right
+    return tree_sum(count, items.__getitem__, zero, check)
+
+
 def _fold(terms, zero, cancel):
-    check = lambda: _check(cancel)
-    lower = tree_sum(len(terms[0]), terms[0].__getitem__, zero, check)
-    return lower, lower if terms[1] is None else tree_sum(len(terms[1]), terms[1].__getitem__, zero, check)
+    check = None if cancel is None else (lambda: _check(cancel))
+    lower = _fold_terms(terms[0], zero, check)
+    return lower, lower if terms[1] is None else _fold_terms(terms[1], zero, check)
 
 
 def assemble(rows, cell_count, boundary, *, witness, budget,
@@ -222,28 +249,39 @@ def _assemble(rows, cell_count, boundary, *, witness, cancel, gmp):
         exact_boundary = {key: value for key, _, value, _ in boundary_identity}
         op = [{} for _ in range(cell_count)]
         wall = [[[], None] for _ in range(cell_count)]
-        certified_rows, face_ids = [], set()
+        certified_rows = []
         for row in rows:
             _check(cancel)
             fid = row['face_id']
             owners = tuple(tuple(owner) for owner in row['owners'])
             keys = tuple(tuple(key) for key in row['ordered_keys'])
-            face_ids.add(fid)
+            row_bounds = row['bounds']
             weights = []
             for key in keys:
                 _check(cancel)
                 kind, index = key
-                bounds = tuple(_q(value, gmp) for value in row['bounds'][key])
-                weights.append((key, _rounded(bounds, 'face '+fid, gmp, cancel)))
+                p0, p1 = row_bounds[key]
+                q0 = _q(p0, gmp)
+                bounds = (q0, q0 if p0 is p1 else _q(p1, gmp))
+                try:
+                    word = _rounded(bounds, '', gmp, cancel)
+                except UnresolvedRounding as error:
+                    error.args = ('face '+fid+error.args[0],)
+                    raise
+                weights.append((key, word))
                 for owner, sign in owners:
                     _check(cancel)
                     if kind == 'cell':
                         terms = op[owner].get(index)
                         if terms is None:
                             terms = op[owner][index] = [[], None]
-                        _defer(terms, _scale(bounds, sign))
+                        scaled = bounds if sign == 1 else ((-bounds[1], -bounds[0]) if sign == -1 else _scale(bounds, sign))
+                        _defer(terms, scaled)
                     else:
-                        _defer(wall[owner], _scale(bounds, sign*exact_boundary[index]))
+                        bval = exact_boundary[index]
+                        if bval:
+                            factor = bval if sign == 1 else (-bval if sign == -1 else sign*bval)
+                            _defer(wall[owner], _scale(bounds, factor))
             certified_rows.append(CertifiedFace(fid, owners, tuple(weights)))
         rounded_op = []
         for i, row in enumerate(op):
@@ -253,14 +291,24 @@ def _assemble(rows, cell_count, boundary, *, witness, cancel, gmp):
                 bounds = _fold(row.pop(j), zero[0], cancel)
                 if bounds == zero:
                     continue
-                entries.append((j, _rounded(bounds, 'operator '+str((i, j)), gmp, cancel)))
+                try:
+                    word = _rounded(bounds, '', gmp, cancel)
+                except UnresolvedRounding as error:
+                    error.args = ('operator '+str((i, j))+error.args[0],)
+                    raise
+                entries.append((j, word))
             rounded_op.append(tuple(entries))
         rounded_wall = []
         for i, terms in enumerate(wall):
             _check(cancel)
             bounds = _fold(terms, zero[0], cancel)
             terms.clear()
-            rounded_wall.append(_rounded(bounds, 'wall '+str(i), gmp, cancel))
+            try:
+                word = _rounded(bounds, '', gmp, cancel)
+            except UnresolvedRounding as error:
+                error.args = ('wall '+str(i)+error.args[0],)
+                raise
+            rounded_wall.append(word)
         return CertifiedAssembly(cell_count, tuple(rounded_op), tuple(rounded_wall), tuple(certified_rows),
             sum(map(len, rounded_op)), context_signature(context), boundary_identity,
             witness_json)

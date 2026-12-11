@@ -13,6 +13,7 @@ from itertools import chain
 import sys
 
 from atlas_tectonics._private.integration.heat import endpoint_assembly as A
+from atlas_tectonics._private.integration.heat import endpoint_assembly_inventory as EAI
 from atlas_tectonics._private.integration.heat import rounding_inventory as ROUND
 
 
@@ -24,20 +25,13 @@ class Shape:
 
 
 def add_shape(a, b):
-    if a.dyadic and b.dyadic:
-        d = max(a.denominator, b.denominator)
-        return Shape(max(a.numerator+d-a.denominator,
-                         b.numerator+d-b.denominator)+1, d, True)
-    return Shape(max(a.numerator+b.denominator, b.numerator+a.denominator)+1,
-                 a.denominator+b.denominator, False)
+    return Shape(*EAI.add_shape_raw(a.numerator, a.denominator, a.dyadic,
+                                     b.numerator, b.denominator, b.dyadic))
 
 
 def multiply_shape(a, b):
-    dyadic = a.dyadic and b.dyadic
-    # For dyadic shapes keep the EXACT virtual power-of-two denominator,
-    # even if the real arithmetic reduces it. An overstated denominator
-    # without a matching numerator rescale would invalidate later alignment.
-    return Shape(a.numerator+b.numerator, a.denominator+b.denominator-int(dyadic), dyadic)
+    return Shape(*EAI.multiply_shape_raw(a.numerator, a.denominator, a.dyadic,
+                                          b.numerator, b.denominator, b.dyadic))
 
 
 @dataclass(frozen=True)
@@ -82,6 +76,7 @@ def _derive(rows, cells, boundary, *, witness, budget, cancel, owned):
 
     check()
     gmp = A._library()
+    mpq_type = gmp.mpq
     from atlas_tectonics._private.integration.heat import gmp_resources as R
     from atlas_tectonics.integration.coupling.spatial_transport import _json_encoding_capacity
 
@@ -97,18 +92,30 @@ def _derive(rows, cells, boundary, *, witness, budget, cancel, owned):
     largest = 2048
     refinement_original_maximum, refinement_original_eligible = 1, True
     for row in rows:
-        check()
-        weights += len(row['bounds'])
-        owners += len(row['owners'])*len(row['bounds'])
+        if cancel is not None:
+            check()
+        row_bounds = row['bounds']
+        n_row_owners = len(row['owners'])
+        n_row_bounds = len(row_bounds)
+        weights += n_row_bounds
+        owners += n_row_owners*n_row_bounds
         input_bytes += 2048+4*len(row['face_id'])+1024*len(row['ordered_keys'])
-        for key, pair in row['bounds'].items():
+        for key, pair in row_bounds.items():
             input_bytes += 512+sum(sys.getsizeof(item) for item in key)
-            for value in pair:
-                size, shallow = owned_bytes(value)
-                refinement_original_maximum = max(refinement_original_maximum, shallow)
-                refinement_original_eligible = refinement_original_eligible and type(value) in (gmp.mpq, int)
-                input_bytes += size
-                largest = max(largest, size)
+            p0, p1 = pair
+            size0, shallow0 = owned_bytes(p0)
+            refinement_original_maximum = max(refinement_original_maximum, shallow0)
+            refinement_original_eligible = refinement_original_eligible and type(p0) in (mpq_type, int)
+            input_bytes += size0
+            largest = max(largest, size0)
+            if p1 is p0:
+                input_bytes += size0
+            else:
+                size1, shallow1 = owned_bytes(p1)
+                refinement_original_maximum = max(refinement_original_maximum, shallow1)
+                refinement_original_eligible = refinement_original_eligible and type(p1) in (mpq_type, int)
+                input_bytes += size1
+                largest = max(largest, size1)
     shallow_maximum = max(2048, refinement_original_maximum)
     for key, entry in boundary.items():
         size, shallow = owned_bytes(entry[1])
@@ -120,104 +127,205 @@ def _derive(rows, cells, boundary, *, witness, budget, cancel, owned):
         witness_bytes, witness_codec = _json_encoding_capacity(witness, budget)
         input_bytes += witness_codec+sys.getsizeof(rows)+sys.getsizeof(boundary)
 
-        def shape(value):
-            check()
-            if type(value) in (Fraction, gmp.mpq):
-                n, d = value.numerator, value.denominator
-            elif type(value) is int:
-                n, d = value, 1
-            elif type(value) is float:
-                n, d = value.as_integer_ratio()
-            else:
-                raise ValueError('Unsupported owned rational type')
-            return Shape(max(1, n.bit_length()), d.bit_length(), d.bit_count() == 1)
-
-        zero = Shape(1, 1, True)
+        shape_tuple, add_shape_raw, multiply_shape_raw = EAI.shape_tuple, EAI.add_shape_raw, EAI.multiply_shape_raw
+        native_slot_bytes = R.native_slot_bytes
+        zero = (1, 1, True)
         wall = [[zero, zero] for _ in range(cells)]
         op = {}
         max_bits = conversion_bits = conversion_part = 1
         tie_bits = tie_part = 0
         retained_endpoint_bytes = 0
         owned_retained = owned_endpoint_storage = 0
-        bshape = {key: shape(entry[1]) for key, entry in boundary.items()}
-        for row in rows:
-            for key, pair in row['bounds'].items():
+        if cancel is None:
+            R._installed_policy()
+            policy_checked = True
+            bshape = {key: shape_tuple(entry[1], mpq_type) for key, entry in boundary.items()}
+        else:
+            policy_checked = False
+            bshape = {}
+            for key, entry in boundary.items():
                 check()
+                bshape[key] = shape_tuple(entry[1], mpq_type)
+        for row in rows:
+            row_owners = row['owners']
+            for key, pair in row['bounds'].items():
+                if cancel is not None:
+                    check()
                 kind, index = key
-                bounds = tuple(map(shape, pair))
-                endpoint_zero = tuple(value == 0 for value in pair)
-                source_bounds = bounds
-                unequal = pair[0] != pair[1]
-                for s in bounds:
-                    conversion_bits = max(conversion_bits, s.numerator+s.denominator)
-                    conversion_part = max(conversion_part, s.numerator, s.denominator)
-                    if unequal:
-                        tie_bits = max(tie_bits, s.numerator+s.denominator)
-                        tie_part = max(tie_part, s.numerator, s.denominator)
-                for owner, sign in row['owners']:
+                p0, p1 = pair
+                if cancel is not None:
+                    check()
+                    s0 = shape_tuple(p0, mpq_type)
+                    check()
+                    s1 = shape_tuple(p1, mpq_type)
+                else:
+                    s0 = shape_tuple(p0, mpq_type)
+                    s1 = s0 if p0 is p1 else shape_tuple(p1, mpq_type)
+                n0, d0, y0 = s0
+                n1, d1, y1 = s1
+                ez0 = p0 == 0
+                ez1 = p1 == 0
+                unequal = False if p0 is p1 else p0 != p1
+                sum0 = n0+d0
+                sum1 = n1+d1
+                if sum0 > conversion_bits:
+                    conversion_bits = sum0
+                if sum1 > conversion_bits:
+                    conversion_bits = sum1
+                if n0 > conversion_part:
+                    conversion_part = n0
+                if d0 > conversion_part:
+                    conversion_part = d0
+                if n1 > conversion_part:
+                    conversion_part = n1
+                if d1 > conversion_part:
+                    conversion_part = d1
+                if unequal:
+                    if sum0 > tie_bits:
+                        tie_bits = sum0
+                    if sum1 > tie_bits:
+                        tie_bits = sum1
+                    if n0 > tie_part:
+                        tie_part = n0
+                    if d0 > tie_part:
+                        tie_part = d0
+                    if n1 > tie_part:
+                        tie_part = n1
+                    if d1 > tie_part:
+                        tie_part = d1
+                source0, source1 = s0, s1
+                for owner, sign in row_owners:
                     if kind == 'cell':
                         op_key = (owner, index)
                         target = op.get(op_key)
                         if target is None:
                             target = op[op_key] = [zero, zero]
-                        zero_incoming = endpoint_zero
+                        c0, c1 = s0, s1
+                        z0, z1 = ez0, ez1
                     elif kind in ('wall', 'power') and index in bshape:
-                        if owned:
-                            # Keep both original cancellation opportunities.
-                            check()
-                            check()
-                        else:
-                            source_bounds = tuple(map(shape, pair))
-                        factor = bshape[index]
-                        products = tuple(multiply_shape(s, factor) for s in source_bounds)
-                        factor_zero = boundary[index][1] == 0
-                        zero_incoming = tuple(factor_zero or item for item in endpoint_zero)
+                        if cancel is not None:
+                            if owned:
+                                # Keep both original cancellation opportunities.
+                                check()
+                                check()
+                            else:
+                                check()
+                                source0 = shape_tuple(p0, mpq_type)
+                                check()
+                                source1 = shape_tuple(p1, mpq_type)
+                        fn, fd, fy = bshape[index]
+                        bval = boundary[index][1]
+                        factor_zero = bval == 0
+                        z0 = factor_zero or ez0
+                        z1 = factor_zero or ez1
+                        sn0, sd0, sy0 = source0
+                        sn1, sd1, sy1 = source1
                         # Multiplication still executes in the unchanged assembler.
                         # Fund all original operand/product scratch BEFORE crediting
-                        # the proved zero RESULT as canonical0/1. Per-face rounding
+                        # the proved zero RESULT as canonical 0/1. Per-face rounding
                         # still covers every original (possibly giant) endpoint.
-                        for shape_in, is_zero in zip(source_bounds, zero_incoming, strict=True):
-                            if is_zero:
-                                max_bits = max(max_bits, 4*(shape_in.numerator+shape_in.denominator
-                                    +factor.numerator+factor.denominator))
-                        bounds = tuple(zero if flag else product for product, flag in zip(products, zero_incoming, strict=True))
-                        if boundary[index][1] < 0:
-                            bounds = tuple(reversed(bounds))
-                            zero_incoming = tuple(reversed(zero_incoming))
+                        if z0:
+                            mb = 4*(sn0+sd0+fn+fd)
+                            if mb > max_bits:
+                                max_bits = mb
+                            c0 = zero
+                        else:
+                            c0 = multiply_shape_raw(sn0, sd0, sy0, fn, fd, fy)
+                        if z1:
+                            mb = 4*(sn1+sd1+fn+fd)
+                            if mb > max_bits:
+                                max_bits = mb
+                            c1 = zero
+                        else:
+                            c1 = multiply_shape_raw(sn1, sd1, sy1, fn, fd, fy)
+                        if bval < 0:
+                            c0, c1 = c1, c0
+                            z0, z1 = z1, z0
                         target = wall[owner]
                     else:
                         raise ValueError('Complete declared physical observations required')
                     # Negative scale swaps endpoints. Both widths are covered.
-                    incoming = bounds if sign == 1 else tuple(reversed(bounds))
-                    known_zero = zero_incoming if sign == 1 else tuple(reversed(zero_incoming))
-                    for j in (0, 1):
-                        if known_zero[j]:
-                            # Exact x+0=x, including denominator; no claim about
-                            # cancellation of two nonzero contributions is made.
-                            continue
-                        a, b = target[j], incoming[j]
-                        result = add_shape(a, b)
-                        max_bits = max(max_bits, 4*(a.numerator+a.denominator+b.numerator+b.denominator))
-                        conversion_bits = max(conversion_bits, result.numerator+result.denominator)
-                        conversion_part = max(conversion_part, result.numerator, result.denominator)
-                        target[j] = result
-                if owned and not (all(value == 0 for value in pair)
-                                  or kind != 'cell' and boundary[index][1] == 0):
+                    if sign == 1:
+                        inc0, inc1 = c0, c1
+                        kz0, kz1 = z0, z1
+                    else:
+                        inc0, inc1 = c1, c0
+                        kz0, kz1 = z1, z0
+                    if not kz0:
+                        an, ad, ay = target[0]
+                        bn, bd, by = inc0
+                        mb = 4*(an+ad+bn+bd)
+                        if mb > max_bits:
+                            max_bits = mb
+                        rn, rd, ry = add_shape_raw(an, ad, ay, bn, bd, by)
+                        target[0] = (rn, rd, ry)
+                        rsum = rn+rd
+                        if rsum > conversion_bits:
+                            conversion_bits = rsum
+                        if rn > conversion_part:
+                            conversion_part = rn
+                        if rd > conversion_part:
+                            conversion_part = rd
+                    if not kz1:
+                        an, ad, ay = target[1]
+                        bn, bd, by = inc1
+                        mb = 4*(an+ad+bn+bd)
+                        if mb > max_bits:
+                            max_bits = mb
+                        rn, rd, ry = add_shape_raw(an, ad, ay, bn, bd, by)
+                        target[1] = (rn, rd, ry)
+                        rsum = rn+rd
+                        if rsum > conversion_bits:
+                            conversion_bits = rsum
+                        if rn > conversion_part:
+                            conversion_part = rn
+                        if rd > conversion_part:
+                            conversion_part = rd
+                if owned and not (ez0 and ez1 or kind != 'cell' and boundary[index][1] == 0):
                     # the interval inventory's retained endpoint storage, from this pass's shapes
                     # (plan40b_c8 inventory, exact-zero pairs skipped as there).
-                    owned_retained += len(row['owners'])
-                    for value, s in zip(pair, source_bounds, strict=True):
-                        if kind != 'cell':
-                            s = zero if value == 0 else multiply_shape(s, bshape[index])
-                        owned_endpoint_storage += len(row['owners'])*max(
-                            R.native_slot_allowance(R.RationalShape(s.numerator, s.denominator)), sys.getsizeof(value))
-        for pair in chain(op.values(), wall):
-            for s in pair:
-                retained_endpoint_bytes += R.native_slot_allowance(R.RationalShape(s.numerator, s.denominator))
-                # Aggregate equality/cancellation is unknown to the shape pass.
-                # Fund its complete neighbouring-Decimal branch conservatively.
-                tie_bits = max(tie_bits, s.numerator+s.denominator)
-                tie_part = max(tie_part, s.numerator, s.denominator)
+                    if not policy_checked:
+                        R._installed_policy()
+                        policy_checked = True
+                    n_owners = len(row_owners)
+                    owned_retained += n_owners
+                    if kind == 'cell':
+                        un0, ud0, _ = source0
+                        un1, ud1, _ = source1
+                    else:
+                        fn, fd, fy = bshape[index]
+                        if ez0:
+                            un0, ud0 = 1, 1
+                        else:
+                            un0, ud0, _ = multiply_shape_raw(source0[0], source0[1], source0[2], fn, fd, fy)
+                        if ez1:
+                            un1, ud1 = 1, 1
+                        else:
+                            un1, ud1, _ = multiply_shape_raw(source1[0], source1[1], source1[2], fn, fd, fy)
+                    slot0 = native_slot_bytes(un0, ud0)
+                    slot1 = native_slot_bytes(un1, ud1)
+                    owned_endpoint_storage += n_owners*(max(slot0, sys.getsizeof(p0))+max(slot1, sys.getsizeof(p1)))
+        if not policy_checked:
+            R._installed_policy()
+            policy_checked = True
+        for (an, ad, _), (bn, bd, _) in chain(op.values(), wall):
+            retained_endpoint_bytes += native_slot_bytes(an, ad)+native_slot_bytes(bn, bd)
+            # Aggregate equality/cancellation is unknown to the shape pass.
+            # Fund its complete neighbouring-Decimal branch conservatively.
+            asum = an+ad
+            bsum = bn+bd
+            if asum > tie_bits:
+                tie_bits = asum
+            if bsum > tie_bits:
+                tie_bits = bsum
+            if an > tie_part:
+                tie_part = an
+            if ad > tie_part:
+                tie_part = ad
+            if bn > tie_part:
+                tie_part = bn
+            if bd > tie_part:
+                tie_part = bd
         growth = ROUND._derived_conversion_growth(conversion_bits, conversion_part,
             tie_part_bits=tie_bits, tie_maximum_part_bits=tie_part)
         scalar = R.native_workspace_allowance(max(max_bits, growth.exact_scalar_expression_bits), 64)

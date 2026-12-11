@@ -101,23 +101,23 @@ def screen_plan(matrix, rhs, conversion, tau, G, R, cancel, *, _with_support=Fal
     factors, jump = [ar.q(v) for v in conversion], ar.q(tau)
     shapes = [[ar.q(v) for v in row] for row in matrix]
     exact_slots = codec = 0
-    forced_shapes = []
     support = [] if _with_support else None
     for j in range(n):
         # Screen every possible singleton without selecting a tolerance rank.
-        possible = []
         supported = None
         for i, row in enumerate(matrix):
             if row[j]:
-                supported = i if supported is None else -1
-                value = ar.op('divide', target[j], shapes[i][j])
-                output = ar.op('multiply', ar.op('add', value, jump), factors[i])
-                possible.append((value, output))
+                if supported is None:
+                    supported = i
+                else:
+                    supported = -1
+                    break
         if support is not None:
             support.append(supported)
-        if possible:
-            value, output = (ar.choice([pair[k] for pair in possible]) for k in (0, 1))
-            forced_shapes.append(output)
+        if supported is not None and supported >= 0:
+            value = ar.op('divide', target[j], shapes[supported][j])
+            output = ar.op('multiply', ar.op('add', value, jump), factors[supported])
+            value, output = ar.choice([value]), ar.choice([output])
             exact_slots += 8*(ar.slot(value)+ar.slot(output))
             # At most n witnesses, each containing coefficient/target/value.
             for shape in (ar.choice([row[j] for row in shapes]), target[j], value):

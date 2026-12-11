@@ -96,6 +96,37 @@ def _footprint(values, gmp, cancel):
     return total, count, largest
 
 
+def op_raw(operation, left, right, *, divisor_power_two=False):
+    """Advance tuple shape ``(n_bits, d_bits, dyadic)``; return ``(shape_tuple, expression_bits)``."""
+    a, b, ay = left
+    c, d, cy = right
+    if operation in ('add', 'subtract'):
+        ad = 0 if a == 0 or d == 0 else a+d
+        cb = 0 if c == 0 or b == 0 else c+b
+        numerator = (ad if ad >= cb else cb)+(1 if ad and cb else 0)
+        denominator = b+d
+        widths = ad+cb+numerator+denominator
+        shape = I.add_shape_raw(a, b, ay, c, d, cy)
+    elif operation == 'multiply':
+        numerator = 0 if a == 0 or c == 0 else a+c
+        denominator = b+d
+        widths = numerator+denominator
+        shape = I.multiply_shape_raw(a, b, ay, c, d, cy)
+    elif operation == 'divide':
+        numerator = 0 if a == 0 or d == 0 else a+d
+        denominator = b+c
+        widths = numerator+denominator
+        if ay and divisor_power_two:
+            # right is an ACTUAL positive power of two, not a numerator upper bound.
+            exponent = b-1+c-d
+            shape = (a+max(0, -exponent), max(0, exponent)+1, True)
+        else:
+            shape = (numerator, denominator, False)
+    else:
+        raise ValueError('operation must be add, subtract, multiply or divide')
+    return shape, (a+b)+(c+d)+widths+(numerator+denominator)
+
+
 class RationalGrowth:
     """Reusable metadata arithmetic, NOT an automatically admitted workset.
 
@@ -119,15 +150,8 @@ class RationalGrowth:
             if low >= 0:
                 return I.Shape((4*(high+1)+1), 1, True)
             return I.Shape((4*max(digits, high+1, 1)+1), (-4*low+1), False)
-        if type(value) is float:
-            n, d = value.as_integer_ratio()
-        elif type(value) is Fraction or type(value) is self.gmp.mpq:
-            n, d = value.numerator, value.denominator
-        elif type(value) is int:
-            n, d = value, 1
-        else:
-            raise ValueError('Exact owned rational or finite Decimal required')
-        return I.Shape(max(1, n.bit_length()), d.bit_length(), d.bit_count() == 1)
+        return I.Shape(*I.shape_tuple(value, self.gmp.mpq,
+                                      refusal='Exact owned rational or finite Decimal required'))
 
     def binary(self, value):
         return self.q(float(value))
@@ -135,33 +159,14 @@ class RationalGrowth:
     def op(self, operation, left, right, *, divisor_power_two=False):
         _check(self.cancel)
         # L1: R.RationalShape validation and R.operation_growth, written out (gmp_resources_r1 5ada7b86).
-        a, b = left.numerator, left.denominator
-        c, d = right.numerator, right.denominator
-        if operation in ('add', 'subtract'):
-            ad = 0 if a == 0 or d == 0 else a+d
-            cb = 0 if c == 0 or b == 0 else c+b
-            numerator = max(ad, cb)+(1 if ad and cb else 0)
-            denominator = b+d
-            widths = ad+cb+numerator+denominator
-        elif operation == 'multiply':
-            numerator, denominator = (0 if a == 0 or c == 0 else a+c), b+d
-            widths = numerator+denominator
-        elif operation == 'divide':
-            numerator, denominator = (0 if a == 0 or d == 0 else a+d), b+c
-            widths = numerator+denominator
-        else:
-            raise ValueError('operation must be add, subtract, multiply or divide')
-        total = (a+b)+(c+d)+widths+(numerator+denominator)
+        shape, total = op_raw(
+            operation,
+            (left.numerator, left.denominator, left.dyadic),
+            (right.numerator, right.denominator, right.dyadic),
+            divisor_power_two=divisor_power_two,
+        )
         self.expression_bits = max(self.expression_bits, total)
-        if operation in ('add', 'subtract'):
-            return I.add_shape(left, right)
-        if operation == 'multiply':
-            return I.multiply_shape(left, right)
-        if left.dyadic and divisor_power_two:
-            # right is an ACTUAL positive power of two, not a numerator upper bound.
-            exponent = left.denominator-1+right.numerator-right.denominator
-            return I.Shape(left.numerator+max(0, -exponent), max(0, exponent)+1, True)
-        return I.Shape(numerator, denominator, False)
+        return I.Shape(*shape)
 
     def total(self, values):
         result = ZERO
@@ -190,7 +195,7 @@ class RationalGrowth:
             # RationalShape(n, d) cannot refuse these widths. The policy check still runs on
             # every call; then native_slot_allowance's formula, literally.
             R._installed_policy()
-            native = 160+8*(max(64, (n+63)//64+2)+max(64, (d+63)//64+2))
+            native = R.native_slot_bytes(n, d)
         else:
             native = R.native_slot_allowance(R.RationalShape(n, d))
         return (python+native)

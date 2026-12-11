@@ -67,6 +67,58 @@ def reduced_fraction(value):
     return Fraction._from_coprime_ints(int(value.numerator), int(value.denominator))
 
 
+_METHOD_TYPES = (type([].__getitem__), type(().__getitem__))
+
+
+def _fold_seq(lo, hi, seq):
+    n = hi-lo
+    if n <= 4:
+        if n == 2:
+            return seq[lo]+seq[lo+1]
+        if n == 3:
+            return seq[lo]+(seq[lo+1]+seq[lo+2])
+        if n == 4:
+            return (seq[lo]+seq[lo+1])+(seq[lo+2]+seq[lo+3])
+        return seq[lo]
+    mid = (lo+hi)//2
+    return _fold_seq(lo, mid, seq)+_fold_seq(mid, hi, seq)
+
+
+def _fold_plain(lo, hi, item):
+    n = hi-lo
+    if n <= 4:
+        if n == 2:
+            return item(lo)+item(lo+1)
+        if n == 3:
+            return item(lo)+(item(lo+1)+item(lo+2))
+        if n == 4:
+            return (item(lo)+item(lo+1))+(item(lo+2)+item(lo+3))
+        return item(lo)
+    mid = (lo+hi)//2
+    return _fold_plain(lo, mid, item)+_fold_plain(mid, hi, item)
+
+
+def _fold_checked(lo, hi, item, check):
+    if hi-lo == 1:
+        return item(lo)
+    mid = (lo+hi)//2
+    left = _fold_checked(lo, mid, item, check)
+    right = _fold_checked(mid, hi, item, check)
+    check()
+    return left+right
+
+
+def _fold_combine(lo, hi, item, check, combine):
+    if hi-lo == 1:
+        return item(lo)
+    mid = (lo+hi)//2
+    left = _fold_combine(lo, mid, item, check, combine)
+    right = _fold_combine(mid, hi, item, check, combine)
+    if check is not None:
+        check()
+    return combine(left, right)
+
+
 def tree_sum(count, item, zero, check=None, combine=None):
     """Exact sum of ``item(0)..item(count-1)``, halves first, depth first.
 
@@ -77,16 +129,19 @@ def tree_sum(count, item, zero, check=None, combine=None):
     budget-charged sum). The tectonics correction_owned._Arithmetic._tree is the
     funded-arena form of the same split.
     """
-    def fold(lo, hi):
-        if hi-lo == 1:
-            return item(lo)
-        mid = (lo+hi)//2
-        left = fold(lo, mid)
-        right = fold(mid, hi)
-        if check is not None:
-            check()
-        return left+right if combine is None else combine(left, right)
-    return fold(0, count) if count else zero
+    if count <= 0:
+        return zero
+    if count == 1:
+        return item(0)
+    if check is None and combine is None:
+        if type(item) in _METHOD_TYPES and getattr(item, '__name__', None) == '__getitem__':
+            seq = getattr(item, '__self__', None)
+            if type(seq) in (list, tuple):
+                return _fold_seq(0, count, seq)
+        return _fold_plain(0, count, item)
+    if combine is None:
+        return _fold_checked(0, count, item, check)
+    return _fold_combine(0, count, item, check, combine)
 
 
 class CarrySum:
