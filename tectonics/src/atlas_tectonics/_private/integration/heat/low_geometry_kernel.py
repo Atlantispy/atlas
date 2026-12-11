@@ -9,9 +9,8 @@ from concurrent.futures import CancelledError
 from fractions import Fraction as Q
 
 
-def _binary(value):
-    value = float(value)
-    return Q(value)
+def _binary(value, exact=Q):
+    return exact(float(value))
 
 
 def _check(cancel):
@@ -22,13 +21,15 @@ def _check(cancel):
 def prepare_geometry(geometry, conductivity, boundary, *, cancel=None):
     from atlas_tectonics._exact_runtime import selected
     G = selected.library()
+    q_type = Q if G is None else G.mpq
+    zero = q_type(0)
     _check(cancel)
     count = len(geometry._cells)
     try:
         values = list(conductivity)
     except TypeError:
         values = [conductivity]*count
-    k = list(map(_binary, values))
+    k = [_binary(value, q_type) for value in values]
     face_ids, incidence = geometry._face_ids, geometry._incidence
     exposed = {fid for fid, linked in zip(face_ids, incidence, strict=True) if len(linked) == 1}
     normalised = {}
@@ -42,9 +43,14 @@ def prepare_geometry(geometry, conductivity, boundary, *, cancel=None):
         first = geometry._cells[i]
         slot = first[2].index(fi)
         normal = first[5][slot]
-        area_squared = sum(value*value for value in normal)
-        distances = [geometry._cells[owner][6][geometry._cells[owner][2].index(fi)]
-                     for owner, _ in linked]
+        if G is None:
+            area_squared = sum((value*value for value in normal), zero)
+            distances = [geometry._cells[owner][6][geometry._cells[owner][2].index(fi)]
+                         for owner, _ in linked]
+        else:
+            area_squared = sum((c*c for c in (q_type(v) for v in normal)), zero)
+            distances = [q_type(geometry._cells[owner][6][geometry._cells[owner][2].index(fi)])
+                         for owner, _ in linked]
         if len(linked) == 2:
             j, _ = linked[1]
             conductance = area_squared/(distances[0]/k[i]+distances[1]/k[j])
@@ -55,9 +61,9 @@ def prepare_geometry(geometry, conductivity, boundary, *, cancel=None):
             weights = [(('cell', i), sign*conductance), (('wall', fid), -sign*conductance)]
             kind = 'temperature'
         else:
-            conductance, weights, kind = Q(0), [(('power', fid), Q(sign))], 'power'
+            conductance, weights, kind = zero, [(('power', fid), q_type(sign))], 'power'
         rows.append(dict(face_id=fid, owners=list(linked), kind=kind,
-            weights=[(key, G.mpq(value.numerator, value.denominator)) for key, value in weights],
+            weights=weights,
             conductance=conductance, owner_normal_distances=distances))
     _check(cancel)
     return dict(rows=rows, boundary=normalised, conductivity=k, cells=count,
@@ -77,10 +83,12 @@ def ledger(prepared, temperature, dt, *, cancel=None, exact=None):
     from atlas_tectonics._exact_runtime import selected
     G = selected.library()
     if G is None:
-        rational = finish = lambda value: value
+        rational = lambda value: value if type(value) is Q else Q(value)
+        finish = lambda value: value
     else:
-        rational, finish = (lambda value: G.mpq(value.numerator, value.denominator)), reduced_fraction
-    dt = Q(dt)
+        mpq = G.mpq
+        rational = lambda value: value if type(value) is mpq else mpq(value)
+        finish = reduced_fraction
     step, cells = rational(dt), [rational(value) for value in temperature]
     raw, faces = [], []
     for row in prepared['rows']:
@@ -90,15 +98,13 @@ def ledger(prepared, temperature, dt, *, cancel=None, exact=None):
         if kind == 'interior':
             j = row['owners'][1][0]
             native = step*rational(row['conductance'])*(cells[i]-cells[j])
-            amount = finish(native)
         elif kind == 'temperature':
             j = None
-            native = step*rational(row['conductance'])*(cells[i]-rational(Q(prepared['boundary'][fid][1])))
-            amount = finish(native)
+            native = step*rational(row['conductance'])*(cells[i]-rational(prepared['boundary'][fid][1]))
         else:
             j = None
-            amount = dt*Q(prepared['boundary'][fid][1])
-            native = rational(amount)
+            native = step*rational(prepared['boundary'][fid][1])
+        amount = finish(native)
         if exact is not None:
             exact.append(native)
         raw.append([(owner, owner_sign, amount if owner == i else -amount)

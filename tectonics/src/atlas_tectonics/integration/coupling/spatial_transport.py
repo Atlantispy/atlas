@@ -23,6 +23,7 @@ from scipy import sparse
 from scipy.linalg.lapack import get_lapack_funcs
 from scipy.sparse.linalg import gmres
 
+from atlas_tectonics._exact_runtime import selected
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics._validation import _float_quanta as _dyadic_integer, _quanta_float
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
@@ -46,6 +47,8 @@ MAX_REFINEMENTS = 32
 # smallest positive normal double, applied before the binary projection to a
 # cell's concentration and, where it has an endpoint volume, to its stock.
 _FLOOR = Q(1, 2**1022)
+_lib = selected.library()
+_MPQ = None if _lib is None else _lib.mpq
 
 
 
@@ -82,9 +85,10 @@ def _hex_pair_bits(pair):
 
 
 def _exact_bits(value):
-    if type(value) is Q:
+    kind = type(value)
+    if kind is Q or (_MPQ is not None and kind is _MPQ):
         return max(1, abs(value.numerator).bit_length()), value.denominator.bit_length()
-    if type(value) is int:
+    if kind is int:
         return max(1, abs(value).bit_length()), 1
     return 1, 1
 
@@ -454,17 +458,23 @@ class PreparedSpatialTransport:
                 self._encoded = LIVE_SPATIAL.graph_encoded(geometry, _json)
             self.geometry_id = LIVE_SPATIAL.graph_content_identity(geometry, lambda value: hashlib.sha256(self._encoded if value is geometry else _json(value)).hexdigest())
             with _workspace(budget, plan_scratch, 'spatial-transport-construction'):
+                lib = selected.library()
+                exact = Q if lib is None else lib.mpq
+                self._exact = exact
+                zero = exact(0)
+                one = exact(1)
+                floor_const = _FLOOR if exact is Q else exact(_FLOOR)
                 keys, start, end = {}, [], []
                 for row in rows:
                     key = row.get('cell_id')
-                    a, b = _q(row['start_volume_m3']), _q(row['end_volume_m3'])
+                    a, b = _q(row['start_volume_m3'], exact), _q(row['end_volume_m3'], exact)
                     keys[key] = len(keys); start.append(a); end.append(b)
                 nc = len(keys)
-                out = [Q(0)]*nc
+                out = [zero]*nc
                 transfers = []
                 for row in faces:
                     donor, receiver = row.get('donor'), row.get('receiver')
-                    volume = _q(row['volume_m3'])
+                    volume = _q(row['volume_m3'], exact)
                     i, j = keys[donor], keys[receiver]
                     transfers.append((i, j, volume)); out[i] += volume
                 diagonal = tuple(b+f for b, f in zip(end, out))
@@ -497,7 +507,7 @@ class PreparedSpatialTransport:
                 self._transfers, self._diagonal = tuple(transfers), diagonal
                 # D*c at which a cell's concentration c and endpoint stock
                 # V_end*c both reach the floor.
-                self._floor = tuple(_FLOOR*d/(min(b, 1) or 1) for d, b in zip(diagonal, end))
+                self._floor = tuple(floor_const*d/(min(b, one) or one) for d, b in zip(diagonal, end))
                 # Width of one exact residual evaluation: a share
                 # volume/diagonal for every transfer and a floor for every cell.
                 self._wide = sum(_width(v)+_width(diagonal[i]) for i, _, v in transfers)+_width(self._floor)
@@ -560,13 +570,19 @@ class PreparedSpatialTransport:
             allowance += _equivariant_workspace(nc)
         # Each cell's clipped volume has its own denominator: exact totals fold as trees (#114).
         check = None if cancel is None else (lambda: _cancel(cancel))
+        exact = self._exact
+        zero = exact(0)
+        two = exact(2)
+        backward_limit = COMPONENTWISE_BACKWARD_ERROR if exact is Q else exact(COMPONENTWISE_BACKWARD_ERROR)
         with self._operation(cancel, allowance) as leases:
             exact_old, exact_new, exact_faces, exact_residual, binary_residual, projected = {}, {}, {}, {}, {}, {}
             field_errors, iterations = {}, [0]
             for name in sorted(stocks):
                 _cancel(cancel)
                 try:
-                    old = tuple(v if type(v) is Q else Q(v) for v in stocks[name]); bound = Q(max_projection_errors[name])
+                    old = tuple(v if type(v) is exact else exact(v) for v in stocks[name])
+                    raw_bound = max_projection_errors[name]
+                    bound = raw_bound if type(raw_bound) is exact else exact(raw_bound)
                 except (ValueError, TypeError, OverflowError) as exc:
                     raise TectonicsError('finite exact spatial stocks and absolute bounds required') from exc
                 exact_old[name] = old
@@ -577,9 +593,9 @@ class PreparedSpatialTransport:
                     # fitted solver exception. Empty transit cells are included.
                     concentration = (next(iter(densities)),)*nc
                 else:
-                    scale = max(map(abs, old), default=Q(0))
+                    scale = max(map(abs, old), default=zero)
                     if not scale:
-                        concentration = (Q(0),)*nc
+                        concentration = (zero,)*nc
                     else:
                         # Every exact right-hand side, floor, residual and
                         # size entry of this field is as wide as its scale.
@@ -601,7 +617,7 @@ class PreparedSpatialTransport:
                                 return None
                             # Restore before exact per-face refinement, fallback,
                             # positivity and every original-position output.
-                            return [Q(float(answer[self._inverse[i]])) for i in range(nc)]
+                            return [exact(float(answer[self._inverse[i]])) for i in range(nc)]
                         first = weights = solve([_project(v) for v in rhs])
                         # The Krylov residual is small in the norm of the
                         # WHOLE field. Material reaching a cell through a
@@ -638,18 +654,18 @@ class PreparedSpatialTransport:
                                 moved = volume/self._diagonal[i]*weights[i]
                                 defect[j] += moved; size[j] += abs(moved)
                             fed = [s-abs(w) >= f for s, w, f in zip(size, weights, floor)]
-                            backward = max((abs(r)/s for r, s, k in zip(defect, size, fed) if k), default=Q(0))
-                            largest = max((abs(r) for r, k in zip(defect, fed) if k), default=Q(0))
+                            backward = max((abs(r)/s for r, s, k in zip(defect, size, fed) if k), default=zero)
+                            largest = max((abs(r) for r, k in zip(defect, fed) if k), default=zero)
                             if previous is None:
-                                refining = backward > COMPONENTWISE_BACKWARD_ERROR and MAX_REFINEMENTS > 0
+                                refining = backward > backward_limit and MAX_REFINEMENTS > 0
                             elif largest >= previous[0]:
                                 weights = previous[1]; refinements -= 1
                                 break
-                            if (backward <= COMPONENTWISE_BACKWARD_ERROR or refinements == MAX_REFINEMENTS or
+                            if (backward <= backward_limit or refinements == MAX_REFINEMENTS or
                                     previous is not None and 2*largest > previous[0] or not float(largest)):
                                 break
                             # A power of two keeps every weight a short dyadic rational.
-                            unit = Q(2)**math.frexp(float(largest))[1]
+                            unit = two**math.frexp(float(largest))[1]
                             correction = solve([float(r/unit) if k else 0. for r, k in zip(defect, fed)])
                             if correction is None:
                                 break
@@ -663,7 +679,7 @@ class PreparedSpatialTransport:
                         # rational width by current geometry, not number of
                         # preceding intervals. Its actual error is included
                         # in the exact local conservation residual below.
-                        concentration = tuple(Q(_project(w*scale/d)) for w, d in zip(weights, self._diagonal))
+                        concentration = tuple(exact(_project(w*scale/d)) for w, d in zip(weights, self._diagonal))
                 while True:
                     try:
                         if name in nonnegative_fields and any(c < 0 for c in concentration):
@@ -674,9 +690,9 @@ class PreparedSpatialTransport:
                         for (i, j, _), amount in zip(self._transfers, moved):
                             residual[i] -= amount; residual[j] += amount
                         binary = np.asarray(list(map(_project, new)))
-                        projection = tuple(v-Q(float(f)) for v, f in zip(new, binary))
-                        error = (tree_sum(len(residual), lambda i, r=residual: abs(r[i]), Q(0), check)
-                                 + tree_sum(len(projection), lambda i, p=projection: abs(p[i]), Q(0), check))
+                        projection = tuple(v-exact(float(f)) for v, f in zip(new, binary))
+                        error = (tree_sum(len(residual), lambda i, r=residual: abs(r[i]), zero, check)
+                                 + tree_sum(len(projection), lambda i, p=projection: abs(p[i]), zero, check))
                         if error > bound:
                             raise TectonicsError(f'{name} exact local projection residual exceeds declared bound')
                         break
@@ -686,7 +702,7 @@ class PreparedSpatialTransport:
                     # A refused refined candidate gives way to the single
                     # solve's, judged as without refinement: these checks
                     # never refuse a field that the single solve passes.
-                    concentration = tuple(Q(_project(w*scale/d)) for w, d in zip(single, self._diagonal))
+                    concentration = tuple(exact(_project(w*scale/d)) for w, d in zip(single, self._diagonal))
                     refinements, single = 0, None
                 exact_new[name], exact_faces[name], exact_residual[name] = new, moved, tuple(residual)
                 binary_residual[name] = projection
@@ -696,7 +712,7 @@ class PreparedSpatialTransport:
                 leases.enter_context(self._budget.reserve(16*sum(map(_width, (old, new, moved, residual, projection))),
                                                           category='spatial-transport-step'))
                 field_errors[name] = dict(sum_absolute_local_and_binary_residual=_enc(error), allowed=_enc(bound),
-                                          signed_total_projection=_enc(tree_sum(len(residual), residual.__getitem__, Q(0), check)))
+                                          signed_total_projection=_enc(tree_sum(len(residual), residual.__getitem__, zero, check)))
                 if refining:
                     # The error of the RECORDED stocks, from their local
                     # accounts and over the same cells: those whose old stock
@@ -705,7 +721,7 @@ class PreparedSpatialTransport:
                     for (_, j, _), amount in zip(self._transfers, moved):
                         feed[j] += abs(amount)
                     backward = max((abs(r)/(s+abs(d*c)) for r, s, d, c, f in zip(
-                        residual, feed, self._diagonal, concentration, self._floor) if s >= f), default=Q(0))
+                        residual, feed, self._diagonal, concentration, self._floor) if s >= f), default=zero)
                     field_errors[name].update(componentwise_refinements=refinements,
                         componentwise_backward_error=float(backward),
                         componentwise_backward_error_limit=float(COMPONENTWISE_BACKWARD_ERROR))

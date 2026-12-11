@@ -17,8 +17,12 @@ from atlas_tectonics._private.integration.geometry import live_finite_patch as L
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
 from atlas_tectonics._private.codecs.compact_restart_patch import member_span
 
+from atlas_tectonics._exact_runtime import selected as _exact_selected
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
+
+_EXACT_LIB = _exact_selected.library()
+_MPQ = None if _EXACT_LIB is None else _EXACT_LIB.mpq
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.integration.coupling.spatial_transport import _json_encoding_capacity
 from atlas_shared.execution.budgets import _workspace, _preserve_workspace, _ResizableLease
@@ -411,10 +415,12 @@ class PreparedFiniteStocks:
                 graph = _clone_graph(physical_graph, self._budget, owned)
             cells, transfers = graph['cells'], graph['transfers']
             ids = [r['cell_id'] for r in cells]
+            q_type = Q if _MPQ is None else _MPQ
             if borrow_exact:
-                stocks = {k: [v if type(v) is Q else Q(v) for v in physical_stocks[k]] for k in self._names}
+                stocks = {k: [v if type(v) is q_type or type(v) is Q else q_type(v) for v in physical_stocks[k]]
+                          for k in self._names}
             else:
-                stocks = {k: [Q(v) for v in physical_stocks[k]] for k in self._names}
+                stocks = {k: [q_type(v) for v in physical_stocks[k]] for k in self._names}
             by_id = {r['stock_id']: r for r in old['stocks']}
             nodes = {key: 'finite-stock:'+key for key in by_id}
             delta = dict.fromkeys(by_id, Q(0))
@@ -443,7 +449,7 @@ class PreparedFiniteStocks:
                 cells.append(dict(cell_id=nodes[key], kind='inventory', stock_id=key,
                                   start_volume_m3=_enc(before), end_volume_m3=_enc(after)))
                 for name in stocks:
-                    stocks[name].append(_q(row['exact'][name]))
+                    stocks[name].append(_q(row['exact'][name], q_type))
             volume_balance = {r['cell_id']: _q(r['start_volume_m3'])-_q(r['end_volume_m3']) for r in cells}
             for row in transfers:
                 if row['donor'] not in volume_balance or row['receiver'] not in volume_balance:

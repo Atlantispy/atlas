@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, cast
 import weakref
 
 from atlas_shared.exact.exact_arithmetic import CarrySum, tree_sum
+from atlas_tectonics._exact_runtime import selected
 
 if TYPE_CHECKING:
     from atlas_shared.execution.budgets import WorkBudget
@@ -244,17 +245,20 @@ The heat result remains private; this is not whole-method resource admission.
                 transported=transported, metric=metric,
                 prior=old['projection_accounts']['enthalpy_j'], cancel=cancel, logical_ids=logical_ids) as grouped:
             # Heat stays encoded: do NOT re-enter Python Fraction's huge LCM path.
-            projection = {k: O._q(v) for k,v in old['projection_accounts'].items() if k != 'enthalpy_j'}
+            lib = selected.library()
+            q_type = O.Q if lib is None else lib.mpq
+            zero = q_type(0)
+            projection = {k: O._q(v, q_type) for k,v in old['projection_accounts'].items() if k != 'enthalpy_j'}
             physical_count = len(graph['cells'])
             # Per-cell accounts carry each clipped cell's own denominator: fold them as trees (#114).
             check = lambda: R.check(cancel)  # noqa: E731
             accounts = transported['exact_projection_accounts']
             for name in projection:
                 column = accounts[name]
-                projection[name] += tree_sum(physical_count, lambda i, c=column: O._q(c[i]), O.Q(0), check)
+                projection[name] += tree_sum(physical_count, lambda i, c=column: O._q(c[i], q_type), zero, check)
             del accounts
             column = None
-            collar_deltas = {name: CarrySum(O.Q(0)) for name in projection}
+            collar_deltas = {name: CarrySum(zero) for name in projection}
             if LIVE_SPATIAL.EARLY_RELEASE:
                 # Each non-enthalpy projection column was read once, above.
                 LIVE_SPATIAL.release_columns(transported, 'exact_projection_accounts', keep=('enthalpy_j',))
@@ -268,20 +272,20 @@ The heat result remains private; this is not whole-method resource admission.
             heat_enthalpy = heat.array('enthalpy_j')
             for at,row in enumerate(graph['cells']):
                 R.check(cancel)
-                volume = O._q(row['end_volume_m3'])
+                volume = O._q(row['end_volume_m3'], q_type)
                 if volume == 0:
                     continue
-                fields = {k: O._q(exact[k][at]) for k in owner._names if k != 'enthalpy_j'}
+                fields = {k: O._q(exact[k][at], q_type) for k in owner._names if k != 'enthalpy_j'}
                 hi = thermal[row['cell_id']]
                 enthalpy_float = float(heat_enthalpy[hi])
-                fields['enthalpy_j'] = O.Q(enthalpy_float)
+                fields['enthalpy_j'] = q_type(enthalpy_float)
                 if row['kind'] == 'collar':
                     ni = row['index']
                     for name in owner._names:
                         if name != 'enthalpy_j':
                             actual = (native.array('component_mass_kg')[int(name.rsplit(':', 1)[1])].flat[ni]
                                       if name.startswith('component_mass_kg:') else native.array(name).flat[ni])
-                            collar_deltas[name].add(fields[name]-O.Q(float(actual)))
+                            collar_deltas[name].add(fields[name]-q_type(float(actual)))
                 else:
                     if streamed_cells:
                         enthalpy_proj = 0.0 if enthalpy_float == 0.0 else enthalpy_float
@@ -291,8 +295,8 @@ The heat result remains private; this is not whole-method resource admission.
                             O._project(volume),
                         ))
                         cells.append(dict(cell_id=row['cell_id'], source_key=row['source_key'],
-                            volume_m3=_ExactRationalPair(volume.numerator, volume.denominator),
-                            exact={k: _ExactRationalPair(v.numerator, v.denominator) for k, v in fields.items()}))
+                            volume_m3=_ExactRationalPair(int(volume.numerator), int(volume.denominator)),
+                            exact={k: _ExactRationalPair(int(v.numerator), int(v.denominator)) for k, v in fields.items()}))
                     else:
                         cells.append(dict(cell_id=row['cell_id'], source_key=row['source_key'],
                             volume_m3=O._enc(volume), exact={k: O._enc(v) for k,v in fields.items()}))
@@ -306,7 +310,7 @@ The heat result remains private; this is not whole-method resource admission.
                 # the grouped account still holds both enthalpy slices.
                 exact = thermal = None
                 LIVE_SPATIAL.release_columns(transported, 'exact_stocks', keep=('enthalpy_j',))
-            end = float(O._q(graph['end_time_s']))
+            end = float(O._q(graph['end_time_s'], q_type))
             LIVE_SPATIAL.sort_cells(cells)
             projected_fields = None
             if streamed_cells:
@@ -338,7 +342,7 @@ The heat result remains private; this is not whole-method resource admission.
                                                                             _result_record=transported)
             if owner._measure_policy is not None:
                 record['measure_policy'] = owner._measure_policy
-                record['native_material_quadrature_m3'] = [O._enc(O.Q(float(v))) for v in native.array(O.B_NAME).flat]
+                record['native_material_quadrature_m3'] = [O._enc(q_type(float(v))) for v in native.array(O.B_NAME).flat]
             state = owner._issue(record, _projected_fields=projected_fields)
             del record, cells, old, metric, thermal, native, exact, projected_fields, logical_ids, heat_enthalpy
             exchange = dict(schema=EXCHANGE_SCHEMA, owner_id=owner.owner_id,

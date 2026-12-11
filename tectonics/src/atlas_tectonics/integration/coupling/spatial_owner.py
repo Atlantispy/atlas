@@ -22,6 +22,7 @@ from atlas_tectonics._private.integration.geometry import exchange_record_patch 
 import numpy as np
 from atlas_tectonics.regional.caloric import component_sum as _component_sum, component_workspace as _component_workspace
 
+from atlas_tectonics._exact_runtime import selected
 from atlas_tectonics._validation import TectonicsError
 from atlas_shared.exact.exact_arithmetic import CarrySum, tree_sum
 from atlas_tectonics.integration.geometry.collar_geometry import _partition
@@ -610,8 +611,11 @@ class PreparedSpatialOwner:
             transported = _live_inputs.enter_context(LIVE_SPATIAL.transport_access(step.result, scope=getattr(self, '_record_scope', None)))
             metric, heat_meta = LIVE_SPATIAL.mesh_input(mesh), heat.descriptor()
             heat_plan = heat.plan_descriptor()
+            lib = selected.library()
+            q_type = Q if lib is None else lib.mpq
+            zero = q_type(0)
             thermal = {row['logical_cell_id']: i for i, row in enumerate(metric['cells'])}
-            cells, projection = LIVE_SPATIAL.cell_sink(self, cancel), {k: _q(v) for k, v in old['projection_accounts'].items()}
+            cells, projection = LIVE_SPATIAL.cell_sink(self, cancel), {k: _q(v, q_type) for k, v in old['projection_accounts'].items()}
             physical_count = len(graph['cells'])
             # Per-cell accounts carry each clipped cell's own denominator: fold them as trees (#114).
             check = lambda: LIVE_SPATIAL.check_cancel(cancel)  # noqa: E731
@@ -620,34 +624,39 @@ class PreparedSpatialOwner:
                 # Finite inventory nodes carry their OWN residual accounts; include
                 # only physical rows here so the combined workflow counts each once.
                 column = accounts[name]
-                projection[name] += tree_sum(physical_count, lambda i, c=column: _q(c[i]), Q(0), check)
+                projection[name] += tree_sum(physical_count, lambda i, c=column: _q(c[i], q_type), zero, check)
             del accounts
             column = None
-            deltas = {name: CarrySum(Q(0), check) for name in self._names}
+            deltas = {name: CarrySum(zero, check) for name in self._names}
             if LIVE_SPATIAL.EARLY_RELEASE:
                 # Every projection column was read once, above.
                 LIVE_SPATIAL.release_columns(transported, 'exact_projection_accounts')
             exact = transported['exact_stocks']
             native = collar_advance.state.fields
+            heat_in = heat_out = None
+            heat_residuals = heat_meta['exact_cell_storage_residual_j']
             for at, row in enumerate(graph['cells']):
-                volume = _q(row['end_volume_m3'])
+                volume = _q(row['end_volume_m3'], q_type)
                 if volume == 0:
                     continue
-                fields = {k: _q(exact[k][at]) for k in self._names}
+                if heat_in is None:
+                    heat_in = heat.array('input_enthalpy_j')
+                    heat_out = heat.array('enthalpy_j')
+                fields = {k: _q(exact[k][at], q_type) for k in self._names}
                 hi = thermal[row['cell_id']]
                 # The binary HMM solve consumes projected transported energy. Its
                 # actual local energy equation supplies the signed residual below;
                 # no correction is added to the solved temperature or material.
-                deltas['enthalpy_j'].add(fields['enthalpy_j']-Q(float(heat.array('input_enthalpy_j')[hi]))
-                                         - _q(heat_meta['exact_cell_storage_residual_j'][hi]))
-                fields['enthalpy_j'] = Q(float(heat.array('enthalpy_j')[hi]))
+                deltas['enthalpy_j'].add(fields['enthalpy_j']-q_type(float(heat_in[hi]))
+                                         - _q(heat_residuals[hi], q_type))
+                fields['enthalpy_j'] = q_type(float(heat_out[hi]))
                 if row['kind'] == 'collar':
                     ni = row['index']
                     for name in self._names:
                         actual = (native.array('component_mass_kg')[int(name.rsplit(':', 1)[1])].flat[ni]
                                   if name.startswith('component_mass_kg:') else native.array(name).flat[ni])
                         if name != 'enthalpy_j':
-                            deltas[name].add(fields[name]-Q(float(actual)))
+                            deltas[name].add(fields[name]-q_type(float(actual)))
                 else:
                     cells.append(dict(cell_id=row['cell_id'], source_key=row['source_key'],
                         volume_m3=_enc(volume), exact={k: _enc(v) for k, v in fields.items()}))
@@ -660,7 +669,7 @@ class PreparedSpatialOwner:
                 # Stock columns and the thermal lookup end with the cell loop.
                 exact = thermal = None
                 LIVE_SPATIAL.release_columns(transported, 'exact_stocks')
-            end = float(_q(graph['end_time_s']))
+            end = float(_q(graph['end_time_s'], q_type))
             LIVE_SPATIAL.sort_cells(cells)
             record = dict(schema='atlas.spatial-exterior-state.v1', owner_id=self.owner_id,
                 funding_id=self._funding.funding_id, time_s=end, intervals=old['intervals']+1,
@@ -677,7 +686,7 @@ class PreparedSpatialOwner:
                                                                            _result_record=transported)
             if self._measure_policy is not None:
                 record['measure_policy'] = self._measure_policy
-                record['native_material_quadrature_m3'] = [_enc(Q(float(v))) for v in native.array(B_NAME).flat]
+                record['native_material_quadrature_m3'] = [_enc(q_type(float(v))) for v in native.array(B_NAME).flat]
             state = self._issue(record)
             del record, cells, old, metric, thermal, native, exact
             exchange = dict(schema='atlas.spatial-exterior-advance.v1', owner_id=self.owner_id,

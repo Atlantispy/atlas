@@ -19,6 +19,8 @@ import numpy as np
 from scipy import sparse
 from scipy.sparse.linalg import cg, LinearOperator
 
+from atlas_shared.exact.exact_arithmetic import reduced_fraction
+from atlas_tectonics._exact_runtime import selected
 from atlas_tectonics._validation import TectonicsError, _float_quanta, scalar
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
@@ -32,26 +34,36 @@ ALGEBRA = 1e-11                    # same linear/energy gate as native 3-D heat
 # selected explicitly, it replaces the hybrid-mimetic solve for that plan.
 EXTREMUM = 'extremum-multipoint'
 
+_lib = selected.library()
+_MPQ = None if _lib is None else _lib.mpq
 
-def _q(pair):
+
+def _q(pair, exact=Q):
     try:
-        result = Q(int(pair[0], 16), int(pair[1], 16))
+        result = exact(int(pair[0], 16), int(pair[1], 16))
     except (ValueError, ZeroDivisionError) as exc:
         raise TectonicsError('invalid exact thermal metric') from exc
     return result
 
 
 def _enc(value):
+    kind = type(value)
+    if kind is Q or (_MPQ is not None and kind is _MPQ):
+        return [hex(value.numerator), hex(value.denominator)]
+    if kind is int:
+        return [hex(value), '0x1']
     value = Q(value)
     return [hex(value.numerator), hex(value.denominator)]
 
 
-def _vector(value):
-    return tuple(map(_q, value))
+def _vector(value, exact=Q):
+    if exact is Q:
+        return tuple(map(_q, value))
+    return tuple(_q(pair, exact) for pair in value)
 
 
-def _dot(a, b):
-    return sum((x*y for x, y in zip(a, b)), Q(0))
+def _dot(a, b, zero=Q(0)):
+    return sum((x*y for x, y in zip(a, b)), zero)
 
 
 def _moment_fails(vectors, centres, indexes, volume):
@@ -352,39 +364,74 @@ def _compact_metric_allocation_capacity(view, budget):
         view._face_metric_profiles(), budget, read_context=read_context)
 
 
-def _append_compact_face(view, index, faces, centres, normals):
+def _pack_cell(volume, centre, indexes, signs, offsets, vectors, distances, py_centres, exact, budget, zero):
+    """Validate closure/first-moment identity and convert back to Fractions for self._cells."""
+    if any(sum((n[j] for n in vectors), zero) != 0 for j in range(3)):
+        raise TectonicsError('exact thermal face vectors do not close')
+    # The closure statement directly above has refused every cell whose area
+    # vectors do not sum to zero exactly, so sum(n_i*(x_f-x_c)_j) =
+    # sum(n_i*x_f,j)-x_c,j*sum(n_i) equals sum(n_i*x_f,j). Closure must stand
+    # before the unchanged area-by-centroid first moment.
+    if exact is Q:
+        py_volume, py_vectors = volume, vectors
+    else:
+        py_volume = reduced_fraction(volume)
+        py_vectors = [tuple(map(reduced_fraction, v)) for v in vectors]
+    if _admitted_moment_fails(py_vectors, py_centres, indexes, py_volume, budget):
+        raise TectonicsError('thermal metric moments violate the exact divergence identity')
+    if exact is not Q:
+        centre = tuple(map(reduced_fraction, centre))
+        offsets = [tuple(map(reduced_fraction, o)) for o in offsets]
+        distances = [reduced_fraction(d) for d in distances]
+    return (py_volume, centre, tuple(indexes), tuple(signs), tuple(offsets),
+            tuple(py_vectors), tuple(distances))
+
+
+def _append_compact_face(view, index, faces, centres, normals, *, exact=Q, py_centres=None):
     """Consume one owned metric row; no row borrow escapes on success."""
     owned = view._face_metrics(index, False, view._admitted_metric_rationals)
     row = owned.value
     key = row['face_id']
     faces[key] = index
-    centres.append(tuple(Q(q) for q in row['centre']))
-    normal = tuple(Q(q) for q in row['normal'])
+    if exact is Q:
+        centre = tuple(Q(q) for q in row['centre'])
+        normal = tuple(Q(q) for q in row['normal'])
+        if py_centres is not None:
+            py_centres.append(centre)
+    else:
+        if py_centres is not None:
+            py_centres.append(tuple(q if type(q) is Q else Q(q) for q in row['centre']))
+        centre = tuple(exact(q) for q in row['centre'])
+        normal = tuple(exact(q) for q in row['normal'])
+    centres.append(centre)
     normals.append(normal)
 
 
-def _append_compact_cell(view, ci, centres, normals, incidence, keys, decoded, budget):
+def _append_compact_cell(view, ci, centres, normals, incidence, keys, decoded, budget, *,
+                         exact=Q, py_centres=None):
     """Validate one typed row after the complete scan checked incidence bounds."""
     owned = view._cell_metrics(ci, view._admitted_metric_rationals)
     row = owned.value
     key = row['cell_id']
     keys.add(key)
-    volume, centre = Q(row['volume']), tuple(Q(q) for q in row['centre'])
+    zero = exact(0)
+    if exact is Q:
+        volume, centre = Q(row['volume']), tuple(Q(q) for q in row['centre'])
+    else:
+        volume, centre = exact(row['volume']), tuple(exact(q) for q in row['centre'])
     indexes, signs, offsets, vectors, distances = [], [], [], [], []
     for fi, sign in zip(row['face_indices'], row['signs'], strict=True):
         vector = normals[fi] if sign == 1 else tuple(-v for v in normals[fi])
         offset = tuple(x-y for x, y in zip(centres[fi], centre, strict=True))
-        distance = _dot(vector, offset)
+        distance = _dot(vector, offset, zero)
         indexes.append(fi); signs.append(sign); offsets.append(offset)
         vectors.append(vector); distances.append(distance)
         incidence[fi].append((ci, sign))
-    if any(sum(n[j] for n in vectors) != 0 for j in range(3)):
-        raise TectonicsError('exact thermal face vectors do not close')
-    # Closure must stand before the unchanged area-by-centroid first moment.
-    if _admitted_moment_fails(vectors, centres, indexes, volume, budget):
-        raise TectonicsError('thermal metric moments violate the exact divergence identity')
-    decoded.append((volume, centre, tuple(indexes), tuple(signs), tuple(offsets),
-                    tuple(vectors), tuple(distances)))
+    centres_ref = (centres if exact is Q else
+                   ({fi: tuple(map(reduced_fraction, centres[fi])) for fi in indexes}
+                    if py_centres is None else py_centres))
+    decoded.append(_pack_cell(volume, centre, indexes, signs, offsets, vectors, distances,
+                              centres_ref, exact, budget, zero))
 
 
 def _compact_owners_disagree(view, index, linked):
@@ -429,19 +476,23 @@ class MimeticGeometry:
             live.resize(64+len(encoded))
             live.resize(64+len(encoded)+metric_retained)
             with _workspace(budget, metric_scratch, 'mimetic-metric-validation'):
+                lib = selected.library()
+                exact = Q if lib is None else lib.mpq
+                zero = exact(0)
                 faces, centres, normals = {}, [], []
                 for i, row in enumerate(record['faces']):
                     key = row.get('face_id')
                     faces[key] = i
-                    centres.append(_vector(row['centroid_m']))
-                    normal = _vector(row['area_vector_m2'])
+                    centres.append(_vector(row['centroid_m'], exact))
+                    normal = _vector(row['area_vector_m2'], exact)
                     normals.append(normal)
+                py_centres = centres if exact is Q else [tuple(map(reduced_fraction, c)) for c in centres]
                 incidence = [[] for _ in faces]
                 keys, decoded = set(), []
                 for ci, row in enumerate(record['cells']):
                     key = row.get('cell_id')
                     keys.add(key)
-                    volume, centre = _q(row['volume_m3']), _vector(row['centroid_m'])
+                    volume, centre = _q(row['volume_m3'], exact), _vector(row['centroid_m'], exact)
                     indexes, signs, offsets, vectors, distances = [], [], [], [], []
                     for face, sign in row['faces']:
                         fi = faces[face]
@@ -453,28 +504,17 @@ class MimeticGeometry:
                         else:
                             vector = tuple(sign*v for v in normals[fi])
                         offset = tuple(x-y for x, y in zip(centres[fi], centre))
-                        distance = _dot(vector, offset)
+                        distance = _dot(vector, offset, zero)
                         indexes.append(fi); signs.append(sign); offsets.append(offset)
                         vectors.append(vector); distances.append(distance)
                         incidence[fi].append((ci, sign))
-                    if any(sum(n[j] for n in vectors) != 0 for j in range(3)):
-                        raise TectonicsError('exact thermal face vectors do not close')
-                    # The closure statement directly above has refused every
-                    # cell whose area vectors do not sum to zero exactly, so
-                    # sum(n_i*(x_f-x_c)_j) = sum(n_i*x_f,j)-x_c,j*sum(n_i)
-                    # equals sum(n_i*x_f,j). The first moment is therefore
-                    # summed over the face centroids, with the same exact
-                    # value in each of the nine entries. This equivalence
-                    # depends on that statement standing first, unconditionally.
-                    if _admitted_moment_fails(vectors, centres, indexes, volume, budget):
-                        raise TectonicsError('thermal metric moments violate the exact divergence identity')
-                    decoded.append((volume, centre, tuple(indexes), tuple(signs), tuple(offsets),
-                                    tuple(vectors), tuple(distances)))
+                    decoded.append(_pack_cell(volume, centre, indexes, signs, offsets, vectors, distances,
+                                              py_centres, exact, budget, zero))
                 self._encoded, self._cells, self._incidence = encoded, tuple(decoded), tuple(map(tuple, incidence))
                 self._face_ids, self._budget = tuple(faces), budget
                 self.geometry_id = hashlib.sha256(encoded).hexdigest()
                 # Clear mutable construction containers before releasing work.
-                del faces, centres, normals, incidence, keys, decoded
+                del faces, centres, py_centres, normals, incidence, keys, decoded
                 del indexes, signs, offsets, vectors, distances
                 del normal, centre, vector, offset, distance, volume
                 weakref.finalize(self, retained.close)
@@ -505,13 +545,17 @@ class MimeticGeometry:
             live = retained.enter_context(_ResizableLease(budget, category='mimetic-heat-retained'))
             live.resize(metric_retained+4096)
             with _workspace(budget, metric_scratch, 'mimetic-metric-validation'):
+                lib = selected.library()
+                exact = Q if lib is None else lib.mpq
                 faces, centres, normals = {}, [], []
+                py_centres = None if exact is Q else []
                 for i in range(view.face_count):
-                    _append_compact_face(view, i, faces, centres, normals)
+                    _append_compact_face(view, i, faces, centres, normals, exact=exact, py_centres=py_centres)
                 incidence = [[] for _ in faces]
                 keys, decoded = set(), []
                 for ci in range(view.cell_count):
-                    _append_compact_cell(view, ci, centres, normals, incidence, keys, decoded, budget)
+                    _append_compact_cell(view, ci, centres, normals, incidence, keys, decoded, budget,
+                                         exact=exact, py_centres=py_centres)
                 for fi, linked in enumerate(incidence):
                     if len(linked) not in (1, 2) or (len(linked) == 2 and linked[0][1]+linked[1][1] != 0):
                         raise TectonicsError('thermal face requires one boundary owner or opposite paired owners')
@@ -520,7 +564,7 @@ class MimeticGeometry:
                 self._cells, self._incidence = tuple(decoded), tuple(map(tuple, incidence))
                 self._face_ids, self._budget = tuple(faces), budget
                 self.geometry_id = view.geometry_id
-                del faces, centres, normals, incidence, keys, decoded, linked
+                del faces, centres, py_centres, normals, incidence, keys, decoded, linked
                 weakref.finalize(self, retained.close)
                 committed = True
                 return self
@@ -610,18 +654,25 @@ class PreparedMimeticHeat3D:
                 return
             rows, cols, values, local = [], [], [], []
             patch_roundoff = 0.
+            lib = selected.library()
+            exact = Q if lib is None else lib.mpq
+            zero = exact(0)
+            coerce = (lambda v: v) if lib is None else exact
             with _native_lease(), np.errstate(over='raise', invalid='raise', divide='raise'):
                 for ci, (volume, _, faces, signs, offsets, vectors, distances) in enumerate(geometry._cells):
                     m = len(faces)
                     indices = np.asarray((ci, *(self._nc+f for f in faces)), dtype=int)
                     G = np.zeros((3, m+1))
-                    G[:, 1:] = np.asarray([[float(v/volume) for v in n] for n in vectors]).T
+                    vol_q = coerce(volume)
+                    vecs_q = vectors if lib is None else tuple(tuple(exact(v) for v in n) for n in vectors)
+                    G[:, 1:] = np.asarray([[float(v/vol_q) for v in n] for n in vecs_q]).T
                     # Exact closure makes the cell coefficient identically zero;
                     # do not manufacture a small gradient from summation roundoff.
                     dx = np.asarray([[float(q) for q in x] for x in offsets])
                     S = np.column_stack((-np.ones(m), np.eye(m)))-dx@G
-                    gamma = np.asarray([float(Q(float(conductivity[ci]))*_dot(n, n)/d)
-                                        for n, d in zip(vectors, distances)])
+                    k_q = exact(float(conductivity[ci]))
+                    gamma = np.asarray([float(k_q*_dot(n, n, zero)/coerce(d))
+                                        for n, d in zip(vecs_q, distances)])
                     K = float(volume)*conductivity[ci]*(G.T@G)+S.T@(gamma[:, None]*S)
                     # Derive cell entries from the face block, preserving the
                     # constant nullspace algebraically instead of discarding it.
@@ -886,14 +937,18 @@ class PreparedMimeticHeat3D:
     def _issue(self, old, new, capacity, source, boundary, dt, state_id, raw, faces_absolute,
                iterations, relative, norm, rhs_norm, arithmetic, high_precision, factor_builds, cancel):
         """One oriented transfer per face, exact accounts and the issued result."""
+        lib = selected.library()
+        exact = Q if lib is None else lib.mpq
+        zero = exact(0)
+        dt_q = exact(dt)
         paired = np.zeros(self._nf); pairing_residual = np.zeros(self._nf)
         cell_out = np.zeros(self._nc)
-        exact_cell_out = [Q(0)]*self._nc
+        exact_cell_out = [zero]*self._nc
         exact_face = []
         for fi, rows in enumerate(raw):
             paired[fi] = math.fsum(sign*amount for _, sign, amount in rows)/len(rows)
             pairing_residual[fi] = math.fsum(amount for _, _, amount in rows) if len(rows) == 2 else 0.
-            amount = Q(float(paired[fi]))
+            amount = exact(float(paired[fi]))
             if len(rows) == 1:
                 kind, value = boundary.get(self._geometry._face_ids[fi], ('power', 0.))
                 if kind == 'power':
@@ -903,9 +958,9 @@ class PreparedMimeticHeat3D:
                     # Retain dt*power exactly, even when its binary report
                     # cannot represent that product without rounding.
                     ci, sign, raw_amount = rows[0]
-                    amount = sign*Q(dt)*Q(float(value))
+                    amount = sign*dt_q*exact(float(value))
                     paired[fi] = float(amount)
-                    pairing_residual[fi] = float(Q(raw_amount)-sign*amount)
+                    pairing_residual[fi] = float(exact(raw_amount)-sign*amount)
             exact_face.append(amount)
             for ci, sign, _ in rows:
                 cell_out[ci] += sign*paired[fi]
@@ -924,10 +979,10 @@ class PreparedMimeticHeat3D:
         # Sum the SAME represented face amount exactly on both owners.
         # Summing already-rounded cell totals would reintroduce unpaired
         # energy even though the face exchange itself is shared.
-        exact_source = [Q(dt)*Q(float(s)) for s in source]
+        exact_source = [dt_q*exact(float(s)) for s in source]
         exact_boundary = sum((rows[0][1]*exact_face[i] for i, rows in enumerate(raw)
-                              if len(rows) == 1), Q(0))
-        exact_cell = [Q(float(b))-Q(float(a))+j-s
+                              if len(rows) == 1), zero)
+        exact_cell = [exact(float(b))-exact(float(a))+j-s
                       for a, b, j, s in zip(old, new, exact_cell_out, exact_source)]
         metadata = dict(schema='atlas.mimetic-heat-advance.v1', plan_id=self.plan_id,
             geometry_id=self._geometry.geometry_id, state_id=state_id, duration_s=dt,
@@ -935,7 +990,7 @@ class PreparedMimeticHeat3D:
             arithmetic=arithmetic,
             energy_balance_error_j=balance, energy_balance_relative_residual=abs(balance)/scale,
             exact_cell_storage_residual_j=list(map(_enc, exact_cell)),
-            exact_source_energy_j=_enc(sum(exact_source, Q(0))),
+            exact_source_energy_j=_enc(sum(exact_source, zero)),
             exact_outward_boundary_energy_j=_enc(exact_boundary),
             exact_paired_face_energy_j=list(map(_enc, exact_face)),
             source_energy_j=supplied, outward_boundary_energy_j=boundary_energy,

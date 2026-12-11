@@ -14,6 +14,7 @@ import weakref
 
 import numpy as np
 
+from atlas_tectonics._exact_runtime import selected
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.integration import material as M, support as U
 from atlas_tectonics.integration.geometry import volume as V
@@ -43,15 +44,20 @@ def _q(value):
         raise InventoryRefused('invalid exact inventory rational') from exc
 
 
+_lib = selected.library()
+_MPQ = None if _lib is None else _lib.mpq
+
+
 def _width(value):
     """Input widths without serialising/parsing caller-owned values first."""
-    if type(value) is Q:
+    kind = type(value)
+    if kind is Q or (_MPQ is not None and kind is _MPQ):
         return 64+(abs(value.numerator).bit_length()+value.denominator.bit_length()+7)//8
-    if type(value) is str:
+    if kind is str:
         return 64+len(value)*4
-    if type(value) is dict:
+    if kind is dict:
         return 128+sum(_width(k)+_width(v) for k, v in value.items())
-    if type(value) in (tuple, list):
+    if kind in (tuple, list):
         return 64+sum(_width(v) for v in value)
     return 64
 
