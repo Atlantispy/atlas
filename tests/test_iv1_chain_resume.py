@@ -1751,11 +1751,14 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(json.loads(Path(out4a['journal']).read_bytes())['resume']['rerun_from'], '8-interval-adopt')
 
         # Sub-state B: adopted-interval-0001.json also written before driver noticed
-        j4['steps'] = json.loads(Path(out4a['journal']).read_bytes())['steps'][:7]
-        j4_path.write_bytes((json.dumps(j4, indent=1, sort_keys=True) + '\n').encode('utf-8'))
+        j4b = json.loads(Path(out4a['journal']).read_bytes())
+        j4b['steps'] = j4b['steps'][:7]
+        j4b['status'] = 'STOPPED'
+        j4b['unfinished_step'] = '8-interval-adopt'
+        j4b_path = Path(_write_json(j4_path.with_name('CHAIN-JOURNAL-S4B.json'), j4b)['path'])
         (env3['home'] / 'store' / 'interval-catalog.json.lock').write_bytes(b'')
         _, rc, out4 = _stage_and_run_inprocess(
-            env3, journal_path=j4_path, config_ref=env3['config_ref'], earlier_pkg=env3['pkg'],
+            env3, journal_path=j4b_path, config_ref=env3['config_ref'], earlier_pkg=env3['pkg'],
             earliest_step='8-interval-adopt',
         )
         self.assertEqual(rc, 0, out4)
@@ -3571,13 +3574,15 @@ class ChainRestartTests(unittest.TestCase):
         finally:
             adopted2.write_bytes(adopted2_bytes)
 
-        # 2) Heterogeneous 2-generation PASS journal fails closed in retained_checks() on 2 -> 3 continuation
+        # 2) Same-package 2 -> 3 continuation of a heterogeneous 2-generation PASS journal carries brand and passes
         env_het = _build_home(self.root / 'cont_het', intervals=2)
         rc_h1, _ = _run_chain_inprocess(
             env_het['config_ref'], env_het, env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'},
         )
         self.assertEqual(rc_h1, 1)
         jh1_path = Path(env_het['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        jh1_sha = _sha_file(jh1_path)
+        jh1_exec = json.loads(jh1_path.read_bytes())['pre_checks']['execution_identity']['execution_identity']
         earlier_het = self.root / 'cont_het_old'
         shutil.copytree(env_het['pkg'], earlier_het)
         cfg_h2 = _refresh_delivery_and_config(
@@ -3593,17 +3598,582 @@ class ChainRestartTests(unittest.TestCase):
         )
         self.assertEqual(rc_h2, 0, out_h2)
         self.assertEqual(out_h2['status'], 'PASS')
+        jh2_path = Path(out_h2['journal'])
+        jh2_sha = _sha_file(jh2_path)
 
         cfg_h3 = copy.deepcopy(json.loads(Path(cfg_h2['path']).read_bytes()))
         cfg_h3['intervals'] = 3
         cfg_h3['bookings'] = {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(3)}
         cfg_h3_ref = _write_json(self.root / 'cfg_h3.json', cfg_h3)
         _, rc_h3, out_h3 = self._stage_cont_and_run_inprocess(
-            env_het, journal_path=Path(out_h2['journal']), config_ref=cfg_h3_ref, extend_to=3,
+            env_het, journal_path=jh2_path, config_ref=cfg_h3_ref, extend_to=3,
         )
-        self.assertEqual(rc_h3, 1)
-        self.assertEqual(out_h3['status'], 'STOPPED')
-        self.assertIn('runtime_identity differs from its producer proof', out_h3['stop'])
+        self.assertEqual(rc_h3, 0, out_h3)
+        self.assertEqual(out_h3['status'], 'PASS')
+        j_h3 = json.loads(Path(out_h3['journal']).read_bytes())
+        self.assertEqual(j_h3['not_scientifically_permissible']['reason'], 'carried-from-earlier-run')
+        self.assertEqual(j_h3['retained_checks']['identity'], jh1_exec)
+        self.assertEqual([s['producer_journal_sha256'] for s in j_h3['steps'][:4]], [jh1_sha] * 4)
+        self.assertEqual([s['producer_journal_sha256'] for s in j_h3['steps'][4:12]], [jh2_sha] * 8)
+        self.assertEqual(iv1_chain.complete_adopted_intervals(j_h3['steps']), 4)
+
+    def test_three_generation_heterogeneous_continuation_and_negative_controls(self):
+        # 1) Build 2-generation heterogeneous PASS IV2 run: v1 (0.1.0) Steps 1..8 + v2 (0.2.0) Steps 9..12
+        env = _build_home(self.root / 'het3', intervals=2)
+        rc1, _ = _run_chain_inprocess(
+            env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '9-interval2-producer'},
+        )
+        self.assertEqual(rc1, 1)
+        j1_path = Path(env['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        j1_bytes = j1_path.read_bytes()
+        j1 = json.loads(j1_bytes)
+        j1_sha = _sha_bytes(j1_bytes)
+        exec1 = j1['pre_checks']['execution_identity']['execution_identity']
+
+        pkg_v1 = self.root / 'het3_pkg_v1'
+        shutil.copytree(env['pkg'], pkg_v1)
+        cfg_v2 = _refresh_delivery_and_config(
+            env, version='0.2.0', logic_tag='logic-v2',
+            extra_config={
+                'intervals': 2,
+                'bookings': {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(2)},
+            },
+        )
+        cfg_v2_saved = copy.deepcopy(json.loads(Path(cfg_v2['path']).read_bytes()))
+        _, rc2, out2 = _stage_and_run_inprocess(
+            env, journal_path=j1_path, config_ref=cfg_v2, earlier_pkg=pkg_v1,
+            earliest_step='9-interval2-producer',
+        )
+        self.assertEqual(rc2, 0, out2)
+        self.assertEqual(out2['status'], 'PASS')
+        j2_path = Path(out2['journal'])
+        j2 = json.loads(j2_path.read_bytes())
+        exec2 = j2['pre_checks']['execution_identity']['execution_identity']
+        self.assertNotEqual(exec1, exec2)
+        self.assertEqual([s['producer_journal_sha256'] for s in j2['steps'][:8]], [j1_sha] * 8)
+
+        # Simulate a legacy pre-fix 2-gen journal (without producer_journal_sha256 on reused Steps 1..8)
+        j2_legacy = copy.deepcopy(j2)
+        for s in j2_legacy['steps'][:8]:
+            s.pop('producer_journal_sha256', None)
+        j2_legacy_ref = _write_json(j2_path.with_name('CHAIN-JOURNAL-LEGACY-HET2.json'), j2_legacy)
+        j2_legacy_path = Path(j2_legacy_ref['path'])
+        j2_legacy_sha = j2_legacy_ref['sha256']
+
+        # 2) Continue legacy 2-generation PASS IV2 -> IV3 on v3 (0.3.0): 3-generation lineage v1 -> v2 -> v3
+        pkg_v2 = self.root / 'het3_pkg_v2'
+        shutil.copytree(env['pkg'], pkg_v2)
+        cfg_v3 = _refresh_delivery_and_config(
+            env, version='0.3.0', logic_tag='logic-v3',
+            extra_config={
+                'intervals': 3,
+                'bookings': {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(3)},
+            },
+        )
+        adopted2_sha = _sha_file(env['home'] / 'store' / 'adopted-interval-0002.json')
+        staged3, rc3, out3 = self._stage_cont_and_run_inprocess(
+            env, journal_path=j2_legacy_path, config_ref=cfg_v3, extend_to=3,
+            earlier_pkg=pkg_v2, earliest_step='13-interval3-producer',
+        )
+        self.assertTrue(staged3['ok'], staged3)
+        self.assertEqual(rc3, 0, out3)
+        self.assertEqual(out3['status'], 'PASS')
+        j3_path = Path(out3['journal'])
+        j3 = json.loads(j3_path.read_bytes())
+        j3_sha = _sha_file(j3_path)
+        exec3 = j3['pre_checks']['execution_identity']['execution_identity']
+        self.assertNotIn(exec3, (exec1, exec2))
+        self.assertIn('not_scientifically_permissible', j3)
+        self.assertEqual(j3['not_scientifically_permissible']['reason'], 'resume-across-package-change')
+        self.assertEqual(j3['not_scientifically_permissible']['also'], 'carried-from-earlier-run')
+        self.assertTrue((env['home'] / iv1_chain.BRAND_FILE).is_file())
+        self.assertEqual(j3['resume']['reused'], list(iv1_chain.chain_steps(2)))
+        self.assertEqual([s['reused_from'] for s in j3['steps'][:12]], [j2_legacy_sha] * 12)
+        self.assertEqual([s['producer_journal_sha256'] for s in j3['steps'][:8]], [j1_sha] * 8)
+        self.assertEqual([s['producer_journal_sha256'] for s in j3['steps'][8:12]], [j2_legacy_sha] * 4)
+        self.assertEqual(j3['retained_checks']['identity'], exec1)
+        step13 = j3['steps'][12]
+        self.assertEqual(step13['argv'][step13['argv'].index('--parent-adopted-sha256') + 1], adopted2_sha)
+        iv3_run = json.loads((env['home'] / 'outputs' / 'run-interval-0003' / 'run.json').read_bytes())
+        self.assertEqual(iv3_run['identities']['runtime_identity'], exec3)
+        self.assertEqual(iv1_chain.complete_adopted_intervals(j3['steps']), 4)
+        cat3, _ = _read_real_catalog(env['home'] / 'store' / 'interval-catalog.json')
+        self.assertEqual(len(cat3.entries), 4)
+
+        # 3) Same-package 3 -> 4 continuation on v3 (package_change is None, yet Steps 5 & 9 come from v1 & v2 -> P-6!)
+        cfg_v3_iv4 = copy.deepcopy(json.loads(Path(cfg_v3['path']).read_bytes()))
+        cfg_v3_iv4['intervals'] = 4
+        cfg_v3_iv4['bookings'] = {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(4)}
+        cfg_v3_iv4_ref = _write_json(self.root / 'cfg_v3_iv4.json', cfg_v3_iv4)
+        staged4, rc4, out4 = self._stage_cont_and_run_inprocess(
+            env, journal_path=j3_path, config_ref=cfg_v3_iv4_ref, extend_to=4,
+        )
+        self.assertTrue(staged4['ok'], staged4)
+        self.assertEqual(rc4, 0, out4)
+        self.assertEqual(out4['status'], 'PASS')
+        j4 = json.loads(Path(out4['journal']).read_bytes())
+        self.assertEqual(j4['not_scientifically_permissible']['reason'], 'carried-from-earlier-run')
+        self.assertEqual([s['producer_journal_sha256'] for s in j4['steps'][:8]], [j1_sha] * 8)
+        self.assertEqual([s['producer_journal_sha256'] for s in j4['steps'][8:12]], [j2_legacy_sha] * 4)
+        self.assertEqual([s['producer_journal_sha256'] for s in j4['steps'][12:16]], [j3_sha] * 4)
+        self.assertEqual(j4['retained_checks']['identity'], exec1)
+        self.assertEqual(iv1_chain.complete_adopted_intervals(j4['steps']), 5)
+
+        # 4) MixedRestart.expected_proof resolves 3 distinct generations (v0 origin, v1 prior, v2 current)
+        with _fast_chain_patches(env):
+            cfg_mix_doc = copy.deepcopy(json.loads(Path(cfg_v3['path']).read_bytes()))
+            cfg_mix_doc['intervals'] = 3
+            cfg_mix_doc['resume_from'] = {'path': str(j3_path), 'sha256': j3_sha}
+            cfg_mix_doc['journal_directory'] = str(env['home'] / 'attempts' / 'mix_proof_probe' / 'journal')
+            cfg_mix_ref = _write_json(self.root / 'cfg_mix_probe.json', cfg_mix_doc)
+            loaded_m, sha_m = iv1_chain.load_config(cfg_mix_ref['path'], cfg_mix_ref['sha256'])
+            _, prof_m, sel_m = iv1_chain.load_home_owner(loaded_m)
+            c_m = iv1_chain.Chain(loaded_m, sha_m, cfg_mix_ref['path'], checked_profile=(prof_m, sel_m))
+            mix_obj = iv1_chain.MixedRestart(
+                c_m, env['home'] / 'aside_unused', {}, [], {'path': str(j1_path), 'sha256': j1_sha}, j1,
+            )
+            self.assertEqual(mix_obj.expected_proof('1-root-producer', j3['steps'][0], j3_sha)['execution_identity'], exec1)
+            self.assertEqual(mix_obj.expected_proof('9-interval2-producer', j3['steps'][8], j3_sha)['runtime_identity'], exec2)
+            self.assertEqual(mix_obj.expected_proof('13-interval3-producer', j3['steps'][12], j3_sha)['runtime_identity'], exec3)
+            # Memoization: repeat lookups and retained_checks() copied-entry lookups avoid re-traversing lineage,
+            # while mutated outputs or producer pins are never aliased to a cached entry.
+            reach_calls = 0
+            orig_reachable = c_m._reachable_node
+
+            def _counting_reachable(start_sha, target_sha):
+                nonlocal reach_calls
+                reach_calls += 1
+                return orig_reachable(start_sha, target_sha)
+
+            c_m._reachable_node = _counting_reachable
+            try:
+                self.assertEqual(mix_obj.expected_proof('1-root-producer', j3['steps'][0], j3_sha)['execution_identity'], exec1)
+                self.assertEqual(reach_calls, 0)
+                copied_step1 = copy.deepcopy(j3['steps'][0])
+                copied_step1['reused_from'] = j3_sha
+                copied_step1['producer_journal_sha256'] = j1_sha
+                self.assertEqual(c_m.expected_proof('1-root-producer', copied_step1, j3_sha)['execution_identity'], exec1)
+                self.assertEqual(reach_calls, 0)
+                self.assertEqual(c_m.expected_proof('1-root-producer', copied_step1, j3_sha)['execution_identity'], exec1)
+                self.assertEqual(reach_calls, 0)
+                poisoned_out = copy.deepcopy(copied_step1)
+                first_out_key = next(iter(poisoned_out['outputs']))
+                poisoned_out['outputs'][first_out_key] = '0' * 64
+                with self.assertRaisesRegex(iv1_chain.ChainStop, 'reused outputs differ'):
+                    c_m.expected_proof('1-root-producer', poisoned_out, j3_sha)
+                poisoned_pin = copy.deepcopy(copied_step1)
+                poisoned_pin['producer_journal_sha256'] = j2_legacy_sha
+                with self.assertRaisesRegex(iv1_chain.ChainStop, 'did not produce this step'):
+                    c_m.expected_proof('1-root-producer', poisoned_pin, j3_sha)
+            finally:
+                c_m._reachable_node = orig_reachable
+
+        # 5) Negative controls on 3-gen continuation (all fail closed STOPPED without launching)
+        def _run_direct_cont(source_path, source_sha, tag, *, config_doc=None, issue_doc=None):
+            c_doc = copy.deepcopy(config_doc or cfg_v3_iv4)
+            c_doc['continuation'] = {'source_intervals': 3}
+            c_doc['resume_from'] = {'path': str(source_path), 'sha256': source_sha}
+            c_doc['journal_directory'] = str(env['home'] / 'attempts' / f'neg_{tag}' / 'journal')
+            if issue_doc is not None:
+                i_ref = _write_json(self.root / f'neg_issue_{tag}.json', issue_doc)
+                c_doc['issue_record'] = {**i_ref, 'grid_path': env['config']['issue_record']['grid_path']}
+            c_ref = _write_json(self.root / f'neg_cfg_{tag}.json', c_doc)
+            return _run_chain_inprocess(c_ref, env)
+
+        # 5a) Unknown / malformed / lying producer_journal_sha256 fails closed
+        for label, expected_msg, mutator in (
+            ('unknown_prod', 'not an ancestor', lambda doc: doc['steps'][0].__setitem__('producer_journal_sha256', 'f' * 64)),
+            ('bad_prod_sha', 'invalid producer_journal_sha256', lambda doc: doc['steps'][0].__setitem__('producer_journal_sha256', 'bad-sha')),
+            ('lying_prod', 'did not produce this step', lambda doc: doc['steps'][0].__setitem__('producer_journal_sha256', j2_legacy_sha)),
+            ('prod_without_reused', 'requires a valid reused_from pin', lambda doc: doc['steps'][12].__setitem__('producer_journal_sha256', j3_sha)),
+            ('missing_step_in_prod', 'did not produce this step', lambda doc: doc['steps'][9].__setitem__('producer_journal_sha256', j1_sha)),
+            ('lying_prod_iv2', 'did not produce this step', lambda doc: doc['steps'][8].__setitem__('producer_journal_sha256', j1_sha)),
+        ):
+            j_bad = copy.deepcopy(j3)
+            mutator(j_bad)
+            j_bad_ref = _write_json(j3_path.with_name(f'j_bad_{label}.json'), j_bad)
+            rc_b, out_b = _run_direct_cont(j_bad_ref['path'], j_bad_ref['sha256'], label)
+            self.assertEqual(rc_b, 1, (label, out_b))
+            self.assertEqual(out_b['status'], 'STOPPED', (label, out_b))
+            self.assertIn(expected_msg, out_b['stop'], (label, out_b))
+
+        # 5b) Unbranded heterogeneous lineage (not_scientifically_permissible stripped from J3) fails closed
+        #     under BOTH same-package continuation (v3 -> v3) AND package_change continuation (v3 -> v4)
+        j3_unbranded = copy.deepcopy(j3)
+        j3_unbranded.pop('not_scientifically_permissible', None)
+        j3_unbranded_ref = _write_json(j3_path.with_name('j3_unbranded.json'), j3_unbranded)
+        brand_file = env['home'] / iv1_chain.BRAND_FILE
+        brand_backup = brand_file.read_bytes()
+        try:
+            brand_file.unlink()
+            rc_ub, out_ub = _run_direct_cont(j3_unbranded_ref['path'], j3_unbranded_ref['sha256'], 'unbranded_same')
+            self.assertEqual(rc_ub, 1, out_ub)
+            self.assertEqual(out_ub['status'], 'STOPPED')
+            self.assertIn('unbranded lineage', out_ub['stop'])
+        finally:
+            brand_file.write_bytes(brand_backup)
+
+        # Also test unbranded J3 with package_change v3 -> v4 (must still fail closed even though v4 would brand itself!)
+        pkg_v3 = self.root / 'het3_pkg_v3'
+        shutil.copytree(env['pkg'], pkg_v3)
+        cfg_v4 = _refresh_delivery_and_config(
+            env, version='0.4.0', logic_tag='logic-v4',
+            extra_config={
+                'intervals': 4,
+                'bookings': {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(4)},
+            },
+        )
+        cfg_v4_doc = json.loads(Path(cfg_v4['path']).read_bytes())
+        pc_v4 = chain_restart.prepare_package_change(
+            package_root=env['pkg'],
+            earlier_tree_sha256=j3['pre_checks']['package']['tree_sha256'],
+            earlier_profile=env['profile_ref'],
+            earliest_affected_step='17-interval4-producer',
+            staging_dir=self.root / 'pc_v4',
+            earlier_package_root=pkg_v3,
+            reader_files_only=False,
+        )
+        pc_v4.pop('keeps_measurements', None)
+        pc_v4.pop('keeps_measurements_reason', None)
+        issue_v4 = copy.deepcopy(json.loads(Path(env['issue_ref']['path']).read_bytes()))
+        issue_v4['package_change'] = pc_v4
+        try:
+            brand_file.unlink()
+            rc_ub4, out_ub4 = _run_direct_cont(
+                j3_unbranded_ref['path'], j3_unbranded_ref['sha256'], 'unbranded_v4',
+                config_doc=cfg_v4_doc, issue_doc=issue_v4,
+            )
+            self.assertEqual(rc_ub4, 1, out_ub4)
+            self.assertEqual(out_ub4['status'], 'STOPPED')
+            self.assertIn('unbranded lineage', out_ub4['stop'])
+        finally:
+            brand_file.write_bytes(brand_backup)
+            # Restore pkg_v3 files so remaining checks use v3 consistently
+            shutil.rmtree(env['pkg'])
+            shutil.copytree(pkg_v3, env['pkg'])
+
+        # 5c) Tampered / missing ancestor journal on disk fails closed
+        try:
+            j1_path.write_bytes(b'{"tampered":true}\n')
+            rc_tj, out_tj = _run_direct_cont(j3_path, j3_sha, 'tampered_j1')
+            self.assertEqual(rc_tj, 1, out_tj)
+            self.assertEqual(out_tj['status'], 'STOPPED')
+            self.assertIn('differs from its pin', out_tj['stop'])
+
+            j1_path.unlink()
+            rc_mj, out_mj = _run_direct_cont(j3_path, j3_sha, 'missing_j1')
+            self.assertEqual(rc_mj, 1, out_mj)
+            self.assertEqual(out_mj['status'], 'STOPPED')
+            self.assertIn('missing ancestor journal', out_mj['stop'])
+        finally:
+            j1_path.write_bytes(j1_bytes)
+
+        # 5d) Tampered runtime_identity inside an ancestor receipt (re-pinned in J1 & J2 & J3) fails closed in retained_checks()
+        iv1_runner = env['home'] / 'store' / 'runner-record-interval-0001.json'
+        iv1_orig = iv1_runner.read_bytes()
+        try:
+            bad_rec = json.loads(iv1_orig)
+            bad_rec['runtime_identity'] = exec2
+            bad_rec_raw = json.dumps(bad_rec, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
+            iv1_runner.write_bytes(bad_rec_raw)
+            bad_rec_sha = _sha_bytes(bad_rec_raw)
+            j1_tampered = copy.deepcopy(j1)
+            j1_tampered['steps'][4]['outputs'][str(iv1_runner)] = bad_rec_sha
+            j1_t_ref = _write_json(j1_path.with_name('j1_t_rec.json'), j1_tampered)
+            j2_tampered = copy.deepcopy(j2)
+            j2_tampered['resume']['from'] = j1_t_ref
+            for idx in range(8):
+                j2_tampered['steps'][idx]['reused_from'] = j1_t_ref['sha256']
+                j2_tampered['steps'][idx]['producer_journal_sha256'] = j1_t_ref['sha256']
+            j2_tampered['steps'][4]['outputs'][str(iv1_runner)] = bad_rec_sha
+            j2_t_ref = _write_json(j2_path.with_name('j2_t_rec.json'), j2_tampered)
+            j3_tampered = copy.deepcopy(j3)
+            j3_tampered['resume']['from'] = j2_t_ref
+            for idx in range(8):
+                j3_tampered['steps'][idx]['reused_from'] = j2_t_ref['sha256']
+                j3_tampered['steps'][idx]['producer_journal_sha256'] = j1_t_ref['sha256']
+            for idx in range(8, 12):
+                j3_tampered['steps'][idx]['reused_from'] = j2_t_ref['sha256']
+                j3_tampered['steps'][idx]['producer_journal_sha256'] = j2_t_ref['sha256']
+            j3_tampered['steps'][4]['outputs'][str(iv1_runner)] = bad_rec_sha
+            j3_t_ref = _write_json(j3_path.with_name('j3_t_rec.json'), j3_tampered)
+            rc_tr, out_tr = _run_direct_cont(j3_t_ref['path'], j3_t_ref['sha256'], 'tampered_receipt_id')
+            self.assertEqual(rc_tr, 1, out_tr)
+            self.assertEqual(out_tr['status'], 'STOPPED')
+            self.assertIn('runtime_identity differs from its producer proof', out_tr['stop'])
+        finally:
+            iv1_runner.write_bytes(iv1_orig)
+
+        # 5e) Relative '..' / junction reused_from ancestor paths fail closed (even if p_sha is in lineage),
+        #     while clean external-home ordinary absolute paths are allowed for --target-home continuations
+        rel_j1_ref = {'path': '../' + j1_path.parent.parent.name + '/journal/CHAIN-JOURNAL.json', 'sha256': j1_sha}
+        j2_rel = copy.deepcopy(j2_legacy)
+        j2_rel['resume']['from'] = rel_j1_ref
+        j2_rel_ref = _write_json(j2_path.with_name('j2_relative_dotdot_from.json'), j2_rel)
+        j3_rel = copy.deepcopy(j3)
+        j3_rel['resume']['from'] = j2_rel_ref
+        for idx in range(12):
+            j3_rel['steps'][idx]['reused_from'] = j2_rel_ref['sha256']
+        j3_rel_ref = _write_json(j3_path.with_name('j3_relative_dotdot_from.json'), j3_rel)
+        rc_rel, out_rel = _run_direct_cont(j3_rel_ref['path'], j3_rel_ref['sha256'], 'relative_dotdot_from')
+        self.assertEqual(rc_rel, 1, out_rel)
+        self.assertEqual(out_rel['status'], 'STOPPED', out_rel)
+        self.assertIn('must be absolute', out_rel['stop'], out_rel)
+
+        junc_dir = env['home'] / 'attempts' / 'junc_ancestor'
+        junc_created = False
+        try:
+            if os.name == 'nt':
+                import _winapi
+                _winapi.CreateJunction(str(j1_path.parent), str(junc_dir))
+                junc_created = True
+            else:
+                os.symlink(j1_path.parent, junc_dir)
+                junc_created = True
+            junc_ref = {'path': str(junc_dir / j1_path.name), 'sha256': j1_sha}
+            j2_junc = copy.deepcopy(j2_legacy)
+            j2_junc['resume']['from'] = junc_ref
+            j2_junc_ref = _write_json(j2_path.with_name('j2_junc_from.json'), j2_junc)
+            j3_junc = copy.deepcopy(j3)
+            j3_junc['resume']['from'] = j2_junc_ref
+            for idx in range(12):
+                j3_junc['steps'][idx]['reused_from'] = j2_junc_ref['sha256']
+            j3_junc_ref = _write_json(j3_path.with_name('j3_junc_from.json'), j3_junc)
+            rc_jc, out_jc = _run_direct_cont(j3_junc_ref['path'], j3_junc_ref['sha256'], 'junc_from')
+            self.assertEqual(rc_jc, 1, out_jc)
+            self.assertEqual(out_jc['status'], 'STOPPED')
+            self.assertIn('reparse point' if os.name == 'nt' else 'not regular', out_jc['stop'])
+
+            # Even when j1_sha is already seeded in lineage (via MixedRestart.origin), relative/junction paths fail closed,
+            # whereas a clean absolute external-home ancestor path (as under --target-home) resolves validly.
+            with _fast_chain_patches(env):
+                for label, bad_from, expect_msg in (
+                    ('cached_relative', rel_j1_ref, 'must be absolute'),
+                    ('cached_junction', junc_ref, 'reparse point' if os.name == 'nt' else 'not regular'),
+                ):
+                    j2_c = copy.deepcopy(j2_legacy)
+                    j2_c['resume']['from'] = bad_from
+                    j2_c_ref = _write_json(j2_path.with_name(f'j2_{label}.json'), j2_c)
+                    j3_c = copy.deepcopy(j3)
+                    j3_c['resume']['from'] = j2_c_ref
+                    for idx in range(12):
+                        j3_c['steps'][idx]['reused_from'] = j2_c_ref['sha256']
+                    j3_c_ref = _write_json(j3_path.with_name(f'j3_{label}.json'), j3_c)
+                    c_doc_c = copy.deepcopy(cfg_mix_doc)
+                    c_doc_c['resume_from'] = j3_c_ref
+                    c_doc_c['journal_directory'] = str(env['home'] / 'attempts' / f'neg_{label}' / 'journal')
+                    c_ref_c = _write_json(self.root / f'neg_{label}.json', c_doc_c)
+                    loaded_c, sha_c = iv1_chain.load_config(c_ref_c['path'], c_ref_c['sha256'])
+                    _, prof_c, sel_c = iv1_chain.load_home_owner(loaded_c)
+                    c_obj_c = iv1_chain.Chain(loaded_c, sha_c, c_ref_c['path'], checked_profile=(prof_c, sel_c))
+                    mix_c = iv1_chain.MixedRestart(
+                        c_obj_c, env['home'] / 'aside_unused', {}, [], {'path': str(j1_path), 'sha256': j1_sha}, j1,
+                    )
+                    c_obj_c.mixed_restart = mix_c
+                    with self.assertRaisesRegex(iv1_chain.ChainStop, expect_msg):
+                        mix_c.expected_proof('1-root-producer', j3_c['steps'][0], j3_c_ref['sha256'])
+
+                j1_ext = copy.deepcopy(j1)
+                j1_ext['ext_home'] = True
+                outside_j1_ext = _write_json(self.root / 'outside_j1_ext.json', j1_ext)
+                j2_ext = copy.deepcopy(j2_legacy)
+                j2_ext['resume']['from'] = outside_j1_ext
+                for idx in range(8):
+                    j2_ext['steps'][idx]['reused_from'] = outside_j1_ext['sha256']
+                j2_ext_ref = _write_json(j2_path.with_name('j2_ext_home.json'), j2_ext)
+                j3_ext = copy.deepcopy(j3)
+                j3_ext['resume']['from'] = j2_ext_ref
+                for idx in range(8):
+                    j3_ext['steps'][idx]['reused_from'] = j2_ext_ref['sha256']
+                    j3_ext['steps'][idx]['producer_journal_sha256'] = outside_j1_ext['sha256']
+                for idx in range(8, 12):
+                    j3_ext['steps'][idx]['reused_from'] = j2_ext_ref['sha256']
+                    j3_ext['steps'][idx]['producer_journal_sha256'] = j2_ext_ref['sha256']
+                j3_ext_ref = _write_json(j3_path.with_name('j3_ext_home.json'), j3_ext)
+                c_doc_ext = copy.deepcopy(cfg_mix_doc)
+                c_doc_ext['resume_from'] = j3_ext_ref
+                c_doc_ext['journal_directory'] = str(env['home'] / 'attempts' / 'pos_ext_home' / 'journal')
+                c_ref_ext = _write_json(self.root / 'pos_ext_home.json', c_doc_ext)
+                loaded_ext, sha_ext = iv1_chain.load_config(c_ref_ext['path'], c_ref_ext['sha256'])
+                _, prof_ext, sel_ext = iv1_chain.load_home_owner(loaded_ext)
+                c_obj_ext = iv1_chain.Chain(loaded_ext, sha_ext, c_ref_ext['path'], checked_profile=(prof_ext, sel_ext))
+                mix_ext = iv1_chain.MixedRestart(
+                    c_obj_ext, env['home'] / 'aside_unused', {}, [], {'path': str(j1_path), 'sha256': j1_sha}, j1,
+                )
+                c_obj_ext.mixed_restart = mix_ext
+                self.assertEqual(
+                    mix_ext.expected_proof('1-root-producer', j3_ext['steps'][0], j3_ext_ref['sha256'])['execution_identity'],
+                    exec1,
+                )
+        finally:
+            if junc_created:
+                if os.name == 'nt':
+                    os.rmdir(junc_dir)
+                else:
+                    junc_dir.unlink(missing_ok=True)
+
+        # 5f) Unbranded intermediate J_bridge (v2, steps=[]) bridging J1 (v1) to J2 (v2) refused fail-closed
+        j_bridge = {
+            'schema': iv1_chain.JOURNAL_SCHEMA,
+            'profile_sha256': j2['profile_sha256'],
+            'pre_checks': copy.deepcopy(j2['pre_checks']),
+            'steps': [],
+            'status': 'STOPPED',
+            'resume': {'from': {'path': str(j1_path), 'sha256': j1_sha}, 'reused': []},
+        }
+        j_bridge_ref = _write_json(j2_path.with_name('j_bridge_unbranded.json'), j_bridge)
+        j2_bridged_pinned = copy.deepcopy(j2)
+        j2_bridged_pinned.pop('not_scientifically_permissible', None)
+        j2_bridged_pinned['resume'] = {'from': j_bridge_ref, 'reused': [s['step'] for s in j2_bridged_pinned['steps'][:8]]}
+        for idx in range(8):
+            j2_bridged_pinned['steps'][idx]['reused_from'] = j1_sha
+            j2_bridged_pinned['steps'][idx]['producer_journal_sha256'] = j1_sha
+        j2_bridged_pinned_ref = _write_json(j2_path.with_name('j2_bridged_pinned.json'), j2_bridged_pinned)
+
+        j2_bridged_legacy = copy.deepcopy(j2_bridged_pinned)
+        for idx in range(8):
+            j2_bridged_legacy['steps'][idx].pop('producer_journal_sha256', None)
+        j2_bridged_legacy_ref = _write_json(j2_path.with_name('j2_bridged_legacy.json'), j2_bridged_legacy)
+
+        j_bridge_holding = copy.deepcopy(j_bridge)
+        j_bridge_holding['steps'] = copy.deepcopy(j2['steps'][:8])
+        j_bridge_holding['resume']['reused'] = [s['step'] for s in j_bridge_holding['steps']]
+        j_bridge_holding_ref = _write_json(j2_path.with_name('j_bridge_holding_unbranded.json'), j_bridge_holding)
+        j2_over_unbranded_hop = copy.deepcopy(j2)
+        j2_over_unbranded_hop['resume'] = {
+            'from': j_bridge_holding_ref,
+            'reused': [s['step'] for s in j2_over_unbranded_hop['steps'][:8]],
+        }
+        for idx in range(8):
+            j2_over_unbranded_hop['steps'][idx]['reused_from'] = j_bridge_holding_ref['sha256']
+            j2_over_unbranded_hop['steps'][idx]['producer_journal_sha256'] = j1_sha
+        j2_over_unbranded_hop_ref = _write_json(
+            j2_path.with_name('j2_over_unbranded_hop.json'), j2_over_unbranded_hop,
+        )
+
+        j2_empty_hop = copy.deepcopy(j2)
+        j2_empty_hop['resume'] = {'from': j_bridge_ref, 'reused': [s['step'] for s in j2_empty_hop['steps'][:8]]}
+        for idx in range(8):
+            j2_empty_hop['steps'][idx]['reused_from'] = j_bridge_ref['sha256']
+            j2_empty_hop['steps'][idx]['producer_journal_sha256'] = j1_sha
+        j2_empty_hop_ref = _write_json(j2_path.with_name('j2_empty_hop.json'), j2_empty_hop)
+
+        cfg_v2_cont = copy.deepcopy(cfg_v2_saved)
+        cfg_v2_cont['intervals'] = 3
+        cfg_v2_cont['bookings'] = {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(3)}
+        shutil.rmtree(env['pkg'])
+        shutil.copytree(pkg_v2, env['pkg'])
+        try:
+            brand_file.unlink()
+            for tag, j_ref, expect_msg in (
+                ('bridge_pinned', j2_bridged_pinned_ref, 'unbranded lineage'),
+                ('bridge_legacy', j2_bridged_legacy_ref, 'unbranded lineage'),
+                ('bridge_holding_unbranded', j2_over_unbranded_hop_ref, 'unbranded lineage'),
+                ('bridge_empty_hop', j2_empty_hop_ref, 'lacks step entry'),
+            ):
+                c_b = copy.deepcopy(cfg_v2_cont)
+                c_b['continuation'] = {'source_intervals': 2}
+                c_b['resume_from'] = j_ref
+                c_b['journal_directory'] = str(env['home'] / 'attempts' / f'neg_{tag}' / 'journal')
+                c_b_ref = _write_json(self.root / f'neg_{tag}.json', c_b)
+                rc_br, out_br = _run_chain_inprocess(c_b_ref, env)
+                self.assertEqual(rc_br, 1, (tag, out_br))
+                self.assertEqual(out_br['status'], 'STOPPED', (tag, out_br))
+                self.assertIn(expect_msg, out_br['stop'], (tag, out_br))
+
+            # retained_checks() also fails closed if self.journal holds a prior-package step without a valid brand
+            with _fast_chain_patches(env):
+                c_rc_doc = copy.deepcopy(cfg_v2_cont)
+                c_rc_doc['continuation'] = {'source_intervals': 2}
+                c_rc_doc['resume_from'] = j2_bridged_pinned_ref
+                c_rc_doc['journal_directory'] = str(env['home'] / 'attempts' / 'neg_rc_unbranded' / 'journal')
+                c_rc_ref = _write_json(self.root / 'neg_rc_unbranded.json', c_rc_doc)
+                loaded_rc, sha_rc = iv1_chain.load_config(c_rc_ref['path'], c_rc_ref['sha256'])
+                _, prof_rc, sel_rc = iv1_chain.load_home_owner(loaded_rc)
+                c_rc = iv1_chain.Chain(loaded_rc, sha_rc, c_rc_ref['path'], checked_profile=(prof_rc, sel_rc))
+                c_rc.earlier = j1
+                c_rc.journal['pre_checks'] = copy.deepcopy(j2['pre_checks'])
+                c_rc.journal['steps'] = [copy.deepcopy(j2['steps'][0])]
+                c_rc.journal['steps'][0]['reused_from'] = j1_sha
+                c_rc.journal['steps'][0]['producer_journal_sha256'] = j1_sha
+                c_rc.journal['resume'] = {'from': {'path': str(j1_path), 'sha256': j1_sha}, 'reused': ['1-root-producer']}
+                c_rc._lineage = None
+                with self.assertRaisesRegex(iv1_chain.ChainStop, 'unbranded lineage'):
+                    c_rc.retained_checks()
+        finally:
+            brand_file.write_bytes(brand_backup)
+            shutil.rmtree(env['pkg'])
+            shutil.copytree(pkg_v3, env['pkg'])
+
+        # 5g) Colliding normalized output keys with differing digests fail closed
+        path_a = str(env['home'] / 'outputs' / 'run-root' / 'run.json')
+        path_b = str(env['home'] / 'outputs' / 'run-root') + os.sep + '.' + os.sep + 'run.json'
+        self.assertNotEqual(path_a, path_b)
+        self.assertEqual(iv1_chain._norm_outputs({path_a: 'a' * 64, path_b: 'a' * 64}),
+                         {iv1_chain._norm_path(path_a): 'a' * 64})
+        with self.assertRaisesRegex(iv1_chain.ChainStop, 'colliding normalized path'):
+            iv1_chain._norm_outputs({path_a: 'a' * 64, path_b: 'b' * 64})
+
+        # 5h) Validly readable, branded intermediate journal J2 whose step 5-interval-producer records either
+        #     (a) a differing output digest or (b) a differing producer_journal_sha256 / reused_from origin than
+        #     the offered entry's explicit producer_journal_sha256 must both fail closed.
+        j1_alt = copy.deepcopy(j1)
+        j1_alt['resume'] = {'from': {'path': str(j1_path), 'sha256': j1_sha}, 'reused': []}
+        j1_alt['alt_origin'] = True
+        j1_alt_ref = _write_json(j1_path.with_name('j1_alt_origin.json'), j1_alt)
+        j1_alt_sha = j1_alt_ref['sha256']
+
+        def _offer_mid(tag, j2_doc):
+            j2_m_ref = _write_json(j2_path.with_name(f'j2_{tag}.json'), j2_doc)
+            j3_m = copy.deepcopy(j3)
+            j3_m['resume']['from'] = j2_m_ref
+            for idx in range(12):
+                j3_m['steps'][idx]['reused_from'] = j2_m_ref['sha256']
+            for idx in range(8, 12):
+                j3_m['steps'][idx]['producer_journal_sha256'] = j2_m_ref['sha256']
+            j3_m_ref = _write_json(j3_path.with_name(f'j3_{tag}.json'), j3_m)
+            return _run_direct_cont(j3_m_ref['path'], j3_m_ref['sha256'], tag)
+
+        # (a) Intermediate J2 has differing output digest on 5-interval-producer
+        j2_mid_digest = copy.deepcopy(j2)
+        runner_key = next(k for k in j2_mid_digest['steps'][4]['outputs'] if k.endswith('runner-record-interval-0001.json'))
+        j2_mid_digest['steps'][4]['outputs'][runner_key] = 'a' * 64
+        rc_md, out_md = _offer_mid('mid_diff_digest', j2_mid_digest)
+        self.assertEqual(rc_md, 1, out_md)
+        self.assertEqual(out_md['status'], 'STOPPED', out_md)
+        self.assertIn('5-interval-producer: reused outputs differ', out_md['stop'], out_md)
+
+        # (b1) Intermediate J2 attributes 5-interval-producer to a different reused_from/producer origin (j1_alt)
+        j2_mid_alt = copy.deepcopy(j2)
+        j2_mid_alt['resume'] = {'from': j1_alt_ref, 'reused': [s['step'] for s in j2_mid_alt['steps'][:8]]}
+        j2_mid_alt['steps'][4]['reused_from'] = j1_alt_sha
+        j2_mid_alt['steps'][4]['producer_journal_sha256'] = j1_alt_sha
+        rc_ma, out_ma = _offer_mid('mid_alt_origin', j2_mid_alt)
+        self.assertEqual(rc_ma, 1, out_ma)
+        self.assertEqual(out_ma['status'], 'STOPPED', out_ma)
+        self.assertIn('5-interval-producer: pinned producer journal', out_ma['stop'], out_ma)
+        self.assertIn('did not produce this step', out_ma['stop'], out_ma)
+
+        # (b2) Intermediate J2 has reused_from=j1_sha but explicit producer_journal_sha256=j1_alt_sha
+        j2_mid_pin = copy.deepcopy(j2)
+        j2_mid_pin['resume'] = {'from': j1_alt_ref, 'reused': [s['step'] for s in j2_mid_pin['steps'][:8]]}
+        j2_mid_pin['steps'][4]['reused_from'] = j1_sha
+        j2_mid_pin['steps'][4]['producer_journal_sha256'] = j1_alt_sha
+        rc_mp, out_mp = _offer_mid('mid_pin_mismatch', j2_mid_pin)
+        self.assertEqual(rc_mp, 1, out_mp)
+        self.assertEqual(out_mp['status'], 'STOPPED', out_mp)
+        self.assertIn('5-interval-producer: pinned producer journal', out_mp['stop'], out_mp)
+        self.assertIn('did not produce this step', out_mp['stop'], out_mp)
+
+        # (b3) Intermediate J2 claims native production of 5-interval-producer (omits reused_from/producer_journal_sha256)
+        j2_mid_native = copy.deepcopy(j2)
+        j2_mid_native['steps'][4].pop('reused_from', None)
+        j2_mid_native['steps'][4].pop('producer_journal_sha256', None)
+        rc_mn, out_mn = _offer_mid('mid_native_origin', j2_mid_native)
+        self.assertEqual(rc_mn, 1, out_mn)
+        self.assertEqual(out_mn['status'], 'STOPPED', out_mn)
+        self.assertIn('5-interval-producer: pinned producer journal', out_mn['stop'], out_mn)
+        self.assertIn('did not produce this step', out_mn['stop'], out_mn)
 
 
 

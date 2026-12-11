@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev247 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev247` (`tectonics/pyproject.toml`).
+- #124: multi-generation heterogeneous `PASS` continuation and per-`producer_journal_sha256` lineage validation in `tools/runs/iv1_chain.py`:
+  - Replace the 2-way (`origin` vs current package) lookup in `MixedRestart.expected_proof` and the single-default check in `Chain.retained_checks()` with a shared, per-step-memoized lineage resolver (`Chain.expected_proof`, `Chain._resolve_producer_node`) that resolves every step hop-by-hop through verified `reused_from` and `resume.from` / `resume.mixed.origin` links (carrying output-match, step-presence, explicit `producer_journal_sha256`, and branding checks across every intermediate hop), preserves `producer_journal_sha256` across ordinary `Chain.reuse()` hops (while handling pre-fix journals that recorded only `reused_from`), and routes prior-package interval producers through `P-6` even when `package_change` is `None` (`Chain._step_uses_prior_package`).
+  - Fail closed on missing, relative, reparse-point, or hash-mismatched ancestor journals (while allowing clean ordinary absolute cross-home ancestors for `--target-home`), unknown/malformed/lying `producer_journal_sha256` or `reused_from` pins across any hop, colliding normalized output paths with differing digests, mismatched step outputs at any hop, and unbranded intermediate/holding or heterogeneous lineages (`not_scientifically_permissible`).
+- Tests: update `tests/test_iv1_chain_resume.py` (`test_continuation_negative_controls_and_strict_reuse` same-package 2 -> 3 continuation of a heterogeneous 2-generation `PASS` journal, `test_s3_s4_recovery_and_tamper_refusals` avoiding in-place overwrite of an ancestor journal referenced by `reused_from`) and add `test_three_generation_heterogeneous_continuation_and_negative_controls` (`v1` Steps 1–8 + `v2` Steps 9–12 -> `v3` Steps 13–16 `PASS`, same-package `v3` `3 -> 4`, `MixedRestart.expected_proof` 3-generation lookup, and negative controls).
+
 ## 0.1.0.dev246 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev246`.

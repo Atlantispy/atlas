@@ -716,6 +716,81 @@ def retained_receipt_fields(path, receipt, expected):
     return counts
 
 
+def _has_valid_brand(doc):
+    brand = doc.get('not_scientifically_permissible') if type(doc) is dict else None
+    return (type(brand) is dict and brand.get('brand') == BRAND
+            and type(brand.get('reason')) is str and bool(brand['reason'].strip()))
+
+
+def _norm_outputs(outputs):
+    require(type(outputs) is dict and all(type(k) is str and '\x00' not in k and is_sha(v) for k, v in outputs.items()),
+            'step outputs must map paths to sha256 digests')
+    out = {}
+    for k, v in outputs.items():
+        norm = _norm_path(k)
+        require(norm not in out or out[norm] == v,
+                f'step outputs have colliding normalized path with differing digests: {k}')
+        out[norm] = v
+    return out
+
+
+def _node_identity(node):
+    return (node['package_tree_sha256'], node['profile_sha256'], node['execution_identity'])
+
+
+def _journal_node(path, sha, doc):
+    require(type(doc) is dict and doc.get('schema') in EARLIER_SCHEMAS,
+            f'broken lineage: journal {path} has invalid schema')
+    steps = doc.get('steps')
+    require(type(steps) is list and all(type(s) is dict and type(s.get('step')) is str for s in steps)
+            and len({s['step'] for s in steps}) == len(steps),
+            f'broken lineage: journal {path} lacks a valid steps list')
+    prof = doc.get('profile_sha256')
+    exec_id = member(doc, 'pre_checks', 'execution_identity', 'execution_identity')
+    pkg_tree = member(doc, 'pre_checks', 'package', 'tree_sha256')
+    require(is_sha(prof), f'broken lineage: journal {path} lacks a valid profile_sha256')
+    require(is_sha(exec_id), f'broken lineage: journal {path} lacks a valid execution_identity')
+    require(is_sha(pkg_tree), f'broken lineage: journal {path} lacks a valid package tree_sha256')
+    branded = _has_valid_brand(doc)
+    if 'recorded' in doc or member(doc, 'resume', 'package_change') is not None:
+        require(branded, f'unbranded lineage: {path} lacks valid not_scientifically_permissible brand')
+    return {
+        'sha256': sha,
+        'path': str(path),
+        'doc': doc,
+        'profile_sha256': prof,
+        'execution_identity': exec_id,
+        'package_tree_sha256': pkg_tree,
+        'steps': {s['step']: s for s in steps},
+        'branded': branded,
+    }
+
+
+def _validate_lineage_edge(child, parent):
+    has_reused = (any('reused_from' in s for s in child['steps'].values())
+                  or bool(member(child['doc'], 'resume', 'reused')))
+    pkg_change = member(child['doc'], 'resume', 'package_change') is not None
+    if parent['branded'] or 'recorded' in parent['doc'] or pkg_change or (
+            has_reused and _node_identity(parent) != _node_identity(child)):
+        require(child['branded'],
+                f'unbranded lineage: {child["path"]} lacks not_scientifically_permissible brand')
+
+
+def _require_outputs_match(name, old, step, node):
+    old_out = _norm_outputs(old.get('outputs'))
+    prod_out = _norm_outputs(step.get('outputs'))
+    require(all(old_out.get(path) == pin for path, pin in prod_out.items()),
+            f'{name}: reused outputs differ from producing journal {node["sha256"]}')
+    extra = old_out.keys() - prod_out.keys()
+    if extra:
+        allowed = set()
+        if (node['doc'].get('schema') == CONTINUE_FROM and name == '5-interval-producer') or (
+                type(step.get('check3')) is dict and step['check3'].get('status') == 'INVALID_EVIDENCE'):
+            allowed = {'check3-received.json', 'check3-received-r2.json'}
+        require(all(Path(p).name in allowed for p in extra),
+                f'{name}: reused outputs differ from producing journal {node["sha256"]}')
+
+
 BRAND = 'NOT SCIENTIFICALLY PERMISSIBLE'          # decision 129; banner of reuse-previous-run-identity-r1.md:100-106
 BANNER = ('#'*80 + '\n'
           '#  NOT SCIENTIFICALLY PERMISSIBLE                                              #\n'
@@ -1836,6 +1911,9 @@ class Chain:
         self.earliest_affected_step = None
         self.checkpoint_cost = None
         self.mixed_restart = None
+        self._lineage = None
+        self._verified_edges = set()
+        self._resolved_steps = {}
         self.admission_changes = set()
         self.reused_recorded = []                      # R-3: steps reused as recorded (place 3)
         self.pause_proved, self.brand_checked = False, False   # B-2, B-1
@@ -2533,14 +2611,15 @@ class Chain:
                     return None
             self.stop_reuse(f'{name}: {why}')
             return None
+        from_sha = mixed.origin['sha256'] if deferred else self.journal['resume']['from']['sha256']
+        producer_node = self._resolve_producer_node(name, old, from_sha)
         earlier_dir = Path(mixed.origin['path']).parent if deferred else self.resume_dir
         for suffix in ('stdout', 'stderr') if 'log' not in old else ():    # the adopt acceptance reads its stdout log;
             # o4: an overlap step's log is its wrapper's, in the attempt tree
             shutil.copyfile(earlier_dir/f'{name}.{suffix}.log', self.journal_dir/f'{name}.{suffix}.log')
         entry = copy.deepcopy(old)
-        entry['reused_from'] = mixed.origin['sha256'] if deferred else self.journal['resume']['from']['sha256']
-        if mixed is not None:
-            entry.setdefault('producer_journal_sha256', old.get('reused_from', entry['reused_from']))
+        entry['reused_from'] = from_sha
+        entry['producer_journal_sha256'] = producer_node['sha256']
         if not passed:
             self.reused_recorded.append(name)                     # R-3
         if deferred:
@@ -2818,27 +2897,184 @@ class Chain:
             for label, root in self.trees.items()}
         self.save()
 
+    def _lineage_index(self):
+        if self._lineage is None:
+            self._lineage = {}
+            self._verified_edges = set()
+            self._resolved_steps = {}
+            if self.earlier is not None:
+                from_ref = self.journal['resume']['from']
+                self._lineage[from_ref['sha256']] = _journal_node(from_ref['path'], from_ref['sha256'], self.earlier)
+            if self.mixed_restart is not None:
+                orig_ref = self.mixed_restart.origin
+                if orig_ref['sha256'] not in self._lineage:
+                    self._lineage[orig_ref['sha256']] = _journal_node(
+                        orig_ref['path'], orig_ref['sha256'], self.mixed_restart.original_doc)
+        return self._lineage
+
+    def _load_lineage_ref(self, ref, child_node, label):
+        require(type(ref) is dict and type(ref.get('path')) is str and '\x00' not in ref['path']
+                and is_sha(ref.get('sha256')),
+                f'broken lineage: malformed {label} reference in {child_node["path"]}')
+        p_sha = ref['sha256']
+        path = Path(ref['path'])
+        require(path.is_absolute(), f'broken lineage: {label} journal {path} must be absolute')
+        require(os.path.lexists(path), f'broken lineage: missing ancestor journal {path} ({p_sha})')
+        path = check3_ordinary_file(path)
+        lineage = self._lineage_index()
+        if p_sha in lineage:
+            parent_node = lineage[p_sha]
+            require(same_path(path, parent_node['path']) or sha_file(path) == p_sha,
+                    f'{path} sha256 differs from its pin {p_sha}')
+        else:
+            doc, _ = read_json(path, p_sha)
+            parent_node = _journal_node(path, p_sha, doc)
+            lineage[p_sha] = parent_node
+        edge = (child_node['sha256'], p_sha)
+        if edge not in self._verified_edges:
+            _validate_lineage_edge(child_node, parent_node)
+            self._verified_edges.add(edge)
+        return parent_node
+
+    def _reachable_node(self, start_sha, target_sha):
+        lineage = self._lineage_index()
+        require(start_sha in lineage, f'unknown starting journal in lineage: {start_sha}')
+        pending, seen, index = [start_sha], set(), 0
+        while index < len(pending):
+            cur_sha = pending[index]
+            index += 1
+            if cur_sha in seen:
+                continue
+            seen.add(cur_sha)
+            cur = lineage[cur_sha]
+            if cur_sha == target_sha:
+                return cur
+            resume = cur['doc'].get('resume')
+            if type(resume) is dict:
+                refs = []
+                if 'from' in resume:
+                    refs.append(('resume.from', resume['from']))
+                mixed = resume.get('mixed')
+                if type(mixed) is dict and 'origin' in mixed:
+                    refs.append(('resume.mixed.origin', mixed['origin']))
+                for label, ref in refs:
+                    if ref is not None:
+                        parent = self._load_lineage_ref(ref, cur, label)
+                        if parent['sha256'] not in seen:
+                            pending.append(parent['sha256'])
+        require(False, f'broken lineage: journal {target_sha} is not an ancestor of {start_sha}')
+
+    def _current_identity(self):
+        pre = self.journal['pre_checks']
+        return (pre['package']['tree_sha256'], self.profile_sha, pre['execution_identity']['execution_identity'])
+
+    def _resolve_journal_step(self, lineage, name, start_entry, start_sha):
+        start_node = lineage[start_sha]
+        start_step = start_node['steps'].get(name)
+        require(type(start_step) is dict, f'{name}: source journal {start_sha} lacks step entry')
+        _require_outputs_match(name, start_entry, start_step, start_node)
+        require(start_entry.get('reused_from') == start_step.get('reused_from'),
+                f'{name}: step entry reused_from disagrees with journal {start_sha}')
+        cur_sha, cur_entry = start_sha, start_step
+        seen = {start_sha}
+        holders, explicit_checks = [], []
+        if 'producer_journal_sha256' in start_entry:
+            if 'producer_journal_sha256' in start_step:
+                require(start_entry['producer_journal_sha256'] == start_step['producer_journal_sha256'],
+                        f'{name}: step entry producer_journal_sha256 disagrees with journal {start_sha}')
+            else:
+                explicit_checks.append((start_sha, start_entry['producer_journal_sha256']))
+        while 'reused_from' in cur_entry or 'producer_journal_sha256' in cur_entry:
+            if 'producer_journal_sha256' in cur_entry:
+                require('reused_from' in cur_entry and is_sha(cur_entry['reused_from']),
+                        f'{name}: producer_journal_sha256 requires a valid reused_from pin')
+                prod_pin = cur_entry['producer_journal_sha256']
+                require(is_sha(prod_pin), f'{name}: invalid producer_journal_sha256 {prod_pin!r}')
+                explicit_checks.append((cur_sha, prod_pin))
+            hop_sha = cur_entry['reused_from']
+            require(is_sha(hop_sha), f'{name}: invalid reused_from {hop_sha!r}')
+            require(hop_sha not in seen, f'{name}: cycle in reused_from lineage')
+            seen.add(hop_sha)
+            holders.append(lineage[cur_sha])
+            hop_node = self._reachable_node(cur_sha, hop_sha)
+            hop_step = hop_node['steps'].get(name)
+            require(type(hop_step) is dict, f'{name}: ancestor journal {hop_sha} lacks step entry')
+            _require_outputs_match(name, cur_entry, hop_step, hop_node)
+            cur_sha, cur_entry = hop_sha, hop_step
+        node = lineage[cur_sha]
+        prod_id = _node_identity(node)
+        for holder in holders:
+            if _node_identity(holder) != prod_id:
+                require(holder['branded'],
+                        f'unbranded lineage: {holder["path"]} lacks not_scientifically_permissible brand')
+        for source_sha, pin in explicit_checks:
+            if node['sha256'] != pin:
+                self._reachable_node(source_sha, pin)
+                require(False, f'{name}: pinned producer journal {pin} did not produce this step')
+        return node
+
+    def _resolve_producer_node(self, name, old, from_pin):
+        lineage = self._lineage_index()
+        require(is_sha(from_pin) and from_pin in lineage, f'{name}: unknown resume source journal {from_pin!r}')
+        require(type(old) is dict, f'{name}: step entry must be a dict')
+        norm_outputs = _norm_outputs(old.get('outputs'))
+        reused_from = old.get('reused_from')
+        if 'reused_from' in old:
+            require(is_sha(reused_from), f'{name}: invalid reused_from {reused_from!r}')
+        explicit_pin = old.get('producer_journal_sha256')
+        if 'producer_journal_sha256' in old:
+            require('reused_from' in old, f'{name}: producer_journal_sha256 requires a valid reused_from pin')
+            require(is_sha(explicit_pin), f'{name}: invalid producer_journal_sha256 {explicit_pin!r}')
+        cache_key = (from_pin, name, reused_from, explicit_pin, tuple(sorted(norm_outputs.items())))
+        node = self._resolved_steps.get(cache_key)
+        if node is None:
+            if reused_from == from_pin:
+                # retained_checks() / _step_uses_prior_package() pass the newly copied entry where from_pin == reused_from.
+                hop_node = lineage[from_pin]
+                hop_step = hop_node['steps'].get(name)
+                require(type(hop_step) is dict, f'{name}: ancestor journal {from_pin} lacks step entry')
+                _require_outputs_match(name, old, hop_step, hop_node)
+                require(hop_step.get('reused_from') != from_pin, f'{name}: cycle in reused_from lineage')
+                node = self._resolve_producer_node(name, hop_step, from_pin)
+                if explicit_pin is not None and node['sha256'] != explicit_pin:
+                    self._reachable_node(from_pin, explicit_pin)
+                    require(False, f'{name}: pinned producer journal {explicit_pin} did not produce this step')
+            else:
+                node = self._resolve_journal_step(lineage, name, old, from_pin)
+            self._resolved_steps[cache_key] = node
+        # Guard a same-package continuation whose retained producer identity differs and that brand() never saw.
+        if 'pre_checks' in self.journal and self._current_identity() != _node_identity(node):
+            require(_has_valid_brand(self.journal),
+                    f'unbranded lineage: {self.journal_dir / "CHAIN-JOURNAL.json"} lacks not_scientifically_permissible brand')
+        return node
+
+    def expected_proof(self, name, old, from_pin):
+        node = self._resolve_producer_node(name, old, from_pin)
+        producer, identity = node['profile_sha256'], node['execution_identity']
+        expected = {'producer_identity': producer, 'runtime_identity': identity}
+        if name == '1-root-producer':
+            require(is_sha(identity), 'F2: retained root has no pinned producer execution identity')
+            expected['execution_identity'] = identity
+        return expected
+
+    def _step_uses_prior_package(self, entry):
+        if self.package_change is not None:
+            return True
+        node = self._resolve_producer_node(entry['step'], entry, entry['reused_from'])
+        return _node_identity(node) != self._current_identity()
+
     def retained_checks(self, *, checked_only=False):
-        """F2/F4 on resume, once: the reused steps' retained receipts against this run's probe identity (F2, the
-        interval continues the root's identity) and its current source proof and profile (F4, what each reader
-        compares)."""
+        """F2/F4 on resume, once: the reused steps' retained receipts against their producing journal's identity
+        (F2, the interval continues the root's identity) and profile (F4, what each reader compares)."""
         reused = [step for step in self.journal['steps'] if 'reused_from' in step]
         if not reused:
             return
         identity = self.journal['pre_checks']['execution_identity']['execution_identity']
         mixed = self.mixed_restart
-        producer, runtime = self.profile_sha, identity      # mixed: each step selects its actual producer below
-        if mixed is None and self.package_change is not None:   # P-4: the earlier journal's identity and profile (R-2)
-            runtime, producer = self.package_change['runtime_identity'], self.package_change['earlier_profile']['sha256']
-            identity = runtime
-        default = {'producer_identity': producer, 'runtime_identity': runtime}
-        seen, roots = dict.fromkeys(default, 0), 0
+        seen, roots = {'producer_identity': 0, 'runtime_identity': 0}, 0
         for step in reused:
-            expected = default
-            if mixed is not None:
-                expected = mixed.expected_proof(step['step'], step, step['reused_from'])
+            expected = self.expected_proof(step['step'], step, step['reused_from'])
             if step['step'] == '1-root-producer':
-                expected = dict(expected, execution_identity=expected.get('execution_identity', identity))
                 identity = expected['execution_identity']
             for path, digest in step['outputs'].items():
                 if not path.endswith('.json'):
@@ -3060,11 +3296,11 @@ class Chain:
             checked_path = run_dir/'check3-received-r2.json'      # K1; K5: also a resume of a continuation journal
             if self.continuation is not True and not any(same_path(p, checked_path) for p in entry['outputs']):
                 checked_path = run_dir/'check3-received.json'
-            if 'reused_from' in entry and self.package_change is not None:      # P-6 (decision 300, ruling 7)
+            if 'reused_from' in entry and self._step_uses_prior_package(entry):      # P-6 (decision 300, ruling 7)
                 pin = entry['outputs'].get(str(checked_path))
                 if pin is None:
                     pin = next((sha for p, sha in entry['outputs'].items() if same_path(p, checked_path)), None)
-                require(is_sha(pin), 'package change P-6: the reused step 5 journals no CHECK3 receiving')
+                require(is_sha(pin), f'package change P-6: the reused {step} journals no CHECK3 receiving')
                 checked, checked_sha = read_json(checked_path, pin)
             else:
                 try:
@@ -3808,26 +4044,14 @@ class MixedRestart:
                 or chain.package_change['keeps_heat_faces'],
                 'existing completed-heat folder lacks the reviewed retention binding')
         self.chain, self.aside, self.groups, self.intervals = chain, aside, groups, intervals
-        self.origin, self.original = origin, {step['step']: step for step in original['steps']}
-        self.original_identity = member(original, 'pre_checks', 'execution_identity', 'execution_identity')
+        self.origin, self.original_doc = origin, original
+        self.original = {step['step']: step for step in original['steps']}
         self.checked_receipts = {}
         self.resuming = resuming
         self.trailing = trailing or {'attempt': {}, 'store': []}
 
     def expected_proof(self, name, old, from_pin):
-        c = self.chain
-        pre = c.journal['pre_checks']
-        produced = old.get('producer_journal_sha256', old.get('reused_from', from_pin))
-        if produced == self.origin['sha256']:
-            change = c.package_change
-            producer, identity = change['earlier_profile']['sha256'], self.original_identity
-        else:
-            producer, identity = c.profile_sha, pre['execution_identity']['execution_identity']
-        expected = {'producer_identity': producer, 'runtime_identity': identity}
-        if name == '1-root-producer':
-            require(is_sha(identity), 'F2: retained root has no pinned producer execution identity')
-            expected['execution_identity'] = identity
-        return expected
+        return self.chain.expected_proof(name, old, from_pin)
 
     def receipt_check(self, name, old, from_pin):
         expected = self.expected_proof(name, old, from_pin)
