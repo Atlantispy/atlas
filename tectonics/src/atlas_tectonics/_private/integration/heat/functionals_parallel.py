@@ -149,7 +149,6 @@ from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 from hashlib import sha256
 import json
-import mmap
 import os
 from pathlib import Path
 import pickle
@@ -190,14 +189,11 @@ FACES_VARIABLE = 'ATLAS_HEAT_FACES_DIR'         # U-2: the folder of saved faces
 FACES_SCHEMA = 'atlas.private.heat-saved-faces.r2'
 FACES_CONTRACT = 'atlas.heat-reconstructed-faces-save.v1'     # raised by a change to any saved face's numbers
 RECORD = struct.Struct('>QI')   # a saved record: its length after these 8 bytes, its head's length; head, body, sha256
-_MMAP_PREFIX = 'atlas-heat-'
-_MMAP_ENABLED = True
 
 # The ONE mutable object of this module. It is lower-case, not callable and
 # never rebound; a driver or tool sets the count through configure().
 _state = dict(workers=6, again=None, hold=None, calls=[], fallbacks=[], problems=0, events=[],
-              totals=dict(calls=0, faces=0, collected=0, in_caller=0, fallbacks=0, restarts=0),
-              mmap_seq=0)
+              totals=dict(calls=0, faces=0, collected=0, in_caller=0, fallbacks=0, restarts=0))
 
 
 def configure(*, workers=None):
@@ -601,42 +597,17 @@ def _stream_shared(hello_data, prepared, ladder):
     yield from _shared(prepared, ladder)
 
 
-def _open_shared_mmap(prepared, ladder, budget):
-    """Reserve and map immutable shared frames once in Windows pagefile memory.
+def _book_shared(prepared, ladder, budget):
+    """The parent's booking of the shared frames it queues; a refusal (MemoryLimitError) stops the call.
 
-    Returns (mm, lease, descriptor_msg) or (None, None, None), declining cleanly when
-    optional budget reservation fails so callers stream ``_shared`` lazily instead.
+    Every worker's outbox takes the same frame objects, so one copy is held at most, until the slowest worker
+    has read them: released when every worker is ready. Workers read the frames from their pipes one at a
+    time; a mapped section of all of them stacked on each worker's start peak (aiv343 IV2: 407 of 384 MiB).
     """
-    if sys.platform != 'win32' or not _MMAP_ENABLED:
-        return None, None, None
     size = sum(len(frame) for frame in _shared(prepared, ladder))
-    if size <= 0:
-        return None, None, None
-    lease = budget.try_reserve(size, category='parallel-held-shared-mmap')
-    if not lease.__enter__():
-        lease.__exit__(None, None, None)
-        return None, None, None
-    _state['mmap_seq'] = (_state['mmap_seq'] + 1) & 0xffffffff
-    name = '%s%08x-%08x' % (_MMAP_PREFIX, os.getpid(), _state['mmap_seq'])
-    mm = None
-    try:
-        mm = mmap.mmap(-1, size, tagname=name, access=mmap.ACCESS_WRITE)
-        offset = 0
-        for frame in _shared(prepared, ladder):
-            end = offset + len(frame)
-            mm[offset:end] = frame
-            offset = end
-        if offset != size:
-            raise OSError('shared frame size changed during mapping')
-        return mm, lease, _pack(('shared_mmap', dict(name=name, size=size)))
-    except OSError:
-        if mm is not None:
-            try:
-                mm.close()
-            except OSError:
-                pass
-        lease.__exit__(None, None, None)
-        return None, None, None
+    lease = budget.reserve(size, category='parallel-held-shared-stream')
+    lease.__enter__()
+    return lease
 
 
 def _reused_moment_owner(value, retained_bytes, *, budget, cancel=None):
@@ -1016,6 +987,11 @@ class _Pool:
         self.affinity.clear()
         failures = []
         for worker in self.workers:
+            while True:                   # queued messages go with the worker: their booking is then returned
+                try:
+                    worker.outbox.get_nowait()
+                except queue.Empty:
+                    break
             worker.outbox.put(None)
         deadline = perf_counter()+wait
         for worker in self.workers:
@@ -1337,32 +1313,18 @@ def _take(kernel, facts, body, size, fid, seen, *, budget, cancelled, work, reta
 
 
 def _collect(pool, kernel, prepared, face_ids, order, count, rows, census, done, seen, call, *, budget, cancelled,
-             certification_precisions, work, retain, saved=None):
+             certification_precisions, work, retain, saved=None, shared=None):
     """Hand the faces at the positions ``order`` to ``count`` workers and collect them.
 
     Returns None when every one has been collected, or (position of the face
-    a worker failed on or None, why) when the workers cannot be used.
+    a worker failed on or None, why) when the workers cannot be used. ``shared`` (a list) takes the booking of
+    the queued shared frames; it is released here once every worker is ready, otherwise by the caller after
+    pool.stop() has emptied the outboxes.
     """
     began = perf_counter()
     problem = None if pool.kept else pool.start(count)
     if problem is not None:
         return None, problem
-    mm = mm_lease = None
-
-    def _close_mmap():
-        nonlocal mm, mm_lease
-        if mm is not None:
-            try:
-                mm.close()
-            except OSError:
-                pass
-            mm = None
-        if mm_lease is not None:
-            try:
-                mm_lease.__exit__(None, None, None)
-            finally:
-                mm_lease = None
-
     try:
         hold_active = _state['hold'] is not None
         hello_data = _pack(('call',)) if pool.kept else _hello(kernel, hold=hold_active)
@@ -1373,11 +1335,8 @@ def _collect(pool, kernel, prepared, face_ids, order, count, rows, census, done,
             shared_stream = (hello_data, _pack(('call_reuse', dict(ladder=certification_precisions,
                                                                     context=context, settings=_settings(context)))))
         else:
-            mm, mm_lease, mmap_msg = _open_shared_mmap(prepared, certification_precisions, budget)
-            if mm is not None:
-                shared_stream = (hello_data, mmap_msg)
-            else:
-                shared_stream = _stream_shared(hello_data, prepared, certification_precisions)
+            shared.append(_book_shared(prepared, certification_precisions, budget))
+            shared_stream = _stream_shared(hello_data, prepared, certification_precisions)
         for data in shared_stream:
             kernel.I.check(cancelled)
             METER.tick(budget)
@@ -1462,8 +1421,8 @@ def _collect(pool, kernel, prepared, face_ids, order, count, rows, census, done,
                     return None, problem
                 if call['ready_seconds'] is None:
                     call['ready_seconds'] = round(perf_counter()-began, 3)
-                if mm is not None and all(item.ready for item in pool.workers):
-                    _close_mmap()
+                if shared and all(item.ready for item in pool.workers):
+                    shared.pop().__exit__(None, None, None)
                 if shards is not None:
                     worker.sharding, worker.began = True, perf_counter()
                     worker.outbox.put(_pack(('moments_shard', neumann_ids[slot::len(pool.workers)])))
@@ -1526,7 +1485,7 @@ def _collect(pool, kernel, prepared, face_ids, order, count, rows, census, done,
             value = head = body = detail = data = None
         return None
     finally:
-        _close_mmap()
+        shared_stream = data = None       # a traceback keeps this frame: it must not keep a queued frame
 
 
 def _serial(kernel, prepared, face_ids, order, rows, census, done, moments, *, budget, cancelled,
@@ -1645,35 +1604,40 @@ def reconstruct_faces(kernel, prepared, face_ids, *, budget, cancelled, certific
             failed, pool = (None, 'the call is not metered or has fewer than two workers'), None
             if meter is not None and count >= 2:
                 pool = _kept(meter, kernel, count, call)
+                shared = []
                 try:
-                    failed = _collect(pool, kernel, prepared, face_ids, order, count, rows, census, done, seen, call,
-                                      saved=saved, **arguments)
-                except BaseException:
-                    # Cancellation, a guard, the meter or anything else in this
-                    # process: no worker outlives it, and it is not replaced.
-                    call['release'] = pool.stop(0., quiet=True)
-                    raise
-                finally:
-                    call['seconds'] = round(perf_counter()-began, 3)
-                held = _state['hold']
-                if failed is None and not call['restarted'] and held is not None and held['pool'] is None:
-                    if pool.kept_base is not None and _same_shared_base(pool.kept_base, prepared):
-                        held['base'] = pool.kept_base
-                    else:
-                        held['base_stack'].close()
-                        base = _shared_base(prepared)
-                        base_bytes = _shared_base_bytes(base, kernel)
-                        if _try_retain(held['base_stack'], budget, base_bytes, 'parallel-held-shared-inputs'):
-                            held['base'] = base
+                    try:
+                        failed = _collect(pool, kernel, prepared, face_ids, order, count, rows, census, done, seen, call,
+                                          saved=saved, shared=shared, **arguments)
+                    except BaseException:
+                        # Cancellation, a guard, the meter or anything else in this
+                        # process: no worker outlives it, and it is not replaced.
+                        call['release'] = pool.stop(0., quiet=True)
+                        raise
+                    finally:
+                        call['seconds'] = round(perf_counter()-began, 3)
+                    held = _state['hold']
+                    if failed is None and not call['restarted'] and held is not None and held['pool'] is None:
+                        if pool.kept_base is not None and _same_shared_base(pool.kept_base, prepared):
+                            held['base'] = pool.kept_base
                         else:
-                            del base
-                            held['base'] = None
-                    held['pool'], held['key'] = pool, (kernel, count, meter)    # H4: for the next call of the hold
-                    held['affinity'] = pool.affinity
-                    for worker in pool.workers:
-                        worker.outbox.put(_pack(('idle',)))
-                else:
-                    pool.stop(GRACE_SECONDS if failed is None else 0., quiet=False)
+                            held['base_stack'].close()
+                            base = _shared_base(prepared)
+                            base_bytes = _shared_base_bytes(base, kernel)
+                            if _try_retain(held['base_stack'], budget, base_bytes, 'parallel-held-shared-inputs'):
+                                held['base'] = base
+                            else:
+                                del base
+                                held['base'] = None
+                        held['pool'], held['key'] = pool, (kernel, count, meter)    # H4: for the next call of the hold
+                        held['affinity'] = pool.affinity
+                        for worker in pool.workers:
+                            worker.outbox.put(_pack(('idle',)))
+                    else:
+                        pool.stop(GRACE_SECONDS if failed is None else 0., quiet=False)
+                finally:
+                    for lease in shared:                # after pool.stop(): no outbox holds the frames
+                        lease.__exit__(None, None, None)
             if failed is None:
                 break
             first, why = failed
@@ -2311,11 +2275,17 @@ def assembly_comparison_identity(evidence, build, process_id):
     return policy['comparison_identity'](evidence, context)
 
 
-def _intake_frames(kernel, head, body, read_frame):
-    """The shared inputs of one call, in the order _inputs sends them: points, faces, begin."""
+def _intake_frames(kernel, first, read_frame):
+    """The shared inputs of one call, in the order _inputs sends them: points, faces, begin.
+
+    ``first`` is the [head, body] list of the points frame, emptied here: the caller keeps no copy of its body
+    while the faces are decoded."""
+    head, body = first
+    first.clear()
     if head[0] != 'points':
         raise RuntimeError('Shared inputs out of order')
     shared = pickle.loads(body)
+    body = None
     points, ladder = shared['points'], shared['ladder']
     _set(shared['context'], shared['settings'])
     geometry, records = {}, {}
@@ -2334,49 +2304,9 @@ def _intake_frames(kernel, head, body, read_frame):
     return ladder, prepared, geometry, records
 
 
-def _intake_mmap(kernel, spec):
-    """Read immutable shared inputs from a read-only Windows anonymous mmap mapping."""
-    if (type(spec) is not dict or type(spec.get('name')) is not str or
-            type(spec.get('size')) is not int or spec['size'] < 8):
-        raise RuntimeError('Invalid shared mmap descriptor')
-    size = spec['size']
-    mm = mmap.mmap(-1, size, tagname=spec['name'], access=mmap.ACCESS_READ)
-    views = []
-    try:
-        view = memoryview(mm)
-        try:
-            at = 0
-
-            def read_frame():
-                nonlocal at
-                if at + 8 > size:
-                    raise EOFError('Shared mmap ended')
-                count = struct.unpack_from('>Q', view, at)[0]
-                at += 8
-                if count < 4 or count > size - at:
-                    raise EOFError('Shared mmap ended inside a frame')
-                frame_view = view[at:at+count]
-                views.append(frame_view)
-                at += count
-                frame_head, frame_body = _unpack(frame_view)
-                views.append(frame_body)
-                return frame_head, frame_body
-
-            head, body = read_frame()
-            return _intake_frames(kernel, head, body, read_frame)
-        finally:
-            for exported in reversed(views):
-                exported.release()
-            view.release()
-    finally:
-        mm.close()
-
-
-def _intake(kernel, head, body, stdin):
-    """The shared inputs of one call, from read-only mmap when advertised or from the pipe stream."""
-    if head[0] == 'shared_mmap':
-        return _intake_mmap(kernel, head[1])
-    return _intake_frames(kernel, head, body, lambda: _unpack(_receive(stdin)))
+def _intake(kernel, first, stdin):
+    """The shared inputs of one call, from the pipe stream (``first``: see _intake_frames)."""
+    return _intake_frames(kernel, first, lambda: _unpack(_receive(stdin)))
 
 
 def _worker():
@@ -2404,8 +2334,7 @@ def _worker():
         if hello.get('hold'):
             worker_ledger = WorkBudget(WORKER_LEDGER)
             held_moments = _held_store(worker_ledger)
-        head, body = _unpack(_receive(stdin))
-        ladder, prepared, geometry, records = _intake(kernel, head, body, stdin)
+        ladder, prepared, geometry, records = _intake(kernel, list(_unpack(_receive(stdin))), stdin)
         if held_moments is not None:
             held_base = (prepared['points'], prepared['pool'], geometry, dict(records), prepared['conductivity'])
         head = body = None
@@ -2453,7 +2382,8 @@ def _worker():
                         _clear_held(held_moments)
                         if worker_ledger is not None:
                             held_moments = _held_store(worker_ledger)
-                        ladder, prepared, geometry, records = _intake(kernel, head, body, stdin)
+                        first, head, body = [head, body], None, None
+                        ladder, prepared, geometry, records = _intake(kernel, first, stdin)
                         if held_moments is not None:
                             held_base = (prepared['points'], prepared['pool'], geometry, dict(records),
                                          prepared['conductivity'])

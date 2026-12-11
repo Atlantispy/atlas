@@ -335,7 +335,7 @@ class Meter:
     def _refuse(self, **facts):
         self.refusal = dict(stage=self.stages[-1]['name'], **facts)
         self.failed = True
-        raise self.resources.MemoryLimitError(facts['test'])
+        raise self.resources.MemoryLimitError(_described(self.refusal))
 
     def read(self):
         """Read the process and its workers; check the rise; bring the lease to the reading."""
@@ -443,13 +443,13 @@ class Meter:
             if want != self.lease.count:
                 try:
                     self.lease.resize(want)
-                except self.resources.MemoryLimitError:
+                except self.resources.MemoryLimitError as error:
                     self.refusal = dict(stage=self.stages[-1]['name'],
                         test='measured process memory with its margin against the ledger ceiling',
                         reading_bytes=reading, workers_bytes=workers, target_bytes=target,
                         other_reservations_bytes=self.others, max_bytes=self.budget.max_bytes)
                     self.failed = True
-                    raise
+                    raise self.resources.MemoryLimitError(_described(self.refusal)) from error
             self._note('reserved_peak_bytes', self.others+self.lease.count)
         finally:
             self.reading_now = False
@@ -588,6 +588,12 @@ def _validate_policy(policy):
                                                        and all(type(v) is str for v in policy.worker_peak_key)))):
         raise TypeError('a process meter needs a Policy: non-empty str names, a frozenset of str kept, '
                         'and a tuple of str or None worker_peak_key')
+
+
+def _described(refusal):
+    """A refusal's test and figures as one line: a failed run's record keeps the error's text (aiv343 IV2 kept none)."""
+    return '%s (%s)' % (refusal['test'], ', '.join('%s=%s' % (name, value) for name, value in refusal.items()
+                                                   if name != 'test'))
 
 
 def _refuse_other_domain(budget, policy):

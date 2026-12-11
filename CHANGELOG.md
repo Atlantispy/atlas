@@ -3,6 +3,25 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev233 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev233` and `atlas-shared` to `0.1.31` (both `pyproject.toml`).
+- Heat face workers read the shared inputs from their pipes, one frame at a time, instead of mapping all of them:
+  `_open_shared_mmap` and `_intake_mmap` are removed. A mapped section's pages stayed in each worker's peak working
+  set on top of its decoded inputs; aiv343 IV2's first parallel heat call (126.8 MiB section) reached a 407.2 MiB
+  start peak against the 384 MiB `CHILD_START` allowance, which is unchanged. A worker now drops the points frame
+  once it is decoded, before the faces are read; the points travel in one frame, so it is a worker's largest.
+- The parent books the queued frames once (`_book_shared`, category `parallel-held-shared-stream`; every worker's
+  outbox holds the same frame objects) until every worker is ready. A refused booking now stops the call
+  (`MemoryLimitError`) instead of streaming unbooked. A call that fails returns the booking only after
+  `pool.stop()`, which now empties each worker's outbox. The size pass (every frame pickled once to measure, once
+  to send) was the Windows mapped path's; on other platforms, which streamed without a size pass, it is new.
+  `call_reuse` and kept pools send no shared frames and are unchanged.
+- `atlas_shared.execution.process_meter`: every refusal's `MemoryLimitError` names its figures (`_described`: stage,
+  current, peak and allowed bytes, or the ledger ceiling's figures), so a failed run's record keeps them.
+- `tectonics/tests/integration/test_heat_shared_stream.py`: the booking funded and returned, a refusal raised,
+  `pool.stop()` emptying the outboxes, a cancelled call returning the booking after the stop, and a refusal's text.
+
 ## 0.1.0.dev232 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev232` (`tectonics/pyproject.toml`).
