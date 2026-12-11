@@ -1021,17 +1021,21 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
             record['thermal_aggregation'] = 'exact same-physical-cell volume/moments and internal-facet cancellation'
         if _LIVE_MESH is not None:
             return _LIVE_MESH.own_record(record, budget)
-        encoded = _encode_mesh_record(record)
-        lease = budget.reserve(8192+4*len(encoded), category='differential-thermal-mesh-retained')
-        lease.__enter__()
-        try:
-            result = object.__new__(E.ExteriorMesh)
-            object.__setattr__(result, '_json', encoded); object.__setattr__(result, '_resource', budget)
-            weakref.finalize(result, lease.__exit__, None, None, None)
-            return result
-        except BaseException:
-            lease.__exit__(None, None, None)
-            raise
+        return _owned_mesh(_encode_mesh_record(record), budget)
+
+
+def _owned_mesh(encoded, budget):
+    """The ExteriorMesh of a canonical record, its retained bytes booked for its life."""
+    lease = budget.reserve(8192+4*len(encoded), category='differential-thermal-mesh-retained')
+    lease.__enter__()
+    try:
+        result = object.__new__(E.ExteriorMesh)
+        object.__setattr__(result, '_json', encoded); object.__setattr__(result, '_resource', budget)
+        weakref.finalize(result, lease.__exit__, None, None, None)
+        return result
+    except BaseException:
+        lease.__exit__(None, None, None)
+        raise
 
 
 def build_differential_mesh(funding, bounds, supports, *, endpoint,
@@ -1051,10 +1055,38 @@ def build_differential_mesh(funding, bounds, supports, *, endpoint,
             max_witness_refinements=max_witness_refinements, closed_graph=closed_graph,
             witness_observer=witness_observer, end_geometry_provider=end_geometry_provider,
             parallel=parallel, max_thermal_span_m=max_thermal_span_m, _endpoint_checkpoints=_endpoint_checkpoints)
+        saved = None
+        if end_geometry_provider is None:
+            # #91: a mesh is saved whole as it completes and taken by a later run of the same build (a compact
+            # build saves its record before packing, which then runs on the taken record as on a built one).
+            from atlas_tectonics._private.integration.geometry import mesh_saves
+            saved = mesh_saves.open_save(funding, bounds, lambda: _support_ids(supports),
+                endpoint=endpoint, closed_graph=closed_graph, compact=compact_context is not None,
+                options=dict(max_geometry_volume_error_m3=max_geometry_volume_error_m3, max_leaves=max_leaves,
+                             thermal_subdivisions=thermal_subdivisions, max_witness_refinements=max_witness_refinements,
+                             max_thermal_span_m=max_thermal_span_m))
+        data = None if saved is None else saved.take(budget)
         if compact_context is None:
-            return _build_differential_mesh(funding, bounds, supports, **kwargs)
-        from atlas_tectonics._private.integration.geometry.live_mesh_patch import build
-        return build(_build_differential_mesh, (funding, bounds, supports), kwargs | {'compact': True}, compact_context)
+            if data is not None:
+                return _owned_mesh(data, budget)
+            mesh = _build_differential_mesh(funding, bounds, supports, **kwargs)
+            if saved is not None:
+                saved.save(mesh._json)
+            return mesh
+        from atlas_tectonics._private.integration.geometry.live_mesh_patch import (
+            _record_bytes, build, own_record, support_table)
+        taken = [] if data is None else [data]
+        del data
+
+        def builder(*args, **options):
+            if taken:
+                return own_record(mesh_saves.restored_record(taken.pop(), support_table(supports), budget), budget)
+            held = _build_differential_mesh(*args, **options)
+            if saved is not None:
+                with budget.reserve(_record_bytes(held.value), category='differential-thermal-mesh-save-text'):
+                    saved.save(mesh_saves.encoded_record(held.value))
+            return held
+        return build(builder, (funding, bounds, supports), kwargs | {'compact': True}, compact_context)
     finally:
         if authority is not None:
             authority.release(end_geometry_provider)

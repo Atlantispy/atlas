@@ -3,6 +3,31 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev260 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev260` (no `atlas-shared` change).
+- #91: a native differential thermal mesh (`build_differential_mesh` without a compact context or an endpoint
+  provider: the initial metrics' START mesh) is saved whole as it completes (`mesh_saves`, the mesh's own canonical
+  record through `save_points.atomic_write`) in the heat saves' folder (`ATLAS_HEAT_FACES_DIR`, so a package change
+  keeps or parks it with `keeps_heat_faces`), named by its endpoint, funding, bounds, closure, supports and options.
+  A later run of the same build takes it instead of building it (resume 4 of the live Root to IV1 test rebuilt it
+  in 337 s). An absent file is unfinished work; a committed file that cannot be read or booked, or is empty, stops
+  the run. Per the #91 ruling, the save format's own checks only, no resume-time digest: the record is committed
+  whole by `atomic_write` and taken as written (a compact record is parsed and its supports checked). The key holds each option with its type (the
+  string '1' is not the integer 1, so a warm save never admits what a cold build refuses) and the supports by
+  `_support_ids` in the builder's order (a compact partition's view), asked only when a save folder is set; a
+  compact build makes its support table only on a hit. A build with an `end_geometry_provider` is not saved. Under a process meter the read is one declared step (`METER.burst`)
+  whose closing reading brings the lease to the bytes kept; the parse of a compact record is another. A save reports
+  its write cost (`SP.WriteCost`) and refuses a linked folder ancestor.
+- #91: a compact build (the joined control's END mesh, `live_mesh_patch.build`; 148 s on resume 4) saves its record
+  before packing, its shared supports named by identity (`mesh_saves.encoded_record`), and a later build packs the
+  taken record with this build's supports in place (`restored_record`; a save of other supports refuses). Per-support
+  saves inside a mesh are deferred (support loop about 7% of the IV2 END mesh).
+- Tests: a saved mesh, START or END, native or compact, is taken without a rebuild and equals the built one; another
+  width builds and saves its own; a committed name that is not a readable file, an empty file, and a compact record
+  that does not parse, stops (native bytes are taken as written); a string option is not its typed value; a disk
+  error is reported and the run goes on; under a meter the read is one burst of the file's size; without a folder nothing is saved.
+
 ## 0.1.0.dev259 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev259` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
