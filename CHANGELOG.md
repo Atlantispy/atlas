@@ -11,8 +11,14 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
   through `measure_endpoint(..., _checkpoint=...)`). `build_differential_mesh` takes an optional
   `_endpoint_checkpoints`; the selected fresh joined control forwards its `endpoint_checkpoints` to the END mesh
   (`fresh_joined_control` post-edit `forward-completed-query-owner-to-end-mesh`). A stop inside the mesh build
-  resumes after the last saved measure instead of recomputing every measure. Saves sit in the existing queries
-  family, so `keeps_queries` governs them across a package change. Without a store, nothing changes.
+  resumes after the last committed batch of measures instead of recomputing every measure; a failure exit
+  publishes nothing it still holds, so up to one batch (`HOLD_ENTRIES`/`HOLD_BYTES`/`HOLD_WORK`) is recomputed.
+  Saves sit in the existing queries family and follow its keep rules across a package change. Not covered: the
+  q297 END provider route (its own support cells) and the prepared joined control (migrated restarts). Without a
+  store, nothing changes.
+- `tectonics/tests/integration/test_end_mesh_query_saves.py`: a mesh stopped after its measures committed resumes
+  with a hit and builds the same bytes as an unbroken build; a different width is a different query; the selected
+  joined control forwards its store. The store needs `PYTHONHASHSEED=0`, so an unseeded run re-runs the class seeded.
 
 ## 0.1.0.dev231 - 2026-12-10
 
