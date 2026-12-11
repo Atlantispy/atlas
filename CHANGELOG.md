@@ -25,7 +25,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
   - Add `stage_continuation` and CLI `--extend-to N` (`--bookings-json`) in `tools/runs/chain_restart.py` using cheap
     ordinary-file, non-zero-size, and path existence checks on adopted store records (leaving authoritative hash
     verification to `iv1_chain.py`), preserving stages `0..k` bookings and requiring bookings for `k+1..N`; normalise
-    requiring bookings for `k+1..N`; normalise emitted `continuation: {'source_intervals': k}` templates to `False` in
+    emitted `continuation: {'source_intervals': k}` templates to `False` in
     `stage_restart` so failed IV3 continuations recover directly from their emitted files while legacy `continuation=true`
     remains refused.
   - Add stdlib regression tests in `tests/test_iv1_chain_resume.py` covering `2 -> 3` and `1 -> 2` clean `PASS`
