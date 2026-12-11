@@ -15,7 +15,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
   a disk error is still only noted. Energies are streamed one at a time too.
 - #91 Slice 2 fix: `predictor_saves.take` reads and decodes a saved file as one declared metered step
   (`process_meter.burst`, as `geometry_inventory` does for its single `json.loads`), so the step's closing reading
-  brings the lease to what the process keeps; the text itself is read as a step before it, so its bytes are counted
+  brings the lease to what the process keeps; the text itself is read as a step closed before it begins, so its bytes are counted
   before the parse's step begins, and the heat's guard runs through `json_cost`'s scan. The step is booked from `issuer_resources.json_cost` of the text
   (its decode peak plus its retained parse, about 3.5 times the text; the former 35 times could exceed the whole
   ceiling for a LOW+HIGH file). The second live resume (dev248) stopped in `prepare-issued-metric-low`: after taking
@@ -24,11 +24,13 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - #91 chain check: `iv1_chain.check_pool` accounts faces a resumed heat call took from its save (`saved_faces`).
   The third live resume sealed IV1 (`SEALED_INTERVAL_AWAITING_READER`; LOW taken, 11,386 of 11,486 faces taken
   from the saved faces, 100 computed) and the chain then stopped on "pool collected fewer faces than it was given".
-  A call taken whole from its save must show no worker and nothing collected; otherwise saved and collected faces
-  must add up to the call's faces, and totals are accounted from the calls only when every call was kept.
+  The pool's totals now count `saved_faces` (`functionals_parallel`), so evicted calls stay accounted; an earlier
+  receipt's are summed from its calls only when every call was kept. Every call's faces must be its collected and
+  saved faces (integers), kept calls must agree with the totals, and a call taken whole from its save passes the
+  shared call checks and shows no worker and nothing collected.
 - Tests: the streamed file equals the whole text at chunk sizes 1, 7 and 1 MiB; the guard runs through a save, and
   its refusal, or one inside making the views, stops it with nothing written and nothing left booked; each energy is
-  its own piece; under an open meter a take is one burst that leaves none behind, also when it fails, and a meter
+  its own piece; under an open meter a take is two bursts, one at a time, that leave none behind, also when it fails, and a meter
   that has failed makes a refused booking stop a save.
 
 ## 0.1.0.dev247 - 2026-12-11

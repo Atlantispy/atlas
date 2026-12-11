@@ -145,9 +145,6 @@ class KeepsDefault(unittest.TestCase):
                 chain_restart._parse_keeps({one: [False, None]})
 
 
-if __name__ == '__main__':
-    unittest.main()
-
 
 def saved_call(faces=5, **changes):
     return dict(dict(faces=faces, saved_faces=faces, collected=0, in_caller=0, processes=[], fallback=None,
@@ -159,17 +156,32 @@ class RestoredFaces(unittest.TestCase):
     resume test's first heat call: 11,386 faces saved, none collected)."""
     def pool(self, items, **totals):
         calls = items
-        report = dict(workers=7, totals=dict(dict(TOTALS, calls=len(calls), faces=sum(c['faces'] for c in calls),
-                                                  collected=sum(c['collected'] for c in calls)), **totals),
-                      calls=calls, fallbacks=[], worker_problems=0, worker_events=[])
-        return dict(heat_first_pass=report)
+        counted = dict(TOTALS, calls=len(calls), faces=sum(c['faces'] for c in calls if type(c) is dict),
+                       collected=sum(c['collected'] for c in calls if type(c) is dict))
+        return dict(heat_first_pass=dict(workers=7, totals=dict(counted, **totals), calls=calls, fallbacks=[],
+                                         worker_problems=0, worker_events=[]))
 
     def test_a_call_taken_whole_from_its_save_passes(self):
-        found = iv1_chain.check_pool(self.pool([saved_call()]), None)
-        self.assertIsNone(found['largest_call_all_workers_computed'])
+        for case in (self.pool([saved_call()]),                                   # an earlier receipt: all kept
+                     self.pool([saved_call()], saved_faces=5),
+                     self.pool([saved_call()], calls=20, faces=40, collected=35, saved_faces=5)):   # evicted calls
+            found = iv1_chain.check_pool(case, None)
+            self.assertIsNone(found['largest_call_all_workers_computed'])
 
     def test_saved_faces_that_do_not_account_stop(self):
         for case in (self.pool([saved_call(collected=2)]), self.pool([saved_call(processes=[{}])]),
-                     self.pool([saved_call()], calls=2), self.pool([saved_call(saved_faces='5')])):
-            with self.assertRaises(iv1_chain.ChainStop):
+                     self.pool([saved_call()], calls=2), self.pool([saved_call(saved_faces='5')]),
+                     self.pool([saved_call(saved_faces=-1)]), self.pool([saved_call(saved_faces=True)]),
+                     self.pool([saved_call(saved_faces=6)]), self.pool([saved_call(faces=True)]),
+                     self.pool([saved_call(saved_faces=3)]),                       # 2 faces neither saved nor collected
+                     self.pool([saved_call(strict=False)]), self.pool([saved_call(configured=3)]),
+                     self.pool([saved_call(second_fallback='x')]), self.pool([saved_call(to_reconstruct=0)]),
+                     self.pool([saved_call()], saved_faces=4), self.pool([saved_call()], faces=6, collected=1),
+                     self.pool([saved_call()], calls=20, faces=40, collected=35),  # evicted, saves uncounted
+                     self.pool([saved_call()], calls=0), self.pool([saved_call(), 'call'])):
+            with self.subTest(case=case['heat_first_pass']['calls']), self.assertRaises(iv1_chain.ChainStop):
                 iv1_chain.check_pool(case, None)
+
+
+if __name__ == '__main__':
+    unittest.main()

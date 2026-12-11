@@ -193,7 +193,7 @@ RECORD = struct.Struct('>QI')   # a saved record: its length after these 8 bytes
 # The ONE mutable object of this module. It is lower-case, not callable and
 # never rebound; a driver or tool sets the count through configure().
 _state = dict(workers=6, again=None, hold=None, calls=[], fallbacks=[], problems=0, events=[],
-              totals=dict(calls=0, faces=0, collected=0, in_caller=0, fallbacks=0, restarts=0))
+              totals=dict(calls=0, faces=0, collected=0, in_caller=0, fallbacks=0, restarts=0, saved_faces=0))
 
 
 def configure(*, workers=None):
@@ -1676,7 +1676,7 @@ def reconstruct_faces(kernel, prepared, face_ids, *, budget, cancelled, certific
         totals.update(calls=totals['calls']+1, faces=totals['faces']+call['faces'],
                       collected=totals['collected']+call['collected'], in_caller=totals['in_caller']+call['in_caller'],
                       fallbacks=totals['fallbacks']+(call['fallback'] is not None),
-                      restarts=totals['restarts']+call['restarted'])
+                      restarts=totals['restarts']+call['restarted'], saved_faces=totals['saved_faces']+call['saved_faces'])
         if call['fallback'] is not None and len(_state['fallbacks']) < KEPT_CALLS:
             _state['fallbacks'].append({name: call[name] for name in (
                 'faces', 'to_reconstruct', 'workers', 'collected', 'in_caller', 'fallback', 'failed_face', 'restarted',

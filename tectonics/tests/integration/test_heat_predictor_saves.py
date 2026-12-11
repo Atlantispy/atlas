@@ -107,6 +107,7 @@ class SavePoint(TestCase):
                 entered, burst, guard = [], METER.burst, []
 
                 def counted(budget, count):
+                    self.assertEqual(meter.bursts, [])                          # one step at a time
                     entered.append(count)
                     return burst(budget, count)
                 with mock.patch.object(METER, 'burst', counted):                   # the text, then its parse

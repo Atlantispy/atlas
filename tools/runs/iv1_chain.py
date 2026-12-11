@@ -1631,13 +1631,23 @@ def check_pool(receipt, bound):
     problems = report.get('worker_problems')
     require(type(problems) is int and problems == 0 and report.get('worker_events') == [],
             f'the heat pool records {problems} worker problems, events {report.get("worker_events")}')
-    # #91 Slice 1A: a resumed call takes the faces its save holds (saved_faces) and computes only the rest. Totals do
-    # not carry saved faces, so they are accounted from the calls, which must then all be kept.
-    saved = [call.get('saved_faces', 0) for call in calls]
-    require(all(type(count) is int and count >= 0 for count in saved), 'a heat call lacks its saved face count')
-    require(totals['faces'] == totals['collected'] or (totals['calls'] == len(calls)
-                                                       and totals['faces'] == totals['collected']+sum(saved)),
-            'pool collected fewer faces than it was given')
+    # #91 Slice 1A: a resumed call takes the faces its save holds (saved_faces) and computes only the rest. dev248+
+    # totals count them; an earlier receipt's are accounted from its calls only when every call was kept.
+    require(all(type(call) is dict for call in calls) and totals['calls'] >= len(calls),
+            'pool report calls are not records, or more than its totals count')
+    counts = ('faces', 'collected', 'in_caller', 'saved_faces')
+    require(all(type(call.get(name, 0 if name == 'saved_faces' else None)) is int and call.get(name, 0) >= 0
+                for call in calls for name in counts)
+            and all(call['collected']+call.get('saved_faces', 0) == call['faces'] for call in calls),
+            "a heat call's faces are not its collected and saved faces")
+    kept_all = totals['calls'] == len(calls)
+    saved = totals.get('saved_faces', sum(call.get('saved_faces', 0) for call in calls) if kept_all else 0)
+    require(type(saved) is int and saved >= 0, 'pool totals hold no integer saved face count')
+    require(totals['faces'] == totals['collected']+saved, 'pool collected fewer faces than it was given')
+    require(not kept_all or (sum(call['faces'] for call in calls) == totals['faces']
+                             and sum(call['collected'] for call in calls) == totals['collected']
+                             and sum(call.get('saved_faces', 0) for call in calls) == saved),
+            'pool totals disagree with the calls they count')
     # The caller computes a pooled face only after a fallback or a worker problem (pool r4 :1045, :1054), so with
     # neither allowed none may remain, whether or not every call was kept (only the last 16 are, pool r4 :187).
     require(totals['in_caller'] == 0, 'pool totals show faces computed in the caller')
@@ -1657,17 +1667,19 @@ def check_pool(receipt, bound):
                 'restored_pairs': len(paths)}
     used, worker_faces, largest = [], [], None
     for call in calls:
-        if call.get('saved_faces', 0) == call.get('faces') != 0:
-            # every face of the call came from its save: no worker started, none computed
-            require(call.get('collected') == 0 and call.get('in_caller') == 0 and call.get('processes') == []
-                    and call.get('fallback') is None and call.get('restarted') is False,
-                    'a heat call restored from its save also computed faces')
-            continue
         require(call.get('fallback') is None and call.get('second_fallback') is None and
                 call.get('worker_traceback') is None and call.get('restarted') is False, 'a heat call fell back')
         require(call.get('strict') is True, 'a heat call ran without strict heat workers')
         require(call.get('configured') == workers,    # r38 E-3: one launch, one width
                 f'a heat call ran under {call.get("configured")!r} workers, not the launch\'s {workers}: the pool was set twice')
+        given, wanted = call.get('faces'), call.get('to_reconstruct')
+        require(type(given) is int and type(wanted) is int and 0 < wanted <= given,
+                'a heat call lacks its face and reconstruction counts')
+        if call.get('saved_faces', 0) == given:
+            # every face of the call came from its save: no worker started, none computed
+            require(call['collected'] == 0 and call['in_caller'] == 0 and call.get('processes') == [],
+                    'a heat call restored from its save also computed faces')
+            continue
         processes, count = call.get('processes'), call.get('workers')
         # r6 pools a call with fewer than two workers only with a fallback (pool r4 :1021) and never hands it a
         # small face set (functionals_kernel_owned.py:325-333), so r2's serial-by-design branch is gone. workers(budget, faces) may
@@ -1683,8 +1695,7 @@ def check_pool(receipt, bound):
         # S-6: a cap/integrity test of the pool's own workers, not of how an earlier step ended: it stays stopping.
         require(all(row.get('exit_code') == 0 or (row.get('faces') == 0 and row.get('ended_by_caller') is True)
                     for row in processes), 'a heat worker exited non-zero')
-        require(call.get('in_caller') == 0 and sum(faces) == call.get('collected')
-                and call.get('collected')+call.get('saved_faces', 0) == call.get('faces'),
+        require(call.get('in_caller') == 0 and sum(faces) == call.get('collected'),
                 'the caller computed faces the workers should have')
         check_rows(processes, bound)
         # Refuter F2, tightened by the smoke and pre-review IV1-r3-1: check_rows judges compiled routes only. A worker
@@ -1698,9 +1709,6 @@ def check_pool(receipt, bound):
                     for row in processes if row.get('faces')]
         require(all(type(route) is dict and route.get('route') in ('compiled', 'NOT_OBSERVED') for route in reported),
                 'a heat worker computed faces without reporting the compiled heat route')
-        given, wanted = call.get('faces'), call.get('to_reconstruct')
-        require(type(given) is int and type(wanted) is int and 0 < wanted <= given,
-                'a heat call lacks its face and reconstruction counts')
         unobserved = sum(row['faces'] for row in processes
                          if row.get('faces') and row['candidate_heat_route'].get('route') == 'NOT_OBSERVED')
         require(unobserved <= given - wanted,
@@ -1710,9 +1718,7 @@ def check_pool(receipt, bound):
         worker_faces.append(faces)
         if largest is None or call['collected'] > largest['collected']:
             largest = call
-    if largest is None:
-        # every kept call was restored from its saves: the pool's use cannot be shown by this run
-        require(totals['collected'] == 0, 'a heat call computed faces but none was kept')
+    # every kept call restored from its saves (largest None): this run cannot show how the pool was used
     # TC 23:4x and the R6-1 backstop: every configured worker computed faces in the largest call, where all are
     # ready long before it ends. A run whose heat stayed in the caller has no kept call and stopped above.
     # K8: diagnostic (how the pool was used, not what it computed; a call sized below the setting is lawful): journaled.
