@@ -16,7 +16,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
   Saves sit in the existing queries family and follow its keep rules across a package change. Not covered: the
   q297 END provider route (its own support cells) and the prepared joined control (migrated restarts). Without a
   store, nothing changes.
-- `tectonics/tests/integration/test_end_mesh_query_saves.py`: a mesh stopped after its measures committed resumes
+- `tectonics/tests/integration/test_end_mesh_query_saves.py`: an END mesh (interval-bound support, END bounds) stopped after its measures committed resumes
   with a hit and builds the same bytes as an unbroken build; a different width is a different query; the selected
   joined control forwards its store. The store needs `PYTHONHASHSEED=0`, so an unseeded run re-runs the class seeded.
 
