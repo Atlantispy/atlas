@@ -293,7 +293,8 @@ frame disappears before the returned result graph replaces its entire stack.
         # #91 Slice 2: a restart of this call takes its saved FINISH views (LOW and HIGH, else LOW); FINISH runs live.
         taken = None
         if saves is not None:
-            taken = saves.take('low-high', budget=budget) or saves.take('low', budget=budget)
+            taken = (saves.take('low-high', budget=budget, check=check)
+                     or saves.take('low', budget=budget, check=check))
             if taken is not None:
                 # a pair bypasses the inverse map FINISH's inputs are built with; LOW alone still restores HIGH.
                 # Resume never redoes: committed views the budget refuses stop the heat (MemoryLimitError).

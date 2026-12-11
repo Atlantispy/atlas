@@ -104,7 +104,17 @@ class SavePoint(TestCase):
             meter = METER.open(budget, HEAT)
             self.assertIsNotNone(meter, METER.runtime(budget))
             try:
-                taken = SAVES.open_saves('call-a').take('low', budget=budget)    # one declared step
+                entered, burst, guard = [], METER.burst, []
+
+                def counted(budget, count):
+                    entered.append(count)
+                    return burst(budget, count)
+                with mock.patch.object(METER, 'burst', counted):                   # the text, then its parse
+                    taken = SAVES.open_saves('call-a').take('low', budget=budget, check=lambda: guard.append(1))
+                self.assertEqual(entered[0], SAVES.open_saves('call-a')._path('low').stat().st_size)
+                self.assertEqual(len(entered), 2)
+                self.assertGreater(entered[1], entered[0])
+                self.assertTrue(guard)                                             # the guard ran through the scan
                 self.assertEqual(_exact(taken['low']), _exact(_low()))
                 self.assertEqual(meter.bursts, [])
                 saves = SAVES.open_saves('call-a')

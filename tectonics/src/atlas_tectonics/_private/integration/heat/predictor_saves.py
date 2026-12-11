@@ -49,7 +49,7 @@ class Saves:
     def _path(self, kind):
         return self.folder/f'{self.key}.heat-{kind}.json'
 
-    def take(self, kind, *, budget):
+    def take(self, kind, *, budget, check=None):
         """{name: FINISH view} of a saved predictor set, or None when there is none. A committed file that cannot be
 read, decoded or booked raises (MemoryLimitError, OSError or ValueError): it is never recomputed in its place. The
 caller records the kind in ``taken`` once it keeps the views and skips the stages they replace.
@@ -62,16 +62,21 @@ from issuer_resources.json_cost of the text."""
             SP.plain_path(path, directory=False)
         except FileNotFoundError:                           # no save: unfinished work; any other error stops
             return None
-        with budget.reserve(path.stat().st_size, category='heat-predictor-save-read'):
+        metered = METER.active(budget) is not None
+
+        def step(size, category):
+            return METER.burst(budget, size) if metered else budget.reserve(size, category=category)
+        # The text is read as a declared step too: its closing reading counts it before the parse's step begins.
+        # ``check`` (the heat's guard: it raises, else returns a false value) runs through the scan as its cancel test.
+        with step(path.stat().st_size, 'heat-predictor-save-read'):
             data = path.read_bytes()
-            cost = JSON.json_cost(data)
+            cost = JSON.json_cost(data, check)
             # One json.loads and its decoding, no safe point inside: in a metered heat a declared single step
             # (geometry_inventory's pattern), whose closing reading brings the lease to what the process keeps.
             # The parse holds at most decode_peak_bytes; the decoded views, built while the parse is held, are no
             # larger than it (an integer is no larger than its hex text, a tuple than its list).
             size = cost.decode_peak_bytes+cost.decode_retained_bytes
-            with (METER.burst(budget, size) if METER.active(budget) is not None
-                  else budget.reserve(size, category='heat-predictor-save-decode')):
+            with step(size, 'heat-predictor-save-decode'):
                 found = json.loads(data)
                 data = None
                 if type(found) is not dict or found.get('schema') != SCHEMA:
