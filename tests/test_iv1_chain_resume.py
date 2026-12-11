@@ -1384,6 +1384,7 @@ class ChainRestartTests(unittest.TestCase):
         conn.execute('INSERT INTO measurements VALUES (?,?,?)', ('cell-0', old_id, 'v'))
         conn.commit()
         conn.close()
+        (run_root / 'run.json').write_text('{not json', encoding='utf-8')    # #9642: an unreadable receipt still takes
         rel1 = _write_json(self.root / 'rel_s1_src.json', {
             'schema': 'atlas.chain-release.r1', 'journal_sha256': _sha_file(j_path),
             'ticket': 'T-S1', 'killed_utc': '2026-12-10T20:00:00Z', 'reason': 's1 outside stop',
@@ -1405,6 +1406,7 @@ class ChainRestartTests(unittest.TestCase):
         j_new = json.loads(Path(out['journal']).read_bytes())
         self.assertEqual(j_new['resume']['rerun_from'], '1-root-producer')
         self.assertTrue(j_new['resume']['measurements']['taken'])
+        self.assertEqual(j_new['resume']['partial_unit_ineligible'], 'unreadable producer or guard receipt')
         root_receipt = json.loads((env['home'] / 'outputs' / 'run-root' / 'run.json').read_bytes())
         self.assertEqual(root_receipt['initial_measurement_store']['hits'], 1)
         self.assertEqual(root_receipt['initial_measurement_store']['misses'], 0)
@@ -1462,7 +1464,7 @@ class ChainRestartTests(unittest.TestCase):
 
     def test_heat_kept_queries_dropped_still_asks_the_classifier(self):
         """#91 Slice 2c: with keeps_queries False but keeps_heat_faces True the stopped producer is still
-        classified, and its unreadable receipt moves the earlier heat save aside."""
+        classified (its unreadable receipt is recorded); #9642: the earlier heat save stays in place all the same."""
         env = _build_home(self.root / 'heat_only')
         rc, _ = _run_chain_inprocess(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'})
         self.assertEqual(rc, 1)
@@ -1486,8 +1488,106 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(rc, 0, (staged, out))
         j_new = json.loads(Path(out['journal']).read_bytes())
         self.assertEqual(j_new['resume']['partial_unit_ineligible'], 'unreadable producer or guard receipt')
-        self.assertEqual((env['home'] / 'resume-aside-1' / 'completed-heat' / 'saved.faces').read_text(encoding='utf-8'),
-                         'face-0\n')
+        self.assertTrue((heat_dir / 'saved.faces').read_text(encoding='utf-8').endswith('face-0\n'))   # taken by the resume
+        self.assertFalse((env['home'] / 'resume-aside-1' / 'completed-heat').exists())
+
+    def _same_package_stopped(self, name, *, step='5-interval-producer', earlier_extra=None):
+        """The step failed with an unreadable receipt, a saved query and heat face left; restaged on the same package."""
+        env = _build_home(self.root / name)
+        rc, _ = _run_chain_inprocess(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': step})
+        self.assertEqual(rc, 1)
+        j_path = Path(env['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        if earlier_extra:
+            j_path.write_bytes((json.dumps(dict(json.loads(j_path.read_bytes()), **earlier_extra),
+                                           indent=1, sort_keys=True) + '\n').encode('utf-8'))
+        if step.endswith('-producer'):
+            receipt = env['home'] / 'outputs' / ('run-interval' if 'interval' in step else 'run-root') / 'run.json'
+            receipt.parent.mkdir(parents=True, exist_ok=True)
+            receipt.write_text('{not json', encoding='utf-8')
+        rt_compat = SP.runtime_compat_digest({'versions': {'tag': 'rt-v1'}, 'binaries': {}}, {'seed': 0})
+        if step.endswith('-producer'):          # after a passed producer its queries tree is checked unchanged
+            q_bind, _ = SP.producer_save_key(schema='q.v1', contract='c.v1', runtime_sha256=rt_compat,
+                                             ledger_ancestry=[], request={'cell': 0})
+            (env['home'] / 'queries').mkdir(parents=True, exist_ok=True)
+            q_log = SP.FramedLog(env['home'] / 'queries' / 'shared.queries.log', magic=b'ATEQR01\n',
+                                 commit_magic=b'ATEQCMT\n', max_binding=32768, max_payload=1 << 20).open()
+            q_log.append(q_bind, b'{"ans":42}')
+            q_log.flush()
+            q_log.close()
+        (env['home'] / 'completed-heat').mkdir(parents=True, exist_ok=True)
+        (env['home'] / 'completed-heat' / 'saved.faces').write_text(f'{rt_compat}:face-0\n', encoding='utf-8')
+        with _fast_chain_patches(env):
+            staged = chain_restart.stage_restart(
+                source_journal=j_path, config_template=env['config_ref']['path'], package_root=env['pkg'],
+                earliest_affected_step=step, keeps=None, launch=False)
+        self.assertTrue(staged['ok'], staged)
+        rc, out = _run_chain_inprocess(staged['config'], env)
+        self.assertEqual(rc, 0, out)
+        return env, json.loads(Path(out['journal']).read_bytes())
+
+    def test_unclean_stop_keeps_saves_and_brands(self):
+        """#9642: on the same package an unreadable receipt is recorded, the saves are taken, and the run is branded."""
+        env, j_new = self._same_package_stopped('unclean_keep')
+        self.assertEqual(j_new['resume']['partial_unit_ineligible'], 'unreadable producer or guard receipt')
+        self.assertGreater(j_new.get('kept_query_leftovers', 0), 0)
+        self.assertFalse((env['home'] / 'resume-aside-1' / 'queries').exists())
+        self.assertFalse((env['home'] / 'resume-aside-1' / 'completed-heat').exists())
+        hits = json.loads((env['home'] / 'outputs' / 'run-interval' / 'run.json').read_bytes())['saved_hits']
+        self.assertEqual((hits['queries'], hits['heat_faces']), (1, 1))
+        self.assertIn('query leftovers', j_new['resume']['brand_rule']['taken'])
+        self.assertIn('not_scientifically_permissible', j_new)
+        self.assertTrue((env['home'] / iv1_chain.BRAND_FILE).is_file())
+
+    def test_kept_saves_brand_a_rerun_from_step_1(self):
+        """F-13 gap: saves kept in place are taken by step 5 even when the rerun starts at step 1, so it is branded."""
+        env, j_new = self._same_package_stopped('from_root', step='1-root-producer')
+        self.assertEqual(j_new['resume']['rerun_from'], '1-root-producer')
+        hits = json.loads((env['home'] / 'outputs' / 'run-interval' / 'run.json').read_bytes())['saved_hits']
+        self.assertEqual((hits['queries'], hits['heat_faces']), (1, 1))
+        self.assertIn('not_scientifically_permissible', j_new)
+        self.assertTrue((env['home'] / iv1_chain.BRAND_FILE).is_file())
+
+    def test_heat_left_after_the_last_producer_is_not_taken(self):
+        """With no interval producer still to run, a heat folder left in place is not recorded as taken."""
+        env, j_new = self._same_package_stopped('after_last', step='7-interval-finalise')
+        self.assertEqual(j_new['resume']['rerun_from'], '7-interval-finalise')
+        self.assertTrue((env['home'] / 'completed-heat' / 'saved.faces').is_file())
+        self.assertNotIn('completed-heat', j_new['resume']['brand_rule']['taken'])
+        self.assertNotIn('query leftovers', j_new['resume']['brand_rule']['taken'])
+
+    def test_heat_left_when_every_step_is_reused_is_not_taken(self):
+        """A resume that reuses every step launches none, so its heat folder is not taken."""
+        env = _build_home(self.root / 'all_reused')
+        rc, _ = _run_chain_inprocess(env['config_ref'], env)
+        self.assertEqual(rc, 0)
+        j_path = Path(env['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        j_old = json.loads(j_path.read_bytes())
+        j_old['status'] = 'FAILED'                  # stopped after its last step: a resume reuses all eight
+        j_path.write_bytes((json.dumps(j_old, indent=1, sort_keys=True) + '\n').encode('utf-8'))
+        (env['home'] / 'completed-heat').mkdir(parents=True, exist_ok=True)
+        (env['home'] / 'completed-heat' / 'saved.faces').write_text('face-0\n', encoding='utf-8')
+        with _fast_chain_patches(env):
+            staged = chain_restart.stage_restart(
+                source_journal=j_path, config_template=env['config_ref']['path'], package_root=env['pkg'],
+                earliest_affected_step='8-interval-adopt', keeps=None, launch=False)
+        self.assertTrue(staged['ok'], staged)
+        rc, out = _run_chain_inprocess(staged['config'], env)
+        self.assertEqual(rc, 0, out)
+        j_new = json.loads(Path(out['journal']).read_bytes())
+        self.assertIsNone(j_new['resume'].get('rerun_from'))
+        self.assertNotIn('completed-heat', j_new['resume']['brand_rule']['taken'])
+
+    def test_differing_resume_key_moves_saves_aside(self):
+        """#9642 keeps saves across any stop, but not across a differing resume key: their keys bind no package,
+        profile or environment. (With a passed step a differing key already stops for a person.)"""
+        env, j_new = self._same_package_stopped('key_differs', step='1-root-producer',
+                                                earlier_extra={'post_check_failure': 'bad'})
+        self.assertEqual(j_new['resume']['rerun_from'], '1-root-producer')
+        self.assertNotIn('kept_query_leftovers', j_new)
+        self.assertTrue((env['home'] / 'resume-aside-1' / 'queries' / 'shared.queries.log').is_file())
+        self.assertTrue((env['home'] / 'resume-aside-1' / 'completed-heat' / 'saved.faces').is_file())
+        hits = json.loads((env['home'] / 'outputs' / 'run-interval' / 'run.json').read_bytes())['saved_hits']
+        self.assertEqual((hits['queries'], hits['heat_faces']), (0, 0))
 
     def test_interval_mid_stage_reuse_keeps_true_vs_false_across_version_bump(self):
         env = _build_home(self.root / 'iv_keep')

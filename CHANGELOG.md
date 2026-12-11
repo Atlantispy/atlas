@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev255 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev255` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
+- #91 (ruling #9642): a resume keeps every saved unit however the earlier producer stopped (`tools/runs/iv1_chain.py`):
+  - `partial_stop_reason` is still recorded in the journal (`resume.partial_unit_ineligible`) but no longer drops kept queries, moves the completed heat faces aside or withholds Root's resumed measurements; each saved unit is checked against its own inputs when read.
+  - Queries, heat faces and Root measurements still go aside across a differing resume key or torn output (their keys bind no package, profile or environment), and queries and heat faces on an explicit redo: `keep_query_leftovers` false, or a package change whose record does not keep them.
+  - `brand_resume` counts kept queries and heat faces when an interval producer is still to run, whichever step reruns first (step 5 takes them even after a rerun from step 1); a heat folder left after the last producer, or by a resume that reuses every step, is not recorded as taken.
+  - `tests/test_iv1_chain_resume.py`: an unreadable receipt keeps and brands (step 5, and Root measurements), a rerun from step 1 that takes kept saves is branded, a heat folder left after the last producer or when every step is reused is not counted, and a differing resume key moves them aside.
+
 ## 0.1.0.dev254 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev254` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).

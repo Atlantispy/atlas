@@ -1932,7 +1932,6 @@ class Chain:
                         'steps': [], 'status': 'RUNNING', 'driver_identity': process_identity(os.getpid()),
                         'child_identities': []}                                 # R-1: from the start
         _child_hook[0] = self.note_child
-        self.partial_stop = None
         self.key_differs = False                        # S-1: the resume key differed (stop_reuse from resume_key)
         self.trees = {'attempt': self.attempt, 'store': self.store, 'queries': self.queries}
         self.launched, self.checkpoint, self.earlier, self.reusable = False, None, None, {}
@@ -2329,8 +2328,10 @@ class Chain:
             return
         self.brand_checked = True
         r = self.journal['resume']
-        first = r.get('rerun_from') or ''                 # F-13: a saved result is taken only by the step that reads it
-        reads = first.endswith('-producer') and 'interval' in first
+        # #9642: a save kept in place is taken by any interval producer still to run, even one after the first rerun.
+        first, steps = r.get('rerun_from') or '', chain_steps(self.journal['intervals'])
+        reads = bool(first) and (first not in steps or any(step.endswith('-producer') and 'interval' in step
+                                          for step in steps[steps.index(first):]))   # '': all reused, none runs
         left = ((['query leftovers'] if reads and 'kept_query_leftovers' in self.journal else []) +
                 (['measurements'] if (r.get('measurements') or {}).get('taken') else []) +      # S-1: step 1 only
                 (['completed-heat'] if reads and not self.heat_of_passed_step()                  # item 4
@@ -2523,8 +2524,9 @@ class Chain:
         if name != '1-root-producer' or self.earlier is None:
             return ()
         change = self.package_change
-        why = self.partial_stop or (
-            'the resume key differs' if self.key_differs else
+        # #91 (#9642): how the earlier producer stopped does not decide; each measurement is checked when read.
+        why = (
+            'the resume key differs' if self.key_differs else 'torn output' if self.torn else
             'package change' if change is not None and not change['keeps_measurements'] else
             'capture' if self.config['capture'] else 'open proofs' if self.config.get('open_proofs') else
             'not a diagnostic tree' if not diagnostic_profile(self.profile) else
@@ -2793,15 +2795,18 @@ class Chain:
                            if self.package_change is not None else self.config.get('keep_query_leftovers', True))
                 if keeping or (first == '1-root-producer' and
                         self.config.get('takes_resumed_measurements')):
-                    self.partial_stop = self.partial_stop_reason(first, now or {})
-                    if self.partial_stop:
-                        self.journal['resume']['partial_unit_ineligible'] = self.partial_stop
+                    # #91 (#9642): recorded for the journal only; no saved unit is dropped on it.
+                    why = self.partial_stop_reason(first, now or {})
+                    if why:
+                        self.journal['resume']['partial_unit_ineligible'] = why
             if now is None:
                 require(kept is None, f'{label} tree vanished since the last reused step')
                 continue
             keep_queries_eligible = (
                 label == 'queries' and not final
-                and self.partial_stop in (None, 'producer did not stop cleanly')
+                # #91 (#9642): kept however the producer stopped; each saved query is checked when read. Not across a
+                # changed resume key or torn output: the query keys bind no package, profile or environment.
+                and not self.key_differs and not self.torn
                 # #91 Slice 2c: across a package change its record decides; without one the config (kept unless false)
                 and (self.package_change['keeps_queries'] if self.package_change is not None
                      else self.config.get('keep_query_leftovers', True) is True)
@@ -2859,8 +2864,8 @@ class Chain:
                 require(not found,
                         f'continuation refuses uncheckpointed leftovers in {label}: {sorted(found)[:5]}')
             # Each saved result is verified against its own request and digests when read, so the saves of a
-            # producer that failed are kept as those of one that stopped cleanly are. Any other unclean stop
-            # (a differing key, a torn or unreadable receipt, a guard) still moves them aside.
+            # producer that stopped in any way are kept (#9642). A differing resume key or torn output still moves
+            # them aside.
             if found and keep_queries_eligible:
                 self.journal['kept_query_leftovers'] = sum(len(files) for files in found.values())  # decision 267
                 continue
@@ -2888,7 +2893,7 @@ class Chain:
                 and self.config.get('keep_query_leftovers', True) is not True
                 and not self.heat_of_passed_step()                    # item 4: a passed step's, at a pause
                 or self.package_change is not None and not self.package_change['keeps_heat_faces']
-                or self.partial_stop not in (None, 'producer did not stop cleanly')):
+                or self.key_differs or self.torn):                    # as the queries (#9642)
             require(heat.is_dir() and not any(inside(heat, root) for root in self.trees.values()),
                     f'{heat} is not a folder outside the trees')
             units['completed-heat'] = {'': tree_inventory(heat, hashed=False)[2]}
