@@ -1,0 +1,137 @@
+"""#91 Slice 2b: check_pool accepts a step whose heat calls were all restored from their saved LOW and HIGH views,
+by the kernel's own record (f13_paths[*].predictor_saves.taken), and still stops an empty report without it."""
+import hashlib
+import importlib.util
+import json
+import sys
+import unittest
+from unittest import mock
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'shared'/'src'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tectonics'/'src'))
+from runs import iv1_chain  # noqa: E402
+
+RUNS = Path(__file__).resolve().parents[1]/'tools'/'runs'
+READER = {'__name__': 'r6'}
+exec(compile((RUNS/'check3_receiving_diagnostic_r6.py').read_bytes(), 'r6', 'exec'), READER)
+_spec = importlib.util.spec_from_file_location('heat_predictor_saves_harness', Path(__file__).resolve().parents[1]
+                                               / 'tectonics'/'tests'/'integration'/'test_heat_predictor_saves.py')
+KERNEL = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(KERNEL)
+
+TOTALS = dict(calls=0, faces=0, collected=0, in_caller=0, fallbacks=0, restarts=0)
+
+
+def receipt(*taken, live=False, faces=0):
+    pool = dict(workers=7, totals=dict(TOTALS, faces=faces, collected=faces), calls=[], fallbacks=[],
+                worker_problems=0, worker_events=[])
+    if live:
+        pool['totals']['calls'] = 1
+    paths = [dict(face_rows_reused=0, predictor_saves=dict(taken=list(kinds))) for kinds in taken]
+    return dict(heat_first_pass=pool, **({'f13_paths': paths} if taken else {}))
+
+
+class RestoredPool(unittest.TestCase):
+    def test_every_call_restored_from_its_pair_passes(self):
+        found = iv1_chain.check_pool(receipt(['low-high']), None)
+        self.assertEqual((found['calls_total'], found['restored_pairs']), (0, 1))
+
+    def test_an_empty_report_without_the_record_stops(self):
+        for case in (receipt(), receipt(['low']), receipt([]), receipt(['low-high'], ['low']),
+                     receipt(['low-high'], live=True), receipt(['low-high'], faces=3),
+                     dict(receipt(), nested=dict(f13_paths=[dict(predictor_saves=dict(taken=['low-high']))]))):
+            with self.assertRaises(iv1_chain.ChainStop):
+                iv1_chain.check_pool(case, None)
+
+
+class RestoredAgrees(unittest.TestCase):
+    def test_entries_and_pool_agree_on_whether_heat_ran_live(self):
+        for entries, calls, ok in ((0, 0, True), (2, 2, True), (0, 2, False), (2, 0, False), (None, 2, False),
+                                   ('0', 0, False), (-1, 2, False), (False, 0, False), (0.0, 0, False)):
+            run = lambda: iv1_chain.restored_agrees(dict(result=dict(entries=entries)), dict(calls_total=calls))
+            if ok:
+                run()
+            else:
+                self.assertRaises(iv1_chain.ChainStop, run)
+        for checked, pool in (({}, dict(calls_total=0)), (dict(result=[]), dict(calls_total=0)),
+                              (dict(result=dict(entries=0)), {}), (None, None)):
+            self.assertRaises(iv1_chain.ChainStop, iv1_chain.restored_agrees, checked, pool)
+
+
+class JoinedRestore(unittest.TestCase):
+    """The bounded joined path, through the chain's own consumers: the kernel reopens its committed pair through the
+    real loader (LOW, faces and HIGH not run); one receipt carrying that record goes through check_pool and through
+    receive_check3 (captured pins, a 32-hex nonce, 0.25 s cadence, the guard's binding, the pinned reader r6 bytes),
+    and restored_agrees binds the two. The same pool against a live journal (one entry) stops."""
+
+    def _journal(self, path, rows):
+        data = ''.join(json.dumps(dict(row, sequence=i), sort_keys=True)+'\n' for i, row in enumerate(rows)).encode()
+        path.write_bytes(data)
+        return dict(path=str(path), sha256=hashlib.sha256(data).hexdigest(), records=len(rows), complete=True,
+                    schema=READER['SCHEMA'])
+
+    def _received(self, folder, receipt, entries):
+        def at(n):
+            return dict(monotonic_ns=n, utc=f'2026-12-11T00:00:{n:02d}+00:00')
+        run = folder/f'run-{entries}'
+        run.mkdir()
+        receipt_path = run/'run.json'
+        art = iv1_chain.check3_artifacts(receipt_path)
+        nonce, parent, heat = 'ab'*16, dict(pid=11, created_ticks=12), iv1_chain.CHECK3_PHASES[1]
+        entry = [dict(kind='reconstruction-entry', call=1, minimum_bytes=READER['FLOOR'], passed=True, before=at(2),
+                      physical=dict(counter='psutil.virtual_memory().available', units='bytes',
+                                    value=READER['FLOOR'], time=at(2)),
+                      forward_ledger=dict(counter='actual forward WorkBudget.available_bytes', units='bytes',
+                                          value=READER['FLOOR'], time=at(2)))][:entries]
+        producer = self._journal(art['producer_journal'], [
+            dict(kind='header', schema=READER['SCHEMA'], binding=dict(nonce=nonce, parent=parent), clock=READER['CLOCK']),
+            dict(kind='forward-begin', selected_heat_phases=list(iv1_chain.CHECK3_PHASES), time=at(1)), *entry,
+            dict(kind='phase', name=heat, time=at(3)),
+            dict(kind='phase', name='actual-heat-endpoint-committed', time=at(5)),
+            dict(kind='reread-begin', bracket=1, operation='producer-re-read-after-publication', time=at(6)),
+            dict(kind='reread-end', bracket=1, completed=True, time=at(7)),
+            dict(kind='forward-end', complete=True, calls=entries, time=at(8)),
+            dict(kind='footer', complete=True, time=at(9))])
+        samples = self._journal(art['sample_journal'], [
+            dict(kind='header', schema=READER['SCHEMA'], clock=READER['CLOCK'], binding=dict(
+                nonce=nonce, configured_interval_seconds=.25, membership='same Windows job exact member handles; '
+                'guardian excluded', metric='RESOURCE_DIAGNOSTICS.sample_job.process_tree_rss_bytes')),
+            dict(kind='job-sample', sample=1, before_ns=3, after_ns=4, process_count=1, process_tree_rss_bytes=9,
+                 members=[dict(parent, rss_bytes=9)]),
+            dict(kind='footer', complete=True, time=at(10))])
+        guard = dict(schema='atlas.private.continuation-guard.r3', nonce=nonce, parent=parent, guardian=dict(pid=10),
+                     limits={}, ownership={}, status='STOPPED', workload_exit_confirmed=True, workload_exit_code=0,
+                     cleanup=dict(remaining=[], action_errors=[]), check3_samples=samples, samples=1,
+                     sample_interval=.25)
+        art['guard'].write_text(json.dumps(guard), encoding='utf-8')
+        receipt = dict(receipt, identities=dict(producer_identity='p'*64, runtime_identity='x'),
+                       supervisor=dict(receipt=str(art['guard']), pid=10, limits={}, ownership={}),
+                       check3_producer=producer)
+        receipt_path.write_text(json.dumps(receipt), encoding='utf-8')
+        captured = {str(f): hashlib.sha256(f.read_bytes()).hexdigest() for f in (receipt_path, *art.values())}
+        binding = dict(reader=dict(path=str(RUNS/'check3_receiving_diagnostic_r6.py'), sha256=iv1_chain.CHECK3_READER_SHA),
+                       heat_phases=list(iv1_chain.CHECK3_PHASES), clock=iv1_chain.CHECK3_CLOCK)
+        # guard_within_receipt compares resource limits through the package's machine modules: not this boundary
+        with mock.patch.object(iv1_chain, 'guard_within_receipt', lambda *_: None):
+            return receipt, iv1_chain.receive_check3({}, binding, 'p'*64, receipt_path, receipt, captured,
+                                                     execution_identity='x')
+
+    def test_a_restored_step_passes_both_consumers(self):
+        kernel = KERNEL.KernelResume()
+        with KERNEL._folder() as folder:
+            kernel._run(KERNEL.SAVES.open_saves('call-a'))         # the pair is committed; then the restart
+            saves = KERNEL.SAVES.open_saves('call-a')
+            calls, _ = kernel._run(saves)
+            self.assertEqual((calls['low'], calls['reconstruct'], calls['high']), (0, 0, 0))
+            restored = dict(receipt(), f13_paths=[dict(predictor_saves=saves.record())])
+            received, checked = self._received(folder, restored, 0)
+            pool = iv1_chain.check_pool(received, None)
+            iv1_chain.restored_agrees(checked, pool)
+            self.assertEqual((checked['result']['entries'], pool['calls_total']), (0, 0))
+            _, live = self._received(folder, restored, 1)
+            self.assertRaises(iv1_chain.ChainStop, iv1_chain.restored_agrees, live, pool)
+
+if __name__ == '__main__':
+    unittest.main()

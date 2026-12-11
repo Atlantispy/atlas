@@ -3,6 +3,37 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev238 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev238` (`tectonics/pyproject.toml`).
+- #91 Slice 2b, a save game (rulings of 11 Dec): a restart of a heat call takes its saved LOW and HIGH pair
+  first (else LOW) from the save folder the restart selected, so a call whose pair was committed runs only FINISH and
+  what follows it. `predictor_saves.open_saves(identity)` names a save by its call identity alone (no execution,
+  runtime or hash-seed key: the saved views are exact), and a save is plain JSON
+  written whole (`atomic_write`) and read back as it is, with no sha256 recomputed on load (schema r4). Nothing
+  checks that a save "belongs to this run".
+- Resume reopens the selected save and reuses its completed work: nothing parks or recomputes the saved predictors
+  because the package changed (no new keep and no aside step). An absent save is unfinished work; a committed save
+  that cannot be read, decoded or held within the budget stops the heat (recoverable, the file stays) instead of
+  being recomputed in its place.
+- `iv1_chain.check_pool` keeps its proof for every live pool call. A step with no live pool call passes only when its
+  pool totals are all zero and every entry of the receipt's own `f13_paths` (one per forward advance, written by the
+  guard) shows `predictor_saves.taken == ['low-high']`; an empty pool report without that record still stops (R6-1).
+  Nothing is recomputed, re-hashed or logged twice.
+- CHECK3 reader r6 (`tools/runs/check3_receiving_diagnostic_r6.py`) = r5 accepting a forward window with no
+  reconstruction entry; `CHECK3_READER_SHA` now pins r6 (templates repin, as on any package change). `producer_checks`
+  requires the reader's entry count (`checked['result']['entries']`) and the pool to agree: zero entries only with
+  zero live pool calls (`restored_agrees`, which stops on any count that is not a non-negative int).
+- Tests: `tests/test_check_pool_restored.py` (a restored step passes; no record, LOW only, an empty record, one call not
+  restored, a live-call count without its call, nonzero faces, or a record outside the receipt's own field stops; `restored_agrees` on matching, mismatched and malformed counts;
+  and the bounded joined restore: the kernel reopens its committed pair through the real loader (LOW,
+  faces and HIGH not run), and one receipt carrying that record passes `check_pool` and `receive_check3` (captured
+  pins, 32-hex nonce, 0.25 s cadence, pinned r6 bytes; only the machine-limit comparison is stubbed), bound by
+  `restored_agrees`, while a live journal against that pool stops); `test_heat_predictor_saves.py` (a damaged,
+  misshapen or unbookable committed save stops and stays;
+  after a stop in HIGH, the second resume takes the pair: LOW 0, faces 0, HIGH 0,
+  FINISH 1).
+
 ## 0.1.0.dev237 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev237` (`tectonics/pyproject.toml`).

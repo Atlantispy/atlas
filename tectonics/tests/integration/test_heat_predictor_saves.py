@@ -2,8 +2,8 @@
 
 The save point on its own (a hit gives the same bytes, a torn file or another call's file is a miss), then the
 kernel's own control flow (_run) with its stages replaced by counters: a stop after LOW resumes without LOW, a
-stop after HIGH resumes without LOW (the saved pair is written, not yet read), and FINISH sees the same exact numbers as the unbroken call. A file of
-another build, damaged, of the wrong shape or that the budget cannot hold is a miss.
+stop after HIGH resumes without LOW or HIGH, and FINISH sees the same exact numbers as the unbroken call. A committed
+file that is damaged, of the wrong shape or that the budget cannot hold stops the heat; it is never redone.
 """
 from contextlib import contextmanager
 from fractions import Fraction as Q
@@ -54,60 +54,57 @@ def _folder():
 class SavePoint(TestCase):
     def test_a_hit_returns_what_was_saved(self):
         with _folder():
-            saves = SAVES.open_saves('call-a', 'build-a')
+            saves = SAVES.open_saves('call-a')
             views = dict(low=_low(), high=_high())
             del views['high']['energy']
             saves.save('low-high', views, budget=WorkBudget(64 << 20))
             data = saves._path('low-high').read_bytes()
-            taken = SAVES.open_saves('call-a', 'build-a').take('low-high', budget=WorkBudget(64 << 20))
+            taken = SAVES.open_saves('call-a').take('low-high', budget=WorkBudget(64 << 20))
             self.assertEqual({n: _exact(v) for n, v in taken.items()}, {n: _exact(v) for n, v in views.items()})
-            again = SAVES.open_saves('call-a', 'build-a')
+            again = SAVES.open_saves('call-a')
             again.save('low-high', taken, budget=WorkBudget(64 << 20))
             self.assertEqual(again._path('low-high').read_bytes(), data)
 
-    def test_a_torn_file_or_another_call_is_a_miss(self):
+    def test_another_call_is_unfinished_and_a_committed_file_that_does_not_read_stops(self):
         with _folder():
-            saves = SAVES.open_saves('call-a', 'build-a')
+            saves = SAVES.open_saves('call-a')
             saves.save('low', dict(low=_low()), budget=WorkBudget(64 << 20))
-            self.assertIsNone(SAVES.open_saves('call-b', 'build-a').take('low', budget=WorkBudget(64 << 20)))
+            self.assertIsNone(SAVES.open_saves('call-b').take('low', budget=WorkBudget(64 << 20)))   # no file: compute
             path = saves._path('low')
             path.write_bytes(path.read_bytes()[:-20])
-            reader = SAVES.open_saves('call-a', 'build-a')
-            self.assertIsNone(reader.take('low', budget=WorkBudget(64 << 20)))
-            self.assertIn('not taken', reader.notes[0])
-            path.write_bytes(b'{}')                                     # a file of no call or kind
-            self.assertIsNone(reader.take('low', budget=WorkBudget(64 << 20)))
+            with self.assertRaises(ValueError):
+                SAVES.open_saves('call-a').take('low', budget=WorkBudget(64 << 20))
+            self.assertTrue(path.is_file())                             # the save stays for the next resume
 
-    def test_another_build_bad_content_or_no_room_is_a_miss(self):
+    def test_bad_content_or_no_room_stops(self):
         with _folder():
-            SAVES.open_saves('call-a', 'build-a').save('low', dict(low=_low()), budget=WorkBudget(64 << 20))
-            self.assertIsNone(SAVES.open_saves('call-a', 'build-b').take('low', budget=WorkBudget(64 << 20)))
-            saves = SAVES.open_saves('call-a', 'build-a')
-            self.assertIsNone(saves.take('low', budget=WorkBudget(16)))        # the read booking is refused
-            head = dict(schema=SAVES.SCHEMA, key=saves.key, kind='low', binding=saves.binding)
+            SAVES.open_saves('call-a').save('low', dict(low=_low()), budget=WorkBudget(64 << 20))
+            saves = SAVES.open_saves('call-a')
+            with self.assertRaises(MemoryLimitError):                   # the read booking is refused
+                saves.take('low', budget=WorkBudget(16))
             no_energy = DOOR._view(_low(), False)
             zero = DOOR._view(_low(), True)
             zero['energy'][0] = ['1', '0']
-            flipped = bytearray(saves._path('low').read_bytes())
-            flipped[-40] ^= 1                                                   # one body byte: fails its sha256
-            for data in (b'', FP._record(head, b'[]'), FP._record([], b'{}'), FP._record(head, json.dumps(
-                    dict(low=no_energy)).encode()), FP._record(head, json.dumps(dict(low=zero)).encode()), bytes(flipped)):
+            for data in (b'', b'[]', json.dumps(dict(schema='other', views={})).encode(),
+                         json.dumps(dict(schema=SAVES.SCHEMA, views=[])).encode(),
+                         json.dumps(dict(schema=SAVES.SCHEMA, views=dict(low=no_energy))).encode(),
+                         json.dumps(dict(schema=SAVES.SCHEMA, views=dict(low=zero))).encode()):
                 saves._path('low').write_bytes(data)
-                self.assertIsNone(saves.take('low', budget=WorkBudget(64 << 20)), data[:40])
-            self.assertEqual(len(saves.notes), 7)
+                with self.assertRaises(ValueError, msg=data[:40]):
+                    saves.take('low', budget=WorkBudget(64 << 20))
 
     def test_save_makes_the_folder(self):
         with _folder() as folder:
             os.environ[FP.FACES_VARIABLE] = str(folder/'made')
-            saves = SAVES.open_saves('call-a', 'build-a')
+            saves = SAVES.open_saves('call-a')
             saves.save('low', dict(low=_low()), budget=WorkBudget(64 << 20))
             self.assertEqual((saves.written, saves.notes), (['low'], []))
 
     def test_no_folder_no_saves(self):
         with mock.patch.dict(os.environ, {FP.FACES_VARIABLE: ''}):
-            self.assertIsNone(SAVES.open_saves('call-a', 'build-a'))
+            self.assertIsNone(SAVES.open_saves('call-a'))
         with _folder():
-            self.assertIsNone(SAVES.open_saves('call-a', None))
+            self.assertIsNone(SAVES.open_saves(None))
 
 
 class _Own:
@@ -186,34 +183,31 @@ class KernelResume(TestCase):
     def test_stop_after_low_and_after_high(self):
         with _folder():
             _, unbroken = self._run(None)
-            calls, _ = self._run(SAVES.open_saves('call-a', 'build-a'), stop_at='high')
+            calls, _ = self._run(SAVES.open_saves('call-a'), stop_at='high')
             self.assertEqual((calls['low'], calls['finish']), (1, 0))
-            calls, after_low = self._run(SAVES.open_saves('call-a', 'build-a'))
+            calls, after_low = self._run(SAVES.open_saves('call-a'))
             self.assertEqual((calls['low'], calls['high'], calls['finish']), (0, 1, 1))
             self.assertEqual(after_low, unbroken)
-            self.assertTrue(SAVES.open_saves('call-a', 'build-a')._path('low-high').is_file())     # written
-            saves = SAVES.open_saves('call-a', 'build-a')
+            saves = SAVES.open_saves('call-a')
             calls, after_high = self._run(saves)
-            # the pair is not read (check_pool needs live pool calls): LOW is taken, the rest runs
-            self.assertEqual((calls['low'], calls['reconstruct'], calls['high'], calls['finish']), (0, 1, 1, 1))
-            self.assertEqual(saves.taken, ['low'])
+            self.assertEqual((calls['low'], calls['reconstruct'], calls['high'], calls['finish']), (0, 0, 0, 1))
+            self.assertEqual(saves.taken, ['low-high'])
             self.assertEqual(after_high, unbroken)
 
-    def test_a_refused_booking_of_the_taken_views_is_a_miss(self):
+    def test_a_refused_booking_of_the_taken_views_stops_without_redoing(self):
         with _folder():
-            self._run(SAVES.open_saves('call-a', 'build-a'))
+            self._run(SAVES.open_saves('call-a'))
             reserve = WorkBudget.reserve
 
             def refuse(budget, count, *, category='work'):
                 if category == 'heat-saved-predictors':
                     raise MemoryLimitError('refused')
                 return reserve(budget, count, category=category)
-            saves = SAVES.open_saves('call-a', 'build-a')
-            with mock.patch.object(WorkBudget, 'reserve', refuse):
-                calls, _ = self._run(saves)
-            self.assertEqual((calls['low'], calls['high'], calls['finish']), (1, 1, 1))
-            self.assertIn('not kept', saves.notes[-1])
+            saves = SAVES.open_saves('call-a')
+            with mock.patch.object(WorkBudget, 'reserve', refuse), self.assertRaises(MemoryLimitError):
+                self._run(saves)
             self.assertEqual(saves.taken, [])
+            self.assertTrue(saves._path('low-high').is_file())
 
     def test_without_saves_every_stage_runs(self):
         calls, _ = self._run(None)

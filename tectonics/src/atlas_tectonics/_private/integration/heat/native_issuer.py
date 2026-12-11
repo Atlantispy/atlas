@@ -448,8 +448,7 @@ def _advance_verified(call, meta, plan, cancel, metadata_binding):
             conductivity=conductivity[0],
             absolute_residual_target=plan['absolute_residual_target_decimal'],
             budget=call._budget, cancelled=cancel, _issued_inputs=issued_inputs,
-            _sealed_output=sealed_output, _predictor_saves=PREDICTOR_SAVES.open_saves(
-                call.call_id, meta['execution'].get('execution_identity'))) as numerical_owner:
+            _sealed_output=sealed_output, _predictor_saves=PREDICTOR_SAVES.open_saves(call.call_id)) as numerical_owner:
         del issued_inputs
         try:
             produced, diagnostics = numerical_owner.value

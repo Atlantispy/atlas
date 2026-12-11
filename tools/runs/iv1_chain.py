@@ -1507,6 +1507,16 @@ def check_rows(rows, bound):
             require(not admitted, f'a heat worker row carries {admitted} although no assembly observer is bound')
 
 
+def restored_agrees(checked, pool):
+    """#91 Slice 2b: CHECK3 has no reconstruction entry exactly when the pool shows every heat call reopened its pair."""
+    result = checked.get('result') if type(checked) is dict else None
+    entries = result.get('entries') if type(result) is dict else None
+    calls = pool.get('calls_total') if type(pool) is dict else None
+    require(type(entries) is int and entries >= 0 and type(calls) is int and calls >= 0
+            and (entries == 0) == (calls == 0),
+            'CHECK3 reconstruction entries and the heat pool disagree on whether the heat ran live')
+
+
 def check_pool(receipt, bound):
     """Heat pool report of a finished run B (TC D-IV1-2) in r6's records: computed in workers, strict, no fallback,
     no worker problem or event, no caller work."""
@@ -1518,7 +1528,7 @@ def check_pool(receipt, bound):
     require(type(workers) is int and workers >= 2,
             f'the launch set the heat pool to {workers!r} workers: below two the heat ran in the caller. The science '
             f'is unaffected (the same faces, computed serially); this run cannot show the pool, so rerun on a freer host')
-    require(type(totals) is dict and type(calls) is list and calls, 'pool report lacks totals or calls')
+    require(type(totals) is dict and type(calls) is list, 'pool report lacks totals or calls')
     assert isinstance(totals, dict) and isinstance(calls, list)          # narrowing only; require() raised otherwise
     fields = ('calls', 'faces', 'collected', 'in_caller', 'fallbacks', 'restarts')
     require(all(type(totals.get(name)) is int for name in fields), f'pool totals must hold integer {fields}')
@@ -1533,6 +1543,20 @@ def check_pool(receipt, bound):
     # The caller computes a pooled face only after a fallback or a worker problem (pool r4 :1045, :1054), so with
     # neither allowed none may remain, whether or not every call was kept (only the last 16 are, pool r4 :187).
     require(totals['in_caller'] == 0, 'pool totals show faces computed in the caller')
+    if not calls:
+        # #91 Slice 2b: no live pool call is lawful only when every heat call took its saved LOW and HIGH views, as
+        # the kernel's own record says (it lists a kind as taken only once it kept the views and skipped the faces).
+        # An empty report alone also fits heat that ran in the caller (R6-1), so it still stops.
+        paths = receipt.get('f13_paths')      # the guard's own record of each forward advance (forward_kernel.advance)
+        require(totals['calls'] == totals['faces'] == totals['collected'] == 0 and type(paths) is list and bool(paths)
+                and all(
+                    type(row) is dict and type(row.get('predictor_saves')) is dict
+                    and row['predictor_saves'].get('taken') == ['low-high'] for row in paths),
+                'pool report lacks calls, and not every heat call was restored from its saved pair')
+        return {'workers': workers, 'calls_total': 0, 'calls_kept': 0, 'workers_per_call': [], 'faces_per_worker': [],
+                'in_caller_total': 0, 'worker_problems': problems, 'all_calls_kept': True, 'faces': totals['faces'],
+                'assembly_observer_bound': bound, 'route_counts': {}, 'largest_call_all_workers_computed': None,
+                'restored_pairs': len(paths)}
     used, worker_faces, largest = [], [], None
     for call in calls:
         require(call.get('fallback') is None and call.get('second_fallback') is None and
@@ -1614,7 +1638,9 @@ def check_receipt(path, status, *, pin, prior, seeded=False):
     return receipt, digest
 
 
-CHECK3_READER_SHA = 'ae485a7e39b8b4093a5d8ef2e2316c861a713b7950c17fa6e0a4b34e6e4c4ddd'   # 1954: reader r5, no source binding (r17 r4, K7 r3, K3 r2)
+# #91 Slice 2b: reader r6 = r5 (ae485a7e; 1954: no source binding) that also accepts a forward window with no
+# reconstruction entry, a step whose heat calls all reopened their saved pairs; producer_checks binds that to the pool.
+CHECK3_READER_SHA = '3bd74817addcd673314476b3922ecac46bf3b2bc772d98664deb25eafd6e68b5'
 CHECK3_CLOCK = 'time.monotonic_ns; same-host system monotonic clock'
 CHECK3_PHASES = (
     'actual-composed-heat-forward', 'heat-low-predictor', 'heat-certified-polygon-reconstruction',
@@ -3028,6 +3054,7 @@ class Chain:
                     self.save()
                     self.prior(False, step, 'interval CHECK3 INVALID_EVIDENCE: '+str(error))    # r15: rule 4; switch off: r14's stop
                     return receipt, producer_sha
+                restored_agrees(checked, entry['heat_pool'])
                 if 'reused_from' in entry and self.continuation is not True and checked_path.is_file():     # R1; r15: a step reused as ended has none
                     require(checked_path.read_text(encoding='utf-8') ==
                             json.dumps(checked, indent=1, sort_keys=True, allow_nan=False),

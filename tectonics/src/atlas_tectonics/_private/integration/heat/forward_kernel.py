@@ -293,19 +293,13 @@ frame disappears before the returned result graph replaces its entire stack.
         # #91 Slice 2: a restart of this call takes its saved FINISH views (LOW and HIGH, else LOW); FINISH runs live.
         taken = None
         if saves is not None and saves.any():
-            # shortcut: the saved pair is written but not read: a call restored from it starts no heat workers, and
-            # check_pool requires live pool calls; read 'low-high' first once check_pool accepts restored calls.
-            taken = saves.take('low', budget=budget)
+            taken = saves.take('low-high', budget=budget) or saves.take('low', budget=budget)
             if taken is not None:
-                # a pair bypasses the inverse map FINISH's inputs are built with; LOW alone still restores HIGH
-                try:
-                    retain(budget.reserve(SAVES.held(taken)+(0 if 'high' in taken else ORDER.finish_bytes(order_owner)),
-                                          category='heat-saved-predictors'))
-                except MemoryLimitError as error:    # a miss, as take() promises: the predictors are computed
-                    saves.notes.append(f'saved predictors not kept: {error}')
-                    taken = None
-                else:
-                    saves.taken.append('low-high' if 'high' in taken else 'low')
+                # a pair bypasses the inverse map FINISH's inputs are built with; LOW alone still restores HIGH.
+                # Resume never redoes: committed views the budget refuses stop the heat (MemoryLimitError).
+                retain(budget.reserve(SAVES.held(taken)+(0 if 'high' in taken else ORDER.finish_bytes(order_owner)),
+                                      category='heat-saved-predictors'))
+                saves.taken.append('low-high' if 'high' in taken else 'low')
         saved_low = taken and taken['low']
         pair = taken if taken and 'high' in taken else None
         if pair is None:

@@ -745,7 +745,7 @@ def _build_home(tmp_root: Path, *, version='0.1.0', runtime_tag='rt-v1', interva
 
     check3_reader = _write_lf(tmp_root / 'check3_reader.py', """def evaluate(*args, **kwargs):
     return {
-        'schema': 'atlas.check3.sampled-result.r2', 'status': 'RECORDED',
+        'schema': 'atlas.check3.sampled-result.r2', 'status': 'RECORDED', 'entries': 1,
         'sampled_only': True, 'continuous_peak_guarantee': False, 'scientific_acceptance': False,
         'measured': {
             'heat_peak_tree_rss_bytes': 1024, 'heat_samples': 2,
