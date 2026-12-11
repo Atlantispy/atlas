@@ -30,7 +30,6 @@ import json
 import sys
 from hashlib import sha256
 from pathlib import Path
-from typing import cast
 
 from atlas_shared.errors import AtlasError
 from atlas_shared.machine import resources_monitor as MONITOR
@@ -94,13 +93,19 @@ def admit(decision, available_bytes, flags=None):
     ``flags``: the interpreter's sys.flags unless given (tests pass a stand-in).
     """
     flags = sys.flags if flags is None else flags
-    gate = cast(int, decision.get('gate_bytes') if type(decision) is dict else None)
+    seed = getattr(flags, 'hash_randomization', None)
+    require(type(seed) is int and seed == 0,
+            'production requires seed 0: run with PYTHONHASHSEED=0 and without -I or -E')
+    require(type(decision) is dict, 'start gate decision must be a dict')
+    gate = decision.get('gate_bytes')
+    require(_bytes(gate), 'start gate decision needs positive integer gate_bytes')
     # A decision made before the gate has no limits, and its receipts are still validated.
     require('limits' not in decision or GATE.check_limits(decision['limits']),
             'start gate decision memory limits differ from the gate\'s arithmetic on their own entries')
     if not (type(available_bytes) is int and available_bytes >= gate):
-        raise StartGateRefused('start gate refused: %s bytes available, the gate is %d (predicted peak %d bytes, '
-                               '%s)' % (available_bytes, gate, decision['predicted_peak_bytes'], decision['basis']))
+        raise StartGateRefused('start gate refused: %s bytes available, the gate is %d (predicted peak %s bytes, '
+                               '%s)' % (available_bytes, gate, decision.get('predicted_peak_bytes'),
+                                        decision.get('basis')))
     return dict(decision, available_bytes=available_bytes, hash_randomization=0)
 
 

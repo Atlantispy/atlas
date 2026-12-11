@@ -3,6 +3,25 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev242 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev242` (`tectonics/pyproject.toml`).
+- #118: enforce seed `0` in start-gate admission and validate recorded seed evidence in overlap finalisation:
+  - `tectonics/src/atlas_tectonics/_private/integration/start_gate.py`: in `admit(...)`, check
+    `getattr(flags, 'hash_randomization', None)` is exact `int` `0` and fail closed on malformed `decision`,
+    `gate_bytes`, or `available_bytes`, raising `StartGateRefused` on unseeded starts, `-E`/`-I`, missing attributes,
+    non-`int`/wrong-value flags, non-dict decisions, or non-positive/non-`int` `gate_bytes` while preserving
+    `'limits' not in decision` retained-receipt compatibility and memory-gate checks.
+  - `tectonics/src/atlas_tectonics/_private/integration/geometry/overlap_reader.py`: in `validate_finalise(...)`,
+    require `type(observation) is dict` for `start_gate` and `memory_before_open_pending` (raising `GateRefused`
+    otherwise) and validate each via `memory_validator(observation, observation.get('available_bytes'),
+    SimpleNamespace(hash_randomization=observation.get('hash_randomization')))`, keeping `reader_overlap_gate` as the
+    sole `atlas_tectonics` import so `tools/runs/iv1_chain.py`'s isolated loader remains intact.
+  - `tectonics/tests/integration/test_start_gate_seed.py`: stdlib regression tests covering live `SG.admit`/
+    `SG.child_admit` seed/flag subprocesses, `SimpleNamespace` type-confusion and malformed-decision/`gate_bytes`/
+    `available_bytes` negative controls, `OR.admitted_before_gate`, `OR.validate_finalise`, `route2_gate._validate`,
+    isolated-loader import isolation, and direct/discovery/module test execution.
+
 ## 0.1.0.dev241 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev241` (`tectonics/pyproject.toml`).

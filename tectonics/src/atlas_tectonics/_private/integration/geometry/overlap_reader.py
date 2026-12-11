@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import time
+from types import SimpleNamespace
 
 from atlas_tectonics._private.integration.geometry import reader_overlap_gate as G
 
@@ -194,5 +195,8 @@ def validate_finalise(record, *, expected, path, pin, producer_pins, waiter, mem
     binding = G.validate_receipt_binding(record.get('overlap_gate'), expected)
     memory, start = record.get('memory_before_open_pending'), record.get('start_gate')
     for observation in (start, memory):
-        memory_validator(observation, observation['available_bytes'])
+        require(type(observation) is dict,
+                'complete admitted by-need observations required at start and before pending-store access')
+        memory_validator(observation, observation.get('available_bytes'),
+                         SimpleNamespace(hash_randomization=observation.get('hash_randomization')))
     return binding
