@@ -2638,7 +2638,7 @@ class ChainRestartTests(unittest.TestCase):
             )
         self.assertFalse(refused_ext4['ok'])
         self.assertEqual(refused_ext4['status'], 'REFUSED')
-        self.assertIn('cannot extend completed', refused_ext4['reason'])
+        self.assertIn('cannot extend PASS run beyond configured intervals=3', refused_ext4['reason'])
 
         # 2b) Refuses extending a completed n=1 PASS run (even without sibling CHAIN-CONFIG.json) to n=2/n=3
         env1 = _build_home(self.root / 'ext_n1', intervals=1)
@@ -2662,7 +2662,7 @@ class ChainRestartTests(unittest.TestCase):
                 launch=False,
             )
         self.assertFalse(refused_ext2['ok'])
-        self.assertIn('cannot extend completed', refused_ext2['reason'])
+        self.assertIn('cannot extend PASS run beyond configured intervals=1', refused_ext2['reason'])
 
         # 2c) Refuses when source journal recorded steps beyond template's intervals (n=3 journal, n=2 template)
         cfg2_shrink = copy.deepcopy(env['config'])
@@ -2680,6 +2680,109 @@ class ChainRestartTests(unittest.TestCase):
             )
         self.assertFalse(refused_shrink['ok'])
         self.assertIn('beyond configured intervals=2', refused_shrink['reason'])
+
+        # 2d) Stopped (STOPPED / PAUSED) run with configured intervals=2 refuses staging intervals=3
+        env2_stop = _build_home(self.root / 'stop_n2', intervals=2)
+        rc2_stop, _ = _run_chain_inprocess(
+            env2_stop['config_ref'], env2_stop, env_override={'TEST_CHAIN_FAIL_STEP': '9-interval2-producer'},
+        )
+        self.assertEqual(rc2_stop, 1)
+        j2_stop_path = Path(env2_stop['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        cfg3_ext = copy.deepcopy(env2_stop['config'])
+        cfg3_ext['intervals'] = 3
+        cfg3_ext['bookings'] = {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(3)}
+        cfg3_ext_ref = _write_json(self.root / 'cfg3_ext_from_n2.json', cfg3_ext)
+        for status_tag, extra_fields in (
+            ('STOPPED', {}),
+            ('PAUSED', {'pause': {
+                'request': {'path': 'req.json', 'sha256': 'a' * 64},
+                'reason': 'pause', 'before': '9-interval2-producer',
+                'package_tree_sha256': json.loads(j2_stop_path.read_bytes())['pre_checks']['package']['tree_sha256'],
+                'interpreter_tree_sha256': json.loads(j2_stop_path.read_bytes())['pre_checks']['interpreter']['tree_sha256'],
+            }}),
+        ):
+            j_mod = json.loads(j2_stop_path.read_bytes())
+            j_mod['status'] = status_tag
+            j_mod.update(extra_fields)
+            j_mod_path = Path(_write_json(self.root / f'j2_{status_tag.lower()}.json', j_mod)['path'])
+            with _fast_chain_patches(env2_stop):
+                refused_stop_ext = chain_restart.stage_restart(
+                    source_journal=j_mod_path,
+                    config_template=cfg3_ext_ref['path'],
+                    package_root=env2_stop['pkg'],
+                    earliest_affected_step='9-interval2-producer',
+                    launch=False,
+                )
+            self.assertFalse(refused_stop_ext['ok'])
+            self.assertEqual(refused_stop_ext['status'], 'REFUSED')
+            self.assertIn(f'cannot extend {status_tag} run beyond configured intervals=2', refused_stop_ext['reason'])
+
+        # 2e) Corrupt sibling CHAIN-CONFIG.json fails closed when earlier['intervals'] is absent
+        j2_legacy_doc = json.loads(j2_stop_path.read_bytes())
+        j2_legacy_doc.pop('intervals', None)
+        j2_legacy_in_attempt = Path(env2_stop['config']['journal_directory']) / 'CHAIN-JOURNAL-LEGACY.json'
+        _write_json(j2_legacy_in_attempt, j2_legacy_doc)
+        sibling_cfg = j2_legacy_in_attempt.parent.parent / 'CHAIN-CONFIG.json'
+        sibling_cfg.write_bytes(b'{corrupt json')
+        try:
+            with _fast_chain_patches(env2_stop):
+                refused_corrupt = chain_restart.stage_restart(
+                    source_journal=j2_legacy_in_attempt,
+                    config_template=env2_stop['config_ref']['path'],
+                    package_root=env2_stop['pkg'],
+                    earliest_affected_step='9-interval2-producer',
+                    launch=False,
+                )
+            self.assertFalse(refused_corrupt['ok'])
+            self.assertEqual(refused_corrupt['status'], 'REFUSED')
+            self.assertIn('unreadable or corrupt sibling config', refused_corrupt['reason'])
+        finally:
+            sibling_cfg.unlink(missing_ok=True)
+
+        # Also verify pinned sibling CHAIN-CONFIG.json establishes extent when earlier['intervals'] is absent
+        _write_json(sibling_cfg, env2_stop['config'])
+        try:
+            with _fast_chain_patches(env2_stop):
+                refused_sib_ext = chain_restart.stage_restart(
+                    source_journal=j2_legacy_in_attempt,
+                    config_template=cfg3_ext_ref['path'],
+                    package_root=env2_stop['pkg'],
+                    earliest_affected_step='9-interval2-producer',
+                    launch=False,
+                )
+            self.assertFalse(refused_sib_ext['ok'])
+            self.assertIn('cannot extend STOPPED run beyond configured intervals=2', refused_sib_ext['reason'])
+        finally:
+            sibling_cfg.unlink(missing_ok=True)
+
+        # 2f) Legacy journal without 'intervals' and without pinned sibling CHAIN-CONFIG.json refuses intervals > max_recorded
+        j2_orphan_legacy = Path(_write_json(self.root / 'j2_orphan_legacy.json', j2_legacy_doc)['path'])
+        with _fast_chain_patches(env2_stop):
+            refused_missing_ext = chain_restart.stage_restart(
+                source_journal=j2_orphan_legacy,
+                config_template=cfg3_ext_ref['path'],
+                package_root=env2_stop['pkg'],
+                earliest_affected_step='9-interval2-producer',
+                launch=False,
+            )
+        self.assertFalse(refused_missing_ext['ok'])
+        self.assertEqual(refused_missing_ext['status'], 'REFUSED')
+        self.assertIn("earlier['intervals']", refused_missing_ext['reason'])
+        self.assertIn('CHAIN-CONFIG.json', refused_missing_ext['reason'])
+
+        # 2g) Legacy journal without 'intervals' and without pinned sibling CHAIN-CONFIG.json stages cleanly for intervals <= max_recorded
+        with _fast_chain_patches(env2_stop):
+            staged_legacy_ok = chain_restart.stage_restart(
+                source_journal=j2_orphan_legacy,
+                config_template=env2_stop['config_ref']['path'],
+                package_root=env2_stop['pkg'],
+                earliest_affected_step='9-interval2-producer',
+                launch=False,
+            )
+        self.assertTrue(staged_legacy_ok['ok'], staged_legacy_ok)
+        self.assertEqual(staged_legacy_ok['status'], 'STAGED')
+        self.assertEqual(staged_legacy_ok['predicted_first_step'], '9-interval2-producer')
+        shutil.rmtree(Path(staged_legacy_ok['config']['path']).parent)
 
         # 3) Version bump -> non-producer rollback into adopted IV2/IV3 refused (both stage_restart and MixedRestart.plan)
         earlier_pkg = self.root / 'iv3_mixed_old'

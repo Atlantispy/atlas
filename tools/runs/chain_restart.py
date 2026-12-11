@@ -296,25 +296,34 @@ def _saved_frontier(earlier, intervals):
     return frontier
 
 
-def _earlier_extent(earlier, journal_path):
+def _earlier_extent(earlier, journal_path, home=None):
     max_recorded = max((chain.step_interval(s['step']) for s in earlier['steps']), default=0)
+    if 'intervals' in earlier:
+        extent = earlier['intervals']
+        chain.validate_intervals(extent)
+        return extent, max_recorded
     expected_cfg_sha = earlier.get('config_sha256')
-    for config_candidate in (journal_path.parent.parent / 'CHAIN-CONFIG.json', journal_path.parent / 'CHAIN-CONFIG.json'):
-        if config_candidate.is_file():
+    candidates = [journal_path.parent.parent / 'CHAIN-CONFIG.json', journal_path.parent / 'CHAIN-CONFIG.json']
+    if home is not None:
+        candidates.append(home / 'CHAIN-CONFIG.json')
+    seen = set()
+    for config_candidate in candidates:
+        norm = chain._norm_path(config_candidate)
+        if norm in seen:
+            continue
+        seen.add(norm)
+        if os.path.lexists(config_candidate):
             try:
                 raw = config_candidate.read_bytes()
-                if hashlib.sha256(raw).hexdigest() == expected_cfg_sha:
-                    cfg = json.loads(raw)
-                    if isinstance(cfg, dict):
-                        extent = cfg.get('intervals', 1)
-                        if type(extent) is int and extent >= 1:
-                            return max(extent, max_recorded), max_recorded
-            except (OSError, ValueError):
-                pass
-    extent = earlier.get('intervals')
-    if type(extent) is int and extent >= 1:
-        return max(extent, max_recorded), max_recorded
-    return max(1, max_recorded), max_recorded
+                cfg = json.loads(raw)
+            except (OSError, ValueError) as error:
+                raise RestartRefused(f'unreadable or corrupt sibling config {config_candidate}: {error}') from error
+            if hashlib.sha256(raw).hexdigest() == expected_cfg_sha:
+                _require(isinstance(cfg, dict), f'pinned sibling config must be a JSON object: {config_candidate}')
+                extent = cfg.get('intervals', 1)
+                chain.validate_intervals(extent)
+                return extent, max_recorded
+    return None, max_recorded
 
 
 def _verify_source_settled(check_config, profile, earlier, earlier_sha, trees):
@@ -425,11 +434,6 @@ def stage_restart(
         chain.validate_intervals(intervals)
         _require(chain.is_step(earliest_affected_step, intervals),
                  f'earliest_affected_step {earliest_affected_step!r} is not a configured step for intervals={intervals}')
-        earlier_extent, max_recorded = _earlier_extent(earlier, journal_path)
-        _require(max_recorded <= intervals,
-                 f'source journal recorded interval {max_recorded} beyond configured intervals={intervals}')
-        _require(earlier.get('status') not in ('PASS', 'COMPLETED_RECORDED') or intervals <= earlier_extent,
-                 f'cannot extend completed {earlier.get("status")} run from intervals={earlier_extent} to intervals={intervals}')
         _require(type(reader_files_only) is bool, 'reader_files_only must be true or false')
         _require(not reader_files_only or earliest_affected_step in chain.FIRST_LAUNCH,
                  f'reader_files_only cannot target earliest_affected_step {earliest_affected_step!r}')
@@ -444,6 +448,19 @@ def stage_restart(
             resolved_target = Path(os.path.abspath(target_home))
             _require(chain.same_path(resolved_target, home),
                      f'Slice 1 supports in-place restarts only (target_home {resolved_target} != source home {home})')
+
+        earlier_extent, max_recorded = _earlier_extent(earlier, journal_path, home)
+        _require(max_recorded <= intervals,
+                 f'source journal recorded interval {max_recorded} beyond configured intervals={intervals}')
+        if earlier_extent is not None:
+            _require(intervals <= earlier_extent,
+                     f'cannot extend {earlier.get("status")} run beyond configured intervals={earlier_extent} '
+                     f'(requested intervals={intervals}): use a continuation')
+        else:
+            _require(max_recorded >= 1 and intervals <= max_recorded,
+                     f"cannot determine earlier run's configured extent for intervals={intervals}: "
+                     f"missing earlier['intervals'] and matching pinned CHAIN-CONFIG.json "
+                     f'(recorded max interval={max_recorded})')
 
         pkg_root = Path(os.path.abspath(package_root))
         _require(isinstance(template.get('package'), dict), 'config template lacks a package mapping')

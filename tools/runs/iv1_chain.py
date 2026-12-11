@@ -131,13 +131,14 @@ Fast-loop r23 = r22 (e8a7b524) + U-3 (decision 710; step5-save-as-it-goes-r1 098
 Fast-loop r22 = r21 (9f981a6d) with one condition (decision 623; next-producer-open-r1 b75a96cd s5a, D-10): with
 `intervals` 2 every package change is refused before the first launch, also one of reader files only.
 
-Fast-loop r21 = r20 (4cd88a82) + optional config key `intervals` (1 or 2; decision 593, next-producer-open-r1
-s5a): with 2, steps 9-12 run interval 2 (`--interval 2`; the producer gets `--parent-adopted-sha256` = step 8's
-journaled digest of adopted-interval-0001.json; folders run-interval-0002 and reader-interval-0002; bookings
-interval2 and reader-interval2; CHECK3 under the journal key check3_interval2). Refused with capture, continuation,
-stop_after or overlap; refused before any launch when step 5 would run unseeded. A resume step with no earlier
-entry says so in resume.reason. Absent or 1: r20. Optional `open_proofs` true: --open-proofs on producer commands
-only (steps 1, 5, 9 and their dry runs); refused with resume_from or capture.
+Fast-loop r21 = r20 (4cd88a82), extended in #124 for optional config key `intervals` (positive integer >= 1,
+default 1; originally decision 593, next-producer-open-r1 s5a): for each k >= 2, steps 4k+1..4k+4 run interval k
+(`--interval k`; the producer gets `--parent-adopted-sha256` = adopted-interval-{k-1:04d}.json's journaled digest;
+folders run-interval-{k:04d} and reader-interval-{k:04d}; bookings interval{k} and reader-interval{k}; CHECK3 under
+journal key check3_interval{k}, keeping check3 for k=1 and check3_interval2 for k=2). Refused with capture,
+continuation, stop_after or overlap; refused before any launch when step 5 would run unseeded. A resume step with no
+earlier entry says so in resume.reason. Absent or 1: r20. Optional `open_proofs` true: --open-proofs on producer
+commands only (steps 4k+1 and their dry runs); refused with resume_from or capture.
 
 Fast-loop r20 = r19 (01349b50) + optional config key `stop_after` = '1-root-producer': step 1 runs and is
 checked and checkpointed as before, then the chain ends STEP_LIMIT_REACHED (exit 0); only on a fresh sequential run
@@ -3198,7 +3199,7 @@ class Chain:
                 start_k = 2
             for k in range(start_k, intervals + 1):
                 prev_k = k - 1
-                prev_adopt_step = f'{prev_k*4+4}-{stage_name(prev_k)}-adopt'
+                prev_adopt_step = interval_steps(prev_k)[3]
                 adopt = next(s for s in self.journal['steps'] if s['step'] == prev_adopt_step)
                 parent_path = str(self.store/f'adopted-interval-{prev_k:04d}.json')
                 parent_pin = adopt['outputs'].get(parent_path)
@@ -3220,11 +3221,11 @@ class Chain:
         except StepLimit as limit:                                          # r20
             step_name = str(limit)
             intervals = self.config.get('intervals', 1)
-            if is_step(step_name, intervals):
-                next_num = step_number(step_name) + 1
+            parsed = _parse_step(step_name)
+            if parsed is not None and parsed[1] <= intervals:
+                next_num = parsed[0] + 1
                 if next_num <= (intervals + 1) * 4:
-                    k_next = (next_num - 1) // 4
-                    self.journal['unfinished_step'] = f'{next_num}-{stage_name(k_next)}-{PHASES[(next_num - 1) % 4]}'
+                    self.journal['unfinished_step'] = interval_steps((next_num - 1) // 4)[(next_num - 1) % 4]
             self.journal.update(status='STEP_LIMIT_REACHED', step_limit=step_name)
         except ChainStop as stop:
             self.journal.update(status='STOPPED', stop=str(stop))
@@ -3672,9 +3673,8 @@ class MixedRestart:
         old = chain.earlier['steps']
         number = step_number(first)
         expected_prefix = [
-            f'{idx + 1}-{stage_name(idx // 4)}-{PHASES[idx % 4]}'
-            for idx in range(len(old))
-        ]
+            name for k in range((len(old) + 3) // 4) for name in interval_steps(k)
+        ][:len(old)]
         require([step['step'] for step in old] == expected_prefix,
                 'protected restart needs sequential chain steps')
         complete_intervals = complete_adopted_intervals(old)

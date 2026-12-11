@@ -16,8 +16,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
     placeholders for preflight and preserving `adopted_interval_one_sha256` for IV2.
   - Generalise `complete_adopted_intervals`, `settle()` S-3/S-4 holds, and `MixedRestart.plan` / `park` (newest-first
     tail archiving, numeric step sorting, and non-producer rollback refusal) across arbitrary adopted tails.
-  - Enforce resume within the journal's configured extent in `chain_restart.stage_restart` (`RestartRefused` on
-    recorded steps beyond `intervals` or extending a completed run beyond its configured extent).
+  - Enforce fail-closed resume within the journal's configured extent in `chain_restart.stage_restart`
+    (`RestartRefused` on recorded steps beyond `intervals`, extending any completed or stopped run beyond
+    `earlier['intervals']` or pinned sibling `CHAIN-CONFIG.json`, unreadable/corrupt sibling configs, or legacy
+    journals lacking both extent sources when `intervals > max_recorded` or no recorded interval exists).
 - Add stdlib regression coverage in `tests/test_iv1_chain_resume.py` for `n=3`/`n=10`/`10000` ordering and validation,
   IV2-to-IV3 parent binding, distinct `check3*` receipts, interrupted IV3 recovery, newest-first IV3+IV2 mixed rollback,
   non-producer rollback refusal, `adopted_interval_one_sha256`, and extent-extension refusals.
