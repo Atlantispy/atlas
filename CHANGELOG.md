@@ -3,6 +3,33 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev236 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev236` (`tectonics/pyproject.toml`).
+- #91 Slice 2: the issued heat call saves FINISH's LOW view once LOW and the first face reconstruction have both
+  returned, and its LOW and HIGH views just before FINISH (`heat/predictor_saves.py`, beside the saved faces in
+  `ATLAS_HEAT_FACES_DIR`). A restart of the same call under the same build takes the saved LOW and runs without the
+  LOW solve; the faces, refinement, assembly, HIGH, FINISH, projection and publication run live. The saved pair is
+  written but not read yet: a call restored from it would start no heat workers, and the chain's `check_pool`
+  requires live pool calls, so every retry of a producer whose calls all hit their pairs would stop; reading it
+  awaits an approved `check_pool` change (the kernel's pair branch is in place). The key is the issued call's
+  `call_id` (its snapshot's content identity), its execution identity (which carries the package version and which
+  `call_id` leaves out) and the saved faces' runtime digest, so a package change never takes these files and they
+  need no keep flag. Each file is one record of the saved faces' format, checked by its sha256. A missing, cut,
+  altered, foreign or wrongly shaped file, a LOW view without energy, a denominator that is not positive, or a
+  booking the budget refuses is a miss, noted in the guard's `f13_paths` record with what was written and what was
+  taken (listed only once the views are kept and their stages skipped); the predictors are then computed. Shared:
+  `door._decoded_view` (lifted from `door.read`, now refusing a denominator that is not positive), `door.view_text`
+  (one view's text and entries, used by `door._size`), `functionals_parallel.save_runtime_sha256` (lifted from
+  `_saved`) and `physical_order.finish_bytes` (lifted from `_finish_inputs`). Only the issuer's own call
+  (`_issued_inputs`) is saved; without the folder, nothing changes.
+- `tectonics/tests/integration/test_heat_predictor_saves.py`: a hit gives back the saved numbers and the same bytes;
+  another call's or build's file, a torn, empty, altered or misshapen file, a LOW view without energy, a zero
+  denominator or a refused read is a miss; a save makes the folder. The forward kernel's own control flow, with its
+  stages as counters: a stop in HIGH resumes with LOW 0, HIGH 1, FINISH 1 and writes the pair; the next run takes
+  LOW again (LOW 0, faces 1, HIGH 1, FINISH 1); FINISH receives the same exact numbers as the unbroken call each
+  time; a refused booking of the taken views recomputes every stage and lists nothing as taken.
+
 ## 0.1.0.dev235 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev235` (`tectonics/pyproject.toml`).

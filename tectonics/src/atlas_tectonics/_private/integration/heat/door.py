@@ -53,16 +53,22 @@ def _hex_length(value):
 
 def _size(old, capacity, source, boundary, face_ids, low, high, target):
     """Bytes to book: the written texts' lengths plus ALLOWANCE an entry, times COPIES (nothing is built here)."""
-    exact = [target, low['evidence']['absolute_target_decimal'], high['evidence']['absolute_target_decimal'],
-             *low['energy']]
-    raws = [e for view in (low, high) for raw in view['evidence']['raw_outward_energy_decimal'] for e in raw]
-    text = (sum(_hex_length(v) for v in exact) + sum(_hex_length(e[2]) + len(str(e[0])) + len(str(e[1])) + 12 for e in raws)
+    (low_text, low_entries), (high_text, high_entries) = view_text(low, True), view_text(high, False)
+    text = (_hex_length(target) + low_text + high_text
             + FLOAT_HEX * (len(old) + len(capacity) + len(source) + len(boundary) + 1)
             + sum(len(str(fid)) + len(str(kind)) for fid, (kind, _) in dict(boundary).items())
             + sum(len(str(fid)) for fid in face_ids)
             + len(json.dumps(context)))
-    entries = len(exact) + len(raws) + len(old) + len(capacity) + len(source) + 2 * len(boundary) + len(face_ids)
+    entries = 1 + low_entries + high_entries + len(old) + len(capacity) + len(source) + 2 * len(boundary) + len(face_ids)
     return COPIES * (text + ALLOWANCE * entries)
+
+
+def view_text(view, energy):
+    """(text length, entries) of one predictor view as _view writes it: what _size and the predictor saves book."""
+    exact = [view['evidence']['absolute_target_decimal'], *(view['energy'] if energy else ())]
+    raws = [e for raw in view['evidence']['raw_outward_energy_decimal'] for e in raw]
+    return (sum(_hex_length(v) for v in exact) + sum(_hex_length(e[2]) + len(str(e[0])) + len(str(e[1])) + 12 for e in raws),
+            len(exact) + len(raws))
 
 
 def _view(view, energy):
@@ -106,20 +112,28 @@ def offer(old, capacity, dt, source, boundary, face_ids, low, high, target, *, b
                 'seconds': time.perf_counter() - began}
 
 
+def _decoded_exact(pair):
+    numerator, denominator = int(pair[0], 16), int(pair[1], 16)
+    if denominator <= 0:
+        raise ValueError('an exact value whose denominator is not positive')
+    return [numerator, denominator]
+
+
+def _decoded_view(v):
+    """_view's inverse: the predictor fields FINISH consumes, exact values as [numerator, denominator]."""
+    exact = _decoded_exact
+    out = {'evidence': {'absolute_target_decimal': exact(v['evidence']['absolute_target_decimal']),
+                        'raw_outward_energy_decimal': [[(i, middle, exact(e)) for i, middle, e in raw]
+                                                       for raw in v['evidence']['raw_outward_energy_decimal']]}}
+    if 'energy' in v:
+        out['energy'] = [exact(e) for e in v['energy']]
+    return out
+
+
 def read(path):
     """The record as FINISH's arguments (the replay tool's door mode): (args, kwargs-free extras)."""
     body = json.loads(Path(path).read_bytes())
-
-    def exact(pair):
-        return [int(pair[0], 16), int(pair[1], 16)]
-
-    def view(v):
-        out = {'evidence': {'absolute_target_decimal': exact(v['evidence']['absolute_target_decimal']),
-                            'raw_outward_energy_decimal': [[(i, middle, exact(e)) for i, middle, e in raw]
-                                                           for raw in v['evidence']['raw_outward_energy_decimal']]}}
-        if 'energy' in v:
-            out['energy'] = [exact(e) for e in v['energy']]
-        return out
+    exact, view = _decoded_exact, _decoded_view
     floats = {n: [float.fromhex(x) for x in body[n]] for n in ('old', 'capacity', 'source')}
     boundary = {fid: (kind, float.fromhex(value)) for fid, kind, value in body['boundary']}
     args = (floats['old'], floats['capacity'], float.fromhex(body['dt']), floats['source'], boundary,

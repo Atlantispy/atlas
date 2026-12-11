@@ -1198,6 +1198,16 @@ class _Saved:
                 self.notes.append('the file of saved faces could not be closed: %s' % error)
 
 
+def save_runtime_sha256():
+    """The runtime part of a heat save's key (faces, #91 LOW/HIGH): the interval saves' runtime record without a
+    compiled route, which no heat save uses; BACKEND is the exact arithmetic they are computed in."""
+    from atlas_shared.execution import save_points as SP
+    from atlas_tectonics._exact_runtime import BACKEND
+    from atlas_tectonics.integration.reuse import _runtime_record
+    seed = dict(PYTHONHASHSEED=os.environ.get('PYTHONHASHSEED'), hash_randomization=sys.flags.hash_randomization)
+    return SP.runtime_compat_digest({'backend': BACKEND, **_runtime_record('reference')}, seed)
+
+
 def _saved(kernel, prepared, ladder, call):
     """The call's saved faces, or None: no folder set, an assembly observer bound, or no header could be made."""
     folder = os.environ.get(FACES_VARIABLE, '')
@@ -1215,14 +1225,8 @@ def _saved(kernel, prepared, ladder, call):
         # or package version. Imported here: a worker runs this file before the package is on its path.
         from atlas_shared.execution import save_points as SP
         from atlas_tectonics import __version__
-        from atlas_tectonics._exact_runtime import BACKEND
-        from atlas_tectonics.integration.reuse import _runtime_record
-        seed = dict(PYTHONHASHSEED=os.environ.get('PYTHONHASHSEED'), hash_randomization=sys.flags.hash_randomization)
         binding, key = SP.producer_save_key(
-            schema=FACES_SCHEMA, contract=FACES_CONTRACT,
-            # the interval saves' runtime record without a compiled route, which no face uses; BACKEND is the
-            # exact arithmetic the faces are computed in
-            runtime_sha256=SP.runtime_compat_digest({'backend': BACKEND, **_runtime_record('reference')}, seed),
+            schema=FACES_SCHEMA, contract=FACES_CONTRACT, runtime_sha256=save_runtime_sha256(),
             ledger_ancestry=dict(worker_ledger=WORKER_LEDGER),
             request=dict(pool=SCHEMA, kernel=kernel.__name__, settings=_settings()),
             inputs=dict(shared_sha256=digest.hexdigest()))

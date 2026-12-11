@@ -40,6 +40,7 @@ from typing import cast
 
 import numpy as np
 from atlas_tectonics._private.integration.heat import native_projection as N
+from atlas_tectonics._private.integration.heat import predictor_saves as PREDICTOR_SAVES
 from atlas_tectonics._private.integration.heat import heat_ledger_issuer_patch as HEAT_LEDGER
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
 from atlas_tectonics._private.codecs import heat_ledger_tables as HEAT_TABLES
@@ -447,7 +448,8 @@ def _advance_verified(call, meta, plan, cancel, metadata_binding):
             conductivity=conductivity[0],
             absolute_residual_target=plan['absolute_residual_target_decimal'],
             budget=call._budget, cancelled=cancel, _issued_inputs=issued_inputs,
-            _sealed_output=sealed_output) as numerical_owner:
+            _sealed_output=sealed_output, _predictor_saves=PREDICTOR_SAVES.open_saves(
+                call.call_id, meta['execution'].get('execution_identity'))) as numerical_owner:
         del issued_inputs
         try:
             produced, diagnostics = numerical_owner.value

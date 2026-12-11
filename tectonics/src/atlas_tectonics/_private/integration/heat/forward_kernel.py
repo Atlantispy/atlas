@@ -52,7 +52,7 @@ from fractions import Fraction as Q
 import sys
 import threading
 from time import perf_counter
-from types import MethodType
+from types import MethodType, SimpleNamespace
 from typing import cast
 
 from atlas_tectonics._private.integration.heat import geometry_inventory as GEOMETRY
@@ -68,8 +68,9 @@ from atlas_shared.execution import process_meter as METER
 from atlas_tectonics._private.integration.heat.meter_policy import HEAT as METER_POLICY
 from atlas_tectonics._private.integration.heat import physical_order as ORDER
 from atlas_tectonics._private.integration.heat import door as DOOR
+from atlas_tectonics._private.integration.heat import predictor_saves as SAVES
 from atlas_tectonics._private.integration.heat import small_cell_rule as SMALL
-from atlas_shared.execution.budgets import _drop_preserved_workspaces
+from atlas_shared.execution.budgets import MemoryLimitError, _drop_preserved_workspaces
 
 # What a returned stage leaves that is in no result graph: tuple and other free
 # lists of the interpreter (at most about 5.5 MB), the exact library's object
@@ -238,7 +239,7 @@ def _beside(solve, stop):
 
 
 def _run(geometry, old, capacity, dt, source, boundary, k, target, budget, check, stage, observe, issued=False,
-         owned_guard=False, counts=None, sealed_output=None):
+         owned_guard=False, counts=None, sealed_output=None, saves=None):
     """Own all producer frames until success; return before final union transfer.
 
 The outer ``advance`` frame never borrows producer temporaries. On an escaping
@@ -288,190 +289,225 @@ frame disappears before the returned result graph replaces its entire stack.
         ordered = order_owner.value
         prepared, payload = ordered['prepared'], ordered['payload']
         old, capacity, source = ordered['old'], ordered['capacity'], ordered['source']
-        small = SMALL.shares(prepared, capacity, dt, cancel=check)
+        order, incidence = ordered['canonical_to_original'], ordered['original_incidence']
+        # #91 Slice 2: a restart of this call takes its saved FINISH views (LOW and HIGH, else LOW); FINISH runs live.
+        taken = None
+        if saves is not None and saves.any():
+            # shortcut: the saved pair is written but not read: a call restored from it starts no heat workers, and
+            # check_pool requires live pool calls; read 'low-high' first once check_pool accepts restored calls.
+            taken = saves.take('low', budget=budget)
+            if taken is not None:
+                # a pair bypasses the inverse map FINISH's inputs are built with; LOW alone still restores HIGH
+                try:
+                    retain(budget.reserve(SAVES.held(taken)+(0 if 'high' in taken else ORDER.finish_bytes(order_owner)),
+                                          category='heat-saved-predictors'))
+                except MemoryLimitError as error:    # a miss, as take() promises: the predictors are computed
+                    saves.notes.append(f'saved predictors not kept: {error}')
+                    taken = None
+                else:
+                    saves.taken.append('low-high' if 'high' in taken else 'low')
+        saved_low = taken and taken['low']
+        pair = taken if taken and 'high' in taken else None
+        if pair is None:
+            small = SMALL.shares(prepared, capacity, dt, cancel=check)
         refinements = []
         # No pool is held between the reconstructions: idle workers kept through assembly held the memory the
         # second reconstruction's entry check needs, and that one covers few faces.
         with threadpool_limits(1):
-            # Errata r2: beside only where the pool can start workers (FP's three tests); otherwise base order.
-            meter = METER.active(budget, METER_POLICY)
-            beside = (meter is not None and getattr(meter, 'categories', None) is None
-                      and not getattr(meter, 'failed', False))
-            if not beside:
-                low = complete(LOW.solve(prepared, old, capacity, dt, source,
-                    target=target, budget=budget, cancel=check, observe=observe))
-                stage('certify-full-polygon-functionals')
-                row_owner = complete(FUNCTIONS.reconstruct(payload,
-                    boundary_point_faces=temperatures, boundary_power_faces=powers,
-                    two_point_rows=small['exact_rows'], conductivity=k, budget=budget, cancelled=check))
-            else:
-                stage('certify-full-polygon-functionals')
-                stop = threading.Event()
-                side = type(budget)(METER.SIDE_BYTES)     # as the meter builds its side ledger (MT:181)
-                with budget.reserve(PREDICTOR_PIN, category='predictor-beside-pin'):
-                    thread, box, events = _beside(lambda stopped, note: LOW.solve(prepared, old, capacity, dt,
-                        source, target=target, budget=side, cancel=stopped,
-                        observe=note), stop)
+            if pair is None:
+                # Errata r2: beside only where the pool can start workers (FP's three tests); otherwise base order.
+                meter = METER.active(budget, METER_POLICY)
+                beside = (saved_low is None and meter is not None and getattr(meter, 'categories', None) is None
+                          and not getattr(meter, 'failed', False))
+                if not beside:
+                    low = None if saved_low is not None else complete(LOW.solve(prepared, old, capacity, dt, source,
+                        target=target, budget=budget, cancel=check, observe=observe))
+                    stage('certify-full-polygon-functionals')
+                    row_owner = complete(FUNCTIONS.reconstruct(payload,
+                        boundary_point_faces=temperatures, boundary_power_faces=powers,
+                        two_point_rows=small['exact_rows'], conductivity=k, budget=budget, cancelled=check))
+                else:
+                    stage('certify-full-polygon-functionals')
+                    stop = threading.Event()
+                    side = type(budget)(METER.SIDE_BYTES)     # as the meter builds its side ledger (MT:181)
+                    with budget.reserve(PREDICTOR_PIN, category='predictor-beside-pin'):
+                        thread, box, events = _beside(lambda stopped, note: LOW.solve(prepared, old, capacity, dt,
+                            source, target=target, budget=side, cancel=stopped,
+                            observe=note), stop)
 
-                    def guarded():
-                        if box and isinstance(box[0], BaseException):
-                            # Fresh abort only: raising box[0] here traps it in finalize._registry via work.stack.
-                            raise _BesideAbort()
-                        return check()
+                        def guarded():
+                            if box and isinstance(box[0], BaseException):
+                                # Fresh abort only: raising box[0] here traps it in finalize._registry via work.stack.
+                                raise _BesideAbort()
+                            return check()
 
-                    pending_error = None
-                    try:
-                        row_owner = complete(FUNCTIONS.reconstruct(payload,
-                            boundary_point_faces=temperatures, boundary_power_faces=powers,
-                            two_point_rows=small['exact_rows'], conductivity=k, budget=budget,
-                            cancelled=guarded))
-                        while True:
-                            thread.join(timeout=FUNCTIONS.PARALLEL.POLL)
-                            if not thread.is_alive():
-                                break
-                            check()
-                    except BaseException as exc:
-                        stop.set()
-                        thread.join()
-                        if box:
-                            item = box[0]
-                            box.clear()
-                            if isinstance(item, BaseException):
-                                if _has_beside_abort(exc):
-                                    # The reconstruction ended because the predictor failed, however
-                                    # the abort was wrapped on its way out: the predictor's error is the failure.
-                                    _drop_preserved_workspaces(exc)
-                                    pending_error = item
+                        pending_error = None
+                        try:
+                            row_owner = complete(FUNCTIONS.reconstruct(payload,
+                                boundary_point_faces=temperatures, boundary_power_faces=powers,
+                                two_point_rows=small['exact_rows'], conductivity=k, budget=budget,
+                                cancelled=guarded))
+                            while True:
+                                thread.join(timeout=FUNCTIONS.PARALLEL.POLL)
+                                if not thread.is_alive():
+                                    break
+                                check()
+                        except BaseException as exc:
+                            stop.set()
+                            thread.join()
+                            if box:
+                                item = box[0]
+                                box.clear()
+                                if isinstance(item, BaseException):
+                                    if _has_beside_abort(exc):
+                                        # The reconstruction ended because the predictor failed, however
+                                        # the abort was wrapped on its way out: the predictor's error is the failure.
+                                        _drop_preserved_workspaces(exc)
+                                        pending_error = item
+                                    else:
+                                        _drop_preserved_workspaces(item)
+                                        raise
                                 else:
-                                    _drop_preserved_workspaces(item)
+                                    retain(item)      # a finished predictor stays in this frame's custody
                                     raise
                             else:
-                                retain(item)      # a finished predictor stays in this frame's custody
                                 raise
-                        else:
+                        if pending_error is not None:
+                            raise pending_error
+                        item = box[0]
+                        box.clear()
+                        if not isinstance(item, BaseException):
+                            retain(item)              # custody first: the fresh guard below may raise
+                        try:
+                            check()                   # the caller's guard, fresh, before the result is used
+                        except BaseException:
+                            if isinstance(item, BaseException):
+                                _drop_preserved_workspaces(item)
                             raise
-                    if pending_error is not None:
-                        raise pending_error
-                    item = box[0]
-                    box.clear()
-                    if not isinstance(item, BaseException):
-                        retain(item)              # custody first: the fresh guard below may raise
-                    try:
-                        check()                   # the caller's guard, fresh, before the result is used
-                    except BaseException:
                         if isinstance(item, BaseException):
-                            _drop_preserved_workspaces(item)
-                        raise
-                    if isinstance(item, BaseException):
-                        raise item
-                    if observe is not None:
-                        for event in events:
-                            observe(*event)
-                    # Errata r3: the run's ledger takes the result before the side lease is released.
-                    low = retain(LIFE.compact(item, budget=budget, source=side, cancelled=check))
-            rows, proof = row_owner.value
-            witness = proof
-            assessment = None
-            ladder = tuple(FUNCTIONS.PRECISIONS)
-            used, first = {}, {}
-            # One scalar/settings proof, owned by this invocation, no saved words.
-            face_pass = [None, 0] if owned_guard else None     # [stamp, rows not checked again]
-            assess = ASSEMBLY._assess_owned if issued else ASSEMBLY.assess
-            for attempt in range(len(ladder)):
-                if attempt:
-                    # No request-value alias is kept. Only the selection is
-                    # needed now; retire the obsolete contributor census before
-                    # reconstruction. Its aggregate decision has already failed
-                    # closed, and the next assessment is a new complete one.
-                    original_maximum = None
-                    if issued and cast('ASSEMBLY.OwnedAssessment', assessment).inventory.base.refinement_original_eligible:
-                        original_maximum = cast('ASSEMBLY.OwnedAssessment', assessment).inventory.base.refinement_original_maximum
-                    selection = retain(LIFE.compact(assessment, budget=budget,
-                        path=('selected_face_ids',), cancelled=check,
-                        category='heat-completed-refinement-selection'))
-                    assessment = None
-                    selected = selection.value
-                    # Each face climbs from its own rung; see the module note.
-                    groups = _next_rungs(selected, proof['census'], used, first, ladder, check)
-                    if not groups:
-                        # Nothing can climb: the exact route for a face that needed the top rung.
-                        groups = _exact_route(selected, used, first, ladder)
-                    if not groups:
-                        raise ASSEMBLY.UnresolvedRounding('Aggregate rounding unresolved after unchanged finite precision ladder')
-                    for rung, faces in groups:
-                        offered = (ladder[0],) if rung is None else tuple(bits for bits in ladder if bits >= rung)
-                        stage('refine-aggregate-faces-'+('exact' if rung is None else str(rung)))
-                        refined = complete(FUNCTIONS.reconstruct(payload,
-                            boundary_point_faces=temperatures, boundary_power_faces=powers,
-                            conductivity=k, budget=budget, cancelled=check,
-                            selected_faces=faces, certification_precisions=offered))
-                        refined_rows, refined_proof = refined.value
-                        merged = complete(REFINEMENT._intersect(rows, refined_rows,
-                            faces, budget, check, original_maximum))
-                        # A second group sees the merged generation.
+                            raise item
+                        if observe is not None:
+                            for event in events:
+                                observe(*event)
+                        # Errata r3: the run's ledger takes the result before the side lease is released.
+                        low = retain(LIFE.compact(item, budget=budget, source=side, cancelled=check))
+                if saves is not None and saved_low is None:
+                    saves.save('low', lambda: dict(low=ORDER._finish_view(low.value, order, incidence, check)),
+                               budget=budget, view_bytes=SAVES.held(dict(low=low.value)))
+                rows, proof = row_owner.value
+                witness = proof
+                assessment = None
+                ladder = tuple(FUNCTIONS.PRECISIONS)
+                used, first = {}, {}
+                # One scalar/settings proof, owned by this invocation, no saved words.
+                face_pass = [None, 0] if owned_guard else None     # [stamp, rows not checked again]
+                assess = ASSEMBLY._assess_owned if issued else ASSEMBLY.assess
+                for attempt in range(len(ladder)):
+                    if attempt:
+                        # No request-value alias is kept. Only the selection is
+                        # needed now; retire the obsolete contributor census before
+                        # reconstruction. Its aggregate decision has already failed
+                        # closed, and the next assessment is a new complete one.
                         original_maximum = None
-                        # Complete merged custody includes every shared endpoint.
-                        # Rebind/drop the two omitted row borrows BEFORE projecting
-                        # their owners. All proof aliases remain separately owned.
-                        rows, merge_proof = merged.value
-                        refined_rows = None
-                        proof_only(row_owner)
-                        proof_only(refined)
-                        row_owner, refined = merged, None
-                        merged = None
-                        _settle(used, first, refined_proof['census'], faces, rung)
-                        refinements.append(dict(precision_bits=offered[0], offered_precision_bits=list(offered),
-                                                proof=refined_proof, merge=merge_proof))
-                        witness = dict(initial=proof, refinements=refinements)
-                    groups = faces = offered = None
-                    selected = None
-                    selection.close()  # each merge proof independently owns its tuple
-                    selection = None
-                stage('assemble-certified-high')
-                if owned_guard:
-                    assessment = retain(ASSEMBLY._assess_owned(rows, len(capacity), normalized,
-                        witness=witness, budget=budget, cancel=check,
-                        _face_pass=face_pass, _refined=used))
+                        if issued and cast('ASSEMBLY.OwnedAssessment', assessment).inventory.base.refinement_original_eligible:
+                            original_maximum = cast('ASSEMBLY.OwnedAssessment', assessment).inventory.base.refinement_original_maximum
+                        selection = retain(LIFE.compact(assessment, budget=budget,
+                            path=('selected_face_ids',), cancelled=check,
+                            category='heat-completed-refinement-selection'))
+                        assessment = None
+                        selected = selection.value
+                        # Each face climbs from its own rung; see the module note.
+                        groups = _next_rungs(selected, proof['census'], used, first, ladder, check)
+                        if not groups:
+                            # Nothing can climb: the exact route for a face that needed the top rung.
+                            groups = _exact_route(selected, used, first, ladder)
+                        if not groups:
+                            raise ASSEMBLY.UnresolvedRounding('Aggregate rounding unresolved after unchanged finite precision ladder')
+                        for rung, faces in groups:
+                            offered = (ladder[0],) if rung is None else tuple(bits for bits in ladder if bits >= rung)
+                            stage('refine-aggregate-faces-'+('exact' if rung is None else str(rung)))
+                            refined = complete(FUNCTIONS.reconstruct(payload,
+                                boundary_point_faces=temperatures, boundary_power_faces=powers,
+                                conductivity=k, budget=budget, cancelled=check,
+                                selected_faces=faces, certification_precisions=offered))
+                            refined_rows, refined_proof = refined.value
+                            merged = complete(REFINEMENT._intersect(rows, refined_rows,
+                                faces, budget, check, original_maximum))
+                            # A second group sees the merged generation.
+                            original_maximum = None
+                            # Complete merged custody includes every shared endpoint.
+                            # Rebind/drop the two omitted row borrows BEFORE projecting
+                            # their owners. All proof aliases remain separately owned.
+                            rows, merge_proof = merged.value
+                            refined_rows = None
+                            proof_only(row_owner)
+                            proof_only(refined)
+                            row_owner, refined = merged, None
+                            merged = None
+                            _settle(used, first, refined_proof['census'], faces, rung)
+                            refinements.append(dict(precision_bits=offered[0], offered_precision_bits=list(offered),
+                                                    proof=refined_proof, merge=merge_proof))
+                            witness = dict(initial=proof, refinements=refinements)
+                        groups = faces = offered = None
+                        selected = None
+                        selection.close()  # each merge proof independently owns its tuple
+                        selection = None
+                    stage('assemble-certified-high')
+                    if owned_guard:
+                        assessment = retain(ASSEMBLY._assess_owned(rows, len(capacity), normalized,
+                            witness=witness, budget=budget, cancel=check,
+                            _face_pass=face_pass, _refined=used))
+                    else:
+                        assessment = retain(assess(rows, len(capacity), normalized,
+                            witness=witness, budget=budget, cancel=check))
+                    if isinstance(assessment.value, ASSEMBLY.CertifiedAssembly):
+                        # Construct/cache the rounded view while its original
+                        # assessment reservation still funds that construction.
+                        assessment = retain(LIFE.compact_assessment(assessment, normalized,
+                            budget=budget, cancelled=check))
+                        break
                 else:
-                    assessment = retain(assess(rows, len(capacity), normalized,
-                        witness=witness, budget=budget, cancel=check))
-                if isinstance(assessment.value, ASSEMBLY.CertifiedAssembly):
-                    # Construct/cache the rounded view while its original
-                    # assessment reservation still funds that construction.
-                    assessment = retain(LIFE.compact_assessment(assessment, normalized,
-                        budget=budget, cancelled=check))
-                    break
+                    raise ASSEMBLY.UnresolvedRounding('Aggregate rounding unresolved after unchanged finite precision ladder')
+                if counts is not None:
+                    counts['face_rows_reused'] = face_pass[1]
+                used = first = ladder = face_pass = None  # only borrowed face identifiers and rungs
+                rows = None
+                proof_only(row_owner)
+                row_owner = None
+                # Exact geometry payload is no longer consumed. Keep only the
+                # prepared LOW boundary/face identity (including conservative spare
+                # LOW rows) until FINISH; caller still owns the issued native metric.
+                payload = None
+                # Canonical scratch borrows original prepared/payload leaves.
+                # Retain their complete original startup owner through FINISH.
+                system = assessment.rounded_system(normalized, cancel=check)
+                stage('small-cell-rule')
+                system, small_counts = SMALL.apply(system, small, capacity, dt, normalized, cancel=check)
+                small = None
+                stage('solve-certified-high')
+                old64, capacity64, source64 = (tuple(map(float, values)) for values in (old, capacity, source))
+                solve = SPARSE._solve_issued if issued else SPARSE.solve_rounded
+                high = complete(solve(system, old64, capacity64, float(dt),
+                    source64, normalized, target, budget=budget, cancel=check, observe=observe))
+                # solve_rounded AND complete have returned. Any result witness
+                # alias is included in complete HIGH custody before assembly retires.
+                system = None
+                assessment.close()
+                assessment = None
             else:
-                raise ASSEMBLY.UnresolvedRounding('Aggregate rounding unresolved after unchanged finite precision ladder')
-            if counts is not None:
-                counts['face_rows_reused'] = face_pass[1]
-            used = first = ladder = face_pass = None  # only borrowed face identifiers and rungs
-            rows = None
-            proof_only(row_owner)
-            row_owner = None
-            # Exact geometry payload is no longer consumed. Keep only the
-            # prepared LOW boundary/face identity (including conservative spare
-            # LOW rows) until FINISH; caller still owns the issued native metric.
-            payload = None
-            # Canonical scratch borrows original prepared/payload leaves.
-            # Retain their complete original startup owner through FINISH.
-            system = assessment.rounded_system(normalized, cancel=check)
-            stage('small-cell-rule')
-            system, small_counts = SMALL.apply(system, small, capacity, dt, normalized, cancel=check)
-            small = None
-            stage('solve-certified-high')
-            old64, capacity64, source64 = (tuple(map(float, values)) for values in (old, capacity, source))
-            solve = SPARSE._solve_issued if issued else SPARSE.solve_rounded
-            high = complete(solve(system, old64, capacity64, float(dt),
-                source64, normalized, target, budget=budget, cancel=check, observe=observe))
-            # solve_rounded AND complete have returned. Any result witness
-            # alias is included in complete HIGH custody before assembly retires.
-            system = None
-            assessment.close()
-            assessment = None
+                proof = small_counts = None
             stage('finish-conservative-ledger')
-            finish_inputs = retain(ORDER._finish_issued_inputs(order_owner, low, high,
-                budget=budget, cancel=check))
+            if pair is not None:
+                finish_inputs = SimpleNamespace(value=pair)
+            elif saved_low is not None:
+                finish_inputs = SimpleNamespace(value=dict(low=saved_low,
+                    high=ORDER._restore_high_without_energy(high.value, order, incidence, check)))
+            else:
+                finish_inputs = retain(ORDER._finish_issued_inputs(order_owner, low, high,
+                    budget=budget, cancel=check))
+            if saves is not None and pair is None:
+                saves.save('low-high', dict(low=finish_inputs.value['low'], high=finish_inputs.value['high']),
+                           budget=budget)
             original_old, original_capacity, original_source = ordered['original_inputs']
             DOOR.offer(original_old, original_capacity, dt, original_source, normalized, prepared['face_ids'],
                 finish_inputs.value['low'], finish_inputs.value['high'], target, budget=budget)
@@ -528,7 +564,7 @@ A class whose module is not loaded cannot have made the hook, so nothing is impo
 
 def advance(geometry, old, capacity, dt, source, boundary, *, conductivity,
             absolute_residual_target, budget, cancelled=None, observe=None, _issued_inputs=None,
-            _sealed_output=None):
+            _sealed_output=None, _predictor_saves=None):
     """Return a compact owner of (sealed result, diagnostics), with fixed physics.
 
 Caller inputs/native metric stay caller-owned and immutable. Precision-only
@@ -542,6 +578,7 @@ work; no old-generation credit precedes independent output admission.
         issued = len(_issued_inputs) == len(actual) and all(x is y for x, y in zip(_issued_inputs, actual, strict=True))
         del actual
     del _issued_inputs
+    saves = _predictor_saves if issued else None      # #91: only the issuer's own call is keyed by its identity
     # Internal meter/predictor guards remain real callables; eligibility refers
     # to the original external hook, independently of those wrappers. The
     # package's own guard is the one hook admitted, by identity (_own_guard).
@@ -577,7 +614,7 @@ work; no old-generation credit precedes independent output admission.
     try:
         raw = _run(geometry, old, capacity, dt, source, boundary, Q(value),
                    absolute_residual_target, budget, check, stage, observe, issued, owned_guard, counts,
-                   _sealed_output)
+                   _sealed_output, saves)
         try:
             # _run has gone: no omitted LOW/HIGH/prepared/proof temporaries survive
             # in a producer frame when its entire old stack closes atomically.
@@ -595,6 +632,8 @@ work; no old-generation credit precedes independent output admission.
             raise
         if counts is not None and cancelled is not None:
             # The admitted guard's own record, its trace of effort; read only, never a stop.
+            if saves is not None:
+                counts['predictor_saves'] = saves.record()
             cancelled._check.__self__.record.setdefault('f13_paths', []).append(counts)
         return OwnedAdvance(output, geometry)
     except BaseException:

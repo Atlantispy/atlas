@@ -444,6 +444,12 @@ def _restore_predictor(predictor, order, incidence, cancel, energy):
     return result
 
 
+def finish_bytes(order_owner):
+    """The bytes FINISH's restored LOW and HIGH views take (as _finish_inputs books them)."""
+    value = order_owner.value
+    return 65536 + UNIT*(8*len(value["canonical_to_original"])+32*len(value["original_incidence"])+32)
+
+
 def finish_inputs(order_owner, low_owner, high_owner, *, budget, cancel=None,
                   include_high_energy=True):
     """Fund inverse-map containers while retaining both complete predictors."""
@@ -462,7 +468,7 @@ def _finish_inputs(order_owner, low_owner, high_owner, budget, cancel, *,
     _admission_ready()
     value = order_owner.value
     order, incidence = value["canonical_to_original"], value["original_incidence"]
-    work = R.OwnedWorkspace(budget, 65536 + UNIT*(8*len(order)+32*len(incidence)+32),
+    work = R.OwnedWorkspace(budget, finish_bytes(order_owner),
                            category="heat-original-order-finish-inputs", cancelled=cancel)
     work.__enter__()
     custody = _begin(work)

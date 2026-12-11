@@ -1,0 +1,231 @@
+"""#91 Slice 2: the forward kernel's saved LOW and LOW+HIGH FINISH views (predictor_saves).
+
+The save point on its own (a hit gives the same bytes, a torn file or another call's file is a miss), then the
+kernel's own control flow (_run) with its stages replaced by counters: a stop after LOW resumes without LOW, a
+stop after HIGH resumes without LOW (the saved pair is written, not yet read), and FINISH sees the same exact numbers as the unbroken call. A file of
+another build, damaged, of the wrong shape or that the budget cannot hold is a miss.
+"""
+from contextlib import contextmanager
+from fractions import Fraction as Q
+import json
+import os
+from pathlib import Path
+import tempfile
+from unittest import TestCase, mock
+
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
+
+from atlas_tectonics._private.integration.heat import door as DOOR
+from atlas_tectonics._private.integration.heat import finish_arithmetic as ARITHMETIC
+from atlas_tectonics._private.integration.heat import functionals_parallel as FP
+from atlas_tectonics._private.integration.heat import forward_kernel as F
+from atlas_tectonics._private.integration.heat import predictor_saves as SAVES
+
+ORDER, INCIDENCE = [1, 0], [[(0, 1)], [(1, 1), (0, -1)]]       # canonical cell i is original cell ORDER[i]
+
+
+def _low():
+    return {'energy': [Q(1, 3), Q(-7, 5)],
+            'evidence': {'absolute_target_decimal': Q(1, 10**9),
+                         'raw_outward_energy_decimal': [[(1, 1, Q(2, 7))], [(0, 1, Q(5, 11)), (1, -1, Q(-5, 11))]]}}
+
+
+def _high():
+    low = _low()
+    low['energy'] = [Q(1, 4), Q(-3, 2)]
+    low['evidence']['raw_outward_energy_decimal'][0][0] = (1, 1, Q(3, 7))
+    return low
+
+
+def _exact(view):
+    """A FINISH view's numbers as FINISH reads them (finish_arithmetic.rational), for comparing live and decoded."""
+    e = view['evidence']
+    return (ARITHMETIC.rational(e['absolute_target_decimal']),
+            [[(i, s, ARITHMETIC.rational(v)) for i, s, v in raw] for raw in e['raw_outward_energy_decimal']],
+            [ARITHMETIC.rational(v) for v in view.get('energy', ())])
+
+
+@contextmanager
+def _folder():
+    with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {FP.FACES_VARIABLE: folder}):
+        yield Path(folder)
+
+
+class SavePoint(TestCase):
+    def test_a_hit_returns_what_was_saved(self):
+        with _folder():
+            saves = SAVES.open_saves('call-a', 'build-a')
+            views = dict(low=_low(), high=_high())
+            del views['high']['energy']
+            saves.save('low-high', views, budget=WorkBudget(64 << 20))
+            data = saves._path('low-high').read_bytes()
+            taken = SAVES.open_saves('call-a', 'build-a').take('low-high', budget=WorkBudget(64 << 20))
+            self.assertEqual({n: _exact(v) for n, v in taken.items()}, {n: _exact(v) for n, v in views.items()})
+            again = SAVES.open_saves('call-a', 'build-a')
+            again.save('low-high', taken, budget=WorkBudget(64 << 20))
+            self.assertEqual(again._path('low-high').read_bytes(), data)
+
+    def test_a_torn_file_or_another_call_is_a_miss(self):
+        with _folder():
+            saves = SAVES.open_saves('call-a', 'build-a')
+            saves.save('low', dict(low=_low()), budget=WorkBudget(64 << 20))
+            self.assertIsNone(SAVES.open_saves('call-b', 'build-a').take('low', budget=WorkBudget(64 << 20)))
+            path = saves._path('low')
+            path.write_bytes(path.read_bytes()[:-20])
+            reader = SAVES.open_saves('call-a', 'build-a')
+            self.assertIsNone(reader.take('low', budget=WorkBudget(64 << 20)))
+            self.assertIn('not taken', reader.notes[0])
+            path.write_bytes(b'{}')                                     # a file of no call or kind
+            self.assertIsNone(reader.take('low', budget=WorkBudget(64 << 20)))
+
+    def test_another_build_bad_content_or_no_room_is_a_miss(self):
+        with _folder():
+            SAVES.open_saves('call-a', 'build-a').save('low', dict(low=_low()), budget=WorkBudget(64 << 20))
+            self.assertIsNone(SAVES.open_saves('call-a', 'build-b').take('low', budget=WorkBudget(64 << 20)))
+            saves = SAVES.open_saves('call-a', 'build-a')
+            self.assertIsNone(saves.take('low', budget=WorkBudget(16)))        # the read booking is refused
+            head = dict(schema=SAVES.SCHEMA, key=saves.key, kind='low', binding=saves.binding)
+            no_energy = DOOR._view(_low(), False)
+            zero = DOOR._view(_low(), True)
+            zero['energy'][0] = ['1', '0']
+            flipped = bytearray(saves._path('low').read_bytes())
+            flipped[-40] ^= 1                                                   # one body byte: fails its sha256
+            for data in (b'', FP._record(head, b'[]'), FP._record([], b'{}'), FP._record(head, json.dumps(
+                    dict(low=no_energy)).encode()), FP._record(head, json.dumps(dict(low=zero)).encode()), bytes(flipped)):
+                saves._path('low').write_bytes(data)
+                self.assertIsNone(saves.take('low', budget=WorkBudget(64 << 20)), data[:40])
+            self.assertEqual(len(saves.notes), 7)
+
+    def test_save_makes_the_folder(self):
+        with _folder() as folder:
+            os.environ[FP.FACES_VARIABLE] = str(folder/'made')
+            saves = SAVES.open_saves('call-a', 'build-a')
+            saves.save('low', dict(low=_low()), budget=WorkBudget(64 << 20))
+            self.assertEqual((saves.written, saves.notes), (['low'], []))
+
+    def test_no_folder_no_saves(self):
+        with mock.patch.dict(os.environ, {FP.FACES_VARIABLE: ''}):
+            self.assertIsNone(SAVES.open_saves('call-a', 'build-a'))
+        with _folder():
+            self.assertIsNone(SAVES.open_saves('call-a', None))
+
+
+class _Own:
+    def __init__(self, value):
+        self.value = value
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def close(self):
+        pass
+
+
+class _Stop(Exception):
+    pass
+
+
+class KernelResume(TestCase):
+    """_run with every stage a counter; the control flow, the save points and the FINISH inputs are the kernel's."""
+
+    def _run(self, saves, stop_at=None):
+        calls = {'low': 0, 'reconstruct': 0, 'high': 0, 'finish': 0}
+        seen = {}
+
+        def counted(name, value):
+            def stage(*_, **__):
+                calls[name] += 1
+                if stop_at == name:
+                    raise _Stop(name)
+                return _Own(value() if callable(value) else value)
+            return stage
+
+        def finish(old, capacity, dt, source, normalized, face_ids, low, high, target, **_):
+            calls['finish'] += 1
+            seen.update(low=_exact(low), high=_exact(high))
+            return _Own(('result', {}))
+
+        assessment = _Own(None)
+        assessment.value = mock.create_autospec(F.ASSEMBLY.CertifiedAssembly, instance=True)
+        assessment.rounded_system = lambda normalized, cancel: 'system'
+        ordered = dict(prepared={'face_ids': ['f0', 'f1']}, payload='payload', old=[1.0, 2.0], capacity=[3.0, 4.0],
+                       source=[0.0, 0.0], canonical_to_original=ORDER, original_incidence=INCIDENCE,
+                       original_inputs=([1.0, 2.0], [3.0, 4.0], [0.0, 0.0]))
+        patches = [
+            mock.patch.object(F.GEOMETRY, 'prepare', lambda *a, **k: _Own({'prepared': {'boundary': {
+                'f0': ('temperature', 1.0), 'f1': ('power', 0.0)}}})),
+            mock.patch.object(F.ORDER, '_prepare_issued', lambda *a, **k: _Own(ordered)),
+            mock.patch.object(F.SMALL, 'shares', lambda *a, **k: {'exact_rows': None}),
+            mock.patch.object(F.SMALL, 'apply', lambda system, *a, **k: (system, {})),
+            mock.patch.object(F.METER, 'active', lambda *a, **k: None),
+            mock.patch.object(F.LOW, 'solve', counted('low', _low)),
+            mock.patch.object(F.FUNCTIONS, 'reconstruct', counted('reconstruct', ([], {'census': {}}))),
+            mock.patch.object(F.ASSEMBLY, 'assess', lambda *a, **k: assessment),
+            mock.patch.object(F.LIFE, 'compact', lambda owner, **k: owner),
+            mock.patch.object(F.LIFE, 'compact_assessment', lambda owner, *a, **k: owner),
+            mock.patch.object(F.SPARSE, 'solve_rounded', counted('high', _high)),
+            mock.patch.object(F.FINISH, 'finish', finish),
+            # the real views, without the owned workspace (whose custody needs the issued native objects)
+            mock.patch.object(F.ORDER, '_finish_issued_inputs', lambda order_owner, low, high, **k: _Own(dict(
+                low=F.ORDER._finish_view(low.value, ORDER, INCIDENCE, None),
+                high=F.ORDER._restore_high_without_energy(high.value, ORDER, INCIDENCE, None)))),
+            mock.patch.object(F.SPARSE.P, 'OwnedSolve', lambda value, work: (work.__exit__(None, None, None), value)[1]),
+        ]
+        geometry = mock.Mock(_face_ids=['f0', 'f1'])
+        with _patched(patches):
+            try:
+                F._run(geometry, [1.0, 2.0], [3.0, 4.0], 1.0, [0.0, 0.0], {}, Q(1), Q(1, 10**9),
+                       WorkBudget(256 << 20), lambda: False, lambda name: None, None, saves=saves)
+            except _Stop:
+                pass
+        return calls, seen
+
+    def test_stop_after_low_and_after_high(self):
+        with _folder():
+            _, unbroken = self._run(None)
+            calls, _ = self._run(SAVES.open_saves('call-a', 'build-a'), stop_at='high')
+            self.assertEqual((calls['low'], calls['finish']), (1, 0))
+            calls, after_low = self._run(SAVES.open_saves('call-a', 'build-a'))
+            self.assertEqual((calls['low'], calls['high'], calls['finish']), (0, 1, 1))
+            self.assertEqual(after_low, unbroken)
+            self.assertTrue(SAVES.open_saves('call-a', 'build-a')._path('low-high').is_file())     # written
+            saves = SAVES.open_saves('call-a', 'build-a')
+            calls, after_high = self._run(saves)
+            # the pair is not read (check_pool needs live pool calls): LOW is taken, the rest runs
+            self.assertEqual((calls['low'], calls['reconstruct'], calls['high'], calls['finish']), (0, 1, 1, 1))
+            self.assertEqual(saves.taken, ['low'])
+            self.assertEqual(after_high, unbroken)
+
+    def test_a_refused_booking_of_the_taken_views_is_a_miss(self):
+        with _folder():
+            self._run(SAVES.open_saves('call-a', 'build-a'))
+            reserve = WorkBudget.reserve
+
+            def refuse(budget, count, *, category='work'):
+                if category == 'heat-saved-predictors':
+                    raise MemoryLimitError('refused')
+                return reserve(budget, count, category=category)
+            saves = SAVES.open_saves('call-a', 'build-a')
+            with mock.patch.object(WorkBudget, 'reserve', refuse):
+                calls, _ = self._run(saves)
+            self.assertEqual((calls['low'], calls['high'], calls['finish']), (1, 1, 1))
+            self.assertIn('not kept', saves.notes[-1])
+            self.assertEqual(saves.taken, [])
+
+    def test_without_saves_every_stage_runs(self):
+        calls, _ = self._run(None)
+        self.assertEqual((calls['low'], calls['high'], calls['finish']), (1, 1, 1))
+
+
+@contextmanager
+def _patched(patches):
+    for p in patches:
+        p.start()
+    try:
+        yield
+    finally:
+        for p in reversed(patches):
+            p.stop()
