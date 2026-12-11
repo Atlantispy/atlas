@@ -147,6 +147,7 @@ For worker admission, read the machine limits before selecting a width. Use the 
 | Find affected tests or check a scratch patch | [`test_impact.py`](../tools/test_impact.py) (`select`, `record`), [`verify_candidate.py`](../tools/verify_candidate.py) (run as `atlas.py check candidate`) |
 | Run the pre-commit checks or a particular check | [`atlas.py check ...`](DEVELOPMENT_TOOLS.md#one-command-toolsatlaspy), [`check_before_commit.py`](../tools/check_before_commit.py), [`check_public_paths.py`](../tools/check_public_paths.py), [`check_tectonics_environment.py`](../tools/check_tectonics_environment.py) (run as `atlas.py check environment`) |
 | Check one-cell finite-stock adoption | [`e4_collar_finite_adoption.py`](../tools/e4_collar_finite_adoption.py) |
+| Read bounded desktop JSON once with SHA-256, load build-record or UI pins, or seal delivered desktop builds | [`_read_bounded_json`](../desktop/build.py), [`load_ui_pin`](../desktop/build.py), [`load_build_record_inputs`](../desktop/build.py), [`seal_totals`](../desktop/build.py) |
 
 ## Published sphere formulas
 

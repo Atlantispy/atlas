@@ -1,12 +1,18 @@
 """Small copy-boundary tests; do not assemble a second complete runtime."""
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 import importlib.util
 import io
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
+import warnings
+import zipfile
+
+import prepare_python
 
 SPEC = importlib.util.spec_from_file_location('desktop_build', Path(__file__).with_name('build.py'))
 build = importlib.util.module_from_spec(SPEC)
@@ -229,6 +235,528 @@ class BuildTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Electron checksum mismatch'):
                     build.main(['--build-record', str(record_path)])
                 self.assertFalse(fresh_output.exists())
+
+    def _make_synthetic_env(self, root, pins=None):
+        pins = {'numpy': '2.4.6'} if pins is None else pins
+        repo = root / 'repo'
+        tracked = [
+            'tectonics/src/atlas_tectonics/__init__.py',
+            'tectonics/src/atlas_runtime.py',
+            'shared/src/atlas_shared/__init__.py',
+        ]
+        other_repo_files = [
+            'desktop/package.json', 'desktop/main.cjs', 'desktop/runtime.cjs',
+            'desktop/smoke.cjs', 'desktop/README.md',
+            'tectonics/tools/tool.py', build.W12_EXAMPLE,
+            'tectonics/cases/case.json',
+            'tectonics/requirements/windows-amd64-cp312-core.txt',
+            'LICENSE', 'LICENSING.md', 'tectonics/LICENSE',
+            'tectonics/pyproject.toml', 'shared/pyproject.toml',
+        ]
+        for rel in [*tracked, *other_repo_files]:
+            target = repo / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f'# {rel}\n', encoding='utf-8')
+
+        electron_zip = root / 'electron.zip'
+        with zipfile.ZipFile(electron_zip, 'w') as archive:
+            archive.writestr('electron.exe', b'MZ-fake-electron-bin')
+            archive.writestr('ffmpeg.dll', b'fake-ffmpeg-dll')
+            archive.writestr('resources/default_app.asar', b'asar-bytes')
+        electron_sha = build.digest(electron_zip)
+
+        ui_dir = root / 'ui'
+        ui_dir.mkdir()
+        for name in build.UI_FILES:
+            (ui_dir / name).write_bytes(f'ui:{name}\n'.encode('utf-8'))
+        ui_pin = root / 'ui-snapshot.json'
+        ui_pin.write_text(json.dumps({
+            'schema': build.UI_PIN_SCHEMA,
+            'files': {name: build.digest(ui_dir / name) for name in build.UI_FILES},
+        }), encoding='utf-8')
+
+        py_dir = self._write_python_payload(root / 'python', pins=pins)
+        return {
+            'repo': repo,
+            'tracked': tracked,
+            'electron_zip': electron_zip,
+            'electron_sha': electron_sha,
+            'ui_dir': ui_dir,
+            'ui_pin': ui_pin,
+            'py_dir': py_dir,
+            'pins': pins,
+        }
+
+    def _write_python_payload(self, py_dir, *, pins, extra_files=None):
+        py_dir.mkdir(parents=True, exist_ok=True)
+        files = {
+            'python.exe': b'MZ-fake-python-bin',
+            'Lib/site-packages/demo.py': b'VALUE = 1\n',
+        }
+        if extra_files:
+            files.update(extra_files)
+        digests = {}
+        for rel, content in sorted(files.items()):
+            target = py_dir / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+            digests[rel] = (build.digest(target), len(content))
+        inventory = '\n'.join(
+            f'{rel}\0{sha}\0{sz}' for rel, (sha, sz) in sorted(digests.items())
+        )
+        receipt = {
+            'schema': 'atlas.desktop-python-payload.v1',
+            'interpreter_sha256': digests['python.exe'][0],
+            'copied_file_count': len(digests),
+            'copied_bytes': sum(sz for _, sz in digests.values()),
+            'copied_inventory_sha256': hashlib.sha256(inventory.encode('utf-8')).hexdigest(),
+            'packages': [{'name': name, 'version': ver} for name, ver in sorted(pins.items())],
+        }
+        (py_dir / 'atlas-python-payload.json').write_text(json.dumps(receipt), encoding='utf-8')
+        (py_dir / 'THIRD_PARTY_NOTICES.txt').write_text('notices\n', encoding='utf-8')
+        return py_dir
+
+    def _run_patched_build(self, env, argv):
+        with (patch.object(build, 'ROOT', env['repo']),
+              patch.object(build, 'ELECTRON_SHA256', env['electron_sha']),
+              patch.object(build, 'UI_PIN', env['ui_pin']),
+              patch.object(build, 'portable_sources',
+                           lambda root: {rel: root / rel for rel in env['tracked']}),
+              patch.object(prepare_python, 'requirements', lambda _paths: dict(env['pins'])),
+              redirect_stdout(io.StringIO())):
+            build.main(argv)
+
+    def test_load_build_record_inputs_with_and_without_reuse_from(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            electron, python, ui, output, prior = (
+                root / name for name in ('electron.zip', 'python', 'ui', 'out', 'prior')
+            )
+            record_path = root / 'record.json'
+
+            record_path.write_text(json.dumps({
+                'schema': build.BUILD_RECORD_SCHEMA,
+                'electron': str(electron), 'python': str(python),
+                'ui': str(ui), 'output': str(output),
+            }), encoding='utf-8')
+            self.assertEqual(build.load_build_record_inputs(record_path), (electron, python, ui, output, None))
+
+            record_path.write_text(json.dumps({
+                'schema': build.BUILD_RECORD_SCHEMA,
+                'reuse_from': str(prior), 'output': str(output),
+            }), encoding='utf-8')
+            self.assertEqual(build.load_build_record_inputs(record_path), (None, None, None, output, prior))
+            with self.assertRaises(ValueError):
+                build.load_build_record(record_path)
+
+            record_path.write_text(json.dumps({
+                'schema': build.BUILD_RECORD_SCHEMA,
+                'reuse_from': str(prior), 'ui': str(ui), 'output': str(output),
+            }), encoding='utf-8')
+            self.assertEqual(build.load_build_record_inputs(record_path), (None, None, ui, output, prior))
+
+            for bad in (
+                {'schema': build.BUILD_RECORD_SCHEMA, 'reuse_from': str(prior)},
+                {'schema': build.BUILD_RECORD_SCHEMA, 'reuse_from': str(prior), 'output': str(output), 'extra': 'x'},
+                {'schema': build.BUILD_RECORD_SCHEMA, 'reuse_from': str(prior), 'ui': None, 'output': str(output)},
+                {'schema': build.BUILD_RECORD_SCHEMA, 'reuse_from': 'relative/prior', 'output': str(output)},
+                {'schema': build.BUILD_RECORD_SCHEMA, 'reuse_from': str(root / '..' / 'prior'), 'output': str(output)},
+            ):
+                with self.subTest(bad=bad):
+                    record_path.write_text(json.dumps(bad), encoding='utf-8')
+                    with self.assertRaises(ValueError):
+                        build.load_build_record_inputs(record_path)
+
+    def test_synthetic_build_inputs_reuse_from_and_refresh_launcher(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            env = self._make_synthetic_env(root)
+            prior = root / 'build-prior'
+
+            self._run_patched_build(env, [
+                '--electron', str(env['electron_zip']),
+                '--python', str(env['py_dir']),
+                '--ui', str(env['ui_dir']),
+                '--output', str(prior),
+            ])
+            prior_manifest = json.loads((prior / 'build-manifest.json').read_text(encoding='utf-8'))
+            expected_inputs = {
+                'electron_sha256': env['electron_sha'],
+                'ui_snapshot': {
+                    'path': 'desktop/ui-snapshot.json',
+                    'schema': build.UI_PIN_SCHEMA,
+                    'sha256': build.digest(env['ui_pin']),
+                },
+                'python_payload_sha256': build.digest(env['py_dir'] / 'atlas-python-payload.json'),
+                'python_inventory_sha256': json.loads(
+                    (env['py_dir'] / 'atlas-python-payload.json').read_text(encoding='utf-8')
+                )['copied_inventory_sha256'],
+            }
+            self.assertEqual(prior_manifest['inputs'], expected_inputs)
+
+            # --refresh-launcher updates desktop-owned files and preserves declared inputs.
+            (env['repo'] / 'desktop' / 'main.cjs').write_text('// refreshed launcher\n', encoding='utf-8')
+            self._run_patched_build(env, ['--refresh-launcher', str(prior)])
+            refreshed_manifest = json.loads((prior / 'build-manifest.json').read_text(encoding='utf-8'))
+            self.assertEqual(refreshed_manifest['inputs'], expected_inputs)
+            self.assertNotEqual(
+                refreshed_manifest['files']['resources/app/main.cjs'],
+                prior_manifest['files']['resources/app/main.cjs'],
+            )
+            prior_snapshot = dict(refreshed_manifest['files'])
+
+            # Update launcher and native checkout sources before --reuse-from.
+            (env['repo'] / 'desktop' / 'main.cjs').write_text('// rebuilt launcher v2\n', encoding='utf-8')
+            (env['repo'] / 'tectonics/src/atlas_runtime.py').write_text('VERSION = 2\n', encoding='utf-8')
+
+            reused_cli = root / 'build-reused-cli'
+            seen_digests = []
+            real_digest = build.digest
+
+            def tracking_digest(path):
+                seen_digests.append(path)
+                return real_digest(path)
+
+            with patch.object(build, 'digest', side_effect=tracking_digest):
+                self._run_patched_build(env, ['--reuse-from', str(prior), '--output', str(reused_cli)])
+
+            # Zero duplicate hashing: digest() must never run on paths inside prior.
+            self.assertTrue(all(not p.is_relative_to(prior) for p in seen_digests))
+
+            cli_manifest = json.loads((reused_cli / 'build-manifest.json').read_text(encoding='utf-8'))
+            self.assertEqual(cli_manifest['inputs'], expected_inputs)
+            for rel, sha in prior_snapshot.items():
+                if rel in ('resources/app/main.cjs', 'resources/atlas/tectonics/src/atlas_runtime.py'):
+                    self.assertNotEqual(cli_manifest['files'][rel], sha)
+                else:
+                    self.assertEqual(cli_manifest['files'][rel], sha)
+
+            # Verify prior remained completely untouched.
+            for rel, sha in prior_snapshot.items():
+                self.assertEqual(build.digest(prior / rel), sha)
+
+            # --build-record with reuse_from and omitted optional fields.
+            reused_rec = root / 'build-reused-rec'
+            record_path = root / 'reuse-record.json'
+            record_path.write_text(json.dumps({
+                'schema': build.BUILD_RECORD_SCHEMA,
+                'reuse_from': str(prior),
+                'output': str(reused_rec),
+            }), encoding='utf-8')
+            self._run_patched_build(env, ['--build-record', str(record_path)])
+            rec_manifest = json.loads((reused_rec / 'build-manifest.json').read_text(encoding='utf-8'))
+            self.assertEqual(rec_manifest['files'], cli_manifest['files'])
+            self.assertEqual(rec_manifest['inputs'], expected_inputs)
+
+            # Partial UI override copies from --ui while reusing Electron and Python from prior.
+            ui_copy = root / 'ui-override'
+            shutil.copytree(env['ui_dir'], ui_copy)
+            reused_partial = root / 'build-reused-partial'
+            self._run_patched_build(env, [
+                '--reuse-from', str(prior), '--ui', str(ui_copy), '--output', str(reused_partial),
+            ])
+            partial_manifest = json.loads((reused_partial / 'build-manifest.json').read_text(encoding='utf-8'))
+            self.assertEqual(partial_manifest['files'], cli_manifest['files'])
+
+            # Explicit --python override ALWAYS honours --python even when atlas-python-payload.json matches prior (K1).
+            same_receipt_py = root / 'python-same-receipt'
+            shutil.copytree(env['py_dir'], same_receipt_py)
+            (same_receipt_py / 'THIRD_PARTY_NOTICES.txt').write_text('updated notices v2\n', encoding='utf-8')
+            reused_py_notices = root / 'build-reused-py-notices'
+            self._run_patched_build(env, [
+                '--reuse-from', str(prior), '--python', str(same_receipt_py), '--output', str(reused_py_notices),
+            ])
+            self.assertEqual(
+                (reused_py_notices / 'resources/python/THIRD_PARTY_NOTICES.txt').read_text(encoding='utf-8'),
+                'updated notices v2\n',
+            )
+            self.assertEqual(
+                (prior / 'resources/python/THIRD_PARTY_NOTICES.txt').read_text(encoding='utf-8'),
+                'notices\n',
+            )
+
+            # Partial Python override with updated payload copies new files while reusing Electron and UI.
+            new_py = self._write_python_payload(
+                root / 'python-new', pins=env['pins'], extra_files={'Lib/site-packages/extra.py': b'Z = 9\n'},
+            )
+            reused_py = root / 'build-reused-py'
+            self._run_patched_build(env, [
+                '--reuse-from', str(prior), '--python', str(new_py), '--output', str(reused_py),
+            ])
+            py_manifest = json.loads((reused_py / 'build-manifest.json').read_text(encoding='utf-8'))
+            self.assertIn('resources/python/Lib/site-packages/extra.py', py_manifest['files'])
+            self.assertEqual(py_manifest['files']['Atlas.exe'], prior_snapshot['Atlas.exe'])
+            self.assertEqual(
+                py_manifest['inputs']['python_payload_sha256'],
+                build.digest(new_py / 'atlas-python-payload.json'),
+            )
+
+            # Explicit --electron override ALWAYS extracts the verified zip (K4), even when prior lacks or differs.
+            new_electron_zip = root / 'electron-v2.zip'
+            with zipfile.ZipFile(new_electron_zip, 'w') as archive:
+                archive.writestr('electron.exe', b'MZ-new-electron-v2')
+                archive.writestr('resources/', b'')
+                archive.writestr('resources/default_app.asar', b'asar-v2')
+            new_electron_env = {**env, 'electron_sha': build.digest(new_electron_zip)}
+            reused_electron = root / 'build-reused-electron-override'
+            self._run_patched_build(new_electron_env, [
+                '--reuse-from', str(prior),
+                '--electron', str(new_electron_zip),
+                '--output', str(reused_electron),
+            ])
+            self.assertEqual((reused_electron / 'Atlas.exe').read_bytes(), b'MZ-new-electron-v2')
+            electron_manifest = json.loads((reused_electron / 'build-manifest.json').read_text(encoding='utf-8'))
+            self.assertEqual(electron_manifest['inputs']['electron_sha256'], new_electron_env['electron_sha'])
+            self.assertEqual((prior / 'Atlas.exe').read_bytes(), b'MZ-fake-electron-bin')
+
+    def test_reuse_from_adversarial_negatives(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            env = self._make_synthetic_env(root)
+            prior = root / 'prior-good'
+            self._run_patched_build(env, [
+                '--electron', str(env['electron_zip']),
+                '--python', str(env['py_dir']),
+                '--ui', str(env['ui_dir']),
+                '--output', str(prior),
+            ])
+
+            record_path = root / 'rec.json'
+            record_path.write_text(json.dumps({
+                'schema': build.BUILD_RECORD_SCHEMA,
+                'reuse_from': str(prior), 'output': str(root / 'out'),
+            }), encoding='utf-8')
+            bad_cli = [
+                ['--refresh-launcher', str(prior), '--reuse-from', str(prior)],
+                ['--build-record', str(record_path), '--reuse-from', str(prior)],
+                ['--reuse-from', str(prior)],
+            ]
+            for argv in bad_cli:
+                with self.subTest(argv=argv), redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as cm:
+                        build.main(argv)
+                    self.assertEqual(cm.exception.code, 2)
+
+            with self.subTest('overlap-reuse-from'):
+                with self.assertRaisesRegex(ValueError, 'overlap'):
+                    self._run_patched_build(env, ['--reuse-from', str(prior), '--output', str(prior / 'nested')])
+
+            with self.subTest('symlink-inside-prior'):
+                out = root / 'out-symlink'
+                with patch.object(Path, 'is_symlink', lambda p: p.name == 'Atlas.exe'):
+                    with self.assertRaisesRegex(ValueError, 'Linked'):
+                        self._run_patched_build(env, ['--reuse-from', str(prior), '--output', str(out)])
+                self.assertFalse(out.exists())
+
+            with self.subTest('unsafe-electron-member-before-mkdir'):
+                unsafe_zip = root / 'unsafe-electron.zip'
+                with zipfile.ZipFile(unsafe_zip, 'w') as archive:
+                    archive.writestr('../escape.dll', b'bad')
+                unsafe_env = {**env, 'electron_sha': build.digest(unsafe_zip)}
+                out = root / 'out-unsafe-zip'
+                with self.assertRaisesRegex(ValueError, 'Unsafe Electron'):
+                    self._run_patched_build(unsafe_env, [
+                        '--electron', str(unsafe_zip),
+                        '--python', str(env['py_dir']),
+                        '--ui', str(env['ui_dir']),
+                        '--output', str(out),
+                    ])
+                self.assertFalse(out.exists())
+
+            with self.subTest('missing-electron-input-pin'):
+                broken = root / 'prior-no-electron-pin'
+                shutil.copytree(prior, broken)
+                manifest_path = broken / 'build-manifest.json'
+                manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+                del manifest['inputs']['electron_sha256']
+                manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+                out = root / 'out-no-electron-pin'
+                with self.assertRaisesRegex(ValueError, 'electron_sha256'):
+                    self._run_patched_build(env, ['--reuse-from', str(broken), '--output', str(out)])
+                self.assertFalse(out.exists())
+
+            with self.subTest('ui-pin-drift'):
+                broken = root / 'prior-ui-drift'
+                shutil.copytree(prior, broken)
+                manifest_path = broken / 'build-manifest.json'
+                manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+                manifest['files']['resources/app/ui/serve.mjs'] = '0' * 64
+                manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+                out = root / 'out-ui-drift'
+                with self.assertRaisesRegex(ValueError, 'pinned snapshot'):
+                    self._run_patched_build(env, ['--reuse-from', str(broken), '--output', str(out)])
+                self.assertFalse(out.exists())
+
+            with self.subTest('python-inventory-mismatch'):
+                broken = root / 'prior-py-inv'
+                shutil.copytree(prior, broken)
+                manifest_path = broken / 'build-manifest.json'
+                manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+                manifest['files']['resources/python/Lib/site-packages/demo.py'] = 'f' * 64
+                manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+                out = root / 'out-py-inv'
+                with self.assertRaisesRegex(ValueError, 'inventory mismatch'):
+                    self._run_patched_build(env, ['--reuse-from', str(broken), '--output', str(out)])
+                self.assertFalse(out.exists())
+
+            with self.subTest('python-requirement-drift'):
+                drifted = {**env, 'pins': {'numpy': '9.9.9'}}
+                out = root / 'out-py-req-drift'
+                with self.assertRaisesRegex(ValueError, 'Windows requirements'):
+                    self._run_patched_build(drifted, ['--reuse-from', str(prior), '--output', str(out)])
+                self.assertFalse(out.exists())
+
+            with self.subTest('on-disk-tamper-atlas-exe'):
+                broken = root / 'prior-tamper-exe'
+                shutil.copytree(prior, broken)
+                exe = broken / 'Atlas.exe'
+                exe.write_bytes(b'X' * len(exe.read_bytes()))
+                out = root / 'out-tamper-exe'
+                with self.assertRaisesRegex(ValueError, 'authenticated pins'):
+                    self._run_patched_build(env, ['--reuse-from', str(broken), '--output', str(out)])
+                self.assertFalse((out / 'build-manifest.json').exists())
+
+            with self.subTest('on-disk-tamper-python-exe'):
+                broken = root / 'prior-tamper-py'
+                shutil.copytree(prior, broken)
+                py_exe = broken / 'resources' / 'python' / 'python.exe'
+                py_exe.write_bytes(b'Y' * len(py_exe.read_bytes()))
+                out = root / 'out-tamper-py'
+                with self.assertRaisesRegex(ValueError, 'authenticated pins'):
+                    self._run_patched_build(env, ['--reuse-from', str(broken), '--output', str(out)])
+                self.assertFalse((out / 'build-manifest.json').exists())
+
+            with self.subTest('on-disk-tamper-ui-file'):
+                broken = root / 'prior-tamper-ui'
+                shutil.copytree(prior, broken)
+                ui_file = broken / 'resources' / 'app' / 'ui' / 'serve.mjs'
+                ui_file.write_bytes(b'Z' * len(ui_file.read_bytes()))
+                out = root / 'out-tamper-ui'
+                with self.assertRaisesRegex(ValueError, 'Copied UI files differ'):
+                    self._run_patched_build(env, ['--reuse-from', str(broken), '--output', str(out)])
+                self.assertFalse((out / 'build-manifest.json').exists())
+
+            self.assertFalse(build._is_clean_rel_posix('a\\b.dll'))
+            zip_bad_cases = [
+                ('empty-name', [('', b'x')]),
+                ('dot-name', [('.', b'x')]),
+                ('dot-prefix', [('./electron.exe', b'x')]),
+                ('backslash-traversal', [('electron.exe', b'x'), ('a\\..\\b.dll', b'x')]),
+                ('colon', [('electron.exe', b'x'), ('C:b.dll', b'x')]),
+                ('dir-electron-exe', [('electron.exe/', b'')]),
+                ('dir-atlas-exe', [('electron.exe', b'x'), ('Atlas.exe/', b'')]),
+                ('duplicate-electron-exe', [('electron.exe', b'x'), ('electron.exe', b'y')]),
+                ('atlas-exe-alongside', [('electron.exe', b'x'), ('Atlas.exe', b'y')]),
+                ('case-collision', [('electron.exe', b'x'), ('foo.dll', b'a'), ('FOO.DLL', b'b')]),
+                ('file-dir-collision', [('electron.exe', b'x'), ('locales', b'a'), ('locales/en.pak', b'b')]),
+                ('build-manifest-collision', [('electron.exe', b'x'), ('BUILD-MANIFEST.JSON', b'{}')]),
+                ('readme-collision', [('electron.exe', b'x'), ('readme.md', b'x')]),
+                ('reserved-resources-file', [('electron.exe', b'x'), ('resources', b'x')]),
+                ('reserved-resources-wrong-case-dir', [('electron.exe', b'x'), ('Resources/', b'')]),
+                ('atlas-app-collision', [('electron.exe', b'x'), ('Resources/App/main.cjs', b'x')]),
+                ('atlas-native-collision', [('electron.exe', b'x'), ('RESOURCES/ATLAS/LICENSE', b'x')]),
+                ('atlas-python-collision', [('electron.exe', b'x'), ('resources/python/', b'')]),
+                ('missing-electron-exe', [('icudtl.dat', b'x')]),
+            ]
+            for label, members in zip_bad_cases:
+                with self.subTest(zip_case=label):
+                    bad_zip = root / f'bad-{label}.zip'
+                    with warnings.catch_warnings():
+                        warnings.simplefilter('ignore', UserWarning)
+                        with zipfile.ZipFile(bad_zip, 'w') as archive:
+                            for member_name, member_bytes in members:
+                                info = zipfile.ZipInfo(member_name)
+                                info.filename = member_name
+                                archive.writestr(info, member_bytes)
+                    bad_env = {**env, 'electron_sha': build.digest(bad_zip)}
+                    out = root / f'out-zip-{label}'
+                    with self.assertRaises(ValueError):
+                        self._run_patched_build(bad_env, [
+                            '--electron', str(bad_zip),
+                            '--python', str(env['py_dir']),
+                            '--ui', str(env['ui_dir']),
+                            '--output', str(out),
+                        ])
+                    self.assertFalse(out.exists())
+
+            prior_case_variants = [
+                'BUILD-MANIFEST.JSON',
+                'readme.md',
+                'Resources/app/main.cjs',
+                'resources/App/ui/index.html',
+                'Resources/atlas/LICENSE',
+                'Resources/python',
+                'Resources/python/python.exe',
+            ]
+            for index, variant in enumerate(prior_case_variants):
+                with self.subTest(prior_variant=variant):
+                    broken = root / f'prior-variant-{index}'
+                    shutil.copytree(prior, broken)
+                    manifest_path = broken / 'build-manifest.json'
+                    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+                    manifest['files'][variant] = '0' * 64
+                    manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+                    out = root / f'out-variant-{index}'
+                    with self.assertRaisesRegex(ValueError, 'Invalid entry in prior build manifest'):
+                        self._run_patched_build(env, ['--reuse-from', str(broken), '--output', str(out)])
+                    self.assertFalse(out.exists())
+
+    def test_refresh_launcher_verifies_non_launcher_build_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            env = self._make_synthetic_env(root)
+            prior = root / 'build-prior'
+            self._run_patched_build(env, [
+                '--electron', str(env['electron_zip']),
+                '--python', str(env['py_dir']),
+                '--ui', str(env['ui_dir']),
+                '--output', str(prior),
+            ])
+            manifest_bytes = (prior / 'build-manifest.json').read_bytes()
+            launcher_rels = ('README.md', *(f'resources/app/{name}' for name in ('package.json', 'main.cjs', 'runtime.cjs', 'smoke.cjs')))
+            launcher_bytes = {rel: (prior / rel).read_bytes() for rel in launcher_rels}
+            before_main = launcher_bytes['resources/app/main.cjs']
+            (env['repo'] / 'desktop' / 'main.cjs').write_text('// refreshed v2\n', encoding='utf-8')
+
+            with self.subTest('missing-electron-dll-leaves-launcher-and-manifest-untouched'):
+                broken = root / 'refresh-missing-dll'
+                shutil.copytree(prior, broken)
+                (broken / 'ffmpeg.dll').unlink()
+                with self.assertRaisesRegex(ValueError, 'authenticated pins'):
+                    self._run_patched_build(env, ['--refresh-launcher', str(broken)])
+                self.assertEqual((broken / 'build-manifest.json').read_bytes(), manifest_bytes)
+                self.assertEqual((broken / 'resources' / 'app' / 'main.cjs').read_bytes(), before_main)
+                for rel, content in launcher_bytes.items():
+                    self.assertEqual((broken / rel).read_bytes(), content)
+
+            with self.subTest('mutated-electron-dll-refused-before-touching-launcher-and-reuse-from-still-fails'):
+                broken = root / 'refresh-tampered-dll'
+                shutil.copytree(prior, broken)
+                dll = broken / 'ffmpeg.dll'
+                dll.write_bytes(b'T' * len(dll.read_bytes()))
+                with self.assertRaisesRegex(ValueError, 'authenticated pins'):
+                    self._run_patched_build(env, ['--refresh-launcher', str(broken)])
+                self.assertEqual((broken / 'build-manifest.json').read_bytes(), manifest_bytes)
+                self.assertEqual((broken / 'resources' / 'app' / 'main.cjs').read_bytes(), before_main)
+                for rel, content in launcher_bytes.items():
+                    self.assertEqual((broken / rel).read_bytes(), content)
+                out = root / 'out-from-tampered-refresh'
+                with self.assertRaisesRegex(ValueError, 'authenticated pins'):
+                    self._run_patched_build(env, ['--reuse-from', str(broken), '--output', str(out)])
+                self.assertFalse((out / 'build-manifest.json').exists())
+
+            with self.subTest('extra-non-launcher-file-refused-before-touching-launcher'):
+                for name, rel in (('root-extra', 'extra.dll'), ('app-extra', 'resources/app/extra.cjs')):
+                    with self.subTest(kind=name):
+                        broken = root / f'refresh-{name}'
+                        shutil.copytree(prior, broken)
+                        (broken / rel).write_bytes(b'unexpected')
+                        with self.assertRaisesRegex(ValueError, 'authenticated pins'):
+                            self._run_patched_build(env, ['--refresh-launcher', str(broken)])
+                        self.assertEqual((broken / 'build-manifest.json').read_bytes(), manifest_bytes)
+                        self.assertEqual((broken / 'resources' / 'app' / 'main.cjs').read_bytes(), before_main)
+                        for launcher_rel, content in launcher_bytes.items():
+                            self.assertEqual((broken / launcher_rel).read_bytes(), content)
 
 
 if __name__ == '__main__':

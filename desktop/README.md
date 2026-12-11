@@ -43,9 +43,22 @@ Run `python -B desktop/build.py --electron ARCHIVE --python PYTHON_PAYLOAD
 --ui UI_SNAPSHOT_DIRECTORY --output NEW_OUTPUT_DIRECTORY`, or pass
 `python -B desktop/build.py --build-record BUILD_RECORD.json` (`atlas.desktop-build-record.v1`
 naming `electron`, `python`, `ui` and `output`). Existing destinations
-are refused. The build includes the pinned UI snapshot and unchanged native Python
-sources, not personal projects, caches or coordination records.
-`build-manifest.json` records delivered file hashes. Keep it with the build.
+are refused. To rebuild quickly after native or launcher edits when the heavy
+inputs are unchanged, pass `--reuse-from EXISTING_BUILD` with `--output NEW_OUTPUT_DIRECTORY`
+(or set `"reuse_from"` in `BUILD_RECORD.json`): omitted `--electron`, `--python`
+and `--ui` inputs are authenticated against `build-manifest.json`,
+`atlas-python-payload.json` and `desktop/ui-snapshot.json` and copied once from
+`EXISTING_BUILD`, while native sources and launcher files are always copied
+fresh from this checkout and every delivered byte is verified before writing the
+new `build-manifest.json`. Any subset of `--electron`, `--python` and `--ui`
+can still be supplied alongside `--reuse-from` to override individual inputs.
+`--refresh-launcher EXISTING_BUILD` updates only desktop-owned launcher files
+(`package.json`, `main.cjs`, `runtime.cjs`, `smoke.cjs` and `README.md`) in
+place and preserves declared `inputs` in `build-manifest.json`. The build
+includes the pinned UI snapshot and unchanged native Python sources, not
+personal projects, caches or coordination records. `build-manifest.json`
+records delivered file hashes and declared build `inputs`. Keep it with the
+build.
 
 Builds and checkouts run one execution: identity is captured once per backend and
 reused at its boundaries; it never changes the physical calculation or scientific

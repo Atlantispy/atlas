@@ -3,6 +3,23 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev265 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev265` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
+- Desktop (`desktop/build.py`, `desktop/README.md`, `docs/SHARED_ENGINEERING.md`, #73):
+  - Record declared build `inputs` (`electron_sha256`, `ui_snapshot` path/schema/SHA-256, `python_payload_sha256`,
+    and `python_inventory_sha256` when present) in `build-manifest.json` via `seal_totals`, preserving `inputs` on
+    `--refresh-launcher` and verifying expected UI/build pins before writing `build-manifest.json`.
+  - Add `--reuse-from EXISTING_BUILD` and optional `"reuse_from"` in `--build-record` (`load_build_record_inputs`),
+    reusing authenticated unchanged Electron, Python (`atlas-python-payload.json` + inventory/size/count checks)
+    and UI (`load_ui_pin`) components into a fresh `--output` directory without pre-hashing `prior`, always copying
+    native and launcher files fresh from the current checkout, and honouring explicit `--electron`, `--python` or
+    `--ui` overrides.
+  - Share single-read bounded JSON validation (`_read_bounded_json`) across build records, UI pins, Python receipts
+    and manifests, and tighten Electron archive and prior manifest path/case/collision checks before creating output.
+- Tests (`desktop/test_build.py`): add `test_load_build_record_inputs_with_and_without_reuse_from`,
+  `test_synthetic_build_inputs_reuse_from_and_refresh_launcher` and `test_reuse_from_adversarial_negatives`.
+
 ## 0.1.0.dev264 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev264` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
