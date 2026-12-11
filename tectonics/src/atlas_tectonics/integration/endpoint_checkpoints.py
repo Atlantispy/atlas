@@ -486,7 +486,7 @@ class EndpointCheckpoints:
                     arena.stack.enter_context(budget.reserve(
                         raw_capacity(size), category='endpoint-checkpoint-read'))
                     try:
-                        payload = qlog.read(binding, digest)
+                        payload = qlog.read(binding, digest, verify=False)   # checked by this open's scan
                     except SP.SavePointCorrupt as error:
                         raise CheckpointRefused(str(error)) from None
                 elif (sealed := self._sealed_queries.get(digest)) is not None:
@@ -829,7 +829,7 @@ class EndpointCheckpoints:
                 return None
             arena.stack.enter_context(budget.reserve(raw_capacity(size), category='interface-checkpoint-read'))
             try:
-                payload = log.read(binding, digest)
+                payload = log.read(binding, digest, verify=False)     # checked by this open's scan
             except SP.SavePointCorrupt as error:
                 raise CheckpointRefused(str(error)) from None
             record = _decoded(payload, arena)

@@ -406,24 +406,37 @@ class FramedLog:
         found = self._index.get(key_digest)
         return None if found is None else FRAME.size+found[1]+found[2]
 
-    def _read_entry(self, file, path, offset, blen, plen, binding, key_digest):
+    def _read_entry(self, file, path, offset, blen, plen, binding, key_digest, verify=True):
         expected = FRAME.size+blen+plen
         if offset < 0 or blen <= 0 or plen <= 0:
             raise SavePointCorrupt('a saved frame has invalid bounds: '+str(path))
         file.seek(offset)
         data = file.read(expected)
-        frame = self._frame_at(data, 0)
+        if verify:
+            frame = self._frame_at(data, 0)
+        else:
+            # The frame's digests were checked when this handle indexed it: its header and binding are read, not
+            # hashed again.
+            frame = None
+            if len(data) == expected:
+                magic, size, length, key, _ = FRAME.unpack_from(data)
+                if magic == self.magic and (size, length) == (blen, plen):
+                    frame = (data[FRAME.size:FRAME.size+blen], data[FRAME.size+blen:], key, None, expected)
         if frame is None or frame[4] != expected or frame[0] != binding or frame[2] != key_digest:
             raise SavePointCorrupt('a saved frame changed after it was checked: '+str(path))
         return frame[1]
 
-    def read(self, binding, key_digest):
-        """The saved payload of exactly this binding, or None."""
+    def read(self, binding, key_digest, *, verify=True):
+        """The saved payload of exactly this binding, or None.
+
+        ``verify=False`` (#91 Slice 4): trust the digests this open handle checked when it scanned or wrote the
+        frame; the frame's place, header and binding are still compared. The trust ends with the handle: a reopen
+        scans again, and read_entry, which opens the file itself, always verifies."""
         found = self._index.get(key_digest)
         if found is None or self._file is None:
             return None
         offset, blen, plen = found
-        return self._read_entry(self._file, self.path, offset, blen, plen, binding, key_digest)
+        return self._read_entry(self._file, self.path, offset, blen, plen, binding, key_digest, verify)
 
     @classmethod
     def read_entry(cls, path, offset, blen, plen, binding, key_digest, **marks):

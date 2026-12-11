@@ -94,5 +94,27 @@ class AtomicWriteTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ['data.txt', 'unrelated.tmp'])
 
 
+
+class TrustedReadTests(unittest.TestCase):
+    """#91 Slice 4: a read on the open handle that checked a frame need not hash it again."""
+    MARKS = dict(magic=b'ATTEST1\n', commit_magic=b'ATTCMT1\n', max_binding=1024, max_payload=1024)
+
+    def test_trusted_read_equals_verified_and_still_compares(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'x.log'
+            log = SP.FramedLog(path, **self.MARKS).open()
+            log.append(b'{"q":1}', b'{"v":2}')
+            log.flush()
+            log.close()
+            log = SP.FramedLog(path, **self.MARKS).open()      # a reopen scans, and so checks, every frame
+            key = SP.hashlib.sha256(b'{"q":1}').digest()
+            with mock.patch.object(SP.hashlib, 'sha256', side_effect=AssertionError('hashed again')):
+                self.assertEqual(log.read(b'{"q":1}', key, verify=False), b'{"v":2}')
+                with self.assertRaises(SP.SavePointCorrupt):              # another binding under the key
+                    log.read(b'{"q":9}', key, verify=False)
+            self.assertEqual(log.read(b'{"q":1}', key), b'{"v":2}')
+            log.close()
+
+
 if __name__ == '__main__':
     unittest.main()

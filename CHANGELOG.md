@@ -3,6 +3,22 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev244 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev244` and `atlas-shared` to `0.1.33` (`save_points.FramedLog.read(verify=)`).
+- #91 Slice 4, single-boundary validation:
+  - `FramedLog.read(binding, key, verify=False)` takes the digests this open handle checked when it scanned or wrote
+    the frame: the frame's place, header lengths and binding are still compared, but neither binding nor payload is
+    hashed again. The default stays `verify=True`; `read_entry`, which opens the file itself, always verifies, and a
+    reopen scans again. The completed-query store's hits on its open query and interface logs read this way, which
+    removes two SHA-256 passes per hit.
+  - `iv1_chain` checks a grown `.interfaces.log` at restart in one forward pass instead of scanning `[0, was)` and
+    then `[0, now)`: a nonzero kept size is a commit boundary exactly when a frame begins there and the frame before
+    it ends one commit record earlier. The journal's `grown_query_logs` record is unchanged.
+- Tests: `test_save_points.TrustedReadTests` (no hash on a trusted read; another binding still refused);
+  `test_iv1_chain_resume.GrownInterfaceLog` (every commit boundary passes; sizes inside a batch, a commit or a frame,
+  the whole log or a wrong file size fail; a damaged grown frame fails).
+
 ## 0.1.0.dev243 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev243` (`tectonics/pyproject.toml`).

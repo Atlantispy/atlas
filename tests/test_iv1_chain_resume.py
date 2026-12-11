@@ -3577,5 +3577,45 @@ class ChainRestartTests(unittest.TestCase):
         self.assertIn('runtime_identity differs from its producer proof', out_h3['stop'])
 
 
+
+class GrownInterfaceLog(unittest.TestCase):
+    """#91 Slice 4: a grown .interfaces.log is checked in one forward pass, at both the kept size and now."""
+
+    def setUp(self):
+        held = tempfile.TemporaryDirectory()
+        self.addCleanup(held.cleanup)
+        self.path, self.ends = Path(held.name) / 'shared.interfaces.log', []
+        log = SP.FramedLog(self.path, **iv1_chain.INTERFACE_LOG).open()
+        for batch in ((b'a', b'b'), (b'c',), (b'd', b'e')):
+            for name in batch:
+                log.append(b'{"q":"%s"}' % name, b'{"v":1}')
+            log.flush()
+            self.ends.append(self.path.stat().st_size)
+        log.close()
+
+    def _check(self, was, now=None):
+        return iv1_chain._verified_grown_interface_log(SP, self.path, was, now or self.path.stat().st_size)
+
+    def test_commit_boundaries_pass(self):
+        for was in (0, *self.ends[:-1]):
+            with self.subTest(was=was):
+                self.assertEqual(self._check(was), {'was': was, 'now': self.ends[-1], 'entries': 5,
+                                                    'truncated_tail_bytes': 0})
+
+    def test_other_sizes_fail(self):
+        first_frame = SP.FRAME.size+len(b'{"q":"a"}')+len(b'{"v":1}')
+        for label, was in (('inside a batch', first_frame), ('inside a commit', self.ends[0]-1),
+                           ('inside a frame', 5), ('the whole log', self.ends[-1])):
+            with self.subTest(label):
+                self.assertIsNone(self._check(was))
+        self.assertIsNone(self._check(self.ends[0], self.ends[-1]+1))     # a size that is not the file's
+
+    def test_a_damaged_frame_fails(self):
+        data = bytearray(self.path.read_bytes())
+        data[self.ends[0]+SP.FRAME.size+2] ^= 1                         # inside the grown part
+        self.path.write_bytes(bytes(data))
+        self.assertIsNone(self._check(self.ends[0]))
+
+
 if __name__ == '__main__':
     unittest.main()

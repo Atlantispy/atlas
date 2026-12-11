@@ -740,25 +740,32 @@ else:
 
 
 def _verified_grown_interface_log(sp, path, was, size_now):
-    """Verify an append-only .interfaces.log kept exact commit alignment at both `was` and `size_now`."""
+    """Verify an append-only .interfaces.log kept exact commit alignment at both `was` and `size_now`.
+
+    #91 Slice 4: one forward pass to `size_now`. A nonzero `was` is a commit boundary exactly when a frame begins there and the
+    frame before it ends one commit record earlier: the scan steps only over whole frames and commits, and a commit
+    follows at least one frame, so that gap is the commit that closed the batch ending at `was`."""
     if was < 0 or size_now <= was:
         return None
     log = sp.FramedLog(path, **INTERFACE_LOG)
+    ends = {}
+
+    def entered(key, offset, blen, plen):
+        ends[offset] = offset+sp.FRAME.size+blen+plen
     try:
         plain = sp.plain_path(log.path, directory=False)
         with open(plain, 'rb') as stream:
             if os.fstat(stream.fileno()).st_size != size_now:
                 return None
-            for limit in (was, size_now):
-                stream.seek(0)
-                scan_log = sp.FramedLog(plain, **INTERFACE_LOG)
-                offset, start, digests = scan_log._scan(stream, limit, index=False)
-                if offset != limit or start != limit or digests or scan_log.truncated_tail_bytes != 0:
-                    return None
-                entries = scan_log.entry_count
+            scan_log = sp.FramedLog(plain, **INTERFACE_LOG)
+            offset, start, digests = scan_log._scan(stream, size_now, index=False, on_entry=entered)
     except (sp.SavePointCorrupt, sp.SavePointRefused, OSError):
         return None
-    return {'was': was, 'now': size_now, 'entries': entries, 'truncated_tail_bytes': 0}
+    before = max((at for at in ends if at < was), default=None)
+    if (offset != size_now or start != size_now or digests or scan_log.truncated_tail_bytes != 0
+            or was and (was not in ends or before is None or ends[before] != was-sp.COMMIT.size)):
+        return None
+    return {'was': was, 'now': size_now, 'entries': scan_log.entry_count, 'truncated_tail_bytes': 0}
 
 
 def _long_abspath(path):
