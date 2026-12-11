@@ -23,6 +23,7 @@ from atlas_shared.execution.budgets import MemoryLimitError
 
 from atlas_tectonics._private.integration.heat import door as DOOR
 from atlas_tectonics._private.integration.heat import functionals_parallel as FP
+from atlas_tectonics._private.integration.heat import issuer_resources as JSON
 
 SCHEMA = 'atlas.private.heat-predictor-save.r4'
 KINDS = {'low': ('low',), 'low-high': ('low', 'high')}
@@ -53,32 +54,38 @@ class Saves:
 read, decoded or booked raises (MemoryLimitError, OSError or ValueError): it is never recomputed in its place. The
 caller records the kind in ``taken`` once it keeps the views and skips the stages they replace.
 
-The caller books the views it keeps (held()); the text and its parse are booked here while held: the door's
-ALLOWANCE an entry, and an entry takes at least 8 bytes of text."""
+The caller books the views it keeps (held()); the text, its parse and the decoding are booked here while held,
+from issuer_resources.json_cost of the text."""
         path = self._path(kind)
         try:
             SP.plain_path(self.folder, directory=True)      # a folder reached through a link is refused, as in save()
             SP.plain_path(path, directory=False)
         except FileNotFoundError:                           # no save: unfinished work; any other error stops
             return None
-        size = (DOOR.COPIES+DOOR.ALLOWANCE//8)*path.stat().st_size
-        # One json.loads and its decoding, no safe point inside: in a metered heat a declared single step, whose
-        # closing reading brings the lease to what the process keeps (the decoded views and the parse's freed
-        # arenas stood about 1.9 times held() in the live resume test, above a booking of the views alone).
-        with (METER.burst(budget, size) if METER.active(budget) is not None
-              else budget.reserve(size, category='heat-predictor-save-read')):
-            found = json.loads(path.read_bytes())
-            if type(found) is not dict or found.get('schema') != SCHEMA:
-                raise ValueError(f'{path.name}: a saved predictor file of another format')
-            body = found.get('views')
-            found = None
-            if (type(body) is not dict or set(body) != set(KINDS[kind]) or type(body['low']) is not dict
-                    or 'energy' not in body['low']):
-                raise ValueError(f'{path.name}: a saved predictor file without the views FINISH reads')
-            try:
-                views = {name: DOOR._decoded_view(body[name]) for name in KINDS[kind]}
-            except (KeyError, TypeError, IndexError, AttributeError) as error:
-                raise ValueError(f'{path.name}: a saved predictor view that does not decode: {error}') from error
+        with budget.reserve(path.stat().st_size, category='heat-predictor-save-read'):
+            data = path.read_bytes()
+            cost = JSON.json_cost(data)
+            # One json.loads and its decoding, no safe point inside: in a metered heat a declared single step
+            # (geometry_inventory's pattern), whose closing reading brings the lease to what the process keeps.
+            # The parse holds at most decode_peak_bytes; the decoded views, built while the parse is held, are no
+            # larger than it (an integer is no larger than its hex text, a tuple than its list).
+            size = cost.decode_peak_bytes+cost.decode_retained_bytes
+            with (METER.burst(budget, size) if METER.active(budget) is not None
+                  else budget.reserve(size, category='heat-predictor-save-decode')):
+                found = json.loads(data)
+                data = None
+                if type(found) is not dict or found.get('schema') != SCHEMA:
+                    raise ValueError(f'{path.name}: a saved predictor file of another format')
+                body = found.get('views')
+                found = None
+                if (type(body) is not dict or set(body) != set(KINDS[kind]) or type(body['low']) is not dict
+                        or 'energy' not in body['low']):
+                    raise ValueError(f'{path.name}: a saved predictor file without the views FINISH reads')
+                try:
+                    views = {name: DOOR._decoded_view(body[name]) for name in KINDS[kind]}
+                except (KeyError, TypeError, IndexError, AttributeError) as error:
+                    raise ValueError(f'{path.name}: a saved predictor view that does not decode: {error}') from error
+                body = None
         return views
 
     def save(self, kind, views, *, budget, view_bytes=0, check=None):

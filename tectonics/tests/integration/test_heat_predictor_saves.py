@@ -95,6 +95,31 @@ class SavePoint(TestCase):
             self.assertEqual([p.name for p in other.folder.iterdir() if 'call' not in p.name
                               and not p.name.startswith(saves.key)], [])  # nothing half written, no temporary
 
+    def test_under_a_meter(self):
+        from atlas_shared.execution import process_meter as METER
+        from atlas_tectonics._private.integration.heat.meter_policy import HEAT
+        with _folder():
+            SAVES.open_saves('call-a').save('low', dict(low=_low()), budget=WorkBudget(64 << 20))
+            budget = WorkBudget(16 << 30)
+            meter = METER.open(budget, HEAT)
+            self.assertIsNotNone(meter, METER.runtime(budget))
+            try:
+                taken = SAVES.open_saves('call-a').take('low', budget=budget)    # one declared step
+                self.assertEqual(_exact(taken['low']), _exact(_low()))
+                self.assertEqual(meter.bursts, [])
+                saves = SAVES.open_saves('call-a')
+                saves._path('low').write_bytes(b'[]')
+                with self.assertRaises(ValueError):                             # a failed step leaves no burst
+                    saves.take('low', budget=budget)
+                self.assertEqual(meter.bursts, [])
+                meter.failed = True                         # the meter's own refusal stops a save
+                with mock.patch.object(budget, 'reserve', side_effect=MemoryLimitError('refused')), \
+                        self.assertRaises(MemoryLimitError):
+                    SAVES.open_saves('call-b').save('low', dict(low=_low()), budget=budget)
+                meter.failed = False
+            finally:
+                METER.finish(meter)
+
     def test_each_energy_is_its_own_piece(self):
         low = _low()
         low['energy'] = [Q(k, 3) for k in range(1, 2001)]
