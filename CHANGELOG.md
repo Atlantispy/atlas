@@ -7,12 +7,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 - Bump `atlas-tectonics` to `0.1.0.dev246`.
 - #91 Slice 2c regression (requested in review): `test_heat_kept_queries_dropped_still_asks_the_classifier`. With
-  `keeps_queries` false and `keeps_heat_faces` true, the stopped producer is still classified, and an ineligible stop
-  moves the earlier heat save aside. Fails on the pre-dev239 condition, which looked at `keeps_queries` alone.
+  `keeps_queries` false and `keeps_heat_faces` true, the stopped producer is still classified, and an unreadable
+  producer receipt (malformed `run.json`) moves the earlier heat save aside. Fails on the pre-dev239 condition, which looked at `keeps_queries` alone.
 - Docs: the IV1 and IV2 end thermal mesh figures (58.67%, 55.63%) are the volume error as a share of the allowed
   bound, not "of its width".
-- #91 Slice 3 parts 2 (pressure/force, 83.6 s at IV2) and 3 (transport, 89.1 s) are parked: each saves at most about
-  90 s per interruption. Unpark when either step exceeds 10 minutes at a supported world size.
+- #91 Slice 3 parts 2 (pressure/force) and 3 (transport) are parked. Their measured IV2 stage times were 83.6 s and
+  89.1 s. Unpark when either step exceeds 10 minutes at a supported world size.
 
 ## 0.1.0.dev245 - 2026-12-11
 

@@ -1461,8 +1461,8 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(root_receipt2['initial_measurement_store']['misses'], 1)
 
     def test_heat_kept_queries_dropped_still_asks_the_classifier(self):
-        """#91 Slice 2c (Astra #9531): with keeps_queries False but keeps_heat_faces True the stopped producer is
-        still classified, and an ineligible stop moves the earlier heat save aside."""
+        """#91 Slice 2c: with keeps_queries False but keeps_heat_faces True the stopped producer is still
+        classified, and its unreadable receipt moves the earlier heat save aside."""
         env = _build_home(self.root / 'heat_only')
         rc, _ = _run_chain_inprocess(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'})
         self.assertEqual(rc, 1)
@@ -1470,20 +1470,22 @@ class ChainRestartTests(unittest.TestCase):
         heat_dir = env['home'] / 'completed-heat'
         heat_dir.mkdir(parents=True, exist_ok=True)
         (heat_dir / 'saved.faces').write_text('face-0\n', encoding='utf-8')
+        receipt = env['home'] / 'outputs' / 'run-interval' / 'run.json'
+        self.assertTrue(receipt.is_file())
+        receipt.write_text('{not json', encoding='utf-8')
         earlier_pkg = self.root / 'heat_only_old'
         shutil.copytree(env['pkg'], earlier_pkg)
-        new_cfg = _refresh_delivery_and_config(env, version='0.2.0', logic_tag='logic-v2')
-        with mock.patch.object(iv1_chain.Chain, 'partial_stop_reason', return_value='test: receipt unreadable') as asked:
-            staged, rc, out = _stage_and_run_inprocess(
-                env, journal_path=j_path, config_ref=new_cfg, earlier_pkg=earlier_pkg,
-                earliest_step='5-interval-producer',
-                keeps={'queries': (False, None), 'enclosure': (False, None),
-                       'heat_faces': (True, 'heat faces unchanged')},
-            )
+        new_cfg = _refresh_delivery_and_config(env, version='0.2.0', logic_tag='logic-v2',
+                                               extra_config={'keep_query_leftovers': False})
+        staged, rc, out = _stage_and_run_inprocess(
+            env, journal_path=j_path, config_ref=new_cfg, earlier_pkg=earlier_pkg,
+            earliest_step='5-interval-producer',
+            keeps={'queries': (False, None), 'enclosure': (False, None),
+                   'heat_faces': (True, 'heat faces unchanged')},
+        )
         self.assertEqual(rc, 0, (staged, out))
-        asked.assert_called()
         j_new = json.loads(Path(out['journal']).read_bytes())
-        self.assertEqual(j_new['resume']['partial_unit_ineligible'], 'test: receipt unreadable')
+        self.assertEqual(j_new['resume']['partial_unit_ineligible'], 'unreadable producer or guard receipt')
         self.assertEqual((env['home'] / 'resume-aside-1' / 'completed-heat' / 'saved.faces').read_text(encoding='utf-8'),
                          'face-0\n')
 
