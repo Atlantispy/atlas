@@ -40,7 +40,9 @@ A rebuild needs four inputs. Three can be reproduced from this repository:
    snapshot together.
 
 Run `python -B desktop/build.py --electron ARCHIVE --python PYTHON_PAYLOAD
---ui UI_SNAPSHOT_DIRECTORY --output NEW_OUTPUT_DIRECTORY`. Existing destinations
+--ui UI_SNAPSHOT_DIRECTORY --output NEW_OUTPUT_DIRECTORY`, or pass
+`python -B desktop/build.py --build-record BUILD_RECORD.json` (`atlas.desktop-build-record.v1`
+naming `electron`, `python`, `ui` and `output`). Existing destinations
 are refused. The build includes the pinned UI snapshot and unchanged native Python
 sources, not personal projects, caches or coordination records.
 `build-manifest.json` records delivered file hashes. Keep it with the build.

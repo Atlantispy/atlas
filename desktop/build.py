@@ -19,6 +19,9 @@ job-manager.mjs view-reader.mjs new-world-bridge.mjs world-manager.mjs
 evolution-manager.mjs native-launch.mjs bundle-data.mjs'''.split()
 UI_PIN = ROOT / 'desktop' / 'ui-snapshot.json'      # tracked name -> SHA-256 pin of the UI owner's snapshot
 UI_PIN_SCHEMA = 'atlas.desktop-ui-snapshot.v1'
+BUILD_RECORD_SCHEMA = 'atlas.desktop-build-record.v1'
+_BUILD_RECORD_FIELDS = ('electron', 'python', 'ui', 'output')
+_BUILD_RECORD_KEYS = frozenset(('schema', *_BUILD_RECORD_FIELDS))
 W12_EXAMPLE = 'tectonics/examples/w12_column_case.py'
 
 
@@ -124,13 +127,60 @@ def copy_native_payload(root, native, payload):
         copy_file(root / name, native / name)
 
 
-def main():
+def load_build_record(path):
+    """Read and validate a 5-field atlas.desktop-build-record.v1 JSON file."""
+    limit = 1 << 20
+    record_path = plain_path(Path(path))
+    if not record_path.is_file():
+        raise ValueError(f'Build record is not a regular file: {record_path}')
+    if record_path.stat().st_size > limit:
+        raise ValueError('Build record exceeds 1 MiB size limit.')
+    with record_path.open('rb') as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError('Build record exceeds 1 MiB size limit.')
+
+    def reject_duplicate_keys(pairs):
+        parsed = {}
+        for key, value in pairs:
+            if key in parsed:
+                raise ValueError(f'Duplicate build record key: {key}')
+            parsed[key] = value
+        return parsed
+
+    def reject_constant(token):
+        raise ValueError(f'Unsupported JSON constant in build record: {token}')
+
+    record = json.loads(
+        raw.decode('utf-8'),
+        object_pairs_hook=reject_duplicate_keys,
+        parse_constant=reject_constant,
+    )
+    if type(record) is not dict or set(record) != _BUILD_RECORD_KEYS or record['schema'] != BUILD_RECORD_SCHEMA:
+        raise ValueError('Unsupported or incomplete build record.')
+    paths = []
+    for key in _BUILD_RECORD_FIELDS:
+        val = record[key]
+        if type(val) is not str or not val.strip() or '\x00' in val:
+            raise ValueError(f'Invalid build record path for {key}.')
+        p = Path(val)
+        if not p.is_absolute() or '..' in p.parts:
+            raise ValueError(f'Build record path for {key} must be absolute without "..".')
+        paths.append(p)
+    return tuple(paths)
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ['electron', 'python', 'ui', 'output']:
+    for name in _BUILD_RECORD_FIELDS:
         parser.add_argument('--' + name, type=Path)
+    parser.add_argument('--build-record', type=Path, help='JSON build record naming electron, python, ui and output')
     parser.add_argument('--refresh-launcher', type=Path, help='Update only desktop-owned files of an existing development build')
-    args = parser.parse_args()
-    if args.refresh_launcher:
+    args = parser.parse_args(argv)
+    has_build_inputs = any(getattr(args, name) is not None for name in _BUILD_RECORD_FIELDS)
+    if args.refresh_launcher is not None:
+        if args.build_record is not None or has_build_inputs:
+            parser.error('--refresh-launcher cannot be combined with build inputs or --build-record')
         output = plain_path(args.refresh_launcher)
         manifest = json.loads((output / 'build-manifest.json').read_text(encoding='utf-8'))
         if manifest.get('schema') != 'atlas.desktop-build.v1' or digest(output / 'Atlas.exe') != manifest['files']['Atlas.exe']:
@@ -141,9 +191,13 @@ def main():
         shutil.copyfile(ROOT / 'desktop' / 'README.md', plain_path(output / 'README.md'))
         print(json.dumps({'status': 'launcher refreshed', 'files': seal(output)}))
         return
-    if any(getattr(args, name) is None for name in ['electron', 'python', 'ui', 'output']):
-        parser.error('--electron, --python, --ui and --output are required for a new build')
-    for name in ['electron', 'python', 'ui', 'output']:
+    if args.build_record is not None:
+        if has_build_inputs:
+            parser.error('--build-record cannot be combined with --electron, --python, --ui or --output')
+        args.electron, args.python, args.ui, args.output = load_build_record(args.build_record)
+    elif any(getattr(args, name) is None for name in _BUILD_RECORD_FIELDS):
+        parser.error('--electron, --python, --ui and --output (or --build-record) are required for a new build')
+    for name in _BUILD_RECORD_FIELDS:
         setattr(args, name, plain_path(getattr(args, name)))
     if args.output.exists():
         raise ValueError('Use a new output directory; existing builds are never removed.')

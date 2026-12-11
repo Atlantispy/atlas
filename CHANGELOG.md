@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev264 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev264` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
+- Desktop (`desktop/build.py`, `desktop/README.md`, #73): add `--build-record` (`load_build_record`, schema
+  `atlas.desktop-build-record.v1`) accepting a bounded UTF-8 JSON file with `electron`, `python`, `ui` and `output`
+  absolute non-`..` paths, enforce CLI mutual exclusion against `--refresh-launcher` and individual build input flags,
+  and route parsed paths through the existing `main()` guards.
+- Tests (`desktop/test_build.py`): add `test_load_build_record_accepts_valid_record`,
+  `test_load_build_record_refuses_invalid_inputs` and `test_main_build_record_mutual_exclusion_and_routing`.
+
 ## 0.1.0.dev263 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev263` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
