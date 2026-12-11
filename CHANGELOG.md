@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev269 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev269` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
+- CI tests (`tests/test_e4_collar_finite_adoption.py`, #71):
+  - Wire `tools/e4_collar_finite_adoption.py` into `Repository-root tests` via
+    `E4CollarFiniteAdoptionCliTests` (no workflow or runtime-source edits), verifying the isolated
+    `-I -B` one-cell producer -> `PreparedRegionalCollar3D.transport_from_spatial` CLI path
+    (`adopted_augmented_graph_id == producer_geometry_id != augmented_graph_byte_id`, 64-hex SHA-256
+    outputs) and the missing-package-parent refusal negative control (exit `2`).
+
 ## 0.1.0.dev268 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev268` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
