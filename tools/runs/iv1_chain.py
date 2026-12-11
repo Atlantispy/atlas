@@ -747,13 +747,15 @@ def _verified_grown_interface_log(sp, path, was, size_now):
     follows at least one frame, so that gap is the commit that closed the batch ending at `was`."""
     if was < 0 or size_now <= was:
         return None
-    log = sp.FramedLog(path, **INTERFACE_LOG)
-    ends = {}
+    seen = {'before_end': None, 'at_was': False}      # _scan visits frames in increasing offset order
 
     def entered(key, offset, blen, plen):
-        ends[offset] = offset+sp.FRAME.size+blen+plen
+        if offset < was:
+            seen['before_end'] = offset+sp.FRAME.size+blen+plen
+        elif offset == was:
+            seen['at_was'] = True
     try:
-        plain = sp.plain_path(log.path, directory=False)
+        plain = sp.plain_path(sp.absolute_path(path), directory=False)
         with open(plain, 'rb') as stream:
             if os.fstat(stream.fileno()).st_size != size_now:
                 return None
@@ -761,9 +763,8 @@ def _verified_grown_interface_log(sp, path, was, size_now):
             offset, start, digests = scan_log._scan(stream, size_now, index=False, on_entry=entered)
     except (sp.SavePointCorrupt, sp.SavePointRefused, OSError):
         return None
-    before = max((at for at in ends if at < was), default=None)
     if (offset != size_now or start != size_now or digests or scan_log.truncated_tail_bytes != 0
-            or was and (was not in ends or before is None or ends[before] != was-sp.COMMIT.size)):
+            or was and (not seen['at_was'] or seen['before_end'] != was-sp.COMMIT.size)):
         return None
     return {'was': was, 'now': size_now, 'entries': scan_log.entry_count, 'truncated_tail_bytes': 0}
 
