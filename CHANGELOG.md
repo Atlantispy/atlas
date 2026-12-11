@@ -3,6 +3,19 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev262 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev262` (no `atlas-shared` change).
+- Driver (`tools/runs/iv1_chain.py`, #124): a continuation can now cross a CHECK3 reader revision. A reused,
+  same-package interval step whose journaled receiving names an earlier accepted reader
+  (`CHECK3_HISTORICAL_READER_SHAS`, r5 `ae485a7e`) keeps that journaled receiving, pinned to the file digest that
+  `reuse()` already verified, and still runs `restored_agrees` against its heat pool. Steps run fresh still
+  need the current reader (r6), and P-6 package-change reuse is unchanged. Before this, a pre-r6 IV2 run could
+  not continue to IV3: r6 cannot reproduce r5's bytes.
+- Tests (`tests/test_iv1_chain_resume.py`): `test_continuation_across_a_check3_reader_revision` runs IV1 to IV2
+  under a revised reader, with the earlier reader accepted (PASS, step 5 keeps its record) and not accepted
+  (stops: "differs from the journaled record").
+
 ## 0.1.0.dev261 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev261` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).

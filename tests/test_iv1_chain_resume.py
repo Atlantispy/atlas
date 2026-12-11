@@ -3202,6 +3202,38 @@ class ChainRestartTests(unittest.TestCase):
         cat12, _ = _read_real_catalog(env1['home'] / 'store' / 'interval-catalog.json')
         self.assertEqual(len(cat12.entries), 3)
 
+    def test_continuation_across_a_check3_reader_revision(self):
+        """#124: IV1 received by reader A continues to IV2 under reader B only when A is an accepted earlier reader."""
+        bookings = {'interval2': {'bytes': 1024, 'basis': 'iv2'}, 'reader-interval2': {'bytes': 1024, 'basis': 'riv2'}}
+        for accepted in (True, False):
+            with self.subTest(accepted=accepted):
+                env = _build_home(self.root / f'reader_revision_{accepted}', intervals=1)
+                rc1, out1 = _run_chain_inprocess(env['config_ref'], env)
+                self.assertEqual(rc1, 0, out1)
+                old_sha = env['check3_sha']
+                reader_b = env['tmp'] / 'check3_reader_b.py'
+                reader_b.write_bytes(Path(env['config']['check3']['reader']['path']).read_bytes()
+                                     .replace(b"'heat_peak_tree_rss_bytes': 1024", b"'heat_peak_tree_rss_bytes': 1000"))
+                cfg_b = copy.deepcopy(env['config'])
+                cfg_b['check3']['reader'] = {'path': str(reader_b), 'sha256': _sha_file(reader_b)}
+                env_b = {**env, 'check3_sha': cfg_b['check3']['reader']['sha256']}
+                with mock.patch.object(iv1_chain, 'CHECK3_HISTORICAL_READER_SHAS',
+                                       frozenset({old_sha} if accepted else ())):
+                    staged, rc, out = self._stage_cont_and_run_inprocess(
+                        env_b, journal_path=Path(out1['journal']), extend_to=2, bookings=bookings,
+                        config_ref=_write_json(self.root / f'cfg_reader_b_{accepted}.json', cfg_b))
+                self.assertTrue(staged['ok'], staged)
+                if not accepted:
+                    self.assertNotEqual(rc, 0, out)
+                    self.assertIn('differs from the journaled record', out['stop'], out)
+                    continue
+                self.assertEqual(rc, 0, out)
+                steps = {s['step']: s for s in json.loads(Path(out['journal']).read_bytes())['steps']}
+                self.assertEqual(steps['5-interval-producer']['check3']['selection']['reader']['sha256'], old_sha)
+                self.assertEqual(steps['5-interval-producer']['check3']['result']['measured']['heat_peak_tree_rss_bytes'], 1024)
+                self.assertEqual(steps['9-interval2-producer']['check3']['selection']['reader']['sha256'],
+                                 env_b['check3_sha'])
+
     def test_iv3_continuation_failure_recovered_by_stage_restart_from_emitted_files(self):
         env = _build_home(self.root / 'iv3_cont_recover', intervals=2)
         rc2, out2 = _run_chain_inprocess(env['config_ref'], env)

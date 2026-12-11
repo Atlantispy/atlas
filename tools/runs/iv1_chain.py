@@ -1767,6 +1767,8 @@ def check_receipt(path, status, *, pin, prior, seeded=False):
 # #91 Slice 2b: reader r6 = r5 (ae485a7e; 1954: no source binding) that also accepts a forward window with no
 # reconstruction entry, a step whose heat calls all reopened their saved pairs; producer_checks binds that to the pool.
 CHECK3_READER_SHA = '3bd74817addcd673314476b3922ecac46bf3b2bc772d98664deb25eafd6e68b5'
+# #124: earlier accepted readers whose pinned receivings reused steps keep (r5 ae485a7e); new steps need r6
+CHECK3_HISTORICAL_READER_SHAS = frozenset({'ae485a7e39b8b4093a5d8ef2e2316c861a713b7950c17fa6e0a4b34e6e4c4ddd'})
 CHECK3_CLOCK = 'time.monotonic_ns; same-host system monotonic clock'
 CHECK3_PHASES = (
     'actual-composed-heat-forward', 'heat-low-predictor', 'heat-certified-polygon-reconstruction',
@@ -3335,10 +3337,19 @@ class Chain:
             checked_path = run_dir/'check3-received-r2.json'      # K1; K5: also a resume of a continuation journal
             if self.continuation is not True and not any(same_path(p, checked_path) for p in entry['outputs']):
                 checked_path = run_dir/'check3-received.json'
-            if 'reused_from' in entry and self._step_uses_prior_package(entry):      # P-6 (decision 300, ruling 7)
+            pin = prior_package = None
+            if 'reused_from' in entry:
                 pin = entry['outputs'].get(str(checked_path))
                 if pin is None:
                     pin = next((sha for p, sha in entry['outputs'].items() if same_path(p, checked_path)), None)
+                prior_package = self._step_uses_prior_package(entry)
+            # #124: r6 cannot redo an earlier accepted reader's bytes, so such a reused step keeps its journaled
+            # receiving, whose file reuse() has already matched to this pin
+            if not prior_package and self.continuation is not True and pin is not None and \
+                    member(entry, 'check3', 'selection', 'reader', 'sha256') in CHECK3_HISTORICAL_READER_SHAS:
+                checked, checked_sha = entry['check3'], pin
+                restored_agrees(checked, entry['heat_pool'])
+            elif prior_package:      # P-6 (decision 300, ruling 7)
                 require(is_sha(pin), f'package change P-6: the reused {step} journals no CHECK3 receiving')
                 checked, checked_sha = read_json(checked_path, pin)
             else:
