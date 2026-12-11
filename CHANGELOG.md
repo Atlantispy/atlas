@@ -15,13 +15,16 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
     `continuation: true` strictly for `intervals == 1`: requires `earlier['status'] == 'PASS'`, zero `unfinished_step` /
     `post_check_failure` / `recorded`, sequential `chain_steps(k)` with `complete_adopted_intervals == k + 1`, matching
     configured extent, strict reuse of all Steps `1..4*(k+1)` (no fallback/rerun via `stop_reuse`), existing `settle()`
-    (rejecting disallowed leftovers before `keep_queries_eligible` omits them), existing `retained_checks()` (failing
-    closed on heterogeneous receipts), unbranded same-package execution (`brand_resume`), `journal['continued_from']`
-    provenance, preflight scoped to `k+1..intervals`, and real `--parent-adopted-sha256` from `adopted-interval-{k:04d}.json`.
+    (moving disallowed-leftover checks before `keep_queries_eligible` across all resumes, and refusing uncheckpointed
+    leftovers in `attempt`, `store`, or `queries` on `continuation: {'source_intervals': k}` without moving them),
+    existing `retained_checks()` (failing closed on heterogeneous receipts), unbranded same-package execution
+    (`brand_resume`), `journal['continued_from']` provenance, preflight scoped to `k+1..intervals`, and real
+    `--parent-adopted-sha256` from `adopted-interval-{k:04d}.json`.
   - Support reviewed `package_change` continuations requiring a diagnostic profile, `REVIEWED` issue record,
     `earliest_affected_step > 4*(k+1)`, empty `changed_admission_steps`, `reader_files_only=False`, and `keeps.measurements=False`.
   - Add `stage_continuation` and CLI `--extend-to N` (`--bookings-json`) in `tools/runs/chain_restart.py` using cheap
-    shape/path/JSON checks on adopted store records (without SQLite hashing), preserving stages `0..k` bookings and
+    ordinary-file, non-zero-size, and path existence checks on adopted store records (leaving authoritative hash
+    verification to `iv1_chain.py`), preserving stages `0..k` bookings and requiring bookings for `k+1..N`; normalise
     requiring bookings for `k+1..N`; normalise emitted `continuation: {'source_intervals': k}` templates to `False` in
     `stage_restart` so failed IV3 continuations recover directly from their emitted files while legacy `continuation=true`
     remains refused.

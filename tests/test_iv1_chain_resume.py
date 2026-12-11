@@ -3389,7 +3389,71 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(rc_bk, 1)
         self.assertEqual(out_bk['status'], 'REFUSED')
 
-        # 1g) Disallowed leftover (OWNED file in queries/) with keep_query_leftovers=True refused before keep_queries_eligible!
+        # 1g) Clean PASS continuation refuses uncheckpointed leftovers in attempt/store/queries BEFORE moving anything
+        #     (including ordinary unowned attempt/run-interval-0003 and query leftovers even when keep_query_leftovers=True).
+        unowned_iv3_dir = env['home'] / 'outputs' / 'run-interval-0003'
+        unowned_iv3_dir.mkdir(parents=True, exist_ok=True)
+        (unowned_iv3_dir / 'stray.txt').write_text('stray', encoding='utf-8')
+        try:
+            c_unowned = copy.deepcopy(cfg3)
+            c_unowned['continuation'] = {'source_intervals': 2}
+            c_unowned['resume_from'] = {'path': str(j2_path), 'sha256': j2_sha}
+            c_unowned['journal_directory'] = str(env['home'] / 'attempts' / 'unowned_iv3' / 'journal')
+            r_unowned = _write_json(self.root / 'c_unowned_iv3.json', c_unowned)
+            rc_uo, out_uo = _run_chain_inprocess(r_unowned, env)
+            self.assertEqual(rc_uo, 1)
+            self.assertEqual(out_uo['status'], 'STOPPED')
+            self.assertIn('uncheckpointed leftovers in attempt', out_uo['stop'])
+            self.assertTrue(unowned_iv3_dir.is_dir())
+            self.assertTrue((unowned_iv3_dir / 'stray.txt').is_file())
+            self.assertFalse((env['home'] / 'resume-aside-1').exists())
+        finally:
+            shutil.rmtree(unowned_iv3_dir, ignore_errors=True)
+
+        stray_query = env['home'] / 'queries' / 'stray.queries.log'
+        stray_query.write_text('leftover', encoding='utf-8')
+        try:
+            c_q_stray = copy.deepcopy(cfg3)
+            c_q_stray['continuation'] = {'source_intervals': 2}
+            c_q_stray['keep_query_leftovers'] = True
+            c_q_stray['resume_from'] = {'path': str(j2_path), 'sha256': j2_sha}
+            c_q_stray['journal_directory'] = str(env['home'] / 'attempts' / 'stray_q_cont' / 'journal')
+            r_q_stray = _write_json(self.root / 'c_q_stray.json', c_q_stray)
+            rc_qs, out_qs = _run_chain_inprocess(r_q_stray, env)
+            self.assertEqual(rc_qs, 1)
+            self.assertEqual(out_qs['status'], 'STOPPED')
+            self.assertIn('uncheckpointed leftovers in queries', out_qs['stop'])
+            self.assertTrue(stray_query.is_file())
+            self.assertFalse((env['home'] / 'resume-aside-1').exists())
+        finally:
+            stray_query.unlink(missing_ok=True)
+
+        # Ordinary keep_query_leftovers resume (same-package failed producer) STILL keeps plain failed-producer query leftovers!
+        env_ord_q = _build_home(self.root / 'ord_keep_q', intervals=1)
+        rc_oq_pre, _ = _run_chain_inprocess(
+            env_ord_q['config_ref'], env_ord_q, env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'},
+        )
+        self.assertEqual(rc_oq_pre, 1)
+        ord_q_file = env_ord_q['home'] / 'queries' / 'failed-producer.queries.log'
+        ord_q_file.parent.mkdir(parents=True, exist_ok=True)
+        ord_q_file.write_text('kept-across-same-pkg-resume', encoding='utf-8')
+        cfg_ord_q = copy.deepcopy(env_ord_q['config'])
+        cfg_ord_q['keep_query_leftovers'] = True
+        cfg_ord_q['resume_from'] = {
+            'path': str(Path(env_ord_q['config']['journal_directory']) / 'CHAIN-JOURNAL.json'),
+            'sha256': _sha_file(Path(env_ord_q['config']['journal_directory']) / 'CHAIN-JOURNAL.json'),
+        }
+        cfg_ord_q['journal_directory'] = str(env_ord_q['home'] / 'attempts' / 'ord_resume_q' / 'journal')
+        r_ord_q = _write_json(self.root / 'cfg_ord_q.json', cfg_ord_q)
+        rc_ord_res, out_ord_res = _run_chain_inprocess(r_ord_q, env_ord_q)
+        self.assertEqual(rc_ord_res, 0, out_ord_res)
+        self.assertEqual(out_ord_res['status'], 'PASS')
+        j_ord_res = json.loads(Path(out_ord_res['journal']).read_bytes())
+        self.assertEqual(j_ord_res.get('kept_query_leftovers'), 1)
+        self.assertTrue(ord_q_file.is_file())
+        self.assertFalse((env_ord_q['home'] / 'resume-aside-1' / 'queries').exists())
+
+        # Disallowed leftover (OWNED file in queries/) with keep_query_leftovers=True refused before keep_queries_eligible!
         owned_in_queries = env['home'] / 'queries' / 'adopted-interval-0003.json'
         owned_in_queries.write_text('{}', encoding='utf-8')
         try:

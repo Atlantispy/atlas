@@ -1905,7 +1905,7 @@ class Chain:
 
     def reopen_mixed_restart(self):
         record = member(self.earlier, 'resume', 'mixed')
-        if record is None or self.continuation:
+        if record is None or self.source_intervals is not None:
             return
         require(not self.key_differs and self.home_admission is not None and self.home_admission.owner.assigned(),
                 'pending mixed history requires its matching diagnostic home and admitting owner')
@@ -2479,7 +2479,7 @@ class Chain:
         if why is not None:
             if deferred:
                 raise ChainStop(f'{name}: restored outputs failed acceptance: {why}')
-            if not self.continuation and affected and self.mixed_restart is None and self.home_admission is not None and self.home_admission.owner.assigned():
+            if self.source_intervals is None and affected and self.mixed_restart is None and self.home_admission is not None and self.home_admission.owner.assigned():
                 self.mixed_restart = MixedRestart.plan(self, name)
                 if self.mixed_restart is not None:
                     self.journal['resume']['reason'] = f'{name}: {why}'
@@ -2693,6 +2693,10 @@ class Chain:
                             or bool(self.torn)                       # 821: from a torn output on, all run again
                             or not any(same_path(path, out) for out in produced),
                             f'leftover {path} is an output of a step journaled as passed: a person decides')
+            # On clean PASS extensions, refuse any uncheckpointed leftover in attempt/store/queries before moving.
+            if self.source_intervals is not None:
+                require(not found,
+                        f'continuation refuses uncheckpointed leftovers in {label}: {sorted(found)[:5]}')
             # Each saved result is verified against its own request and digests when read, so the saves of a
             # producer that failed are kept as those of one that stopped cleanly are. Any other unclean stop
             # (a differing key, a torn or unreadable receipt, a guard) still moves them aside.

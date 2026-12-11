@@ -168,30 +168,19 @@ def _resolve_continuation_bookings(earlier, journal_path, home, template, bookin
     return resolved
 
 
-def _verify_adopted_records(earlier, source_trees, source_k):
-    """Cheap shape/path/JSON validation of adopted outputs 0..source_k without hashing SQLite stores."""
+def _verify_adopted_records(source_trees, source_k):
+    """Cheap ordinary-file, non-zero-size, and path existence checks for adopted outputs 0..source_k."""
     store_dir = Path(source_trees['store'])
     _require(store_dir.is_dir(), f'source store directory missing: {store_dir}')
     catalog_raw = store_dir / 'interval-catalog.json'
     _require(catalog_raw.is_file(), f'source interval catalog missing: {catalog_raw}')
     catalog_path = chain.check3_ordinary_file(catalog_raw)
     _require(catalog_path.stat().st_size > 0, f'source interval catalog is empty: {catalog_path}')
-    steps = earlier['steps']
     for i in range(source_k + 1):
-        adopt_step = steps[i * 4 + 3]
         adopted_raw = store_dir / f'adopted-interval-{i:04d}.json'
         _require(adopted_raw.is_file(), f'adopted output missing for interval {i}: {adopted_raw}')
         adopted_path = chain.check3_ordinary_file(adopted_raw)
-        adopted_doc, adopted_sha = chain.read_json(adopted_path)
-        _require(isinstance(adopted_doc, dict) and adopted_doc.get('status') == chain.ADOPTED
-                 and adopted_doc.get('interval') == i,
-                 f'adopted record for interval {i} is invalid: {adopted_path}')
-        outputs = adopt_step.get('outputs') or {}
-        recorded_sha = outputs.get(str(adopted_path))
-        if recorded_sha is None:
-            recorded_sha = next((sha for p, sha in outputs.items() if chain.same_path(p, adopted_path)), None)
-        _require(recorded_sha == adopted_sha,
-                 f'adopted record sha256 mismatch for interval {i}: {adopted_path}')
+        _require(adopted_path.stat().st_size > 0, f'adopted output is empty for interval {i}: {adopted_path}')
 
 
 def _parse_readers(readers):
@@ -783,7 +772,7 @@ def stage_continuation(
                  f'continuation requires exact sequential steps for source_intervals={source_k}')
         _require(chain.complete_adopted_intervals(earlier['steps']) == source_k + 1,
                  f'continuation requires all {source_k + 1} intervals cleanly adopted with checkpoints')
-        _verify_adopted_records(earlier, source_trees, source_k)
+        _verify_adopted_records(source_trees, source_k)
 
         staged_bookings = _resolve_continuation_bookings(
             earlier, journal_path, home, template, bookings, source_k, extend_to,
