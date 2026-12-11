@@ -57,7 +57,7 @@ if __name__ == '__main__':
 
 from atlas_shared.execution import profiling
 from atlas_shared.execution.run_logging import emit
-from atlas_shared.execution.save_points import canonical, durable_move
+from atlas_shared.execution.save_points import canonical, durable_move, relocate_profile, save_root as saved_root
 from atlas_shared.execution.world_spec import WorldSpecError, is_seeded, validate_world_spec
 from atlas_tectonics._private.integration import run_prepared_restart as RUN
 from atlas_tectonics._private.integration import start_gate as SG
@@ -244,9 +244,16 @@ def first_raised(error):
 @dataclass(frozen=True)
 class FreshProfile(RUN.RestartProfile):
     """Pinned route (1) profile: sources, helpers, attempt, store and query directories."""
+    save_root: str | None = None        # #126: set when the save was shared or moved; children get it too
+    moved_from: str | None = None       # #126: the root its paths were written at, when rebased
+
+    def save_root_words(self):
+        return [] if self.save_root is None else ['--save-root', self.save_root]
 
     @classmethod
-    def read(cls, path, pin):
+    def read(cls, path, pin, save_root=None, only_from=None):
+        """#126: with ``save_root``, the profile's paths are taken there from where they were written; with
+        ``only_from`` too (another run's profile), only when it was written at that same root."""
         path = RUN.ordinary(path)
         row = RUN.pinned_json(path, pin)
         fields = {'schema', 'workspace', 'completed_query_store', 'qualification_status', 'native_root', 'import_roots', 'modules',
@@ -293,6 +300,14 @@ class FreshProfile(RUN.RestartProfile):
         if not query.is_absolute():
             require(not query.anchor and '\\' not in query_name and ':' not in query_name,
                     'explicit contained completed-query directory required')
+        moved_from = None if save_root is None else saved_root(row)
+        if moved_from is not None and only_from is not None and                 os.path.normcase(os.path.normpath(moved_from)) != os.path.normcase(os.path.normpath(only_from)):
+            moved_from = save_root = None       # another save's profile: its paths stay as written
+        if moved_from is not None:  # #126: a shared or moved save, its validated paths taken where it now is
+            save_root = os.path.abspath(save_root)
+            row = relocate_profile(row, moved_from, save_root, Path(__file__).resolve().parents[3])   # this checkout
+            output, store, workspace = (Path(row[name]) for name in ('output_directory', 'store_directory', 'workspace'))
+            query = Path(row['completed_query_directory'])
         workspace = workspace.resolve()
         query_dir = (workspace / query).resolve()
         owner = output.parent.resolve()
@@ -310,7 +325,7 @@ class FreshProfile(RUN.RestartProfile):
         require(type(quota) is dict and set(quota) == RUN.QUERY_LIMIT_FIELDS and
                 all(type(value) is int and value > 0 for value in quota.values()),
                 'explicit positive completed-query entry and byte limits required')
-        return cls(path, pin, canonical(row))
+        return cls(path, pin, canonical(row), save_root, moved_from)
 
 
 class FreshSources(RUN.RestartSources):
@@ -1447,7 +1462,7 @@ def command(profile, python, *, mode, stop_before_advance=False, seed=None, star
     return [python, *options, str(guard), '--launch', '--output', str(output/'run.json'), '--',
             python, *options, '-s', '-P', str(Path(__file__).resolve()),
             '--workload',
-            '--profile', str(profile.path), '--profile-sha256', profile.sha256, '--mode', mode,
+            '--profile', str(profile.path), '--profile-sha256', profile.sha256, *profile.save_root_words(), '--mode', mode,
             *profiling.profile_words(run_profile),
             *(['--seed-receipt-sha256', seed['receipt_sha256'], '--seed-store-sha256', seed['store_sha256']]
               if seed else []),
@@ -1513,7 +1528,8 @@ def _workload(profile, *, mode, stop_before_advance=False, seed=None, start_gate
                                 open_proofs=open_proofs)
     recorded = _recording(sources, record_failed_prior)
     if seed is not None and SEED_ACROSS in seed:                # D-3: diagnostic trees only; the earlier profile by its pin
-        FreshProfile.read(Path(seed[SEED_ACROSS]['path']), seed[SEED_ACROSS]['sha256'])
+        FreshProfile.read(Path(seed[SEED_ACROSS]['path']), seed[SEED_ACROSS]['sha256'], profile.save_root,
+                          profile.moved_from)   # #126
     row = profile.record()
     output = mode_output(row, mode, interval)/'run.json'
     home = Path(row['output_directory']).parent
@@ -1585,6 +1601,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile', type=Path, required=True)
     parser.add_argument('--profile-sha256', required=True)
+    parser.add_argument('--save-root', help='#126: where a shared or moved save now is')
     parser.add_argument('--mode', choices=MODES, required=True)
     parser.add_argument('--run-profile', default='off')
     parser.add_argument('--profile-tool', type=Path, help='with --run-profile tree: the sampling profiler executable')
@@ -1635,7 +1652,7 @@ def main(argv=None):
                               records=args.peak_records,
                               booking_bytes=args.booking_bytes, booking_basis=args.booking_basis)
             if args.launch or gate_args else None)
-    profile = FreshProfile.read(args.profile, args.profile_sha256)
+    profile = FreshProfile.read(args.profile, args.profile_sha256, args.save_root)
     with admitted((profile.record()['store_directory'],)):
         if args.workload:
             return _workload(profile, mode=args.mode, stop_before_advance=args.stop_before_advance,

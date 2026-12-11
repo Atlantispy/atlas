@@ -48,6 +48,101 @@ def absolute_path(path):
     return Path(value)
 
 
+def save_root(profile_row):
+    """#126: the save's own root as written, the lexical common parent of its output and store (no file access)."""
+    return os.path.commonpath([os.path.abspath(profile_row['output_directory']),
+                               os.path.abspath(profile_row['store_directory'])])
+
+
+def _same(a, b):
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
+def _under(path, root):
+    path, root = os.path.normcase(os.path.normpath(path)), os.path.normcase(os.path.normpath(root)).rstrip(os.sep)
+    return path == root or path.startswith(root+os.sep)
+
+
+def relocation(old_root, new_root):
+    """#126: ``{written prefix: where it now is}`` for a save written at ``old_root`` and now at ``new_root``."""
+    return {os.path.normpath(old_root): os.path.normpath(new_root)}
+
+
+def workspace_holding(native_root, tail):
+    """#126: the workspace that holds the package folder ``native_root`` at a profile's relative ``native_root``
+    (``tail``), or None when the folder does not end with it."""
+    if not isinstance(native_root, (str, os.PathLike)) or type(tail) is not str or os.path.isabs(tail):
+        return None
+    parts, tail = Path(os.path.abspath(native_root)).parts, Path(tail).parts
+    if not tail:
+        return str(Path(*parts))
+    if len(tail) < len(parts) and [os.path.normcase(p) for p in parts[-len(tail):]] == [os.path.normcase(p) for p in tail]:
+        return str(Path(*parts[:-len(tail)]))
+    return None
+
+
+def profile_relocation(row, old_root, new_root, native_root=None):
+    """#126: ``relocation(old_root, new_root)`` for a save with this profile, plus, with ``native_root`` (this package's
+    folder), its workspace when outside the save: taken to be this package's checkout (the one holding
+    ``native_root`` at the profile's relative ``native_root``). Records naming the workspace (a run's configuration)
+    are rebased with the same map."""
+    mapping = relocation(old_root, new_root)
+    workspace, tail = row.get('workspace'), row.get('native_root')
+    if native_root is not None and type(workspace) is str:
+        here = workspace_holding(native_root, tail)
+        if here is not None and not any(_under(workspace, tree) for tree in mapping):
+            mapping[os.path.normpath(os.path.abspath(workspace))] = here
+    return mapping
+
+
+def relocate_profile(row, old_root, new_root, native_root=None):
+    """#126: a run profile rebased with ``profile_relocation``; a query folder named relative to its workspace but
+    lying in the moved save is named where it now is."""
+    mapping = profile_relocation(row, old_root, new_root, native_root)
+    workspace = row.get('workspace')
+    result = relocate(row, mapping)
+    query = row.get('completed_query_directory')
+    if type(query) is str and not os.path.isabs(query) and type(workspace) is str:
+        rebased = relocate(os.path.join(workspace, query), mapping)
+        if not _same(rebased, os.path.join(result['workspace'], query)):
+            result = dict(result, completed_query_directory=rebased)
+    return result
+
+
+def relocate(value, old_root, new_root=None, keep=()):
+    """#126: ``value``, written while its save was at ``old_root``, with every absolute path string at or under a
+    written prefix rebased lexically to where it now is (``relocation(old_root, new_root)``, or ``old_root`` itself
+    when it is already such a map and ``new_root`` is None).
+
+    Each string is rebased once, by the longest written prefix it lies under. Lists and dicts (keys too) are walked,
+    except the values of dict keys in ``keep`` (a record's own history of where it was written); other values, paths
+    outside every prefix and paths with ``..`` come back unchanged. Nothing is read from either place, so a copied or
+    moved save resumes without touching where it used to be.
+    """
+    mapping = old_root if new_root is None else relocation(old_root, new_root)
+    pairs = sorted(((os.path.normcase(os.path.normpath(old)).rstrip(os.sep) or os.sep, os.path.normpath(new))
+                    for old, new in mapping.items() if not _same(old, new)), key=lambda pair: len(pair[0]), reverse=True)
+    if not pairs:
+        return value
+
+    def move(item):
+        if isinstance(item, dict):
+            return {move(key): entry if key in keep else move(entry) for key, entry in item.items()}  # outputs keyed by path
+        if isinstance(item, list):
+            return [move(entry) for entry in item]
+        if type(item) is not str or not os.path.isabs(item) or '..' in item.replace(os.sep, '/').split('/'):
+            return item
+        path = os.path.normpath(item)
+        folded = os.path.normcase(path)
+        for old, new in pairs:
+            if folded == old:
+                return new
+            if folded.startswith(old+os.sep):
+                return os.path.join(new, path[len(old)+1:])
+        return item
+    return move(value)
+
+
 def plain_path(path, *, directory=None):
     """The absolute path of an existing file or folder that is not itself a link or junction.
 

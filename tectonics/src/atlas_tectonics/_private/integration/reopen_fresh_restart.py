@@ -708,7 +708,7 @@ def _reader_admission(profile, reuse_previous, previous=None):
     stores = [profile.record()['store_directory']]
     if reuse_previous is not None:
         if previous is None:
-            previous = F.FreshProfile.read(reuse_previous[0], reuse_previous[1])
+            previous = F.FreshProfile.read(reuse_previous[0], reuse_previous[1], profile.save_root, profile.moved_from)    # #126
         stores.append(previous.record()['store_directory'])
     with admitted(stores):
         yield previous
@@ -752,7 +752,7 @@ def command(profile, python, *, mode, producer_receipt_sha256, review=False, sta
     options = bytecode_options(protect_sources=True)
     return [python, *options, str(guard), '--launch', '--output', str(output/'reopen.json'), '--diagnostic-reader-integrity', '--',
             python, *options, '-s', '-P', str(own), '--workload', '--profile', str(profile.path), '--profile-sha256', profile.sha256,
-            '--mode', mode,
+            *profile.save_root_words(), '--mode', mode,
             *(['--producer-receipt-sha256', producer_receipt_sha256] if overlap_spec is None else
               ['--overlap-spec', OR.encode_spec(overlap_spec)]), *(['--review'] if review else []),
             *(['--reader-fallback', '--fallback-claim-sha256', fallback_claim_sha256] if fallback else []),
@@ -1351,6 +1351,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile', type=Path, required=True)
     parser.add_argument('--profile-sha256', required=True)
+    parser.add_argument('--save-root', help='#126: where a shared or moved save now is')
     parser.add_argument('--mode', choices=MODES, required=True)
     parser.add_argument('--run-profile', default='off')
     parser.add_argument('--profile-tool', type=Path, help='with --run-profile tree: the sampling profiler executable')
@@ -1386,7 +1387,7 @@ def main(argv=None):
                               records=args.peak_records,
                               booking_bytes=args.booking_bytes, booking_basis=args.booking_basis)
             if args.launch or gate_args else None)
-    profile = F.FreshProfile.read(args.profile, args.profile_sha256)
+    profile = F.FreshProfile.read(args.profile, args.profile_sha256, args.save_root)
     run_profile = profiling.profile_selection(args.run_profile)
     if args.launch:
         profiling.profile_tool(run_profile, args.profile_tool)

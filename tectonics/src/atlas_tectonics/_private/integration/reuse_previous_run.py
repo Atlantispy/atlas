@@ -22,7 +22,7 @@ def _case_files(workspace, native_root):
 
 
 def plan(profile, sources, path, pin, override=False, *, previous=None):
-    previous = F.FreshProfile.read(path, pin) if previous is None else previous
+    previous = F.FreshProfile.read(path, pin, profile.save_root, profile.moved_from) if previous is None else previous    # #126
     require(previous.sha256 == pin, 'preselected previous profile differs from its pin')
     row, old = profile.record(), previous.record()
     require(previous.sha256 != profile.sha256 and old['workspace'] == row['workspace'] and

@@ -1194,7 +1194,7 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(out['status'], 'REFUSED')
         self.assertIsNone(out['config'])
-        self.assertIn('in-place', out['reason'])
+        self.assertIn('does not hold the selected save', out['reason'])        # #126: another home must hold this save
 
         # Missing keeps reason -> exit 1
         code, out = self._run_cli(

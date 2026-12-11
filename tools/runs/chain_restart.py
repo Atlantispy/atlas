@@ -6,6 +6,7 @@ and release checks alongside interval_admission / catalog / directory locks.
 from __future__ import annotations
 
 import argparse
+import codecs
 import copy
 import difflib
 import hashlib
@@ -13,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -335,7 +337,7 @@ def prepare_package_change(
     }
 
 
-def _resolve_earlier_profile(earlier, journal_path, template):
+def _resolve_earlier_profile(earlier, journal_path, template, within=None):
     expected_sha = earlier.get('profile_sha256')
     _require(chain.is_sha(expected_sha), 'source journal lacks a valid profile_sha256')
     candidates = []
@@ -358,6 +360,18 @@ def _resolve_earlier_profile(earlier, journal_path, template):
     if isinstance(tmpl_prof, dict) and isinstance(tmpl_prof.get('path'), str):
         candidates.append(tmpl_prof['path'])
 
+    written_in = {Path(argv[2][len('pycache_prefix='):]).parent for argv in (s.get('argv') for s in earlier.get('steps', ()))
+                  if isinstance(argv, list) and len(argv) > 2 and isinstance(argv[2], str)
+                  and argv[2].startswith('pycache_prefix=')}
+    if within is not None:
+        # #126: a selected save folder is searched first and, unless its journal shows it was written here (in
+        # place), alone: a shared or moved save is never looked for where it used to be
+        inner = [str(Path(within).joinpath(*parts[-k:])) for parts in (Path(c).parts for c in candidates)
+                 for k in range(1, len(parts))]
+        in_place = any(chain.same_path(d, journal_path.parent) for d in written_in)
+        if not in_place or earlier.get('save_roots'):   # a moved save's reused steps may name where it was
+            candidates = [c for c in candidates if in_place and chain.inside(c, within)]
+        candidates = inner + candidates
     seen = set()
     for candidate in candidates:
         resolved = chain._norm_path(candidate)
@@ -401,10 +415,10 @@ def _saved_frontier(earlier, intervals):
     return frontier
 
 
-def _verify_source_settled(check_config, profile, earlier, earlier_sha, trees):
+def _verify_source_settled(check_config, profile, earlier, earlier_sha, trees, copied):
     if earlier.get('status') in ('RUNNING', 'INTERRUPTED'):
         tree_paths = {k: Path(v) for k, v in trees.items()}
-        chain.release_checks(check_config, earlier, earlier_sha, tree_paths, profile, '0' * 64)
+        chain.release_checks(check_config, earlier, earlier_sha, tree_paths, profile, '0' * 64, copied=copied)
     else:
         identities, _ = chain.recorded_identities(earlier)
         alive = [identity for identity in identities if chain.process_alive(identity)]
@@ -466,6 +480,7 @@ def _load_common_inputs(
     target_home=None,
     issue_record_path=None,
     mode_label='diagnostic restart',
+    imported=None,
 ):
     if source_journal_sha256 is not None:
         _require(chain.is_sha(source_journal_sha256), 'source_journal_sha256 must be a 64-hex SHA-256')
@@ -487,24 +502,56 @@ def _load_common_inputs(
     _require(not template.get('capture', False), f'{mode_label} refuses capture=true')
     _require(not template.get('open_proofs', False), f'{mode_label} refuses open_proofs=true')
 
-    earlier_profile_ref, source_profile = _resolve_earlier_profile(earlier, journal_path, template)
-    source_trees = chain.protected_trees(source_profile)
-    home = Path(os.path.commonpath(list(source_trees.values())))
-    if target_home is not None:
-        resolved_target = Path(os.path.abspath(target_home))
-        _require(chain.same_path(resolved_target, home),
-                 f'in-place staging only (target_home {resolved_target} != source home {home})')
-
+    if target_home is None:     # #126: a moved save is restarted in the folder holding the selected journal
+        target_home = _journal_home(earlier, journal_path) or (
+            template['save_root'] if isinstance(template.get('save_root'), str) else None)
+    if imported is not None:     # #126: the one profile _imported_defaults anchored; no other candidate is opened
+        _require(imported[0]['sha256'] == earlier.get('profile_sha256'),
+                 'the imported configuration pins a profile other than its journal\'s')
+        earlier_profile_ref, source_profile = imported
+    else:
+        earlier_profile_ref, source_profile = _resolve_earlier_profile(
+            earlier, journal_path, template, None if target_home is None else os.path.abspath(target_home))
     pkg_root = Path(os.path.abspath(package_root))
     _require(isinstance(template.get('package'), dict), 'config template lacks a package mapping')
     check_config = copy.deepcopy(template)
+    issue_map = target = None
+    here = {'copied': False, 'write_pth': None}
+    if target_home is not None:     # #126: a home other than the one recorded is that save, shared or moved here
+        check_config.pop('save_root', None)
+        SP, = chain.shared_modules(pkg_root, ('atlas_shared.execution.save_points',))
+        target, profile_at = os.path.abspath(target_home), SP.save_root(source_profile)
+        # each record from where it was written: the profile at its own root, the journal at its last save_roots entry,
+        # the template's issue record where the template was staged
+        journal_at = chain.written_root((SP, profile_at), earlier)
+        template_at = template.get('save_root') if isinstance(template.get('save_root'), str) else profile_at
+        if not all(chain.same_path(root, target) for root in (profile_at, journal_at)):
+            # the configuration and its issue record name the save (and the workspace) where the template was staged
+            # (a workspace outside the save: the one holding the template's package, not the profile's first one)
+            staged_with = SP.workspace_holding(template['package'].get('root'), source_profile.get('native_root'))
+            issue_map = SP.profile_relocation(
+                source_profile if staged_with is None else dict(source_profile, workspace=staged_with),
+                template_at, target, pkg_root)
+            _recipient_interpreter(SP, template, issue_map)
+            check_config = SP.relocate(check_config, issue_map)
+            check_config['save_root'] = target
+            earlier = SP.relocate(earlier, {**issue_map, **SP.relocation(journal_at, target)}, None, chain.WRITTEN)
+            source_profile = SP.relocate_profile(source_profile, profile_at, target, pkg_root)
+            here['write_pth'] = _rewrite_copied_pth(SP, check_config, pkg_root, template['package'].get('root'))
+        # K9: copied since the earlier run wrote this journal (not a save moved before that run and restarted in place)
+        here['copied'] = not chain.same_path(journal_at, target)
+        _require(chain.inside(journal_path, target) and
+                 all(Path(source_profile[name]).is_dir() for name in ('output_directory', 'store_directory')),
+                 f'target_home {target} does not hold the selected save and journal')
+    source_trees = chain.protected_trees(source_profile)
+    home = Path(os.path.commonpath(list(source_trees.values())))
     check_config['profile'] = dict(earlier_profile_ref)
     tmpl_pkg_root = check_config['package'].get('root')
     if not (isinstance(tmpl_pkg_root, str) and chain.same_path(tmpl_pkg_root, pkg_root)):
         check_config['package'] = dict(check_config['package'], root=str(pkg_root))
     check_config['resume_from'] = {'path': str(journal_path), 'sha256': earlier_sha}
 
-    tmpl_issue = template.get('issue_record')
+    tmpl_issue = check_config.get('issue_record')       # #126: as rebased with the configuration
     _require(isinstance(tmpl_issue, dict) and isinstance(tmpl_issue.get('grid_path'), str),
              'config template lacks issue_record.grid_path')
     base_issue_raw = issue_record_path or tmpl_issue.get('path')
@@ -515,10 +562,131 @@ def _load_common_inputs(
     base_issue_pin = (None if issue_record_path is not None else tmpl_issue.get('sha256'))
     issue_doc, _ = chain.read_json(base_issue_src, base_issue_pin)
     _require(isinstance(issue_doc, dict), 'issue_record must be a JSON object')
+    if issue_map is not None and issue_record_path is None:  # #126: its paths (package change, trees) where the save is
+        issue_doc = SP.relocate(issue_doc, issue_map)
 
     return (journal_path, earlier, earlier_sha, template, earlier_profile_ref,
-            source_profile, source_trees, home, pkg_root, check_config, tmpl_issue, issue_doc)
+            source_profile, source_trees, home, pkg_root, check_config, tmpl_issue, issue_doc, here)
 
+
+def _recipient_interpreter(SP, template, mapping):
+    """#126 (Michael): a copied save whose interpreter is not where its configuration names it is resumed with the
+    Python running this restart, found without being named: ``mapping`` gains the recorded interpreter root -> the
+    folder holding this Python at the same place. Its identity is settled as for any interpreter (the chain's
+    interpreter_checks against the configured pins); nothing is accepted here."""
+    root, python = chain.member(template, 'interpreter', 'root'), template.get('python')
+    place = chain.relative(python, root) if isinstance(root, str) and isinstance(python, str) else None
+    if place is None or Path(SP.relocate(root, mapping)).is_dir():
+        return
+    running, depth = Path(os.path.abspath(sys.executable)), len(Path(place).parts)
+    if len(running.parts) > depth and chain.same_path(running.parents[depth - 1] / place, running):
+        mapping[os.path.normpath(root)] = str(running.parents[depth - 1])
+
+
+def _ordinary_file(path, folder):
+    """#126: ``path``, a regular file under ``folder`` reached through no link, junction or other reparse point (the
+    folder itself included): an imported save's own files, or a copied interpreter's .pth, are what is read."""
+    path, folder = Path(os.path.abspath(path)), Path(os.path.abspath(folder))
+    _require(folder in path.parents, f'not inside {folder}: {path}')
+    _require(stat.S_ISREG(chain.refuse_reparse(path).st_mode), f'not a regular file: {path}')
+    for parent in path.parents:
+        chain.refuse_reparse(parent)
+        if parent == folder:
+            return path
+
+def _imported_defaults(journal_path):
+    """#126: an imported save named by its journal alone: (the configuration staged with it, the folder the save now
+    is in or None where it was written, the package root, (its profile's place and pin, the profile)).
+
+    The selected save is the folder the journal's place gives before anything is read: the one holding ``journal``,
+    or holding ``attempts/<attempt>/journal``. The configuration beside the journal's folder and the profile it pins
+    are read only inside that folder, as ordinary files with no link on the way, and the save's written root (the
+    configuration's ``save_root`` or the profile's own) must be the same folder as the configuration names it; any
+    other arrangement is refused, for a save still where it was written too. The staging that follows reads the
+    journal, this configuration and this profile only (_load_common_inputs ``imported``). A package root outside the
+    save is the sender's: this checkout's is used instead."""
+    now = journal_path.parent
+    depth = 3 if now.parent.parent.name.casefold() == 'attempts' else 1
+    _require(len(now.parts) > depth, f'no save folder holds the journal: {journal_path}')
+    save = now.parents[depth - 1]
+    _ordinary_file(journal_path, save)
+    template_path = _ordinary_file(now.parent / 'CHAIN-CONFIG.json', save)
+    template = json.loads(template_path.read_bytes())
+    _require(isinstance(template, dict) and isinstance(template.get('journal_directory'), str)
+             and isinstance(template.get('profile'), dict) and isinstance(template['profile'].get('path'), str)
+             and chain.is_sha(template['profile'].get('sha256')) and isinstance(template.get('package'), dict)
+             and isinstance(template['package'].get('root'), str), f'not a chain configuration: {template_path}')
+    then = Path(os.path.abspath(template['journal_directory']))
+    package = template['package']['root']
+    _require(len(then.parts) > depth and os.path.normcase(then.relative_to(then.parents[depth - 1]))
+             == os.path.normcase(now.relative_to(save)),
+             f'the journal is not in the folder its configuration names: {journal_path}')
+    was = then.parents[depth - 1]
+    _require(chain.inside(template['profile']['path'], was),
+             f'the configuration names a profile outside the imported save: {template_path}')
+    checkout = Path(__file__).resolve().parents[2] / 'tectonics' / 'src'
+    SP, = chain.shared_modules(checkout, ('atlas_shared.execution.save_points',))
+    profile_path = _ordinary_file(SP.relocate(template['profile']['path'], str(was), str(save)), save)
+    profile, _ = chain.read_json(profile_path, template['profile']['sha256'])
+    _require(isinstance(profile, dict), 'the imported profile is not a JSON object')
+    written = template['save_root'] if isinstance(template.get('save_root'), str) else SP.save_root(profile)
+    _require(chain.same_path(written, was), f'the save was not written in the folder its configuration names: {template_path}')
+    imported = ({'path': str(profile_path), 'sha256': template['profile']['sha256']}, profile)
+    if chain.same_path(was, save):
+        return str(template_path), None, package, imported
+    return (str(template_path), str(save),
+            SP.relocate(package, str(was), str(save)) if chain.inside(package, was) else str(checkout), imported)
+
+def _journal_home(earlier, journal_path):
+    """#126: for a journal of a save that has moved, the most recent of the roots it was written at that holds the
+    journal now (restarted in place, or brought back to an earlier folder); None for any other journal."""
+    roots = earlier.get('save_roots')
+    holding = [root for root in (roots if isinstance(roots, list) else [])
+               if isinstance(root, str) and chain.inside(journal_path, root)]
+    return max(holding, key=lambda root: len(os.path.abspath(root)), default=None)     # a copy inside its original
+
+def _rewrite_copied_pth(SP, check_config, pkg_root, sent_root):
+    """#126 (A, Michael): a copied interpreter's one .pth line still names the package root it was copied from. Plan
+    naming this package root instead and record the substitution against the configured pins (from the hash those
+    pins were made with, to the rewritten file's); iv1_chain accepts exactly that (interpreter_checks,
+    install_checks). Returns the write to make once staging has passed, or None.
+
+    A file that an earlier, refused or interrupted staging already rewrote differs from its pin: it is taken as
+    rewritten only when it is exactly the bytes this would write and the same bytes naming the sender's package root
+    (``sent_root``) are the pinned ones."""
+    pth = check_config.get('pth')
+    if not isinstance(pth, dict) or not isinstance(pth.get('path'), str):
+        return None
+    # read and later written only as an ordinary file of the interpreter tree, no link on the way
+    root = chain.member(check_config, 'interpreter', 'root')
+    if not isinstance(root, str):
+        return None                 # no interpreter folder: interpreter_checks refuses it
+    path = _ordinary_file(pth['path'], root)
+    raw = path.read_bytes()
+    lines = raw.decode('utf-8-sig').splitlines(keepends=True)
+    named = [i for i, line in enumerate(lines) if line.strip() and not line.startswith('#')]
+
+    def naming(root):
+        line = lines[named[0]]
+        text = ''.join([*lines[:named[0]], str(root) + line[len(line.rstrip()):], *lines[named[0] + 1:]])
+        return text.encode('utf-8-sig' if raw.startswith(codecs.BOM_UTF8) else 'utf-8')
+
+    pinned = hashlib.sha256(raw).hexdigest() == pth.get('sha256')
+    _require(pinned or len(named) == 1, f'.pth differs from its pin: {path}')
+    if len(named) != 1:
+        return None                 # not one package line: interpreter_checks refuses it
+    here = chain.same_path(os.path.join(path.parent, lines[named[0]].rstrip()), pkg_root)
+    new = raw if pinned and here else naming(pkg_root)      # already this root: as it is
+    _require(pinned or (raw == new and hashlib.sha256(naming(sent_root)).hexdigest() == pth.get('sha256')),
+             f'.pth differs from its pin: {path}')
+    before = check_config.pop('pth_substitution', None)     # an earlier move's: the pins are still the first ones
+    origin = (before['from_sha256'] if isinstance(before, dict) and before.get('to_sha256') == pth['sha256']
+              else pth['sha256'])
+    to_sha = hashlib.sha256(new).hexdigest()
+    check_config['pth'] = dict(pth, sha256=to_sha)
+    if origin != to_sha:            # back where the pins were made, nothing is substituted
+        check_config['pth_substitution'] = {'path': str(path), 'from_sha256': origin, 'to_sha256': to_sha}
+    return None if new == raw else lambda: SP.atomic_write(path, new)
 
 def _launch_staged_chain(staged_config, config_ref, result, predicted_first_step):
     cmd = [
@@ -579,6 +747,7 @@ def stage_restart(
     readers=None,
     reader_files_only=False,
     launch=False,
+    imported=None,
 ):
     """Validate, stage, and optionally launch an in-place diagnostic restart."""
     home = None
@@ -593,7 +762,7 @@ def stage_restart(
         _require(type(reader_files_only) is bool, 'reader_files_only must be true or false')
 
         (journal_path, earlier, earlier_sha, template, earlier_profile_ref,
-         source_profile, source_trees, home, pkg_root, check_config, tmpl_issue, issue_doc) = _load_common_inputs(
+         source_profile, source_trees, home, pkg_root, check_config, tmpl_issue, issue_doc, here) = _load_common_inputs(
             source_journal=source_journal,
             config_template=config_template,
             package_root=package_root,
@@ -602,6 +771,7 @@ def stage_restart(
             target_home=target_home,
             issue_record_path=issue_record_path,
             mode_label='diagnostic restart',
+            imported=imported,
         )
         _require(chain.diagnostic_profile(source_profile),
                  'diagnostic restart requires qualification_status DIAGNOSTIC_UNCERTIFIED_NO_QUALIFICATION')
@@ -625,7 +795,7 @@ def stage_restart(
             if release_record is not None else None
         )
         chain.profile_source_selection(check_config, source_profile)
-        _verify_source_settled(check_config, source_profile, earlier, earlier_sha, source_trees)
+        _verify_source_settled(check_config, source_profile, earlier, earlier_sha, source_trees, here['copied'])
 
         keeps = None if keeps is None else _parse_json_mapping(keeps, 'keeps')     # read once
         parsed_keeps = _parse_keeps(keeps)
@@ -691,6 +861,8 @@ def stage_restart(
 
         config_ref = _write_json_exclusive(packet_dir / 'CHAIN-CONFIG.json', staged_config)
         chain.load_config(config_ref['path'], config_ref['sha256'])
+        if here['write_pth'] is not None:       # #126 (A): last, so a refused staging leaves the interpreter as it was
+            here['write_pth']()
     except (RestartRefused, chain.ChainStop, ValueError, OSError) as error:
         if 'packet_dir' in locals() and packet_dir is not None and packet_dir.exists():
             shutil.rmtree(packet_dir, ignore_errors=True)
@@ -745,6 +917,7 @@ def stage_continuation(
     readers=None,
     bookings=None,
     launch=False,
+    imported=None,
 ):
     """Validate, stage, and optionally launch an IV(k) -> IV(N) clean PASS continuation."""
     home = None
@@ -752,7 +925,7 @@ def stage_continuation(
     try:
         chain.validate_intervals(extend_to)
         (journal_path, earlier, earlier_sha, template, earlier_profile_ref,
-         source_profile, source_trees, home, pkg_root, check_config, tmpl_issue, issue_doc) = _load_common_inputs(
+         source_profile, source_trees, home, pkg_root, check_config, tmpl_issue, issue_doc, here) = _load_common_inputs(
             source_journal=source_journal,
             config_template=config_template,
             package_root=package_root,
@@ -761,6 +934,7 @@ def stage_continuation(
             target_home=target_home,
             issue_record_path=issue_record_path,
             mode_label='continuation',
+            imported=imported,
         )
         _require(earlier.get('status') == 'PASS',
                  f'continuation requires a PASS source journal, got {earlier.get("status")!r}')
@@ -795,7 +969,7 @@ def stage_continuation(
         check_config['resume_release'] = None
         check_config.pop('adopted_interval_one_sha256', None)
         chain.profile_source_selection(check_config, source_profile)
-        _verify_source_settled(check_config, source_profile, earlier, earlier_sha, source_trees)
+        _verify_source_settled(check_config, source_profile, earlier, earlier_sha, source_trees, here['copied'])
 
         keeps = None if keeps is None else _parse_json_mapping(keeps, 'keeps')     # read once: what was asked for
         parsed_keeps = _parse_keeps(keeps)
@@ -877,6 +1051,8 @@ def stage_continuation(
 
         config_ref = _write_json_exclusive(packet_dir / 'CHAIN-CONFIG.json', staged_config)
         chain.load_config(config_ref['path'], config_ref['sha256'])
+        if here['write_pth'] is not None:       # #126 (A): last, so a refused staging leaves the interpreter as it was
+            here['write_pth']()
     except (RestartRefused, chain.ChainStop, ValueError, OSError) as error:
         if 'packet_dir' in locals() and packet_dir is not None and packet_dir.exists():
             shutil.rmtree(packet_dir, ignore_errors=True)
@@ -924,9 +1100,9 @@ def main(argv=None):
     parser = _JsonArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--source-journal', required=True)
     parser.add_argument('--source-journal-sha256')
-    parser.add_argument('--config-template', required=True)
+    parser.add_argument('--config-template', help='default: the configuration staged with the journal (#126)')
     parser.add_argument('--config-template-sha256')
-    parser.add_argument('--package-root', required=True)
+    parser.add_argument('--package-root', help='default: the configuration package root, where an imported save now is (#126)')
     parser.add_argument('--earlier-package-root')
     parser.add_argument('--earliest-affected-step')
     parser.add_argument('--keeps-json')
@@ -943,6 +1119,16 @@ def main(argv=None):
     launch_group.add_argument('--no-launch', action='store_true')
     try:
         args = parser.parse_args(argv)
+        imported = None
+        if args.config_template is None or args.package_root is None:
+            try:
+                template, target, package, found = _imported_defaults(Path(os.path.abspath(args.source_journal)))
+            except (chain.ChainStop, ValueError, OSError, KeyError, TypeError) as error:
+                raise RestartRefused(f'the save cannot be imported from its journal: {error}') from None
+            imported = found if args.config_template is None else None      # a named configuration: the usual route
+            args.config_template = args.config_template or template
+            args.target_home = args.target_home or target
+            args.package_root = args.package_root or package
         if args.extend_to is not None:
             _require(args.release_record is None and args.release_sha256 is None,
                      'continuation refuses --release-record / --release-sha256')
@@ -962,6 +1148,7 @@ def main(argv=None):
                 readers=args.readers,
                 bookings=args.bookings_json,
                 launch=bool(args.launch),
+                imported=imported,
             )
         else:
             _require(args.bookings_json is None, '--bookings-json requires --extend-to')
@@ -981,6 +1168,7 @@ def main(argv=None):
                 readers=args.readers,
                 reader_files_only=args.reader_files_only,
                 launch=bool(args.launch),
+                imported=imported,
             )
     except (RestartRefused, SystemExit) as error:
         if isinstance(error, SystemExit):

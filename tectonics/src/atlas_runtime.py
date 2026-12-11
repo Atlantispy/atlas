@@ -35,9 +35,13 @@ def _pairs(rows):
     return result
 
 
-def _load_engine(name, profile_path, profile_pin):
+def _load_engine(name, profile_path, profile_pin, save_root=None):
     profile_path = Path(profile_path).absolute()
     profile = json.loads(_checked(profile_path, profile_pin), object_pairs_hook=_pairs)
+    if save_root is not None and name != 'run_prepared_restart':     # #126: the fresh runners rebase the same way
+        from atlas_shared.execution.save_points import relocate_profile, save_root as saved_root
+        profile = relocate_profile(profile, saved_root(profile), str(Path(save_root).absolute()),
+                                   Path(__file__).resolve().parent)    # #126: the workspace is this checkout
     workspace = Path(profile['workspace'])
     relative = profile['native_root']
     root = workspace / relative
@@ -65,8 +69,9 @@ def main(argv=None):
     declared = argparse.ArgumentParser(add_help=False)
     declared.add_argument('--profile', type=Path, required=True)
     declared.add_argument('--profile-sha256', required=True)
+    declared.add_argument('--save-root')
     profile_args, _ = declared.parse_known_args(remaining)
-    engine = _load_engine(name, profile_args.profile, profile_args.profile_sha256)
+    engine = _load_engine(name, profile_args.profile, profile_args.profile_sha256, profile_args.save_root)
     return engine.main(remaining)
 
 

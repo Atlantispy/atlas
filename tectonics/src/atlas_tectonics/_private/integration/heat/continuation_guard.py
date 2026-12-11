@@ -65,7 +65,17 @@ def _prepare_packaged_guard(argv):
     profile_path, _ = argument('--profile'), argument('--profile-sha256')
     raw = Path(profile_path).read_bytes()
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
-    return json.loads(raw)
+    profile = json.loads(raw)
+    # #126: the workload's own argparse reading of --save-root (any spelling it accepts, the last one kept), so the
+    # sidecars and admission use the paths the workload will
+    reading = argparse.ArgumentParser(add_help=False)
+    reading.add_argument('--save-root')
+    moved_to = reading.parse_known_args(command)[0].save_root
+    if moved_to is not None:
+        from atlas_shared.execution.save_points import relocate_profile, save_root
+        profile = relocate_profile(profile, save_root(profile), os.path.abspath(moved_to),
+                                   Path(__file__).resolve().parents[4])     # the workspace is this checkout
+    return profile
 
 
 _guard_profile = None

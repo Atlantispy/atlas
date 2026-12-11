@@ -3,6 +3,45 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev267 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev267` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
+- Portable saves (#126, Slice A, partial): plumbing to resume a save from a folder other than the one it was written
+  in, by lexical in-memory rebasing of its recorded paths. Shared `save_points.save_root`, `relocate` and
+  `relocate_profile` (a query folder named relative to a source workspace is rebased too). An optional chain config
+  `save_root` makes `iv1_chain` rebase the profile, earlier, ancestor and mixed-restart journals, reused adoption
+  logs, CHECK3 receipt/guard records and package-change inputs, each from the one root it was written at (the
+  profile's own; a journal's last `save_roots` entry; a step's `written_at`), pass `--save-root` to producers and
+  readers and set it aside when comparing commands. Another run's profile is rebased only if written at the same root.
+  `run_fresh_interval`, `reopen_fresh_restart`, `reuse_previous_run`, `atlas_runtime` (fresh routes) and the
+  continuation guard rebase the same way. `chain_restart` finds a moved journal's profile inside the selected folder
+  only, keeps `save_root` on later in-place restarts, and `save_layout` sets it for the same run continued elsewhere.
+  No change without `save_root`; no new hashing. Approved by Michael (#126): `chain_restart` accepts another folder
+  only if it holds the selected journal and the save's output and store (and defaults to the folder holding a moved
+  journal, the innermost such folder); for a save copied since its journal was written the K9 file-time test is
+  replaced by the trees' recorded checksums, decided the same way by `chain_restart` and the chain, and kept for a
+  moved save restarted where it already ran; a copied interpreter's one `.pth` line is rewritten to this package root
+  only after staging has passed (exact bytes; a retry accepts only those bytes with the sender's matching the pin) and
+  recorded as `pth_substitution` against the first pins through later moves; the chain validates that record's shape,
+  hashes the interpreter instead of trusting a listing, requires it to be the pinned tree and the earlier journal's
+  with that one line rewritten before any layout check runs, then gives the layout tool the rewritten `.pth` pin and
+  tree digest as the values of `--pth-sha256` and `--pi1-tree-sha256` only; a paused or step-limited moved save is
+  accepted the same way; a moved save whose resume key differs stops with the differing parts instead of redoing
+  completed work. A workspace outside the save is taken to be the recipient's checkout (`profile_relocation`,
+  `workspace_holding`, by the profile's relative `native_root`): journals record the workspace and interpreter named
+  at each root (`written_with`), so commands and CHECK3 records are rebased from where each was written across
+  repeated moves, and the staged configuration is rebased from the workspace its template was staged with. An
+  interpreter that is not where a copied save's configuration names it is found automatically (Michael): the Python
+  running `chain_restart` is used, at the same place in its folder (also for an interpreter that was inside the save
+  and was left out of the copy), and must pass the unchanged interpreter checks against the configured pins. The
+  `.pth` is read and rewritten only as a regular file inside the interpreter folder with no link on the way. `chain_restart --source-journal` with `--earliest-affected-step` imports a copied
+  save: the selected save is the folder the journal's place gives (holding `journal`, or `attempts/<attempt>/journal`)
+  before anything is read; the configuration beside the journal's folder and its pinned profile are read only inside
+  it as ordinary files (no link on the way), the save's written root must be that same folder as the configuration
+  names it (for a save still where it was written too), that profile is the only one opened and must be the one
+  the journal records, and any other arrangement or unreadable input is a `REFUSED` result. Covers saves whose output, store and
+  queries share one folder; profiles with queries in a separate workspace are not yet portable, and other inputs
+  configured outside both the save and the checkout must exist at the same path on the recipient's machine.
 ## 0.1.0.dev266 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev266` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).

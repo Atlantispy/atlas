@@ -37,6 +37,7 @@ opt-in profiling. Nothing here imports a domain package.
 - `canonical`, `parse_digest`, `plain_path`, `absolute_path`: canonical JSON, digest parsing and link-free paths.
 - `atomic_write`, `replace_with_retry`: exclusive sibling-temp atomic replacement (`attempts=1` default) and Windows `PermissionError` retry (`replace_with_retry` defaults to `attempts=50`).
 - `flush_file`, `durable_replace`, `durable_move`, `ordinary_path`, `ordinary_info`, `ordinary_leaf`: flush buffers, link/hard-link checks and durable rename/replace (`MoveFileExW` write-through on Windows, parent-directory `fsync` elsewhere).
+- `save_root`, `relocate`, `relocate_profile`, `profile_relocation`, `workspace_holding`: a save's own root as written, the workspace holding a package folder at a profile's relative `native_root`, and its recorded absolute paths (and a profile's) rebased lexically, without file access, from the one root each record was written at onto where a shared or moved save now is; `keep` names keys holding a record's own history (partial, #126).
 - `SavePointCorrupt`, `SavePointRefused`: a damaged file (never repaired) and a request that cannot be honoured.
 
 [`schedule.py`](../src/atlas_shared/execution/schedule.py)

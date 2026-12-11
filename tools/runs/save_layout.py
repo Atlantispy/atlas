@@ -6,6 +6,7 @@ from tempfile import NamedTemporaryFile
 from pathlib import Path
 from uuid import uuid4
 
+from atlas_shared.execution import save_points
 from atlas_shared.execution.run_layout import module_directory, new_attempt
 from atlas_shared.execution.world_spec import validate_world_spec
 from runs import iv1_chain as chain
@@ -42,6 +43,14 @@ def prepare(config_path, config_pin, save_root, run_id=None):
     run_id = uuid4().hex[:12] if run_id is None else run_id
     module = module_directory(save_root, run_id, 'tectonics')
     if continuing:
+        recorded = save_points.save_root(profile)
+        config.pop('save_root', None)
+        # #126: the same run (its run ID and module folder) shared or moved to this save folder; another run's
+        # profile is left as written, for the ownership test below to refuse
+        if (not chain.same_path(recorded, module) and
+                [os.path.normcase(part) for part in Path(recorded).parts[-2:]] ==
+                [os.path.normcase(part) for part in module.parts[-2:]]):
+            profile, config['save_root'] = save_points.relocate_profile(profile, recorded, str(module), config['package']['root']), str(module)
         queries = Path(profile['workspace']) / profile['completed_query_directory']
         if (Path(profile['output_directory']) != module / 'outputs' or Path(profile['store_directory']) != module / 'store'
                 or queries != module / 'queries'):
