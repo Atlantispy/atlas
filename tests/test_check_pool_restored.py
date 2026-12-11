@@ -147,3 +147,29 @@ class KeepsDefault(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def saved_call(faces=5, **changes):
+    return dict(dict(faces=faces, saved_faces=faces, collected=0, in_caller=0, processes=[], fallback=None,
+                     restarted=False, workers=7, configured=7, strict=True, to_reconstruct=faces), **changes)
+
+
+class RestoredFaces(unittest.TestCase):
+    """#91 Slice 1A: a resumed call whose faces all came from its save starts no worker (the live Root to IV1
+    resume test's first heat call: 11,386 faces saved, none collected)."""
+    def pool(self, items, **totals):
+        calls = items
+        report = dict(workers=7, totals=dict(dict(TOTALS, calls=len(calls), faces=sum(c['faces'] for c in calls),
+                                                  collected=sum(c['collected'] for c in calls)), **totals),
+                      calls=calls, fallbacks=[], worker_problems=0, worker_events=[])
+        return dict(heat_first_pass=report)
+
+    def test_a_call_taken_whole_from_its_save_passes(self):
+        found = iv1_chain.check_pool(self.pool([saved_call()]), None)
+        self.assertIsNone(found['largest_call_all_workers_computed'])
+
+    def test_saved_faces_that_do_not_account_stop(self):
+        for case in (self.pool([saved_call(collected=2)]), self.pool([saved_call(processes=[{}])]),
+                     self.pool([saved_call()], calls=2), self.pool([saved_call(saved_faces='5')])):
+            with self.assertRaises(iv1_chain.ChainStop):
+                iv1_chain.check_pool(case, None)

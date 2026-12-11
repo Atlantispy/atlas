@@ -21,6 +21,11 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
   ceiling for a LOW+HIGH file). The second live resume (dev248) stopped in `prepare-issued-metric-low`: after taking
   the 454 MB LOW file the process stood 738 MB above its last reading against 560 MB allowed (the views' booking and
   the margin). On a synthetic 1M-entry probe a take kept 1.9 times `held()` (725 MB), under its 1,675 MB booking.
+- #91 chain check: `iv1_chain.check_pool` accounts faces a resumed heat call took from its save (`saved_faces`).
+  The third live resume sealed IV1 (`SEALED_INTERVAL_AWAITING_READER`; LOW taken, 11,386 of 11,486 faces taken
+  from the saved faces, 100 computed) and the chain then stopped on "pool collected fewer faces than it was given".
+  A call taken whole from its save must show no worker and nothing collected; otherwise saved and collected faces
+  must add up to the call's faces, and totals are accounted from the calls only when every call was kept.
 - Tests: the streamed file equals the whole text at chunk sizes 1, 7 and 1 MiB; the guard runs through a save, and
   its refusal, or one inside making the views, stops it with nothing written and nothing left booked; each energy is
   its own piece; under an open meter a take is one burst that leaves none behind, also when it fails, and a meter

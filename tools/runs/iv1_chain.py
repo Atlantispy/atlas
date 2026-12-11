@@ -1631,7 +1631,13 @@ def check_pool(receipt, bound):
     problems = report.get('worker_problems')
     require(type(problems) is int and problems == 0 and report.get('worker_events') == [],
             f'the heat pool records {problems} worker problems, events {report.get("worker_events")}')
-    require(totals['faces'] == totals['collected'], 'pool collected fewer faces than it was given')
+    # #91 Slice 1A: a resumed call takes the faces its save holds (saved_faces) and computes only the rest. Totals do
+    # not carry saved faces, so they are accounted from the calls, which must then all be kept.
+    saved = [call.get('saved_faces', 0) for call in calls]
+    require(all(type(count) is int and count >= 0 for count in saved), 'a heat call lacks its saved face count')
+    require(totals['faces'] == totals['collected'] or (totals['calls'] == len(calls)
+                                                       and totals['faces'] == totals['collected']+sum(saved)),
+            'pool collected fewer faces than it was given')
     # The caller computes a pooled face only after a fallback or a worker problem (pool r4 :1045, :1054), so with
     # neither allowed none may remain, whether or not every call was kept (only the last 16 are, pool r4 :187).
     require(totals['in_caller'] == 0, 'pool totals show faces computed in the caller')
@@ -1651,6 +1657,12 @@ def check_pool(receipt, bound):
                 'restored_pairs': len(paths)}
     used, worker_faces, largest = [], [], None
     for call in calls:
+        if call.get('saved_faces', 0) == call.get('faces') != 0:
+            # every face of the call came from its save: no worker started, none computed
+            require(call.get('collected') == 0 and call.get('in_caller') == 0 and call.get('processes') == []
+                    and call.get('fallback') is None and call.get('restarted') is False,
+                    'a heat call restored from its save also computed faces')
+            continue
         require(call.get('fallback') is None and call.get('second_fallback') is None and
                 call.get('worker_traceback') is None and call.get('restarted') is False, 'a heat call fell back')
         require(call.get('strict') is True, 'a heat call ran without strict heat workers')
@@ -1671,7 +1683,8 @@ def check_pool(receipt, bound):
         # S-6: a cap/integrity test of the pool's own workers, not of how an earlier step ended: it stays stopping.
         require(all(row.get('exit_code') == 0 or (row.get('faces') == 0 and row.get('ended_by_caller') is True)
                     for row in processes), 'a heat worker exited non-zero')
-        require(call.get('in_caller') == 0 and sum(faces) == call.get('collected'),
+        require(call.get('in_caller') == 0 and sum(faces) == call.get('collected')
+                and call.get('collected')+call.get('saved_faces', 0) == call.get('faces'),
                 'the caller computed faces the workers should have')
         check_rows(processes, bound)
         # Refuter F2, tightened by the smoke and pre-review IV1-r3-1: check_rows judges compiled routes only. A worker
@@ -1697,11 +1710,14 @@ def check_pool(receipt, bound):
         worker_faces.append(faces)
         if largest is None or call['collected'] > largest['collected']:
             largest = call
-    assert largest is not None                                          # calls is non-empty and each one ran here
+    if largest is None:
+        # every kept call was restored from its saves: the pool's use cannot be shown by this run
+        require(totals['collected'] == 0, 'a heat call computed faces but none was kept')
     # TC 23:4x and the R6-1 backstop: every configured worker computed faces in the largest call, where all are
     # ready long before it ends. A run whose heat stayed in the caller has no kept call and stopped above.
     # K8: diagnostic (how the pool was used, not what it computed; a call sized below the setting is lawful): journaled.
-    largest_all = largest['workers'] == workers and all(row['faces'] > 0 for row in largest['processes'])
+    largest_all = None if largest is None else (largest['workers'] == workers
+                                                and all(row['faces'] > 0 for row in largest['processes']))
     routes = {}
     for call in calls:
         for row in call['processes']:
