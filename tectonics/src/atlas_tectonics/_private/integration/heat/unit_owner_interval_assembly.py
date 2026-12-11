@@ -172,6 +172,7 @@ def _contributions(rows, wanted, exact_boundary, gmp, zero, cancel):
         fid = row['face_id']
         owners = tuple(tuple(owner) for owner in row['owners'])
         for key in row['ordered_keys']:
+            B._check(cancel)                    # per key, as the single pass polls
             key = tuple(key)
             kind, index = key
             bounds = None

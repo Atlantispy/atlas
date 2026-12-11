@@ -11,8 +11,9 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
     `rational_decimal_kernel.dec`, and smaller ones by Decimal division as before; both give the same value and
     flags. Single-core A/B with the threshold: 40 cells of 4,096-bit rows 7.09 -> 3.96 ms; 150 cells of
     ~270 bits 8.68 -> 8.91 ms (without it `dec` there was 0.58x: it pays off only past about 1,850-2,000 bits).
-  - `unit_owner_interval_assembly`: owned aggregate contributions are replayed only when an aggregate fails
-    (200 cells: 8.49 -> 7.24 ms certified, 8.26 -> 7.44 ms failing).
+  - `unit_owner_interval_assembly`: owned aggregate contributions are replayed only when an aggregate fails,
+    polling cancellation per key as the single pass does (200 cells: 8.49 -> 7.24 ms certified, 8.26 -> 7.44 ms
+    failing).
   - `correction_owned`: the limited branch forms `alpha*delta` once per face (200 cells, 450 faces:
     54.75 -> 52.98 ms).
   - `dec` is indexed in `docs/SHARED_ENGINEERING.md`.
