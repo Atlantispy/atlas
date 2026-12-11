@@ -4,12 +4,15 @@ An OS lock serialises durable writers. A context with no declared build
 computes normally without opening, reading or publishing a durable query cache.
 SPDX-License-Identifier: AGPL-3.0-only
 """
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from concurrent.futures import CancelledError
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
+import secrets
+import stat
 import struct
 from time import perf_counter
 from typing import cast
@@ -23,6 +26,7 @@ from atlas_tectonics.integration.parallel.results import (
 )
 from atlas_tectonics.integration.geometry.component_volume_batch import _QueryArena, _QueryFailureOwner
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget, _ResizableLease
+from atlas_shared.execution import process_meter as METER
 
 
 HEADER = struct.Struct('<8sII32s32s')
@@ -51,6 +55,10 @@ INTERFACE_SUFFIX = '.interfaces.log'
 QUERY_LOG = dict(magic=b'ATEQR01\n', commit_magic=b'ATEQCMT\n', max_binding=MAX_BINDING, max_payload=MAX_PAYLOAD)
 QUERY_SUFFIX = '.queries.log'
 _QUERY_SEGMENT_RE = re.compile(r'^([0-9a-f]{64})(?:\.([0-9]+))?\.queries\.log$')
+_FAMILY_NAME_RE = re.compile(r'[a-z0-9_-]{1,24}')
+_FAMILY_SEGMENT_RE = re.compile(r'^([0-9a-f]{64})\.([0-9]+)\.([a-z0-9_-]+)\.log$')
+_BLOB_FAMILIES = ('pressure', 'transport')
+_STAGE_FILE_RE = re.compile(r'^\.(?:' + '|'.join(sorted(_BLOB_FAMILIES)) + r')-[0-9]+-[0-9a-f]{16}\.(?:data|index)\.stage$')
 SCRATCH_BYTES = 8 << 20
 LEGACY_ENTRY_BYTES = 192
 LOG_INDEX_ENTRY_BYTES = 320
@@ -93,6 +101,295 @@ def _decoded(payload, arena):
     arena.stack.enter_context(arena.resource.reserve(
         validation_capacity(payload), category='endpoint-checkpoint-validation'))
     return json.loads(payload)
+
+
+def _check_family(family):
+    if type(family) is not str or _FAMILY_NAME_RE.fullmatch(family) is None or family in ('queries', 'interfaces'):
+        raise CheckpointRefused('invalid checkpoint family name')
+    return family
+
+
+def _family_marks(family):
+    tag = hashlib.sha256(family.encode('ascii')).digest()
+    return dict(magic=b'ATF0'+tag[:4], commit_magic=b'ATFC'+tag[:4])
+
+
+def _allow_optional_budget_skip(budget, parent_budget):
+    for item in (budget, parent_budget):
+        if item is not None:
+            meter = METER.active(item)
+            if meter is not None and meter.failed:
+                return False
+    return True
+
+
+def pack_blob_parts(parts, fields):
+    """Pack named byte payloads and raw float64 arrays into one contiguous buffer."""
+    if type(parts) is not dict:
+        raise CheckpointRefused('blob parts must be a dict')
+    part_specs, field_specs, chunks = [], [], []
+    for name, raw in parts.items():
+        if type(name) is not str or not isinstance(raw, bytes):
+            raise CheckpointRefused('blob part must be named bytes')
+        part_specs.append([name, len(raw)])
+        chunks.append(raw)
+    for name, shape, raw in fields:
+        if (type(name) is not str or not isinstance(shape, (tuple, list))
+                or any(type(d) is not int or d < 0 for d in shape)
+                or not isinstance(raw, bytes)):
+            raise CheckpointRefused('blob field must be named bytes')
+        field_specs.append([name, list(shape), len(raw)])
+        chunks.append(raw)
+    return dict(parts=part_specs, fields=field_specs), b''.join(chunks)
+
+
+def unpack_blob_parts(manifest, data):
+    """Unpack named memoryview slices and (shape, memoryview) pairs from a verified blob buffer."""
+    if (type(manifest) is not dict or type(data) is not bytes
+            or type(manifest.get('parts')) is not list or type(manifest.get('fields')) is not list):
+        raise CheckpointRefused('saved blob manifest is invalid')
+    view = memoryview(data)
+    offset, parts_out, fields_out = 0, {}, {}
+    for row in manifest['parts']:
+        if (type(row) is not list or len(row) != 2 or type(row[0]) is not str
+                or type(row[1]) is not int or row[1] < 0):
+            raise CheckpointRefused('saved blob part manifest entry is invalid')
+        name, size = row
+        end = offset + size
+        if end > len(data) or name in parts_out:
+            raise CheckpointRefused('saved blob part bounds or uniqueness invalid')
+        parts_out[name] = view[offset:end]
+        offset = end
+    for row in manifest['fields']:
+        if (type(row) is not list or len(row) != 3 or type(row[0]) is not str
+                or type(row[1]) is not list or any(type(d) is not int or d < 0 for d in row[1])
+                or type(row[2]) is not int or row[2] < 0):
+            raise CheckpointRefused('saved blob field manifest entry is invalid')
+        name, shape, size = row
+        end = offset + size
+        if end > len(data) or name in fields_out:
+            raise CheckpointRefused('saved blob field bounds or uniqueness invalid')
+        fields_out[name] = (tuple(shape), view[offset:end])
+        offset = end
+    if offset != len(data):
+        raise CheckpointRefused('saved blob length disagrees with its manifest')
+    return parts_out, fields_out
+
+
+@contextmanager
+def decoded_blob_json(raw_view, budget, *, category, invalid_message):
+    """Copy a memoryview JSON slice under reservation, validate capacity, and yield the decoded object."""
+    with budget.reserve(65536 + len(raw_view), category=f'{category}-bytes'):
+        raw_bytes = bytes(raw_view)
+        try:
+            cap = validation_capacity(raw_bytes)
+        except (ValueError, TypeError, OverflowError, RecursionError) as error:
+            raise CheckpointRefused(invalid_message) from error
+        with budget.reserve(cap, category=category):
+            try:
+                decoded = json.loads(raw_bytes)
+            except (ValueError, TypeError) as error:
+                raise CheckpointRefused(invalid_message) from error
+            del raw_bytes
+            yield decoded
+            del decoded
+
+
+def restore_mechanical_snapshot(metadata, raw_fields, budget, *, category, invalid_message):
+    """Copy field memoryviews under reservation into a RegionalMechanicalSnapshot."""
+    import numpy as np
+    from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
+    field_bytes = sum(len(raw) for _, raw in raw_fields.values())
+    with budget.reserve(65536 + field_bytes, category=category):
+        try:
+            checked = {}
+            for k, (shape, raw) in raw_fields.items():
+                raw_bytes = bytes(raw)
+                np.frombuffer(raw_bytes, dtype=np.float64).reshape(shape)
+                checked[k] = (shape, raw_bytes, hashlib.sha256(raw_bytes).hexdigest())
+            return RegionalMechanicalSnapshot._from_captured(metadata, checked)
+        except (ValueError, TypeError) as error:
+            raise CheckpointRefused(invalid_message) from error
+
+
+class _FamilyLog:
+    """Segmented append-only chunk log for one checkpoint family."""
+
+    def __init__(self, parent, family, schema, contract, *,
+                 max_binding=MAX_BINDING, max_payload=MAX_PAYLOAD, hold_entries=1):
+        if (type(max_binding) is not int or max_binding < 1
+                or type(max_payload) is not int or max_payload < 1
+                or type(hold_entries) is not int or hold_entries < 1):
+            raise ValueError('explicit positive family log bounds required')
+        self._parent = parent
+        self.family, self.schema, self.contract = family, schema, contract
+        self.max_binding, self.max_payload, self.hold_entries = max_binding, max_payload, hold_entries
+        self._log_marks = {**_family_marks(family), 'max_binding': max_binding, 'max_payload': max_payload}
+        self._key = SP.prepare_producer_key(schema=schema, contract=contract, runtime_sha256=parent._runtime_digest)
+        self.compat_key = hashlib.sha256(SP.canonical(
+            {'family': family, 'schema': schema, 'contract': contract, 'runtime_sha256': parent._runtime_digest}
+        )).hexdigest()
+        self._sealed = {}
+        self._log = None
+        self._truncated_tail_bytes = 0
+        self.entries_at_open = 0
+        self.hits = self.misses = self.written = 0
+        self.cost = SP.WriteCost()
+        self._read_category = f'{family}-checkpoint-read'
+
+        committed = max_seq = 0
+        existing = parent._family_files.pop(family, [])
+        parent._family_logs[family] = self
+        try:
+            for compat, seq, name, file_size in sorted(existing, key=lambda item: (item[1], item[2])):
+                parent._entries -= 1
+                parent._used -= file_size
+                path = parent.directory / name
+                if compat == self.compat_key:
+                    if seq > max_seq:
+                        max_seq = seq
+
+                    def on_sealed(key, offset, blen, plen, *, _seq=seq):
+                        prev = self._sealed.get(key)
+                        if prev is None:
+                            self._sealed[key] = (_seq, offset, blen, plen)
+                            parent._ensure_index_room(family_sealed=self.family)
+                        elif _seq >= prev[0]:
+                            self._sealed[key] = (_seq, offset, blen, plen)
+
+                    try:
+                        entry_count, file_bytes, tail_bytes = SP.FramedLog.scan_entries(
+                            path, on_entry=on_sealed, **self._log_marks)
+                    except (SP.SavePointCorrupt, SP.SavePointRefused) as error:
+                        raise CheckpointRefused(str(error)) from None
+                    self._truncated_tail_bytes += tail_bytes
+                    committed += entry_count
+                    parent._entries += entry_count
+                    parent._used += file_bytes
+                else:
+                    try:
+                        retained = SP.FramedLog.count_retained(path, **self._log_marks)
+                    except (SP.SavePointCorrupt, SP.SavePointRefused) as error:
+                        raise CheckpointRefused(str(error)) from None
+                    committed += retained
+                    parent._entries += retained
+                    parent._used += file_size
+                if parent._used > parent.max_store_bytes or parent._entries > parent.max_entries:
+                    raise CheckpointRefused('checkpoint store exceeds configured disk bounds')
+            self.entries_at_open = committed
+            self._next_path = parent.directory / f'{self.compat_key}.{max_seq + 1:04d}.{family}.log'
+        except BaseException:
+            parent._family_logs.pop(family, None)
+            raise
+
+    @property
+    def unflushed(self):
+        return 0 if self._log is None else self._log.pending_entries
+
+    @property
+    def truncated_tail_bytes(self):
+        return self._truncated_tail_bytes + (0 if self._log is None else self._log.truncated_tail_bytes)
+
+    def _segment_path(self, seq):
+        return self._parent.directory / f'{self.compat_key}.{seq:04d}.{self.family}.log'
+
+    def _binding(self, request, *, inputs=None, ledger_ancestry=None):
+        binding, digest = self._key(ledger_ancestry=ledger_ancestry, request=request, inputs=inputs)
+        if len(binding) > self.max_binding:
+            raise CheckpointRefused(f'{self.family} request exceeds checkpoint binding bound')
+        return binding, digest
+
+    def has(self, request, *, inputs=None, ledger_ancestry=None, count_miss=False):
+        self._parent._live()
+        _, digest = self._binding(request, inputs=inputs, ledger_ancestry=ledger_ancestry)
+        if self._log is not None and digest in self._log.pending_digests:
+            self._parent.flush()
+        found = (self._log is not None and self._log.size_of(digest) is not None) or (digest in self._sealed)
+        if count_miss and not found:
+            self.misses += 1
+        return found
+
+    def get(self, request, budget, *, inputs=None, ledger_ancestry=None, restore=None):
+        self._parent._live()
+        binding, digest = self._binding(request, inputs=inputs, ledger_ancestry=ledger_ancestry)
+        log = self._log
+        if log is not None and digest in log.pending_digests:
+            self._parent.flush()
+        with ExitStack() as held:
+            if log is not None and (size := log.size_of(digest)) is not None:
+                held.enter_context(budget.reserve(raw_capacity(size), category=self._read_category))
+                try:
+                    payload = log.read(binding, digest, verify=False)     # checked by this open's scan/write
+                except (SP.SavePointCorrupt, SP.SavePointRefused) as error:
+                    raise CheckpointRefused(str(error)) from None
+            elif (sealed := self._sealed.get(digest)) is not None:
+                seq, offset, blen, plen = sealed
+                held.enter_context(budget.reserve(
+                    raw_capacity(SP.FRAME.size + blen + plen), category=self._read_category))
+                try:
+                    payload = SP.FramedLog.read_entry(
+                        self._segment_path(seq), offset, blen, plen, binding, digest, **self._log_marks)
+                except (SP.SavePointCorrupt, SP.SavePointRefused) as error:
+                    raise CheckpointRefused(str(error)) from None
+            else:
+                self.misses += 1
+                return None
+            self._parent._check()
+            if restore is not None:
+                result = restore(payload)
+                del payload
+            else:
+                result = payload
+        self.hits += 1
+        return result
+
+    def put(self, request, payload, *, inputs=None, ledger_ancestry=None, work_units=0, budget=None):
+        self._parent._live()
+        if type(payload) is not bytes or not payload:
+            raise CheckpointRefused(f'a completed {self.family} chunk must be held as bytes')
+        if type(work_units) is not int or work_units < 0:
+            raise CheckpointRefused(f'a completed {self.family} chunk states its work')
+        binding, digest = self._binding(request, inputs=inputs, ledger_ancestry=ledger_ancestry)
+        if len(payload) > self.max_payload:
+            return False
+        log = self._log
+        if digest in self._sealed or (log is not None and (digest in log.pending_digests or log.size_of(digest) is not None)):
+            return True
+        size = SP.FRAME.size + len(binding) + len(payload) + (SP.COMMIT.size if log is None or not log.pending_entries else 0)
+        if self._parent._entries + 1 > self._parent.max_entries or self._parent._used + size > self._parent.max_store_bytes:
+            return False
+        committed_and_pending = 0 if log is None else log.indexed_count + log.pending_entries
+        try:
+            self._parent._ensure_index_room(family=(self.family, committed_and_pending + 1))
+        except MemoryLimitError:
+            if not _allow_optional_budget_skip(budget, self._parent.budget):
+                raise
+            return False
+        if log is None:
+            try:
+                log = self._log = SP.FramedLog(
+                    self._next_path, **self._log_marks,
+                    admit=lambda n: self._parent._ensure_index_room(family=(self.family, n))).open()
+            except (SP.SavePointCorrupt, SP.SavePointRefused) as error:
+                raise CheckpointRefused(str(error)) from None
+            self._parent._stack.callback(log.close)
+        log.append(binding, payload, binding_digest=digest)
+        self._parent._entries += 1
+        self._parent._used += size
+        self._parent._held_work += work_units
+        if (log.pending_entries >= self.hold_entries or log.pending_bytes >= SP.HOLD_BYTES
+                or self._parent._held_work >= HOLD_WORK):
+            self._parent.flush()
+        return True
+
+    def stats(self):
+        return dict(
+            hits=self.hits, misses=self.misses, written=self.written,
+            **self.cost.record(), unflushed=self.unflushed,
+            entries_at_open=self.entries_at_open, compat_key=self.compat_key,
+            log_bytes=0 if self._log is None else self._log.file_bytes,
+            truncated_tail_bytes=self.truncated_tail_bytes,
+        )
 
 
 class EndpointCheckpoints:
@@ -165,6 +462,8 @@ class EndpointCheckpoints:
         self.enclosure, self._enclosure = None, None
         # The certified solution of this open, saved or restored (#91 Slice 3): a status for the run's record.
         self.solution, self._solution = None, None
+        self._family_logs, self._family_files, self._family_stats = {}, {}, {}
+        self._blobs, self._blob_pending, self._blob_costs = {}, {}, {}
 
     def _live(self, *, strict=False):
         poll = self.cancel if strict or self._routine_poll is None else self._routine_poll
@@ -175,13 +474,24 @@ class EndpointCheckpoints:
         self._live(strict=True)
         self.cached_checks += 1
 
-    def _index_bytes(self, legacy, sealed, query, interface):
-        tables = (1 if legacy else 0)+(1 if sealed else 0)+(1 if query else 0)+(1 if interface else 0)
+    def _family_counts(self, extra_family=None):
+        counts = []
+        for name, flog in self._family_logs.items():
+            active_n = 0 if flog._log is None else flog._log.indexed_count + flog._log.pending_entries
+            if extra_family is not None and extra_family[0] == name:
+                active_n = max(active_n, extra_family[1])
+            counts.append((len(flog._sealed), active_n))
+        return tuple(counts)
+
+    def _index_bytes(self, legacy, sealed, query, interface, family_counts=()):
+        tables = ((1 if legacy else 0)+(1 if sealed else 0)+(1 if query else 0)+(1 if interface else 0)
+                  +sum((1 if s else 0)+(1 if a else 0) for s, a in family_counts))
         return (tables*INDEX_BASE_BYTES
                 +legacy*LEGACY_ENTRY_BYTES
-                +(sealed+query+interface)*LOG_INDEX_ENTRY_BYTES)
+                +(sealed+query+interface+sum(s+a for s, a in family_counts))*LOG_INDEX_ENTRY_BYTES)
 
-    def _ensure_index_room(self, *, legacy=None, sealed=None, query=None, interface=None):
+    def _ensure_index_room(self, *, legacy=None, sealed=None, query=None, interface=None, family=None,
+                           family_sealed=None):
         qlog, ilog = self._query_log, self._interface_log
         cur = (
             len(self._legacy_queries) if legacy is None else legacy,
@@ -189,7 +499,8 @@ class EndpointCheckpoints:
             (0 if qlog is None else qlog.indexed_count+qlog.pending_entries) if query is None else query,
             (0 if ilog is None else ilog.indexed_count+ilog.pending_entries) if interface is None else interface,
         )
-        exact = self._index_bytes(*cur)
+        fcounts = self._family_counts(family)
+        exact = self._index_bytes(*cur, fcounts)
         lease = cast('_ResizableLease', self._index_lease)
         if lease.count >= exact:
             return
@@ -198,7 +509,14 @@ class EndpointCheckpoints:
             ((n+stride-1)//stride)*stride if arg is not None else n
             for n, arg in zip(cur, (legacy, sealed, query, interface), strict=True)
         )
-        target = self._index_bytes(*rounded)
+        frounded = tuple(
+            (
+                ((s+stride-1)//stride)*stride if family_sealed is not None and s else s,
+                ((a+stride-1)//stride)*stride if family is not None and a else a,
+            )
+            for s, a in fcounts
+        )
+        target = self._index_bytes(*rounded, frounded)
         if target-lease.count > cast('WorkBudget', self.budget).available_bytes:
             target = exact
         lease.resize(target)
@@ -208,7 +526,7 @@ class EndpointCheckpoints:
         q_entries = 0 if qlog is None else qlog.indexed_count+qlog.pending_entries
         i_entries = 0 if ilog is None else ilog.indexed_count+ilog.pending_entries
         cast('_ResizableLease', self._index_lease).resize(self._index_bytes(
-            len(self._legacy_queries), len(self._sealed_queries), q_entries, i_entries,
+            len(self._legacy_queries), len(self._sealed_queries), q_entries, i_entries, self._family_counts(),
         ))
 
     def __enter__(self):
@@ -251,7 +569,11 @@ class EndpointCheckpoints:
                 for entry in entries:
                     if entry.name == 'owner.lock':
                         continue
-                    info = SP.plain_path(entry.path).stat()
+                    plain = SP.plain_path(entry.path)
+                    info = plain.stat()
+                    if _STAGE_FILE_RE.fullmatch(entry.name) is not None and stat.S_ISREG(info.st_mode):
+                        plain.unlink(missing_ok=True)
+                        continue
                     if entry.name.endswith(INTERFACE_SUFFIX):
                         # A log counts by the results it holds. Only this open's own log is opened for writing;
                         # one of another runtime or contract is counted and left exactly as it is.
@@ -311,6 +633,18 @@ class EndpointCheckpoints:
                         if self._used > self.max_store_bytes or self._entries > self.max_entries:
                             raise CheckpointRefused('checkpoint store exceeds configured disk bounds')
                         continue
+                    match = _FAMILY_SEGMENT_RE.fullmatch(entry.name)
+                    if match is not None and match.group(3) not in ('queries', 'interfaces'):
+                        digits = match.group(2)
+                        seq = int(digits)
+                        if seq >= 1 and digits == f'{seq:04d}':
+                            self._family_files.setdefault(match.group(3), []).append(
+                                (match.group(1), seq, entry.name, info.st_size))
+                            self._used += info.st_size
+                            self._entries += 1
+                            if self._used > self.max_store_bytes or self._entries > self.max_entries:
+                                raise CheckpointRefused('checkpoint store exceeds configured disk bounds')
+                            continue
                     self._used += info.st_size
                     # Column-store rows (and its recovery journal) are counted
                     # by that backend; a hot journal is not an extra query.
@@ -341,6 +675,11 @@ class EndpointCheckpoints:
             compact.close()
         self._legacy_queries.clear()
         self._sealed_queries.clear()
+        for name, flog in self._family_logs.items():
+            self._family_stats[name] = flog.stats()
+        self._family_logs.clear()
+        self._family_files.clear()
+        self._blob_pending.clear()
         self._seen = {}
         self._query_log = self._interface_log = self._pending = self._interface_pending = None
         self.context = self.budget = self.cancel = self._routine_poll = None
@@ -362,12 +701,48 @@ class EndpointCheckpoints:
     @property
     def unflushed(self):
         qlog, ilog = self._query_log, self._interface_log
-        return (0 if qlog is None else qlog.pending_entries)+(0 if ilog is None else ilog.pending_entries)
+        return ((0 if qlog is None else qlog.pending_entries)
+                +(0 if ilog is None else ilog.pending_entries)
+                +sum(flog.unflushed for flog in self._family_logs.values()))
 
     @property
     def truncated_tail_bytes(self):
         qlog = self._query_log
-        return self._truncated_tail_bytes+(0 if qlog is None else qlog.truncated_tail_bytes)
+        return (self._truncated_tail_bytes
+                +(0 if qlog is None else qlog.truncated_tail_bytes)
+                +sum(flog.truncated_tail_bytes for flog in self._family_logs.values()))
+
+    @property
+    def pressure(self):
+        return self._blobs.get('pressure')
+
+    @property
+    def transport(self):
+        return self._blobs.get('transport')
+
+    def blob_cost(self, family):
+        return self._blob_costs.setdefault(family, SP.WriteCost())
+
+    def family_stats(self, family):
+        flog = self._family_logs.get(family)
+        if flog is not None:
+            return flog.stats()
+        cached = self._family_stats.get(family)
+        return None if cached is None else dict(cached)
+
+    def family_log(self, family, schema, contract, *, max_binding=MAX_BINDING, max_payload=MAX_PAYLOAD, hold_entries=1):
+        """Open or return a segmented chunk log for ``family`` under this open store."""
+        if not self._active:
+            raise CheckpointRefused('endpoint checkpoints must be active before opening a family log')
+        _check_family(family)
+        existing = self._family_logs.get(family)
+        if existing is not None:
+            if (existing.schema, existing.contract, existing.max_binding, existing.max_payload, existing.hold_entries) != (
+                    schema, contract, max_binding, max_payload, hold_entries):
+                raise CheckpointRefused('checkpoint family log reopened with conflicting parameters: '+family)
+            return existing
+        return _FamilyLog(self, family, schema, contract, max_binding=max_binding,
+                          max_payload=max_payload, hold_entries=hold_entries)
 
     @property
     def interfaces(self):
@@ -386,9 +761,15 @@ class EndpointCheckpoints:
         owner = self._owner
         _ = owner
         qlog, ilog = self._query_log, self._interface_log
-        q_waiting = 0 if qlog is None else qlog.pending_entries
-        i_waiting = 0 if ilog is None else ilog.pending_entries
-        if not q_waiting and not i_waiting:
+        pending = []
+        if qlog is not None and qlog.pending_entries:
+            pending.append(('query', qlog, self.query_cost))
+        if ilog is not None and ilog.pending_entries:
+            pending.append(('interface', ilog, self.interface_cost))
+        for flog in self._family_logs.values():
+            if flog._log is not None and flog._log.pending_entries:
+                pending.append((flog, flog._log, flog.cost))
+        if not pending:
             return
         began = perf_counter()
         try:
@@ -396,26 +777,24 @@ class EndpointCheckpoints:
         except BaseException:
             # A refused check drops its group, never retried: base never publishes a refused record.
             self._held_work = 0
-            if q_waiting and qlog is not None:
-                self._entries -= q_waiting
-                self._used -= qlog.pending_bytes+SP.COMMIT.size
-                qlog.drop()
-            if i_waiting and ilog is not None:
-                self._entries -= i_waiting
-                self._used -= ilog.pending_bytes+SP.COMMIT.size
-                ilog.drop()
+            for _, log, _ in pending:
+                self._entries -= log.pending_entries
+                self._used -= log.pending_bytes+SP.COMMIT.size
+                log.drop()
             self._sync_index_lease()
             raise
         self._held_work = 0
-        if q_waiting and qlog is not None:
-            size = qlog.pending_bytes+SP.COMMIT.size
-            self.written += qlog.flush()             # its commit record was counted with the batch's first frame
-            self.query_cost.add(size, began)
+        for target, log, cost in pending:
+            size = log.pending_bytes+SP.COMMIT.size
+            count = log.flush()             # its commit record was counted with the batch's first frame
+            if target == 'query':
+                self.written += count
+            elif target == 'interface':
+                self.interface_written += count
+            else:
+                target.written += count
+            cost.add(size, began)
             began = perf_counter()
-        if i_waiting and ilog is not None:
-            size = ilog.pending_bytes+SP.COMMIT.size
-            self.interface_written += ilog.flush()     # its commit record was counted with the batch's first frame
-            self.interface_cost.add(size, began)
 
     @property
     def last_completed(self):
@@ -772,6 +1151,213 @@ class EndpointCheckpoints:
             self.solution = dict(status='not saved', key=key, reason='%s: %s' % (type(error).__name__, str(error)[:256]))
             return
         self.solution = dict(status='saved', key=key, graph_bytes=len(graph))
+
+    def _blob_paths(self, family, key):
+        from atlas_shared.execution import byte_frames
+        return (self.directory/(f'{key}.{family}-index'+byte_frames.SUFFIX),
+                self.directory/(f'{key}.{family}-data'+byte_frames.SUFFIX))
+
+    def blob_before(self, family, schema, contract, request, budget, restore, *,
+                    inputs=None, ledger_ancestry=None, max_index=MAX_ENCLOSURE_INDEX):
+        """Restore a completed whole-stage blob for ``request``, or return None if missing.
+
+        Missing index is unfinished work (None). A symlink, truncated/corrupt frame, missing data frame,
+        bad index, budget failure or check() refusal propagates cleanly and releases all reservations.
+        """
+        if not self._active:
+            raise CheckpointRefused('endpoint checkpoints must be active before reading a blob save')
+        _check_family(family)
+        from atlas_shared.execution import byte_frames
+        self._blob_pending.pop(family, None)
+        self._blobs[family] = None
+        self._live()
+        binding, key = SP.producer_save_key(
+            schema=schema, contract=contract, runtime_sha256=self._runtime_digest,
+            ledger_ancestry=ledger_ancestry, request=request, inputs=inputs)
+        index_path, data_path = self._blob_paths(family, key)
+        self._blob_pending[family] = (binding, key, index_path, data_path, schema)
+        try:
+            exists = SP._plain_or_absent(index_path)
+        except SP.SavePointRefused as error:
+            raise CheckpointRefused(str(error)) from None
+        if not exists:
+            self._blobs[family] = dict(status='miss', key=key, reason='no completed save for this request')
+            return None
+        try:
+            SP.plain_path(data_path, directory=False)
+        except SP.SavePointRefused as error:
+            raise CheckpointRefused(str(error)) from None
+        with ExitStack() as held:
+            index = json.loads(byte_frames.read(index_path, limit=max_index, admit=lambda stated:
+                held.enter_context(budget.reserve(65536+4*stated, category=f'{family}-checkpoint-index'))))
+            size = index.get('data_bytes') if type(index) is dict else None
+            if (type(index) is not dict or type(size) is not int or size <= 0
+                    or index.get('schema') != schema
+                    or index.get('binding') != binding.decode('ascii')
+                    or 'meta' not in index):
+                raise CheckpointRefused(f'saved {family} index is not of this request')
+            held.enter_context(budget.reserve(65536+2*size, category=f'{family}-checkpoint-read'))
+            meta_payload = index['meta']
+            del index
+            data = byte_frames.read(data_path, expect=size)
+            self._check()
+            result = restore(meta_payload, data)
+            del data, meta_payload
+        self._blobs[family] = dict(status='restored', key=key, data_bytes=size)
+        self._blob_pending.pop(family, None)
+        return result
+
+    def _blob_orphan_bytes(self, index_path, data_path):
+        try:
+            index_exists = SP._plain_or_absent(index_path)
+            data_exists = SP._plain_or_absent(data_path)
+        except SP.SavePointRefused as error:
+            raise CheckpointRefused(str(error)) from None
+        if index_exists:
+            raise FileExistsError(index_path.name)
+        return data_path.lstat().st_size if data_exists else None
+
+    def _blob_quota_ok(self, family, data_bytes):
+        pending = self._blob_pending.get(family)
+        if pending is None:
+            return None
+        self._live()
+        if type(data_bytes) is not int or data_bytes <= 0:
+            raise CheckpointRefused(f'completed {family} blob requires non-empty bytes')
+        binding, key, index_path, data_path, _ = pending
+        orphan = self._blob_orphan_bytes(index_path, data_path)
+        needed_entries = 1 if orphan is not None else 2
+        base_used = self._used - (orphan or 0)
+        if self._entries + needed_entries > self.max_entries or base_used + data_bytes >= self.max_store_bytes:
+            return False, binding, key
+        return True, binding, key
+
+    def _has_blob_budget(self, family, binding, data_bytes, pack_bytes, budget):
+        if budget is None or not _allow_optional_budget_skip(budget, self.budget):
+            return True
+        from atlas_shared.execution import byte_frames
+        write_floor = byte_frames.scratch_bytes() + 65536 + 2 * len(binding)
+        with budget.try_reserve(max(pack_bytes, data_bytes + write_floor),
+                                category=f'{family}-checkpoint-write') as admitted:
+            return admitted
+
+    def has_blob_room(self, family, data_bytes, budget=None, *, pack_bytes=0):
+        """Return whether ``family`` currently fits store quota and optional write/pack budget."""
+        checked = self._blob_quota_ok(family, data_bytes)
+        if checked is None or not checked[0]:
+            return False
+        return self._has_blob_budget(family, checked[1], data_bytes, pack_bytes, budget)
+
+    @contextmanager
+    def blob_pack_room(self, family, data_bytes, pack_bytes, budget):
+        """Reserve packing workspace for an optional blob when store quota and write budget admit it."""
+        checked = self._blob_quota_ok(family, data_bytes)
+        if checked is None:
+            yield None
+            return
+        ok, binding, key = checked
+        if not ok:
+            self._blob_pending.pop(family, None)
+            self._blobs[family] = dict(status='not saved', key=key, reason='checkpoint disk quota exhausted')
+            yield None
+            return
+        if not self._has_blob_budget(family, binding, data_bytes, pack_bytes, budget):
+            self._blob_pending.pop(family, None)
+            self._blobs[family] = dict(status='not saved', key=key,
+                                       reason='MemoryLimitError: insufficient budget for blob write')
+            yield None
+            return
+        lease = _ResizableLease(budget, category=f'{family}-checkpoint-pack')
+        lease.__enter__()
+        try:
+            lease.resize(pack_bytes)
+        except MemoryLimitError as error:
+            lease.__exit__(type(error), error, error.__traceback__)
+            if not _allow_optional_budget_skip(budget, self.budget):
+                raise
+            self._blob_pending.pop(family, None)
+            self._blobs[family] = dict(status='not saved', key=key,
+                                       reason='%s: %s' % (type(error).__name__, str(error)[:256]))
+            yield None
+            return
+        except BaseException as error:
+            lease.__exit__(type(error), error, error.__traceback__)
+            raise
+        with lease:
+            yield lease
+
+    def blob_after(self, family, meta, data, budget, *, max_index=MAX_ENCLOSURE_INDEX):
+        """Commit the completed blob for the prior ``blob_before`` call (data frame first, index last)."""
+        pending = self._blob_pending.pop(family, None)
+        if pending is None:
+            return False
+        self._live()
+        from atlas_shared.execution import byte_frames
+        from atlas_tectonics.integration.coupling.regional_inventory import _width
+        binding, key, index_path, data_path, schema = pending
+        if type(data) is not bytes or not data or type(meta) is not dict:
+            raise CheckpointRefused(f'completed {family} blob requires non-empty bytes and metadata dict')
+        orphan = self._blob_orphan_bytes(index_path, data_path)
+        needed_entries = 1 if orphan is not None else 2
+        base_used = self._used - (orphan or 0)
+        if self._entries + needed_entries > self.max_entries or base_used + len(data) >= self.max_store_bytes:
+            self._blobs[family] = dict(status='not saved', key=key, reason='checkpoint disk quota exhausted')
+            return False
+        # Strict check and metered failures must always propagate.
+        self._check()
+        began = perf_counter()
+        try:
+            with ExitStack() as held:
+                held.enter_context(budget.reserve(
+                    byte_frames.scratch_bytes() + 65536 + 2 * len(binding) + 6 * _width(meta),
+                    category=f'{family}-checkpoint-write'))
+                token = f'.{family}-{os.getpid()}-{secrets.token_hex(8)}'
+                staged_data = self.directory / f'{token}.data.stage'
+                staged_index = self.directory / f'{token}.index.stage'
+                try:
+                    data_stored = byte_frames.write(staged_data, data, digest=False)['stored_bytes']
+                    if base_used + data_stored >= self.max_store_bytes:
+                        self._blobs[family] = dict(status='not saved', key=key,
+                                                   reason='checkpoint disk quota exhausted')
+                        return False
+                    index = SP.canonical(dict(
+                        schema=schema, binding=binding.decode('ascii'),
+                        data_bytes=len(data), meta=meta))
+                    if len(index) > max_index:
+                        self._blobs[family] = dict(status='not saved', key=key, reason=f'{family} index exceeds bound')
+                        return False
+                    if base_used + data_stored + len(index) > self.max_store_bytes:
+                        self._blobs[family] = dict(status='not saved', key=key,
+                                                   reason='checkpoint disk quota exhausted')
+                        return False
+                    index_stored = byte_frames.write(staged_index, index, digest=False)['stored_bytes']
+                    if base_used + data_stored + index_stored > self.max_store_bytes:
+                        self._blobs[family] = dict(status='not saved', key=key,
+                                                   reason='checkpoint disk quota exhausted')
+                        return False
+                    if orphan is not None:
+                        SP.replace_with_retry(staged_data, data_path)
+                        self._used += data_stored - orphan
+                    else:
+                        byte_frames.publish(staged_data, data_path)
+                        self._used += data_stored
+                        self._entries += 1
+                    byte_frames.publish(staged_index, index_path)
+                    self._used += index_stored
+                    self._entries += 1
+                    written_bytes = data_stored + index_stored
+                finally:
+                    staged_data.unlink(missing_ok=True)
+                    staged_index.unlink(missing_ok=True)
+        except MemoryLimitError as error:
+            if not _allow_optional_budget_skip(budget, self.budget):
+                raise
+            self._blobs[family] = dict(status='not saved', key=key, reason='%s: %s' % (type(error).__name__, str(error)[:256]))
+            return False
+        cost = self.blob_cost(family)
+        cost.add(written_bytes, began)
+        self._blobs[family] = dict(status='saved', key=key, data_bytes=len(data), **cost.record())
+        return True
 
     def _read_file(self, binding, key, arena, *, binding_digest):
         # Legacy entries remain readable, even when the successor writes columns.

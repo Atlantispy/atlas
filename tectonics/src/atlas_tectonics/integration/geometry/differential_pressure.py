@@ -9,6 +9,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 from dataclasses import dataclass, field
 from fractions import Fraction as Q
 import hashlib
+import json
 import weakref
 
 import numpy as np
@@ -22,13 +23,15 @@ from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import canonical_json
 
+PRESSURE_SAVE_SCHEMA = 'private.completed-differential-pressure.v1'
+PRESSURE_SAVE_CONTRACT = 'atlas.differential-pressure-save.v1'
+
 
 def _exact(value):
     return Q(value)
 
 
-def _issue(cls, metadata, arrays, budget):
-    snapshot = RegionalMechanicalSnapshot(metadata, arrays)
+def _issue_snapshot(cls, snapshot, budget):
     lease = budget.reserve(8192+2*snapshot.nbytes, category='differential-pressure-retained')
     lease.__enter__()
     try:
@@ -40,6 +43,10 @@ def _issue(cls, metadata, arrays, budget):
     except BaseException:
         lease.__exit__(None, None, None)
         raise
+
+
+def _issue(cls, metadata, arrays, budget):
+    return _issue_snapshot(cls, RegionalMechanicalSnapshot(metadata, arrays), budget)
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
@@ -175,21 +182,44 @@ def _pressure_torque_polynomials(face, pressure):
 
 
 def _cut_torque(geometry, endpoint, pressure, native_box, radius, support_radius,
-                plates, width, max_leaves, budget):
+                plates, width, max_leaves, budget, *, endpoint_checkpoints=None):
     boxes = tuple(V.CartesianCell.from_record(r, budget=budget) for r in pressure['excluded_cells'])
     faces = tuple(_cut_faces(boxes, native_box, budget))
     layer = V.RadialLayer(radius, 0, radius-support_radius, budget=budget)
     limit = width/max(1, len(faces)*len(plates))
     result = [[(Q(0), Q(0)) for _ in range(3)] for _ in plates]
     records = []
+    static = type(geometry) is G.CurrentGeometry
+    trace_inputs = dict(geometry_id=geometry.geometry_id) if static else dict(interval_id=geometry.interval_id)
+    layer_rec = layer.record() if endpoint_checkpoints is not None else None
+    limit_text = G._qtext(limit) if endpoint_checkpoints is not None else None
     for cell, axis, end in faces:
         polynomials = _pressure_torque_polynomials(W._face(cell, axis, end), pressure)
+        cell_rec = cell.record() if endpoint_checkpoints is not None else None
+        poly_key = G._canonical_polys(polynomials) if endpoint_checkpoints is not None else None
         for j, plate in enumerate(plates):
             args = dict(moment_polynomials=polynomials, max_moment_widths=(limit,)*3,
                         max_leaves=max_leaves, budget=budget)
-            query = (G.enclose_current_face(geometry, plate, layer, cell, axis, end, **args)
-                     if type(geometry) is G.CurrentGeometry else
-                     G.enclose_differential_face_at(geometry, plate, layer, cell, axis, end, endpoint=endpoint, **args))
+            if endpoint_checkpoints is None:
+                query = (G.enclose_current_face(geometry, plate, layer, cell, axis, end, **args)
+                         if static else
+                         G.enclose_differential_face_at(geometry, plate, layer, cell, axis, end, endpoint=endpoint, **args))
+            elif static:
+                req = dict(kind='current-face', plate_id=plate, radial_layer=layer_rec, cell=cell_rec,
+                           axis=axis, end=end, moment_polynomials=poly_key,
+                           max_moment_widths=[limit_text]*3, max_leaves=max_leaves)
+                query = G._saved_trace_measure(
+                    endpoint_checkpoints, req, trace_inputs, budget,
+                    lambda plate=plate, cell=cell, axis=axis, end=end, args=args: G.enclose_current_face(
+                        geometry, plate, layer, cell, axis, end, **args))
+            else:
+                req = dict(kind='differential-face-at', plate_id=plate, endpoint=endpoint, radial_layer=layer_rec,
+                           cell=cell_rec, axis=axis, end=end, moment_polynomials=poly_key,
+                           max_moment_widths=[limit_text]*3, max_rate_width_m3_s=None, max_leaves=max_leaves)
+                query = G._saved_trace_measure(
+                    endpoint_checkpoints, req, trace_inputs, budget,
+                    lambda plate=plate, cell=cell, axis=axis, end=end, args=args: G.enclose_differential_face_at(
+                        geometry, plate, layer, cell, axis, end, endpoint=endpoint, **args))
             record = query.record()
             if not record['met']:
                 raise C.PressureCouplingRefused('reservoir cut traction exceeds the declared torque integration budget')
@@ -322,7 +352,8 @@ def _current_regions(sphere, collar, state, spatial_state, current, supports, en
 def differential_pressure_forcing(sphere, network, geometry, funding, collar, state, spatial_state,
                                   native, datum, reservoir_pressure, *, supports=(), endpoint='end',
                                   source_moving, exterior_parent_state_id, max_torque_width_n_m,
-                                  max_operator_error, max_leaves, budget, _runtime_funding_transfer=None):
+                                  max_operator_error, max_leaves, budget, _runtime_funding_transfer=None,
+                                  endpoint_checkpoints=None):
     """Current physical pressure partition, without an archived P1/D1 field.
 
     A spherically uniform mantle support and surface load have exactly zero
@@ -350,6 +381,49 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
             mesh['support_id'] != c['support_id'] or mesh['trajectory_id'] != c['trajectory_id'] or
             W._decode(mesh['time_s']) != Q(time) or mesh['grid_id'] != c['grid_id']):
         raise C.PressureCouplingRefused('carried pressure field has stale physical-support provenance')
+    native_record = native.descriptor()
+    if endpoint_checkpoints is not None:
+        from atlas_tectonics.integration import endpoint_checkpoints as EC
+        support_ids = ([supports.view.support_id(i) for i in range(len(supports))]
+                       if getattr(supports, 'view', None) is not None else [s.support_id for s in supports])
+        pressure_request = dict(
+            network_id=network.network_id, geometry_id=geometry_id, time_s=time, endpoint=endpoint,
+            funding_id=funding.funding_id, source=f['source'], collar_plan_id=collar.plan_id,
+            native_plan_id=native.plan_id, native_material_source=native_record['material_source'],
+            pressure_reference=native_record.get('pressure_reference'),
+            native_state_id=state.native_state.result_id, spatial_state_id=spatial_state.state_id,
+            exterior_parent_state_id=exterior_parent_state_id, reservoir_closure_id=reservoir_pressure.closure_id,
+            radial_datum=datum.record(), support_ids=support_ids,
+            max_torque_width_n_m=V._encoded(width), max_operator_error=V._encoded(operator_error),
+            max_leaves=max_leaves,
+        )
+
+        def _restore_pressure(meta, data):
+            expected = meta.get('forcing_id') if type(meta) is dict else None
+            parts, raw_fields = EC.unpack_blob_parts(None if type(meta) is not dict else meta.get('manifest'), data)
+            meta_view = parts.pop('metadata', None)
+            del parts
+            if type(expected) is not str or meta_view is None:
+                raise EC.CheckpointRefused('saved pressure blob lacks forcing metadata')
+            with EC.decoded_blob_json(
+                meta_view, budget, category='pressure-checkpoint-restore',
+                invalid_message='saved pressure metadata is invalid',
+            ) as metadata:
+                del meta_view
+                if type(metadata) is not dict:
+                    raise EC.CheckpointRefused('saved pressure metadata must be an object')
+                snapshot = EC.restore_mechanical_snapshot(
+                    metadata, raw_fields, budget, category='pressure-checkpoint-fields',
+                    invalid_message='saved pressure field payload is invalid')
+            del raw_fields
+            if snapshot.result_id != expected:
+                raise EC.CheckpointRefused('saved pressure forcing_id disagrees with its payload')
+            return _issue_snapshot(DifferentialPressureForcing, snapshot, budget)
+
+        restored = endpoint_checkpoints.blob_before(
+            'pressure', PRESSURE_SAVE_SCHEMA, PRESSURE_SAVE_CONTRACT, pressure_request, budget, _restore_pressure)
+        if restored is not None:
+            return restored
     rc, radius = Q(datum.support_radius_m), Q(datum.reference_radius_m)
     size = 262144+6*spatial_state._snapshot.nbytes+4*funding._snapshot.nbytes
     with budget.reserve(size, category='differential-current-pressure'):
@@ -372,7 +446,8 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
         args = dict(gravity=Q(datum.gravity_m_s2), support_radius=rc, radius=radius,
                     width=allowance, max_leaves=max_leaves, budget=budget)
         for (left, right, rays, pose, certificate), (force, removed, used, cuts) in zip(
-                walls, _wall_results(walls, regions, (profile, profile), native_box, reservoirs, args)):
+                walls, _wall_results(walls, regions, (profile, profile), native_box, reservoirs, args,
+                                     endpoint_checkpoints=endpoint_checkpoints)):
             leaves += used
             reservoir_wall = [(Q(0), Q(0)) for _ in range(3)]
             for cut, used in cuts:
@@ -383,7 +458,7 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
                     target[order[plate]] = [C._add(a, C._scale(b, sign)) for a, b in zip(target[order[plate]], values)]
             certificates.append(certificate)
         external, cut_records = _cut_torque(geometry, endpoint, pressure, native_box, radius, rc,
-            network.plate_ids, width/8, max_leaves, budget)
+            network.plate_ids, width/8, max_leaves, budget, endpoint_checkpoints=endpoint_checkpoints)
         net_cut = [[(a[0]-b[1], a[1]-b[0]) for a, b in zip(aa, bb)] for aa, bb in zip(external, reservoir_removed)]
         arrays, exact = {}, {}
         errors = [[Q(0)]*3 for _ in order]
@@ -415,7 +490,7 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
             exterior_parent_state_id=exterior_parent_state_id, funding_id=funding.funding_id,
             native_state_id=state.native_state.result_id, spatial_state_id=spatial_state.state_id,
             volume_map_id=f['volume_map_id'], native_plan_id=native.plan_id,
-            native_material_source=(native_record := native.descriptor())['material_source'],
+            native_material_source=native_record['material_source'],
             pressure_reference=native_record.get('pressure_reference'), radial_datum=datum.record(),
             reservoir_closure_id=reservoir_pressure.closure_id, reservoir_native_side=pressure['side'],
             reservoir_pressure=pressure, physical_densities=densities,
@@ -426,7 +501,19 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
             partition='current wall - native wall + imposed reservoir cut - reservoir wall; native discrete reference separate',
             background='uniform radial mantle/support and surface load have zero closed-plate torque; no mantle stock created',
             external_work='reservoir cut loads and natural native pressure are external, not dissipation')
-        return _issue(DifferentialPressureForcing, metadata, arrays, budget)
+        forcing = _issue(DifferentialPressureForcing, metadata, arrays, budget)
+        if endpoint_checkpoints is not None:
+            from atlas_tectonics.integration import endpoint_checkpoints as EC
+            snap = forcing._snapshot
+            data_bytes = snap.nbytes
+            pack_bytes = 65536 + data_bytes
+            with endpoint_checkpoints.blob_pack_room('pressure', data_bytes, pack_bytes, budget) as pack_lease:
+                if pack_lease is not None:
+                    manifest, data = EC.pack_blob_parts({'metadata': snap._metadata}, snap._fields)
+                    save_meta = dict(forcing_id=forcing.forcing_id, manifest=manifest)
+                    endpoint_checkpoints.blob_after('pressure', save_meta, data, budget)
+                    del manifest, data, save_meta
+        return forcing
 
 
 def _transferred_funding_binding(record, funding, collar, budget, transfer, *, state=None, spatial_state=None):

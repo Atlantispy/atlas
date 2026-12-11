@@ -195,7 +195,7 @@ class PreparedDifferentialIteration:
                  collar, state, spatial_owner, spatial_state, initial_driver, pressure, datum, *,
                  supplies, sinks, prior_interval=None, max_attempts, max_orientation_leaves,
                  max_partition_components, additional_body_force_n_m3=0., heat_source_w_m3=0.,
-                 heat_source, budget, _runtime_transfer=None):
+                 heat_source, budget, _runtime_transfer=None, endpoint_checkpoints=None):
         self._guard = None
         self._runtime_transfer = None
         if _runtime_transfer is not None:
@@ -225,6 +225,7 @@ class PreparedDifferentialIteration:
             self._supplies, self._sinks = tuple(supplies), tuple(sinks)
             self._prior, self._duration, self._end_step = prior_interval, float(duration), end_step
             self._budget, self._attempts, self._last_interval_id, self._last_partition_id = budget, 0, None, None
+            self._endpoint_checkpoints = endpoint_checkpoints
             self._max_attempts, self._orientation_leaves = max_attempts, max_orientation_leaves
             self._max_components, self._heat_source = max_partition_components, heat_source
             self._gravity = radial_gravity_field(collar, datum, budget=budget)
@@ -281,7 +282,7 @@ class PreparedDifferentialIteration:
                 max_leaves=self._orientation_leaves, budget=self._budget, prior_interval=self._prior)
             partition = G.prepare_interval_partition(self._parent_partition, interval, self._funding, self._sphere,
                 self._collar, finite_stock_state=self._finite, max_components=self._max_components, budget=self._budget,
-                _runtime_transfer=self._runtime_transfer)
+                _runtime_transfer=self._runtime_transfer, endpoint_checkpoints=self._endpoint_checkpoints)
         except TectonicsError as error:
             scratch = _force_diagnostic_preflight(driver, len(self._network.plate_ids), len(self._network.boundaries))
             try:

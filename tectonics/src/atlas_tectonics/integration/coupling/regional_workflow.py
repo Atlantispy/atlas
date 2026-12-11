@@ -961,7 +961,8 @@ class CollarWorkflow:
     def advance_spatial(self, source_flow_stage, bounds, mesh, *, wall_measures=None, differential_interval=None,
                         differential_partition=None, differential_solution=None,
                         heat_boundary=None, finite_exchanges=None, cancel=None,
-                        heat_execution=None, absolute_heat_residual_target=None):
+                        heat_execution=None, absolute_heat_residual_target=None,
+                        endpoint_checkpoints=None):
         """One actual joint advection/heat/endpoint and one atomic publication.
 
         No callback or raw record can substitute for the issued source stage,
@@ -997,7 +998,8 @@ class CollarWorkflow:
         # It ends here: the heat solve and the steps after it open their own, so nothing new is held over them.
         with _LIVE_SPATIAL.shared_read(graph):
             step = self._exterior_owner.transport(self._exterior_state, source_flow_stage, graph,
-                                                   finite_exchanges=finite_exchanges, cancel=cancel)
+                                                   finite_exchanges=finite_exchanges, cancel=cancel,
+                                                   endpoint_checkpoints=endpoint_checkpoints)
             TIMING.checkpoint('exterior-transport-complete')
             transport = self._collar.transport_from_spatial(source_flow_stage, step.result, graph,
                 method=self._exterior_owner._definition['method'],

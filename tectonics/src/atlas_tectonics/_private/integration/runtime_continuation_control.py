@@ -97,7 +97,8 @@ def _retain_trace_failure(error, name):
         error.add_note('Trace failure capture (%s) failed: %s' % (name, capture_error))
 
 
-def continuation_pressure_force(test, case, workflow, prepared_control, *, force_control=ORIGINAL_CONTROL):
+def continuation_pressure_force(test, case, workflow, prepared_control, *, force_control=ORIGINAL_CONTROL,
+                                endpoint_checkpoints=None):
     """Call prepared_control while the refreshed force/trace contexts are live.
 
     The callback receives driver, pressure, datum, current, partition,
@@ -159,6 +160,7 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
             collar, state, spatial_state, prototype, datum, reservoir,
             source_moving=source_moving, supports=partition.supports, endpoint='end',
             exterior_parent_state_id=state.result_id, max_torque_width_n_m=torque_width,
+            endpoint_checkpoints=endpoint_checkpoints,
             max_operator_error=Q(1, 10**20), max_leaves=4096, budget=budget)
         report = pressure.descriptor()
         test.assertEqual(report['native_state_id'], state.native_state.result_id)
@@ -182,7 +184,7 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
                 layer, network=network,
                 plate_ids=plates, endpoint='current', open_side='z0',
                 max_moment_width=moment_width, max_volume_width=0, max_leaves=64,
-                component_partition=partition, budget=budget) as trace, \
+                component_partition=partition, endpoint_checkpoints=endpoint_checkpoints, budget=budget) as trace, \
              T.DifferentialPlateBoundaryLift(network, prototype, case['volume_map'], trace,
                 boundary.boundary_id, angular_rate_basis=basis,
                 map_source='actual complete material component masks',
@@ -217,7 +219,7 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
                 extra['predictor'] = interval_predictor(case, network=network, current=current,
                     prototype=prototype, forcing=forcing, exterior=exterior, prepared=prepared, pressure=pressure,
                     plates=plates, boundary=boundary, basis=basis, global_basis=global_basis,
-                    force_control=force_control)
+                    force_control=force_control, endpoint_checkpoints=endpoint_checkpoints)
             return prepared_control(driver=driver, pressure=pressure, datum=datum,
                 current=current, partition=partition, prior_interval=prior, network=network,
                 state=state, spatial_state=spatial_state, owner=owner, provenance=provenance, **extra)

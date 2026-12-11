@@ -21,7 +21,7 @@ from atlas_tectonics._private.integration.coupling.initial_pressure_force import
 
 
 def interval_predictor(case, *, network, current, prototype, forcing, exterior, prepared, pressure,
-                       plates, boundary, basis, global_basis, force_control):
+                       plates, boundary, basis, global_basis, force_control, endpoint_checkpoints=None):
     """Return ``build(interval, partition, stream_width)``, a driver context.
 
     Moment width, leaf ceiling, FE error/work bounds and map/constraint sources
@@ -44,7 +44,8 @@ def interval_predictor(case, *, network, current, prototype, forcing, exterior, 
                 V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget), network=network, plate_ids=plates,
                 endpoint=None, open_side='z0', max_moment_width=moment_width,
                 max_volume_width=stream_width, max_leaves=64, component_partition=partition,
-                interval_predictor=True, force_geometry=current, budget=budget)
+                interval_predictor=True, force_geometry=current, budget=budget,
+                endpoint_checkpoints=endpoint_checkpoints)
         except Exception as error:
             _retain_trace_failure(error, 'predictor-component-moment-failure')
             raise

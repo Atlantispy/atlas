@@ -49,7 +49,7 @@ def trace_moment_width(native):
 
 def check_initial_pressure_force(test, case, current, partition, spatial_state, *, prepared_control=None,
                                  force_control=ORIGINAL_CONTROL, pressure_max_leaves=4096,
-                                 initial_trace_max_leaves=64):
+                                 initial_trace_max_leaves=64, endpoint_checkpoints=None):
     """Use actual current material, not a forged port or a reconstructed mean.
 
     Returns the actual same-parent source/flow proposal and reconstructed force
@@ -85,7 +85,7 @@ def check_initial_pressure_force(test, case, current, partition, spatial_state, 
             collar, state, spatial_state, prototype, datum, reservoir, source_moving=moving,
             supports=partition.supports, exterior_parent_state_id=sphere.state_id,
             max_torque_width_n_m=torque_width, max_operator_error=Q(1, 10**20),
-            max_leaves=pressure_max_leaves, budget=budget)
+            max_leaves=pressure_max_leaves, budget=budget, endpoint_checkpoints=endpoint_checkpoints)
         report = force.descriptor()
         test.assertEqual(report['native_state_id'], state.native_state.result_id)
         test.assertEqual(report['spatial_state_id'], spatial_state.state_id)
@@ -103,7 +103,7 @@ def check_initial_pressure_force(test, case, current, partition, spatial_state, 
                 network=sphere.network, plate_ids=plates, endpoint='current', open_side='z0',
                 max_moment_width=trace_moment_width(native), max_volume_width=0,
                 max_leaves=initial_trace_max_leaves, budget=budget,
-                component_partition=partition) as trace, \
+                component_partition=partition, endpoint_checkpoints=endpoint_checkpoints) as trace, \
              T.DifferentialPlateBoundaryLift(sphere.network, prototype, case['volume_map'], trace,
                 boundary.boundary_id, angular_rate_basis=basis, map_source='actual complete material component masks',
                 constraint_source=force_control.constraint_source,
@@ -119,7 +119,7 @@ def check_initial_pressure_force(test, case, current, partition, spatial_state, 
                     extra['predictor'] = interval_predictor(case, network=sphere.network, current=current,
                         prototype=prototype, forcing=forcing, exterior=exterior, prepared=prepared, pressure=force,
                         plates=plates, boundary=boundary, basis=basis, global_basis=global_basis,
-                        force_control=force_control)
+                        force_control=force_control, endpoint_checkpoints=endpoint_checkpoints)
                 return prepared_control(driver=driver, pressure=force, datum=datum, **extra)
             tractions = {side: (force.array('reservoir_native_traction_pa') if side == 'z0'
                                 else np.zeros_like(prototype.coordinates(side))) for side in SIDES}

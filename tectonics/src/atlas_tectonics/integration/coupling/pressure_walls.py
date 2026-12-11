@@ -46,6 +46,7 @@ a caller can observe for a successful stage changes. reports() keeps the last fe
 decisions for a caller's run report; they never enter an issued record.
 SPDX-License-Identifier: AGPL-3.0-only
 """
+import array
 from atlas_shared.errors import AtlasError
 from collections import deque
 from contextlib import ExitStack, contextmanager
@@ -59,6 +60,7 @@ import os
 from pathlib import Path
 import sys
 import time
+import weakref
 
 from atlas_tectonics.integration.parallel import dispatch as D
 from . import spatial_pressure as P
@@ -71,6 +73,8 @@ from atlas_tectonics.integration.parallel.results import SlotLease, raw_capacity
 from atlas_tectonics.integration.resources import is_sha256 as _digest
 
 SCHEMA = 'atlas.private.pressure-wall.r1'
+WALL_SAVE_SCHEMA = 'private.completed-pressure-wall.v1'
+WALL_SAVE_CONTRACT = 'atlas.pressure-wall-save.v1'
 INPUT_SCHEMA = 'atlas.private.pressure-wall-inputs.r1'
 REPORT_SCHEMA = 'atlas.private.pressure-wall-report.r1'
 WALL_FIELDS = frozenset(('schema', 'wall', 'walls', 'inputs', 'max_leaves', 'test'))
@@ -218,6 +222,44 @@ def _shared_inputs(walls, regions, profiles, native_box, reservoirs, args):
     chunks = [raw[i:i+D.MAX_INPUT] for i in range(0, len(raw), D.MAX_INPUT)]
     ids = [hashlib.sha256(chunk).hexdigest() for chunk in chunks]
     return dict(zip(ids, chunks)), ids, len(raw), _decoded_bound(raw)
+
+
+_WALL_INPUT_ARGS = ('gravity', 'support_radius', 'radius', 'width', 'max_leaves')
+
+
+def _wall_inputs_hash(walls, regions, profiles, native_box, reservoirs, args):
+    """Stream canonical wall-input digest without allocating a full tagged tree copy."""
+    digest = hashlib.sha256()
+    digest.update(canonical(dict(
+        profiles=_enc(profiles),
+        native_box=_enc(native_box),
+        reservoirs=_enc(tuple(reservoirs)),
+        args=_enc({k: args[k] for k in _WALL_INPUT_ARGS if k in args}),
+    )))
+    digest.update(b'\0regions\0')
+    for region in regions:
+        part = canonical(_enc(_plain_planes(region)))
+        digest.update(len(part).to_bytes(8, 'little'))
+        digest.update(part)
+    digest.update(b'\0walls\0')
+    for left, right, rays, pose, _ in walls:
+        part = canonical(_enc((left, right, rays, pose)))
+        digest.update(len(part).to_bytes(8, 'little'))
+        digest.update(part)
+    return digest.hexdigest()
+
+
+def _wall_request(inputs_hash, index, reservoir_count):
+    return dict(wall_inputs_sha256=inputs_hash, wall_index=index, reservoirs=reservoir_count)
+
+
+def _restore_wall_result(payload, budget, reservoir_count):
+    try:
+        decoded = _dec(json.loads(payload), budget, objects=False)
+        return _check_result(decoded, reservoir_count)
+    except (ValueError, TypeError, KeyError) as error:
+        from atlas_tectonics.integration.endpoint_checkpoints import CheckpointRefused
+        raise CheckpointRefused(str(error)) from None
 
 
 class _ParentInputBudgetRefusal(ValueError, AtlasError):
@@ -666,9 +708,33 @@ class PressureWallSession(D.BatchParallelSession):
 class _Run:
     """One stage's walls: gates, session, head/tail schedule and report."""
 
-    def __init__(self, settings, walls, regions, profiles, native_box, reservoirs, args):
+    def __init__(self, settings, walls, regions, profiles, native_box, reservoirs, args, *, saved_indices=None):
         self.count, self.budget = len(walls), args['budget']
-        self.session, self.held, self.tail, self.head = None, {}, self.count, 0
+        self.todo = ()
+        self._todo_lease = self._todo_finalize = None
+        if not saved_indices:
+            self.todo = range(self.count)
+        else:
+            n_saved = len(saved_indices)
+            charge = 8 * (self.count - n_saved) + 256
+            lease = self.budget.reserve(charge, category='pressure-wall-todo')
+            lease.__enter__()
+            self._todo_lease = lease
+            try:
+                self._todo_finalize = weakref.finalize(self, lease.__exit__, None, None, None)
+                todo = array.array('I')
+                cursor = 0
+                for idx in saved_indices:
+                    if idx > cursor:
+                        todo.extend(range(cursor, idx))
+                    cursor = idx + 1
+                if cursor < self.count:
+                    todo.extend(range(cursor, self.count))
+                self.todo = todo
+            except BaseException:
+                self._release_todo()
+                raise
+        self.session, self.held, self.tail, self.head = None, {}, len(self.todo), 0
         self.test = {} if settings is None else settings[2]
         self.workers, self.timeout, self.ids, self.walls_seconds = 0, None, None, []
         self.t0 = time.perf_counter()
@@ -678,6 +744,9 @@ class _Run:
             parent_wall_seconds=[], test={} if settings is None else dict(settings[2]),
             seconds=dict(open=0.0, claim=0.0, parent=0.0, total=0.0), session=None)
         _REPORTS.append(self.report)
+        if not self.todo:
+            self._serial('all saved', 'all pressure walls restored from checkpoints')
+            return
         if settings is None:
             self._serial('no parallel context', 'the stage was not called inside parallel(policy, context)')
             return
@@ -712,7 +781,7 @@ class _Run:
         self.report['ceiling'] = policy.workers
         if not self._gate('mode', policy.mode, policy.mode == 'auto'):
             return self._serial('mode', 'policy mode %r never dispatches' % policy.mode)
-        if not self._gate('walls', dict(walls=self.count, minimum=MIN_WALLS), self.count >= MIN_WALLS):
+        if not self._gate('walls', dict(walls=len(self.todo), minimum=MIN_WALLS), len(self.todo) >= MIN_WALLS):
             return self._serial('walls', 'too few walls for a worker to pay')
         try:
             interpreter_seed()
@@ -792,23 +861,24 @@ class _Run:
                 return
             size = self._size(free)
             first = self.tail-size
-            requests = [self._request(index) for index in range(first, self.tail)]
+            indices = self.todo[first:self.tail]
+            requests = [self._request(index) for index in indices]
             batch = session.launch(requests, self.timeout)
             if batch is None:
                 self.report['refused_launches'] += 1
                 return
-            for index, request in zip(range(first, self.tail), requests):
+            for index, request in zip(indices, requests):
                 self.held[index] = request
-            self.report['batches'].append(dict(index=batch['index'], first=first, walls=size,
+            self.report['batches'].append(dict(index=batch['index'], first=indices[0], walls=size,
                 started_s=round(time.perf_counter()-self.t0, 3)))
             self.tail = first
 
     def _on_wait(self):
         self.top_up(self.head)
 
-    def claim(self, index):
+    def claim(self, index, todo_pos=None):
         """This wall's adopted worker answer, or None for the parent to compute it."""
-        self.head = index
+        self.head = index if todo_pos is None else todo_pos
         request = self.held.pop(index, None)
         if request is None or self.session is None:
             if request is not None:
@@ -830,6 +900,15 @@ class _Run:
         if len(self.report['parent_wall_seconds']) < 4096:
             self.report['parent_wall_seconds'].append(round(seconds, 3))
 
+    def _release_todo(self):
+        self.todo = ()
+        fin, self._todo_finalize = self._todo_finalize, None
+        if fin is not None:
+            fin.detach()
+        lease, self._todo_lease = self._todo_lease, None
+        if lease is not None:
+            lease.__exit__(None, None, None)
+
     def close(self):
         # Keep the session reachable until shutdown has confirmed every child stop.
         # An interrupted close must remain retryable by wall_results' finally.
@@ -842,26 +921,79 @@ class _Run:
                     log=list(session.log), cause=session.cause, last_error=session.last_error,
                     waits=session.waits)
         self.session = None
+        self._release_todo()
         self.report['seconds']['total'] = round(time.perf_counter()-self.t0, 3)
 
 
-def wall_results(walls, regions, profiles, native_box, reservoirs, args):
+def _wall_log_capacity(wall_log, count):
+    sealed = getattr(wall_log, '_sealed', None)
+    if type(sealed) is not dict:
+        return count
+    log = getattr(wall_log, '_log', None)
+    active = 0 if log is None else log.indexed_count + log.pending_entries
+    return min(count, len(sealed) + active)
+
+
+def wall_results(walls, regions, profiles, native_box, reservoirs, args, *, endpoint_checkpoints=None):
     """(force, removed, used, cuts) for each wall, in the walls' order (see the module text)."""
-    run = _Run(_PARALLEL.get(), walls, regions, profiles, native_box, reservoirs, args)
+    wall_log = (None if endpoint_checkpoints is None
+                else endpoint_checkpoints.family_log('walls', WALL_SAVE_SCHEMA, WALL_SAVE_CONTRACT))
+    budget = args['budget']
+    saved_indices = saved_lease = run = None
     back_boxes = {}
+
+    def release_saved():
+        nonlocal saved_indices, saved_lease
+        saved_indices = None
+        lease, saved_lease = saved_lease, None
+        if lease is not None:
+            lease.__exit__(None, None, None)
+
     try:
+        if wall_log is not None:
+            inputs_hash = _wall_inputs_hash(walls, regions, profiles, native_box, reservoirs, args)
+            reservoir_count = len(reservoirs)
+            cap = _wall_log_capacity(wall_log, len(walls))
+            if cap:
+                saved_lease = budget.reserve(8 * cap + 256, category='pressure-wall-saved')
+                saved_lease.__enter__()
+                saved_indices = array.array('I')
+            for index in range(len(walls)):
+                if wall_log.has(_wall_request(inputs_hash, index, reservoir_count), count_miss=True):
+                    if saved_indices is None:
+                        saved_indices = array.array('I')
+                    saved_indices.append(index)
+            if not saved_indices:
+                release_saved()
+        run = _Run(_PARALLEL.get(), walls, regions, profiles, native_box, reservoirs, args,
+                   saved_indices=saved_indices)
+        todo_cursor = saved_pos = 0
         for index, (left, right, rays, pose, _) in enumerate(walls):
-            result = run.claim(index)
+            result = None
+            req = None if wall_log is None else _wall_request(inputs_hash, index, reservoir_count)
+            if (saved_indices is not None and saved_pos < len(saved_indices)
+                    and saved_indices[saved_pos] == index):
+                saved_pos += 1
+                result = wall_log.get(req, budget, restore=lambda payload, rc=reservoir_count: _restore_wall_result(
+                    payload, budget, rc))
             if result is None:
-                begun = time.perf_counter()
-                result = wall_set(rays, profiles, _selected(regions, left, right), native_box,
-                                  reservoirs, pose, args, _back_boxes=back_boxes)
-                run.parent_wall(time.perf_counter()-begun)
+                result = run.claim(index, todo_pos=todo_cursor)
+                if result is None:
+                    begun = time.perf_counter()
+                    result = wall_set(rays, profiles, _selected(regions, left, right), native_box,
+                                      reservoirs, pose, args, _back_boxes=back_boxes)
+                    run.parent_wall(time.perf_counter()-begun)
+                if wall_log is not None:
+                    wall_log.put(req, canonical(_enc(result)), budget=budget)
+                todo_cursor += 1
             if index == len(walls)-1:
+                release_saved()
                 run.close()    # before the caller's last merge: nothing outlives the stage
-            else:
-                run.top_up(index+1)
+            elif run.todo:
+                run.top_up(todo_cursor)
             yield result
     finally:
         back_boxes.clear()
-        run.close()
+        release_saved()
+        if run is not None:
+            run.close()

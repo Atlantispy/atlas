@@ -450,7 +450,8 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
 
         with integration_pressure_walls.parallel(parallel_policy, a.reference_execution):
             return m.check_initial_pressure_force(test, a.case, a.current, a.partition, a.owner.initial_state,
-                force_control=a.case.get('force_control', m.ACTUATED_CONTROL), **PRESSURE_FORCE, prepared_control=prepared)
+                force_control=a.case.get('force_control', m.ACTUATED_CONTROL),
+                endpoint_checkpoints=checkpoints, **PRESSURE_FORCE, prepared_control=prepared)
 
 
 def _has_saved_spatial_owner(store, expected_root):

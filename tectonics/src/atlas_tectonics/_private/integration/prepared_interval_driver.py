@@ -508,5 +508,6 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
             with pressure_walls.parallel(pressure_policy, ref_exec):
                 continuation.continuation_pressure_force(test, case, workflow, second,
                     force_control=control, pressure_max_leaves=PRESSURE_MAX_LEAVES,
-                    current_trace_max_leaves=CURRENT_TRACE_MAX_LEAVES)
+                    current_trace_max_leaves=CURRENT_TRACE_MAX_LEAVES,
+                    endpoint_checkpoints=query_checkpoints)
     TIMING.checkpoint('interval-source-boundary-verification-complete')

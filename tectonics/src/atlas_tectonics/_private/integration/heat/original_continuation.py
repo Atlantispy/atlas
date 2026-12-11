@@ -35,8 +35,10 @@ _HERE = _Path(__file__).resolve().parent
 _SOURCE = _HERE.parent / 'runtime_continuation_control.py'
 _EDITS = (
     ('work-ceilings-as-keywords-with-the-literals-as-defaults',
-     'def continuation_pressure_force(test, case, workflow, prepared_control, *, force_control=ORIGINAL_CONTROL):\n',
      'def continuation_pressure_force(test, case, workflow, prepared_control, *, force_control=ORIGINAL_CONTROL,\n'
+     '                                endpoint_checkpoints=None):\n',
+     'def continuation_pressure_force(test, case, workflow, prepared_control, *, force_control=ORIGINAL_CONTROL,\n'
+     '                                endpoint_checkpoints=None,\n'
      '                                pressure_max_leaves=4096, current_trace_max_leaves=64):\n'),
     ('validate-work-ceilings-as-the-first-interval-helper-does',
      "    budget, native, collar, funding = (case[k] for k in ('budget', 'native', 'collar', 'funding'))\n",

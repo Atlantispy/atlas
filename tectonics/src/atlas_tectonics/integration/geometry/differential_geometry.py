@@ -56,6 +56,61 @@ from atlas_tectonics.integration.reuse import content_record
 
 SCHEMA = 'atlas.differential-physical-geometry.v1'
 MEASURE_SCHEMA = 'atlas.differential-physical-wall.v1'
+TRACE_SAVE_SCHEMA = 'private.completed-trace-measure.v1'
+TRACE_SAVE_CONTRACT = 'atlas.trace-measure-save.v1'
+PSUP_SAVE_SCHEMA = 'private.completed-partition-physical-support.v1'
+PSUP_SAVE_CONTRACT = 'atlas.partition-physical-support-save.v1'
+MAX_PSUP_PAYLOAD = 16 << 20
+_EMPTY_PSUP = object()
+
+
+def _canonical_polys(declarations):
+    return [[[i, j, _qtext(q)] for (i, j), q in sorted(poly.items())] for poly in _polynomials(declarations)]
+
+
+def _saved_trace_measure(saves, request, inputs, budget, compute):
+    """Look up a completed trace DifferentialMeasure before integrating; save met misses at once."""
+    if saves is None:
+        return compute()
+    from atlas_tectonics.integration import endpoint_checkpoints as EC
+    trace_log = saves.family_log('trace', TRACE_SAVE_SCHEMA, TRACE_SAVE_CONTRACT)
+    limits = EC._ledger_limits(budget)
+
+    def _restore(payload):
+        with ExitStack() as held:
+            held.enter_context(budget.reserve(EC.validation_capacity(payload), category='trace-checkpoint-validation'))
+            record = json.loads(payload)
+            if type(record) is not dict or record.get('met') is not True:
+                raise EC.CheckpointRefused('a saved trace measure is not met')
+            work = record.get('work_units')
+            if type(work) is not int or work < 0:
+                raise EC.CheckpointRefused('a saved trace measure states its work')
+            if budget.max_predicate_work_units is None:
+                held.enter_context(budget.reserve(32*work, category='trace-checkpoint-work-envelope'))
+            else:
+                held.enter_context(budget.reserve_predicate_work(work, category='trace-checkpoint-work-envelope'))
+            return _issue(DifferentialMeasure, record, budget, _encoded=payload)
+
+    hit = trace_log.get(request, budget, inputs=inputs, ledger_ancestry=limits, restore=_restore)
+    if hit is not None:
+        return hit
+    measure = compute()
+    if getattr(measure, '_met', None) is True:
+        trace_log.put(request, measure._json, inputs=inputs, ledger_ancestry=limits,
+                      work_units=measure._work_units, budget=budget)
+    return measure
+
+
+def _restore_psup_row(payload, budget):
+    if payload == b'{"empty":true}':
+        return _EMPTY_PSUP
+    from atlas_tectonics.integration import endpoint_checkpoints as EC
+    from atlas_tectonics._private.integration.geometry.live_partition_patch import owned_support
+    with budget.reserve(EC.validation_capacity(payload), category='psup-checkpoint-validation'):
+        row = json.loads(payload)
+    if type(row) is not dict or type(row.get('components')) is not list or not row['components']:
+        raise EC.CheckpointRefused('saved partition support row is malformed')
+    return owned_support(row, budget)
 
 
 def _restore_scratch(*records):
@@ -3042,7 +3097,8 @@ def _initial_partition_sources(funding, sphere, *, budget):
 
 
 def prepare_differential_partition(funding, sphere, geometry, collar, *,
-                                   grid_lines, max_components, budget, compact_scope=None):
+                                   grid_lines, max_components, budget, compact_scope=None,
+                                   endpoint_checkpoints=None):
     """Issue the complete INITIAL static partition and native contact mapping.
 
     Coverage follows exact source-face set difference, common radial interval,
@@ -3052,13 +3108,15 @@ def prepare_differential_partition(funding, sphere, geometry, collar, *,
     """
     original, regions = _initial_partition_sources(funding, sphere, budget=budget)
     return _assemble_partition(funding, sphere, geometry, collar, original, regions,
-        grid_lines=grid_lines, max_components=max_components, budget=budget, compact_scope=compact_scope)
+        grid_lines=grid_lines, max_components=max_components, budget=budget, compact_scope=compact_scope,
+        endpoint_checkpoints=endpoint_checkpoints)
 
 
 @inclusive_timing('_assemble_partition')
 def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                         grid_lines, max_components, budget, parent_partition=None,
-                        compact_scope=None, _final_fields=None, _carried_prefixes=None):
+                        compact_scope=None, _final_fields=None, _carried_prefixes=None,
+                        endpoint_checkpoints=None):
     from atlas_tectonics._private.integration.geometry.live_partition_patch import resolve_scope, SupportBatch, finish
     compact_scope = resolve_scope(budget, compact_scope, parent_partition)
     current = geometry.record()
@@ -3191,6 +3249,11 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
         # V-2: every normal written once as whole numbers for the whole grid.
         region_whole = [None if normals is None else tuple(map(_v2_scaled, normals))
                         for *_, normals, _ in prepared_regions]
+        psup_log = (None if endpoint_checkpoints is None else endpoint_checkpoints.family_log(
+            'psup', PSUP_SAVE_SCHEMA, PSUP_SAVE_CONTRACT, max_payload=MAX_PSUP_PAYLOAD))
+        psup_geom_id = (geometry.geometry_id if static else geometry.interval_id) if psup_log is not None else None
+        region_hashes = ([_record_hash(item[0]) for item in prepared_regions]
+                         if psup_log is not None else (None,) * len(prepared_regions))
         stream_counter = _counting.PairQueryCounter(contiguous=True)
         for at in product(*(range(n) for n in shape)):
             box = V.CartesianCell(tuple(lines[j][at[j]] for j in range(3)),
@@ -3216,7 +3279,8 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                 for (normal, error, offset), whole in zip(planes, owner_whole[plate][i], strict=True)))
                 for plate, groups in owner_planes.items()}
             pending_supports = []
-            for (region, layer, cone, squares, normals, cone_cache), wholes in zip(prepared_regions, region_whole, strict=True):
+            for (region, layer, cone, squares, normals, cone_cache), wholes, rhash in zip(
+                    prepared_regions, region_whole, region_hashes, strict=True):
                 # Preserve the short circuit, including the first bottom-radius admission.
                 top2, bottom2 = squares
                 if top2 is None:
@@ -3242,21 +3306,35 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                        for (sign, normal, error, offset), whole in zip(carried_planes.get(chart_id, ()),
                                                                       carried_whole.get(chart_id, ()), strict=True)):
                     continue
-                support = partition_physical_support(geometry, region['plate_id'], layer, box,
-                    source_key=region['source_key'], source_cones=None if cone is None else (cone,),
-                    kind=region.get('kind', 'inherited'), max_components=max_components, budget=budget,
-                    _source_chart=region.get('source_constraint_chart'),
-                    _start_fans=start_fans.get(region['plate_id']),
-                    _owner_fan_indices=None if static else fan_candidates[region['plate_id']],
-                    _pose_cache=pose_cache,
-                    _angular_cache=angular_cache,
-                    _plane_identities=plane_identities, _identity_owner=arena,
-                    _interval_record=current, _rays=ray_pair,
-                    _owner_face_ids=(region['source_face_id'],) if static else None,
-                    _owned_result=True, _points=points, _vertices=(vertices, absolute),
-                    _plate=plate_parts.get(region['plate_id']), _fan_poses=fan_poses,
-                    _chart_poses=chart_poses.get(id(region.get('source_constraint_chart'))),
-                    _component_ids=False, _cone_cache=cone_cache)
+                psup_req = None if psup_log is None else dict(
+                    region_canonical_hash=rhash, geometry_id=psup_geom_id, grid_id=grid_id,
+                    voxel_index=list(at), max_components=max_components, static=static)
+                support = (None if psup_log is None else psup_log.get(
+                    psup_req, budget, restore=lambda payload: _restore_psup_row(payload, budget)))
+                if support is _EMPTY_PSUP:
+                    support = None
+                    continue
+                if support is None:
+                    support = partition_physical_support(geometry, region['plate_id'], layer, box,
+                        source_key=region['source_key'], source_cones=None if cone is None else (cone,),
+                        kind=region.get('kind', 'inherited'), max_components=max_components, budget=budget,
+                        _source_chart=region.get('source_constraint_chart'),
+                        _start_fans=start_fans.get(region['plate_id']),
+                        _owner_fan_indices=None if static else fan_candidates[region['plate_id']],
+                        _pose_cache=pose_cache,
+                        _angular_cache=angular_cache,
+                        _plane_identities=plane_identities, _identity_owner=arena,
+                        _interval_record=current, _rays=ray_pair,
+                        _owner_face_ids=(region['source_face_id'],) if static else None,
+                        _owned_result=True, _points=points, _vertices=(vertices, absolute),
+                        _plate=plate_parts.get(region['plate_id']), _fan_poses=fan_poses,
+                        _chart_poses=chart_poses.get(id(region.get('source_constraint_chart'))),
+                        _component_ids=False, _cone_cache=cone_cache)
+                    if psup_log is not None:
+                        raw_row = support.value
+                        raw_payload = b'{"empty":true}' if not raw_row['components'] else canonical_json(raw_row)
+                        psup_log.put(psup_req, raw_payload, work_units=raw_row.get('work_units', 0), budget=budget)
+                        del raw_row, raw_payload
                 row_owner = support
                 row = support.value
                 if not row['components']:
@@ -3479,7 +3557,8 @@ def _growth_drop_empty_charts(regions, step, old_time, grid_lines, collar, budge
 
 
 def prepare_interval_partition(parent_partition, interval, funding, sphere, collar, *,
-                               finite_stock_state, max_components, budget, _runtime_transfer=None, compact_scope=None):
+                               finite_stock_state, max_components, budget, _runtime_transfer=None, compact_scope=None,
+                               endpoint_checkpoints=None):
     """Transport accepted clipped charts and retain exact start-field lineage.
 
     Each old chart/owner-fan intersection becomes a material chart BEFORE the
@@ -3568,7 +3647,8 @@ def prepare_interval_partition(parent_partition, interval, funding, sphere, coll
     result = _assemble_partition(funding, sphere, interval, collar, original,
         list(regions.values()), grid_lines=grid_lines,
         max_components=max_components, budget=budget, parent_partition=parent_partition,
-        compact_scope=compact_scope, _final_fields=final_fields, _carried_prefixes=carried_prefixes)
+        compact_scope=compact_scope, _final_fields=final_fields, _carried_prefixes=carried_prefixes,
+        endpoint_checkpoints=endpoint_checkpoints)
     return result
 
 
