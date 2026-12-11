@@ -13,9 +13,9 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
   its reservation (allowed 268 MB) and the heat stopped. A guard refusal during a save now stops the heat as
   elsewhere, as does a refusal of the meter itself in a booking or in making the views; a budget's refused booking or
   a disk error is still only noted. Energies are streamed one at a time too.
-- #91 Slice 2 fix: `predictor_saves.take` reads and decodes a saved file as one declared metered step
-  (`process_meter.burst`, as `geometry_inventory` does for its single `json.loads`), so the step's closing reading
-  brings the lease to what the process keeps; the text itself is read as a step closed before it begins, so its bytes are counted
+- #91 Slice 2 fix: `predictor_saves.take` reads a saved file and then decodes it as two declared metered steps, one
+  after the other (`process_meter.burst`, as `geometry_inventory` does for its single `json.loads`), so the decode
+  step's closing reading brings the lease to what the process keeps; the read step closes first, so its bytes are counted
   before the parse's step begins, and the heat's guard runs through `json_cost`'s scan. The step is booked from `issuer_resources.json_cost` of the text
   (its decode peak plus its retained parse, about 3.5 times the text; the former 35 times could exceed the whole
   ceiling for a LOW+HIGH file). The second live resume (dev248) stopped in `prepare-issued-metric-low`: after taking

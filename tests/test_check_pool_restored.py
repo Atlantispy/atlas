@@ -178,7 +178,10 @@ class RestoredFaces(unittest.TestCase):
                      self.pool([saved_call(second_fallback='x')]), self.pool([saved_call(to_reconstruct=0)]),
                      self.pool([saved_call()], saved_faces=4), self.pool([saved_call()], faces=6, collected=1),
                      self.pool([saved_call()], calls=20, faces=40, collected=35),  # evicted, saves uncounted
-                     self.pool([saved_call()], calls=0), self.pool([saved_call(), 'call'])):
+                     self.pool([saved_call()], calls=0), self.pool([saved_call(), 'call']),
+                     self.pool([saved_call()], calls=20, faces=4, collected=0, saved_faces=4),   # kept above totals
+                     self.pool([saved_call()], calls=20, faces=-1, collected=-6, saved_faces=5),
+                     self.pool([saved_call(faces=6, saved_faces=5, collected=1, processes=['row'])])):
             with self.subTest(case=case['heat_first_pass']['calls']), self.assertRaises(iv1_chain.ChainStop):
                 iv1_chain.check_pool(case, None)
 

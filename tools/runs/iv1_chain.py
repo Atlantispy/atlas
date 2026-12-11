@@ -390,6 +390,7 @@ import importlib.util                                    # r39: monitor and gate
 import json
 import math                                              # o4: overlap config
 import os
+import operator
 import re
 import secrets                                           # o4: gate nonce
 import shutil
@@ -1644,9 +1645,11 @@ def check_pool(receipt, bound):
     saved = totals.get('saved_faces', sum(call.get('saved_faces', 0) for call in calls) if kept_all else 0)
     require(type(saved) is int and saved >= 0, 'pool totals hold no integer saved face count')
     require(totals['faces'] == totals['collected']+saved, 'pool collected fewer faces than it was given')
-    require(not kept_all or (sum(call['faces'] for call in calls) == totals['faces']
-                             and sum(call['collected'] for call in calls) == totals['collected']
-                             and sum(call.get('saved_faces', 0) for call in calls) == saved),
+    agree = operator.eq if kept_all else operator.le                  # kept calls are all, or some, of the counted
+    require(totals['faces'] >= 0 and totals['collected'] >= 0
+            and agree(sum(call['faces'] for call in calls), totals['faces'])
+            and agree(sum(call['collected'] for call in calls), totals['collected'])
+            and agree(sum(call.get('saved_faces', 0) for call in calls), saved),
             'pool totals disagree with the calls they count')
     # The caller computes a pooled face only after a fallback or a worker problem (pool r4 :1045, :1054), so with
     # neither allowed none may remain, whether or not every call was kept (only the last 16 are, pool r4 :187).
@@ -1686,6 +1689,7 @@ def check_pool(receipt, bound):
         # size a call below the setting (pool r4 :245-289); each call must use all it started.
         require(type(count) is int and 2 <= count <= workers and type(processes) is list and len(processes) == count,
                 'a heat call did not run every worker it started')
+        require(all(type(row) is dict for row in processes), 'a heat worker row is not a record')
         faces = [row.get('faces') for row in processes]
         require(all(type(value) is int and value >= 0 for value in faces) and any(faces),
                 'a heat call lacks per-worker face counts')
