@@ -311,7 +311,8 @@ def _unposed(booked, row):
 
 def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, arena,
                    subdivisions=1, shared_lines=None, measures=None, missing=None,
-                   retain_polys=True, booked=None, unbooked=None, pose_memo=None, endpoints=None):
+                   retain_polys=True, booked=None, unbooked=None, pose_memo=None, endpoints=None,
+                   _checkpoint=None):
     """One convex thermal cell per actual physical component, or exact zero.
 
     This private geometry seam does not establish complete source coverage. The
@@ -349,7 +350,7 @@ def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, 
                 measure = AE.measure_endpoint(volumes, endpoints, logical, endpoint=endpoint,
                     max_width_m3=integration_width, max_leaves=max_leaves,
                     positive_witness=True,
-                    _funded=(None if endpoints is None else endpoints.claim)).record()
+                    _funded=(None if endpoints is None else endpoints.claim), _checkpoint=_checkpoint).record()
                 if measures is not None:
                     measures[cache_key] = measure
             lo, hi = W._decode(measure['lower_m3']), W._decode(measure['upper_m3'])
@@ -486,7 +487,7 @@ def _capped_spans(lines, span, arena):
 
 def _witness_grid(supports, lines, *, endpoint, integration_width, max_leaves,
                   max_refinements, budget, arena, measures=None, booked=None,
-                  pose_memo=None, endpoints=None):
+                  pose_memo=None, endpoints=None, _checkpoint=None):
     """Refine one continuous radial interpolant at certified interior points.
 
     Squared radius in an orthogonal chart is a sum of three one-dimensional
@@ -528,7 +529,7 @@ def _witness_grid(supports, lines, *, endpoint, integration_width, max_leaves,
                     measure = AE.measure_endpoint(volumes, endpoints, logical, endpoint=endpoint,
                         max_width_m3=integration_width, max_leaves=max_leaves,
                         positive_witness=True,
-                        _funded=(None if endpoints is None else endpoints.claim)).record()
+                        _funded=(None if endpoints is None else endpoints.claim), _checkpoint=_checkpoint).record()
                     arena.stack.enter_context(budget.reserve(4096+2*_width(measure),
                         category='thermal-certified-volume-cache'))
                     measures[key] = measure
@@ -740,7 +741,7 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
                             max_geometry_volume_error_m3, max_leaves, budget,
                             thermal_subdivisions=1, max_witness_refinements=0, closed_graph=None,
                             witness_observer=None, end_geometry_provider=None, parallel=None,
-                            max_thermal_span_m=None, compact=False):
+                            max_thermal_span_m=None, compact=False, _endpoint_checkpoints=None):
     """Build the complete endpoint mesh bound to the actual ALE inventory.
 
     Basal compartment exclusions are actual funded Cartesian supports. Only the
@@ -825,7 +826,7 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
                     shared, measures, refinements = _witness_grid(passing, lines, endpoint=endpoint,
                         integration_width=local_width, max_leaves=max_leaves,
                         max_refinements=max_witness_refinements, budget=budget, arena=arena, measures=measures,
-                        booked=booked, pose_memo=pose_memo, endpoints=endpoints)
+                        booked=booked, pose_memo=pose_memo, endpoints=endpoints, _checkpoint=_endpoint_checkpoints)
             else:
                 shared, measures, refinements = _Q297_AUTHORITY.prepare(end_geometry_provider,
                     funding=funding, bounds=bounds, supports=supports, closed_graph=closed_graph,
@@ -858,7 +859,8 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
                              max_leaves=max_leaves, budget=budget, parallel=parallel)
               if end_geometry_provider is None and measures is None else nullcontext(None)) as endpoints, \
                 (_passing(supports, endpoints) if end_geometry_provider is None else nullcontext(supports)) as passing:
-            extra = dict(pose_memo=pose_memo, endpoints=endpoints) if end_geometry_provider is None else {}
+            extra = (dict(pose_memo=pose_memo, endpoints=endpoints, _checkpoint=_endpoint_checkpoints)
+                     if end_geometry_provider is None else {})
             for support in passing:
                 for piece, (logical, poly, metadata, box, radial, error) in enumerate(support_cells(support,
                         endpoint=endpoint, integration_width=local_width, max_leaves=max_leaves,
@@ -969,7 +971,7 @@ def build_differential_mesh(funding, bounds, supports, *, endpoint,
                             max_geometry_volume_error_m3, max_leaves, budget,
                             thermal_subdivisions=1, max_witness_refinements=0, closed_graph=None, compact_context=None,
                             witness_observer=None, end_geometry_provider=None, parallel=None,
-                            max_thermal_span_m=None):
+                            max_thermal_span_m=None, _endpoint_checkpoints=None):
     authority = None
     if end_geometry_provider is not None:
         from atlas_tectonics._private.integration.geometry import endpoint_factory as authority
@@ -981,7 +983,7 @@ def build_differential_mesh(funding, bounds, supports, *, endpoint,
             max_leaves=max_leaves, budget=budget, thermal_subdivisions=thermal_subdivisions,
             max_witness_refinements=max_witness_refinements, closed_graph=closed_graph,
             witness_observer=witness_observer, end_geometry_provider=end_geometry_provider,
-            parallel=parallel, max_thermal_span_m=max_thermal_span_m)
+            parallel=parallel, max_thermal_span_m=max_thermal_span_m, _endpoint_checkpoints=_endpoint_checkpoints)
         if compact_context is None:
             return _build_differential_mesh(funding, bounds, supports, **kwargs)
         from atlas_tectonics._private.integration.geometry.live_mesh_patch import build

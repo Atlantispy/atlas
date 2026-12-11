@@ -109,6 +109,11 @@ _EDITS = _EDITS + _PARTITION_EDITS + _RESTART_EDITS + (('scoped-overlap-helper',
 
 
 _POST_EDITS = (
+    # #91: the END mesh's witness and cell measures use the same completed-query saves as the enclosure.
+    ('forward-completed-query-owner-to-end-mesh',
+     '                    **_PUBLISH_MESH.mesh_options(workflow, partition, parallel=ale_parallel))\n',
+     '                    _endpoint_checkpoints=endpoint_checkpoints,\n'
+     '                    **_PUBLISH_MESH.mesh_options(workflow, partition, parallel=ale_parallel))\n'),
     ('scoped-post-commit-transport',
      "        transported = accepted.exterior._transport.record()\n"
      "        created = created_tracer_bounds(transported, case.get('created_tracers', ()))\n",

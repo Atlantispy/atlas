@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev232 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev232` (`tectonics/pyproject.toml`).
+- #91 Slice 1, part A: the END thermal mesh's certified cell measures (`_witness_grid` and `_support_cells` in
+  `differential_mesh.py`) now use the same completed-query saves as the enclosure (`EndpointCheckpoints.before`/`after`
+  through `measure_endpoint(..., _checkpoint=...)`). `build_differential_mesh` takes an optional
+  `_endpoint_checkpoints`; the selected fresh joined control forwards its `endpoint_checkpoints` to the END mesh
+  (`fresh_joined_control` post-edit `forward-completed-query-owner-to-end-mesh`). A stop inside the mesh build
+  resumes after the last saved measure instead of recomputing every measure. Saves sit in the existing queries
+  family, so `keeps_queries` governs them across a package change. Without a store, nothing changes.
+
 ## 0.1.0.dev231 - 2026-12-10
 
 - Bump `atlas-tectonics` to `0.1.0.dev231` (`tectonics/pyproject.toml`).
