@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev297 - 2026-12-12
+
+- Record the installed diagnostic wheel pilot, private promotion and desktop recipient trial.
+  Distinguish the supported Windows layout from a public or cross-platform release (#69, #73, #126).
+
 ## 0.1.0.dev296 - 2026-12-12
 
 - Update the desktop UI snapshot to show saved regional footprints on the initial plate globe
