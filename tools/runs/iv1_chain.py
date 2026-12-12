@@ -1519,15 +1519,17 @@ def carried_place(folder, path, pin):
     return Path(folder)/pin[:16]/Path(path).name
 
 
-def carried_from(then, now):
-    """#126: ``now`` (a pinned selection) is exactly the carried copy of the earlier selection ``then``: the same pin,
-    at the place carry_scripts gives ``then``'s recorded path, in a carried-scripts folder. Nothing else is one."""
+def carried_from(bound, then, now, save):
+    """#126: ``now`` (the pinned selection in use) is the carried copy, inside ``save``, of the selection a reused
+    record names (``then``), and that selection is exactly the one the attempt that produced the step bound in its own
+    journal (``bound``): the same pin, at the place carry_scripts gives the bound path, in a carried-scripts folder.
+    Nothing else is one; with no bound selection there is no exception."""
     if not all(type(s) is dict and set(s) == {'path', 'sha256'} and type(s['path']) is str and s['path']
-               and is_sha(s['sha256']) for s in (then, now)) or then['sha256'] != now['sha256']:
+               and is_sha(s['sha256']) for s in (bound, then, now)) or then != bound or bound['sha256'] != now['sha256']:
         return False
     folder = Path(now['path']).parent.parent
-    return (folder.name == CARRIED and not same_path(then['path'], now['path'])
-            and same_path(now['path'], carried_place(folder, then['path'], then['sha256'])))
+    return (folder.name == CARRIED and inside(now['path'], save) and not same_path(bound['path'], now['path'])
+            and same_path(now['path'], carried_place(folder, bound['path'], bound['sha256'])))
 
 
 def carry_scripts(config, folder, save):
@@ -1535,7 +1537,7 @@ def carry_scripts(config, folder, save):
     and its two pinned script arguments) are copied into ``folder`` (a ``carried-scripts`` folder inside the save) and
     named there in ``config``, so a moved save holds them. One already inside ``save`` stays where it is. The pins are
     untouched: every existing check reads the copy against the pin it read the original against. A reused step's
-    CHECK3 record names the reader where it then was; the resume accepts exactly its carried copy (carried_from)."""
+    CHECK3 record names the reader its attempt bound; the resume accepts exactly that one's carried copy (carried_from)."""
     def carried(path, pin):
         if inside(path, save):
             return path
@@ -3517,10 +3519,11 @@ class Chain:
                     if self.move is not None:       # #126: compared where the shared save now is
                         record = moved(self.move, record, self._check3_written(entry))
                     then, reader = member(record, 'selection', 'reader'), checked['selection']['reader']
-                    # #126: only the record's reader and this one being a script and its carried copy in this save
-                    # (carried since, or a configuration naming the original again)
-                    carried = (carried_from(then, reader) and inside(reader['path'], self.home()) or
-                               carried_from(reader, then) and inside(then['path'], self.home()))
+                    # #126: only a reader carried into this save since, from exactly the selection the attempt
+                    # that produced the step bound in its own journal (read where that record was written)
+                    bound = member(self._resolve_producer_node(step, entry, entry['reused_from'])['doc'],
+                                   'pre_checks', 'check3_selection', 'reader')
+                    carried = carried_from(moved(self.move, bound, self._check3_written(entry)), then, reader, self.home())
                     if carried:
                         then['path'] = reader['path']
                     if carried or self.move is not None:

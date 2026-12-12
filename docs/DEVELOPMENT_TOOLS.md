@@ -74,7 +74,7 @@ From `0.1.0.dev287` the five pinned scripts travel in the save: whenever a confi
 (`run prepare`, or `chain_restart.py` staging a restart or a continuation), each is copied into the attempt's
 `carried-scripts/` folder, checked against its pin, and the configuration names the copy. Every existing check then
 reads the copy against the same pin; a reused step's CHECK3 record, which names the reader where it then was, is
-accepted only when that reader and the one in use are a script and exactly its carried copy. A save whose configuration was frozen before that, or by another tool, carries
+accepted only when that is the reader its producing attempt journaled and the one in use is its carried copy. A save whose configuration was frozen before that, or by another tool, carries
 them once a restart is staged where the originals are. A recipient supplies only the layout interpreter and the
 payload folder.
 

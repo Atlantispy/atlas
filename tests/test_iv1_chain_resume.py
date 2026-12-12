@@ -3909,6 +3909,8 @@ class ChainRestartTests(unittest.TestCase):
             if issue_doc is not None:
                 i_ref = _write_json(self.root / f'neg_issue_{tag}.json', issue_doc)
                 c_doc['issue_record'] = {**i_ref, 'grid_path': env['config']['issue_record']['grid_path']}
+            # frozen as every tool freezes one (#126): the earlier generations' reader is the carried one
+            iv1_chain.carry_scripts(c_doc, Path(c_doc['journal_directory']).parent / 'carried-scripts', env['home'])
             c_ref = _write_json(self.root / f'neg_cfg_{tag}.json', c_doc)
             return _run_chain_inprocess(c_ref, env)
 
@@ -4476,14 +4478,18 @@ class CarriedScripts(unittest.TestCase):
             # the resume's one exception: a record naming the original accepts exactly its carried copy
             then = {'path': str(outside / 'reader.py'), 'sha256': pins['reader.py']}
             now = {'path': carried['reader.py'], 'sha256': pins['reader.py']}
-            self.assertTrue(iv1_chain.carried_from(then, now))
-            self.assertFalse(iv1_chain.carried_from(now, then))     # the resume asks each way round, naming which is the copy
+            self.assertTrue(iv1_chain.carried_from(then, then, now, save))
+            self.assertFalse(iv1_chain.carried_from(now, now, then, save))     # never the other way round
             elsewhere = _write_lf(save / 'other' / 'reader.py', '# reader.py\n')
+            twin = {'path': str(outside / 'twin' / 'reader.py'), 'sha256': pins['reader.py']}    # same name and pin, another folder
             for not_carried in ({'sha256': pins['reader.py']}, dict(then, path=''), dict(then, path=None), dict(then, extra=1),
-                                dict(then, sha256=pins['audit.py']), dict(then, path=str(outside / 'renamed.py')), dict(now)):
-                self.assertFalse(iv1_chain.carried_from(not_carried, now), not_carried)
-            self.assertFalse(iv1_chain.carried_from(then, {'path': str(elsewhere), 'sha256': pins['reader.py']}))
-            self.assertFalse(iv1_chain.carried_from(then, dict(now, path=carried['reader.py'].replace(pins['reader.py'][:16], '0' * 16))))
+                                dict(then, sha256=pins['audit.py']), dict(then, path=str(outside / 'renamed.py')), dict(now), twin):
+                self.assertFalse(iv1_chain.carried_from(then, not_carried, now, save), not_carried)     # the record's
+                self.assertFalse(iv1_chain.carried_from(not_carried, then, now, save), not_carried)     # the attempt's
+            self.assertFalse(iv1_chain.carried_from(None, then, now, save))                # no journaled selection
+            self.assertFalse(iv1_chain.carried_from(then, then, now, save / 'attempt2'))   # a copy outside this save
+            self.assertFalse(iv1_chain.carried_from(then, then, {'path': str(elsewhere), 'sha256': pins['reader.py']}, save))
+            self.assertFalse(iv1_chain.carried_from(then, then, dict(now, path=carried['reader.py'].replace(pins['reader.py'][:16], '0' * 16)), save))
             # a staging tried again reuses its verified copy with the original gone; a changed original is refused,
             # and so is one that is absent and not carried
             (outside / 'reader.py').unlink()
