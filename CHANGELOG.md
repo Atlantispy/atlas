@@ -8,8 +8,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - Carry the five small pinned scripts a chain resume opens inside the save (#126): the delivery materialiser, the
   CHECK3 reader, the layout tool and its two pinned script arguments are copied into the attempt's
   `carried-scripts/` folder, checked against their pins, whenever a chain configuration is frozen (`run prepare`,
-  restart and continuation staging), and the configuration names the copies. Pins and every existing check are
-  unchanged. The layout interpreter and the Python payload folder are still supplied by the recipient.
+  restart and continuation staging), and the configuration names the copies. Pins are unchanged and the copies are
+  read against them. One resume comparison changes: a reused step's CHECK3 record names the reader where it then
+  was, and the resume now accepts that record when the recorded reader and the one in use are a script and exactly
+  its carried copy (same pin, the copy at the carried place of the other's path, inside the save); any other
+  difference, a missing path included, is refused as before. The layout
+  interpreter and the Python payload folder are still supplied by the recipient.
 
 ## 0.1.0.dev286 - 2026-12-12
 

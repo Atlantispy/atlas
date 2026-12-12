@@ -4473,11 +4473,26 @@ class CarriedScripts(unittest.TestCase):
             Path(carried['audit.py']).write_bytes(b'damaged')
             iv1_chain.carry_scripts(config(), folder, save)
             self.assertEqual(_sha_file(Path(carried['audit.py'])), pins['audit.py'])
-            # refused: an original that differs from its pin, or that is absent and not carried
-            (outside / 'reader.py').write_bytes(b'changed')
+            # the resume's one exception: a record naming the original accepts exactly its carried copy
+            then = {'path': str(outside / 'reader.py'), 'sha256': pins['reader.py']}
+            now = {'path': carried['reader.py'], 'sha256': pins['reader.py']}
+            self.assertTrue(iv1_chain.carried_from(then, now))
+            self.assertFalse(iv1_chain.carried_from(now, then))     # the resume asks each way round, naming which is the copy
+            elsewhere = _write_lf(save / 'other' / 'reader.py', '# reader.py\n')
+            for not_carried in ({'sha256': pins['reader.py']}, dict(then, path=''), dict(then, path=None), dict(then, extra=1),
+                                dict(then, sha256=pins['audit.py']), dict(then, path=str(outside / 'renamed.py')), dict(now)):
+                self.assertFalse(iv1_chain.carried_from(not_carried, now), not_carried)
+            self.assertFalse(iv1_chain.carried_from(then, {'path': str(elsewhere), 'sha256': pins['reader.py']}))
+            self.assertFalse(iv1_chain.carried_from(then, dict(now, path=carried['reader.py'].replace(pins['reader.py'][:16], '0' * 16))))
+            # a staging tried again reuses its verified copy with the original gone; a changed original is refused,
+            # and so is one that is absent and not carried
+            (outside / 'reader.py').unlink()
+            self.assertEqual(iv1_chain.carry_scripts(config(), folder, save), got)
+            (outside / 'audit.py').write_bytes(b'changed')
+            Path(carried['audit.py']).unlink()
             with self.assertRaisesRegex(iv1_chain.ChainStop, 'differs from its pin'):
                 iv1_chain.carry_scripts(config(), folder, save)
-            (outside / 'reader.py').unlink()
+            (outside / 'audit.py').unlink()
             with self.assertRaisesRegex(iv1_chain.ChainStop, 'neither carried in the save nor at its recorded place'):
                 iv1_chain.carry_scripts(config(), folder, save)
 

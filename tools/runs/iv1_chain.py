@@ -1510,24 +1510,43 @@ def layout_check(config, environment, out, pins=None):
 
 
 CARRIED_LAYOUT_SCRIPTS = ('--payload-audit', '--materialiser')     # #126: the layout tool's two pinned script arguments
+CARRIED = 'carried-scripts'
+
+
+def carried_place(folder, path, pin):
+    """#126: where ``carry_scripts`` puts the script recorded at ``path`` under ``pin`` (short: saves sit deep in
+    Windows paths; the whole pin is what every reader of the copy checks)."""
+    return Path(folder)/pin[:16]/Path(path).name
+
+
+def carried_from(then, now):
+    """#126: ``now`` (a pinned selection) is exactly the carried copy of the earlier selection ``then``: the same pin,
+    at the place carry_scripts gives ``then``'s recorded path, in a carried-scripts folder. Nothing else is one."""
+    if not all(type(s) is dict and set(s) == {'path', 'sha256'} and type(s['path']) is str and s['path']
+               and is_sha(s['sha256']) for s in (then, now)) or then['sha256'] != now['sha256']:
+        return False
+    folder = Path(now['path']).parent.parent
+    return (folder.name == CARRIED and not same_path(then['path'], now['path'])
+            and same_path(now['path'], carried_place(folder, then['path'], then['sha256'])))
 
 
 def carry_scripts(config, folder, save):
     """#126 (Michael): the five small pinned scripts a resume opens (delivery materialiser, CHECK3 reader, layout tool
-    and its two pinned script arguments) are copied into ``folder`` inside the save and named there in ``config``, so
-    a moved save holds them. One already inside ``save`` stays where it is. The pins are untouched: every existing
-    check reads the copy against the pin it read the original against."""
+    and its two pinned script arguments) are copied into ``folder`` (a ``carried-scripts`` folder inside the save) and
+    named there in ``config``, so a moved save holds them. One already inside ``save`` stays where it is. The pins are
+    untouched: every existing check reads the copy against the pin it read the original against. A reused step's
+    CHECK3 record names the reader where it then was; the resume accepts exactly its carried copy (carried_from)."""
     def carried(path, pin):
         if inside(path, save):
             return path
-        source = Path(path)
+        source, copy = Path(path), carried_place(folder, path, pin)
+        if copy.is_file() and sha_file(copy) == pin:       # a staging tried again, even with the original gone
+            return str(copy)
         require(source.is_file(), f'a pinned script is neither carried in the save nor at its recorded place: {path}')
         raw = source.read_bytes()
         require(hashlib.sha256(raw).hexdigest() == pin, f'a pinned script differs from its pin: {path}')
-        copy = Path(folder)/pin[:16]/source.name       # short: saves sit deep in Windows paths
-        if not (copy.is_file() and sha_file(copy) == pin):
-            copy.parent.mkdir(parents=True, exist_ok=True)
-            copy.write_bytes(raw)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(raw)
         return str(copy)
     for holder in (member(config, 'delivery', 'materialiser'), member(config, 'check3', 'reader'),
                    member(config, 'layout_check', 'script')):
@@ -3498,8 +3517,10 @@ class Chain:
                     if self.move is not None:       # #126: compared where the shared save now is
                         record = moved(self.move, record, self._check3_written(entry))
                     then, reader = member(record, 'selection', 'reader'), checked['selection']['reader']
-                    # #126: a reader since carried into the save is the same pinned bytes at another place
-                    carried = type(then) is dict and then.get('sha256') == reader['sha256'] and then.get('path') != reader['path']
+                    # #126: only the record's reader and this one being a script and its carried copy in this save
+                    # (carried since, or a configuration naming the original again)
+                    carried = (carried_from(then, reader) and inside(reader['path'], self.home()) or
+                               carried_from(reader, then) and inside(then['path'], self.home()))
                     if carried:
                         then['path'] = reader['path']
                     if carried or self.move is not None:
