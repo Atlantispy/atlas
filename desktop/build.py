@@ -388,9 +388,13 @@ def _verify_prior_python(prior, prior_files, python_rels, pins):
             or not _is_sha256(interp_sha)
             or interp_sha != prior_files.get('resources/python/python.exe')):
         raise ValueError('Prior Python payload receipt failed authentication.')
-    data_rels = sorted(python_set - {receipt_rel, notices_rel})
+    # prepare_python generates RECORD after copying the payload. The build
+    # manifest still pins each generated file through copy and final sealing.
+    payload = python_set - {receipt_rel, notices_rel}
+    generated = 0
+    data_rels = []
     sizes = []
-    for rel in data_rels:
+    for rel in sorted(payload):
         item = plain_path(prior / rel)
         try:
             info = item.stat()
@@ -398,7 +402,15 @@ def _verify_prior_python(prior, prior_files, python_rels, pins):
             raise ValueError(f'Missing prior Python file: {rel}') from None
         if not stat.S_ISREG(info.st_mode):
             raise ValueError(f'Not a regular prior Python file: {rel}')
+        if ('distribution_count' in receipt and item.name == 'RECORD'
+                and item.parent.name.endswith('.dist-info')
+                and item.parent.parent == prior / 'resources/python/Lib/site-packages'):
+            generated += 1
+            continue
+        data_rels.append(rel)
         sizes.append(info.st_size)
+    if generated != receipt.get('distribution_count', 0):
+        raise ValueError('Prior Python payload wheel record count mismatch.')
     if len(data_rels) != file_count or sum(sizes) != total_bytes:
         raise ValueError('Prior Python payload size or count mismatch.')
     inventory = '\n'.join(

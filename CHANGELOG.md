@@ -3,6 +3,10 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev291 - 2026-12-12
+
+- Fix desktop reuse of a prepared Python runtime (#73). Generated wheel RECORD files remain in the delivered build manifest and are excluded from the copied-input totals used by the Python receipt.
+
 ## 0.1.0.dev290 - 2026-12-12
 
 - Resolve the MI and WP10 libraries in the selected Atlas package. Check the WP10 digest before loading the codec. Private compact-restart builds include their supplied WP10 library and notices (#69).

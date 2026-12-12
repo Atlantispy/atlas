@@ -5,6 +5,27 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.desktop.reuse-python-inventory",
+      "purpose": "Match the prepared Python receipt to copied inputs while retaining generated RECORD files in the full build seal.",
+      "module": "desktop/build.py",
+      "process": "Desktop build input reuse",
+      "entry_point": "_verify_prior_python and seal_totals",
+      "owner": "Atlas desktop packaging",
+      "consumers": ["desktop/build.py --reuse-from"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Build-time authentication of a previously prepared runtime.",
+      "execution": {
+        "stages": ["packaging"],
+        "trigger": "Reuse of the previous build's Python runtime",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "--reuse-from without --python"
+      },
+      "on_failure": "Refuse the inconsistent input or fail before sealing a mismatched copy.",
+      "affected_by": ["Python receipt inventory rules", "wheel RECORD layout", "desktop build manifest"],
+      "evidence": ["desktop/prepare_python.py", "desktop/test_build.py"]
+    },
+    {
       "id": "atlas.restart.wp10-library-pin",
       "purpose": "Compare the WP10 library with the selected capture codec digest before loading.",
       "module": "atlas_tectonics._private.codecs.storage_zstd_backend",

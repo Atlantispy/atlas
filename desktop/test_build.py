@@ -304,8 +304,13 @@ class BuildTests(unittest.TestCase):
         inventory = '\n'.join(
             f'{rel}\0{sha}\0{sz}' for rel, (sha, sz) in sorted(digests.items())
         )
+        for name, version in pins.items():
+            record = py_dir / 'Lib/site-packages' / f"{name.upper()}-{version}.dist-info" / 'RECORD'
+            record.parent.mkdir(parents=True, exist_ok=True)
+            record.write_text(f'{record.parent.name}/RECORD,,\n', encoding='utf-8')
         receipt = {
             'schema': 'atlas.desktop-python-payload.v1',
+            'distribution_count': len(pins),
             'interpreter_sha256': digests['python.exe'][0],
             'copied_file_count': len(digests),
             'copied_bytes': sum(sz for _, sz in digests.values()),
