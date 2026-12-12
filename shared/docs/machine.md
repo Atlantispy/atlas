@@ -19,7 +19,8 @@ Execution only: nothing here enters a scientific result.
 
 - `setting`: the `ATLAS_RESOURCES` setting, checked against a reading.
 - `run_cores`, `pool_ceiling`, `free_cores`: the cores a run may use and the widest pool allowed.
-- `launch_width`, `step_down`: a pool's width at launch, stepped down to what fits.
+- `launch_width`, `step_down`: a pool's width at launch, stepped down to what fits. The load read at launch is
+  other work on the machine: it is taken off the machine's cores, and a booking or core ceiling caps what is left.
 - `start_need`, `under_guard`: the free memory a start waits for and whether a width stays under the memory cap.
 - `memory_limits`, `limits`, `check_limits`, `cap_bound`: a run's memory cap and ledger, and their checks.
 - `widths_record`: the launch's record of the setting, mode, cores and widths.

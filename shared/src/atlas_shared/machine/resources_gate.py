@@ -116,14 +116,18 @@ def under_guard(workers, worker_bytes, free_bytes):
 
 def launch_width(machine, chosen, booking_bytes, reserve_bytes=0, stage=None):
     """A pool's width where it is launched. Manual: the stage's set width, else the set cores less one, not stepped
-    down. Adaptive: the run's cores less one, stepped down until the free cores hold the workers and the parent and
+    down. Adaptive: the run's cores less one, stepped down until the machine's free cores (no more than the run's
+    cores) hold the workers and the parent and
     free memory (at most a memory ceiling and the reserve) holds each worker's booking beside the reserve; at least
     one, and the workers a floor under the run's memory cap. A pool's own dispatch gate steps it down again in
     either mode."""
     cores, _ = run_cores(machine, chosen)
     if chosen['mode'] == 'manual':
         return chosen['widths'].get(stage) or max(1, cores-1)
-    free, memory = free_cores(machine, cores), machine['available_bytes']
+    # The load was read across the whole machine before this run had a pool, so it is other work: it is taken
+    # off the machine's cores, and the run's cores are a ceiling on what is left. Taking it off a booking or a
+    # ceiling instead counts that other work as if it all ran inside this run's share (#126).
+    free, memory = min(cores, free_cores(machine, machine['physical_cores'])), machine['available_bytes']
     if chosen['memory_bytes'] is not None:
         memory = min(memory, chosen['memory_bytes']+RESERVE_BYTES)
     return max(1, step_down(cores-1, lambda n: free >= n+1 and memory >= n*booking_bytes+reserve_bytes

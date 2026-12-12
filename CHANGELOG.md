@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev275 - 2026-12-12
+
+- Fix a pool's launch width under a core booking or core ceiling (#126). The load read at launch was taken off
+  the booked cores, as if all other work on the machine ran inside the run's share: four booked cores on an
+  eight-core host with 1.7 cores busy gave every pool a width of one, and the run went serial. The load is now
+  taken off the machine's cores, with the booked or capped cores as a ceiling on what is left. Without a
+  booking or ceiling the width is unchanged. A pool's own dispatch gate is unchanged.
+- Bump `atlas-tectonics` to `0.1.0.dev275`, `atlas-shared` to `0.1.37` and the pinned dependency with it.
+
 ## 0.1.0.dev274 - 2026-12-12
 
 - Improve fixed-wall scheduling during differential geometry (#115, W5-3c).
