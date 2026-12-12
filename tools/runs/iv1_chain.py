@@ -3252,7 +3252,6 @@ class Chain:
         producer, identity = node['profile_sha256'], node['execution_identity']
         expected = {'producer_identity': producer, 'runtime_identity': identity}
         if name == '1-root-producer':
-            require(is_sha(identity), 'F2: retained root has no pinned producer execution identity')
             expected['execution_identity'] = identity
         return expected
 
@@ -3453,8 +3452,6 @@ class Chain:
 
     def stage(self, mode, seed=None, parent=None):
         n = stage_index(mode)
-        if n >= 2:
-            require(is_sha(parent), f'{mode} requires parent adoption sha256')
         pkg_mode = stage_mode(mode)
         receipt_path = self.attempt/folder('run', mode)/'run.json'
         store_names = [self.store/f'{kind}-interval-{n:04d}.json' for kind in ('runner-record', 'sealed-awaiting-reader')]

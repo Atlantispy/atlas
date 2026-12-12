@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev300 - 2026-12-12
+
+- Reuse the execution identity validated when a journal enters the lineage and
+  the parent adoption hash validated by the chain before each successor stage (#91).
+
 ## 0.1.0.dev299 - 2026-12-12
 
 - Remove repeated and unreachable checks from the save and restart code. A saved item taken on a restart is no
