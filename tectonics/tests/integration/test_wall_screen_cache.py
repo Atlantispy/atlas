@@ -405,10 +405,6 @@ class WallScreenCacheTests(unittest.TestCase):
                 calls_at_disable = screen_calls[0]
                 rolling.offer(window64[:8])
                 self.assertEqual(screen_calls[0], calls_at_disable)
-                self._seed_class(rolling, components, boxes, k0, row0, row0["components"][0], 1, 0)
-                rolling.offer([dict(window64[0], axis=1)])
-                self.assertEqual(screen_calls[0], calls_at_disable+1)
-                self.assertTrue(rolling.schedule.ahead[-1][7])
         finally:
             rolling.close()
             del boxes

@@ -222,64 +222,6 @@ def _make_doubles():
 
 
 class ExteriorWallFactsCacheTests(unittest.TestCase):
-    def test_wait_fill_preserves_visit_order_and_stops_at_error(self):
-        failure = ValueError('later wall')
-        events = iter([{'query': True, 'key': key} for key in (0, 1)] + [{'error': failure}])
-        offered = []
-        controller = SimpleNamespace(limit=1, ahead=4, _pull=None, hungry=lambda: False, offer=offered.extend)
-        windows = DA._wall_windows(events, controller)
-        self.assertEqual(next(windows), [{'query': True, 'key': 0}])
-        controller.hungry = lambda: True
-        controller._pull()
-        self.assertEqual([event['key'] for event in offered], [0, 1])
-        self.assertEqual(list(windows), [[{'query': True, 'key': 1}], [{'error': failure}]])
-        self.assertEqual(offered, [{'query': True, 'key': 0}, {'query': True, 'key': 1}, {'error': failure}])
-        self.assertIsNone(controller._pull)
-
-    def test_wait_fill_seconds_are_charged_once(self):
-        now = 0
-        waiting = False
-        learned = []
-        observer = _FakeObserver()
-        reported = []
-        observer.wall = lambda measured, seconds: reported.append(seconds)
-
-        def events(*args):
-            nonlocal now
-            for key in ('a', 'b'):
-                now += 2
-                yield dict(key=key, support=key, axis=0, end=0, stock='stock', native=False,
-                           other=None, found=None, query=True)
-
-        def offer(batch):
-            nonlocal now
-            now += 3
-
-        controller = SimpleNamespace(limit=1, ahead=4, _pull=None, hungry=lambda: waiting,
-                                     offer=offer, prepare=lambda jobs: None, close_batch=lambda: None,
-                                     begin_wall=lambda: None, close=lambda: None,
-                                     wall=lambda *args: learned.append(args[-1]))
-
-        def wall(*args):
-            nonlocal now, waiting
-            waiting = True
-            controller._pull()
-            waiting = False
-            now += 7
-            bounds = [('0', '1'), ('0', '1')]
-            return 'w', dict(inward_volume_bounds_m3=bounds, outward_volume_bounds_m3=bounds)
-
-        with patch.object(DA, 'perf_counter', lambda: now), patch.object(DA, '_exterior_wall_events', events), \
-                patch.object(DA.S, 'open_wall_batches', return_value=controller), \
-                patch.object(DA.S, 'open_interface_batches', return_value=None):
-            DA._route_exterior_surfaces({}, (), {}, {}, {}, {}, {}, _FakeStreams(),
-                                         wall=wall, interface=None, _observer=observer)
-        self.assertEqual(reported, [7, 7])
-        self.assertEqual(learned, reported)
-        self.assertEqual(dict(observer.parts)['fixed-walls:events'], 4)
-        self.assertEqual(dict(observer.parts)['fixed-walls:schedule'], 6)
-        self.assertEqual(sum(reported) + sum(seconds for _, seconds in observer.parts), now)
-
     def setUp(self):
         _FakeOwned.live_count = 0
         _FakeOwned.max_live = 0

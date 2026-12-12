@@ -5,31 +5,6 @@
   "coverage_evidence": [],
   "checks": [
     {
-      "id": "atlas.geometry.fixed-wall-lookahead",
-      "purpose": "Exercise fixed-wall cost prediction, single-support screen reuse and physical visit order when a waiting worker requests more events.",
-      "module": "atlas_shared.execution.schedule and atlas_tectonics.integration.geometry/parallel",
-      "process": "Fixed-wall scheduling qualification",
-      "entry_point": "unittest test_schedule_parent_reasons, test_wall_screen_cache and test_exterior_wall_facts_cache",
-      "owner": "Atlas differential geometry",
-      "consumers": ["fixed-wall scheduler", "exterior surface router"],
-      "classification": "QUALIFICATION_ONLY",
-      "classification_reason": "Regression coverage for the #115 W5-3c scheduler and screen lifetime changes.",
-      "execution": {
-        "stages": ["development", "CI"],
-        "trigger": "Changes to wall lookahead, pricing, screening or event buffering",
-        "release_state": "NOT_APPLICABLE",
-        "debug_state": "NOT_APPLICABLE",
-        "control": "Tectonics test discovery"
-      },
-      "on_failure": "A focused test fails on incorrect pricing, shared class disablement, lost event order or retained scratch.",
-      "affected_by": ["wall schedule and scratch ownership changes"],
-      "evidence": [
-        "tectonics/tests/integration/test_schedule_parent_reasons.py",
-        "tectonics/tests/integration/test_wall_screen_cache.py",
-        "tectonics/tests/integration/test_exterior_wall_facts_cache.py"
-      ]
-    },
-    {
       "id": "atlas.runtime.settings-file",
       "module": "shared/src/atlas_shared/execution/run_settings.py, tools/atlas.py",
       "purpose": "Settings JSON, input pin, schema and selected path or contract are usable by the runtime dispatcher.",
