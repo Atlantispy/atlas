@@ -2441,10 +2441,10 @@ class Chain:
         self.save()
 
     def heat_of_passed_step(self):
-        """Item 4 (2f05ebed; N-66): at a pause or clean continuation, completed-heat of a passed interval producer stays."""
+        """Item 4 (2f05ebed; N-66): at a pause or clean continuation, completed-heat of a passed producer stays."""
+        producers = [step for step in self.earlier['steps'] if step['step'].endswith('-producer')]
         return ((self.stop_kind() == 'pause' or self.source_intervals is not None)
-                and any(passed_in(step) and step['step'].endswith('-producer')
-                        and 'interval' in step['step'] for step in self.earlier['steps']))
+                and bool(producers) and all(passed_in(step) for step in producers))
 
     def stop_kind(self):
         """B-1 (815, 818): how the earlier chain ended, by its journal. RUNNING or INTERRUPTED with no failed exit of a

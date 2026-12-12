@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev271 - 2026-12-12
+
+- Bump `atlas-tectonics` to `0.1.0.dev271` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
+- Chain restart & resume (`tools/runs/iv1_chain.py`, `tests/test_iv1_chain_resume.py`, #91):
+  - Generalise `Chain.heat_of_passed_step()` to check all recorded `*-producer` steps (`bool(producers) and all(passed_in(step) for step in producers)`) instead of requiring `'interval' in step['step']`, so a clean pause after `1-root-producer` retains its `completed-heat/` whole-mesh saves unbranded and without false `partial_unit_ineligible` while still branding failed or unpassed producer steps.
+  - Add root-pause `heat_of_passed_step` positive and negative-control regression tests and a stdlib AST parity test verifying `iv1_chain.INTERFACE_LOG` matches `tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py`.
+
 ## 0.1.0.dev270 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev270` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).

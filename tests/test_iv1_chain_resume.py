@@ -4307,6 +4307,131 @@ class ChainRestartTests(unittest.TestCase):
         self.assertIn('5-interval-producer: pinned producer journal', out_mn['stop'], out_mn)
         self.assertIn('did not produce this step', out_mn['stop'], out_mn)
 
+    def test_root_pause_heat_of_passed_step_and_failed_negative_control(self):
+        """#91: a clean pause after Root keeps completed-heat unbranded (even with keep_query_leftovers=False);
+        when a producer did not pass, completed-heat is branded."""
+        def _pause_before_iv1(env):
+            orig_pause_point = iv1_chain.Chain.pause_point
+
+            def inject_pause(chain_self, name):
+                if name == '5-interval-producer':
+                    _write_json(chain_self.journal_dir / iv1_chain.PAUSE_REQUEST, {
+                        'schema': iv1_chain.PAUSE_SCHEMA,
+                        'reason': 'clean pause after root',
+                        'utc': iv1_chain.utc(),
+                    })
+                return orig_pause_point(chain_self, name)
+
+            with mock.patch.object(iv1_chain.Chain, 'pause_point', inject_pause):
+                return _run_chain_inprocess(env['config_ref'], env)
+
+        def _assert_clean_pause_resume(name, *, pause_kind):
+            env = _build_home(self.root / name)
+            if pause_kind == 'PAUSED':
+                rc, out = _pause_before_iv1(env)
+                self.assertEqual(rc, iv1_chain.PAUSED_EXIT, out)
+                self.assertEqual(out['status'], 'PAUSED', out)
+                earliest = '5-interval-producer'
+            else:
+                cfg_lim = copy.deepcopy(env['config'])
+                cfg_lim['stop_after'] = '1-root-producer'
+                cfg_lim_ref = _write_json(env['tmp'] / 'cfg_lim.json', cfg_lim)
+                rc, out = _run_chain_inprocess(cfg_lim_ref, env)
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(out['status'], 'STEP_LIMIT_REACHED', out)
+                earliest = '2-root-reader'
+            mesh_file = env['home'] / 'completed-heat' / f'{"a" * 64}.mesh-r1.json'
+            _write_lf(mesh_file, '{"mesh":1}\n')
+            resume_cfg_doc = copy.deepcopy(env['config'])
+            resume_cfg_doc['keep_query_leftovers'] = False
+            resume_cfg_ref = _write_json(env['tmp'] / 'cfg_resume_no_leftovers.json', resume_cfg_doc)
+            _, rc_res, out_res = _stage_and_run_inprocess(
+                env, journal_path=Path(out['journal']), config_ref=resume_cfg_ref,
+                earlier_pkg=env['pkg'], earliest_step=earliest,
+            )
+            self.assertEqual(rc_res, 0, out_res)
+            self.assertEqual(out_res['status'], 'PASS', out_res)
+            self.assertTrue(mesh_file.is_file())
+            self.assertFalse((env['home'] / 'resume-aside-1' / 'completed-heat').exists())
+            self.assertFalse((env['home'] / iv1_chain.BRAND_FILE).exists())
+            j_res = json.loads(Path(out_res['journal']).read_bytes())
+            self.assertNotIn('not_scientifically_permissible', j_res)
+            self.assertNotIn('completed-heat', j_res['resume']['brand_rule']['taken'])
+            self.assertTrue(j_res['resume']['brand_rule']['pause_proved_clean'])
+            self.assertNotIn('partial_unit_ineligible', j_res['resume'])
+
+        _assert_clean_pause_resume('root_pause_clean', pause_kind='PAUSED')
+        _assert_clean_pause_resume('root_limit_clean', pause_kind='STEP_LIMIT_REACHED')
+
+        def _assert_branded_heat(env, j_path, earliest, tag):
+            mesh_file = env['home'] / 'completed-heat' / f'{"b" * 64}.mesh-r1.json'
+            _write_lf(mesh_file, f'{{"mesh":"{tag}"}}\n')
+            _, rc_res, out_res = _stage_and_run_inprocess(
+                env, journal_path=j_path, config_ref=env['config_ref'],
+                earlier_pkg=env['pkg'], earliest_step=earliest,
+            )
+            self.assertEqual(rc_res, 0, out_res)
+            self.assertEqual(out_res['status'], 'PASS', out_res)
+            self.assertTrue(mesh_file.is_file())
+            j_res = json.loads(Path(out_res['journal']).read_bytes())
+            self.assertIn('completed-heat', j_res['resume']['brand_rule']['taken'])
+            self.assertFalse(j_res['resume']['brand_rule']['pause_proved_clean'])
+            self.assertIn('not_scientifically_permissible', j_res)
+            self.assertTrue((env['home'] / iv1_chain.BRAND_FILE).is_file())
+
+        # Negative control 1: 1-root-producer did not pass (FAILED / STOPPED)
+        env_rf = _build_home(self.root / 'root_fail_heat')
+        rc_rf, out_rf = _run_chain_inprocess(
+            env_rf['config_ref'], env_rf, env_override={'TEST_CHAIN_FAIL_STEP': '1-root-producer'},
+        )
+        self.assertEqual(rc_rf, 1, out_rf)
+        self.assertEqual(out_rf['status'], 'STOPPED', out_rf)
+        _assert_branded_heat(env_rf, Path(out_rf['journal']), '1-root-producer', 'root-fail')
+
+        # Negative control 2: 5-interval-producer did not pass after 1-root-producer passed (FAILED / STOPPED)
+        env_if = _build_home(self.root / 'iv_fail_heat')
+        rc_if, out_if = _run_chain_inprocess(
+            env_if['config_ref'], env_if, env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'},
+        )
+        self.assertEqual(rc_if, 1, out_if)
+        self.assertEqual(out_if['status'], 'STOPPED', out_if)
+        _assert_branded_heat(env_if, Path(out_if['journal']), '5-interval-producer', 'iv-fail')
+
+        # Negative control 3: PAUSED journal where 1-root-producer passed and 5-interval-producer did not pass
+        env_pf = _build_home(self.root / 'pause_iv_unpassed')
+        rc_pf, out_pf = _pause_before_iv1(env_pf)
+        self.assertEqual(rc_pf, iv1_chain.PAUSED_EXIT, out_pf)
+        j_pf_path = Path(out_pf['journal'])
+        j_pf = json.loads(j_pf_path.read_bytes())
+        j_pf['steps'].append({'step': '5-interval-producer', 'exit': 1, 'status': 'STOPPED'})
+        j_pf_ref = _write_json(j_pf_path.parent / 'CHAIN-JOURNAL-PAUSED-IV-FAIL.json', j_pf)
+        _assert_branded_heat(env_pf, Path(j_pf_ref['path']), '5-interval-producer', 'pause-iv-fail')
+
+    def test_interface_log_spec_matches_endpoint_checkpoints_ast(self):
+        """Parse endpoint_checkpoints.py via ast (zero atlas_tectonics import) and verify INTERFACE_LOG parity."""
+        before_mods = {k for k in sys.modules if k.startswith('atlas_tectonics')}
+        ec_path = TECTONICS_SRC / 'atlas_tectonics' / 'integration' / 'endpoint_checkpoints.py'
+        tree = ast.parse(ec_path.read_text(encoding='utf-8'), filename=str(ec_path))
+        targets = ('MAX_BINDING', 'MAX_PAYLOAD', 'INTERFACE_LOG')
+        assigns = {}
+        for node in tree.body:
+            if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Name) and node.targets[0].id in targets):
+                name = node.targets[0].id
+                self.assertNotIn(name, assigns, f'duplicate {name} assignment in {ec_path}')
+                assigns[name] = node
+        self.assertEqual(set(assigns), set(targets))
+        ns = {}
+        exec(
+            compile(ast.Module(body=[assigns[k] for k in targets], type_ignores=[]), str(ec_path), 'exec'),
+            {'__builtins__': {}, 'dict': dict},
+            ns,
+        )
+        self.assertEqual(ns['MAX_BINDING'], iv1_chain.INTERFACE_LOG['max_binding'])
+        self.assertEqual(ns['MAX_PAYLOAD'], iv1_chain.INTERFACE_LOG['max_payload'])
+        self.assertEqual(iv1_chain.INTERFACE_LOG, ns['INTERFACE_LOG'])
+        self.assertEqual({k for k in sys.modules if k.startswith('atlas_tectonics')}, before_mods)
+
 
 
 class GrownInterfaceLog(unittest.TestCase):
