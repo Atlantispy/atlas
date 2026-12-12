@@ -29,6 +29,29 @@
       ]
     },
     {
+      "id": "atlas.restart.finalise-pins-present",
+      "purpose": "Refuse a reader finalisation launched without all three receipt pins, so no receipt is read unpinned.",
+      "module": "atlas_tectonics._private.integration.reopen_fresh_restart",
+      "process": "Restart finalisation",
+      "entry_point": "reopen_fresh_restart.main",
+      "owner": "Atlas restart reader",
+      "consumers": ["restart finalisation"],
+      "classification": "END_CONSUMER_REQUIRED",
+      "classification_reason": "The shared reader compares only a pin it is given; an omitted pin skipped the comparison.",
+      "execution": {
+        "stages": ["argument handling"],
+        "trigger": "--finalise",
+        "release_state": "ON",
+        "debug_state": "ON",
+        "control": "None"
+      },
+      "on_failure": "Raise ReaderRefused before the profile or any receipt is read.",
+      "affected_by": ["finalise arguments", "receipt pin semantics"],
+      "evidence": [
+        "tectonics/tests/integration/test_start_gate_seed.py::StartGateSeedInProcessTests::test_finalise_refuses_an_omitted_receipt_pin"
+      ]
+    },
+    {
       "id": "atlas.geometry.fixed-wall-lookahead",
       "purpose": "Exercise fixed-wall cost prediction, single-support screen reuse and physical visit order when a waiting worker requests more events.",
       "module": "atlas_shared.execution.schedule and atlas_tectonics.integration.geometry/parallel",

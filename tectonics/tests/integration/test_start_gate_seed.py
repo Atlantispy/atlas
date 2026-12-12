@@ -516,6 +516,15 @@ class StartGateSeedInProcessTests(_SeedGateTestCase):
             with self.assertRaisesRegex(OG.GateRefused, 'SHA-256'):
                 OR.read_json(record, pin='0' * 64)
 
+    def test_finalise_refuses_an_omitted_receipt_pin(self):
+        from atlas_tectonics._private.integration import reopen_fresh_restart as reader
+        pins = ('--reopen-receipt-sha256', '--guard-receipt-sha256', '--guard-control-sha256')
+        for omitted in pins:
+            words = [word for pin in pins if pin != omitted for word in (pin, '0' * 64)]
+            with self.subTest(omitted=omitted), self.assertRaisesRegex(reader.ReaderRefused, 'receipt pins'):
+                reader.main(['--profile', 'absent.json', '--profile-sha256', '0' * 64, '--mode', 'root',
+                             '--finalise', *words])
+
     def test_overlap_reader_keeps_reader_overlap_gate_as_sole_atlas_import(self):
         overlap_path = Path(OR.__file__).resolve()
         tree = ast.parse(overlap_path.read_text(encoding='utf-8'))
@@ -592,7 +601,7 @@ class StartGateSeedSubprocessTests(_SeedGateTestCase):
             timeout=60,
         )
         self.assertEqual(done.returncode, 0, done.stderr[-2000:])
-        self.assertIn('Ran 4 tests', done.stderr)
+        self.assertIn('Ran 6 tests', done.stderr)
 
         probe = (
             "import importlib.util, io, pathlib, sys, unittest\n"
@@ -610,7 +619,7 @@ class StartGateSeedSubprocessTests(_SeedGateTestCase):
             "in_proc = unittest.TestSuite(t for t in leaves(suite) "
             "if type(t).__name__ == 'StartGateSeedInProcessTests')\n"
             "res = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(in_proc)\n"
-            "assert res.wasSuccessful() and res.testsRun == 4, (res.testsRun, res.errors, res.failures)\n"
+            "assert res.wasSuccessful() and res.testsRun == 6, (res.testsRun, res.errors, res.failures)\n"
             "atlas_mods = [k for k in sys.modules if k == 'atlas_tectonics' or k.startswith('atlas_tectonics.')]\n"
             "if importlib.util.find_spec('shapely') is None:\n"
             "    assert not atlas_mods, f'leaked synthetic modules: {atlas_mods}'\n"

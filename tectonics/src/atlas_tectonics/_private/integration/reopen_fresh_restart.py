@@ -1381,6 +1381,10 @@ def main(argv=None):
     parser.add_argument(SG.ARGUMENT, dest='start_gate', help='the launcher\'s start gate decision (--workload)')
     SG.add_arguments(parser)
     args = parser.parse_args(argv)
+    # an omitted pin would be read unpinned: the shared reader compares only a pin it is given
+    require(not args.finalise or all(map(is_sha256, (args.reopen_receipt_sha256, args.guard_receipt_sha256,
+                                                      args.guard_control_sha256))),
+            '--finalise requires the exact reopen, guard and guard-control receipt pins')
     reusing = args.reuse_previous_run is not None
     reuse_previous = ((args.reuse_previous_run, args.reuse_previous_run_sha256, args.reuse_identity_override)
                       if reusing else None)
