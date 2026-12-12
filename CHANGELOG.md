@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev296 - 2026-12-12
+
+- Update the desktop UI snapshot to show saved regional footprints on the initial plate globe
+  beside a magnified parcel view. Compare saved times with fixed small-change or wide colour
+  scales and inspect individual parcels. The calculation covers only the saved region (#126).
+
 ## 0.1.0.dev295 - 2026-12-12
 
 - Save a world again after opening it on a different version (#126). A regional job made by other code or another

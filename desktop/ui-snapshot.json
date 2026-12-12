@@ -1,12 +1,12 @@
 {
   "schema": "atlas.desktop-ui-snapshot.v1",
   "files": {
-    "app.mjs": "36a3ef78694e22201f53c6a6cfea513f418877b44c392bb4501763da7bc4391b",
+    "app.mjs": "dd5fd78b0439828aa2e68b55cbac83f57daa082c7ba0d7af6f06d22669cba4e6",
     "bundle-data.mjs": "86260133ae59b41eb8338117ef12f5526e0358d3dbc57d0c9e0d8ff6ad624dee",
     "evolution-data.mjs": "b8382f645565c42f481257dd0936ccf3bc90cc460b5a0335200da85710e475af",
     "evolution-manager.mjs": "efe1ba724afee1f7d06688ddc43264e4371e6d88eb58dcd9b000dee2db7d71a2",
-    "evolution-ui.mjs": "b0057472ae8e82575cc8c22e27c6f6f064842609e8fa70e0ce59174d154a0797",
-    "evolution-views.mjs": "d578916e36f93b4e3965eb4525df63344e0c2752a3b6e30c804a8df9a45a45c0",
+    "evolution-ui.mjs": "5c9756ebf6804446454e4c66a2b0212a1ea864d8d1bcb8c10af2ea065701e30b",
+    "evolution-views.mjs": "cb78b64fa66ca96e81e44469c4d55288c65aad6a676d99c5997c7b1f05205786",
     "fonts.css": "f049005f4edbe46b0f4f848516ffb88965d10a9d15214665de476ce7e7f15ba6",
     "image-source.mjs": "99a9bc7a0c02b40d7b8b5fa6aaa9030345705488326b2c8b30e751fc9a432239",
     "index.html": "9b048eb81c8d3c7c5201999b98bccec233dc2fa9330540c9c03a6fe67bd3c735",
@@ -33,6 +33,6 @@
     "world-motion-ui.mjs": "211881c7f29bde12524e0308c08ac77b06818ffb26666aab78716636510927dd",
     "world-structure-ui.mjs": "2a4c680e2dcc1a9cce2af80f4ab4672c165dd2809eb9afc6f55aec880e28ee26",
     "world-ui.mjs": "0a5d8969f138b63280408c54b223d237f7d6db9c9d8bc013fae9543529d454ce",
-    "world-views.mjs": "4d43adcd0d705547cbace585a9e52145c234469d42a3266e8ca94fc28452f406"
+    "world-views.mjs": "ae5c8463837f5ab98bf3546f0e713ee2d3576bdc4db5064623b7af9942458174"
   }
 }
