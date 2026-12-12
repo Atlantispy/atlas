@@ -191,9 +191,10 @@ def seal(output, expected=None, *, inputs=None):
     return count
 
 
-def seal_totals(output, expected=None, *, inputs=None):
+def seal_totals(output, expected=None, *, inputs=None, python_receipt=None):
     manifest_path = output / 'build-manifest.json'
     files, size = {}, 0
+    python_sizes = {}
     for path in sorted(output.rglob('*')):
         if path == manifest_path:
             continue
@@ -202,7 +203,10 @@ def seal_totals(output, expected=None, *, inputs=None):
         except FileNotFoundError:
             continue
         if stat.S_ISREG(entry.st_mode):
-            files[path.relative_to(output).as_posix()] = digest(path)
+            name = path.relative_to(output).as_posix()
+            files[name] = digest(path)
+            if python_receipt is not None and name.startswith('resources/python/'):
+                python_sizes[name] = entry.st_size
             size += entry.st_size
     if expected:
         mismatched = [name for name, sha in expected.items() if files.get(name) != sha]
@@ -210,6 +214,10 @@ def seal_totals(output, expected=None, *, inputs=None):
             if any(name.startswith('resources/app/ui/') for name in mismatched):
                 raise ValueError('Copied UI files differ from their pins.')
             raise ValueError('Delivered build files differ from their authenticated pins.')
+    if python_receipt is not None:
+        if 'resources/python/THIRD_PARTY_NOTICES.txt' not in python_sizes:
+            raise ValueError('Python notices file is missing.')
+        _verify_python_inventory(python_receipt, files, python_sizes)
     return len(files), size + _write_build_manifest(output, files, inputs=inputs)
 
 
@@ -362,8 +370,8 @@ def _check_python_receipt(receipt, pins):
         versions[package['name']] = package['version']
     if any(versions.get(name) != version for name, version in pins.items()):
         raise ValueError('Python payload does not match the receiving Windows requirements.')
-    if 'copied_inventory_sha256' in receipt and not _is_sha256(receipt['copied_inventory_sha256']):
-        raise ValueError('Python payload does not match the receiving Windows requirements.')
+    if not _is_sha256(receipt.get('copied_inventory_sha256')):
+        raise ValueError('Python payload has no valid inventory. Prepare the Python folder again.')
 
 
 def _verify_prior_python(prior, prior_files, python_rels, pins):
@@ -380,23 +388,8 @@ def _verify_prior_python(prior, prior_files, python_rels, pins):
     if sha != prior_files[receipt_rel]:
         raise ValueError('Prior Python payload receipt differs from prior build manifest.')
     _check_python_receipt(receipt, pins)
-    file_count = receipt.get('copied_file_count')
-    total_bytes = receipt.get('copied_bytes')
-    inv_sha = receipt.get('copied_inventory_sha256')
-    interp_sha = receipt.get('interpreter_sha256')
-    if (not _is_sha256(inv_sha)
-            or type(file_count) is not int or file_count < 0
-            or type(total_bytes) is not int or total_bytes < 0
-            or not _is_sha256(interp_sha)
-            or interp_sha != prior_files.get('resources/python/python.exe')):
-        raise ValueError('Prior Python payload receipt failed authentication.')
-    # prepare_python generates RECORD after copying the payload. The build
-    # manifest still pins each generated file through copy and final sealing.
-    payload = python_set - {receipt_rel, notices_rel}
-    generated = 0
-    data_rels = []
-    sizes = []
-    for rel in sorted(payload):
+    sizes = {}
+    for rel in python_set - {receipt_rel, notices_rel}:
         item = plain_path(prior / rel)
         try:
             info = item.stat()
@@ -404,24 +397,48 @@ def _verify_prior_python(prior, prior_files, python_rels, pins):
             raise ValueError(f'Missing prior Python file: {rel}') from None
         if not stat.S_ISREG(info.st_mode):
             raise ValueError(f'Not a regular prior Python file: {rel}')
+        sizes[rel] = info.st_size
+    _verify_python_inventory(receipt, prior_files, sizes)
+    return receipt, sha
+
+
+def _verify_python_inventory(receipt, files, sizes):
+    file_count = receipt.get('copied_file_count')
+    total_bytes = receipt.get('copied_bytes')
+    inv_sha = receipt['copied_inventory_sha256']
+    interp_sha = receipt.get('interpreter_sha256')
+    if (type(file_count) is not int or file_count < 0
+            or type(total_bytes) is not int or total_bytes < 0
+            or not _is_sha256(interp_sha)
+            or interp_sha != files.get('resources/python/python.exe')):
+        raise ValueError('Python payload receipt failed authentication.')
+    # prepare_python generates RECORD after copying the payload. The build
+    # manifest still pins each generated file through copy and final sealing.
+    generated = 0
+    data_rels = []
+    data_bytes = 0
+    for rel in sorted(sizes):
+        if rel in ('resources/python/atlas-python-payload.json', 'resources/python/THIRD_PARTY_NOTICES.txt'):
+            continue
+        item = PurePosixPath(rel)
         if ('distribution_count' in receipt and item.name == 'RECORD'
                 and item.parent.name.endswith('.dist-info')
-                and item.parent.parent == prior / 'resources/python/Lib/site-packages'):
+                and item.parent.parent == PurePosixPath('resources/python/Lib/site-packages')):
             generated += 1
             continue
         data_rels.append(rel)
-        sizes.append(info.st_size)
-    if generated != receipt.get('distribution_count', 0):
-        raise ValueError('Prior Python payload wheel record count mismatch.')
-    if len(data_rels) != file_count or sum(sizes) != total_bytes:
-        raise ValueError('Prior Python payload size or count mismatch.')
+        data_bytes += sizes[rel]
+    count = receipt.get('distribution_count', 0)
+    if type(count) is not int or generated != count:
+        raise ValueError('Python payload wheel record count mismatch.')
+    if len(data_rels) != file_count or data_bytes != total_bytes:
+        raise ValueError('Python payload size or count mismatch.')
     inventory = '\n'.join(
-        f'{rel.removeprefix("resources/python/")}\0{prior_files[rel]}\0{sz}'
-        for rel, sz in zip(data_rels, sizes, strict=True)
+        f'{rel.removeprefix("resources/python/")}\0{files[rel]}\0{sizes[rel]}'
+        for rel in data_rels
     )
     if hashlib.sha256(inventory.encode('utf-8')).hexdigest() != inv_sha:
-        raise ValueError('Prior Python payload inventory mismatch.')
-    return receipt, sha
+        raise ValueError('Python payload inventory mismatch.')
 
 
 def _copy_reused(source_root, target_root, rels):
@@ -444,6 +461,8 @@ def _resolve_electron(electron_arg, prior, groups, prior_electron_sha):
 
 def _resolve_python(python_arg, prior, prior_files, groups, pins):
     if python_arg is not None:
+        if not python_arg.is_dir():
+            raise ValueError('Python payload must be a directory.')
         receipt, payload_sha = _read_bounded_json(
             python_arg / 'atlas-python-payload.json', limit=16 << 20, label='Python payload receipt',
         )
@@ -577,10 +596,10 @@ def main(argv=None):
         'electron_sha256': ELECTRON_SHA256,
         'ui_snapshot': {'path': 'desktop/ui-snapshot.json', 'schema': UI_PIN_SCHEMA, 'sha256': ui_pin_sha256},
         'python_payload_sha256': payload_sha256,
+        'python_inventory_sha256': python_receipt['copied_inventory_sha256'],
     }
-    if 'copied_inventory_sha256' in python_receipt:
-        inputs['python_inventory_sha256'] = python_receipt['copied_inventory_sha256']
-    count, size = seal_totals(args.output, expected, inputs=inputs)
+    count, size = seal_totals(args.output, expected, inputs=inputs,
+                              python_receipt=None if reuse_python else python_receipt)
     print(json.dumps({'status': 'built', 'files': count,
                       'bytes': size,
                       'executable': str(args.output / 'Atlas.exe')}))

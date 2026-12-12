@@ -515,6 +515,13 @@ class StartGateSeedInProcessTests(_SeedGateTestCase):
             self.assertEqual(OR.read_json(record, pin=digest), expected)
             with self.assertRaisesRegex(OG.GateRefused, 'SHA-256'):
                 OR.read_json(record, pin='0' * 64)
+            with self.assertRaisesRegex(OG.GateRefused, 'byte limit'):
+                OR.read_json(record, limit=len(raw)-1)
+
+    def test_adoption_requires_verdict_pin_before_read(self):
+        from atlas_tectonics._private.integration import reopen_fresh_restart as reader
+        with self.assertRaisesRegex(reader.ReaderRefused, 'verdict pin'):
+            reader.adoption_inputs(Path('absent'), 1, None)
 
     def test_finalise_refuses_an_omitted_receipt_pin(self):
         from atlas_tectonics._private.integration import reopen_fresh_restart as reader
@@ -601,7 +608,8 @@ class StartGateSeedSubprocessTests(_SeedGateTestCase):
             timeout=60,
         )
         self.assertEqual(done.returncode, 0, done.stderr[-2000:])
-        self.assertIn('Ran 6 tests', done.stderr)
+        expected = len(unittest.defaultTestLoader.getTestCaseNames(StartGateSeedInProcessTests))
+        self.assertIn(f'Ran {expected} tests', done.stderr)
 
         probe = (
             "import importlib.util, io, pathlib, sys, unittest\n"
@@ -619,7 +627,7 @@ class StartGateSeedSubprocessTests(_SeedGateTestCase):
             "in_proc = unittest.TestSuite(t for t in leaves(suite) "
             "if type(t).__name__ == 'StartGateSeedInProcessTests')\n"
             "res = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(in_proc)\n"
-            "assert res.wasSuccessful() and res.testsRun == 6, (res.testsRun, res.errors, res.failures)\n"
+            f"assert res.wasSuccessful() and res.testsRun == {expected}, (res.testsRun, res.errors, res.failures)\n"
             "atlas_mods = [k for k in sys.modules if k == 'atlas_tectonics' or k.startswith('atlas_tectonics.')]\n"
             "if importlib.util.find_spec('shapely') is None:\n"
             "    assert not atlas_mods, f'leaked synthetic modules: {atlas_mods}'\n"

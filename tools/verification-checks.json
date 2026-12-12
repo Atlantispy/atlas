@@ -29,18 +29,18 @@
       "id": "atlas.desktop.reuse-python-inventory",
       "purpose": "Match the prepared Python receipt to copied inputs while retaining generated RECORD files in the full build seal.",
       "module": "desktop/build.py",
-      "process": "Desktop build input reuse",
-      "entry_point": "_verify_prior_python and seal_totals",
+      "process": "Desktop build input selection and sealing",
+      "entry_point": "_verify_python_inventory from _verify_prior_python or seal_totals",
       "owner": "Atlas desktop packaging",
-      "consumers": ["desktop/build.py --reuse-from"],
+      "consumers": ["desktop/build.py --reuse-from", "desktop/build.py --python"],
       "classification": "QUALIFICATION_ONLY",
       "classification_reason": "Build-time authentication of a previously prepared runtime.",
       "execution": {
         "stages": ["packaging"],
-        "trigger": "Reuse of the previous build's Python runtime",
+        "trigger": "Once per build, before reuse or at explicit payload sealing",
         "release_state": "NOT_APPLICABLE",
         "debug_state": "NOT_APPLICABLE",
-        "control": "--reuse-from without --python"
+        "control": "Python source selected by build arguments or build record"
       },
       "on_failure": "Refuse the inconsistent input or fail before sealing a mismatched copy.",
       "affected_by": ["Python receipt inventory rules", "wheel RECORD layout", "desktop build manifest"],
@@ -48,26 +48,26 @@
     },
     {
       "id": "atlas.restart.wp10-library-pin",
-      "purpose": "Compare the WP10 library with the selected capture codec digest before loading.",
-      "module": "atlas_tectonics._private.codecs.storage_zstd_backend",
-      "process": "Compact restart capture",
-      "entry_point": "ZstdBackend.__init__",
+      "purpose": "Require plain native paths, the selected digest and matching Windows module mappings.",
+      "module": "atlas_tectonics._private.codecs.compact_restart_patch",
+      "process": "Compact restart capture and optional MI selection",
+      "entry_point": "load_native_library",
       "owner": "Atlas compact restart",
-      "consumers": ["compact_restart_patch.capture_backend"],
+      "consumers": ["ZstdBackend", "mi_native_loader.selected"],
       "classification": "END_CONSUMER_REQUIRED",
       "classification_reason": "An ABI-compatible replacement could otherwise load under the recorded digest.",
       "execution": {
         "stages": ["codec initialisation"],
-        "trigger": "First capture backend construction in the process",
+        "trigger": "At native component selection in each process",
         "release_state": "ON",
         "debug_state": "ON",
-        "control": "Compact restart store selection"
+        "control": "Compact restart store selection or ATLAS_MI_NATIVE"
       },
-      "on_failure": "Raise ValueError before loading a mismatched library.",
-      "affected_by": ["WP10 binary or pin changes", "package resource selection"],
+      "on_failure": "Refuse mismatched files before load or mismatched mappings before binding. Only absent optional MI may fall back.",
+      "affected_by": ["Native binary or pin changes", "package resource selection", "Windows loading policy"],
       "evidence": [
         "tectonics/src/atlas_tectonics/_private/codecs/compact_restart_patch.py",
-        "tectonics/tests/codecs/test_compact_restart_metadata.py::CaptureLibraryTests::test_wrong_wp10_digest_refused_before_load"
+        "tectonics/tests/codecs/test_compact_restart_metadata.py::CaptureLibraryTests"
       ]
     },
     {
@@ -93,7 +93,7 @@
     },
     {
       "id": "atlas.restart.json-record-pin",
-      "purpose": "Verify that bytes read for a pinned receipt or record match the caller's expected SHA-256.",
+      "purpose": "Enforce the JSON byte limit and match any supplied receipt or record SHA-256 before parsing.",
       "module": "atlas_tectonics._private.integration.geometry.overlap_reader",
       "process": "Restart receipt preflight and finalisation",
       "entry_point": "overlap_reader.read_json",
@@ -103,10 +103,10 @@
       "classification_reason": "A mismatched producer receipt pin was accepted during IV1 preflight.",
       "execution": {
         "stages": ["receipt consumption"],
-        "trigger": "Read with a supplied pin",
+        "trigger": "Each bounded JSON record read",
         "release_state": "ON",
         "debug_state": "ON",
-        "control": "Caller supplies pin"
+        "control": "Always bounded, caller supplies optional pin"
       },
       "on_failure": "Raise GateRefused before using the JSON record.",
       "affected_by": ["reader byte selection", "receipt pin semantics"],
@@ -114,6 +114,27 @@
         "https://github.com/Atlantispy/atlas/issues/71#issuecomment-7656513171",
         "tectonics/tests/integration/test_start_gate_seed.py::StartGateSeedInProcessTests::test_overlap_reader_checks_supplied_json_pin"
       ]
+    },
+    {
+      "id": "atlas.restart.adoption-verdict-pin",
+      "purpose": "Require the verdict digest before the optional-pin reader opens an adoption verdict.",
+      "module": "atlas_tectonics._private.integration.reopen_fresh_restart",
+      "process": "Adoption and retained interval handling",
+      "entry_point": "adoption_inputs",
+      "owner": "Atlas restart reader",
+      "consumers": ["adopt", "retained interval parking and restoration"],
+      "classification": "END_CONSUMER_REQUIRED",
+      "classification_reason": "Omitting the CLI verdict digest would bypass authentication.",
+      "execution": {
+        "stages": ["verdict consumption"],
+        "trigger": "Each adoption input read",
+        "release_state": "ON",
+        "debug_state": "ON",
+        "control": "Always applied"
+      },
+      "on_failure": "Raise ReaderRefused before opening the verdict.",
+      "affected_by": ["adoption input selection", "verdict pin semantics"],
+      "evidence": ["tectonics/tests/integration/test_start_gate_seed.py::StartGateSeedInProcessTests::test_adoption_requires_verdict_pin_before_read"]
     },
     {
       "id": "atlas.restart.finalise-pins-present",

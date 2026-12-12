@@ -6,7 +6,9 @@ no scientific issuer is replaced, and cold readers retain full validation.
 import json
 from contextlib import ExitStack, contextmanager, nullcontext
 from importlib.resources import files
+import os
 from pathlib import Path
+import stat
 import sys
 import threading
 
@@ -24,6 +26,37 @@ CAPTURE_LIBRARY_SHA256 = 'a40c24ad328da37a42c7f69e434c576254f11fde4097cd5de7416f
 def native_library(name):
     """Resolve the selected package's on-disk native component."""
     return Path(files('atlas_tectonics._private')) / 'native' / name
+
+
+def load_native_library(path, digest, label, refusal, *, optional=False):
+    """Bind a plain installed component. Only absence permits optional fallback."""
+    import ctypes
+    import hashlib
+    from atlas_shared.exact.exact_arithmetic import _mapped_file
+
+    for part in (*reversed(path.parents), path):
+        try:
+            info = part.lstat()
+        except FileNotFoundError:
+            if optional:
+                return None
+            raise
+        # Reuse lstat for junctions on every ancestor. Other reparse tags can represent ordinary cloud files.
+        if stat.S_ISLNK(info.st_mode) or (os.name == 'nt' and info.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT):
+            raise refusal(f'{label} path contains a link or junction')
+    if not stat.S_ISREG(info.st_mode):
+        raise refusal(f'{label} is not a regular file')
+    with path.open('rb') as stream:
+        if hashlib.file_digest(stream, 'sha256').hexdigest() != digest:
+            raise refusal(f'{label} SHA-256 mismatch')
+    mapped = _mapped_file(path.name, refusal)
+    if mapped and not os.path.samefile(mapped, path):
+        raise refusal(f'different {label} already mapped')
+    dll = ctypes.CDLL(str(path), winmode=0x00000800)
+    mapped = _mapped_file(path.name, refusal)
+    if mapped is not None and (not mapped or not os.path.samefile(mapped, path)):
+        raise refusal(f'{label} mapping mismatch')
+    return dll
 
 
 # Explicit capture ceilings: capture_store's 4 GiB default would stop a run at its

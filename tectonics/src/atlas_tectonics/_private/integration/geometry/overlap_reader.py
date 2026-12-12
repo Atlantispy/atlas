@@ -27,6 +27,7 @@ def read_json(path, *, limit=8 << 20, pin=None, canonical=None):
     def complete():
         with path.open('rb') as stream:
             raw = stream.read(limit+1)
+        require(len(raw) <= limit, 'JSON record exceeds byte limit')
         digest = sha256(raw).hexdigest()
         require(pin is None or digest == pin, 'JSON record SHA-256 differs from supplied pin')
         try:

@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev305 - 2026-12-12
+
+- Check installed MI and WP10 paths and Windows library mappings before binding (#69).
+- Reuse the launch environment already recorded by the fresh restart reader (#70).
+- Require the adoption verdict pin and enforce restart JSON byte limits (#71).
+- Match explicit desktop Python payloads to their prepared inventory during sealing (#73).
+  Prepare older Python folders again if their receipt lacks an inventory.
+
 ## 0.1.0.dev304 - 2026-12-12
 
 - Review fixes (#91, #126, #70). A log left by an earlier package is counted with the full scan's header, commit

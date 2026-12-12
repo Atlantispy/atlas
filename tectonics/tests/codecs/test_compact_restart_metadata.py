@@ -5,10 +5,13 @@ native manifest (`_manifest`, which keeps its identity test) must give the same 
 """
 import gc
 import json
+import os
+import stat
 import tempfile
 import unittest
 from hashlib import sha256
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -40,6 +43,35 @@ def root_metadata():
 
 
 class CaptureLibraryTests(unittest.TestCase):
+    def test_foreign_mapping_refused_before_binding(self):
+        from atlas_shared.exact import exact_arithmetic
+        from atlas_tectonics._private.codecs.storage_zstd_backend import ZstdBackend
+
+        with tempfile.TemporaryDirectory() as folder:
+            library = Path(folder) / 'wp10_zstd.dll'
+            library.write_bytes(b'fixture')
+            with (patch.object(exact_arithmetic, '_mapped_file', side_effect=['', __file__]),
+                  patch('ctypes.CDLL'), self.assertRaisesRegex(ValueError, 'mapping mismatch')):
+                ZstdBackend(library, expected_sha256=key('fixture'))
+
+    def test_auto_mi_refuses_dangling_library(self):
+        from atlas_tectonics._private.codecs import compact_restart_patch as capture
+        from atlas_tectonics._private.integration.geometry import mi_native_loader as mi
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'atlas_mi_kernel.dll'
+            lstat = Path.lstat
+            def dangling(item):
+                if item == path:
+                    return os.stat_result((stat.S_IFLNK,) + (0,) * 9)
+                return lstat(item)
+            with (patch.dict(os.environ, ATLAS_MI_NATIVE='auto'),
+                  patch.object(Path, 'lstat', dangling),
+                  patch.object(mi.sysconfig, 'get_platform', return_value='win-amd64'),
+                  patch.object(capture, 'native_library', return_value=path),
+                  self.assertRaisesRegex(mi.MIKernelPinError, 'link')):
+                mi.selected.__wrapped__()
+
     def test_wrong_wp10_digest_refused_before_load(self):
         from atlas_tectonics._private.codecs.storage_zstd_backend import ZstdBackend
 

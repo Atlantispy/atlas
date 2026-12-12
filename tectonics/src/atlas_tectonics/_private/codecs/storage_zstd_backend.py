@@ -113,22 +113,18 @@ class ZstdBackend:
                  dictionary_sha256=None, dictionary_budget=None,
                  max_workspace_bytes=MAX_WORKSPACE_BYTES,
                  max_chunk_bytes=MAX_CHUNK_BYTES):
-        library_path = Path(library_path).resolve(strict=True)
-        with library_path.open('rb') as stream:
-            actual_sha256 = hashlib.file_digest(stream, 'sha256').hexdigest()
-        if actual_sha256 != expected_sha256:
-            raise ValueError('WP10 Zstandard library SHA-256 mismatch')
-        self._dictionary_owner = _DictionaryOwner({} if dictionaries is None else dictionaries,
-                                                  dictionary_budget)
+        from atlas_tectonics._private.codecs.compact_restart_patch import load_native_library
         self.dictionary_sha256 = dictionary_sha256
         self.max_workspace_bytes = max_workspace_bytes
         self.max_chunk_bytes = max_chunk_bytes
         self.library_sha256 = expected_sha256
-        self.library_path = library_path
-        self._lib = C.CDLL(str(library_path))
+        self.library_path = Path(library_path).absolute()
+        self._lib = load_native_library(self.library_path, expected_sha256, 'WP10 Zstandard library', ValueError)
         self._bind()
         if self._lib.wp10_zstd_abi_version() != 1 or self._lib.wp10_zstd_library_version() != 10507:
             raise ValueError('unsupported native codec ABI/zstd version')
+        self._dictionary_owner = _DictionaryOwner({} if dictionaries is None else dictionaries,
+                                                  dictionary_budget)
         self._frozen = True
 
     def _bind(self):

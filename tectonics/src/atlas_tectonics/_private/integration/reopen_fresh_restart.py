@@ -529,8 +529,7 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
     check = lambda: guard.check(force=True)
     record.update(guard_limits=selected_limits, start_gate=admitted,
                   memory_at_start={'available_bytes': available},
-                  launch_environment={name: os.environ.get(name) for name in sorted(RUN.LAUNCH_ENV)},
-                  production_acceptance=False)
+                  production_acceptance=False)                 # interpreter_gate recorded the launch environment
     catalog = _read_store(row, reuse)/F.CATALOG
     review = False if producer is None else producer['review']
     checks = dict.fromkeys(RECORDS_CHECKS[mode] if records else REVIEW_CHECKS if review else CHECKS[mode], False)
@@ -1044,6 +1043,7 @@ def finalise(profile, *, mode, producer_receipt_sha256, reopen_receipt_sha256, g
 
 def adoption_inputs(store_directory, interval, verdict_sha256, approval_sha256=None, *, location=None):
     """The records adopt_and_promote may use, and nothing else; refuses any inconsistency."""
+    require(is_sha256(verdict_sha256), 'adoption requires an exact verdict pin')
     if location is None:
         location = lambda path: path
     verdict = F.read_record(location(F.verdict_path(store_directory, interval)), schema=F.VERDICT_SCHEMA,

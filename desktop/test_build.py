@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -371,6 +372,42 @@ class BuildTests(unittest.TestCase):
                     record_path.write_text(json.dumps(bad), encoding='utf-8')
                     with self.assertRaises(ValueError):
                         build.load_build_record_inputs(record_path)
+
+    def test_portable_sources_selects_only_tracked_payload(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = self._make_synthetic_env(Path(folder))
+            repo = env['repo']
+            (repo / 'tectonics/tools/notes.txt').write_bytes(b'')
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            subprocess.run(['git', '-C', str(repo), 'add', '-f', *env['tracked'],
+                            'tectonics/tools/notes.txt'], check=True)
+            (repo / 'tectonics/tools/local.py').write_bytes(b'')
+            self.assertEqual(set(build.portable_sources(repo)), set(env['tracked']))
+
+    def test_explicit_python_requires_matching_payload(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            env = self._make_synthetic_env(root)
+            payload = env['py_dir']
+            receipt = payload / 'atlas-python-payload.json'
+            argv = ['--electron', str(env['electron_zip']), '--python', str(payload), '--ui', str(env['ui_dir'])]
+            def refused(name, reason):
+                output = root / name
+                with self.assertRaisesRegex(ValueError, reason):
+                    self._run_patched_build(env, [*argv, '--output', str(output)])
+                self.assertFalse((output / 'build-manifest.json').exists())
+            extra = payload / 'Lib/site-packages/extra.pth'
+            extra.write_bytes(b'')
+            refused('extra', 'size or count')
+            extra.unlink()
+            notices = payload / 'THIRD_PARTY_NOTICES.txt'
+            notices.unlink()
+            refused('missing', 'notices')
+            notices.write_text('notices\n', encoding='utf-8')
+            data = json.loads(receipt.read_text(encoding='utf-8'))
+            data['distribution_count'] = True
+            receipt.write_text(json.dumps(data), encoding='utf-8')
+            refused('boolean', 'record count')
 
     def test_synthetic_build_inputs_reuse_from_and_refresh_launcher(self):
         with tempfile.TemporaryDirectory() as folder:

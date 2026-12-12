@@ -8,11 +8,11 @@ For worker admission, read the machine limits before selecting a width. Use the 
 
 ## Examples from the code
 
-- The MI kernel and compact restart codec use [native_library](../tectonics/src/atlas_tectonics/_private/codecs/compact_restart_patch.py) to locate installed native files. Each loader owns its digest and ABI requirements. The compact route requires the private WP10 binary and notices at build time.
+- The MI kernel and compact restart codec use [native_library and load_native_library](../tectonics/src/atlas_tectonics/_private/codecs/compact_restart_patch.py) for installed paths, file digests and Windows mapping checks. Each caller supplies its pin and checks its ABI. Only MI permits an absent file. The compact route requires the private WP10 binary and notices at build time.
 
 - A finished interval's end state is read for display through [interval_result.export](../tectonics/tools/report/interval_result.py): it opens the store folder with the read-only store facade and reuses the W12 bridge's path and JSON handling. Add fields there, not a second reader.
 
-- The restart reader checks caller-supplied receipt and record pins in [overlap_reader.read_json](../tectonics/src/atlas_tectonics/_private/integration/geometry/overlap_reader.py), using the digest calculated as part of the read.
+- The restart reader enforces the byte limit and checks supplied pins in [overlap_reader.read_json](../tectonics/src/atlas_tectonics/_private/integration/geometry/overlap_reader.py). [adoption_inputs](../tectonics/src/atlas_tectonics/_private/integration/reopen_fresh_restart.py) requires a verdict pin before reading the verdict.
   For changes to receipt handling or reader arguments, run [the installed IV1 preflight](../tests/installed_iv1_receipt.py)
   from the repository root with `rt/python.exe -I -B tests/installed_iv1_receipt.py` using a trusted, completed
   Windows pilot installed from the revision being checked. An older pilot tests only its own installed reader.

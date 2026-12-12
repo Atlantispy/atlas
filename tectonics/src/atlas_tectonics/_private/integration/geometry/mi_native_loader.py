@@ -372,25 +372,6 @@ def _canary(dll):
         raise MIKernelPinError('MI kernel post-fallback completion canary failed')
 
 
-def _load(path):
-    from atlas_shared.exact.exact_arithmetic import _mapped_file
-
-    from atlas_tectonics.integration.reuse import _file_hash
-
-    if _file_hash(path) != MI_KERNEL_SHA256:
-        raise MIKernelPinError('MI kernel SHA-256 mismatch')
-    mapped = _mapped_file(path.name, MIKernelPinError)
-    if mapped and not os.path.samefile(mapped, path):
-        raise MIKernelPinError('different MI kernel already mapped')
-    dll = C.CDLL(str(path), winmode=0x00000800)
-    mapped = _mapped_file(path.name, MIKernelPinError)
-    if not mapped or not os.path.samefile(mapped, path):
-        raise MIKernelPinError('MI kernel mapping mismatch')
-    _bind(dll)
-    _canary(dll)
-    return dll
-
-
 def mode():
     value = os.environ.get('ATLAS_MI_NATIVE', 'auto').strip().lower()
     if value not in ('off', 'auto', 'required'):
@@ -405,17 +386,16 @@ def selected():
     if choice == 'off':
         return None
     if sysconfig.get_platform() == 'win-amd64':
-        from atlas_tectonics._private.codecs.compact_restart_patch import native_library
+        from atlas_tectonics._private.codecs.compact_restart_patch import load_native_library, native_library
         path = native_library('atlas_mi_kernel.dll')
         try:
-            available = path.is_file()
-        except OSError:
-            available = False
-        if available:
-            try:
-                return _load(path)
-            except (AttributeError, OSError) as exc:
-                raise MIKernelPinError('cannot load MI kernel') from exc
+            dll = load_native_library(path, MI_KERNEL_SHA256, 'MI kernel', MIKernelPinError, optional=True)
+            if dll is not None:
+                _bind(dll)
+                _canary(dll)
+                return dll
+        except (AttributeError, OSError) as exc:
+            raise MIKernelPinError('cannot load MI kernel') from exc
     if choice == 'required':
         raise MIKernelPinError('required MI kernel unavailable')
     return None
