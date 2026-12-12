@@ -71,6 +71,27 @@
       ]
     },
     {
+      "id": "atlas.restart.installed-iv1-receipt",
+      "purpose": "Exercise installed IV1 reader command construction and rejection of a changed producer receipt pin.",
+      "module": "tests/installed_iv1_receipt.py",
+      "process": "Installed diagnostic reader qualification",
+      "entry_point": "rt/python.exe -I -B tests/installed_iv1_receipt.py",
+      "owner": "Atlas restart reader",
+      "consumers": ["IV1 package qualification", "restart reader maintainers"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "An in-process JSON test cannot establish pin forwarding through the installed CLI.",
+      "execution": {
+        "stages": ["receipt preflight"],
+        "trigger": "After reader argument or receipt changes, on demand with a completed pilot installed from the revision being checked",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "Explicit invocation with the installed pilot interpreter"
+      },
+      "on_failure": "Fail qualification if command construction differs or the altered pin fails to produce the expected refusal.",
+      "affected_by": ["installed pilot revision and layout", "IV1 receipt format", "guarded reader arguments", "pin refusal diagnostics"],
+      "evidence": ["tests/installed_iv1_receipt.py", "tectonics/src/atlas_tectonics/_private/integration/reopen_fresh_restart.py"]
+    },
+    {
       "id": "atlas.restart.json-record-pin",
       "purpose": "Verify that bytes read for a pinned receipt or record match the caller's expected SHA-256.",
       "module": "atlas_tectonics._private.integration.geometry.overlap_reader",

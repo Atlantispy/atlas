@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev298 - 2026-12-12
+
+- Add an opt-in installed IV1 reader preflight test. Replay the accepted receipt
+  and a changed hash against a disposable copy of the diagnostic inputs (#71).
+
 ## 0.1.0.dev297 - 2026-12-12
 
 - Record the installed diagnostic wheel pilot, private promotion and desktop recipient trial.
