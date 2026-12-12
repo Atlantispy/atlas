@@ -83,12 +83,14 @@ DEFAULT_BATCH_SECONDS = 20.0
 DEFAULT_BATCH_JOBS = 512
 DEFAULT_MINIMUM_SECONDS = 120.0
 KEPT_INTERFACE_BATCH_SECONDS = 10.0
-KEPT_WALL_BATCH_SECONDS = 2.0
+DEFAULT_HORIZON = 4096
+KEPT_WALL_HORIZON = 16384
+KEPT_WALL_BATCH_SECONDS = 4.0
 KEPT_WALL_MINIMUM_SECONDS = 20.0
 
 
 def _batch_target(policy, family):
-    # shortcut: explicit 20 also selects 10 on kept interfaces and 2 on kept walls. Add an override field if needed.
+    # Explicit default values also select the family's kept-worker target.
     if policy.keep_workers and policy.batch_seconds == DEFAULT_BATCH_SECONDS:
         if family == 'interface':
             return KEPT_INTERFACE_BATCH_SECONDS
@@ -161,7 +163,7 @@ class InterfaceParallelPolicy:
     use_exact: bool = True
     batch_seconds: object = DEFAULT_BATCH_SECONDS
     batch_jobs: int = DEFAULT_BATCH_JOBS
-    horizon: int = 4096
+    horizon: int = DEFAULT_HORIZON
     keep_workers: bool = False
     stage: str | None = None
     parent_peaks: tuple[int, int] | None = None
@@ -1433,7 +1435,8 @@ class _Rolling:
                 kept_session=getattr(self, '_wall_kept_session', None),
                 window_stride=getattr(self, 'limit', 0) if self.family == 'wall' else 0,
                 workers=self.workers, batch_seconds=self.batch_target, batch_jobs=self.batch_jobs,
-                horizon=policy.horizon, minimum_seconds=self.batch_minimum,
+                horizon=(KEPT_WALL_HORIZON if self.family == 'wall' and policy.keep_workers
+                         and policy.horizon == DEFAULT_HORIZON else policy.horizon), minimum_seconds=self.batch_minimum,
                 family=self.family, benefit_ratio=policy.benefit_ratio,
                 timeout_seconds=policy.timeout_seconds)
 
@@ -1468,7 +1471,7 @@ class _Rolling:
         return RB.line(*self.stored) if self.schedule is None else self.schedule.line(*self.stored)
 
     def _expect(self, label):
-        ceiling = self._line()[1]
+        ceiling = self._line()[1] if self.exact and self.total <= self.policy.lookahead else None
         if ceiling != self.ceiling:
             self.cache.clear()    # the class estimates are made again when the line moves
             self.ceiling = ceiling
@@ -1684,7 +1687,7 @@ class _Rolling:
         if self._own():
             # The parent ran it itself: its stretch is rated against the estimate it had, then learned.
             if self.schedule is not None:
-                self.schedule.ran(seconds)
+                self.schedule.ran(seconds, integrator=integrator)
             self._learn(label, integrator, seconds)
         elif self._adopted():
             self._learn(label, integrator, None)
@@ -1818,6 +1821,12 @@ class _RollingWalls(_Rolling):
             screen={'screened': 0, 'decided': 0, 'supports': 0, 'seconds': 0.0, 'saved': 0.0, 'off': False})
         self.width = None    # the decoded width, once a pass
         self._screen_cache = [None]     # the last screened support's decode: a support's walls come together
+        self._class_screen = {}
+        self._pull = None
+
+    def _fill(self):
+        if self._pull is not None:
+            self._pull()
 
     def _settings(self, key):
         return key.rsplit(',', 3)[0] == PF.wall_class_key(self.parent.leaves, self.parent.bucket, 0, 0, 0).rsplit(',', 3)[0]
@@ -1851,7 +1860,6 @@ class _RollingWalls(_Rolling):
         schedule, seen = self.schedule, self.seen
         if schedule is None or self.closed or schedule.stopped is not None:
             return
-        window = [0.0, 0.0]    # this router window's screen seconds and the worker seconds it saved
         try:
             prefix = self._typical_prefix()
             for event in events:
@@ -1872,29 +1880,28 @@ class _RollingWalls(_Rolling):
                     if held is not None:
                         exact = (held[1], 1.25*held[1]) if held[0] == 'integrator' else (0.0, 0.0)
                 job, label = (support, key, axis, dict(end=end)), self._label(key, axis, end)
-                if exact is None:
-                    exact = self._screen(schedule, job, label, window)
-                schedule.offer(job, prefix, label, exact)
+                verdict = self._screen(schedule, job, label) if exact is None else None
+                if verdict == 'decided':
+                    exact = (0.0, 0.0)
+                schedule.offer(job, prefix, label, exact, screened=verdict == 'integrator')
         except Exception as error:
             schedule._stop('schedule error', _text(error))
         if schedule.stopped is not None:
-            self._screen_cache[0] = None    # a stopped schedule is offered nothing more
-        screen = self.report['screen']
-        screen['seconds'] += window[0]
-        screen['saved'] += window[1]
-        if not screen['off'] and screen['screened'] >= 512 and screen['seconds'] >= screen['saved']:
-            screen['off'] = True    # cumulative screening cost exceeded worker seconds saved after warm-up
-            self._screen_cache[0] = None    # nothing is screened again this pass
-
-    def _screen(self, schedule, job, label, window):
-        """W-2s: (0.0, 0.0) when the parent's exact proofs decide a wall a batch would carry, else None.
+            D.WallParallelSession.clear_screen(self._screen_cache)
+    def _screen(self, schedule, job, label):
+        """Screen only classes for which the lookahead proof pays.
 
         The parent proves it again at the wall's place, so an undecided wall pays the screen twice.
         """
         screen = self.report['screen']
         found = schedule._estimate(label)
-        if screen['off'] or found is None or found[0] <= 0 or not self._shippable(job):
+        if found is None or found[0] <= 0 or not self._shippable(job):
             return None    # no estimate, no screen: such a wall stays with the parent
+        stats = self._class_screen.get(label)
+        if stats is None:
+            stats = self._class_screen[label] = [0, 0.0]
+        if stats[0] >= 512 and stats[1] <= 0:
+            return None
         parent, policy = self.parent, self.parent.policy
         begun = perf_counter()
         if self.width is None:
@@ -1905,16 +1912,21 @@ class _RollingWalls(_Rolling):
         cache = self._screen_cache
         same = cache[0] is not None and cache[0][0] is job[0]       # a boolean: no entry is held across the call
         outcome = D.WallParallelSession._screen(None, job[0], None, request,
-            scratch_bytes=policy.screen_bytes, scratch_units=policy.screen_units, _cache=cache)
+            scratch_bytes=policy.screen_bytes, scratch_units=policy.screen_units, _cache=cache, _width=self.width)
         # A support counts when its entry is made, not at each retry of one that could not be read yet.
         screen['supports'] += not same and cache[0] is not None and cache[0][0] is job[0]
-        window[0] += perf_counter()-begun
+        elapsed = perf_counter()-begun
+        screen['seconds'] += elapsed
         screen['screened'] += 1
-        if outcome != 'decided':
-            return None
-        screen['decided'] += 1
-        window[1] += schedule.target if found is None else found[0]*schedule.scale
-        return 0.0, 0.0
+        saved = found[0]*schedule.scale if outcome == 'decided' else 0.0
+        screen['decided'] += outcome == 'decided'
+        screen['saved'] += saved
+        stats[0] += 1
+        stats[1] += saved-elapsed
+        if stats[0] >= 512 and stats[1] <= 0:
+            screen['off'] = True    # at least one class has stopped screening
+            D.WallParallelSession.clear_screen(cache)
+        return outcome
 
     def prepare(self, jobs):
         """The router enters a window: its clean timings are observed as one bounded set."""
@@ -1965,7 +1977,7 @@ class _RollingWalls(_Rolling):
                            or 'exact_zero_wall_measure' in measured), seconds)
             except Exception as error:
                 self.schedule._stop('schedule error', _text(error))
-                self._screen_cache[0] = None    # a stopped schedule is offered nothing more
+                D.WallParallelSession.clear_screen(self._screen_cache)
 
     def close_batch(self):
         """The router leaves a window: fold its clean observations. Workers keep running."""
@@ -1987,7 +1999,8 @@ class _RollingWalls(_Rolling):
             del report['notes'][:-PF.MAX_DECISIONS]
 
     def close(self):
-        self._screen_cache[0] = None    # the screened support's decode ends with the pass
+        self._pull = None
+        D.WallParallelSession.clear_screen(self._screen_cache)
         self.close_batch()
         super().close()
 

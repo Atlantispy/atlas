@@ -4091,8 +4091,9 @@ class _WallBoxOwner:
     MAX_BYTES = 2 << 20
     HEADROOM_BYTES = 8 << 20
 
-    def __init__(self, budget):
+    def __init__(self, budget, *, headroom_bytes=HEADROOM_BYTES):
         self._budget = V.select_budget(budget)
+        self._headroom_bytes = headroom_bytes
         self._stack = ExitStack()
         self._support_key = None
         self._boxes = {}
@@ -4118,7 +4119,7 @@ class _WallBoxOwner:
         if key != self._support_key:
             self._reset()
             self._support_key = key
-        elif self._retained_bytes and getattr(self._budget, 'available_bytes', 0) < self.HEADROOM_BYTES:
+        elif self._retained_bytes and getattr(self._budget, 'available_bytes', 0) < self._headroom_bytes:
             # Shed optional bytes immediately when shared headroom drops so mandatory work is never starved.
             self._reset()
             self._support_key = key
@@ -4127,7 +4128,7 @@ class _WallBoxOwner:
     def _admit(self, size):
         if (self._budget is None
                 or size > self.MAX_BYTES - self._retained_bytes
-                or getattr(self._budget, 'available_bytes', 0) < size + self.HEADROOM_BYTES):
+                or getattr(self._budget, 'available_bytes', 0) < size + self._headroom_bytes):
             return False
         with ExitStack() as admission:
             if admission.enter_context(
@@ -4292,7 +4293,8 @@ def _wall_outer_zero_measure(record, component, layer, face, duration, arena, *,
 def _enclose_component_wall_resolved(support_id, record, component, layer, cell, logical_cell_id, axis, end, *,
                                    max_width_m3, max_leaves, budget, moment_polynomials=(),
                                    max_moment_widths=(), endpoint=None, normal_polynomial=None,
-                                   moments_only=False, _funded=None, _screen_only=False, _box_owner=None):
+                                   moments_only=False, _funded=None, _screen_only=False, _box_owner=None,
+                                   _motion=None):
     static = 'current_geometry_id' in record
     if _GEOMETRY_PROGRESS is not None:
         _GEOMETRY_PROGRESS.start('wall', support_id, logical_cell_id, (axis, end))
@@ -4302,8 +4304,9 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
     polynomials, widths = _query_inputs(layer, cell, max_width_m3, max_leaves, moment_polynomials, max_moment_widths)
     if type(axis) is not int or axis not in (0, 1, 2) or type(end) is not int or end not in (0, 1):
         raise V.VolumeError('explicit Cartesian face axis/end required')
-    omega = _load_vec(record['material_angular_velocity_rad_s'])
-    face, duration = W._face(cell, axis, end), W._decode(record['duration_s'])
+    omega, duration = ((_load_vec(record['material_angular_velocity_rad_s']), W._decode(record['duration_s']))
+                       if _motion is None else _motion)
+    face = W._face(cell, axis, end)
     if endpoint not in (None, 'start', 'end'):
         raise V.VolumeError('component moment endpoint must be start or end')
     if moments_only and (endpoint is None or not polynomials or normal is not None):
@@ -4328,7 +4331,7 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
             # leaves the existing numerical integrators and limits unchanged.
             zero_wall = _wall_outer_zero_measure(
                 record, component, layer, face, duration, arena,
-                _box_owner=None if _screen_only else _box_owner, wall_cache=wall_cache,
+                _box_owner=_box_owner, wall_cache=wall_cache,
                 support_id=support_id, logical_cell_id=logical_cell_id)
         eligible = endpoint is None and normal is None and not polynomials and not moments_only
         if _screen_only and (not eligible or not zero_flux and zero_wall is None):

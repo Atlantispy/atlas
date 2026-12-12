@@ -316,16 +316,23 @@ class Schedule:
         # Requests the parent ran itself, with their seconds, by the reason that stood when it took each one.
         self.parent_reasons, self._standing, self._why = {}, None, None
 
-    def offer(self, job, prefix, label, exact=None):
+    def offer(self, job, prefix, label, exact=None, *, screened=False):
         """One upcoming request, in router order.
 
         ``prefix`` is the parent's typical exact-prefix seconds for it,
         ``label`` its class and ``exact`` the (expected, high) seconds of an
-        identical earlier request, if one is known.
+        identical earlier request, if one is known. A screened integrator uses
+        the class's conditional body time and continues to learn its scale.
         """
         found = exact if exact is not None else self._estimate(label)
         sight = 0.0 if found is None else found[0]
-        self.ahead.append([job, prefix, None, label, exact, sight, False])
+        if screened:
+            share = self._share(label)
+            if share:
+                sight /= share
+            if self._again is not None and self._again[5] is not None and sight >= self.target:
+                self._again = None
+        self.ahead.append([job, prefix, None, label, exact, sight, False, screened])
         self._sight += sight
         if self._tail_sight is not None:
             self._tail_sight += sight
@@ -446,7 +453,7 @@ class Schedule:
         """The parent is about to run a request that was never offered: nothing is learned of it."""
         self._head, self._why = None, 'never offered'
 
-    def ran(self, seconds):
+    def ran(self, seconds, *, integrator=None):
         """The parent itself ran the request it last reached, which no batch held.
 
         Every stretch of the target seconds that it runs so is rated as a
@@ -483,9 +490,12 @@ class Schedule:
         found = self._estimate(entry[3])
         if found is None or found[0] <= 0:
             return
+        share = self._share(entry[3]) if self.family == 'wall' else None
+        if integrator is False and share is not None and share < 0.75 and not entry[7]:
+            return
         held = self._stretch
         held[0] += max(0.0, seconds-entry[1])
-        held[1] += found[0]
+        held[1] += found[0]/share if entry[7] and share else found[0]
         if held[1] >= self.target or (paused_stretch and max(held[1], held[1]*self.scale) >= RATED*self.target):
             ratio = (HANDBACK_MAX_SCALE if self._cutoff() is not None and held[0] >= HANDBACK_MAX_SCALE*held[1]
                      else held[0]/held[1])
@@ -534,12 +544,16 @@ class Schedule:
             if found is None:
                 return None
             plain = 0.0 if given else found[0]
+            if entry[7]:
+                share = self._share(entry[3])
+                if share:
+                    plain /= share
             exact = found[0] if given else 0.0
             pref, high = entry[1], found[1]
         else:
             plain, exact, pref, high = base[:4]
         expected = exact if given else plain*self.scale
-        s = (1.0 if expected > 0 else 0.0) if given else self._share(entry[3])
+        s = (1.0 if expected > 0 else 0.0) if given or entry[7] else self._share(entry[3])
         adopted_pref = 0.0 if s is None else s*pref
         shortcut_pref = 0.0 if s is None else (1.0-s)*pref
         avoided = 0.0 if expected <= 0 else (
@@ -570,11 +584,16 @@ class Schedule:
     def _rescale(self):
         figure = self._times.figure((self.family, 'worker', 'slowdown'))
         minimum, maximum = SCALE if self._cutoff() is None else (HANDBACK_MIN_SCALE, HANDBACK_MAX_SCALE)
+        if self.family == 'wall':
+            minimum = HANDBACK_MIN_SCALE
         self.scale = 1.0 if figure is None else min(maximum, max(minimum, figure))
 
     def _on_wait(self):
         if self._fill is not None:
-            self._guard(self._fill)
+            if self.family == 'wall':
+                self._fill()    # advances the physical router; its input and resource errors must propagate
+            else:
+                self._guard(self._fill)
         self.advance()
 
     def advance(self):
@@ -1097,7 +1116,7 @@ class Schedule:
                 if short is None or value > short[0]:
                     short = value, count, cost
                 continue
-            if not wait:
+            if not wait and (self.family != 'wall' or first-finish >= 0.25*cost):
                 rated.append((value, span, finish, last))
             if best is None or value > best[0]:
                 best = value, span, finish, last
@@ -1293,7 +1312,8 @@ class Schedule:
             drain = min(self.limit, max(1, self.limit//8), max(1, total_left//4))
             answers = max(1, total_left-drain+1) if total_left else 0
         # Only a declined timed hand-back plan wakes on the parent's own costly work.
-        self._again = self.position+step, offered, running, len(batches), answers, 0.0 if timed and declined else None
+        wake_on_work = declined and (timed or self.family == 'wall')
+        self._again = self.position+step, offered, running, len(batches), answers, 0.0 if wake_on_work else None
 
     def _stop(self, reason, detail):
         if self.stopped is None:

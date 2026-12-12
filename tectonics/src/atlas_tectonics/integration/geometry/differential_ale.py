@@ -502,7 +502,7 @@ def _wall_event_batch(events, controller):
     return batch
 
 
-def _wall_windows(events, controller):
+def _wall_windows(events, controller, wait_timing=None):
     """Wall event windows in the physical visit order, for the router to walk.
 
     A rolling controller is shown a bounded number of later windows before
@@ -517,21 +517,49 @@ def _wall_windows(events, controller):
     capacity = max_window*getattr(controller, 'ahead', 1)
     buffered = 0
     waiting = deque()
-    while True:
+    exhausted = False
+
+    def fill(force=False):
+        nonlocal buffered, exhausted
         # Always the window the router needs next; more only while the controller asks.
-        while not waiting or offer is not None and buffered+max_window <= capacity and controller.hungry():
+        while not exhausted and ((force and not waiting) or
+                (offer is not None and buffered+max_window <= capacity and controller.hungry())):
             batch = _wall_event_batch(events, controller)
             if not batch:
+                exhausted = True
                 break
             waiting.append(batch)
             buffered += len(batch)
             if offer is not None:
                 offer(batch)
-        if not waiting:
-            return
-        batch = waiting.popleft()
-        buffered -= len(batch)
-        yield batch
+            if 'error' in batch[-1]:
+                exhausted = True
+            if not force:
+                break  # A worker may have finished: return to the claim after one window.
+
+    rolling = hasattr(controller, '_pull')
+    if rolling:
+        if wait_timing is None:
+            controller._pull = fill
+        else:
+            def timed_fill():
+                begun = perf_counter()
+                try:
+                    fill()
+                finally:
+                    wait_timing[0] += perf_counter()-begun
+            controller._pull = timed_fill
+    try:
+        while True:
+            fill(force=True)
+            if not waiting:
+                return
+            batch = waiting.popleft()
+            buffered -= len(batch)
+            yield batch
+    finally:
+        if rolling:
+            controller._pull = None
 
 
 def _route_exterior_surfaces(components, component_keys, boxes, native_at, excluded_at, boundaries,
@@ -561,14 +589,14 @@ def _route_exterior_surfaces(components, component_keys, boxes, native_at, exclu
     wall_batches = S.open_wall_batches(_observer, components, boxes)
     wall_cache = _wall_cache(budget)
     events = _exterior_wall_events(components, component_keys, boxes, native_at, excluded_at, boundaries, wall_cache)
-    # Report only: where the wall pass spends the time that is not inside a wall measure. `events` is
-    # the metadata generator alone; `windows` also holds the controller's lookahead offers, so the
-    # schedule's share is windows minus events, plus the controller calls timed below.
+    # Lookahead during a wall claim belongs to events and scheduling. Exclude it from
+    # both the reported measure and the controller's learned cost for that wall.
     report = getattr(_observer, 'part', None)
     scheduled = 0.0
     if report is not None:
         events = _Advancing(events)
-    windows = _wall_windows(events, wall_batches)
+    wait_timing = None if _observer is None else [0.0]
+    windows = _wall_windows(events, wall_batches, wait_timing)
     if report is not None:
         windows = _Advancing(windows)
     try:
@@ -599,9 +627,10 @@ def _route_exterior_surfaces(components, component_keys, boxes, native_at, exclu
                     wall_batches.begin_wall()
                     scheduled += perf_counter()-begun
                 begun = None if _observer is None else perf_counter()
+                wait_before = wait_timing[0] if wait_timing is not None else 0.0
                 ident, measured = wall(support, key, axis, end)
                 if _observer is not None:
-                    seconds = perf_counter()-begun
+                    seconds = perf_counter()-begun-(wait_timing[0]-wait_before)
                     _observer.wall(measured, seconds)
                     if wall_batches is not None:
                         begun = perf_counter()
@@ -634,7 +663,7 @@ def _route_exterior_surfaces(components, component_keys, boxes, native_at, exclu
                     scheduled += perf_counter()-begun
                 if report is not None:
                     report('fixed-walls:events', events.seconds)
-                    report('fixed-walls:schedule', scheduled+windows.seconds-events.seconds)
+                    report('fixed-walls:schedule', scheduled+windows.seconds+wait_timing[0]-events.seconds)
         except BaseException:
             _forget(wall_cache)     # a cleanup that fails after the walls: its frames must not keep the funded facts
             raise

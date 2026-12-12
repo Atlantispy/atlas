@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev274 - 2026-12-12
+
+- Improve fixed-wall scheduling during differential geometry (#115, W5-3c).
+  The planner uses a confirmed integrator's conditional cost, keeps screening profitable wall classes
+  and reuses one support's geometry within the existing scratch budget. During a worker wait the
+  planner offers at most one further window per callback. Wall measurements exclude time spent
+  preparing that window. The raw event buffer retains its existing limit.
+- Bump `atlas-tectonics` to `0.1.0.dev274` and its pinned `atlas-shared[storage]` dependency to `0.1.36`.
+- Update the copied-save recovery record (#126) with the named-step candidate run and the
+  inferred-step completion on published code.
+
 ## 0.1.0.dev273 - 2026-12-12
 
 - Bump `atlas-tectonics` to `0.1.0.dev273` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).

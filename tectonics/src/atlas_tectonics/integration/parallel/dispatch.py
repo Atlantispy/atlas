@@ -22,7 +22,7 @@ charged for the batch from its launch until its last member is adopted or
 dropped; a member is adopted only after its worker has exited.
 SPDX-License-Identifier: AGPL-3.0-only
 """
-from collections import deque
+from collections import deque, namedtuple
 from concurrent.futures import ThreadPoolExecutor
 import gc
 import hashlib
@@ -1491,6 +1491,9 @@ class InterfaceParallelSession:
             self.plan['cleanup'] = failure
 
 
+_WallScreenGeometry = namedtuple('_WallScreenGeometry', 'budget layer cell owner motion')
+
+
 class WallParallelSession(InterfaceParallelSession):
     """Same owned workers and stop/adoption guards for rigid fixed-wall flux.
 
@@ -1501,7 +1504,13 @@ class WallParallelSession(InterfaceParallelSession):
     """
     _make_request = staticmethod(_wall_request)
 
-    def _screen(self, support, other, request, *, scratch_bytes, scratch_units, _cache=None):
+    @staticmethod
+    def clear_screen(cache):
+        held, cache[0] = cache[0], None
+        if held is not None and held[4] is not None:
+            held[4].owner.close()
+
+    def _screen(self, support, other, request, *, scratch_bytes, scratch_units, _cache=None, _width=None):
         """The wall screen on the scratch budget alone: 'integrator', 'decided' or 'refused'.
 
         The lookahead screens a support's walls one after another. The inherited screen issued the parent's
@@ -1515,29 +1524,41 @@ class WallParallelSession(InterfaceParallelSession):
                 scratch_bytes=scratch_bytes, scratch_units=scratch_units)
         try:
             held = None if _cache is None else _cache[0]
-            if held is not None and held[0] is not support:
-                held = _cache[0] = None     # the last support's decode ends before the next begins
             token = support.support_id, scratch_bytes, scratch_units
-            if held is not None and held[1] != token:
-                held = _cache[0] = None
+            if held is not None and (held[0] is not support or held[1] != token):
+                WallParallelSession.clear_screen(_cache)
+                held = None
             if held is None:
                 kept, size = _screen_decode(support, scratch_bytes)
                 if size < 0:
                     return 'refused'        # no room to read it now: asked again at its next wall
-                held = support, token, kept, size
+                held = [support, token, kept, size, None]
                 if _cache is not None:
                     _cache[0] = held        # the handle is held with its identity: no other can take its place
-            kept, size = held[2:]
+            kept, size = held[2:4]
             if kept is None:
                 return 'refused'
-            scratch = R.WorkBudget(scratch_bytes, max_predicate_work_units=scratch_units)
+            prepared = held[4]
+            scratch = (R.WorkBudget(scratch_bytes, max_predicate_work_units=scratch_units)
+                       if prepared is None else prepared.budget)
             # The admission of the inherited screen's scratch handle.
             with scratch.reserve(8192+size, category='differential-geometry-retained'):
-                record, component, layer, cell = G._unpack_support_component(kept, request['logical_cell_id'], scratch)
+                key = request['logical_cell_id']
+                if prepared is None:
+                    record, component, layer, cell = G._unpack_support_component(kept, key, scratch)
+                    owner = G._WallBoxOwner(scratch, headroom_bytes=scratch.available_bytes//2)
+                    motion = G._load_vec(record['material_angular_velocity_rad_s']), G.W._decode(record['duration_s'])
+                    held[4] = _WallScreenGeometry(scratch, layer, cell, owner, motion)
+                else:
+                    _, layer, cell, owner, motion = prepared
+                    record, cells = kept
+                    component = cells.get(key)
                 found = G._enclose_component_wall_resolved(
                     support.support_id, record, component, layer, cell, request['logical_cell_id'],
-                    request['axis'], request['end'], max_width_m3=G.W._decode(request['max_width_m3']),
-                    max_leaves=request['max_leaves'], budget=scratch, _screen_only=True)
+                    request['axis'], request['end'],
+                    max_width_m3=G.W._decode(request['max_width_m3']) if _width is None else _width,
+                    max_leaves=request['max_leaves'], budget=scratch, _screen_only=True, _box_owner=owner,
+                    _motion=motion)
             return 'integrator' if found is None else 'decided'
         except (ValueError, TypeError, RuntimeError, OverflowError):
             return 'refused'
