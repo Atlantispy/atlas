@@ -3,6 +3,10 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev303 - 2026-12-12
+
+- Clarify which desktop files come from Git and link the separate Windows pilot installation guide (#73).
+
 ## 0.1.0.dev302 - 2026-12-12
 
 - Desktop builds now select tracked tools, cases and requirements alongside the packages, excluding
