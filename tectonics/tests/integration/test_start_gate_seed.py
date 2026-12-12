@@ -504,6 +504,18 @@ class StartGateSeedInProcessTests(_SeedGateTestCase):
                 with self.assertRaisesRegex(SG.StartGateRefused, 'must be a dict'):
                     SG.child_admit(bad_text, gate, flags=good_flags)
 
+    def test_overlap_reader_checks_supplied_json_pin(self):
+        raw = b'{"interval": 1}\n'
+        digest = hashlib.sha256(raw).hexdigest()
+        expected = ({"interval": 1}, digest)
+        with tempfile.TemporaryDirectory() as directory:
+            record = Path(directory) / 'receipt.json'
+            record.write_bytes(raw)
+            self.assertEqual(OR.read_json(record), expected)
+            self.assertEqual(OR.read_json(record, pin=digest), expected)
+            with self.assertRaisesRegex(OG.GateRefused, 'SHA-256'):
+                OR.read_json(record, pin='0' * 64)
+
     def test_overlap_reader_keeps_reader_overlap_gate_as_sole_atlas_import(self):
         overlap_path = Path(OR.__file__).resolve()
         tree = ast.parse(overlap_path.read_text(encoding='utf-8'))

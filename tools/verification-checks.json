@@ -23,7 +23,10 @@
       },
       "on_failure": "Raise GateRefused before using the JSON record.",
       "affected_by": ["reader byte selection", "receipt pin semantics"],
-      "evidence": ["https://github.com/Atlantispy/atlas/issues/71#issuecomment-7656513171"]
+      "evidence": [
+        "https://github.com/Atlantispy/atlas/issues/71#issuecomment-7656513171",
+        "tectonics/tests/integration/test_start_gate_seed.py::StartGateSeedInProcessTests::test_overlap_reader_checks_supplied_json_pin"
+      ]
     },
     {
       "id": "atlas.geometry.fixed-wall-lookahead",
