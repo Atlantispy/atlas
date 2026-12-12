@@ -65,32 +65,31 @@ Retain the file and its digest to identify these inputs later. The launched runt
 
 A diagnostic chain save (`tools/runs/iv1_chain.py`) can be copied to another folder and resumed there with
 `tools/runs/chain_restart.py`, which rebases the save's recorded paths (#126). The save carries its own interpreter
-with every package it imports, the Atlas package, the profile, the issue record, the store, the completed queries
-and saved heat, and the journals. A resume opens the following from outside the save; each is named by absolute
-path in the chain configuration and pinned there by SHA-256, so a recipient needs the same bytes at a path the
-configuration names.
+with its installed packages, the profile, issue record, store, completed queries, saved heat and journals.
+The traced Root-to-IV1 driver used the following inputs outside the save. The configuration pins the three
+scripts by SHA-256. It specifies the layout interpreter by path and passes the configured arguments to it.
 
 | Outside input | Configuration key | Used for |
 | --- | --- | --- |
-| Delivery materialiser script | `delivery.materialiser.path` | read once to confirm its digest |
-| CHECK3 reader script | `check3.reader.path` | read to confirm its digest |
+| Delivery materialiser script | `delivery.materialiser.path` | authenticated and used to compute the delivery inventory |
+| CHECK3 reader script | `check3.reader.path` | authenticated and used when the driver processes CHECK3 evidence |
 | Layout checking script | `layout_check.script.path` | confirmed, then run |
 | Interpreter for the layout tool, and the payload it inspects | `layout_check.python`, `layout_check.args` | started as a child process |
 
 The person resuming also needs a Python 3.12 to start the chain driver, and a checkout that provides
 `tools/runs/chain_restart.py`.
 
-Not needed from the sender: the issue record at its original path (the save's copy is used), the grid path it
-cites, and the evidence and provenance paths recorded inside the issue record. The producer, reader and
-finalise steps open no file outside the save apart from the following, which the run creates when absent:
+On the moved copy, the driver used the saved issue record. It did not open the original record, its cited grid
+path or its 19 evidence and provenance paths. The traced IV1 reader and finaliser recorded no outside file
+access. The warm producer restart recorded two kinds of access outside the save:
 
-- compiled-code caches under the user's local application-data folder (`atlas/`), so the first resumed step on a
-  new machine compiles them again; the `caches` settings can place them elsewhere;
+- compiled-code caches under the user's local application-data folder (`atlas/`); these can be rebuilt when
+  absent or redirected with the `caches` settings;
 - temporary files in the system temporary folder.
 
-Traced on one Windows host at `0.1.0.dev282` to `0.1.0.dev284` with the save moved to another folder. A different
-machine, drive or user account has not been tried, and nothing yet reports a missing outside input before the run
-reaches it.
+These observations cover a moved-folder driver trace on dev281 and individual step traces on dev282 and
+dev284 on one Windows host. Adoption, a cold producer and the layout tool's internal file access were outside
+the trace. Producer worker hook coverage was unconfirmed. A different machine, drive or account remains untested.
 
 ## When the full gate is still required
 
