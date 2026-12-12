@@ -25,6 +25,7 @@ omitted it sets no environment variable. `python -B tools/atlas.py --help` lists
 | `check before-commit`, `check public-paths`, `check ruff` | `tools/check_before_commit.py`, `tools/check_public_paths.py`, `tools/check_introduced_ruff.py` (`-I`) |
 | `check environment`, `check candidate` | `check_tectonics_environment.main`, `verify_candidate.main`, in this process, so they inherit `atlas.py`'s own flags: run `check environment` as `python -I -B tools/atlas.py check environment`. Their direct script entry points are retired and exit 2 |
 | `report profile` (alias `profile`), `report read`, `report view` | The profile views; `tectonics/tools/report/{read,view}_tectonics.py` |
+| `report interval export`, `report interval read` | A small summary of a finished interval that can be sent to someone and read with no engine copy, store or other file; `tectonics/tools/report/interval_result.py`. Reading checks the file's schema and its own digest only. |
 | `develop` | `tools/develop.py` (`-I`) |
 
 The run queue classifies `atlas.py check verify|tests|candidate` exactly as the direct tools.

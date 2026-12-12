@@ -10,6 +10,8 @@ For worker admission, read the machine limits before selecting a width. Use the 
 
 - The MI kernel and compact restart codec use [native_library](../tectonics/src/atlas_tectonics/_private/codecs/compact_restart_patch.py) to locate installed native files. Each loader owns its digest and ABI requirements. The compact route requires the private WP10 binary and notices at build time.
 
+- A finished interval's end state is read for display through [interval_result.export](../tectonics/tools/report/interval_result.py): it opens the store folder with the read-only store facade and reuses the W12 bridge's path and JSON handling. Add fields there, not a second reader.
+
 - The restart reader checks caller-supplied receipt and record pins in [overlap_reader.read_json](../tectonics/src/atlas_tectonics/_private/integration/geometry/overlap_reader.py), using the digest calculated as part of the read.
 
 - The [fresh interval driver](../tectonics/src/atlas_tectonics/_private/integration/fresh_interval_driver.py) passes its machine reading, policy and stage to `launch_width`.

@@ -36,6 +36,7 @@ SCRIPTS = {
     "report": {
         "read": ("tectonics/tools/report/read_tectonics.py", ("-B",)),
         "view": ("tectonics/tools/report/view_tectonics.py", ("-B",)),
+        "interval": ("tectonics/tools/report/interval_result.py", ("-B",)),
     },
 }
 # Tools run in this process, given the target's own arguments.

@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev292 - 2026-12-12
+
+- Add `report interval`: export a small read-only summary of a finished interval from its store folder, and
+  read a summary someone sent (#126). The file carries no engine, store, heat or query record; its schema string
+  decides whether it can be read and the exporter version in it is provenance only. Opening a result in the desktop
+  application and continuing a run from a received result are not part of this.
+
 ## 0.1.0.dev291 - 2026-12-12
 
 - Fix desktop reuse of a prepared Python runtime (#73). Generated wheel RECORD files remain in the delivered build manifest and are excluded from the copied-input totals used by the Python receipt.
