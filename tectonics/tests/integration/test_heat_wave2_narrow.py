@@ -1,5 +1,5 @@
 """#68 Wave 2 2A-narrow: replayed aggregate contributions, the small-cell rule's GMP rounding, dec's exponent search."""
-from decimal import Context, Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP, localcontext
+from decimal import Context, Decimal, ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, localcontext
 from fractions import Fraction as Q
 import random
 import unittest
@@ -56,6 +56,92 @@ class ReplayedContributions(unittest.TestCase):
         self.assertEqual(_assemble(_rows(G), owned=True), _assemble(iter(_rows(G)), owned=False))
         self.assertEqual(_assemble(_rows(G), owned=True, collect=False),
                          _assemble(_rows(G), owned=False, collect=False))
+
+
+    def test_aggregates_equal_the_running_sums(self):
+        # W5-7: terms are held and added as a tree; every operator and wall word equals the face-by-face running sum,
+        # for exact and interval terms of both signs, both rational types and a boundary that is not nought
+        rng, m, narrow = random.Random(7), G.mpq, Q(1, 10**200)
+        boundary = {'b0': ('temperature', 300), 'b1': ('temperature', -7), 'b2': ('temperature', 0)}
+        rows, op, wall = [], {}, [[Q(0), Q(0)] for _ in range(3)]
+        for n in range(120):
+            owners = rng.choice(([(0, 1), (1, -1)], [(1, 1), (2, -1)], [(2, 1), (0, -1)], [(1, 1)]))
+            keys = [('cell', owner) for owner, _ in owners]+[('wall', rng.choice(sorted(boundary)))]
+            bounds = {}
+            for key in keys:
+                lo = Q(rng.randrange(-10**9, 10**9), rng.randrange(1, 10**9)) if rng.random() < .9 else Q(0)
+                hi = lo+narrow if lo and rng.random() < .4 else lo
+                bounds[key] = (m(lo), m(hi)) if rng.random() < .7 else [lo, hi]
+                for owner, sign in owners:
+                    scale = sign if key[0] == 'cell' else sign*boundary[key[1]][1]
+                    total = op.setdefault((owner, key[1]), [Q(0), Q(0)]) if key[0] == 'cell' else wall[owner]
+                    low, high = sorted((lo*scale, hi*scale))
+                    total[0] += low
+                    total[1] += high
+            rows.append(dict(face_id='f%03d' % n, owners=owners, ordered_keys=keys, bounds=bounds))
+        self.assertTrue(any(lo != hi for lo, hi in op.values()) and any(lo != hi for lo, hi in wall))
+        # each aggregate's exact bounds in the order they are rounded: operator by owner then column, then walls
+        exact = ([(m(lo), m(hi)) for _, (lo, hi) in sorted(op.items()) if lo or hi]
+                 +[(m(lo), m(hi)) for lo, hi in wall])
+        for owned in (True, False):
+            with mock.patch.object(A, '_rounded', wraps=A._rounded) as rounded:
+                system = A._assemble(rows if owned else iter(rows), 3, boundary, witness={'w': 1}, cancel=None, gmp=G,
+                                     collect=True, owned=owned)
+            # the exact bounds, before rounding hides a narrow interval's ends
+            self.assertEqual(exact, [tuple(call.args[0]) for call in rounded.call_args_list if not call.args[1]])
+            with localcontext(Context(prec=80, rounding=ROUND_HALF_EVEN)):
+                self.assertEqual({(i, j): w.as_tuple() for i, row in enumerate(system.operator) for j, w in row},
+                                 {key: A._rounded((m(lo), m(hi)), '', G).as_tuple()
+                                  for key, (lo, hi) in op.items() if lo or hi})
+                self.assertEqual([w.as_tuple() for w in system.wall],
+                                 [A._rounded((m(lo), m(hi)), '', G).as_tuple() for lo, hi in wall])
+
+    def test_rounding_tie_shortcut_decides_as_the_full_check(self):
+        # W5-7 part 4: an interval whose ends both have denominators too large to be a tie skips the midpoints;
+        # every outcome equals the full check, at ties on either end, just inside them, and at a change of exponent
+        def full(bounds):
+            lo, hi = bounds
+            lower, upper = K.dec(lo, _gmp=G), K.dec(hi, _gmp=G)
+            if lower != upper:
+                return 'differs'
+            if lo == hi:
+                return lower.as_tuple()
+            if not lower:
+                return 'zero'
+            for neighbour in (lower.next_minus(), lower.next_plus()):
+                if lo <= (B._q(lower, G)+B._q(neighbour, G))/2 <= hi:
+                    return 'tie'
+            return lower.as_tuple()
+
+        def new(bounds):
+            outcomes = []
+            for rounded in (A._rounded, B._rounded):        # the two assemblies share the shortcut
+                try:
+                    outcomes.append(rounded(bounds, '', G).as_tuple())
+                except B.UnresolvedRounding as error:
+                    text = str(error)
+                    outcomes.append('tie' if 'tie' in text else 'zero' if 'zero' in text else 'differs')
+            self.assertEqual(outcomes[0], outcomes[1])
+            return outcomes[0]
+
+        rng, m, cases, skipped = random.Random(11), G.mpq, [], 0
+        for prec in (80, 7, 2):
+            with localcontext(Context(prec=prec, rounding=ROUND_HALF_EVEN)):
+                for _ in range(400):
+                    centre = Decimal(rng.choice((1, -1))*rng.choice((10**(prec-1), 10**prec-1, rng.randrange(10**(prec-1), 10**prec)))
+                                     ).scaleb(rng.randrange(-prec-5, 6))
+                    c, below, above = (B._q(d, G) for d in (centre, centre.next_minus(), centre.next_plus()))
+                    wide = m(1, rng.randrange(3, 10**9)*10**(2*prec+12)+1)      # a step far inside the half ulp
+                    for lo, hi in (((c+below)/2, c), (c, (c+above)/2), ((c+below)/2+wide, (c+above)/2-wide),
+                                   ((c+below)/2+wide, (c+above)/2), ((c+below)/2, (c+above)/2-wide),
+                                   (c-wide, c+wide), (c-wide, c), ((c+below)/2-wide, c), (c, (c+above)/2+wide)):
+                        cases.append((prec, lo, hi))
+                        self.assertEqual(new((lo, hi)), full((lo, hi)), (prec, centre, lo, hi))
+                        skipped += min(lo.denominator, hi.denominator) > 2*10**(3*prec+12)
+        self.assertGreater(skipped, 1000)
+        with localcontext(Context(prec=7, rounding=ROUND_DOWN)):   # not to nearest: a tie can lie strictly inside
+            tie, wide = m(12345675, 10**7), m(1, 10**40+7)
+            self.assertEqual((new((tie-wide, tie+wide)), full((tie-wide, tie+wide))), ('tie', 'tie'))
 
 
 def _tuples(system):

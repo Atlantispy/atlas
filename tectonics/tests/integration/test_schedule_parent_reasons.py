@@ -828,6 +828,12 @@ class ColdPlannerTests(unittest.TestCase):
         )
         sched_wall.offer('w0', 0.4, 'wall-cls')
         self.assertAlmostEqual(sched_wall._price_member(sched_wall.ahead[0])[5], 2.0)
+        sched_wall.offer('w1', 0.4, 'wall-cls', screened=True)
+        entry = sched_wall.ahead[-1]
+        priced = sched_wall._price_member(entry)
+        self.assertIsNone(entry[4])    # still calibrates against the class
+        self.assertEqual((entry[5], priced[4], priced[5], priced[7]), (2.0, 2.0, 2.0, 0.0))
+        self.assertEqual(sched_wall._price_member(entry, priced), priced)
 
     def test_hungry_tail_sight_forward_span_packing_and_micro_batch_deferral(self):
         # 1. hungry() keeps filling when tail behind last held batch has < target sight.
