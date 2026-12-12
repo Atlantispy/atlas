@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev273 - 2026-12-12
+
+- Bump `atlas-tectonics` to `0.1.0.dev273` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
+- Heat assembly aggregates added once (`unit_owner_interval_assembly._assemble`, #115 `W5-7`):
+  - Each operator and wall aggregate holds its faces' terms and adds them once as a balanced tree (`tree_sum`; the wall sums through the existing `endpoint_assembly._defer` / `_fold`) instead of a running sum that widens at every face. The terms are exact rationals, so every bound and every rounded word is the same value.
+  - A face owned with sign -1 keeps its own bounds; the sums are subtracted at the end, so no negated copy is made. Zero contributions are skipped before the owner loop.
+  - Measured on one cold IV2 row set (28,214 faces, 1,230 cells; 11,162 retained rows, the rest rebuilt from the retained mesh) through `_assemble` alone, old-new-new-old: 63.1 s and 65.2 s before, 28.8 s and 30.9 s after, with every exact bound and the result identical. This is an isolated timing of one function, not a whole-interval result.
+  - `test_heat_wave2_narrow.py` compares every operator and wall aggregate, exact bounds and rounded words, with face-by-face running sums.
+
 ## 0.1.0.dev272 - 2026-12-12
 
 - Bump `atlas-tectonics` to `0.1.0.dev272` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).

@@ -29,6 +29,7 @@ import sys
 
 from atlas_tectonics._private.integration.heat import endpoint_assembly as B
 from atlas_tectonics._private.integration.heat.rational_decimal_kernel import dec
+from atlas_shared.exact.exact_arithmetic import tree_sum
 
 CertifiedAssembly = B.CertifiedAssembly
 CertifiedFace = B.CertifiedFace
@@ -164,6 +165,24 @@ def _contribution(kind, bounds, sign, exact_boundary, index):
     return B._scale(bounds, sign*exact_boundary[index])
 
 
+def _fold_operator(slot, zero, check):
+    """One operator aggregate from its held terms: [exact +, exact -, lower +, upper +, lower -, upper -], each list
+    added once as a balanced tree. A face owned with sign -1 gives -[lo, hi] = [-hi, -lo], so its lower terms are
+    taken from the upper sum and its upper terms from the lower sum."""
+    def total(terms):
+        return tree_sum(len(terms), terms.__getitem__, zero, check)
+    plus, minus, plus_lo, plus_hi, minus_lo, minus_hi = slot
+    lower = zero if plus is None else total(plus)
+    if minus is not None:
+        lower = lower-total(minus)
+    upper = lower
+    if plus_lo is not None:
+        lower, upper = lower+total(plus_lo), upper+total(plus_hi)
+    if minus_lo is not None:
+        lower, upper = lower-total(minus_hi), upper-total(minus_lo)
+    return lower, upper
+
+
 def _contributions(rows, wanted, exact_boundary, gmp, zero, cancel):
     """The nonzero contributions to the wanted aggregates, in face/key/owner encounter order: rows already passed."""
     found = {}
@@ -202,16 +221,18 @@ def _assemble(rows, cell_count, boundary, *, witness, cancel, gmp, collect, owne
         stamp = _face_settings(context, gmp) if record_pass else None
         reuse_faces = record_pass and _refined is not None and _face_pass[0] == stamp
         zero = (gmp.mpq(0), gmp.mpq(0))
-        op = [{} for _ in range(cell_count)]
-        wall = [zero for _ in range(cell_count)]
-        certified_rows, face_ids, face_order = [], set(), []
+        check = None if cancel is None else (lambda: B._check(cancel))
+        # W5-7: every aggregate's terms are held and added once, as a balanced tree (_fold_operator, B._fold): a
+        # running sum of these wide rationals widens at every step. Exact rationals, so each bound is the same value.
+        op = [{} for _ in range(cell_count)]        # column -> six term lists (_fold_operator)
+        wall = [None for _ in range(cell_count)]    # B._defer terms, once a face contributes
+        certified_rows, face_order = [], []
         contributors = {} if collect and not replay else None
         for row in rows:
             B._check(cancel)
             fid = row['face_id']
             owners = tuple(tuple(owner) for owner in row['owners'])
             keys = tuple(tuple(key) for key in row['ordered_keys'])
-            face_ids.add(fid)
             face_order.append(fid)
             # The private merge preserves every original row absent from used.
             # Previously selected rows always receive the complete check again.
@@ -229,19 +250,33 @@ def _assemble(rows, cell_count, boundary, *, witness, cancel, gmp, collect, owne
                 word = (dec(bounds[0], cancelled=cancel, _gmp=gmp) if reuse_row else
                         _rounded(bounds, face_label, gmp, cancel))
                 weights.append((key, word))
+                lo, hi = bounds
+                if not lo and not hi or kind != 'cell' and not exact_boundary[index]:
+                    continue                            # a zero contribution adds nothing and names no contributor
+                single = lo is hi or lo == hi
                 for owner, sign in owners:
-                    B._check(cancel)
-                    contribution = _contribution(kind, bounds, sign, exact_boundary, index)
                     if kind == 'cell':
-                        if not owned or index in op[owner]:
-                            op[owner][index] = B._add(op[owner].get(index, zero), contribution)
-                        else:
-                            op[owner][index] = contribution
+                        slot = op[owner].get(index)
+                        if slot is None:
+                            slot = op[owner][index] = [None]*6
+                        # the face's own bounds are held, never a negated copy: _fold_operator subtracts the sums
+                        place = (0 if sign == 1 else 1) if single else (2 if sign == 1 else 4)
+                        for at, term in ((place, lo),) if single else ((place, lo), (place+1, hi)):
+                            if slot[at] is None:
+                                slot[at] = [term]
+                            else:
+                                slot[at].append(term)
+                        if contributors is None:
+                            continue
                         label_key = ('operator', owner, index)
                     else:
-                        wall[owner] = B._add(wall[owner], contribution)
                         label_key = ('wall', owner, None)
-                    if contributors is not None and contribution != zero:
+                    contribution = _contribution(kind, bounds, sign, exact_boundary, index)
+                    if kind != 'cell':
+                        if wall[owner] is None:
+                            wall[owner] = [[], None]
+                        B._defer(wall[owner], contribution)
+                    if contributors is not None:
                         contributors.setdefault(label_key, []).append(Contribution(fid, key, sign, contribution))
             certified_rows.append(CertifiedFace(fid, owners, tuple(weights)))
         if record_pass:
@@ -264,15 +299,16 @@ def _assemble(rows, cell_count, boundary, *, witness, cancel, gmp, collect, owne
             entries = []
             for j in sorted(row):
                 B._check(cancel)
-                bounds = row[j]
+                bounds = _fold_operator(row.pop(j), zero[0], check)     # its terms are released as it is added
                 if bounds == zero:
                     continue
                 entries.append((j, rounded_or_issue(bounds, 'operator', i, j)))
             rounded_op.append(tuple(entries))
         rounded_wall = []
-        for i, bounds in enumerate(wall):
+        for i, terms in enumerate(wall):
             B._check(cancel)
-            rounded_wall.append(rounded_or_issue(bounds, 'wall', i))
+            wall[i] = None
+            rounded_wall.append(rounded_or_issue(zero if terms is None else B._fold(terms, zero[0], cancel), 'wall', i))
         if issues:
             if replay:
                 contributors = _contributions(rows, {issue[1:4] for issue in issues}, exact_boundary, gmp, zero, cancel)

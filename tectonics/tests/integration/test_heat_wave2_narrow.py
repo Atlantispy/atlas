@@ -58,6 +58,45 @@ class ReplayedContributions(unittest.TestCase):
                          _assemble(_rows(G), owned=False, collect=False))
 
 
+    def test_aggregates_equal_the_running_sums(self):
+        # W5-7: terms are held and added as a tree; every operator and wall word equals the face-by-face running sum,
+        # for exact and interval terms of both signs, both rational types and a boundary that is not nought
+        rng, m, narrow = random.Random(7), G.mpq, Q(1, 10**200)
+        boundary = {'b0': ('temperature', 300), 'b1': ('temperature', -7), 'b2': ('temperature', 0)}
+        rows, op, wall = [], {}, [[Q(0), Q(0)] for _ in range(3)]
+        for n in range(120):
+            owners = rng.choice(([(0, 1), (1, -1)], [(1, 1), (2, -1)], [(2, 1), (0, -1)], [(1, 1)]))
+            keys = [('cell', owner) for owner, _ in owners]+[('wall', rng.choice(sorted(boundary)))]
+            bounds = {}
+            for key in keys:
+                lo = Q(rng.randrange(-10**9, 10**9), rng.randrange(1, 10**9)) if rng.random() < .9 else Q(0)
+                hi = lo+narrow if lo and rng.random() < .4 else lo
+                bounds[key] = (m(lo), m(hi)) if rng.random() < .7 else [lo, hi]
+                for owner, sign in owners:
+                    scale = sign if key[0] == 'cell' else sign*boundary[key[1]][1]
+                    total = op.setdefault((owner, key[1]), [Q(0), Q(0)]) if key[0] == 'cell' else wall[owner]
+                    low, high = sorted((lo*scale, hi*scale))
+                    total[0] += low
+                    total[1] += high
+            rows.append(dict(face_id='f%03d' % n, owners=owners, ordered_keys=keys, bounds=bounds))
+        self.assertTrue(any(lo != hi for lo, hi in op.values()) and any(lo != hi for lo, hi in wall))
+        # each aggregate's exact bounds in the order they are rounded: operator by owner then column, then walls
+        exact = ([(m(lo), m(hi)) for _, (lo, hi) in sorted(op.items()) if lo or hi]
+                 +[(m(lo), m(hi)) for lo, hi in wall])
+        for owned in (True, False):
+            with mock.patch.object(A, '_rounded', wraps=A._rounded) as rounded:
+                system = A._assemble(rows if owned else iter(rows), 3, boundary, witness={'w': 1}, cancel=None, gmp=G,
+                                     collect=True, owned=owned)
+            # the exact bounds, before rounding hides a narrow interval's ends
+            self.assertEqual(exact, [tuple(call.args[0]) for call in rounded.call_args_list if not call.args[1]])
+            with localcontext(Context(prec=80, rounding=ROUND_HALF_EVEN)):
+                self.assertEqual({(i, j): w.as_tuple() for i, row in enumerate(system.operator) for j, w in row},
+                                 {key: A._rounded((m(lo), m(hi)), '', G).as_tuple()
+                                  for key, (lo, hi) in op.items() if lo or hi})
+                self.assertEqual([w.as_tuple() for w in system.wall],
+                                 [A._rounded((m(lo), m(hi)), '', G).as_tuple() for lo, hi in wall])
+
+
 def _tuples(system):
     """Every rounded word as its Decimal tuple: equal Decimals can differ in exponent."""
     return ([[(j, w.as_tuple()) for j, w in row] for row in system.operator], [w.as_tuple() for w in system.wall],
