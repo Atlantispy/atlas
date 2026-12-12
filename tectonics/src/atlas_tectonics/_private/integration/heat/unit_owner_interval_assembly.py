@@ -93,8 +93,13 @@ def _rounded(bounds, label, gmp, cancel=None):
         return lower
     if not lower:
         raise UnresolvedRounding(label+': non-singleton zero is not an exact-zero proof')
+    neighbours = lower.next_minus(), lower.next_plus()
+    if B._clear_of_ties(lower, neighbours, lo, hi):
+        B._check(cancel)
+        B._check(cancel)            # the two polls of the loop below
+        return lower
     centre = B._q(lower, gmp)
-    for neighbour in (lower.next_minus(), lower.next_plus()):
+    for neighbour in neighbours:
         B._check(cancel)
         if neighbour.is_finite():
             midpoint = (centre+B._q(neighbour, gmp))/2

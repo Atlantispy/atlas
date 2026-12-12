@@ -16,7 +16,7 @@ baseline and already allocated inputs need separate caller headroom/admission.
 """
 from concurrent.futures import CancelledError
 from dataclasses import dataclass
-from decimal import Decimal as D, ROUND_HALF_EVEN, localcontext
+from decimal import Decimal as D, ROUND_HALF_EVEN, getcontext, localcontext
 from fractions import Fraction as Q
 import json
 import sys
@@ -150,6 +150,19 @@ def _boundary_signature(boundary, gmp, cancel):
     return tuple(sorted(result))
 
 
+def _clear_of_ties(lower, neighbours, lo, hi):
+    """Whether [lo, hi], whose ends both round to ``lower``, is proved to touch no rounding tie without building one.
+
+    W5-7 part 4. Rounding to nearest is monotone, so a tie the interval touches is one of its ends. A tie is half
+    the sum of ``lower`` and a neighbour, so in lowest terms its denominator is at most 2*10**places; an end whose
+    reduced denominator is larger is no tie. False decides nothing: the caller then builds the two midpoints."""
+    if getcontext().rounding != ROUND_HALF_EVEN or not (neighbours[0].is_finite() and neighbours[1].is_finite()):
+        return False
+    places = -min(lower.as_tuple().exponent, neighbours[0].as_tuple().exponent, neighbours[1].as_tuple().exponent)
+    widest = 2*10**max(0, places)
+    return lo.denominator > widest and hi.denominator > widest
+
+
 def _rounded(bounds, label, gmp, cancel=None):
     # dec: the same Decimal, tuple and flags as Decimal(n)/Decimal(d) in the current context.
     lo, hi = bounds
@@ -162,8 +175,11 @@ def _rounded(bounds, label, gmp, cancel=None):
         return lower
     if not lower:
         raise UnresolvedRounding(label+': non-singleton zero is not an exact-zero proof')
+    neighbours = lower.next_minus(), lower.next_plus()
+    if _clear_of_ties(lower, neighbours, lo, hi):
+        return lower
     centre = _q(lower, gmp)
-    for neighbour in (lower.next_minus(), lower.next_plus()):
+    for neighbour in neighbours:
         if neighbour.is_finite():
             midpoint = (centre+_q(neighbour, gmp))/2
             if lo <= midpoint <= hi:

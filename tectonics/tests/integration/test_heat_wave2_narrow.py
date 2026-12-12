@@ -1,5 +1,5 @@
 """#68 Wave 2 2A-narrow: replayed aggregate contributions, the small-cell rule's GMP rounding, dec's exponent search."""
-from decimal import Context, Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP, localcontext
+from decimal import Context, Decimal, ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, localcontext
 from fractions import Fraction as Q
 import random
 import unittest
@@ -95,6 +95,53 @@ class ReplayedContributions(unittest.TestCase):
                                   for key, (lo, hi) in op.items() if lo or hi})
                 self.assertEqual([w.as_tuple() for w in system.wall],
                                  [A._rounded((m(lo), m(hi)), '', G).as_tuple() for lo, hi in wall])
+
+    def test_rounding_tie_shortcut_decides_as_the_full_check(self):
+        # W5-7 part 4: an interval whose ends both have denominators too large to be a tie skips the midpoints;
+        # every outcome equals the full check, at ties on either end, just inside them, and at a change of exponent
+        def full(bounds):
+            lo, hi = bounds
+            lower, upper = K.dec(lo, _gmp=G), K.dec(hi, _gmp=G)
+            if lower != upper:
+                return 'differs'
+            if lo == hi:
+                return lower.as_tuple()
+            if not lower:
+                return 'zero'
+            for neighbour in (lower.next_minus(), lower.next_plus()):
+                if lo <= (B._q(lower, G)+B._q(neighbour, G))/2 <= hi:
+                    return 'tie'
+            return lower.as_tuple()
+
+        def new(bounds):
+            outcomes = []
+            for rounded in (A._rounded, B._rounded):        # the two assemblies share the shortcut
+                try:
+                    outcomes.append(rounded(bounds, '', G).as_tuple())
+                except B.UnresolvedRounding as error:
+                    text = str(error)
+                    outcomes.append('tie' if 'tie' in text else 'zero' if 'zero' in text else 'differs')
+            self.assertEqual(outcomes[0], outcomes[1])
+            return outcomes[0]
+
+        rng, m, cases, skipped = random.Random(11), G.mpq, [], 0
+        for prec in (80, 7, 2):
+            with localcontext(Context(prec=prec, rounding=ROUND_HALF_EVEN)):
+                for _ in range(400):
+                    centre = Decimal(rng.choice((1, -1))*rng.choice((10**(prec-1), 10**prec-1, rng.randrange(10**(prec-1), 10**prec)))
+                                     ).scaleb(rng.randrange(-prec-5, 6))
+                    c, below, above = (B._q(d, G) for d in (centre, centre.next_minus(), centre.next_plus()))
+                    wide = m(1, rng.randrange(3, 10**9)*10**(2*prec+12)+1)      # a step far inside the half ulp
+                    for lo, hi in (((c+below)/2, c), (c, (c+above)/2), ((c+below)/2+wide, (c+above)/2-wide),
+                                   ((c+below)/2+wide, (c+above)/2), ((c+below)/2, (c+above)/2-wide),
+                                   (c-wide, c+wide), (c-wide, c), ((c+below)/2-wide, c), (c, (c+above)/2+wide)):
+                        cases.append((prec, lo, hi))
+                        self.assertEqual(new((lo, hi)), full((lo, hi)), (prec, centre, lo, hi))
+                        skipped += min(lo.denominator, hi.denominator) > 2*10**(3*prec+12)
+        self.assertGreater(skipped, 1000)
+        with localcontext(Context(prec=7, rounding=ROUND_DOWN)):   # not to nearest: a tie can lie strictly inside
+            tie, wide = m(12345675, 10**7), m(1, 10**40+7)
+            self.assertEqual((new((tie-wide, tie+wide)), full((tie-wide, tie+wide))), ('tie', 'tie'))
 
 
 def _tuples(system):

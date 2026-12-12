@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev276 - 2026-12-12
+
+- Skip the rounding-tie midpoints in heat assembly when they cannot matter (#115, W5-7 part 4). An interval
+  whose two ends round to the same Decimal can touch a tie only at an end, and a tie's reduced denominator is at
+  most twice a power of ten; when both ends have larger denominators the two midpoints are no longer built and
+  compared. One helper serves both heat assemblies. Every rounding outcome is unchanged. Measured on one cold
+  IV2 row set through the unit-owner assembly alone, on a busy host: 11.5 s and 12.2 s inside rounding before,
+  8.4 s and 8.7 s after, with all 506,872 outcomes identical; all 476,608 intervals took the shortcut.
+- Bump `atlas-tectonics` to `0.1.0.dev276`.
+
 ## 0.1.0.dev275 - 2026-12-12
 
 - Fix a pool's launch width under a core booking or core ceiling (#126). The load read at launch was taken off
