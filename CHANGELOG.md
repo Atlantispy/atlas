@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev295 - 2026-12-12
+
+- Save a world again after opening it on a different version (#126). A regional job made by other code or another
+  runtime used to stop the whole save with `SOURCE_MISMATCH`; it is now carried into the saved file unchanged and
+  still reported as not continuable. Resuming such a job is refused as before, and nothing is rebound.
+
 ## 0.1.0.dev294 - 2026-12-12
 
 - Update the desktop UI snapshot so regional results with column limits can be displayed and

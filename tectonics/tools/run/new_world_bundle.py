@@ -141,14 +141,17 @@ def _json(raw):
     return value
 
 
-def _validate_job(directory, world, world_entry, sources, *, require_current=True):
-    """Lock-free validator for an owned snapshot; never prepare or evaluate."""
+def _validate_job(directory, world, world_entry, sources):
+    """Lock-free validator for an owned snapshot; never prepare or evaluate.
+
+    A job made by other code or another runtime is admitted with its original
+    bindings and reported as not continuable; saving, loading and inspecting it
+    never rebind it, and native resume still refuses it.
+    """
     request, request_sha = job._request(directory)
     if request['input'] != {k: world_entry[k] for k in ('size_bytes', 'sha256')}:
         _fail('BUNDLE_WORLD_MISMATCH')
     compatible = request['sources'] == sources
-    if require_current and not compatible:
-        _fail('SOURCE_MISMATCH')
     saved_sources = request['sources']
     if (set(saved_sources) != {'adapters', 'evolution'}
             or type(saved_sources['evolution']) is not dict
@@ -415,7 +418,7 @@ def _read_into(raw_path, staged):
         sources = job._sources(job._backend())
         for item in manifest['jobs']:
             directory = staged/'jobs'/item['job_id']
-            states.append(_validate_job(directory, world, world_entry, sources, require_current=False))
+            states.append(_validate_job(directory, world, world_entry, sources))
             prefix = job._control_json(directory/'prefix.json')
             if len(item['files']) != 4 + len(prefix['outputs']):
                 _fail()

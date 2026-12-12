@@ -432,7 +432,7 @@ storage contract.
   exist. The original attempt ceiling is preserved.
 - The native request, every prefix record, original input identity, initial
   identity, scientific output digest, context/time and world pairing are checked.
-  Regional export requires the current code/runtime. Import and inspection also
+  Saving, import and inspection all
   admit integrity-verified jobs from a different code/runtime, retaining every
   original binding and reporting `continuation_compatible: false` with
   `continuation_refusal: SOURCE_MISMATCH`. Their saved results remain available
@@ -441,9 +441,9 @@ storage contract.
   performed. Only supported saved schemas are admitted.
 - The integrated I02 workflow changes the package
   execution identity and `tectonics_job.py` and `read_tectonics.py`, which every
-  New World job binds. Jobs started before it then refuse resume, output export and
-  bundle saving with `SOURCE_MISMATCH`; bundles already saved stay inspectable as
-  described above. Saved worlds with initial structure and motion still load, but new
+  New World job binds. Jobs started before it then refuse resume and output export
+  with `SOURCE_MISMATCH`; such jobs still save into a bundle unchanged (since
+  `0.1.0.dev295`) and bundles already saved stay inspectable as described above. Saved worlds with initial structure and motion still load, but new
   evolution jobs from them, motion generated from a saved structure and re-saving with
   structure and motion refuse with `SOURCE_MISMATCH`
   ([I02 workflow](I02_WORKFLOW.md#8-evidence-effects)).

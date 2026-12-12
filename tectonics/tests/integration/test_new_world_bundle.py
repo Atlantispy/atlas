@@ -319,7 +319,7 @@ class NewWorldBundleTests(unittest.TestCase):
         self.assertEqual((self.directory / 'status.json').read_bytes(), before)
         self.assertEqual(list(self.directory.glob('cancel-*.json')), [])
 
-    def test_wrong_world_and_current_export_source_drift_refuse(self):
+    def test_wrong_world_refuses_and_a_job_from_other_sources_saves_unchanged(self):
         self.save()
         original = self.archive.read_bytes()
         refused_path = self.root / 'refused.atlas'
@@ -327,10 +327,19 @@ class NewWorldBundleTests(unittest.TestCase):
         frozen.write_bytes(b'a different frozen world')
         self.assert_refused('BUNDLE_WORLD_MISMATCH', self.save, refused_path)
         frozen.write_bytes(self.world_bytes)
-        self.sources['adapters']['synthetic'] = 'f' * 64
-        self.assert_refused('SOURCE_MISMATCH', self.save, refused_path)
         self.assertFalse(refused_path.exists())
         self.assertEqual(self.archive.read_bytes(), original)
+        # A friend on another version passes the world on: same job bytes, still not continuable there.
+        self.sources['adapters']['synthetic'] = 'f' * 64
+        self.backend.check_initial.reset_mock()
+        passed_on = self.root / 'passed-on.atlas'
+        saved_job = self.save(passed_on)['jobs'][0]
+        self.assertEqual((saved_job['continuation_compatible'], saved_job['continuation_refusal']), (False, 'SOURCE_MISMATCH'))
+        self.backend.check_initial.assert_not_called()
+        with zipfile.ZipFile(passed_on) as resaved, zipfile.ZipFile(self.archive) as first:
+            self.assertEqual(resaved.namelist(), first.namelist())
+            self.assertEqual([resaved.read(n) for n in resaved.namelist()], [first.read(n) for n in first.namelist()])
+        self.assert_refused('SOURCE_MISMATCH', job.resume, self.jobs_root, self.ident)
 
     def test_historical_jobs_are_viewable_and_loadable_but_native_resume_still_refuses(self):
         self.save()
