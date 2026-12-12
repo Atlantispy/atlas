@@ -29,7 +29,7 @@ _FIELDS = {*_ENUMS, *_PATHS, "schema", "diagnostic_captures", "heat_workers_stri
 _MAX_BYTES = 1 << 20
 DIGEST = "ATLAS_RUN_SETTINGS_SHA256"    # the applied file's SHA-256, set by resolve_run_settings; tools/atlas.py clears it otherwise
 _VARIABLES = (SETTING, *("ATLAS_" + key.upper() for key in (*_ENUMS, *_PATHS, "closed_graph_interval")),
-              "ATLAS_HEAT_WORKERS_STRICT", "ATLAS_PLAN15_ASSEMBLY_CONTRACT", "ATLAS_PLAN15_ASSEMBLY_CONTRACT_SHA256",
+              "ATLAS_HEAT_WORKERS_STRICT", "ATLAS_DIAGNOSTIC_CAPTURES", "ATLAS_PLAN15_ASSEMBLY_CONTRACT", "ATLAS_PLAN15_ASSEMBLY_CONTRACT_SHA256",
               *_CACHES.values(), "NUMBA_DISABLE_JIT", "NUMBA_CACHE_DIR")
 
 

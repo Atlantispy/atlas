@@ -43,6 +43,13 @@ def _sealed(summary):
     return {**summary, 'content_sha256': hashlib.sha256(_canonical(summary)).hexdigest()}
 
 
+def _heat(heat):
+    low, high, mean = float(heat.min()), float(heat.max()), float(heat.mean())
+    if _number(mean):
+        mean = min(max(mean, low), high)                                # a rounded mean stays in range
+    return {'cells': int(heat.size), 'minimum': low, 'maximum': high, 'mean': mean}
+
+
 def _number(value):
     return type(value) in (int, float) and value == value and abs(value) != float('inf')
 
@@ -89,8 +96,8 @@ def export(store_directory):
     if interval < 1:
         # shortcut: Root's record has another shape and no advance; add it when a reader wants Root alone
         raise bridge.ReadError('NO_INTERVAL', 'This store holds only the starting state; no interval has finished.')
+    import atlas_tectonics           # first: a plain checkout finds atlas_shared through it
     from atlas_shared.execution.budgets import WorkBudget
-    import atlas_tectonics
     from atlas_tectonics._private.codecs.compact_restart_store import CompactRestartStore
     from atlas_tectonics._private.integration import run_fresh_interval as fresh
     from atlas_tectonics._private.integration.run_prepared_restart import new_retained_scope
@@ -108,13 +115,16 @@ def export(store_directory):
         raise bridge.ReadError('NOT_ADOPTED', 'The adoption or runner record is not the one the run wrote.') from error
     endpoint = runner['advanced_endpoint']
     scope = new_retained_scope(WorkBudget(READ_BUDGET))
-    with CompactRestartStore.open_catalog(catalog_path, scope=scope) as store:
-        catalog_sha256 = store.store_set.catalog_digest
-        if (adopted['status'] != fresh.ADOPTED_STATUS or adopted['interval'] != interval
-                or runner['interval'] != interval or adopted['catalog_digest'] != catalog_sha256):
-            raise bridge.ReadError('NOT_ADOPTED', 'The newest interval is not the one its adoption record accepted.')
-        key = endpoint['head']
-        metadata, arrays = store.metadata(key), store.get(key)
+    try:
+        with CompactRestartStore.open_catalog(catalog_path, scope=scope) as store:
+            catalog_sha256 = store.store_set.catalog_digest
+            if (adopted['status'] != fresh.ADOPTED_STATUS or adopted['interval'] != interval
+                    or runner['interval'] != interval or adopted['catalog_digest'] != catalog_sha256):
+                raise bridge.ReadError('NOT_ADOPTED', 'The newest interval is not the one its adoption record accepted.')
+            key = endpoint['head']
+            metadata, arrays = store.metadata(key), store.get(key)
+    finally:
+        scope.close()                                                    # the store closes only its own share
     if arrays is None:
         raise bridge.ReadError('MISSING_INPUT', 'The store does not hold the recorded end state.')
     omega = arrays['certification-force:omega_rad_s']                   # one row per plate, the run's plate order
@@ -123,8 +133,7 @@ def export(store_directory):
         'schema': SCHEMA, 'interval': interval, 'time_s': float(endpoint['time_s']),
         'duration_s': float(metadata['advance']['duration_s']),
         'plate_angular_velocity_rad_s': [[float(value) for value in row] for row in omega],
-        'temperature_k': {'cells': int(heat.size), 'minimum': float(heat.min()), 'maximum': float(heat.max()),
-                          'mean': float(heat.mean())},
+        'temperature_k': _heat(heat),
         'counts': {'plates': int(omega.shape[0]),
                    'network_vertices': int(arrays['differential-network:sphere.vertex_home'].size),
                    'arrays': len(arrays), 'array_bytes': int(sum(value.nbytes for value in arrays.values()))},
@@ -173,6 +182,8 @@ def main(argv=None):
         value = response(lambda: read(args.file))
     else:
         def write():
+            if not args.out.parent.is_dir():                             # before the store is read
+                raise bridge.ReadError('MISSING_OUTPUT_FOLDER', 'The folder for the output file does not exist.')
             summary = export(args.store_directory)
             with args.out.open('xb') as stream:                          # never replaces an existing file
                 stream.write(_canonical(summary))

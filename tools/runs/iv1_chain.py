@@ -1556,6 +1556,8 @@ def carry_scripts(config, folder, save):
     for option in CARRIED_LAYOUT_SCRIPTS:
         if option in args and option+'-sha256' in args:
             at = args.index(option)+1
+            require(at < len(args) and args.index(option+'-sha256')+1 < len(args),
+                    f'layout_check.args: {option} and its pin each need a value')
             args[at] = carried(args[at], args[args.index(option+'-sha256')+1])
     return config
 

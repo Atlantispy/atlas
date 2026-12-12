@@ -115,6 +115,27 @@ class TrustedReadTests(unittest.TestCase):
             self.assertEqual(log.read(b'{"q":1}', key), b'{"v":2}')
             log.close()
 
+    def test_retained_count_keeps_a_torn_tail_and_refuses_a_damaged_header(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'x.log'
+            log = SP.FramedLog(path, **self.MARKS).open()
+            for n in range(3):
+                log.append(b'{"q":%d}' % n, b'{"v":2}')
+            log.flush()
+            log.close()
+            raw = path.read_bytes()
+            self.assertEqual(SP.FramedLog.count_retained(path, **self.MARKS), 3)
+            path.write_bytes(raw + raw[:SP.FRAME.size + 3])                      # an unfinished final write
+            self.assertEqual(SP.FramedLog.count_retained(path, **self.MARKS), 3)
+            at = SP.FRAME.size + 2                                               # inside the first frame's body
+            path.write_bytes(raw[:at] + b'X' + raw[at+1:])
+            self.assertEqual(SP.FramedLog.count_retained(path, **self.MARKS), 3)  # bodies are not read here
+            with self.assertRaises(SP.SavePointCorrupt):
+                SP.FramedLog.scan_entries(path, **self.MARKS)
+            path.write_bytes(b'X' + raw[1:])
+            with self.assertRaises(SP.SavePointCorrupt):
+                SP.FramedLog.count_retained(path, **self.MARKS)
+
 
 if __name__ == '__main__':
     unittest.main()

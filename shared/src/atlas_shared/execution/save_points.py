@@ -345,8 +345,8 @@ class FramedLog:
             return None
         return binding, payload, key, mark, end-at
 
-    def _scan(self, file, size, *, index=True, on_entry=None):
-        """Check every frame, indexing when ``index`` is true. Returns (offset reached, batch start, uncommitted digests)."""
+    def _scan(self, file, size, *, index=True, on_entry=None, bodies=True):
+        """Check every frame (its body too unless ``bodies`` is false), indexing when ``index`` is true. Returns (offset reached, batch start, uncommitted digests)."""
         window = HOLD_BYTES+COMMIT.size+FRAME.size+self.max_binding+self.max_payload
         offset = start = 0
         digests = []
@@ -365,8 +365,9 @@ class FramedLog:
                 _, blen, plen, key, mark = FRAME.unpack(head)
                 total = FRAME.size+blen+plen
                 if 0 < blen <= self.max_binding and 0 < plen <= self.max_payload and offset+total <= size:
-                    body = file.read(blen+plen)
-                    if hashlib.sha256(body[:blen]).digest() != key or hashlib.sha256(body[blen:]).digest() != mark:
+                    body = file.read(blen+plen) if bodies else None
+                    if bodies and (hashlib.sha256(body[:blen]).digest() != key
+                                   or hashlib.sha256(body[blen:]).digest() != mark):
                         raise SavePointCorrupt('a saved frame does not match its digests: '+str(self.path))
                     if index:
                         if self._admit is not None and key not in self._index:
@@ -438,25 +439,14 @@ class FramedLog:
 
     @classmethod
     def count_retained(cls, path, **marks):
-        """Frames of a log this process never reads, counted from their headers. Changes nothing.
+        """Frames of a log this process never reads, for the store's entry quota. Changes nothing.
 
-        No binding or payload is read or hashed: the count only charges the store's entry quota."""
+        The full scan's header, commit and final-write rules. An intact frame's body is not read, so damage
+        confined to a body is not detected; only a damaged final write is read, as the full scan reads it."""
         log = cls(path, **marks)
-        count = offset = 0
         with open(plain_path(log.path, directory=False), 'rb') as file:
-            size = os.fstat(file.fileno()).st_size
-            while offset < size:
-                file.seek(offset)
-                head = file.read(FRAME.size)
-                if head[:8] == log.commit_magic and len(head) >= COMMIT.size:
-                    offset += COMMIT.size
-                elif len(head) == FRAME.size and head[:8] == log.magic:
-                    _, blen, plen, _, _ = FRAME.unpack(head)
-                    offset += FRAME.size+blen+plen
-                    count += offset <= size
-                else:
-                    break                       # a torn tail holds no further whole frame
-        return count
+            log._scan(file, os.fstat(file.fileno()).st_size, index=False, bodies=False)
+        return log.entry_count
 
     def _write(self, data):
         view = memoryview(data)

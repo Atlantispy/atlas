@@ -54,6 +54,12 @@ class IntervalResultSummary(unittest.TestCase):
         self.file.write_bytes(b' ' * (tool.MAX_SUMMARY + 1))
         self.assertEqual(tool.response(lambda: tool.read(self.file))['error']['code'], 'INPUT_LIMIT')
 
+    def test_a_uniform_field_has_its_mean_within_its_range(self):
+        import numpy as np
+        heat = tool._heat(np.full(7, 273.15))               # the plain mean rounds one step above the maximum
+        self.assertEqual(heat['minimum'], heat['mean'])
+        self.assertEqual(self.write(tool._sealed({**BODY, 'temperature_k': heat}))['status'], 'ok')
+
     def test_a_missing_store_reports_instead_of_raising(self):
         self.assertEqual(tool.response(lambda: tool.export(self.file.parent))['status'], 'error')
 

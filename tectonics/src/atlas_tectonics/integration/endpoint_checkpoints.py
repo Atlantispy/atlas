@@ -571,7 +571,7 @@ class EndpointCheckpoints:
                             else:
                                 self._entries += SP.FramedLog.count_retained(entry.path, **INTERFACE_LOG)
                                 self._used += info.st_size
-                        except SP.SavePointCorrupt as error:
+                        except (SP.SavePointCorrupt, SP.SavePointRefused) as error:
                             raise CheckpointRefused(str(error)) from None
                         if self._used > self.max_store_bytes or self._entries > self.max_entries:
                             raise CheckpointRefused('checkpoint store exceeds configured disk bounds')
@@ -596,7 +596,7 @@ class EndpointCheckpoints:
                             try:
                                 entry_count, file_bytes, tail_bytes = SP.FramedLog.scan_entries(
                                     entry.path, on_entry=on_sealed, **QUERY_LOG)
-                            except SP.SavePointCorrupt as error:
+                            except (SP.SavePointCorrupt, SP.SavePointRefused) as error:
                                 raise CheckpointRefused(str(error)) from None
                             self._truncated_tail_bytes += tail_bytes
                             committed += entry_count
@@ -607,7 +607,7 @@ class EndpointCheckpoints:
                             continue
                         try:
                             retained = SP.FramedLog.count_retained(entry.path, **QUERY_LOG)
-                        except SP.SavePointCorrupt as error:
+                        except (SP.SavePointCorrupt, SP.SavePointRefused) as error:
                             raise CheckpointRefused(str(error)) from None
                         committed += retained
                         self._entries += retained
@@ -863,7 +863,7 @@ class EndpointCheckpoints:
                         payload = SP.FramedLog.read_entry(
                             self.directory/seg_name, offset, blen, plen, binding, digest,
                             verify=False, **QUERY_LOG)                    # checked by this open's scan, under its lock
-                    except SP.SavePointCorrupt as error:
+                    except (SP.SavePointCorrupt, SP.SavePointRefused) as error:
                         raise CheckpointRefused(str(error)) from None
             current_payload = payload
             if payload is None and digest in self._legacy_queries:

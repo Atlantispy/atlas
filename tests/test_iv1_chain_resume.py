@@ -4511,6 +4511,10 @@ class CarriedScripts(unittest.TestCase):
                                                   '--payload-audit-sha256', pins['audit.py'], '--materialiser',
                                                   str(outside / 'earlier.py'), '--materialiser-sha256', pins['earlier.py']]}}
             folder = save / 'attempt' / 'carried-scripts'
+            cut = config()
+            cut['layout_check']['args'] = cut['layout_check']['args'][-2:] + ['--materialiser']
+            with self.assertRaises(iv1_chain.ChainStop):          # a flag with no value
+                iv1_chain.carry_scripts(cut, folder, save)
             got = iv1_chain.carry_scripts(config(), folder, save)
             args = got['layout_check']['args']
             carried = {'delivery.py': got['delivery']['materialiser']['path'], 'reader.py': got['check3']['reader']['path'],

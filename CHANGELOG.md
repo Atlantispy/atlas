@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev304 - 2026-12-12
+
+- Review fixes (#91, #126, #70). A log left by an earlier package is counted with the full scan's header, commit
+  and final-write rules; intact frame bodies are not read, so damage confined to a body is not detected there
+  (shared 0.1.42). `report interval export` works from a plain checkout, accepts a uniform temperature field, and
+  names a missing output folder. A run records `ATLAS_DIAGNOSTIC_CAPTURES`. A layout flag with no value is refused
+  cleanly.
+- Note for 0.1.0.dev301: a package older than dev301 refuses a heat issue save written by dev301 or later, since
+  that save no longer carries `result_id`; the newer package reads both.
+
 ## 0.1.0.dev303 - 2026-12-12
 
 - Clarify which desktop files come from Git and link the separate Windows pilot installation guide (#73).
@@ -99,8 +109,8 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
   read against them. One resume comparison changes: a reused step's CHECK3 record names the reader where it then
   was. When the reader in use is the carried copy (same pin, at its carried place, inside the save) of the
   selection journaled by the attempt that wrote that receipt, the resume expects the receipt to name that journaled
-  place, and compares the receipt's own text with it untouched. Any other difference, a missing path or a writing
-  attempt without a journaled selection included, is refused as before. The layout
+  place, and compares the receipt's own text with it untouched. Any other difference is refused as before, including a
+  missing path or a writing attempt with no journaled selection. The layout
   interpreter and the Python payload folder are still supplied by the recipient.
 
 ## 0.1.0.dev286 - 2026-12-12
