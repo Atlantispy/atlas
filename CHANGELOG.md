@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev270 - 2026-12-11
+
+- Bump `atlas-tectonics` to `0.1.0.dev270` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
+- Portable saves (#126): `chain_restart` stages an unfinished save with no `--earliest-affected-step`, at its
+  first unfinished step, so a recipient resumes a copied save by naming its journal alone
+  (`chain_restart --source-journal <journal>`). The step is still required for a deliberate change: when the
+  package differs from the one the save was written with, and with `--reader-files-only`. A finished save is
+  refused with no step named (name one to redo it, or extend the save). Naming a step behaves as before.
+
 ## 0.1.0.dev269 - 2026-12-11
 
 - Bump `atlas-tectonics` to `0.1.0.dev269` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).

@@ -735,7 +735,7 @@ def stage_restart(
     source_journal,
     config_template,
     package_root,
-    earliest_affected_step,
+    earliest_affected_step=None,
     source_journal_sha256=None,
     config_template_sha256=None,
     earlier_package_root=None,
@@ -749,12 +749,18 @@ def stage_restart(
     launch=False,
     imported=None,
 ):
-    """Validate, stage, and optionally launch an in-place diagnostic restart."""
+    """Validate, stage, and optionally launch an in-place diagnostic restart.
+
+    #126: with no ``earliest_affected_step`` an unfinished save is continued at its first unfinished step, as long as
+    the package is the one it was written with; a deliberate change still names the step."""
     home = None
     predicted_first_step = None
     try:
-        _require(isinstance(earliest_affected_step, str) and bool(earliest_affected_step.strip()),
-                 'earliest_affected_step is required')
+        _require(earliest_affected_step is None
+                 or isinstance(earliest_affected_step, str) and bool(earliest_affected_step.strip()),
+                 'earliest_affected_step must be a non-empty string')
+        _require(earliest_affected_step is not None or not reader_files_only,
+                 'reader_files_only requires earliest_affected_step')
         _require((release_record is None) == (release_sha256 is None),
                  'release_record and release_sha256 must be provided together')
         if release_sha256 is not None:
@@ -782,7 +788,7 @@ def stage_restart(
         _require(tmpl_cont is not True, 'diagnostic restart refuses continuation=true')
         chain.validate_continuation(tmpl_cont, intervals)
 
-        _require(chain.is_step(earliest_affected_step, intervals),
+        _require(earliest_affected_step is None or chain.is_step(earliest_affected_step, intervals),
                  f'earliest_affected_step {earliest_affected_step!r} is not a configured step for intervals={intervals}')
         _require(not reader_files_only or earliest_affected_step in chain.FIRST_LAUNCH,
                  f'reader_files_only cannot target earliest_affected_step {earliest_affected_step!r}')
@@ -805,6 +811,12 @@ def stage_restart(
         _require(chain.is_sha(then_tree), 'source journal lacks a valid package tree_sha256')
         now_tree = chain.tree_digest(pkg_root)[0]
         has_pkg_change = now_tree != then_tree
+        if earliest_affected_step is None:
+            _require(earlier.get('status') != 'PASS',
+                     'the save is finished: name earliest_affected_step to redo a step, or extend it')
+            _require(not has_pkg_change,
+                     'the package differs from the one the save was written with: name earliest_affected_step')
+            earliest_affected_step = frontier
         predicted_first_step = (
             earliest_affected_step
             if has_pkg_change and chain.step_number(earliest_affected_step) < chain.step_number(frontier)
@@ -1104,7 +1116,8 @@ def main(argv=None):
     parser.add_argument('--config-template-sha256')
     parser.add_argument('--package-root', help='default: the configuration package root, where an imported save now is (#126)')
     parser.add_argument('--earlier-package-root')
-    parser.add_argument('--earliest-affected-step')
+    parser.add_argument('--earliest-affected-step',
+                        help='default: the first unfinished step of an unfinished save, package unchanged (#126)')
     parser.add_argument('--keeps-json')
     parser.add_argument('--target-home')
     parser.add_argument('--release-record')
