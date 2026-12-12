@@ -27,6 +27,10 @@ _CACHES = {"j3": "ATLAS_J3_COMPILED_CACHE", "width_scan": "ATLAS_WIDTH_SCAN_CACH
 _FIELDS = {*_ENUMS, *_PATHS, "schema", "diagnostic_captures", "heat_workers_strict", "resources",
            "closed_graph_interval", "plan15_assembly_contract", "caches"}
 _MAX_BYTES = 1 << 20
+DIGEST = "ATLAS_RUN_SETTINGS_SHA256"    # the applied file's SHA-256, set by resolve_run_settings; tools/atlas.py clears it otherwise
+_VARIABLES = (SETTING, *("ATLAS_" + key.upper() for key in (*_ENUMS, *_PATHS, "closed_graph_interval")),
+              "ATLAS_HEAT_WORKERS_STRICT", "ATLAS_PLAN15_ASSEMBLY_CONTRACT", "ATLAS_PLAN15_ASSEMBLY_CONTRACT_SHA256",
+              *_CACHES.values(), "NUMBA_DISABLE_JIT", "NUMBA_CACHE_DIR")
 
 
 def _fail(message):
@@ -115,25 +119,41 @@ def validate_settings(raw):
 
 def load_settings(path, expected_sha256=None):
     """Read at most 1 MiB of UTF-8 settings and return the validated values."""
+    return read_settings(path, expected_sha256)[0]
+
+
+def read_settings(path, expected_sha256=None):
+    """As load_settings, with the SHA-256 of the bytes that were validated: (values, lowercase hex)."""
     with open(path, "rb") as stream:
         data = stream.read(_MAX_BYTES + 1)
     if len(data) > _MAX_BYTES:
         _fail("settings file exceeds 1 MiB")
+    digest = hashlib.sha256(data)
     if expected_sha256 is not None:
         pin = parse_digest(expected_sha256)
         if pin is None:
             _fail("invalid settings digest: expected 64 lowercase hex digits")
-        if hashlib.sha256(data).digest() != pin:
+        if digest.digest() != pin:
             _fail("settings digest mismatch")
     try:
         values = json.loads(data.decode("utf-8"), object_pairs_hook=_pairs)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         _fail(f"settings file is not UTF-8 JSON: {error}")
-    return validate_settings(values)
+    return validate_settings(values), digest.hexdigest()
 
 
-def resolve_run_settings(settings, *, argv=(), environ=None):
-    """Resolve validated settings for one child. Leave the caller's environment and argv intact."""
+def settings_receipt(environ=None):
+    """What a runtime records of its settings: the settings-file digest its environment carries, or None, and every
+    settings variable present. The digest is the one the launcher supplied; a runtime started without the launcher
+    records whatever it inherited. Observations for the run's record; nothing is validated here."""
+    env = os.environ if environ is None else environ
+    return {"sha256": env.get(DIGEST), "environment": {name: env[name] for name in sorted(_VARIABLES) if name in env}}
+
+
+def resolve_run_settings(settings, *, argv=(), environ=None, sha256=None):
+    """Resolve validated settings for one child. Leave the caller's environment and argv intact.
+
+    ``sha256``: the settings file's digest from read_settings, passed to the child for its record."""
     parent = os.environ if environ is None else environ
     env = {k: v for k, v in parent.items() if not k.upper().startswith("ATLAS_") and k.upper() != "NUMBA_DISABLE_JIT"}
     if parent.get("RUNQ_SMALL_CORES"):
@@ -164,6 +184,8 @@ def resolve_run_settings(settings, *, argv=(), environ=None):
         env["NUMBA_DISABLE_JIT"] = "1"
     if caches.get("numba_cache_dir"):
         env["NUMBA_CACHE_DIR"] = caches["numba_cache_dir"]
+    if sha256 is not None:
+        env[DIGEST] = sha256
     args = list(argv)
     if settings.get("diagnostic_captures"):
         args.insert(args.index("--") if "--" in args else len(args), "--diagnostic-captures")

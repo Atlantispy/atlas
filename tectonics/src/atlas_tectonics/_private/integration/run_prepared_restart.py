@@ -49,6 +49,7 @@ if __name__ == '__main__' and Path(__file__).resolve().parent.parts[-3:] == ('at
 
 from atlas_shared.errors import AtlasError
 from atlas_shared.execution import profiling
+from atlas_shared.execution.run_settings import settings_receipt
 from atlas_tectonics._private.integration import start_gate as SG
 from atlas_tectonics._private.integration import route2_gate as RG
 from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
@@ -350,7 +351,8 @@ def interpreter_gate():
     hooks = dict(trace=sys.gettrace() is not None, profile=sys.getprofile() is not None,
                  monitoring_tools=tools, tracemalloc=tracemalloc.is_tracing())
     return dict(interpreter_seed=seed, instrumentation_at_start=hooks,
-                launch_environment={name: os.environ.get(name) for name in sorted(LAUNCH_ENV)})
+                launch_environment={name: os.environ.get(name) for name in sorted(LAUNCH_ENV)},
+                run_settings=settings_receipt())
 
 
 def _guard_boundary(sources, guard, budget, *, limits):

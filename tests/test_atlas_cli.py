@@ -23,10 +23,14 @@ class AtlasCli(unittest.TestCase):
             with mock.patch.dict("os.environ", {}, clear=True):
                 self.assertEqual(atlas.main(["run", "--settings", str(path), "runtime", "fresh"]), 0)
             self.assertEqual(run.call_args.args[0][-2:], ["fresh", "--diagnostic-captures"])
-            self.assertEqual(run.call_args.kwargs["env"], {})
+            self.assertEqual(run.call_args.kwargs["env"],
+                             {"ATLAS_RUN_SETTINGS_SHA256": hashlib.sha256(path.read_bytes()).hexdigest()})
             self.assertEqual(atlas.main(["run", "runtime", "--settings", "target-owned"]), 0)
             self.assertIsNone(run.call_args.kwargs["env"])
             self.assertEqual(run.call_args.args[0][-2:], ["--settings", "target-owned"])
+            with mock.patch.dict("os.environ", {"ATLAS_RUN_SETTINGS_SHA256": "stale", "PYTHONUTF8": "1"}, clear=True):
+                self.assertEqual(atlas.main(["run", "runtime", "fresh"]), 0)      # no file applied: the digest is not inherited
+            self.assertEqual(run.call_args.kwargs["env"], {"PYTHONUTF8": "1"})
             with contextlib.redirect_stderr(io.StringIO()):
                 for target in (["run", "chain"], ["prepare-run"], ["develop"]):
                     self.assertEqual(atlas.main(["--settings=" + str(path), *target]), 2)
@@ -40,7 +44,8 @@ class AtlasCli(unittest.TestCase):
             with mock.patch.dict("os.environ", {"ATLAS_POOL_WIDTHS": "ambient", "PYTHONUTF8": "1"}, clear=True):
                 pin = hashlib.sha256(data).hexdigest()
                 self.assertEqual(atlas.main(["run", "--settings", str(path), "--settings-sha256", pin, "runtime", "fresh"]), 0)
-            self.assertEqual(run.call_args.kwargs["env"], {"PYTHONUTF8": "1", "ATLAS_MI_NATIVE": "off"})
+            self.assertEqual(run.call_args.kwargs["env"],
+                             {"PYTHONUTF8": "1", "ATLAS_MI_NATIVE": "off", "ATLAS_RUN_SETTINGS_SHA256": pin})
 
     def test_settings_the_os_refuses_exit_2(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -3,6 +3,19 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev281 - 2026-12-12
+
+- A run records the settings it was launched with (#70). `tools/atlas.py run --settings` passes the SHA-256 of
+  the settings file it applied to the runtime, and removes an inherited digest when it applies no file. The
+  fresh, prepared and reopening runtime records (producers and their readers) gain a `run_settings` entry: the
+  launcher-supplied digest and each settings variable present. A runtime started without `tools/atlas.py`
+  records whatever digest its environment carried. Shared `read_settings` and `settings_receipt` in
+  `atlas_shared.execution.run_settings`. The entry is an observation; no key, binding or compared result
+  includes it.
+- `chain_restart.py`: the refusal for a finished save no longer says that naming a step redoes it; on an unchanged
+  package a named step reruns nothing (#91).
+- Bump `atlas-tectonics` to `0.1.0.dev281` and `atlas-shared` to `0.1.38`.
+
 ## 0.1.0.dev280 - 2026-12-12
 
 - Source archives (GitHub "Download ZIP", release source archives) leave out the tests, the two test runners, the

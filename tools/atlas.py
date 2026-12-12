@@ -10,6 +10,7 @@ aliases of ``run prepare`` and ``report profile``. See docs/DEVELOPMENT_TOOLS.md
 """
 
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -141,12 +142,14 @@ def main(argv=None):
         script, flags = SCRIPTS[group][target]
     # Everything after the target is the target's own, including --help.
     env = None
+    if not options and "ATLAS_RUN_SETTINGS_SHA256" in os.environ:    # no file applied here: an inherited digest is not this launch's
+        env = {name: value for name, value in os.environ.items() if name != "ATLAS_RUN_SETTINGS_SHA256"}
     if options:
         sys.path.insert(0, str(ROOT / "shared" / "src"))
-        from atlas_shared.execution.run_settings import load_settings, resolve_run_settings
+        from atlas_shared.execution.run_settings import read_settings, resolve_run_settings
         try:
-            settings = load_settings(options["--settings"], options.get("--settings-sha256"))
-            resolved = resolve_run_settings(settings, argv=rest)
+            settings, digest = read_settings(options["--settings"], options.get("--settings-sha256"))
+            resolved = resolve_run_settings(settings, argv=rest, sha256=digest)
         except (ValueError, OSError, RecursionError) as error:
             print(f"atlas.py: {error}", file=sys.stderr)
             return 2

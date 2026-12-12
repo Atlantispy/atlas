@@ -665,7 +665,7 @@ def reopen_prepared_restart(profile, *, sources, guard, record, save, producer, 
     record.update(guard_limits=selected_limits, start_gate=admitted,
         memory_at_start=dict(available_bytes=available),
         launch_environment={name: os.environ.get(name) for name in sorted(RUN.LAUNCH_ENV)},
-        production_acceptance=False)
+        run_settings=RUN.settings_receipt(), production_acceptance=False)
     limits, compression = StoreLimits(**row['store_limits']), Compression(**row['compression'])
     compact = sources.module('compact_restart_store') if 'compact_storage' in producer else None
     scope = None

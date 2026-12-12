@@ -813,7 +813,8 @@ def stage_restart(
         has_pkg_change = now_tree != then_tree
         if earliest_affected_step is None:
             _require(earlier.get('status') != 'PASS',
-                     'the save is finished: name earliest_affected_step to redo a step, or extend it')
+                     'the save is finished and nothing is left to continue: a step is redone only after a package change, '
+                     'with earliest_affected_step named; otherwise extend the save')
             _require(not has_pkg_change,
                      'the package differs from the one the save was written with: name earliest_affected_step')
             earliest_affected_step = frontier

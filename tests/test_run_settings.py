@@ -7,8 +7,8 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared/src"))
-from atlas_shared.execution.run_settings import (RunSettingsError, load_settings, resolve_run_settings,  # noqa: E402
-                                                   validate_settings)
+from atlas_shared.execution.run_settings import (DIGEST, RunSettingsError, load_settings, read_settings,  # noqa: E402
+                                                   resolve_run_settings, settings_receipt, validate_settings)
 
 SCHEMA = {"schema": "atlas.run-settings.v1"}
 
@@ -21,6 +21,7 @@ class RunSettings(unittest.TestCase):
             path.write_bytes(data)
             pin = hashlib.sha256(data).hexdigest()
             self.assertEqual(load_settings(str(path), pin), SCHEMA)
+            self.assertEqual(read_settings(str(path)), (SCHEMA, pin))
             for data in (b'{"caches":{"a":0,"a":0}}', b'[]', b'\xff', b'{', b' ' * (2**20 + 1)):
                 with self.subTest(size=len(data)), self.assertRaises(RunSettingsError):
                     path.write_bytes(data)
@@ -92,6 +93,11 @@ class RunSettings(unittest.TestCase):
         self.assertEqual(result["env"], {"ATLAS_RESOURCES": "adaptive,cores=2", "PYTHONUTF8": "1",
                          "NUMBA_CACHE_DIR": "ambient", "ATLAS_MI_NATIVE": "off", "ATLAS_RECORD_CODEC_CACHE": "off"})
         self.assertEqual(result["argv"], ["prepared", "--diagnostic-captures"])
+        child = resolve_run_settings(validate_settings(values), environ=parent | {DIGEST: "ambient"}, sha256="ab" * 32)["env"]
+        self.assertEqual(settings_receipt(child), {"sha256": "ab" * 32, "environment": {
+            "ATLAS_MI_NATIVE": "off", "ATLAS_RECORD_CODEC_CACHE": "off", "ATLAS_RESOURCES": "adaptive,cores=2",
+            "NUMBA_CACHE_DIR": "ambient"}})
+        self.assertEqual(settings_receipt(result["env"])["sha256"], None)      # no digest passed: an ambient one is cleared
 
     def test_defaults_clear_ambient_values_and_the_sentinel_isolates_target_arguments(self):
         with tempfile.TemporaryDirectory() as directory:
