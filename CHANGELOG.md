@@ -3,6 +3,10 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev290 - 2026-12-12
+
+- Resolve the MI and WP10 libraries in the selected Atlas package. Check the WP10 digest before loading the codec. Private compact-restart builds include their supplied WP10 library and notices (#69).
+
 ## 0.1.0.dev289 - 2026-12-12
 
 - Refuse to finalise a reader when any of its three receipt pins is left out (#71). An omitted pin was read

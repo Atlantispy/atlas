@@ -8,7 +8,6 @@ from functools import lru_cache
 
 from atlas_tectonics._validation import TectonicsError
 
-MI_KERNEL_KEY = 'atlas_tectonics/_private/native/atlas_mi_kernel.dll'
 MI_KERNEL_SHA256 = '4cf7f1a7068e6294ef2b656b720fbcef00d21fcd8197fa884439dd4e6176bcb0'
 ABI_VERSION = 5
 CONTRACT = bytes.fromhex('5fe72067e73f27e1ad51af2f3cc7310a85e7afa4f610bebc022022afa8b09611')
@@ -406,9 +405,13 @@ def selected():
     if choice == 'off':
         return None
     if sysconfig.get_platform() == 'win-amd64':
-        from atlas_tectonics._private.codecs.compact_restart_patch import task_file
-        path = task_file(MI_KERNEL_KEY)
-        if path is not None:
+        from atlas_tectonics._private.codecs.compact_restart_patch import native_library
+        path = native_library('atlas_mi_kernel.dll')
+        try:
+            available = path.is_file()
+        except OSError:
+            available = False
+        if available:
             try:
                 return _load(path)
             except (AttributeError, OSError) as exc:

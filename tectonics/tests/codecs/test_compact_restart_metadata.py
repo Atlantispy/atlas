@@ -39,6 +39,17 @@ def root_metadata():
             'exterior_remainder': descriptor('exterior-remainder', 8_000), 'state': {'small': [1, 2, 3]}}
 
 
+class CaptureLibraryTests(unittest.TestCase):
+    def test_wrong_wp10_digest_refused_before_load(self):
+        from atlas_tectonics._private.codecs.storage_zstd_backend import ZstdBackend
+
+        with tempfile.TemporaryDirectory() as folder:
+            library = Path(folder) / 'wp10_zstd.dll'
+            library.write_bytes(b'not a library')
+            with self.assertRaisesRegex(ValueError, 'WP10 Zstandard library SHA-256 mismatch'):
+                ZstdBackend(library, expected_sha256=key('expected library'))
+
+
 class ExternalMetadataTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='crs-metadata-')

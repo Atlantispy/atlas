@@ -5,6 +5,7 @@ no scientific issuer is replaced, and cold readers retain full validation.
 """
 import json
 from contextlib import ExitStack, contextmanager, nullcontext
+from importlib.resources import files
 from pathlib import Path
 import sys
 import threading
@@ -17,37 +18,14 @@ import threading
 CAPTURE_FORMAT = 'atlas.diagnostic-capture.v1'
 CAPTURE_KINDS = {'bounds': 'bounds'}
 CAPTURE_CHUNK = 65536
-# The existing pinned WP10 Zstandard library in its permanent folder; there is no
-# raw or gzip fallback: a missing or changed library refuses. It is named by its
-# task-relative key (the runtime manifest's data_only key) and found under the one
-# ancestor of this module that holds it, so no machine path is written here.
-CAPTURE_LIBRARY_KEY = ('atlas_tectonics/_private/native/wp10_zstd.dll')
 CAPTURE_LIBRARY_SHA256 = 'a40c24ad328da37a42c7f69e434c576254f11fde4097cd5de7416f8f78444f28'
 
 
-def _holds(path):
-    """True when PATH is a file. A probe the system refuses (an access-restricted or sandboxed
-    ancestor) counts as not holding it: before Python 3.14 is_file() re-raises errors other than
-    not-found, which would stop this module importing on every route, compact or not."""
-    try:
-        return path.is_file()
-    except OSError:
-        return False
+def native_library(name):
+    """Resolve the selected package's on-disk native component."""
+    return Path(files('atlas_tectonics._private')) / 'native' / name
 
 
-def task_file(key, folder=None):
-    """KEY under the one ancestor of FOLDER (default: this module's folder) that holds it as a file.
-
-    None when no ancestor or more than one does, an ancestor whose probe fails counting as not
-    holding it: the caller refuses then, never guesses. Nothing is opened here; the library's
-    sha256 pin authenticates its bytes when loaded.
-    """
-    start = Path(__file__).resolve().parent if folder is None else Path(folder).resolve()
-    found = [parent/key for parent in (start, *start.parents) if _holds(parent/key)]
-    return found[0] if len(found) == 1 else None
-
-
-CAPTURE_LIBRARY = task_file(CAPTURE_LIBRARY_KEY)
 # Explicit capture ceilings: capture_store's 4 GiB default would stop a run at its
 # pre-advance step once the streamed mesh outgrows it (the gzip route had no ceiling).
 # 16 GiB is the run's existing logical ceiling; capture streams 64 KiB at a time.
@@ -73,7 +51,8 @@ def capture_backend():
     global _CAPTURE_BACKEND
     if _CAPTURE_BACKEND.backend is None:
         from atlas_tectonics._private.codecs.storage_zstd_backend import ZstdBackend
-        _CAPTURE_BACKEND.backend = ZstdBackend(CAPTURE_LIBRARY, expected_sha256=CAPTURE_LIBRARY_SHA256)
+        _CAPTURE_BACKEND.backend = ZstdBackend(
+            native_library('wp10_zstd.dll'), expected_sha256=CAPTURE_LIBRARY_SHA256)
     return _CAPTURE_BACKEND.backend
 
 

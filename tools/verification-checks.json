@@ -5,6 +5,30 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.restart.wp10-library-pin",
+      "purpose": "Compare the WP10 library with the selected capture codec digest before loading.",
+      "module": "atlas_tectonics._private.codecs.storage_zstd_backend",
+      "process": "Compact restart capture",
+      "entry_point": "ZstdBackend.__init__",
+      "owner": "Atlas compact restart",
+      "consumers": ["compact_restart_patch.capture_backend"],
+      "classification": "END_CONSUMER_REQUIRED",
+      "classification_reason": "An ABI-compatible replacement could otherwise load under the recorded digest.",
+      "execution": {
+        "stages": ["codec initialisation"],
+        "trigger": "First capture backend construction in the process",
+        "release_state": "ON",
+        "debug_state": "ON",
+        "control": "Compact restart store selection"
+      },
+      "on_failure": "Raise ValueError before loading a mismatched library.",
+      "affected_by": ["WP10 binary or pin changes", "package resource selection"],
+      "evidence": [
+        "tectonics/src/atlas_tectonics/_private/codecs/compact_restart_patch.py",
+        "tectonics/tests/codecs/test_compact_restart_metadata.py::CaptureLibraryTests::test_wrong_wp10_digest_refused_before_load"
+      ]
+    },
+    {
       "id": "atlas.restart.json-record-pin",
       "purpose": "Verify that bytes read for a pinned receipt or record match the caller's expected SHA-256.",
       "module": "atlas_tectonics._private.integration.geometry.overlap_reader",

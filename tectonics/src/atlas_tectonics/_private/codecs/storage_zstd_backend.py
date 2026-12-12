@@ -114,6 +114,10 @@ class ZstdBackend:
                  max_workspace_bytes=MAX_WORKSPACE_BYTES,
                  max_chunk_bytes=MAX_CHUNK_BYTES):
         library_path = Path(library_path).resolve(strict=True)
+        with library_path.open('rb') as stream:
+            actual_sha256 = hashlib.file_digest(stream, 'sha256').hexdigest()
+        if actual_sha256 != expected_sha256:
+            raise ValueError('WP10 Zstandard library SHA-256 mismatch')
         self._dictionary_owner = _DictionaryOwner({} if dictionaries is None else dictionaries,
                                                   dictionary_budget)
         self.dictionary_sha256 = dictionary_sha256
