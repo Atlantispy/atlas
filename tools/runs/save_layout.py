@@ -108,6 +108,7 @@ def prepare(config_path, config_pin, save_root, run_id=None):
                        completed_query_directory=query_name)
         config['profile'] = write_binding(attempt / 'profile.json', profile)
     config['journal_directory'] = str(attempt / 'journal')
+    chain.carry_scripts(config, attempt / 'carried-scripts', module)      # #126: a moved save holds its pinned scripts
     issued = write_binding(attempt / 'CHAIN-CONFIG.json', config)
     return {'run_id': run_id, 'run_directory': str(module.parent), 'config': issued,
             'journal': str(attempt / 'journal' / 'CHAIN-JOURNAL.json'),

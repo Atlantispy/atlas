@@ -4434,6 +4434,54 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual({k for k in sys.modules if k.startswith('atlas_tectonics')}, before_mods)
 
 
+class CarriedScripts(unittest.TestCase):
+    def test_five_pinned_scripts_are_copied_into_the_save_and_named_there(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outside, save = Path(tmp, 'outside'), Path(tmp, 'save')
+            outside.mkdir(); (save / 'attempt').mkdir(parents=True)
+            names = ('delivery.py', 'reader.py', 'layout.py', 'audit.py', 'earlier.py')
+            pins = {name: _sha_file(_write_lf(outside / name, f'# {name}\n')) for name in names}
+            kept = _write_lf(save / 'kept.py', '# already in the save\n')
+
+            def config():
+                return {'delivery': {'materialiser': {'path': str(outside / 'delivery.py'), 'sha256': pins['delivery.py']}},
+                        'check3': {'reader': {'path': str(outside / 'reader.py'), 'sha256': pins['reader.py']}},
+                        'layout_check': {'python': 'python', 'script': {'path': str(outside / 'layout.py'), 'sha256': pins['layout.py']},
+                                         'args': ['--payload', str(outside), '--payload-audit', str(outside / 'audit.py'),
+                                                  '--payload-audit-sha256', pins['audit.py'], '--materialiser',
+                                                  str(outside / 'earlier.py'), '--materialiser-sha256', pins['earlier.py']]}}
+            folder = save / 'attempt' / 'carried-scripts'
+            got = iv1_chain.carry_scripts(config(), folder, save)
+            args = got['layout_check']['args']
+            carried = {'delivery.py': got['delivery']['materialiser']['path'], 'reader.py': got['check3']['reader']['path'],
+                       'layout.py': got['layout_check']['script']['path'], 'audit.py': args[3], 'earlier.py': args[7]}
+            for name, path in carried.items():
+                self.assertTrue(iv1_chain.inside(path, folder), name)
+                self.assertEqual(_sha_file(Path(path)), pins[name])
+            self.assertEqual(args[1], str(outside))                 # the payload folder is not a carried script
+            self.assertEqual((got['delivery']['materialiser']['sha256'], args[5], args[9]),
+                             (pins['delivery.py'], pins['audit.py'], pins['earlier.py']))
+            # a second staging names the save's copies and copies nothing; a script already in the save stays
+            again = iv1_chain.carry_scripts(json.loads(json.dumps(got)), save / 'attempt2' / 'carried-scripts', save)
+            self.assertEqual(again, got)
+            self.assertFalse((save / 'attempt2').exists())
+            mixed = config()
+            mixed['check3']['reader'] = {'path': str(kept), 'sha256': _sha_file(kept)}
+            self.assertEqual(iv1_chain.carry_scripts(mixed, folder, save)['check3']['reader']['path'], str(kept))
+            # a layout check that is off, and a damaged copy rewritten from its pinned original
+            self.assertIsNone(iv1_chain.carry_scripts(dict(config(), layout_check=None), folder, save)['layout_check'])
+            Path(carried['audit.py']).write_bytes(b'damaged')
+            iv1_chain.carry_scripts(config(), folder, save)
+            self.assertEqual(_sha_file(Path(carried['audit.py'])), pins['audit.py'])
+            # refused: an original that differs from its pin, or that is absent and not carried
+            (outside / 'reader.py').write_bytes(b'changed')
+            with self.assertRaisesRegex(iv1_chain.ChainStop, 'differs from its pin'):
+                iv1_chain.carry_scripts(config(), folder, save)
+            (outside / 'reader.py').unlink()
+            with self.assertRaisesRegex(iv1_chain.ChainStop, 'neither carried in the save nor at its recorded place'):
+                iv1_chain.carry_scripts(config(), folder, save)
+
+
 class GrownInterfaceLog(unittest.TestCase):
     """#91 Slice 4: a grown .interfaces.log is checked in one forward pass, at both the kept size and now."""
 

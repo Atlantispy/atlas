@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev287 - 2026-12-12
+
+- Carry the five small pinned scripts a chain resume opens inside the save (#126): the delivery materialiser, the
+  CHECK3 reader, the layout tool and its two pinned script arguments are copied into the attempt's
+  `carried-scripts/` folder, checked against their pins, whenever a chain configuration is frozen (`run prepare`,
+  restart and continuation staging), and the configuration names the copies. Pins and every existing check are
+  unchanged. The layout interpreter and the Python payload folder are still supplied by the recipient.
+
 ## 0.1.0.dev286 - 2026-12-12
 
 - Correct the moved-save guide (#126): the layout tool also reads a 409 MB Python payload folder and two more

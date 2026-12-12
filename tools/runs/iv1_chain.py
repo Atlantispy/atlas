@@ -1509,6 +1509,38 @@ def layout_check(config, environment, out, pins=None):
     return {'record': str(out), 'record_sha256': sha_file(out), 'printed': printed}
 
 
+CARRIED_LAYOUT_SCRIPTS = ('--payload-audit', '--materialiser')     # #126: the layout tool's two pinned script arguments
+
+
+def carry_scripts(config, folder, save):
+    """#126 (Michael): the five small pinned scripts a resume opens (delivery materialiser, CHECK3 reader, layout tool
+    and its two pinned script arguments) are copied into ``folder`` inside the save and named there in ``config``, so
+    a moved save holds them. One already inside ``save`` stays where it is. The pins are untouched: every existing
+    check reads the copy against the pin it read the original against."""
+    def carried(path, pin):
+        if inside(path, save):
+            return path
+        source = Path(path)
+        require(source.is_file(), f'a pinned script is neither carried in the save nor at its recorded place: {path}')
+        raw = source.read_bytes()
+        require(hashlib.sha256(raw).hexdigest() == pin, f'a pinned script differs from its pin: {path}')
+        copy = Path(folder)/pin[:16]/source.name       # short: saves sit deep in Windows paths
+        if not (copy.is_file() and sha_file(copy) == pin):
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_bytes(raw)
+        return str(copy)
+    for holder in (member(config, 'delivery', 'materialiser'), member(config, 'check3', 'reader'),
+                   member(config, 'layout_check', 'script')):
+        if type(holder) is dict:
+            holder['path'] = carried(holder['path'], holder['sha256'])
+    args = member(config, 'layout_check', 'args') or []
+    for option in CARRIED_LAYOUT_SCRIPTS:
+        if option in args and option+'-sha256' in args:
+            at = args.index(option)+1
+            args[at] = carried(args[at], args[args.index(option+'-sha256')+1])
+    return config
+
+
 def install_checks(config, when, earlier=None):
     """Pre- and post-run checks of the pinned layout (TC condition 3; pre-review a-c; RT-1; L1-L3).
 
@@ -3462,9 +3494,16 @@ class Chain:
                 restored_agrees(checked, entry['heat_pool'])
                 if 'reused_from' in entry and self.continuation is not True and checked_path.is_file():     # R1; r15: a step reused as ended has none
                     written = checked_path.read_text(encoding='utf-8')
+                    record = json.loads(written)
                     if self.move is not None:       # #126: compared where the shared save now is
-                        written = json.dumps(moved(self.move, json.loads(written), self._check3_written(entry)),
-                                             indent=1, sort_keys=True, allow_nan=False)
+                        record = moved(self.move, record, self._check3_written(entry))
+                    then, reader = member(record, 'selection', 'reader'), checked['selection']['reader']
+                    # #126: a reader since carried into the save is the same pinned bytes at another place
+                    carried = type(then) is dict and then.get('sha256') == reader['sha256'] and then.get('path') != reader['path']
+                    if carried:
+                        then['path'] = reader['path']
+                    if carried or self.move is not None:
+                        written = json.dumps(record, indent=1, sort_keys=True, allow_nan=False)
                     require(written == json.dumps(checked, indent=1, sort_keys=True, allow_nan=False),
                             'interval CHECK3 receiving on the reused bytes differs from the journaled record')
                 else:

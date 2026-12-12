@@ -66,17 +66,24 @@ Retain the file and its digest to identify these inputs later. The launched runt
 A diagnostic chain save (`tools/runs/iv1_chain.py`) can be copied to another folder and resumed there with
 `tools/runs/chain_restart.py`, which rebases the save's recorded paths (#126). The save carries its own interpreter
 with its installed packages, the profile, issue record, store, completed queries, saved heat and journals.
-The traced Root-to-IV1 driver and the layout tool it starts used the following inputs outside the save. The
+The traced Root-to-IV1 driver and the layout tool it starts used the following inputs besides those. The
 configuration pins the five scripts by SHA-256, two of them inside the layout arguments. It specifies the layout
 interpreter by path, and the layout tool checks the payload folder against a manifest digest.
 
-| Outside input | Configuration key | Used for |
+From `0.1.0.dev287` the five pinned scripts travel in the save: whenever a configuration is frozen
+(`run prepare`, or `chain_restart.py` staging a restart or a continuation), each is copied into the attempt's
+`carried-scripts/` folder, checked against its pin, and the configuration names the copy. Every existing check then
+reads the copy against the same pin. A save whose configuration was frozen before that, or by another tool, carries
+them once a restart is staged where the originals are. A recipient supplies only the layout interpreter and the
+payload folder.
+
+| Input | Configuration key | Used for |
 | --- | --- | --- |
 | Delivery materialiser script | `delivery.materialiser.path` | authenticated and used to compute the delivery inventory |
 | CHECK3 reader script | `check3.reader.path` | authenticated and used when the driver processes CHECK3 evidence |
 | Layout checking script | `layout_check.script.path` | confirmed, then run |
-| Interpreter for the layout tool | `layout_check.python` | started as a child process |
-| Python payload folder (about 7,900 files, 409 MB) | `layout_check.args` (`--payload`) | read in full by the layout tool |
+| Interpreter for the layout tool (not carried) | `layout_check.python` | started as a child process |
+| Python payload folder (about 7,900 files, 409 MB; not carried) | `layout_check.args` (`--payload`) | read in full by the layout tool |
 | Payload audit script | `layout_check.args` (`--payload-audit`) | read once by the layout tool |
 | A second materialiser script, an earlier revision than the delivery one | `layout_check.args` (`--materialiser`) | read once by the layout tool |
 

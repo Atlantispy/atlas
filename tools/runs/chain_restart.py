@@ -871,6 +871,7 @@ def stage_restart(
         staged_config['continuation'] = False
         staged_config['capture'] = False
         _keeps_config(staged_config, keeps, parsed_keeps, pkg_change)
+        chain.carry_scripts(staged_config, packet_dir / 'carried-scripts', home)
 
         config_ref = _write_json_exclusive(packet_dir / 'CHAIN-CONFIG.json', staged_config)
         chain.load_config(config_ref['path'], config_ref['sha256'])
@@ -1061,6 +1062,7 @@ def stage_continuation(
         _keeps_config(staged_config, keeps, parsed_keeps, pkg_change)
         if pkg_change is not None:
             staged_config['takes_resumed_measurements'] = False
+        chain.carry_scripts(staged_config, packet_dir / 'carried-scripts', home)
 
         config_ref = _write_json_exclusive(packet_dir / 'CHAIN-CONFIG.json', staged_config)
         chain.load_config(config_ref['path'], config_ref['sha256'])
