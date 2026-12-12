@@ -243,13 +243,13 @@ class BuildTests(unittest.TestCase):
             'tectonics/src/atlas_tectonics/__init__.py',
             'tectonics/src/atlas_runtime.py',
             'shared/src/atlas_shared/__init__.py',
+            'tectonics/tools/tool.py', 'tectonics/cases/case.json',
+            'tectonics/requirements/windows-amd64-cp312-core.txt',
         ]
         other_repo_files = [
             'desktop/package.json', 'desktop/main.cjs', 'desktop/runtime.cjs',
             'desktop/smoke.cjs', 'desktop/README.md',
-            'tectonics/tools/tool.py', build.W12_EXAMPLE,
-            'tectonics/cases/case.json',
-            'tectonics/requirements/windows-amd64-cp312-core.txt',
+            build.W12_EXAMPLE,
             'LICENSE', 'LICENSING.md', 'tectonics/LICENSE',
             'tectonics/pyproject.toml', 'shared/pyproject.toml',
         ]

@@ -62,6 +62,28 @@ With settings supplied, ambient ATLAS variables and NUMBA_DISABLE_JIT are cleare
 
 Retain the file and its digest to identify these inputs later. The launched runtime records its profile digest, interpreter seed, launch environment, runtime identity and start-gate limits. The fresh, prepared and reopening runtime records each carry a `run_settings` entry: the settings-file SHA-256 the launcher supplied and every settings variable present (resources, arithmetic and interface options, cache paths, artefact and spill directories, closed-graph interval and qualification path). `tools/atlas.py` supplies the digest of the file it applied and removes an inherited one when it applies none, so through it the digest is null without a settings file. A runtime started without `tools/atlas.py` records whatever digest its environment carried. Each reader's final record (`reopen-final.json`) lists in `run_settings_differing` the names whose value differs from its producer's, with `sha256` standing for the file digest; it is null when either record has no entry. The list is a report and refuses nothing: a reader may properly use different resources from its producer.
 
+## Installing the private Windows diagnostic pair
+
+For the [qualified dev290 pair](https://github.com/Atlantispy/atlas/issues/73#issuecomment-7659171448),
+use a fresh pilot folder at its final location. Start with the approved Windows x64 Python 3.12
+payload and its dependencies in `rt`. Set `$wheels` to the directory containing the promoted archives.
+From the pilot folder, use a separate Python with pip and explicitly target the payload interpreter.
+Using `--target` alone embeds the installer's Python in the console launcher.
+
+```powershell
+$native = Join-Path $PWD 'native'
+python -I -B -m pip --isolated --python "$PWD\rt\python.exe" install --no-index --no-deps --no-compile --target $native `
+    "$wheels\atlas_shared-0.1.39-py3-none-any.whl" "$wheels\atlas_tectonics-0.1.0.dev290-py3-none-any.whl"
+if ($LASTEXITCODE) { throw 'Wheel installation failed' }
+Set-Content -LiteralPath .\rt\Lib\site-packages\atlas-installed.pth -Value "$native`n" -Encoding ascii -NoNewline
+```
+
+Use a plain ASCII pilot path for this layout. Keep the selected interpreter, native directory and
+one-line path file together. Stage the profile, historical inputs and output parent before invoking
+`native\bin\atlas-runtime.exe fresh --profile PROFILE --profile-sha256 PIN --mode root`.
+Use the normal isolated pilot environment without external Python paths or user packages.
+Without `--launch` this prints the guarded command only. The separate desktop build has its own runtime.
+
 ## Moving a diagnostic chain save: what the recipient must supply
 
 A diagnostic chain save (`tools/runs/iv1_chain.py`) can be copied to another folder and resumed there with

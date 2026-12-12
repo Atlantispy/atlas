@@ -160,12 +160,17 @@ def ui_snapshot(ui, pin=UI_PIN):
 
 
 def portable_sources(root):
-    """Every git-tracked file of the application packages, as repository-relative name -> source path."""
-    roots = ['tectonics/src/atlas_tectonics', 'tectonics/src/atlas_runtime.py', 'shared/src/atlas_shared']
+    """Every git-tracked delivered checkout file, as repository-relative name -> source path.
+
+    The application packages and requirements whole; of the tools only ``.py`` and of the cases only ``.json``."""
+    roots = ['tectonics/src/atlas_tectonics', 'tectonics/src/atlas_runtime.py', 'shared/src/atlas_shared',
+             'tectonics/tools', 'tectonics/cases', 'tectonics/requirements']
+    only = {'tectonics/tools/': '.py', 'tectonics/cases/': '.json'}
     listed = subprocess.run(['git', '-C', str(root), 'ls-files', '-z', '--', *roots],
                             check=True, capture_output=True).stdout.decode('utf-8').split(chr(0))
     payload = {name: plain_path(root / name) for name in listed
-               if name and '__pycache__' not in PurePosixPath(name).parts}
+               if name and '__pycache__' not in PurePosixPath(name).parts
+               and all(name.endswith(suffix) for folder, suffix in only.items() if name.startswith(folder))}
     if not payload:
         raise ValueError('No tracked application sources.')
     return payload
@@ -211,10 +216,7 @@ def seal_totals(output, expected=None, *, inputs=None):
 def copy_native_payload(root, native, payload):
     for name, source in payload.items():
         copy_file(source, native / name)
-    copy_tree(root / 'tectonics/tools', native / 'tectonics/tools', lambda p: p.suffix == '.py')
     copy_file(plain_path(root / W12_EXAMPLE), native / W12_EXAMPLE)
-    copy_tree(root / 'tectonics/cases', native / 'tectonics/cases', lambda p: p.suffix == '.json')
-    copy_tree(root / 'tectonics/requirements', native / 'tectonics/requirements')
     for name in ('LICENSE', 'LICENSING.md', 'tectonics/LICENSE', 'tectonics/pyproject.toml', 'shared/pyproject.toml'):
         copy_file(root / name, native / name)
 

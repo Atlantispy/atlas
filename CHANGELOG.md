@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev302 - 2026-12-12
+
+- Desktop builds now select tracked tools, cases and requirements alongside the packages, excluding
+  untracked files from those folders (#73).
+- Document how to target the pilot interpreter when installing the Windows diagnostic wheels.
+  The earlier `--target`-only install bound the console launcher to the installer's Python (#73).
+
 ## 0.1.0.dev301 - 2026-12-12
 
 - Stop hashing save logs left by another runtime or contract when a store opens: they are never read, so their
