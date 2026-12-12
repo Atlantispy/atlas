@@ -69,11 +69,12 @@ def _canonical_polys(declarations):
 
 
 def _saved_trace_measure(saves, request, inputs, budget, compute):
-    """Look up a completed trace DifferentialMeasure before integrating; save met misses at once."""
+    """Look up a completed trace DifferentialMeasure before integrating; hold met misses for a grouped save."""
     if saves is None:
         return compute()
     from atlas_tectonics.integration import endpoint_checkpoints as EC
-    trace_log = saves.family_log('trace', TRACE_SAVE_SCHEMA, TRACE_SAVE_CONTRACT)
+    # #115: published in groups, not one synced write a measure; the stage that asks flushes at its end
+    trace_log = saves.family_log('trace', TRACE_SAVE_SCHEMA, TRACE_SAVE_CONTRACT, hold_entries=EC.HOLD_ENTRIES)
     limits = EC._ledger_limits(budget)
 
     def _restore(payload):
@@ -3249,8 +3250,13 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
         # V-2: every normal written once as whole numbers for the whole grid.
         region_whole = [None if normals is None else tuple(map(_v2_scaled, normals))
                         for *_, normals, _ in prepared_regions]
-        psup_log = (None if endpoint_checkpoints is None else endpoint_checkpoints.family_log(
-            'psup', PSUP_SAVE_SCHEMA, PSUP_SAVE_CONTRACT, max_payload=MAX_PSUP_PAYLOAD))
+        if endpoint_checkpoints is None:
+            psup_log = None
+        else:
+            from atlas_tectonics.integration.endpoint_checkpoints import HOLD_ENTRIES
+            # #115: rows are published in groups (flushed below, after the voxel loop), not one synced write each
+            psup_log = endpoint_checkpoints.family_log('psup', PSUP_SAVE_SCHEMA, PSUP_SAVE_CONTRACT,
+                                                       max_payload=MAX_PSUP_PAYLOAD, hold_entries=HOLD_ENTRIES)
         psup_geom_id = (geometry.geometry_id if static else geometry.interval_id) if psup_log is not None else None
         region_hashes = ([_record_hash(item[0]) for item in prepared_regions]
                          if psup_log is not None else (None,) * len(prepared_regions))
@@ -3379,6 +3385,8 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                 by_voxel.setdefault(at, []).append(support)
                 _key_owner = row_owner = row = None
             stream_counter.end_scope()
+        if psup_log is not None:
+            endpoint_checkpoints.flush()        # the stage's last held rows; a raise above publishes none of them
         contacts = {}
         for at, flat in native_voxels.items():
             for axis, end in product(range(3), (0, 1)):

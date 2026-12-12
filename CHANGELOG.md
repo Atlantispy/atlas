@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev277 - 2026-12-12
+
+- Save partition-support and trace-measure rows in groups (#115). Each completed row was published with its
+  own strict check and write; the two logs now hold up to 64 rows, as the query log does, and each asking
+  stage publishes what is held when it ends. Saved rows and resumed results are unchanged. A run that is
+  interrupted inside a stage can lose up to 63 completed rows of that stage, which are then computed again.
+- Bump `atlas-tectonics` to `0.1.0.dev277`.
+
 ## 0.1.0.dev276 - 2026-12-12
 
 - Skip the rounding-tie midpoints in heat assembly when they cannot matter (#115, W5-7 part 4). An interval

@@ -335,7 +335,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                             funding, sphere, current, collar, grid_lines=lines,
                             max_components=4096, budget=budget, endpoint_checkpoints=saves)
                 self.assertEqual(len(seen_calls), 2)
-                self.assertGreater(saves.family_stats('psup')['written'], 0)
+            self.assertGreater(saves.family_stats('psup')['written'], 0)
 
             completed_psup = set(seen_calls)
 
@@ -490,8 +490,8 @@ class PressureAndTransportSaves(unittest.TestCase):
                                     plate_ids=plates, endpoint='current', open_side='z0', max_moment_width=mw,
                                     max_volume_width=0, max_leaves=64, budget=budget,
                                     component_partition=uninterrupted_part, endpoint_checkpoints=tsaves1)
-                        self.assertGreater(tsaves1.family_stats('trace')['written'], 0)
                         self.assertEqual(len(comp_done), 2)
+                    self.assertGreater(tsaves1.family_stats('trace')['written'], 0)
 
                     def guard_curr(*a, **kw):
                         key = (a[1], a[3].cell_id, a[4], a[5])
@@ -656,6 +656,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                         met_req = dict(kind='test-work', plate='A')
                         met_m = G._issue(G.DifferentialMeasure, dict(met=True, work_units=50), budget)
                         G._saved_trace_measure(usaves, met_req, {'id': 'w'}, budget, lambda: met_m)
+                        usaves.flush()                                                   # as the asking stage does
                         self.assertEqual(usaves.family_stats('trace')['written'], 1)
                     tight_work = R.WorkBudget(128 << 20, max_predicate_work_units=10)
                     # Note: _ledger_limits is part of the trace key; check same-ledger limit failure

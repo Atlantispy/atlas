@@ -833,6 +833,8 @@ class PreparedDifferentialTrace:
                                     materialised.pop(sid, None)
                                     supports.pop(sid, None)
                                 support = source_owner = source = voxel = cached = None
+            if endpoint_checkpoints is not None:
+                endpoint_checkpoints.flush()    # #115: the held trace measures, once the sides are done
             exact_energy = {key: carry.total() for key, carry in exact_energy.items()}
             for (i, j), value in exact_mass.items():
                 mass[i, j] = float(value)

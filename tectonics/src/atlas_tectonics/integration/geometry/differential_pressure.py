@@ -227,6 +227,8 @@ def _cut_torque(geometry, endpoint, pressure, native_box, radius, support_radius
             result[j] = [C._add(a, b) for a, b in zip(result[j], bounds)]
             records.append(dict(cell_id=cell.cell_id, axis=axis, end=end, plate_id=plate,
                 certificate_id=query.measure_id, bounds_n_m=record['moment_bounds']))
+    if endpoint_checkpoints is not None:
+        endpoint_checkpoints.flush()            # #115: the held trace measures, once the faces are done
     return result, records
 
 
