@@ -4397,6 +4397,7 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(out_if['status'], 'STOPPED', out_if)
         _assert_branded_heat(env_if, Path(out_if['journal']), '5-interval-producer', 'iv-fail')
 
+        # Controls 1 and 2 are decided by stop_kind before the producer check; only control 3 fails if `all` becomes `any`.
         # Negative control 3: PAUSED journal where 1-root-producer passed and 5-interval-producer did not pass
         env_pf = _build_home(self.root / 'pause_iv_unpassed')
         rc_pf, out_pf = _pause_before_iv1(env_pf)
@@ -4431,7 +4432,6 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(ns['MAX_PAYLOAD'], iv1_chain.INTERFACE_LOG['max_payload'])
         self.assertEqual(iv1_chain.INTERFACE_LOG, ns['INTERFACE_LOG'])
         self.assertEqual({k for k in sys.modules if k.startswith('atlas_tectonics')}, before_mods)
-
 
 
 class GrownInterfaceLog(unittest.TestCase):

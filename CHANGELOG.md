@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev272 - 2026-12-12
+
+- Bump `atlas-tectonics` to `0.1.0.dev272` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
+- Documentation & packaging inventory (`docs/CURRENT_STATE.md`, `docs/CODING_SAFETY.md`, #69 Box 6, #38):
+  - Sync `docs/CURRENT_STATE.md` to `remake` (`v0.1.0.dev271`), separating pre-`#111` `1542b8d7` optimisation selections under `## Historical optimisation selections` and recording current `#62`/`#68`/`#113` closures, `#115` open register, `#91`/`#124`/`#126` restart/portable saves, `#71`/`#69` CI/packaging progress, and `#73` desktop builder additions.
+  - Add the authoritative `#69` Box 6 supported-routes and packaging-state table to `docs/CODING_SAFETY.md`.
+- Chain resume test note (`tests/test_iv1_chain_resume.py`, #91):
+  - Document why negative control 3 in `test_root_pause_heat_of_passed_step_and_failed_negative_control` is the sole control catching an `all` -> `any` regression in `Chain.heat_of_passed_step`, and trim one extra blank line before `GrownInterfaceLog`.
+
 ## 0.1.0.dev271 - 2026-12-12
 
 - Bump `atlas-tectonics` to `0.1.0.dev271` (`tectonics/pyproject.toml`; `atlas-shared[storage]==0.1.35` unchanged).
