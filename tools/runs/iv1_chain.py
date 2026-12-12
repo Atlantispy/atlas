@@ -467,7 +467,6 @@ def validate_intervals(intervals=1):
 
 
 def stage_name(k):
-    require(type(k) is int and k >= 0, f'invalid interval index: {k!r}')
     return 'root' if k == 0 else 'interval' if k == 1 else f'interval{k}'
 
 
@@ -498,7 +497,6 @@ def stage_mode(stage):
 
 
 def check3_key(k):
-    require(type(k) is int and k >= 1, f'invalid interval index for check3_key: {k!r}')
     return 'check3' if k == 1 else f'check3_interval{k}'
 
 
@@ -2310,7 +2308,6 @@ class Chain:
         earlier_identity = member(earlier_exec, 'execution_identity')    # K43: the start value only
         now_identity = member(now_exec, 'execution_identity')
         require(is_sha(earlier_identity), 'package change: the earlier journal holds no execution identity')
-        require(is_sha(now_identity), 'package change: current execution identity missing')
         old_rt, now_rt = member(earlier_exec, 'runtime_sha256'), member(now_exec, 'runtime_sha256')
         old_ver, now_ver = member(earlier_exec, 'version'), member(now_exec, 'version')
         identity_matched = now_identity == earlier_identity

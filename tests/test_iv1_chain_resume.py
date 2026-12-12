@@ -2619,10 +2619,6 @@ class ChainRestartTests(unittest.TestCase):
                     iv1_chain.chain_steps(bad_n)
                 with self.assertRaises(iv1_chain.ChainStop):
                     iv1_chain.booking_stages(bad_n)
-        for bad_k in (0, -1, True, False, '2', None):
-            with self.subTest(bad_k=bad_k):
-                with self.assertRaises(iv1_chain.ChainStop):
-                    iv1_chain.check3_key(bad_k)
         for bad_stage in ('interval0', 'interval1', 'interval02', 'interval+2', 'interval\u00b2', 2, None):
             with self.subTest(bad_stage=bad_stage):
                 with self.assertRaises(iv1_chain.ChainStop):

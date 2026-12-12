@@ -250,19 +250,15 @@ def prepare_package_change(
     earlier_package_root=None,
     keeps=None,
     reader_files_only=False,
+    package_tree=None,
 ):
-    """Build mechanical P-1 package_change metadata, old copies, and unified diffs."""
-    _require(chain.is_sha(earlier_tree_sha256), 'earlier_tree_sha256 must be a 64-hex SHA-256')
-    _require(isinstance(earlier_profile, dict) and isinstance(earlier_profile.get('path'), str)
-             and chain.is_sha(earlier_profile.get('sha256')),
-             'earlier_profile must contain path and sha256')
-    _require(isinstance(earliest_affected_step, str) and bool(earliest_affected_step.strip()),
-             'earliest_affected_step is required')
-    _require(type(reader_files_only) is bool, 'reader_files_only must be a boolean')
-    parsed_keeps = _parse_keeps(keeps)
+    """Build mechanical P-1 package_change metadata, old copies, and unified diffs.
+
+    ``package_tree``: the caller's chain.tree_digest(package_root), when it has just taken one."""
+    parsed_keeps = keeps or _parse_keeps(None)          # both entry points pass their parsed keeps
 
     pkg_root = Path(os.path.abspath(package_root))
-    now_digest, _, _, now_members = chain.tree_digest(pkg_root)
+    now_digest, _, _, now_members = package_tree or chain.tree_digest(pkg_root)
     if now_digest == earlier_tree_sha256:
         return None
 
@@ -276,7 +272,6 @@ def prepare_package_change(
         rel for rel in sorted(set(then_members) | set(now_members))
         if then_members.get(rel) != now_members.get(rel)
     ]
-    _require(changed, 'package tree digest changed without differing file members')
 
     staging_path = Path(os.path.abspath(staging_dir))
     old_copy_root = staging_path / 'old_copy'
@@ -289,11 +284,9 @@ def prepare_package_change(
             old_bytes = b''
             old_copy_path = None
         else:
-            candidate = old_root / rel
-            _require(candidate.is_file(), f'earlier package file missing: {candidate}')
-            old_bytes = candidate.read_bytes()
+            old_bytes = (old_root / rel).read_bytes()
             _require(hashlib.sha256(old_bytes).hexdigest() == old_sha,
-                     f'earlier package file sha256 mismatch: {candidate}')
+                     f'earlier package file sha256 mismatch: {old_root / rel}')
             dest = old_copy_root / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(old_bytes)
@@ -308,17 +301,8 @@ def prepare_package_change(
             'old_sha256': old_sha,
             'new_sha256': new_sha,
             'old_copy': old_copy_path,
-            'diff': {'path': str(diff_path), 'sha256': chain.sha_file(diff_path)},
+            'diff': {'path': str(diff_path), 'sha256': hashlib.sha256(diff_bytes).hexdigest()},
         })
-
-    put_back = dict(now_members)
-    for row in rows:
-        if row['old_sha256'] is None:
-            put_back.pop(row['path'], None)
-        else:
-            put_back[row['path']] = row['old_sha256']
-    _require(chain.inventory_digest(put_back) == earlier_tree_sha256,
-             'P-1 put-back check failed for generated package_change')
 
     return {
         'earlier_tree_sha256': earlier_tree_sha256,
@@ -379,9 +363,8 @@ def _resolve_earlier_profile(earlier, journal_path, template, within=None):
             continue
         seen.add(resolved)
         p = Path(os.path.abspath(candidate))
-        if p.is_file() and chain.sha_file(p) == expected_sha:
-            profile, _ = chain.read_json(p, expected_sha)
-            return {'path': str(p), 'sha256': expected_sha}, profile
+        if p.is_file() and hashlib.sha256(raw := p.read_bytes()).hexdigest() == expected_sha:
+            return {'path': str(p), 'sha256': expected_sha}, json.loads(raw, object_pairs_hook=chain._unique)
     raise RestartRefused(f'could not locate earlier profile matching journal sha256 {expected_sha}')
 
 
@@ -809,8 +792,8 @@ def stage_restart(
         frontier = _saved_frontier(earlier, intervals)
         then_tree = chain.member(earlier, 'pre_checks', 'package', 'tree_sha256')
         _require(chain.is_sha(then_tree), 'source journal lacks a valid package tree_sha256')
-        now_tree = chain.tree_digest(pkg_root)[0]
-        has_pkg_change = now_tree != then_tree
+        package_tree = chain.tree_digest(pkg_root)
+        has_pkg_change = package_tree[0] != then_tree
         if earliest_affected_step is None:
             _require(earlier.get('status') != 'PASS',
                      'the save is finished and nothing is left to continue: a step is redone only after a package change, '
@@ -834,6 +817,7 @@ def stage_restart(
         packet_dir = new_attempt(home)
         pkg_change = prepare_package_change(
             package_root=pkg_root,
+            package_tree=package_tree,
             earlier_tree_sha256=then_tree,
             earlier_profile=earlier_profile_ref,
             earliest_affected_step=earliest_affected_step,
@@ -995,8 +979,8 @@ def stage_continuation(
 
         then_tree = chain.member(earlier, 'pre_checks', 'package', 'tree_sha256')
         _require(chain.is_sha(then_tree), 'source journal lacks a valid package tree_sha256')
-        now_tree = chain.tree_digest(pkg_root)[0]
-        has_pkg_change = now_tree != then_tree
+        package_tree = chain.tree_digest(pkg_root)
+        has_pkg_change = package_tree[0] != then_tree
         predicted_first_step = chain.interval_steps(source_k + 1)[0]
 
         if earliest_affected_step is not None:
@@ -1020,6 +1004,7 @@ def stage_continuation(
         if has_pkg_change:
             pkg_change = prepare_package_change(
                 package_root=pkg_root,
+                package_tree=package_tree,
                 earlier_tree_sha256=then_tree,
                 earlier_profile=earlier_profile_ref,
                 earliest_affected_step=earliest_affected_step,

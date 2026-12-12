@@ -526,7 +526,7 @@ class FramedLog:
 
         ``verify=False`` (#91 Slice 4): trust the digests this open handle checked when it scanned or wrote the
         frame; the frame's place, header and binding are still compared. The trust ends with the handle: a reopen
-        scans again, and read_entry, which opens the file itself, always verifies."""
+        scans again."""
         found = self._index.get(key_digest)
         if found is None or self._file is None:
             return None
@@ -534,11 +534,13 @@ class FramedLog:
         return self._read_entry(self._file, self.path, offset, blen, plen, binding, key_digest, verify)
 
     @classmethod
-    def read_entry(cls, path, offset, blen, plen, binding, key_digest, **marks):
-        """Read and verify one saved frame at ``offset`` without keeping the file open."""
+    def read_entry(cls, path, offset, blen, plen, binding, key_digest, *, verify=True, **marks):
+        """Read one saved frame at ``offset`` without keeping the file open.
+
+        ``verify=False``: for a caller that scanned this file with scan_entries and has held the folder's lock since."""
         log = cls(path, **marks)
         with open(plain_path(log.path, directory=False), 'rb') as file:
-            return log._read_entry(file, log.path, offset, blen, plen, binding, key_digest)
+            return log._read_entry(file, log.path, offset, blen, plen, binding, key_digest, verify)
 
     def close(self):
         self.drop()

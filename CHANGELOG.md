@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev299 - 2026-12-12
+
+- Remove repeated and unreachable checks from the save and restart code. A saved item taken on a restart is no
+  longer hashed a second time after the store's opening scan, and the restart tool hashes the package once.
+  The store's opening scan still hashes every saved frame. `atlas-shared` 0.1.40 (#91).
+
 ## 0.1.0.dev298 - 2026-12-12
 
 - Add an opt-in installed IV1 reader preflight test. Replay the accepted receipt

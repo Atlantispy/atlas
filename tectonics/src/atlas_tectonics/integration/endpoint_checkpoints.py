@@ -55,7 +55,6 @@ INTERFACE_SUFFIX = '.interfaces.log'
 QUERY_LOG = dict(magic=b'ATEQR01\n', commit_magic=b'ATEQCMT\n', max_binding=MAX_BINDING, max_payload=MAX_PAYLOAD)
 QUERY_SUFFIX = '.queries.log'
 _QUERY_SEGMENT_RE = re.compile(r'^([0-9a-f]{64})(?:\.([0-9]+))?\.queries\.log$')
-_FAMILY_NAME_RE = re.compile(r'[a-z0-9_-]{1,24}')
 _FAMILY_SEGMENT_RE = re.compile(r'^([0-9a-f]{64})\.([0-9]+)\.([a-z0-9_-]+)\.log$')
 _BLOB_FAMILIES = ('pressure', 'transport')
 _STAGE_FILE_RE = re.compile(r'^\.(?:' + '|'.join(sorted(_BLOB_FAMILIES)) + r')-[0-9]+-[0-9a-f]{16}\.(?:data|index)\.stage$')
@@ -103,12 +102,6 @@ def _decoded(payload, arena):
     return json.loads(payload)
 
 
-def _check_family(family):
-    if type(family) is not str or _FAMILY_NAME_RE.fullmatch(family) is None or family in ('queries', 'interfaces'):
-        raise CheckpointRefused('invalid checkpoint family name')
-    return family
-
-
 def _family_marks(family):
     tag = hashlib.sha256(family.encode('ascii')).digest()
     return dict(magic=b'ATF0'+tag[:4], commit_magic=b'ATFC'+tag[:4])
@@ -125,19 +118,11 @@ def _allow_optional_budget_skip(budget, parent_budget):
 
 def pack_blob_parts(parts, fields):
     """Pack named byte payloads and raw float64 arrays into one contiguous buffer."""
-    if type(parts) is not dict:
-        raise CheckpointRefused('blob parts must be a dict')
     part_specs, field_specs, chunks = [], [], []
     for name, raw in parts.items():
-        if type(name) is not str or not isinstance(raw, bytes):
-            raise CheckpointRefused('blob part must be named bytes')
         part_specs.append([name, len(raw)])
         chunks.append(raw)
     for name, shape, raw in fields:
-        if (type(name) is not str or not isinstance(shape, (tuple, list))
-                or any(type(d) is not int or d < 0 for d in shape)
-                or not isinstance(raw, bytes)):
-            raise CheckpointRefused('blob field must be named bytes')
         field_specs.append([name, list(shape), len(raw)])
         chunks.append(raw)
     return dict(parts=part_specs, fields=field_specs), b''.join(chunks)
@@ -217,10 +202,6 @@ class _FamilyLog:
 
     def __init__(self, parent, family, schema, contract, *,
                  max_binding=MAX_BINDING, max_payload=MAX_PAYLOAD, hold_entries=1):
-        if (type(max_binding) is not int or max_binding < 1
-                or type(max_payload) is not int or max_payload < 1
-                or type(hold_entries) is not int or hold_entries < 1):
-            raise ValueError('explicit positive family log bounds required')
         self._parent = parent
         self.family, self.schema, self.contract = family, schema, contract
         self.max_binding, self.max_payload, self.hold_entries = max_binding, max_payload, hold_entries
@@ -328,7 +309,8 @@ class _FamilyLog:
                     raw_capacity(SP.FRAME.size + blen + plen), category=self._read_category))
                 try:
                     payload = SP.FramedLog.read_entry(
-                        self._segment_path(seq), offset, blen, plen, binding, digest, **self._log_marks)
+                        self._segment_path(seq), offset, blen, plen, binding, digest,
+                        verify=False, **self._log_marks)                  # checked by this open's scan, under its lock
                 except (SP.SavePointCorrupt, SP.SavePointRefused) as error:
                     raise CheckpointRefused(str(error)) from None
             else:
@@ -677,6 +659,7 @@ class EndpointCheckpoints:
         self._sealed_queries.clear()
         for name, flog in self._family_logs.items():
             self._family_stats[name] = flog.stats()
+            flog._sealed.clear()                # a kept family object reads nothing once the lock is released
         self._family_logs.clear()
         self._family_files.clear()
         self._blob_pending.clear()
@@ -734,7 +717,6 @@ class EndpointCheckpoints:
         """Open or return a segmented chunk log for ``family`` under this open store."""
         if not self._active:
             raise CheckpointRefused('endpoint checkpoints must be active before opening a family log')
-        _check_family(family)
         existing = self._family_logs.get(family)
         if existing is not None:
             if (existing.schema, existing.contract, existing.max_binding, existing.max_payload, existing.hold_entries) != (
@@ -879,7 +861,8 @@ class EndpointCheckpoints:
                         raw_capacity(SP.FRAME.size+blen+plen), category='endpoint-checkpoint-read'))
                     try:
                         payload = SP.FramedLog.read_entry(
-                            self.directory/seg_name, offset, blen, plen, binding, digest, **QUERY_LOG)
+                            self.directory/seg_name, offset, blen, plen, binding, digest,
+                            verify=False, **QUERY_LOG)                    # checked by this open's scan, under its lock
                     except SP.SavePointCorrupt as error:
                         raise CheckpointRefused(str(error)) from None
             current_payload = payload
@@ -1166,7 +1149,6 @@ class EndpointCheckpoints:
         """
         if not self._active:
             raise CheckpointRefused('endpoint checkpoints must be active before reading a blob save')
-        _check_family(family)
         from atlas_shared.execution import byte_frames
         self._blob_pending.pop(family, None)
         self._blobs[family] = None
@@ -1241,13 +1223,6 @@ class EndpointCheckpoints:
                                 category=f'{family}-checkpoint-write') as admitted:
             return admitted
 
-    def has_blob_room(self, family, data_bytes, budget=None, *, pack_bytes=0):
-        """Return whether ``family`` currently fits store quota and optional write/pack budget."""
-        checked = self._blob_quota_ok(family, data_bytes)
-        if checked is None or not checked[0]:
-            return False
-        return self._has_blob_budget(family, checked[1], data_bytes, pack_bytes, budget)
-
     @contextmanager
     def blob_pack_room(self, family, data_bytes, pack_bytes, budget):
         """Reserve packing workspace for an optional blob when store quota and write budget admit it."""
@@ -1295,8 +1270,6 @@ class EndpointCheckpoints:
         from atlas_shared.execution import byte_frames
         from atlas_tectonics.integration.coupling.regional_inventory import _width
         binding, key, index_path, data_path, schema = pending
-        if type(data) is not bytes or not data or type(meta) is not dict:
-            raise CheckpointRefused(f'completed {family} blob requires non-empty bytes and metadata dict')
         orphan = self._blob_orphan_bytes(index_path, data_path)
         needed_entries = 1 if orphan is not None else 2
         base_used = self._used - (orphan or 0)

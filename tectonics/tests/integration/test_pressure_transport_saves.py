@@ -1212,7 +1212,6 @@ class PressureAndTransportSaves(unittest.TestCase):
         with EC.EndpointCheckpoints(q_dir, context=ctx, budget=budget) as saves:
             saves.blob_before('pressure', 's.v1', 'c.v1', req, budget, restore_ok)
             saves.max_entries = saves._entries
-            self.assertFalse(saves.has_blob_room('pressure', 16, budget))
             with mock.patch.object(SP, 'canonical', side_effect=AssertionError('must not encode meta when full')):
                 self.assertFalse(saves.blob_after('pressure', {'ok': True}, b'payload', budget))
             self.assertEqual(saves.pressure['status'], 'not saved')
@@ -1220,7 +1219,6 @@ class PressureAndTransportSaves(unittest.TestCase):
             saves.max_entries = 100
             saves.max_store_bytes = saves._used + 7
             saves.blob_before('pressure', 's.v1', 'c.v1', req, budget, restore_ok)
-            self.assertFalse(saves.has_blob_room('pressure', 7, budget))
             with mock.patch.object(SP, 'canonical', side_effect=AssertionError('must not encode meta past store bytes')):
                 self.assertFalse(saves.blob_after('pressure', {'ok': True}, b'1234567', budget))
             self.assertEqual(saves.pressure['status'], 'not saved')
@@ -1335,8 +1333,6 @@ class PressureAndTransportSaves(unittest.TestCase):
             saves.max_store_bytes = 1 << 30
             tight_write = R.WorkBudget(20 << 20)  # enough for pack alone, smaller than byte_frames.scratch_bytes()
             saves.blob_before('pressure', 's.v1', 'c.v1', req, budget, restore_ok)
-            self.assertFalse(saves.has_blob_room('pressure', 16, tight_write, pack_bytes=65552))
-            self.assertEqual(tight_write.statistics()['refusals'], 0)
             with saves.blob_pack_room('pressure', 16, 65552, tight_write) as pack_lease:
                 self.assertIsNone(pack_lease)
             self.assertEqual(saves.pressure['status'], 'not saved')
