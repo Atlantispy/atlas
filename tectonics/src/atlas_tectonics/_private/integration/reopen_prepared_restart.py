@@ -520,6 +520,7 @@ def producer_inputs(profile, *, sources, receipt_sha256, mode, consumer_pid):
     expected = validate_producer_receipt(receipt, profile=profile, receipt_sha256=receipt_sha256,
         guard_receipt=guard, guard_control=control, checkpoint_sha_now=RUN.file_hash(checkpoint),
         consumer_pid=consumer_pid, mode=mode)
+    expected['run_settings'] = receipt.get('run_settings')      # for finalise's report; absent in older receipts
     return expected
 
 
@@ -864,7 +865,7 @@ def finalise(profile, *, producer_receipt_sha256, output_directory, mode, store_
     output = reader_output(profile, sources, output_directory, exists=True)
     final = output/'reopen-final.json'
     require(not final.exists(), 'reader final record already exists')
-    errors, gate_evidence = [], None
+    errors, gate_evidence, differing = [], None, None
     try:
         producer = producer_inputs(profile, sources=sources, receipt_sha256=producer_receipt_sha256,
                                    mode=mode, consumer_pid=os.getpid())
@@ -879,6 +880,7 @@ def finalise(profile, *, producer_receipt_sha256, output_directory, mode, store_
         validate_reopen_receipt(reopen, guard_receipt=snapshots['guard'][0],
             guard_control=snapshots['control'][0], profile=profile, producer=producer,
             mode=mode, store_route=store_route, output=output)
+        differing = RUN.settings_differences(producer['run_settings'], reopen.get('run_settings'))
         if 'compact_storage' not in producer:
             copy = RUN.ordinary(output/CHECKPOINT)
             require(not any(Path(str(copy)+s).exists() for s in ('-wal', '-journal', '-shm')) and
@@ -891,7 +893,7 @@ def finalise(profile, *, producer_receipt_sha256, output_directory, mode, store_
     result = dict(schema=FINAL_SCHEMA, status='FAILED' if errors else FINAL_STATUS[mode], mode=mode,
         store_route=store_route, profile_sha256=profile.sha256, producer_receipt_sha256=producer_receipt_sha256,
         reopen_receipt_sha256=reopen_receipt_sha256, errors=errors, production_acceptance=False,
-        independent_process_reopen=not errors)
+        run_settings_differing=differing, independent_process_reopen=not errors)
     if not errors:
         result['gate_evidence'] = gate_evidence
     with final.open('x', encoding='utf8') as stream:

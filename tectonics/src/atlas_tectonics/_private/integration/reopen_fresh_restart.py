@@ -350,6 +350,7 @@ def producer_inputs(profile, *, sources, mode, receipt_sha256, consumer_pid, rev
         expected['parent_producer'] = gate['parent_producer'][0]
     expected['gate_pins'] = dict(producer_receipt_sha256=receipt_pin, guard_receipt_sha256=guard_pin,
                                  runner_sha256=runner_pin, sealed_sha256=sealed_pin)
+    expected['run_settings'] = receipt.get('run_settings')      # for finalise's report; absent in older receipts
     return expected
 
 
@@ -965,7 +966,7 @@ def finalise(profile, *, mode, producer_receipt_sha256, reopen_receipt_sha256, g
     row = profile.record()
     output = reader_output(row, mode, interval, fallback=fallback)
     final = output/'reopen-final.json'
-    errors, verdict_sha256, gate, reuse, recorded, core = [], None, None, None, None, None
+    errors, verdict_sha256, gate, reuse, recorded, core, differing = [], None, None, None, None, None, None
     try:
         recorded = _recording(sources, record_failed_prior)
         reuse = None if reuse_previous is None else REUSE.plan(profile, sources, *reuse_previous, previous=_previous)
@@ -986,6 +987,7 @@ def finalise(profile, *, mode, producer_receipt_sha256, reopen_receipt_sha256, g
         validate_reopen_receipt(reopen, guard_receipt=reader_guard,
             guard_control=reader_control, profile=then,
             producer=producer, mode=mode, recorded=recorded)
+        differing = RUN.settings_differences(producer['run_settings'], reopen.get('run_settings'))
         overlap_fields = {'overlap_gate', 'overlap_wait_spec', 'admitted_ahead', 'gate_wait_seconds'}
         published = OR.gate_path(str(Path(row['output_directory']).resolve()), mode, producer['interval'])
         if fallback:
@@ -1025,6 +1027,7 @@ def finalise(profile, *, mode, producer_receipt_sha256, reopen_receipt_sha256, g
               'profile_sha256': profile.sha256, 'producer_receipt_sha256': producer_receipt_sha256,
               'reopen_receipt_sha256': reopen_receipt_sha256, 'verdict_sha256': verdict_sha256,
               'width_gate_passed': None if gate is None else gate['passed'], 'errors': errors,
+              'run_settings_differing': differing,      # reported, never a refusal (#70)
               **({} if core is None else {'reader_core': core}),
               **({'overlap_gate_sha256': overlap_gate_sha256} if overlap_gate_sha256 is not None else {}),
               **({'reader_fallback': True, 'fallback_claim_sha256': fallback_claim_sha256} if fallback else {}),

@@ -150,6 +150,17 @@ def settings_receipt(environ=None):
     return {"sha256": env.get(DIGEST), "environment": {name: env[name] for name in sorted(_VARIABLES) if name in env}}
 
 
+def settings_differences(producer, reader):
+    """The names whose recorded value differs between two settings_receipt() records, "sha256" for the file digest;
+    None when either record is absent. A report for the reader's final record: nothing is refused here, and a
+    reader may properly differ from its producer in resources."""
+    if type(producer) is not dict or type(reader) is not dict:
+        return None
+    ours, theirs = ({**(record.get("environment") or {}), "sha256": record.get("sha256")}
+                    for record in (producer, reader))
+    return sorted(name for name in {*ours, *theirs} if ours.get(name) != theirs.get(name))
+
+
 def resolve_run_settings(settings, *, argv=(), environ=None, sha256=None):
     """Resolve validated settings for one child. Leave the caller's environment and argv intact.
 

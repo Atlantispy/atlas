@@ -8,7 +8,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared/src"))
 from atlas_shared.execution.run_settings import (DIGEST, RunSettingsError, load_settings, read_settings,  # noqa: E402
-                                                   resolve_run_settings, settings_receipt, validate_settings)
+                                                   resolve_run_settings, settings_differences, settings_receipt,
+                                                   validate_settings)
 
 SCHEMA = {"schema": "atlas.run-settings.v1"}
 
@@ -98,6 +99,11 @@ class RunSettings(unittest.TestCase):
             "ATLAS_MI_NATIVE": "off", "ATLAS_RECORD_CODEC_CACHE": "off", "ATLAS_RESOURCES": "adaptive,cores=2",
             "NUMBA_CACHE_DIR": "ambient"}})
         self.assertEqual(settings_receipt(result["env"])["sha256"], None)      # no digest passed: an ambient one is cleared
+        mine = settings_receipt(child)
+        self.assertEqual(settings_differences(mine, mine), [])
+        self.assertEqual(settings_differences(mine, {"sha256": None, "environment": {"ATLAS_MI_NATIVE": "on"}}),
+                         ["ATLAS_MI_NATIVE", "ATLAS_RECORD_CODEC_CACHE", "ATLAS_RESOURCES", "NUMBA_CACHE_DIR", "sha256"])
+        self.assertIsNone(settings_differences(None, mine))                    # an older record has no entry: not compared
 
     def test_defaults_clear_ambient_values_and_the_sentinel_isolates_target_arguments(self):
         with tempfile.TemporaryDirectory() as directory:

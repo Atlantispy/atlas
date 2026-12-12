@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev282 - 2026-12-12
+
+- A reader reports where its launch settings differ from its producer's (#70). The fresh and prepared readers'
+  final records gain `run_settings_differing`: the names of the settings variables, and `sha256` for the
+  settings-file digest, whose recorded value differs between the two run records; null when either record has
+  no `run_settings` entry. Shared `settings_differences` in `atlas_shared.execution.run_settings`. It is a
+  report: nothing is refused, and no key, binding or compared result includes it. Shared package 0.1.39.
+
 ## 0.1.0.dev281 - 2026-12-12
 
 - A run records the settings it was launched with (#70). `tools/atlas.py run --settings` passes the SHA-256 of
