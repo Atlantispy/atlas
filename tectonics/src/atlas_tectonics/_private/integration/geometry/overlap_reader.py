@@ -28,6 +28,7 @@ def read_json(path, *, limit=8 << 20, pin=None, canonical=None):
         with path.open('rb') as stream:
             raw = stream.read(limit+1)
         digest = sha256(raw).hexdigest()
+        require(pin is None or digest == pin, 'JSON record SHA-256 differs from supplied pin')
         try:
             value = json.loads(raw, object_pairs_hook=G._pairs, parse_constant=G._nonfinite,
                                parse_float=G._finite_float)

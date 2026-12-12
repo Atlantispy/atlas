@@ -3,6 +3,10 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev288 - 2026-12-12
+
+- Reject a JSON receipt or record whose bytes differ from the SHA-256 supplied to the shared restart reader (#71). The reader reuses the digest from its existing file read.
+
 ## 0.1.0.dev287 - 2026-12-12
 
 - Carry the five small pinned scripts a chain resume opens inside the save (#126): the delivery materialiser, the

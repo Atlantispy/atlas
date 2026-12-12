@@ -5,6 +5,27 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.restart.json-record-pin",
+      "purpose": "Verify that bytes read for a pinned receipt or record match the caller's expected SHA-256.",
+      "module": "atlas_tectonics._private.integration.geometry.overlap_reader",
+      "process": "Restart receipt preflight and finalisation",
+      "entry_point": "overlap_reader.read_json",
+      "owner": "Atlas restart reader",
+      "consumers": ["producer_inputs", "restart finalisation", "fallback claim reader"],
+      "classification": "END_CONSUMER_REQUIRED",
+      "classification_reason": "A mismatched producer receipt pin was accepted during IV1 preflight.",
+      "execution": {
+        "stages": ["receipt consumption"],
+        "trigger": "Read with a supplied pin",
+        "release_state": "ON",
+        "debug_state": "ON",
+        "control": "Caller supplies pin"
+      },
+      "on_failure": "Raise GateRefused before using the JSON record.",
+      "affected_by": ["reader byte selection", "receipt pin semantics"],
+      "evidence": ["https://github.com/Atlantispy/atlas/issues/71#issuecomment-7656513171"]
+    },
+    {
       "id": "atlas.geometry.fixed-wall-lookahead",
       "purpose": "Exercise fixed-wall cost prediction, single-support screen reuse and physical visit order when a waiting worker requests more events.",
       "module": "atlas_shared.execution.schedule and atlas_tectonics.integration.geometry/parallel",

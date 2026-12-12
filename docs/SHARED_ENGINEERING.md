@@ -8,6 +8,8 @@ For worker admission, read the machine limits before selecting a width. Use the 
 
 ## Examples from the code
 
+- The restart reader checks caller-supplied receipt and record pins in [overlap_reader.read_json](../tectonics/src/atlas_tectonics/_private/integration/geometry/overlap_reader.py), using the digest calculated as part of the read.
+
 - The [fresh interval driver](../tectonics/src/atlas_tectonics/_private/integration/fresh_interval_driver.py) passes its machine reading, policy and stage to `launch_width`.
 - [Regional forcing](../tectonics/src/atlas_tectonics/regional/forcing.py) uses `angle_scalar_from_chords` when it already has the difference and sum vectors.
 - The [queue](../tools/runs/runq.py) uses the shared machine monitor and resource gate for admission.
