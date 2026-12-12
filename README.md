@@ -108,7 +108,7 @@ The public repository does **not** ship a finished Diadem world or its large gen
 
 ## Try the public development package
 
-Use CPython **3.12 or 3.13** and a fresh writable checkout. From the repository root, the bootstrap creates an isolated, editable public-component environment **offline**, without pip, third-party package downloads, private inputs or the original Windows installation.
+Use CPython **3.12 or 3.13** and a fresh writable checkout. A git clone has the whole test suite; GitHub's "Download ZIP" leaves it out and keeps only the one test file this package runs. From the repository root, the bootstrap creates an isolated, editable public-component environment **offline**, without pip, third-party package downloads, private inputs or the original Windows installation.
 
 ### Windows PowerShell
 

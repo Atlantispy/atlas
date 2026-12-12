@@ -360,6 +360,7 @@ class PressureAndTransportSaves(unittest.TestCase):
             self.assertEqual(pstats2['hits'], 2)
             self.assertGreater(pstats2['misses'], 0)
             self.assertGreater(pstats2['written_bytes'], 0)
+            self.assertEqual(pstats2['written'], pstats2['misses'])    # #115: the stage published its held rows
 
             with EC.EndpointCheckpoints(
                 psup_dir,
@@ -524,6 +525,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                     self.assertEqual(tstats2['hits'], len(curr_done) + len(comp_done))
                     self.assertGreater(tstats2['written'], 0)
                     self.assertGreater(tstats2['written_bytes'], 0)
+                    self.assertEqual(tstats2['written'], tstats2['misses'])    # #115: published by the stage
 
                     # Complete current trace and build interval + interval trace (enclose_differential_wall +
                     # enclose_differential_face_at + _cut_torque) + transport save & restore.
@@ -585,6 +587,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                         cstats2 = csaves2.family_stats('trace')
                     self.assertEqual((resumed_ext, resumed_cut_rec), (base_ext, base_cut_rec))
                     self.assertEqual(cstats2['hits'], 2)
+                    self.assertEqual(cstats2['written'], cstats2['misses'])    # #115: published by the stage
 
                     # Exercise enclose_differential_wall stop & resume in interval PreparedDifferentialTrace.
                     iv_trace_dir = self.directory / 'iv_trace'

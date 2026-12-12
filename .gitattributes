@@ -7,3 +7,15 @@ engineering/** -text
 development/** text eol=lf
 tools/develop.py text eol=lf
 tests/test_development.py text eol=lf
+# Left out of source archives (GitHub "Download ZIP", release source archives): tests and the files that exist only
+# to run them. tests/test_development.py stays: the public development bootstrap binds and runs it. A clone has
+# everything; development and review use a clone.
+/tests/* export-ignore
+/tests/test_development.py -export-ignore
+/tectonics/tests/ export-ignore
+/.github/workflows/ export-ignore
+/tools/run_tests_parallel.py export-ignore
+/tools/test_impact.py export-ignore
+/desktop/test_build.py export-ignore
+/desktop/test_prepare_python.py export-ignore
+/desktop/runtime.test.cjs export-ignore

@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev280 - 2026-12-12
+
+- Source archives (GitHub "Download ZIP", release source archives) leave out the tests, the two test runners, the
+  desktop build tests and the CI workflow (`.gitattributes` `export-ignore`). `tests/test_development.py` stays,
+  because the public development bootstrap binds and runs it. A clone is unchanged.
+- `test_pressure_transport_saves.py` asserts that each grouped-save stage publishes its held rows before it ends
+  (written rows equal misses for the pressure-support, trace and cut-torque logs, #115).
+- Changelog: the dev277 entry called the cancellation poll before a save commit a "strict check"; reworded.
+- Bump `atlas-tectonics` to `0.1.0.dev280`.
+
 ## 0.1.0.dev279 - 2026-12-12
 
 - Restore the review tests and CI inventory entry removed in dev278.
@@ -13,8 +23,8 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 ## 0.1.0.dev277 - 2026-12-12
 
-- Save partition-support and trace-measure rows in groups (#115). Each completed row was published with its
-  own strict check and write; the two logs now hold up to 64 rows, as the query log does, and each asking
+- Save partition-support and trace-measure rows in groups (#115). Each completed row was committed on its
+  own, after its own cancellation poll; the two logs now hold up to 64 rows, as the query log does, and each asking
   stage publishes what is held when it ends. Saved rows and resumed results are unchanged. A run that is
   interrupted inside a stage can lose up to 63 completed rows of that stage, which are then computed again.
 - Bump `atlas-tectonics` to `0.1.0.dev277`.
