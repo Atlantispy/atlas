@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev301 - 2026-12-12
+
+- Stop hashing save logs left by another runtime or contract when a store opens: they are never read, so their
+  entries are counted from the frame headers. Stop writing an unused result id into the saved heat finish
+  result; a save that carries one is still read. `atlas-shared` 0.1.41 (#91).
+
 ## 0.1.0.dev300 - 2026-12-12
 
 - Reuse the execution identity validated when a journal enters the lineage and

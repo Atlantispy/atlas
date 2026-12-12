@@ -52,11 +52,10 @@ _FINISH_EXPECTED_KEYS = {
                              'limited', 'correction', 'stage_inventories')),
     'guard': frozenset(('schema', 'stage', 'corrected', 'faces', 'theta',
                         'certificate', 'selection', 'limited', 'correction', 'stage_inventories')),
-    'issue': frozenset(('schema', 'stage', 'result_id', 'sealed', 'low_pair_defect', 'high_pair_defect',
+    'issue': frozenset(('schema', 'stage', 'sealed', 'low_pair_defect', 'high_pair_defect',
                         'limited', 'stability', 'correction', 'closed_guard_selection',
                         'stage_inventories', 'input_conversion_custody')),
 }
-_HEX_DIGITS = frozenset('0123456789abcdef')
 
 
 def _dump(value):
@@ -191,7 +190,7 @@ def _write_finish_body(put, stage, payload):
         put(',"selection":')
         _write_tagged(put, payload['selection'], mpq_type)
     elif stage == 'issue':
-        put(',"result_id":'+_dump(payload['result_id'])+',"sealed":')
+        put(',"sealed":')
         _write_ascii_stream(put, payload['sealed'])
         put(',"low_pair_defect":')
         _write_exact(put, payload['low_pair_defect'])
@@ -374,7 +373,10 @@ def _decode_predictor(path, kind, found):
 def _decode_finish(path, stage, found, check):
     if type(found) is not dict or found.get('schema') != FINISH_SCHEMA or found.get('stage') != stage:
         raise _bad(path, 'wrong schema or stage')
-    if set(found) != _FINISH_EXPECTED_KEYS[stage]:
+    fields = set(found)
+    if stage == 'issue':
+        fields.discard('result_id')  # Older issue saves included this unused field.
+    if fields != _FINISH_EXPECTED_KEYS[stage]:
         raise _bad(path, 'missing or unexpected fields')
     limited = found['limited']
     if type(limited) is not int or limited < 0:
@@ -402,9 +404,6 @@ def _decode_finish(path, stage, found, check):
                 raise _bad(path, 'invalid closed guard selection')
             out.update(theta=theta, certificate=certificate, selection=selection)
         return out
-    rid = found['result_id']
-    if type(rid) is not str or len(rid) != 64 or any(c not in _HEX_DIGITS for c in rid):
-        raise _bad(path, 'invalid result_id')
     sealed_str = found['sealed']
     if (type(sealed_str) is not str or len(sealed_str) < 2
             or not (sealed_str.startswith('{') and sealed_str.endswith('}'))):
@@ -429,7 +428,7 @@ def _decode_finish(path, stage, found, check):
     custody = _decode_tagged(path, found['input_conversion_custody'], check)
     if type(custody) is not dict:
         raise _bad(path, 'invalid input_conversion_custody')
-    return dict(result_id=rid, sealed=sealed, low_pair_defect=low_defect, high_pair_defect=high_defect,
+    return dict(sealed=sealed, low_pair_defect=low_defect, high_pair_defect=high_defect,
                 limited=limited, stability=stability, correction=correction, closed_guard_selection=selection,
                 stage_inventories=stage_inventories, input_conversion_custody=custody)
 

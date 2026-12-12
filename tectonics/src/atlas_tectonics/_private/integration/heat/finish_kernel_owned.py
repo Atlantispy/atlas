@@ -267,13 +267,8 @@ def _run(work, budget, converted, check, observe, sealed_output, saves=None, inp
     info = _finish_info(started, low_pair_defect, high_pair_defect, limited, stability,
                         correction, guard_selection, stages)
     if saves is not None:
-        ar_issue = getattr(getattr(issue_owner, '_workspace', None), 'arithmetic', None)
-        retained_rec = getattr(ar_issue, 'retained_record', None)
-        result_id = (retained_rec['result_id']
-                     if type(retained_rec) is dict and 'result_id' in retained_rec
-                     else result.result_id)
         saves.save_finish('issue', dict(
-            result_id=result_id, sealed=result._sealed,
+            sealed=result._sealed,
             low_pair_defect=low_pair_defect, high_pair_defect=high_pair_defect,
             limited=limited, stability=stability, correction=correction,
             closed_guard_selection=guard_selection, stage_inventories=stages,

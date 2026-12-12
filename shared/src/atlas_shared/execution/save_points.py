@@ -438,8 +438,25 @@ class FramedLog:
 
     @classmethod
     def count_retained(cls, path, **marks):
-        """Entries of a log this process does not write, checked as open() checks them. Changes nothing."""
-        return cls.scan_entries(path, **marks)[0]
+        """Frames of a log this process never reads, counted from their headers. Changes nothing.
+
+        No binding or payload is read or hashed: the count only charges the store's entry quota."""
+        log = cls(path, **marks)
+        count = offset = 0
+        with open(plain_path(log.path, directory=False), 'rb') as file:
+            size = os.fstat(file.fileno()).st_size
+            while offset < size:
+                file.seek(offset)
+                head = file.read(FRAME.size)
+                if head[:8] == log.commit_magic and len(head) >= COMMIT.size:
+                    offset += COMMIT.size
+                elif len(head) == FRAME.size and head[:8] == log.magic:
+                    _, blen, plen, _, _ = FRAME.unpack(head)
+                    offset += FRAME.size+blen+plen
+                    count += offset <= size
+                else:
+                    break                       # a torn tail holds no further whole frame
+        return count
 
     def _write(self, data):
         view = memoryview(data)

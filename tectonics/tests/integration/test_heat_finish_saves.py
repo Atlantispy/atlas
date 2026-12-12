@@ -280,10 +280,9 @@ class FinishSubPhaseSavesTests(TestCase):
                     del bad_cert['certificate']['passed']
                     samples.append(json.dumps(bad_cert).encode())
                 if stage == 'issue':
-                    bad_rid = dict(parsed, result_id='z' * 64)
                     bad_sealed = dict(parsed, sealed='not-json')
                     bad_non_ascii = dict(parsed, sealed='{\u00e9}')
-                    samples.extend(json.dumps(x).encode() for x in (bad_rid, bad_sealed, bad_non_ascii))
+                    samples.extend(json.dumps(x).encode() for x in (bad_sealed, bad_non_ascii))
 
                 for data in samples:
                     with self.subTest(stage=stage, sample=data[:40]):
@@ -440,7 +439,7 @@ class FinishSubPhaseSavesTests(TestCase):
                 with self.assertRaises(CancelledError):
                     saves_cancel.save_finish(
                         'issue',
-                        dict(result_id='a' * 64, sealed=b'{"x":1}', low_pair_defect=Q(0),
+                        dict(sealed=b'{"x":1}', low_pair_defect=Q(0),
                              high_pair_defect=Q(0), limited=0,
                              stability=dict(kind='k', closed_source_free=False),
                              correction=dict(
