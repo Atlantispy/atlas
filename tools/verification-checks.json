@@ -5,6 +5,27 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.desktop.regional-response",
+      "purpose": "Read regional results with optional column limits. Use the original bundle for historical outputs and prevent continuation after a source mismatch.",
+      "module": "desktop/ui-snapshot.json",
+      "process": "Display a regional output or save and load a combined world",
+      "entry_point": "evolution-data.mjs output, bundle-data.mjs decodeBundleResponse and world-manager.mjs historicalResult",
+      "owner": "Atlas desktop",
+      "consumers": ["Regional evolution", "Save World", "Load World"],
+      "classification": "END_CONSUMER_REQUIRED",
+      "classification_reason": "The desktop consumes records from a native worker and transferred projects.",
+      "execution": {
+        "stages": ["desktop"],
+        "trigger": "Each regional result or bundle response",
+        "release_state": "ON",
+        "debug_state": "ON",
+        "control": "Always applied by the pinned desktop UI"
+      },
+      "on_failure": "Refuse the response before adopting the result or bundle.",
+      "affected_by": ["Native output fields", "bundle job compatibility", "UI snapshot"],
+      "evidence": ["tectonics/tools/run/new_world_native.py", "tectonics/tools/run/new_world_bundle.py", "desktop/ui-snapshot.json", "tectonics/tests/integration/test_new_world_bundle.py"]
+    },
+    {
       "id": "atlas.desktop.reuse-python-inventory",
       "purpose": "Match the prepared Python receipt to copied inputs while retaining generated RECORD files in the full build seal.",
       "module": "desktop/build.py",

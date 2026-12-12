@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev294 - 2026-12-12
+
+- Update the desktop UI snapshot so regional results with column limits can be displayed and
+  compatible regional jobs can be saved and reopened with their world. If the original execution
+  sources differ, the desktop can inspect saved results without resuming the calculation (#126).
+
 ## 0.1.0.dev293 - 2026-12-12
 
 - Fix regional evolution in the desktop application: every Simulate region job failed with "The worker failed"
