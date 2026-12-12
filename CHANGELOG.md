@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev286 - 2026-12-12
+
+- Correct the moved-save guide (#126): the layout tool also reads a 409 MB Python payload folder and two more
+  pinned scripts named in its arguments, so a recipient lacks seven outside inputs, not four. Record the
+  adoption, cold-producer and layout-tool traces. `docs/DEVELOPMENT_TOOLS.md`. Documentation only.
+
 ## 0.1.0.dev285 - 2026-12-12
 
 - Document what a moved diagnostic chain save needs from outside itself (#126): three pinned scripts and the

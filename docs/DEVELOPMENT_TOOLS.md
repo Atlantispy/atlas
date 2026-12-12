@@ -66,30 +66,36 @@ Retain the file and its digest to identify these inputs later. The launched runt
 A diagnostic chain save (`tools/runs/iv1_chain.py`) can be copied to another folder and resumed there with
 `tools/runs/chain_restart.py`, which rebases the save's recorded paths (#126). The save carries its own interpreter
 with its installed packages, the profile, issue record, store, completed queries, saved heat and journals.
-The traced Root-to-IV1 driver used the following inputs outside the save. The configuration pins the three
-scripts by SHA-256. It specifies the layout interpreter by path and passes the configured arguments to it.
+The traced Root-to-IV1 driver and the layout tool it starts used the following inputs outside the save. The
+configuration pins the five scripts by SHA-256, two of them inside the layout arguments. It specifies the layout
+interpreter by path, and the layout tool checks the payload folder against a manifest digest.
 
 | Outside input | Configuration key | Used for |
 | --- | --- | --- |
 | Delivery materialiser script | `delivery.materialiser.path` | authenticated and used to compute the delivery inventory |
 | CHECK3 reader script | `check3.reader.path` | authenticated and used when the driver processes CHECK3 evidence |
 | Layout checking script | `layout_check.script.path` | confirmed, then run |
-| Interpreter for the layout tool, and the payload it inspects | `layout_check.python`, `layout_check.args` | started as a child process |
+| Interpreter for the layout tool | `layout_check.python` | started as a child process |
+| Python payload folder (about 7,900 files, 409 MB) | `layout_check.args` (`--payload`) | read in full by the layout tool |
+| Payload audit script | `layout_check.args` (`--payload-audit`) | read once by the layout tool |
+| A second materialiser script, an earlier revision than the delivery one | `layout_check.args` (`--materialiser`) | read once by the layout tool |
 
 The person resuming also needs a Python 3.12 to start the chain driver, and a checkout that provides
 `tools/runs/chain_restart.py`.
 
 On the moved copy, the driver used the saved issue record. It did not open the original record, its cited grid
-path or its 19 evidence and provenance paths. The traced IV1 reader and finaliser recorded no outside file
-access. The warm producer restart recorded two kinds of access outside the save:
+path or its 19 evidence and provenance paths. The traced IV1 reader, finaliser and adoption recorded no outside
+file access. The IV1 producer, warm and cold, with its heat and interface workers, recorded two kinds of access
+outside the save:
 
 - compiled-code caches under the user's local application-data folder (`atlas/`); these can be rebuilt when
   absent or redirected with the `caches` settings;
-- temporary files in the system temporary folder.
+- temporary files and work folders in the system temporary folder.
 
-These observations cover a moved-folder driver trace on dev281 and individual step traces on dev282 and
-dev284 on one Windows host. Adoption, a cold producer and the layout tool's internal file access were outside
-the trace. Producer worker hook coverage was unconfirmed. A different machine, drive or account remains untested.
+These observations cover a moved-folder driver trace on dev281 and individual step traces on dev282 to dev285 on
+one Windows host. On the warm producer every Python process seen was traced; on the cold producer that
+cross-check was not obtained. Whether the payload folder must travel, or its digest alone can serve, is undecided.
+A different machine, drive or account remains untested.
 
 ## When the full gate is still required
 
