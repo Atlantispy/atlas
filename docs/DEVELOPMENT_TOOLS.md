@@ -61,6 +61,37 @@ With settings supplied, ambient ATLAS variables and NUMBA_DISABLE_JIT are cleare
 
 Retain the file and its digest to identify these inputs later. The launched runtime records its profile digest, interpreter seed, launch environment, runtime identity and start-gate limits. The fresh, prepared and reopening runtime records each carry a `run_settings` entry: the settings-file SHA-256 the launcher supplied and every settings variable present (resources, arithmetic and interface options, cache paths, artefact and spill directories, closed-graph interval and qualification path). `tools/atlas.py` supplies the digest of the file it applied and removes an inherited one when it applies none, so through it the digest is null without a settings file. A runtime started without `tools/atlas.py` records whatever digest its environment carried. Each reader's final record (`reopen-final.json`) lists in `run_settings_differing` the names whose value differs from its producer's, with `sha256` standing for the file digest; it is null when either record has no entry. The list is a report and refuses nothing: a reader may properly use different resources from its producer.
 
+## Moving a diagnostic chain save: what the recipient must supply
+
+A diagnostic chain save (`tools/runs/iv1_chain.py`) can be copied to another folder and resumed there with
+`tools/runs/chain_restart.py`, which rebases the save's recorded paths (#126). The save carries its own interpreter
+with every package it imports, the Atlas package, the profile, the issue record, the store, the completed queries
+and saved heat, and the journals. A resume opens the following from outside the save; each is named by absolute
+path in the chain configuration and pinned there by SHA-256, so a recipient needs the same bytes at a path the
+configuration names.
+
+| Outside input | Configuration key | Used for |
+| --- | --- | --- |
+| Delivery materialiser script | `delivery.materialiser.path` | read once to confirm its digest |
+| CHECK3 reader script | `check3.reader.path` | read to confirm its digest |
+| Layout checking script | `layout_check.script.path` | confirmed, then run |
+| Interpreter for the layout tool, and the payload it inspects | `layout_check.python`, `layout_check.args` | started as a child process |
+
+The person resuming also needs a Python 3.12 to start the chain driver, and a checkout that provides
+`tools/runs/chain_restart.py`.
+
+Not needed from the sender: the issue record at its original path (the save's copy is used), the grid path it
+cites, and the evidence and provenance paths recorded inside the issue record. The producer, reader and
+finalise steps open no file outside the save apart from the following, which the run creates when absent:
+
+- compiled-code caches under the user's local application-data folder (`atlas/`), so the first resumed step on a
+  new machine compiles them again; the `caches` settings can place them elsewhere;
+- temporary files in the system temporary folder.
+
+Traced on one Windows host at `0.1.0.dev282` to `0.1.0.dev284` with the save moved to another folder. A different
+machine, drive or user account has not been tried, and nothing yet reports a missing outside input before the run
+reaches it.
+
 ## When the full gate is still required
 
 Run `python -I -B tectonics/verify.py` or an exact profile when the changed route,

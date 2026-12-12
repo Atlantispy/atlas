@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev285 - 2026-12-12
+
+- Document what a moved diagnostic chain save needs from outside itself (#126): three pinned scripts and the
+  layout tool's interpreter, opened by the chain driver; the caches and temporary files its steps create; and what
+  is not needed from the sender. `docs/DEVELOPMENT_TOOLS.md`. Documentation only.
+
 ## 0.1.0.dev284 - 2026-12-12
 
 - Include the optional x64 Windows MI kernel in the tectonics wheel (#69). The loader selects it on Windows x64 and keeps the existing Python fallback on other platforms.
