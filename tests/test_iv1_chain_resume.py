@@ -3234,6 +3234,68 @@ class ChainRestartTests(unittest.TestCase):
                 self.assertEqual(steps['9-interval2-producer']['check3']['selection']['reader']['sha256'],
                                  env_b['check3_sha'])
 
+    def test_restart_carries_the_reader_a_continuation_received_with(self):
+        """#126: a continuation staged before scripts were carried received IV2 under its own reader B; its restart
+        carries B, and the IV2 receipt is bound to the continuation attempt that wrote it, not to IV1's attempt (A)."""
+        env = _build_home(self.root / 'reader_carried', intervals=1)
+        rc1, out1 = _run_chain_inprocess(env['config_ref'], env)
+        self.assertEqual(rc1, 0, out1)
+        old_sha = env['check3_sha']
+        reader_b = env['tmp'] / 'check3_reader_b.py'
+        reader_b.write_bytes(Path(env['config']['check3']['reader']['path']).read_bytes()
+                             .replace(b"'heat_peak_tree_rss_bytes': 1024", b"'heat_peak_tree_rss_bytes': 1000"))
+        cfg_b = copy.deepcopy(env['config'])
+        cfg_b['check3']['reader'] = {'path': str(reader_b), 'sha256': _sha_file(reader_b)}
+        env_b = {**env, 'check3_sha': cfg_b['check3']['reader']['sha256']}
+        bookings = {'interval2': {'bytes': 1024, 'basis': 'iv2'}, 'reader-interval2': {'bytes': 1024, 'basis': 'riv2'}}
+        with mock.patch.object(iv1_chain, 'CHECK3_HISTORICAL_READER_SHAS', frozenset({old_sha})):
+            with mock.patch.object(iv1_chain, 'carry_scripts', lambda config, *_: config):
+                staged, rc, out = self._stage_cont_and_run_inprocess(
+                    env_b, journal_path=Path(out1['journal']), extend_to=2, bookings=bookings,
+                    config_ref=_write_json(self.root / 'cfg_reader_b_carried.json', cfg_b),
+                    env_override={'TEST_CHAIN_FAIL_STEP': '11-interval2-finalise'})
+            self.assertTrue(staged['ok'], staged)
+            self.assertEqual((rc, out['status']), (1, 'STOPPED'), out)
+            received = {s['step']: s for s in json.loads(Path(out['journal']).read_bytes())['steps']}['9-interval2-producer']
+            self.assertEqual(received['check3']['selection']['reader']['path'], str(reader_b))
+            with _fast_chain_patches(env_b):
+                again = chain_restart.stage_restart(
+                    source_journal=Path(out['journal']), config_template=staged['config']['path'],
+                    config_template_sha256=staged['config']['sha256'], package_root=env['pkg'],
+                    earliest_affected_step='11-interval2-finalise', launch=False)
+            self.assertTrue(again['ok'], again)
+            carried = json.loads(Path(again['config']['path']).read_bytes())['check3']['reader']['path']
+            self.assertTrue(iv1_chain.inside(carried, env['home']) and not iv1_chain.same_path(carried, reader_b), carried)
+            rc2, out2 = _run_chain_inprocess(again['config'], env_b)
+            self.assertEqual((rc2, out2['status']), (0, 'PASS'), out2)
+            # the reused IV2 receipt still reads as its attempt wrote it; its text was compared untouched
+            reused = {s['step']: s for s in json.loads(Path(out2['journal']).read_bytes())['steps']}['9-interval2-producer']
+            receipt = next(Path(p) for p in reused['outputs'] if Path(p).name.startswith('check3-received'))
+            self.assertEqual(json.loads(receipt.read_bytes())['selection']['reader']['path'], str(reader_b))
+            self.assertEqual(reused['check3']['selection']['reader']['path'], carried)
+
+    def test_a_receipt_is_bound_to_the_attempt_that_wrote_it(self):
+        """#126: the selection a reused receipt is held to is the earliest journal of the reuse lineage journaling that
+        output's digest: a later attempt that received an older producer's step, not the producer."""
+        pin, other = 'a' * 64, 'b' * 64
+        receipt = Path('C:/save/outputs/run-interval/check3-received-r2.json')
+        sel = lambda name: {'path': f'C:/tools/{name}.py', 'sha256': 'c' * 64}
+        def node(selection, outputs, reused_from=None):
+            step = {'step': 's', 'outputs': outputs, **({} if reused_from is None else {'reused_from': reused_from})}
+            return {'steps': {'s': step}, 'doc': {'pre_checks': {'check3_selection': {'reader': selection}} if selection else {}}}
+        lineage = {'1' * 64: node(sel('producer'), {'C:/save/outputs/run-interval/run.json': other}),
+                   '2' * 64: node(sel('receiver'), {str(receipt): pin}, '1' * 64),
+                   '3' * 64: node(sel('later'), {str(receipt): pin}, '2' * 64),
+                   '4' * 64: node(None, {str(receipt): pin})}
+        stub = types.SimpleNamespace(_reachable_node=lambda start, target: lineage[target])
+        find = lambda source, digest=pin: iv1_chain.Chain._receipt_selection(stub, 's', {'reused_from': source}, receipt, digest)
+        self.assertEqual(find('3' * 64), sel('receiver'))      # through a later reuse, to the attempt that wrote it
+        self.assertEqual(find('2' * 64), sel('receiver'))
+        self.assertIsNone(find('1' * 64))                      # the producer never journaled this receipt
+        self.assertIsNone(find('3' * 64, other))               # another digest of the receipt
+        self.assertIsNone(find('4' * 64))                      # its writer journaled no selection
+        self.assertIsNone(find('3' * 64, None))
+
     def test_iv3_continuation_failure_recovered_by_stage_restart_from_emitted_files(self):
         env = _build_home(self.root / 'iv3_cont_recover', intervals=2)
         rc2, out2 = _run_chain_inprocess(env['config_ref'], env)
@@ -4478,18 +4540,15 @@ class CarriedScripts(unittest.TestCase):
             # the resume's one exception: a record naming the original accepts exactly its carried copy
             then = {'path': str(outside / 'reader.py'), 'sha256': pins['reader.py']}
             now = {'path': carried['reader.py'], 'sha256': pins['reader.py']}
-            self.assertTrue(iv1_chain.carried_from(then, then, now, save))
-            self.assertFalse(iv1_chain.carried_from(now, now, then, save))     # never the other way round
+            self.assertTrue(iv1_chain.carried_from(then, now, save))
+            self.assertFalse(iv1_chain.carried_from(now, then, save))     # never the other way round
             elsewhere = _write_lf(save / 'other' / 'reader.py', '# reader.py\n')
-            twin = {'path': str(outside / 'twin' / 'reader.py'), 'sha256': pins['reader.py']}    # same name and pin, another folder
-            for not_carried in ({'sha256': pins['reader.py']}, dict(then, path=''), dict(then, path=None), dict(then, extra=1),
-                                dict(then, sha256=pins['audit.py']), dict(then, path=str(outside / 'renamed.py')), dict(now), twin):
-                self.assertFalse(iv1_chain.carried_from(then, not_carried, now, save), not_carried)     # the record's
-                self.assertFalse(iv1_chain.carried_from(not_carried, then, now, save), not_carried)     # the attempt's
-            self.assertFalse(iv1_chain.carried_from(None, then, now, save))                # no journaled selection
-            self.assertFalse(iv1_chain.carried_from(then, then, now, save / 'attempt2'))   # a copy outside this save
-            self.assertFalse(iv1_chain.carried_from(then, then, {'path': str(elsewhere), 'sha256': pins['reader.py']}, save))
-            self.assertFalse(iv1_chain.carried_from(then, then, dict(now, path=carried['reader.py'].replace(pins['reader.py'][:16], '0' * 16)), save))
+            for not_bound in (None, {'sha256': pins['reader.py']}, dict(then, path=''), dict(then, path=None), dict(then, extra=1),
+                              dict(then, sha256=pins['audit.py']), dict(then, path=str(outside / 'renamed.py')), dict(now)):
+                self.assertFalse(iv1_chain.carried_from(not_bound, now, save), not_bound)
+            self.assertFalse(iv1_chain.carried_from(then, now, save / 'attempt2'))   # a copy outside this save
+            self.assertFalse(iv1_chain.carried_from(then, {'path': str(elsewhere), 'sha256': pins['reader.py']}, save))
+            self.assertFalse(iv1_chain.carried_from(then, dict(now, path=carried['reader.py'].replace(pins['reader.py'][:16], '0' * 16)), save))
             # a staging tried again reuses its verified copy with the original gone; a changed original is refused,
             # and so is one that is absent and not carried
             (outside / 'reader.py').unlink()

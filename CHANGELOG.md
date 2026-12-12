@@ -10,10 +10,10 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
   `carried-scripts/` folder, checked against their pins, whenever a chain configuration is frozen (`run prepare`,
   restart and continuation staging), and the configuration names the copies. Pins are unchanged and the copies are
   read against them. One resume comparison changes: a reused step's CHECK3 record names the reader where it then
-  was. The resume now accepts that record only when the reader it names is exactly the one the attempt that
-  produced the step bound in its own journal, and the reader in use is that one's carried copy (same pin, at its
-  carried place, inside the save). Any other difference, a missing path or an attempt without a journaled selection
-  included, is refused as before. The layout
+  was. When the reader in use is the carried copy (same pin, at its carried place, inside the save) of the
+  selection journaled by the attempt that wrote that receipt, the resume expects the receipt to name that journaled
+  place, and compares the receipt's own text with it untouched. Any other difference, a missing path or a writing
+  attempt without a journaled selection included, is refused as before. The layout
   interpreter and the Python payload folder are still supplied by the recipient.
 
 ## 0.1.0.dev286 - 2026-12-12

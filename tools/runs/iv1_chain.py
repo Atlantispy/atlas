@@ -1519,13 +1519,12 @@ def carried_place(folder, path, pin):
     return Path(folder)/pin[:16]/Path(path).name
 
 
-def carried_from(bound, then, now, save):
-    """#126: ``now`` (the pinned selection in use) is the carried copy, inside ``save``, of the selection a reused
-    record names (``then``), and that selection is exactly the one the attempt that produced the step bound in its own
-    journal (``bound``): the same pin, at the place carry_scripts gives the bound path, in a carried-scripts folder.
-    Nothing else is one; with no bound selection there is no exception."""
+def carried_from(bound, now, save):
+    """#126: ``now`` (the pinned selection in use) is the carried copy, inside ``save``, of ``bound``, the selection an
+    earlier attempt journaled: the same pin, at the place carry_scripts gives the bound path, in a carried-scripts
+    folder. Nothing else is one; with no bound selection there is none."""
     if not all(type(s) is dict and set(s) == {'path', 'sha256'} and type(s['path']) is str and s['path']
-               and is_sha(s['sha256']) for s in (bound, then, now)) or then != bound or bound['sha256'] != now['sha256']:
+               and is_sha(s['sha256']) for s in (bound, now)) or bound['sha256'] != now['sha256']:
         return False
     folder = Path(now['path']).parent.parent
     return (folder.name == CARRIED and inside(now['path'], save) and not same_path(bound['path'], now['path'])
@@ -1537,7 +1536,8 @@ def carry_scripts(config, folder, save):
     and its two pinned script arguments) are copied into ``folder`` (a ``carried-scripts`` folder inside the save) and
     named there in ``config``, so a moved save holds them. One already inside ``save`` stays where it is. The pins are
     untouched: every existing check reads the copy against the pin it read the original against. A reused step's
-    CHECK3 record names the reader its attempt bound; the resume accepts exactly that one's carried copy (carried_from)."""
+    CHECK3 receipt names the reader the attempt that wrote it bound; the resume expects exactly that when the reader
+    in use is its carried copy (carried_from, Chain._receipt_selection)."""
     def carried(path, pin):
         if inside(path, save):
             return path
@@ -2813,6 +2813,24 @@ class Chain:
         self.prior(old['exit'] == 0, name, f'{name} exited {old["exit"]}')
         return entry
 
+    def _receipt_selection(self, name, entry, path, pin):
+        """#126: the CHECK3 reader selection journaled by the attempt that wrote a reused step's receiving ``path``:
+        the earliest journal of the step's reuse lineage that journals that output under ``pin``. None when no
+        journal does, or that one journaled no selection."""
+        def journals(step):
+            outputs = step.get('outputs') if type(step) is dict else None
+            return type(outputs) is dict and any(sha == pin and Path(p).name == path.name for p, sha in outputs.items())
+        writer, source, at, seen = None, entry.get('reused_from'), entry.get('reused_from'), set()
+        while is_sha(pin) and is_sha(at) and at not in seen:
+            node = self._reachable_node(source, at)
+            step = node['steps'].get(name)
+            if not journals(step):
+                break
+            writer, source = node, at
+            seen.add(at)
+            at = step.get('reused_from')
+        return member(writer['doc'], 'pre_checks', 'check3_selection', 'reader') if writer is not None else None
+
     def _check3_written(self, entry):
         """#126: where a step's CHECK3 receiving was written: by the run that received it, else where the step ran."""
         return written_root(self.move, entry, 'check3_written_at') if 'check3_written_at' in entry else             written_root(self.move, entry)
@@ -3514,21 +3532,18 @@ class Chain:
                     return receipt, producer_sha
                 restored_agrees(checked, entry['heat_pool'])
                 if 'reused_from' in entry and self.continuation is not True and checked_path.is_file():     # R1; r15: a step reused as ended has none
-                    written = checked_path.read_text(encoding='utf-8')
-                    record = json.loads(written)
+                    written, expected = checked_path.read_text(encoding='utf-8'), checked
                     if self.move is not None:       # #126: compared where the shared save now is
-                        record = moved(self.move, record, self._check3_written(entry))
-                    then, reader = member(record, 'selection', 'reader'), checked['selection']['reader']
-                    # #126: only a reader carried into this save since, from exactly the selection the attempt
-                    # that produced the step bound in its own journal (read where that record was written)
-                    bound = member(self._resolve_producer_node(step, entry, entry['reused_from'])['doc'],
-                                   'pre_checks', 'check3_selection', 'reader')
-                    carried = carried_from(moved(self.move, bound, self._check3_written(entry)), then, reader, self.home())
-                    if carried:
-                        then['path'] = reader['path']
-                    if carried or self.move is not None:
-                        written = json.dumps(record, indent=1, sort_keys=True, allow_nan=False)
-                    require(written == json.dumps(checked, indent=1, sort_keys=True, allow_nan=False),
+                        written = json.dumps(moved(self.move, json.loads(written), self._check3_written(entry)),
+                                             indent=1, sort_keys=True, allow_nan=False)
+                    # #126: a reader carried into this save since the receipt was written is expected there under the
+                    # place its writing attempt journaled (as that record reads where the save now is); the receipt's
+                    # own text is compared untouched
+                    bound = moved(self.move, self._receipt_selection(step, entry, checked_path, pin),
+                                  self._check3_written(entry))
+                    if carried_from(bound, checked['selection']['reader'], self.home()):
+                        expected = dict(checked, selection=dict(checked['selection'], reader=bound))
+                    require(written == json.dumps(expected, indent=1, sort_keys=True, allow_nan=False),
                             'interval CHECK3 receiving on the reused bytes differs from the journaled record')
                 else:
                     with checked_path.open('x', encoding='utf-8') as stream:
