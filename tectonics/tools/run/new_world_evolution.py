@@ -60,7 +60,8 @@ def _digest(value):
 def _adapter_binding():
     """Cheap file-byte guard; numerical calls separately verify native execution."""
     global _LOADED
-    modules = {name: importlib.import_module(name) for name in _DEPENDENCIES}
+    # by package: a bare name resolves only when this folder is on the path, which the desktop's safe-path workers remove
+    modules = {name: importlib.import_module(f'tectonics.tools.run.{name}') for name in _DEPENDENCIES}
     now = {name: hashlib.sha256(Path(m.__file__).read_bytes()).hexdigest()
            for name, m in modules.items()}
     now['new_world_evolution'] = hashlib.sha256(_FILE.read_bytes()).hexdigest()

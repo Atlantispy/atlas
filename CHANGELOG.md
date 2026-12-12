@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev293 - 2026-12-12
+
+- Fix regional evolution in the desktop application: every Simulate region job failed with "The worker failed"
+  because the evolution adapter imported its sibling adapters by bare name, which resolves only when the script's
+  folder is on the import path. The desktop starts its workers with Python's safe-path setting, which removes it
+  (#126). The adapters are now imported through their package, once instead of under two names.
+
 ## 0.1.0.dev292 - 2026-12-12
 
 - Add `report interval`: export a small read-only summary of a finished interval from its store folder, and

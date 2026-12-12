@@ -3,7 +3,9 @@ from concurrent.futures import CancelledError
 import copy
 import math
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 from threading import Event
 import unittest
 from unittest.mock import patch
@@ -154,6 +156,17 @@ class NativeEvolutionTests(unittest.TestCase):
         p = model.PreparedEvolution(initial()); p.close()
         with self.assertRaises(ContractError):
             p.evaluate(0.)
+
+
+class SafePathBinding(unittest.TestCase):
+    def test_adapters_bind_without_the_script_folder_on_the_path(self):
+        # The desktop starts workers with PYTHONSAFEPATH; the adapter folder is then not importable by bare name.
+        code = ("import sys; sys.path[:0] = sys.argv[1:]; import tectonics.tools.run.new_world_evolution as m; "
+                "print(len(m._adapter_binding()))")
+        child = subprocess.run([sys.executable, '-P', '-B', '-c', code, str(ROOT.parent), str(ROOT/'src'),
+                                str(ROOT.parent/'shared'/'src')], capture_output=True, text=True, timeout=120,
+                               cwd=tempfile.gettempdir())
+        self.assertEqual((child.returncode, child.stdout.strip()), (0, '9'), child.stderr[-2000:])
 
 
 if __name__ == '__main__':
