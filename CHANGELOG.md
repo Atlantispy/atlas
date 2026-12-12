@@ -3,6 +3,10 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev284 - 2026-12-12
+
+- Include the optional x64 Windows MI kernel in the tectonics wheel (#69). The loader selects it on Windows x64 and keeps the existing Python fallback on other platforms.
+
 ## 0.1.0.dev282 - 2026-12-12
 
 - A reader reports where its launch settings differ from its producer's (#70). The fresh and prepared readers'

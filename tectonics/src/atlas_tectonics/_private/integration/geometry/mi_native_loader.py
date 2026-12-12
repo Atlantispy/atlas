@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import ctypes as C
 import os
-import sys
+import sysconfig
 from functools import lru_cache
 
 from atlas_tectonics._validation import TectonicsError
@@ -405,7 +405,7 @@ def selected():
     choice = mode()
     if choice == 'off':
         return None
-    if sys.platform == 'win32':
+    if sysconfig.get_platform() == 'win-amd64':
         from atlas_tectonics._private.codecs.compact_restart_patch import task_file
         path = task_file(MI_KERNEL_KEY)
         if path is not None:

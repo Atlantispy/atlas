@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "atlas-tectonics"
-version = "0.1.0.dev282"
+version = "0.1.0.dev284"
 license = {file = "LICENSE"}
 description = "Isolated, mathematically verified foundations for Atlas tectonics"
 requires-python = ">=3.12,<3.14"
@@ -23,7 +23,7 @@ where = ["src"]
 namespaces = false
 
 [tool.setuptools.package-data]
-atlas_tectonics = ["_fixtures/tests/*.py", "_fixtures/cases/*.json", "_fixtures/docs/*.md", "plates/plate_reference_use_policy.json", "_private/_derived_pins/*.txt"]
+atlas_tectonics = ["_fixtures/tests/*.py", "_fixtures/cases/*.json", "_fixtures/docs/*.md", "plates/plate_reference_use_policy.json", "_private/_derived_pins/*.txt", "_private/native/atlas_mi_kernel.dll"]
 
 [project.optional-dependencies]
 # Retained compatibility extras; optimised backends are normal requirements.
