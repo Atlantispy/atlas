@@ -408,6 +408,7 @@ class WallScreenCacheTests(unittest.TestCase):
                 self._seed_class(rolling, components, boxes, k0, row0, row0["components"][0], 1, 0)
                 rolling.offer([dict(window64[0], axis=1)])
                 self.assertEqual(screen_calls[0], calls_at_disable+1)
+                self.assertFalse(rolling.report["screen"]["off"])
                 self.assertTrue(rolling.schedule.ahead[-1][7])
         finally:
             rolling.close()
@@ -437,6 +438,72 @@ class WallScreenCacheTests(unittest.TestCase):
             rolling_pos.close()
             del boxes_pos
             gc.collect()
+
+    def test_wall_screen_unwind_does_not_leak_box_owner_bytes(self):
+        # M2: MemoryLimitError / PredicateWorkLimitError during _enclose_component_wall_resolved
+        # never leaks _WallBoxOwner retained bytes or leaves half-prepared held[4].
+        row0 = self.supports[0]
+        k0 = row0["components"][0]["logical_cell_id"]
+        req0 = D._wall_request(self.handles[0], k0, 2, dict(end=0), G.W._decode(G._qtext(G.W._q(Q(1, 1000)))), 8)
+        cache = [None]
+        seen_owners = []
+        orig_owner_cls = G._WallBoxOwner
+
+        def spy_owner(*args, **kwargs):
+            owner = orig_owner_cls(*args, **kwargs)
+            seen_owners.append(owner)
+            return owner
+
+        def fail_after_admit(support_id, record, component, layer, cell, logical_cell_id, axis, end, *,
+                             _box_owner=None, **kwargs):
+            _box_owner.cone_graph(support_id, logical_cell_id, record['constraints'], component['constraints'], Q(1))
+            assert _box_owner._retained_bytes > 0
+            raise R.MemoryLimitError('synthetic memory limit during screen')
+
+        try:
+            with mock.patch.object(G, "_WallBoxOwner", side_effect=spy_owner), \
+                 mock.patch.object(G, "_enclose_component_wall_resolved", side_effect=fail_after_admit):
+                out1 = D.WallParallelSession._screen(
+                    None, self.handles[0], None, req0,
+                    scratch_bytes=16 << 20, scratch_units=65536, _cache=cache,
+                )
+            self.assertEqual(out1, "refused")
+            self.assertIsNotNone(cache[0])
+            self.assertIsNone(cache[0][4])
+            self.assertEqual(len(seen_owners), 1)
+            self.assertEqual(seen_owners[0]._retained_bytes, 0)
+            self.assertIsNone(seen_owners[0]._budget)
+
+            # First wall succeeds -> populates held[4]; second wall fails with PredicateWorkLimitError.
+            def succeed_after_admit(support_id, record, component, layer, cell, logical_cell_id, axis, end, *,
+                                    _box_owner=None, **kwargs):
+                _box_owner.cone_graph(support_id, logical_cell_id, record['constraints'], component['constraints'], Q(1))
+                return {'method': 'synthetic'}
+
+            with mock.patch.object(G, "_enclose_component_wall_resolved", side_effect=succeed_after_admit):
+                out_ok = D.WallParallelSession._screen(
+                    None, self.handles[0], None, req0,
+                    scratch_bytes=16 << 20, scratch_units=65536, _cache=cache,
+                )
+            self.assertEqual(out_ok, "decided")
+            prepared = cache[0][4]
+            self.assertIsNotNone(prepared)
+            self.assertGreater(prepared.owner._retained_bytes, 0)
+            self.assertEqual(prepared.budget.reserved_bytes, prepared.owner._retained_bytes)
+
+            def fail_pred_after_admit(*args, **kwargs):
+                raise R.PredicateWorkLimitError(10, 'synthetic-predicate-limit')
+
+            with mock.patch.object(G, "_enclose_component_wall_resolved", side_effect=fail_pred_after_admit):
+                out_pred = D.WallParallelSession._screen(
+                    None, self.handles[0], None, req0,
+                    scratch_bytes=16 << 20, scratch_units=65536, _cache=cache,
+                )
+            self.assertEqual(out_pred, "refused")
+            self.assertEqual(prepared.owner._retained_bytes, 0)
+            self.assertEqual(prepared.budget.reserved_bytes, 0)
+        finally:
+            D.WallParallelSession.clear_screen(cache)
 
 
 if __name__ == "__main__":

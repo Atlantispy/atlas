@@ -3,6 +3,23 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev306 - 2026-12-12
+
+- Add `available_cores` in `atlas_shared.machine.resources_gate` (`atlas-shared` 0.1.43) so `launch_width`,
+  `select_composed` and `_Automatic._resources` cap free cores by usable run cores, and update
+  `docs/SHARED_ENGINEERING.md` and `shared/docs/machine.md`.
+- Fix `Schedule.ran` scaling on unscreened low-share wall jobs, apply screened `offer` sight division only
+  when `exact is None`, bound `_full_window` to `max(1, horizon - window_stride)` so large window strides do
+  not starve dispatch, and refresh scheduler comments (#115).
+- Size `_Rolling.cached` from `schedule_horizon` for kept wall workers, disable wall screening globally only
+  when every screened class turns negative, share `_Rolling._expect_ceiling()`, release `_WallBoxOwner`
+  scratch bytes when `WallParallelSession._screen` unwinds on limit errors, and clamp sub-ULP `wait_fill`
+  elapsed time (#115).
+- Share `_rounded` (forwarding `_gmp` to `dec`) across `endpoint_assembly` and `unit_owner_interval_assembly`,
+  tighten `test_pressure_transport_saves` crash assertions around `EndpointCheckpoints` (#91), clean up dead
+  list collection in `test_heat_wave2_narrow`, update `#115` status in `docs/CURRENT_STATE.md`, and align
+  `tools/verification-checks.json` (`atlas.geometry.fixed-wall-lookahead`).
+
 ## 0.1.0.dev305 - 2026-12-12
 
 - Check installed MI and WP10 paths and Windows library mappings before binding (#69).

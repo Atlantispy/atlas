@@ -137,7 +137,7 @@ class InterfaceParallelPolicy:
     rolling schedule is cut at; None leaves both passes to the single-contact
     rule alone. Kept interface workers use 10 seconds for the standard
     20-second setting, including an explicit 20. Kept wall workers use
-    2 seconds and 20 minimum seconds for their standard settings,
+    4 seconds and 20 minimum seconds for their standard settings,
     including explicit defaults. Other values pass through independently.
     batch_jobs bounds the requests of one batch and horizon the
     requests a pass may read ahead of its parent. The rolling schedule applies
@@ -832,7 +832,7 @@ class _Automatic:
                 workers = stage_worker_ceiling(chosen, cores, policy.stage)
             else:
                 workers = policy.workers
-            if retry_sample and RG.free_cores(machine, cores) < workers+1:
+            if retry_sample and RG.available_cores(machine, cores) < workers+1:
                 series = MON.load_series(machine['load_percent'], count=3)
                 machine = MON.reading(load=series['median_percent'])
             self.machine = machine
@@ -842,7 +842,7 @@ class _Automatic:
             # parent slept through the sample, so the core it will go on
             # using looked idle: workers need that many free cores beside it.
             logical, busy, load = machine['logical_cpus'], machine['busy_cores'], machine['load_percent']
-            free, raw_memory = RG.free_cores(machine, cores), effective_available_memory(machine, chosen)
+            free, raw_memory = RG.available_cores(machine, cores), effective_available_memory(machine, chosen)
             one = policy.child_bytes+D.CHILD_BASELINE
             # Cold fallback bounds worker RSS above measured IV1/IV2 child peaks (175/378 MiB) without full CHILD_BASELINE.
             peak = self._times.peak((self.family, 'worker', 'peak')) or max(
@@ -1405,9 +1405,11 @@ class _Rolling:
         self.rows, self.labels, self.cache, self.walls = {}, {}, {}, {}
         self.ceiling = None    # the line the cached class estimates were made with
         self.stored = _stored(PF.dispatch_rows(parent.store, self.digest))
+        schedule_horizon = (KEPT_WALL_HORIZON if self.family == 'wall' and policy.keep_workers
+                            and policy.horizon == DEFAULT_HORIZON else policy.horizon)
         self.identities, self.total, self.closed, self.finished = {}, 0, False, False
         # Two supports for each request in sight: a plan never empties the cache under its own feet.
-        self.cached = 2*policy.horizon+64
+        self.cached = 2*schedule_horizon+64
         self.workers, self.gates, self.notes = policy.workers, [], []
         self.first_machine_check, self.machine_checks, self._width_mark = None, 0, None
         self._ceiling = self.workers
@@ -1435,8 +1437,7 @@ class _Rolling:
                 kept_session=getattr(self, '_wall_kept_session', None),
                 window_stride=getattr(self, 'limit', 0) if self.family == 'wall' else 0,
                 workers=self.workers, batch_seconds=self.batch_target, batch_jobs=self.batch_jobs,
-                horizon=(KEPT_WALL_HORIZON if self.family == 'wall' and policy.keep_workers
-                         and policy.horizon == DEFAULT_HORIZON else policy.horizon), minimum_seconds=self.batch_minimum,
+                horizon=schedule_horizon, minimum_seconds=self.batch_minimum,
                 family=self.family, benefit_ratio=policy.benefit_ratio,
                 timeout_seconds=policy.timeout_seconds)
 
@@ -1470,11 +1471,15 @@ class _Rolling:
         """This pass's line: measured in the run, else stored; a pass with no schedule has the stored line."""
         return RB.line(*self.stored) if self.schedule is None else self.schedule.line(*self.stored)
 
-    def _expect(self, label):
+    def _expect_ceiling(self):
         ceiling = self._line()[1] if self.exact and self.total <= self.policy.lookahead else None
         if ceiling != self.ceiling:
             self.cache.clear()    # the class estimates are made again when the line moves
             self.ceiling = ceiling
+        return ceiling
+
+    def _expect(self, label):
+        ceiling = self._expect_ceiling()
         if label not in self.cache:
             row = self.rows.get(label)
             # Requests at least as long as a worker's fixed cost are remembered one by one:
@@ -1808,7 +1813,8 @@ class _RollingWalls(_Rolling):
     def __init__(self, parent):
         self.limit = min(parent.policy.lookahead, parent.policy.horizon)
         super().__init__(parent)
-        # Dense windows set the query horizon and the maximum buffered raw-event budget.
+        # Dense windows track policy.horizon (not schedule.horizon, which widens to KEPT_WALL_HORIZON
+        # for kept workers) so the maximum buffered raw-event budget stays bounded by policy.horizon.
         self.ahead = parent.policy.horizon//self.limit
         self.store = parent.store
         self.pending = PF.fork_store(self.store, self.digest, empty=True)
@@ -1924,8 +1930,11 @@ class _RollingWalls(_Rolling):
         stats[0] += 1
         stats[1] += saved-elapsed
         if stats[0] >= 512 and stats[1] <= 0:
-            screen['off'] = True    # at least one class has stopped screening
-            D.WallParallelSession.clear_screen(cache)
+            if all(other[0] >= 512 and other[1] <= 0 for other in self._class_screen.values()):
+                screen['off'] = True    # every class screened so far has stopped screening
+                D.WallParallelSession.clear_screen(cache)
+        else:
+            screen['off'] = False
         return outcome
 
     def prepare(self, jobs):
@@ -2104,10 +2113,7 @@ class _RollingInterfaces(_Rolling):
                                     deque((sample[0] for sample in row['samples']), maxlen=PF.MAX_SAMPLES)]
 
     def _expect(self, label):
-        ceiling = self._line()[1] if self.exact and self.total <= self.policy.lookahead else None
-        if ceiling != self.ceiling:
-            self.cache.clear()    # the class estimates are made again when the line moves
-            self.ceiling = ceiling
+        ceiling = self._expect_ceiling()
         if label not in self.cache:
             row = self.rows.get(label)
             found = None if row is None else RB.expectation(

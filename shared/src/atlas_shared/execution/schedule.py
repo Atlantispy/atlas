@@ -278,7 +278,7 @@ class Schedule:
         self._share = (lambda label: None) if share is None else share
         self._fill = fill
         self._kept_session = kept_session
-        self._full_window = horizon-min(window_stride, horizon//4)
+        self._full_window = max(1, horizon-window_stride)
         self.capacity, self.cutoff = capacity, cutoff_seconds
         self.reversible_pause = bool(reversible_pause)    # pause, not stop, without timed handbacks
         self.workers, self.target, self.limit, self.horizon = workers, batch_seconds, batch_jobs, horizon
@@ -291,7 +291,7 @@ class Schedule:
         self.adoption, self.replan, self.clock = adoption, replan, clock
         self.session = None
         # ahead: [job, prefix seconds, held batch or None, class label, exact estimate or None,
-        #         seconds in sight, whether it must stay with the parent]
+        #         seconds in sight, whether it must stay with the parent, whether it was screened]
         self.ahead, self.live = deque(), deque()
         self.pending = deque()    # IF-1: references to already-offered rows, never a second offer
         self.position = self.offered = 0
@@ -326,12 +326,12 @@ class Schedule:
         """
         found = exact if exact is not None else self._estimate(label)
         sight = 0.0 if found is None else found[0]
-        if screened:
+        if screened and exact is None:
             share = self._share(label)
             if share:
                 sight /= share
-            if self._again is not None and self._again[5] is not None and sight >= self.target:
-                self._again = None
+        if screened and self._again is not None and self._again[5] is not None and sight >= self.target:
+            self._again = None
         self.ahead.append([job, prefix, None, label, exact, sight, False, screened])
         self._sight += sight
         if self._tail_sight is not None:
@@ -495,7 +495,7 @@ class Schedule:
             return
         held = self._stretch
         held[0] += max(0.0, seconds-entry[1])
-        held[1] += found[0]/share if entry[7] and share else found[0]
+        held[1] += found[0]/share if share and (entry[7] or (share < 0.75 and integrator is True)) else found[0]
         if held[1] >= self.target or (paused_stretch and max(held[1], held[1]*self.scale) >= RATED*self.target):
             ratio = (HANDBACK_MAX_SCALE if self._cutoff() is not None and held[0] >= HANDBACK_MAX_SCALE*held[1]
                      else held[0]/held[1])

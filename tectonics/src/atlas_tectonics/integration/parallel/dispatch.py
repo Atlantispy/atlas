@@ -1546,19 +1546,27 @@ class WallParallelSession(InterfaceParallelSession):
                 key = request['logical_cell_id']
                 if prepared is None:
                     record, component, layer, cell = G._unpack_support_component(kept, key, scratch)
-                    owner = G._WallBoxOwner(scratch, headroom_bytes=scratch.available_bytes//2)
                     motion = G._load_vec(record['material_angular_velocity_rad_s']), G.W._decode(record['duration_s'])
-                    held[4] = _WallScreenGeometry(scratch, layer, cell, owner, motion)
+                    owner = G._WallBoxOwner(scratch, headroom_bytes=scratch.available_bytes//2)
                 else:
                     _, layer, cell, owner, motion = prepared
                     record, cells = kept
                     component = cells.get(key)
-                found = G._enclose_component_wall_resolved(
-                    support.support_id, record, component, layer, cell, request['logical_cell_id'],
-                    request['axis'], request['end'],
-                    max_width_m3=G.W._decode(request['max_width_m3']) if _width is None else _width,
-                    max_leaves=request['max_leaves'], budget=scratch, _screen_only=True, _box_owner=owner,
-                    _motion=motion)
+                try:
+                    found = G._enclose_component_wall_resolved(
+                        support.support_id, record, component, layer, cell, request['logical_cell_id'],
+                        request['axis'], request['end'],
+                        max_width_m3=G.W._decode(request['max_width_m3']) if _width is None else _width,
+                        max_leaves=request['max_leaves'], budget=scratch, _screen_only=True, _box_owner=owner,
+                        _motion=motion)
+                    if prepared is None:
+                        if _cache is None:
+                            owner.close()
+                        else:
+                            held[4] = _WallScreenGeometry(scratch, layer, cell, owner, motion)
+                except BaseException:
+                    owner.close() if prepared is None else owner._reset()
+                    raise
             return 'integrator' if found is None else 'decided'
         except (ValueError, TypeError, RuntimeError, OverflowError):
             return 'refused'

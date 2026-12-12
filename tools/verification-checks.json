@@ -161,7 +161,7 @@
     },
     {
       "id": "atlas.geometry.fixed-wall-lookahead",
-      "purpose": "Exercise fixed-wall cost prediction, single-support screen reuse and physical visit order when a waiting worker requests more events.",
+      "purpose": "Exercise fixed-wall cost prediction and conditional unscreened scaling, window-stride/cutoff progress, per-class screen disablement, single-support screen reuse with exceptional _WallBoxOwner release, and physical visit order when a waiting worker requests more events.",
       "module": "atlas_shared.execution.schedule and atlas_tectonics.integration.geometry/parallel",
       "process": "Fixed-wall scheduling qualification",
       "entry_point": "unittest test_schedule_parent_reasons, test_wall_screen_cache and test_exterior_wall_facts_cache",
@@ -176,8 +176,8 @@
         "debug_state": "NOT_APPLICABLE",
         "control": "Tectonics test discovery"
       },
-      "on_failure": "A focused test fails on incorrect pricing, shared class disablement, lost event order or retained scratch.",
-      "affected_by": ["wall schedule and scratch ownership changes"],
+      "on_failure": "A focused test fails on incorrect pricing or conditional unscreened scaling, stalled window-stride or cutoff progress, cross-class screening disablement, lost event order, or leaked _WallBoxOwner/retained scratch on unwind.",
+      "affected_by": ["wall schedule, window stride, per-class screening, and scratch ownership changes"],
       "evidence": [
         "tectonics/tests/integration/test_schedule_parent_reasons.py",
         "tectonics/tests/integration/test_wall_screen_cache.py",

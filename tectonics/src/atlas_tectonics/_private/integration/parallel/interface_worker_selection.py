@@ -38,10 +38,10 @@ def first_interval_workers(policy, load=None, stage=None):
 
 def _fits(workers, *, booking, raw, fixed, policy, parent, machine, logical_budget_bytes,
           cores=None, available_bytes=None):
-    from atlas_shared.machine.resources_gate import free_cores as cores_free, under_guard
+    from atlas_shared.machine.resources_gate import available_cores, under_guard
     cores = machine['physical_cores'] if cores is None else cores
     available = machine['available_bytes'] if available_bytes is None else available_bytes
-    free_cores = cores_free(machine, cores)
+    free_cores = available_cores(machine, cores)
     free_memory = available-parent['real_peak_bytes']
     free_budget = logical_budget_bytes-parent['logical_peak_bytes']
     checks = {'cores': free_cores >= workers+1,

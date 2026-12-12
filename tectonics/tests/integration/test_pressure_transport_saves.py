@@ -318,26 +318,28 @@ class PressureAndTransportSaves(unittest.TestCase):
             orig_pps = G.partition_physical_support
 
             def stopping_pps(*a, **kw):
-                if len(seen_calls) == 2:
+                if len(seen_calls) == EC.HOLD_ENTRIES + 2:
                     raise _Stop
                 out = orig_pps(*a, **kw)
                 seen_calls.append((a[1], a[3].cell_id, tuple(kw['source_key'])))
                 return out
 
-            with EC.EndpointCheckpoints(
-                psup_dir,
-                context=SimpleNamespace(identity='a' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}}),
-                budget=budget,
-            ) as saves:
-                with mock.patch.object(G, 'partition_physical_support', side_effect=stopping_pps):
-                    with self.assertRaises(_Stop):
+            with self.assertRaises(_Stop):
+                with EC.EndpointCheckpoints(
+                    psup_dir,
+                    context=SimpleNamespace(identity='a' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}}),
+                    budget=budget,
+                ) as saves:
+                    with mock.patch.object(G, 'partition_physical_support', side_effect=stopping_pps):
                         G.prepare_differential_partition(
                             funding, sphere, current, collar, grid_lines=lines,
                             max_components=4096, budget=budget, endpoint_checkpoints=saves)
-                self.assertEqual(len(seen_calls), 2)
-            self.assertGreater(saves.family_stats('psup')['written'], 0)
+            self.assertEqual(len(seen_calls), EC.HOLD_ENTRIES + 2)
+            pstats1 = saves.family_stats('psup')
+            self.assertEqual(pstats1['written'], EC.HOLD_ENTRIES)
+            self.assertEqual(pstats1['unflushed'], 2)
 
-            completed_psup = set(seen_calls)
+            completed_psup = set(seen_calls[:EC.HOLD_ENTRIES])
 
             def guarded_pps(*a, **kw):
                 key = (a[1], a[3].cell_id, tuple(kw['source_key']))
@@ -357,7 +359,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                 pstats2 = saves2.family_stats('psup')
             self.assertEqual(resumed_part.partition_id, uninterrupted_part.partition_id)
             self.assertEqual(resumed_part._json, uninterrupted_part._json)
-            self.assertEqual(pstats2['hits'], 2)
+            self.assertEqual(pstats2['hits'], EC.HOLD_ENTRIES)
             self.assertGreater(pstats2['misses'], 0)
             self.assertGreater(pstats2['written_bytes'], 0)
             self.assertEqual(pstats2['written'], pstats2['misses'])    # #115: the stage published its held rows
@@ -464,45 +466,62 @@ class PressureAndTransportSaves(unittest.TestCase):
 
                     orig_curr = G.enclose_current_face
                     orig_comp = G.enclose_component_wall
-                    curr_done, comp_done = set(), set()
+                    curr_done, comp_done = [], []
+                    flushed_curr, flushed_comp = set(), set()
+
+                    def _stop_if_held_after_flush():
+                        stats = tsaves1.family_stats('trace')
+                        if stats is not None and stats['written'] >= EC.HOLD_ENTRIES and stats['unflushed'] >= 2:
+                            raise _Stop
 
                     def rec_curr(*a, **kw):
+                        _stop_if_held_after_flush()
+                        stats = tsaves1.family_stats('trace')
                         out = orig_curr(*a, **kw)
-                        curr_done.add((a[1], a[3].cell_id, a[4], a[5]))
+                        key = (a[1], a[3].cell_id, a[4], a[5])
+                        curr_done.append(key)
+                        if stats is None or stats['written'] < EC.HOLD_ENTRIES:
+                            flushed_curr.add(key)
                         return out
 
                     def rec_comp(*a, **kw):
-                        if len(comp_done) == 2:
-                            raise _Stop
+                        _stop_if_held_after_flush()
+                        stats = tsaves1.family_stats('trace')
                         out = orig_comp(*a, **kw)
-                        comp_done.add((a[0].support_id, a[1], a[2], a[3]))
+                        key = (a[0].support_id, a[1], a[2], a[3])
+                        comp_done.append(key)
+                        if stats is None or stats['written'] < EC.HOLD_ENTRIES:
+                            flushed_comp.add(key)
                         return out
 
-                    with EC.EndpointCheckpoints(
-                        trace_dir,
-                        context=SimpleNamespace(identity='a' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}}),
-                        budget=budget,
-                    ) as tsaves1:
-                        with mock.patch.object(G, 'enclose_current_face', side_effect=rec_curr), \
-                             mock.patch.object(G, 'enclose_component_wall', side_effect=rec_comp):
-                            with self.assertRaises(_Stop):
+                    with self.assertRaises(_Stop):
+                        with EC.EndpointCheckpoints(
+                            trace_dir,
+                            context=SimpleNamespace(identity='a' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}}),
+                            budget=budget,
+                        ) as tsaves1:
+                            with mock.patch.object(G, 'enclose_current_face', side_effect=rec_curr), \
+                                 mock.patch.object(G, 'enclose_component_wall', side_effect=rec_comp):
                                 T.PreparedDifferentialTrace(
                                     prototype, case['volume_map'], current, layer, network=sphere.network,
                                     plate_ids=plates, endpoint='current', open_side='z0', max_moment_width=mw,
                                     max_volume_width=0, max_leaves=64, budget=budget,
                                     component_partition=uninterrupted_part, endpoint_checkpoints=tsaves1)
-                        self.assertEqual(len(comp_done), 2)
-                    self.assertGreater(tsaves1.family_stats('trace')['written'], 0)
+                    self.assertGreater(len(curr_done), 0)
+                    self.assertGreater(len(comp_done), 0)
+                    tstats1 = tsaves1.family_stats('trace')
+                    self.assertEqual(tstats1['written'], EC.HOLD_ENTRIES)
+                    self.assertEqual(tstats1['unflushed'], 2)
 
                     def guard_curr(*a, **kw):
                         key = (a[1], a[3].cell_id, a[4], a[5])
-                        if key in curr_done:
+                        if key in flushed_curr:
                             raise AssertionError(f'completed current face recomputed: {key}')
                         return orig_curr(*a, **kw)
 
                     def guard_comp(*a, **kw):
                         key = (a[0].support_id, a[1], a[2], a[3])
-                        if key in comp_done:
+                        if key in flushed_comp:
                             raise AssertionError(f'completed component wall recomputed: {key}')
                         return orig_comp(*a, **kw)
 
@@ -522,7 +541,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                                 self.assertEqual(resumed_trace.trace_id, base_trace_id)
                                 self.assertEqual(resumed_trace.descriptor(), base_trace_def)
                         tstats2 = tsaves2.family_stats('trace')
-                    self.assertEqual(tstats2['hits'], len(curr_done) + len(comp_done))
+                    self.assertEqual(tstats2['hits'], EC.HOLD_ENTRIES)
                     self.assertGreater(tstats2['written'], 0)
                     self.assertGreater(tstats2['written_bytes'], 0)
                     self.assertEqual(tstats2['written'], tstats2['misses'])    # #115: published by the stage
@@ -558,35 +577,33 @@ class PressureAndTransportSaves(unittest.TestCase):
                         dfa_done.add((a[1], a[3].cell_id, a[4], a[5]))
                         return out
 
-                    with EC.EndpointCheckpoints(
-                        cut_dir,
-                        context=SimpleNamespace(identity='a' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}}),
-                        budget=budget,
-                    ) as csaves1:
-                        with mock.patch.object(G, 'enclose_differential_face_at', side_effect=stop_dfa):
-                            with self.assertRaises(_Stop):
+                    with self.assertRaises(_Stop):
+                        with EC.EndpointCheckpoints(
+                            cut_dir,
+                            context=SimpleNamespace(identity='a' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}}),
+                            budget=budget,
+                        ) as csaves1:
+                            with mock.patch.object(G, 'enclose_differential_face_at', side_effect=stop_dfa):
                                 P._cut_torque(
                                     interval, 'end', reservoir.descriptor(), native_box, Q(10), Q(1),
                                     sphere.network.plate_ids, Q(1), 64, budget, endpoint_checkpoints=csaves1)
-
-                    def guard_dfa(*a, **kw):
-                        key = (a[1], a[3].cell_id, a[4], a[5])
-                        if key in dfa_done:
-                            raise AssertionError(f'completed differential_face_at recomputed: {key}')
-                        return orig_dfa(*a, **kw)
+                    self.assertEqual(len(dfa_done), 2)
+                    cstats1 = csaves1.family_stats('trace')
+                    self.assertEqual(cstats1['written'], 0)
+                    self.assertEqual(cstats1['unflushed'], 2)
 
                     with EC.EndpointCheckpoints(
                         cut_dir,
                         context=SimpleNamespace(identity='b' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}}),
                         budget=budget,
                     ) as csaves2:
-                        with mock.patch.object(G, 'enclose_differential_face_at', side_effect=guard_dfa):
-                            resumed_ext, resumed_cut_rec = P._cut_torque(
-                                interval, 'end', reservoir.descriptor(), native_box, Q(10), Q(1),
-                                sphere.network.plate_ids, Q(1), 64, budget, endpoint_checkpoints=csaves2)
+                        resumed_ext, resumed_cut_rec = P._cut_torque(
+                            interval, 'end', reservoir.descriptor(), native_box, Q(10), Q(1),
+                            sphere.network.plate_ids, Q(1), 64, budget, endpoint_checkpoints=csaves2)
                         cstats2 = csaves2.family_stats('trace')
                     self.assertEqual((resumed_ext, resumed_cut_rec), (base_ext, base_cut_rec))
-                    self.assertEqual(cstats2['hits'], 2)
+                    self.assertEqual(cstats2['hits'], 0)
+                    self.assertGreater(cstats2['misses'], 0)
                     self.assertEqual(cstats2['written'], cstats2['misses'])    # #115: published by the stage
 
                     # Exercise enclose_differential_wall stop & resume in interval PreparedDifferentialTrace.
@@ -608,39 +625,39 @@ class PressureAndTransportSaves(unittest.TestCase):
                         dw_done.add((a[1], a[3].cell_id, a[4], a[5]))
                         return out
 
-                    with EC.EndpointCheckpoints(
-                        iv_trace_dir,
-                        context=SimpleNamespace(identity='a' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}}),
-                        budget=budget,
-                    ) as isaves1:
-                        with mock.patch.object(G, 'enclose_differential_wall', side_effect=stop_dw):
-                            with self.assertRaises(_Stop):
+                    with self.assertRaises(_Stop):
+                        with EC.EndpointCheckpoints(
+                            iv_trace_dir,
+                            context=SimpleNamespace(identity='a' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}}),
+                            budget=budget,
+                        ) as isaves1:
+                            with mock.patch.object(G, 'enclose_differential_wall', side_effect=stop_dw):
                                 T.PreparedDifferentialTrace(
                                     prototype, case['volume_map'], interval, layer, network=sphere.network,
                                     plate_ids=plates, endpoint=None, open_side='z0', max_moment_width=Q(1),
                                     max_volume_width=Q(1), max_leaves=64, budget=budget,
                                     endpoint_checkpoints=isaves1)
-
-                    def guard_dw(*a, **kw):
-                        key = (a[1], a[3].cell_id, a[4], a[5])
-                        if key in dw_done:
-                            raise AssertionError(f'completed differential_wall recomputed: {key}')
-                        return orig_dw(*a, **kw)
+                    self.assertEqual(len(dw_done), 2)
+                    istats1 = isaves1.family_stats('trace')
+                    self.assertEqual(istats1['written'], 0)
+                    self.assertEqual(istats1['unflushed'], 2)
 
                     with EC.EndpointCheckpoints(
                         iv_trace_dir,
                         context=SimpleNamespace(identity='b' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}}),
                         budget=budget,
                     ) as isaves2:
-                        with mock.patch.object(G, 'enclose_differential_wall', side_effect=guard_dw):
-                            with T.PreparedDifferentialTrace(
-                                prototype, case['volume_map'], interval, layer, network=sphere.network,
-                                plate_ids=plates, endpoint=None, open_side='z0', max_moment_width=Q(1),
-                                max_volume_width=Q(1), max_leaves=64, budget=budget,
-                                endpoint_checkpoints=isaves2,
-                            ) as resumed_iv_trace:
-                                self.assertEqual(resumed_iv_trace.trace_id, base_iv_id)
-                        self.assertEqual(isaves2.family_stats('trace')['hits'], 2)
+                        with T.PreparedDifferentialTrace(
+                            prototype, case['volume_map'], interval, layer, network=sphere.network,
+                            plate_ids=plates, endpoint=None, open_side='z0', max_moment_width=Q(1),
+                            max_volume_width=Q(1), max_leaves=64, budget=budget,
+                            endpoint_checkpoints=isaves2,
+                        ) as resumed_iv_trace:
+                            self.assertEqual(resumed_iv_trace.trace_id, base_iv_id)
+                        istats2 = isaves2.family_stats('trace')
+                    self.assertEqual(istats2['hits'], 0)
+                    self.assertGreater(istats2['misses'], 0)
+                    self.assertEqual(istats2['written'], istats2['misses'])    # #115: published by the stage
 
                     # Unmet trace measure is never saved, and restored trace work_units respect work ledger limits.
                     unmet_dir = self.directory / 'unmet_trace'

@@ -163,12 +163,12 @@ def _clear_of_ties(lower, neighbours, lo, hi):
     return lo.denominator > widest and hi.denominator > widest
 
 
-def _rounded(bounds, label, gmp, cancel=None):
+def _rounded(bounds, label, gmp, cancel=None, *, poll_neighbours=False):
     # dec: the same Decimal, tuple and flags as Decimal(n)/Decimal(d) in the current context.
     lo, hi = bounds
-    lower = dec(lo, cancelled=cancel)
+    lower = dec(lo, cancelled=cancel, _gmp=gmp)
     equal = lo is hi or lo == hi
-    upper = lower if equal else dec(hi, cancelled=cancel)    # an equal pair is decoded once
+    upper = lower if equal else dec(hi, cancelled=cancel, _gmp=gmp)    # an equal pair is decoded once
     if not lower.is_finite() or not upper.is_finite() or lower != upper:
         raise UnresolvedRounding(label+': endpoint Decimal-80 rounding differs or is nonfinite')
     if equal:
@@ -177,9 +177,14 @@ def _rounded(bounds, label, gmp, cancel=None):
         raise UnresolvedRounding(label+': non-singleton zero is not an exact-zero proof')
     neighbours = lower.next_minus(), lower.next_plus()
     if _clear_of_ties(lower, neighbours, lo, hi):
+        if poll_neighbours:
+            _check(cancel)
+            _check(cancel)            # match the two polls of the neighbour loop below
         return lower
     centre = _q(lower, gmp)
     for neighbour in neighbours:
+        if poll_neighbours:
+            _check(cancel)
         if neighbour.is_finite():
             midpoint = (centre+_q(neighbour, gmp))/2
             if lo <= midpoint <= hi:

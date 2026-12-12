@@ -630,7 +630,7 @@ def _route_exterior_surfaces(components, component_keys, boxes, native_at, exclu
                 wait_before = wait_timing[0] if wait_timing is not None else 0.0
                 ident, measured = wall(support, key, axis, end)
                 if _observer is not None:
-                    seconds = perf_counter()-begun-(wait_timing[0]-wait_before)
+                    seconds = max(0.0, perf_counter()-begun-(wait_timing[0]-wait_before))
                     _observer.wall(measured, seconds)
                     if wall_batches is not None:
                         begun = perf_counter()

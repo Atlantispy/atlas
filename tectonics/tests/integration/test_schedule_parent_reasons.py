@@ -1037,6 +1037,68 @@ class ColdPlannerTests(unittest.TestCase):
         # With expected=0.05 and s=0.01: avoided is 0.05 (not 5.0), so 4 items give 0.20s avoided vs overhead -> declined.
         self.assertAlmostEqual(sched_low._price_member(sched_low.ahead[0])[5], 0.05)
 
+    def test_unscreened_low_share_wall_ran_and_full_window_stride(self):
+        # H1: unscreened low-share wall integrator jobs must divide found[0] by share in ran()
+        # so scale stays ~1.0 rather than inflating by 1/share up to 2.0.
+        sched_wall = RB.Schedule(
+            session=None, estimate=lambda label: (0.2, 1.25), beyond=lambda: 0,
+            workers=2, batch_seconds=10.0, batch_jobs=8, horizon=128,
+            minimum_seconds=0.1, benefit_ratio=1.0, timeout_seconds=60.0,
+            family='wall', share=lambda label: 0.2,
+        )
+        self.assertEqual(sched_wall._full_window, 128)
+        for i in range(60):
+            sched_wall.offer(('w', i), 0.0, 'low-share', screened=False)
+            sched_wall.reached()
+            if i % 5 == 0:
+                sched_wall.ran(1.0, integrator=True)
+            else:
+                sched_wall.ran(0.0, integrator=False)
+        self.assertEqual(sched_wall.scale, 1.0)
+        self.assertEqual(sched_wall.totals['stretches'], 1)
+
+        # M3: _full_window = max(1, horizon - window_stride) keeps stride=0/64 unchanged and avoids starving
+        # when window_stride is large (e.g. batch_jobs=1024, horizon=1024, limit=512).
+        sess = _HandbackSession(workers=2, batch_seconds=20.0)
+        beyond = [1000]
+        sched_stride = RB.Schedule(
+            session=lambda: sess, estimate=lambda label: (0.01, 0.02), beyond=lambda: beyond[0],
+            workers=2, batch_seconds=20.0, batch_jobs=1024, horizon=1024,
+            minimum_seconds=0.0, benefit_ratio=1.0, timeout_seconds=60.0,
+            family='wall', window_stride=512,
+        )
+        self.assertEqual(sched_stride._full_window, 512)
+        for i in range(600):
+            sched_stride.offer(('w', i), 0.0, 'cls')
+        chosen = sched_stride._choose(0.0, 1024)
+        self.assertIsNotNone(chosen)
+        self.assertEqual((chosen[5], chosen[6]), (334, 599))
+        self.assertIsNone(sched_stride.reason)
+
+        # Cutoff micro-batch deferral also stops starving once len(ahead) >= _full_window,
+        # and window_stride >= horizon clamps _full_window to 1.
+        sched_cut = RB.Schedule(
+            session=lambda: sess, estimate=lambda label: (0.2, 0.25), beyond=lambda: 1000,
+            workers=2, batch_seconds=20.0, batch_jobs=1024, horizon=1024,
+            minimum_seconds=0.0, benefit_ratio=1.0, timeout_seconds=60.0,
+            family='wall', cutoff_seconds=20.0, window_stride=512,
+        )
+        sched_cut.session = sess
+        for i in range(600):
+            sched_cut.offer(('w', i), 0.0, 'cls')
+        b_hold = sess.launch([('w', i) for i in range(1, 600)], 60.0)
+        sched_cut._launched(b_hold, [sched_cut.ahead[i] for i in range(1, 600)], 119.8, 0.0, 119.8, 1, 599, 60.0)
+        chosen_cut = sched_cut._choose(0.0, 1024)
+        self.assertIsNotNone(chosen_cut)
+        self.assertEqual((chosen_cut[5], chosen_cut[6]), (0, 0))
+        sched_clamped = RB.Schedule(
+            session=None, estimate=lambda label: (1.0, 1.25), beyond=lambda: 0,
+            workers=2, batch_seconds=20.0, batch_jobs=1024, horizon=1024,
+            minimum_seconds=0.0, benefit_ratio=1.0, timeout_seconds=60.0,
+            family='wall', window_stride=1024,
+        )
+        self.assertEqual(sched_clamped._full_window, 1)
+
 
 if __name__ == '__main__':
     unittest.main()

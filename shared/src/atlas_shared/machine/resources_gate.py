@@ -105,6 +105,11 @@ def free_cores(machine, cores):
     return max(0.0, cores-max(0.0, machine['busy_cores']-PARENT_CORE_ABSORBS))
 
 
+def available_cores(machine, cores):
+    """The machine's free cores capped by a booking or core ceiling."""
+    return min(cores, free_cores(machine, machine['physical_cores']))
+
+
 LAUNCHER_BYTES = 2 << 20    # a worker's launcher and console host, beside the worker itself
 
 
@@ -127,7 +132,7 @@ def launch_width(machine, chosen, booking_bytes, reserve_bytes=0, stage=None):
     # The load was read across the whole machine before this run had a pool, so it is other work: it is taken
     # off the machine's cores, and the run's cores are a ceiling on what is left. Taking it off a booking or a
     # ceiling instead counts that other work as if it all ran inside this run's share (#126).
-    free, memory = min(cores, free_cores(machine, machine['physical_cores'])), machine['available_bytes']
+    free, memory = available_cores(machine, cores), machine['available_bytes']
     if chosen['memory_bytes'] is not None:
         memory = min(memory, chosen['memory_bytes']+RESERVE_BYTES)
     return max(1, step_down(cores-1, lambda n: free >= n+1 and memory >= n*booking_bytes+reserve_bytes

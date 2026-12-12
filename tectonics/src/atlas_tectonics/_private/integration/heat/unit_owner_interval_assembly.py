@@ -83,29 +83,7 @@ class OwnedAssessment(B.OwnedAssembly):
 
 
 def _rounded(bounds, label, gmp, cancel=None):
-    lo, hi = bounds
-    lower = dec(lo, cancelled=cancel, _gmp=gmp)
-    equal = lo == hi
-    upper = lower if equal else dec(hi, cancelled=cancel, _gmp=gmp)    # an equal pair is decoded once
-    if not lower.is_finite() or not upper.is_finite() or lower != upper:
-        raise UnresolvedRounding(label+': endpoint Decimal-80 rounding differs or is nonfinite')
-    if equal:
-        return lower
-    if not lower:
-        raise UnresolvedRounding(label+': non-singleton zero is not an exact-zero proof')
-    neighbours = lower.next_minus(), lower.next_plus()
-    if B._clear_of_ties(lower, neighbours, lo, hi):
-        B._check(cancel)
-        B._check(cancel)            # the two polls of the loop below
-        return lower
-    centre = B._q(lower, gmp)
-    for neighbour in neighbours:
-        B._check(cancel)
-        if neighbour.is_finite():
-            midpoint = (centre+B._q(neighbour, gmp))/2
-            if lo <= midpoint <= hi:
-                raise UnresolvedRounding(label+': non-singleton interval touches a rounding tie')
-    return lower
+    return B._rounded(bounds, label, gmp, cancel, poll_neighbours=True)
 
 
 def assemble(rows, cell_count, boundary, *, witness, budget,

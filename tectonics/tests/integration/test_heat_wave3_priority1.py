@@ -259,10 +259,10 @@ class EndpointAssemblyTests(unittest.TestCase):
         with self.assertRaisesRegex(EA.UnresolvedRounding, r'^wall 0: endpoint Decimal-80'):
             EA.assemble(bad_wall, 1, {'w': ('temperature', 3)}, witness={'w': 1}, budget=budget, inventory=inv)
         real_dec = EA.dec
-        def tiny_zero_dec(val, *, cancelled=None):
+        def tiny_zero_dec(val, *, cancelled=None, _gmp=None):
             if abs(val) < G.mpq(1, 10):
                 return D('0')
-            return real_dec(val, cancelled=cancelled)
+            return real_dec(val, cancelled=cancelled, _gmp=_gmp)
         with mock.patch.object(EA, 'dec', tiny_zero_dec):
             with self.assertRaisesRegex(EA.UnresolvedRounding, r'^operator \(0, 0\): non-singleton zero'):
                 EA.assemble(bad_op, 1, {}, witness={'w': 1}, budget=budget, inventory=inv)

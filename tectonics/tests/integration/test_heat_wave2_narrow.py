@@ -124,7 +124,7 @@ class ReplayedContributions(unittest.TestCase):
             self.assertEqual(outcomes[0], outcomes[1])
             return outcomes[0]
 
-        rng, m, cases, skipped = random.Random(11), G.mpq, [], 0
+        rng, m, skipped = random.Random(11), G.mpq, 0
         for prec in (80, 7, 2):
             with localcontext(Context(prec=prec, rounding=ROUND_HALF_EVEN)):
                 for _ in range(400):
@@ -135,7 +135,6 @@ class ReplayedContributions(unittest.TestCase):
                     for lo, hi in (((c+below)/2, c), (c, (c+above)/2), ((c+below)/2+wide, (c+above)/2-wide),
                                    ((c+below)/2+wide, (c+above)/2), ((c+below)/2, (c+above)/2-wide),
                                    (c-wide, c+wide), (c-wide, c), ((c+below)/2-wide, c), (c, (c+above)/2+wide)):
-                        cases.append((prec, lo, hi))
                         self.assertEqual(new((lo, hi)), full((lo, hi)), (prec, centre, lo, hi))
                         skipped += min(lo.denominator, hi.denominator) > 2*10**(3*prec+12)
         self.assertGreater(skipped, 1000)
