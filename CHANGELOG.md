@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev326 - 2026-12-13
+
+### Tectonics
+
+- Measure delivered heat on 8- and 64-cell grids (#123). The two-point flux error on skewed faces persists under refinement. On the orthogonal cosine problem, errors fall with finer cells and shorter steps. Seven of nine cases miss at least one target. The solver is unchanged.
+
 ## 0.1.0.dev325 - 2026-12-13
 
 ### Tectonics

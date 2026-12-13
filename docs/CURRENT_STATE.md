@@ -5,7 +5,8 @@ summary for the `remake` source branch through `v0.1.0.dev271` (`97b67091`, publ
 `atlas-shared==0.1.35`), after the `#111`/`#120` retirements of
 `engineering/`, `tectonics/evidence/`, `tectonics/optimisation/`,
 `shared_generator/` and dead `_r1`/`_r2` heat modules ([retirement register](RETIRED.md)).
-The source and packaging updates below extend through `v0.1.0.dev325` with `atlas-shared==0.1.44`.
+The source and packaging updates below extend through `v0.1.0.dev326` with `atlas-shared==0.1.44`.
+The dev326 [small-grid measurements](../tectonics/docs/how-it-works/06-physical-integration.md#measure-delivered-heat-on-small-grids) show that small temperature errors can mask large heat flux errors on skewed faces. Real interval accuracy remains open (#123).
 In dev325 both fresh reader cores [save the retained balance](../tectonics/docs/how-it-works/06-physical-integration.md#read-the-retained-balance-of-adopted-intervals) before adoption. Real-chain cost and scientific qualification remain open.
 The dev324 [full reader](../tectonics/docs/how-it-works/06-physical-integration.md#request-a-full-fresh-reader-proof) requires complete evidence and compares the producer and reopened endpoints. Full-scale cost and qualification remain open.
 In dev323 the [offline report](../tectonics/docs/how-it-works/06-physical-integration.md#read-the-retained-balance-of-adopted-intervals) reads adopted intervals without advancing the solver. Control accuracy and scientific qualification remain open.

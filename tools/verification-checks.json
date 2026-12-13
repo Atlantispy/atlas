@@ -5,6 +5,22 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.heat.delivered-accuracy",
+      "module": "tectonics/tests/integration/test_heat_accuracy.py",
+      "entry_point": "measurements and HeatAccuracyTests",
+      "purpose": "Compare delivered cell temperatures and oriented integrated face transfers against analytic fields. Exercise sign, owner order, ID, boundary exclusion, class and uncertainty controls.",
+      "process": "Offline heat comparison",
+      "owner": "Atlas tectonics",
+      "consumers": ["Heat accuracy reviewers"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Manufactured 8- and 64-cell fixtures only.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123","tectonics/docs/how-it-works/06-physical-integration.md"],
+      "execution": {"stages":["offline comparison","unit tests"],"trigger":"Explicit module invocation for measurements, unittest for controls","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"Python module and unittest"},
+      "on_failure": "Report each discrepancy and exit 1 for missed allowances. Broken controls fail the unit tests.",
+      "affected_by": ["Grid metrics, boundary data, step, correction, public temperature and transfer semantics"],
+      "evidence": ["tectonics/tests/integration/test_heat_accuracy.py","tectonics/docs/how-it-works/06-physical-integration.md"]
+    },
+    {
       "id": "atlas.restart.pending-catalog",
       "module": "atlas_tectonics._private.codecs.interval_store_set",
       "entry_point": "IntervalStoreSet.open_pending",

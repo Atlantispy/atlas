@@ -1933,6 +1933,80 @@ and the physical bounds reuse the solve's converted matrix when it is the same
 matrix. Rounding, directed bounds and accounts are unchanged; only repeated
 reads and conversions are removed.
 
+#### Measure delivered heat on small grids
+
+Run `python -m integration.test_heat_accuracy` from `tectonics/tests` with the
+source packages on the Python path. The [offline comparison](../../tests/integration/test_heat_accuracy.py)
+prints one JSON record per case, including worst physical IDs, then exits 1 if
+any global RMS or boundary maximum misses its allowance. The separate
+`python -m unittest integration.test_heat_accuracy` tests the comparison itself.
+Passing those controls does not qualify the method.
+
+Both grids divide a unit cube into equal cells, with conductivity 1 W/(m K),
+volumetric heat capacity 1 J/(m³ K) and no source. Each step goes through
+`forward_kernel.advance` including correction and public rounding. Compare
+stored E/C to the exact end cell mean and the first owner's outward face
+energy summed over the horizon to the analytic transfer. Divide the energy
+difference by area and duration for the space-time mean flux error. Weight
+temperature RMS by capacity and flux RMS by area, counting each face once.
+Also take maxima on wall-adjacent cells and boundary faces. Each discrepancy
+plus reference uncertainty must be at most 0.001 of its own scale, 1 K or
+1 W/m², including at zeros.
+
+* Affine case. Map `(x,y,z)` to `(x+y/4,y,z)` in metres and impose steady
+  `T = 300+y` K at wall centroids. Exact rational means and integrated
+  transfers use the mapped area vectors and gradient (zero reference
+  uncertainty). Even with equal temperatures across an x-index face, its
+  positive area vector has a negative y component. The two-point row misses
+  this transfer. Opposing errors can cancel in the cell balance.
+* Cosine case. Insulate the unsheared cube and use
+  `T = 300 + cos(πx) exp(−π²t)` K. Integrate the cosine over each cell
+  and use `sin(πx) (1−exp(−π²t))/π` J/m² through positive x faces.
+  At these grid lines the sine is 0, 1 or √½. Use 200-bit MPFR arithmetic
+  with a conservative allowance of 1e−12 in each reported unit. Fewer
+  than 20 rounded operations per value have magnitudes below 512 and
+  absolute rounding errors below 1e−56 each. Divisors are at least one,
+  the exponential has slope below one here, and even a factor of 16 per
+  operation plus the final area-time conversion (at most 1024) fits this
+  allowance. Initial binary projection (below 3e−14 K) is part of the
+  delivered error. The zero wall flux is prescribed.
+
+| Field | Cells | Horizon (s) | Steps | Range on non-power faces | T RMS (K) | T wall max (K) | Flux RMS (W/m²) | Wall flux max (W/m²) |
+| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| Affine | 8 | 2⁻²² | 1 | Full | 3.48e−14 | 5.68e−14 | 4.28e−77 | 9.20e−77 |
+| Affine | 8 | 2⁻¹⁵ | 1 | Partial | 2.01e−14 | 5.68e−14 | 0.13013 | 0.22314 |
+| Affine | 8 | 1/64 | 1 | Unfitted | 6.96e−14 | 1.14e−13 | 0.14144 | 0.24254 |
+| Affine | 64 | 2⁻²² | 1 | Full | 5.94e−14 | 1.14e−13 | 7.48e−77 | 2.17e−76 |
+| Affine | 64 | 1/64 | 1 | Unfitted | 1.75e−13 | 6.25e−13 | 0.14144 | 0.24254 |
+| Cosine | 8 | 1/64 | 1 | Unfitted | 0.02024 | 0.02024 | 0.21594 | 0 |
+| Cosine | 8 | 1/64 | 2 | Unfitted | 0.01829 | 0.01829 | 0.19505 | 0 |
+| Cosine | 64 | 1/64 | 1 | Unfitted | 0.01045 | 0.01366 | 0.11285 | 0 |
+| Cosine | 64 | 1/64 | 2 | Unfitted | 0.00766 | 0.01000 | 0.08265 | 0 |
+
+Only the two fully fitted affine cases met all four allowances. The misses
+have two distinct explanations.
+
+* On the sheared grid the unfitted two-point flux has an order-one error.
+  Its missing normal component is `1/√17` W/m² on x-index faces regardless
+  of spacing. RMS stayed at 0.141 W/m² and the wall maximum at 0.243 W/m²
+  on both grids. Opposite errors cancel in the symmetric cell balances,
+  keeping temperatures close to exact. A general mesh lacks this guarantee.
+* On the orthogonal cosine grid the errors are consistent with spatial and
+  temporal truncation. One-step temperature RMS fell from 0.020 to 0.010 K
+  with refinement and fell further with two half steps. All interior faces
+  were unfitted in both schedules. Flux RMS includes insulated walls with
+  zero error. The JSON also reports interior-only RMS.
+
+In each step the reported counts determine a single range class for all eligible
+faces (36 or 240 affine, 12 or 144 cosine). The remaining 24 or 96 cosine
+faces have prescribed power. Guard cuts and limited nonzero corrections were
+unexercised. The closed guard scalar was one. Mixed classes or active cuts
+would require individual labels before attribution. All capacities are equal
+and areas are uniform within each axis. Shear changes area across axes,
+but the controls do not distinguish weighted from unweighted RMS. These
+grids lack isolated thin cells. No convergence order, real interval accuracy,
+curved-facet comparison or coupled qualification follows from this test.
+
 ### Reduce repeated pressure arithmetic while preserving certified bounds
 
 The [Plan40 pressure route](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/pressure/FINDINGS.md)
