@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev307 - 2026-12-12
+
+### Tools
+
+- Extend the opt-in installed IV1 test to regenerate a verdict, reject an altered verdict pin
+  and recover after a lost adoption reply on a disposable copy of a completed sequential pilot (#71).
+- Update the check inventory, shared engineering guide and coverage notes. The trial exercised the
+  dev290 installation. Runtime code is unchanged.
+
 ## 0.1.0.dev306 - 2026-12-12
 
 - Add `available_cores` in `atlas_shared.machine.resources_gate` (`atlas-shared` 0.1.43) so `launch_width`,

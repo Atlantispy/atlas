@@ -72,7 +72,7 @@
     },
     {
       "id": "atlas.restart.installed-iv1-receipt",
-      "purpose": "Exercise installed IV1 reader command construction and rejection of a changed producer receipt pin.",
+      "purpose": "Exercise installed IV1 command construction, --finalise verdict generation and S-4 --adopt recovery with valid and altered pins.",
       "module": "tests/installed_iv1_receipt.py",
       "process": "Installed diagnostic reader qualification",
       "entry_point": "rt/python.exe -I -B tests/installed_iv1_receipt.py",
@@ -81,14 +81,14 @@
       "classification": "QUALIFICATION_ONLY",
       "classification_reason": "An in-process JSON test cannot establish pin forwarding through the installed CLI.",
       "execution": {
-        "stages": ["receipt preflight"],
-        "trigger": "After reader argument or receipt changes, on demand with a completed pilot installed from the revision being checked",
+        "stages": ["receipt preflight", "finalise", "adoption replay"],
+        "trigger": "After reader argument, receipt or adoption recovery changes, on demand with a completed sequential pilot installed from the revision being checked",
         "release_state": "NOT_APPLICABLE",
         "debug_state": "NOT_APPLICABLE",
         "control": "Explicit invocation with the installed pilot interpreter"
       },
-      "on_failure": "Fail qualification if command construction differs or the altered pin fails to produce the expected refusal.",
-      "affected_by": ["installed pilot revision and layout", "IV1 receipt format", "guarded reader arguments", "pin refusal diagnostics"],
+      "on_failure": "Fail qualification if the command, PASS verdict or adoption pin differs, recovery changes the catalog or adoption record, source records change, or altered producer or verdict pins fail to produce the expected refusals.",
+      "affected_by": ["installed pilot revision and layout", "IV1 receipt, verdict and adoption formats", "guarded reader arguments", "S-4 adoption replay", "pin refusal diagnostics"],
       "evidence": ["tests/installed_iv1_receipt.py", "tectonics/src/atlas_tectonics/_private/integration/reopen_fresh_restart.py"]
     },
     {
