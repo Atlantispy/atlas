@@ -73,6 +73,13 @@ coverage. Resolve blocking correctness and evidence issues before producing new
 acceptance claims; completed repairs do not require another campaign merely to
 refresh this roadmap.
 
+**Historical status labels.** The labels in A7–A26, including “Not started” and
+“Partly done”, reflect the original planning snapshot. For subsequent decisions
+on what shipped, was declined or was deferred, see the closing records for
+[repository layout (#101)](https://github.com/Atlantispy/atlas/issues/101#issuecomment-7559278435),
+[the command-line interface (#104)](https://github.com/Atlantispy/atlas/issues/104#issuecomment-7580967947)
+and [development tools and practices (#106)](https://github.com/Atlantispy/atlas/issues/106#issuecomment-7507587342).
+
 | Priority | Work | Completion condition |
 | --- | --- | --- |
 | A1 | Reconcile the previous review's v2 digest patch, W12 signed-zero rewrite issue and portable-bundle fixes. Obtain the actual patches/reproductions if absent; do not infer their details from their names. | Each applicable defect has a focused regression and a documented resolution. Original records and unrelated numerical behaviour remain preserved. |
