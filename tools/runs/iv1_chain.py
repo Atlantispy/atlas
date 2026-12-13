@@ -1711,10 +1711,11 @@ def check_pool(receipt, bound):
     report = reports[0]
     totals, calls = report.get('totals'), report.get('calls')
     workers = report.get('workers')    # r38 E-3: the width this launch set, as the run recorded it
-    require(type(workers) is int and workers >= 2,
+    require(type(workers) is int and workers >= 1, 'pool report lacks a positive integer worker count')
+    require(type(totals) is dict and type(calls) is list, 'pool report lacks totals or calls')
+    require(workers >= 2 or not calls,
             f'the launch set the heat pool to {workers!r} workers: below two the heat ran in the caller. The science '
             f'is unaffected (the same faces, computed serially); this run cannot show the pool, so rerun on a freer host')
-    require(type(totals) is dict and type(calls) is list, 'pool report lacks totals or calls')
     assert isinstance(totals, dict) and isinstance(calls, list)          # narrowing only; require() raised otherwise
     fields = ('calls', 'faces', 'collected', 'in_caller', 'fallbacks', 'restarts')
     require(all(type(totals.get(name)) is int for name in fields), f'pool totals must hold integer {fields}')
@@ -1760,9 +1761,11 @@ def check_pool(receipt, bound):
             return (saves.get('taken') == ['low-high']
                     or (saves.get('taken') == [] and saves.get('finish_taken') == ['issue']))
 
+        # At width one the serial loop bypasses the pool, so live heat can also leave calls empty.
+        advice = ' At width one, live heat runs in the caller. Rerun on a freer host.' if workers == 1 else ''
         require(totals['calls'] == totals['faces'] == totals['collected'] == 0
                 and type(paths) is list and bool(paths) and all(_restored(row) for row in paths),
-                'pool report lacks calls, and not every heat call was restored from its saved pair or finish issue')
+                'pool report lacks calls, and not every heat call was restored from its saved pair or finish issue' + advice)
         restored_pairs = sum(1 for row in paths if row['predictor_saves'].get('taken') == ['low-high'])
         restored_issues = len(paths) - restored_pairs
         return {'workers': workers, 'calls_total': 0, 'calls_kept': 0, 'workers_per_call': [], 'faces_per_worker': [],
@@ -2900,7 +2903,10 @@ class Chain:
             return
         before = (dict.fromkeys(self.trees) if self.checkpoint is None else
                   read_json(self.checkpoint['path'], self.checkpoint['sha256'])[0])
-        produced = [Path(path) for step in self.earlier['steps'] if passed_in(step)
+        # A child can report success before driver acceptance stops. R4 journals predate checkpoints.
+        stopped_journal = self.earlier.get('status') == 'STOPPED' and self.earlier.get('schema') != CONTINUE_FROM
+        produced = [Path(path) for step in self.earlier['steps']
+                    if passed_in(step) and (not stopped_journal or type(step.get('checkpoint')) is dict)
                     for path in (step.get('outputs') or {})]
         reused = {_norm_path(path) for step in self.journal['steps'] if 'reused_from' in step
                   for path in (step.get('outputs') or {})}

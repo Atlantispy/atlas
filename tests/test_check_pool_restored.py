@@ -38,6 +38,23 @@ def receipt(*taken, finish=None, live=False, faces=0):
 
 
 class RestoredPool(unittest.TestCase):
+    def test_width_one_needs_a_complete_restore(self):
+        for case in (receipt(['low-high']), receipt([], finish=[['issue']]),
+                     receipt(['low-high'], [], finish=[[], ['issue']])):
+            case['heat_first_pass']['workers'] = 1
+            self.assertEqual(iv1_chain.check_pool(case, None)['calls_total'], 0)
+
+        case = receipt(['low-high'])
+        pool = case['heat_first_pass']
+        pool['workers'] = 1
+        for changes, reason in ((dict(fallbacks=['failed']), 'fell back'),
+                                (dict(worker_problems=1), 'worker problems'),
+                                (dict(workers=0), 'positive integer')):
+            with self.assertRaisesRegex(iv1_chain.ChainStop, reason):
+                iv1_chain.check_pool(dict(case, heat_first_pass=dict(pool, **changes)), None)
+        with self.assertRaisesRegex(iv1_chain.ChainStop, 'not every heat call was restored.*freer host'):
+            iv1_chain.check_pool(dict(receipt([]), heat_first_pass=pool), None)
+
     def test_every_call_restored_from_its_pair_or_issue_passes(self):
         found = iv1_chain.check_pool(receipt(['low-high']), None)
         self.assertEqual((found['calls_total'], found['restored_pairs'], found['restored_issues']), (0, 1, 0))
@@ -190,6 +207,14 @@ class RestoredFaces(unittest.TestCase):
                        collected=sum(c['collected'] for c in calls if type(c) is dict))
         return dict(heat_first_pass=dict(workers=7, totals=dict(counted, **totals), calls=calls, fallbacks=[],
                                          worker_problems=0, worker_events=[]))
+
+    def test_width_one_refused_when_a_call_was_recorded(self):
+        call = saved_call(configured=1, workers=0, saved_faces=0, in_caller=5,
+                          fallback='the call is not metered or has fewer than two workers')
+        case = self.pool([call], in_caller=5, fallbacks=1)
+        case['heat_first_pass'].update(workers=1, fallbacks=[call])
+        with self.assertRaisesRegex(iv1_chain.ChainStop, 'below two'):
+            iv1_chain.check_pool(case, None)
 
     def test_a_call_taken_whole_from_its_save_passes(self):
         for case in (self.pool([saved_call()]),                                   # an earlier receipt: all kept

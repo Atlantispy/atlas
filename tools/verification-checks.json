@@ -641,6 +641,49 @@
       ]
     },
     {
+      "id": "atlas.chain.restored-heat-width",
+      "module": "tools/runs/iv1_chain.py",
+      "purpose": "Require two or more workers for pool calls. Accept width one only with complete pair or finish restoration and no pool or caller work.",
+      "process": "Interval producer acceptance",
+      "owner": "Chain driver",
+      "consumers": ["interval reader", "restart"],
+      "classification": "END_CONSUMER_REQUIRED",
+      "classification_reason": "The chain requires strict heat workers for live calls and distinguishes restored advances using the producer receipt.",
+      "entry_point": "Chain.producer_checks -> check_pool",
+      "execution": {
+        "stages": ["interval producer acceptance"],
+        "trigger": "Each interval producer receipt, including reuse",
+        "release_state": "ON",
+        "debug_state": "ON",
+        "control": "Heat first-pass report and per-advance predictor saves"
+      },
+      "on_failure": "Stop before accepting the producer.",
+      "affected_by": ["worker admission", "pool receipt", "predictor and finish save selection"],
+      "evidence": ["tests/test_check_pool_restored.py"]
+    },
+    {
+      "id": "atlas.chain.protected-step-outputs",
+      "module": "tools/runs/iv1_chain.py",
+      "purpose": "Preserve accepted outputs while allowing replay after a driver stop before checkpointing.",
+      "process": "Chain restart",
+      "owner": "Chain driver",
+      "consumers": ["restart", "continuation"],
+      "classification": "END_CONSUMER_REQUIRED",
+      "classification_reason": "A successful child exit alone does not establish driver acceptance in a stopped journal with checkpoint support.",
+      "entry_point": "Chain.settle",
+      "execution": {
+        "stages": ["restart"],
+        "trigger": "Before first relaunch or on final settlement when all steps were reused",
+        "release_state": "ON",
+        "debug_state": "ON",
+        "control": "Journal schema, stop status, step checkpoint and existing output ownership rules"
+      },
+      "on_failure": "Stop before moving protected leftovers and request a human decision.",
+      "affected_by": ["journal schema", "step acceptance", "checkpoint and output recovery rules"],
+      "evidence": ["tests/test_iv1_chain_resume.py::ChainRestartTests::test_resume_after_producer_acceptance_stop",
+                   "tests/test_iv1_chain_resume.py::ChainRestartTests::test_changed_command_cannot_displace_protected_producer_outputs"]
+    },
+    {
       "id": "atlas.chain.environment-switches",
       "module": "tools/runs/iv1_chain.py",
       "purpose": "Refuse unsupported chain switch names using the selected package's vocabulary when available.",

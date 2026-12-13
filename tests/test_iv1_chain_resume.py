@@ -1587,6 +1587,48 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         return env, json.loads(Path(out['journal']).read_bytes())
 
+    def test_resume_after_producer_acceptance_stop(self):
+        env = _build_home(self.root / 'acceptance')
+        with mock.patch.object(iv1_chain, 'check_pool', side_effect=iv1_chain.ChainStop('pool refused')):
+            rc, stopped = _run_chain_inprocess(env['config_ref'], env)
+        self.assertEqual((rc, stopped['stop']), (1, 'pool refused'))
+        source = Path(stopped['journal'])
+        last = json.loads(source.read_bytes())['steps'][-1]
+        self.assertTrue(iv1_chain.passed_in(last))
+        self.assertNotIn('checkpoint', last)
+        staged, rc, out = _stage_and_run_inprocess(
+            env, journal_path=source, config_ref=env['config_ref'], earlier_pkg=None, earliest_step=None)
+        self.assertEqual((rc, out.get('status')), (0, 'PASS'), (staged, out))
+        resume = json.loads(Path(out['journal']).read_bytes())['resume']
+        self.assertEqual(resume['rerun_from'], '5-interval-producer')
+        aside = Path(resume['leftovers']['aside'])
+        self.assertTrue((aside / 'attempt/run-interval/run.check3-producer.jsonl').is_file())
+        self.assertTrue((aside / 'store/interval-0001.sqlite').is_file())
+        hits = json.loads((env['home'] / 'outputs/run-interval/run.json').read_bytes())['saved_hits']
+        self.assertEqual((hits['queries'], hits['heat_faces']), (1, 1))
+
+    def test_changed_command_cannot_displace_protected_producer_outputs(self):
+        env = _build_home(self.root / 'protected')
+        rc, stopped = _run_chain_inprocess(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '6-interval-reader'})
+        self.assertEqual(rc, 1)
+        source = Path(stopped['journal'])
+        journal = json.loads(source.read_bytes())
+        producer = journal['steps'][4]
+        self.assertIn('checkpoint', producer)
+        producer['argv'].append('--changed')
+        for status in ('STOPPED', 'INTERRUPTED'):
+            if status == 'INTERRUPTED':
+                # Same producer, now interrupted before its checkpoint and before the reader started.
+                journal.update(status=status, steps=journal['steps'][:5], unfinished_step=producer['step'])
+                del producer['checkpoint']
+            _write_json(source, journal)
+            staged, rc, out = _stage_and_run_inprocess(
+                env, journal_path=source, config_ref=env['config_ref'], earlier_pkg=None, earliest_step=None,
+                live_procs=[{'p': os.getpid(), 'q': 0, 't': 1, 'c': 'python.exe'}])
+            self.assertEqual(rc, 1)
+            self.assertIn('is an output of a step journaled as passed', out.get('stop', ''), (staged, out))
+            self.assertFalse((env['home'] / 'resume-aside-1').exists())
+
     def test_unclean_stop_keeps_saves_and_brands(self):
         """#9642: on the same package an unreadable receipt is recorded, the saves are taken, and the run is branded."""
         env, j_new = self._same_package_stopped('unclean_keep')

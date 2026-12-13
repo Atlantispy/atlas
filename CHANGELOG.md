@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev320 - 2026-12-13
+
+### Tectonics
+
+- Fix chain recovery after a producer exits successfully but the driver stops before checkpointing it. A restart sets those outputs aside and reruns the step with eligible saves. A one-worker launch is valid when every heat call restored a saved pair or finish issue and no pool call ran (#59, #91).
+- Only the driver, tests, documentation and version metadata changed. The package sources match dev319. Its run evidence still describes those sources, but does not qualify the revised driver.
+
 ## 0.1.0.dev319 - 2026-12-13
 
 ### Tectonics
