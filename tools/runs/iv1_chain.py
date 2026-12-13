@@ -139,6 +139,9 @@ journal key check3_interval{k}, keeping check3 for k=1 and check3_interval2 for 
 continuation, stop_after or overlap; refused before any launch when step 5 would run unseeded. A resume step with no
 earlier entry says so in resume.reason. Absent or 1: r20. Optional `open_proofs` true: --open-proofs on producer
 commands only (steps 4k+1 and their dry runs); refused with resume_from or capture.
+Set `full_core` true to request --full-core on the independent reader and finaliser.
+Unlike producer open_proofs, this reader choice is preserved on restart.
+A failed full reader proof stops the chain at finalisation even with `record_failed_steps` enabled.
 
 Fast-loop r20 = r19 (01349b50) + optional config key `stop_after` = '1-root-producer': step 1 runs and is
 checked and checkpointed as before, then the chain ends STEP_LIMIT_REACHED (exit 0); only on a fresh sequential run
@@ -3358,6 +3361,10 @@ class Chain:
                 *([] if self.move is None else ['--save-root', self.move[2]]), '--mode', stage_mode(mode)] + (
                 [] if k <= 1 else ['--interval', str(k)])
 
+    def reader_command(self, mode):
+        # Part of the compared command, so a records-only checkpoint cannot satisfy a proof request.
+        return self.command('reader', mode) + (['--full-core'] if self.config.get('full_core') else [])
+
     def booking(self, stage):
         value = self.config['bookings'][stage]
         return ['--booking-bytes', str(value['bytes']), '--booking-basis', value['basis']], value['bytes']
@@ -3575,7 +3582,7 @@ class Chain:
             if self.whole is not None:                  # o4: a reused pair's reader, in its form (the spec set aside)
                 words = ['--overlap-spec', '', '--launch']
                 gate_sha = member(self.reusable.get(f'{n*4+1}-{mode}-overlap'), 'gate_sha256')
-            entry = self.run(f'{n*4+2}-{mode}-reader', self.command('reader', mode)+words+args,
+            entry = self.run(f'{n*4+2}-{mode}-reader', self.reader_command(mode)+words+args,
                              [reader_dir/'reopen.json', reader_dir/'reopen.guard.json',
                               reader_dir/'reopen.guard-control.json'], peak, [*self.added_words(), *self.reader_profile_words])
         reopen_path = reader_dir/'reopen.json'
@@ -3592,7 +3599,7 @@ class Chain:
             pair['checkpoint']['pair'] = [pair['step'], step]   # a resume still reuses the two together
             self.save()
         verdict_path = self.store/f'reader-verdict-interval-{n:04d}.json'
-        entry = self.run(f'{n*4+3}-{mode}-finalise', self.command('reader', mode)+
+        entry = self.run(f'{n*4+3}-{mode}-finalise', self.reader_command(mode)+
                          ['--producer-receipt-sha256', producer_sha,
                           '--reopen-receipt-sha256', reopen_sha,
                            '--guard-receipt-sha256', guard_sha,
@@ -3697,7 +3704,7 @@ class Chain:
             args, _ = self.booking('reader-'+mode)
             began = time.monotonic()
             try:
-                reader_task = start('reader', self.command('reader', mode)+
+                reader_task = start('reader', self.reader_command(mode)+
                                     ['--overlap-spec', OR.encode_spec(spec), '--launch']+args, reader,
                                     f'{n*4+2}-{mode}-reader', self.reader_profile_words)
             except OC.CohortRefused as refused:                              # launch-route r2 s3: no out, no guard
@@ -4117,7 +4124,7 @@ def load_config(path, pin):
     config, digest = read_json(path, pin)
     shape(config, FIELDS | ({'overlap', 'keep_query_leftovers', 'stop_after', 'intervals', 'open_proofs',
                              'takes_resumed_measurements', 'adopted_interval_one_sha256', 'save_root',
-                             'pth_substitution', 'diagnostic_captures'} & set(config)),
+                            'pth_substitution', 'diagnostic_captures', 'full_core'} & set(config)),
           'the configuration')                                       # o4, MSS, r20, r21: optional
     require(config['schema'] == CONFIG_SCHEMA, f'configuration schema is not {CONFIG_SCHEMA}')
     require(type(config.get('save_root', '')) is str and ('save_root' not in config or Path(config['save_root']).is_absolute()),
@@ -4187,6 +4194,7 @@ def load_config(path, pin):
                 and not config.get('open_proofs', False) and not config['record_failed_steps'],
                 'an adopted Interval 1 start needs its pin and a diagnostic Interval 2+ run')
     require(type(config.get('open_proofs', False)) is bool, 'open_proofs must be true or false')   # r21
+    require(type(config.get('full_core', False)) is bool, 'full_core must be true or false')
     require(not config.get('open_proofs', False) or not (config['capture'] or config['resume_from'] is not None),
             'open_proofs refuses resume_from and capture: a proof run reuses nothing')
     stages = booking_stages(intervals)

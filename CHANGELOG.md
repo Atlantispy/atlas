@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev324 - 2026-12-13
+
+### Tectonics
+
+- Require full workflow proof for non-diagnostic fresh readers and offer it for diagnostic trials (#76). Compare the reopened endpoint identities and all six array groups with the pinned producer. Reject incomplete full-reader evidence at finalisation. Both readers refuse an already adopted root or a stale catalogue digest.
+
 ## 0.1.0.dev323 - 2026-12-13
 
 ### Tectonics

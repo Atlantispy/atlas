@@ -2337,6 +2337,28 @@ non-default; dependency promotion, runner/fold/desktop wiring, measured peaks an
 packaged parity remain outstanding. The policy changes neither the physical model
 nor its numerical tolerances.
 
+### Request a full fresh reader proof
+
+Set `"full_core": true` in the pinned chain configuration to trial a full
+workflow reopen on a diagnostic run. The chain includes `--full-core` in
+the reader launch and finalisation commands. Use it on both steps if
+invoking the reader directly. Keep the same configuration on restart.
+The producer's `open_proofs` option remains separate.
+
+Non-diagnostic profiles always use the full reader. Ordinary sequential
+diagnostics still use the records-only reader for a root or an interval
+with producer widths. Review, overlap and missing interval widths still
+select the full reader. Both readers need a sealed pending interval.
+
+The full reader rebuilds admission and opens the workflow with proofs
+enabled. On successors it compares the five endpoint identities and the
+collar, native, exterior, source audit, full collar and spatial audit
+array records against the pinned producer. Finalisation requires an
+explicit `reader_core` of `full` and all applicable checks to pass. The
+compact identity comparison remains separate. A review-only interval
+records its compact identities for diagnosis and still requires review
+approval for adoption. A reader pass alone cannot establish accuracy.
+
 ### Read the retained balance of adopted intervals
 
 Run the following command in the Atlas Python environment to print canonical JSON.

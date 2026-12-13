@@ -1607,6 +1607,19 @@ class ChainRestartTests(unittest.TestCase):
         hits = json.loads((env['home'] / 'outputs/run-interval/run.json').read_bytes())['saved_hits']
         self.assertEqual((hits['queries'], hits['heat_faces']), (1, 1))
 
+    def test_full_core_request_survives_reader_restart(self):
+        env = _build_home(self.root / 'full')
+        config = _write_json(self.root / 'full.json', dict(env['config'], full_core=True))
+        code, stopped = _run_chain_inprocess(config, env, env_override={'TEST_CHAIN_FAIL_STEP': '6-interval-reader'})
+        self.assertEqual(code, 1)
+        staged, code, result = _stage_and_run_inprocess(
+            env, journal_path=Path(stopped['journal']), config_ref=config, earlier_pkg=None, earliest_step=None)
+        self.assertEqual(code, 0, (staged, result))
+        steps = json.loads(Path(result['journal']).read_bytes())['steps']
+        for step in steps:
+            requested = step['step'].endswith(('-reader', '-finalise'))
+            self.assertEqual('--full-core' in step['argv'], requested, step['step'])
+
     def test_changed_command_cannot_displace_protected_producer_outputs(self):
         env = _build_home(self.root / 'protected')
         rc, stopped = _run_chain_inprocess(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '6-interval-reader'})

@@ -713,6 +713,11 @@ class IntervalStoreSet:
             _sha(expected_catalog_digest, 'expected catalog digest')
             result = cls.open_catalog(catalog_path, scope=scope, cancel=cancel)
         try:
+            if expected_catalog_digest is None:
+                if os.path.lexists(result.catalog_path):
+                    raise ContractError('pending root requires an absent catalog')
+            elif result.catalog_digest != expected_catalog_digest:
+                raise ContractError('stale expected catalog digest')
             if result.workflow_id != workflow_id:
                 raise ContractError('pending view of a foreign workflow')
             entry, token = result._verify_pending(
