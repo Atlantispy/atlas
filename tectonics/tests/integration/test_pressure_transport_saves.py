@@ -1577,7 +1577,8 @@ class DerivedControlsWiring(unittest.TestCase):
             [sys.executable, '-B', '-m', 'unittest', '-q', f'{__name__}.PressureAndTransportSaves'],
             env=env, capture_output=True, text=True, timeout=600)
         self.assertEqual(done.returncode, 0, done.stderr[-2000:])
-        self.assertIn('Ran 5 tests', done.stderr)
+        expected = len(unittest.defaultTestLoader.getTestCaseNames(PressureAndTransportSaves))
+        self.assertIn(f'Ran {expected} tests', done.stderr)
 
 
 if __name__ == '__main__':

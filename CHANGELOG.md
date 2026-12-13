@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev315 - 2026-12-13
+
+- Derive the expected seeded pressure and transport test count from the test class so adding a case no longer breaks the parent assertion.
+- Retain both pole and arc-angle implementations. Neither proposed change showed a consistent accuracy gain, and each missed the speed requirement on one route (#116).
+
 ## 0.1.0.dev314 - 2026-12-13
 
 - Document why the radius and edge intervals passed to both pressure jet reciprocals exclude zero (#117). The arithmetic is unchanged.

@@ -174,6 +174,7 @@ For worker admission, read the machine limits before selecting a width. Use the 
 
 | Task | Implementation |
 | --- | --- |
+| Oriented great-circle pole from two non-collinear unit directions | Use [`_stable_pole`](../tectonics/src/atlas_tectonics/integration/geometry/sphere.py) for trace and suture geometry. [Transfer](../tectonics/src/atlas_tectonics/integration/transfer.py) retains its own norm. The alternative showed no consistent accuracy gain and missed the speed requirement on the continuation route ([#116](https://github.com/Atlantispy/atlas/issues/116)). |
 | One unsigned minor-arc angle from two directions | [`angle_scalar`](../shared/src/atlas_shared/formulas/sphere.py), [`precursor_sampling.py`](../tectonics/src/atlas_tectonics/crust/precursor_sampling.py), [`strength.py`](../tectonics/src/atlas_tectonics/integration/coupling/strength.py); the compiled [`_geometry_native._angle`](../tectonics/src/atlas_tectonics/planet/_geometry_native.py) twin stays for Numba callers |
 | One unsigned angle with difference and sum already computed | [`angle_scalar_from_chords`](../shared/src/atlas_shared/formulas/sphere.py), [`spherical_geometry.py`](../tectonics/src/atlas_tectonics/planet/spherical_geometry.py) |
 | Many unsigned directions with broadcast-compatible operands | [`angle_array`](../shared/src/atlas_shared/formulas/sphere.py), [`family.py`](../tectonics/src/atlas_tectonics/integration/family.py), [`transfer.py`](../tectonics/src/atlas_tectonics/integration/transfer.py) |

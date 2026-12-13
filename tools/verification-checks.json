@@ -28,7 +28,7 @@
         "release_state": "NOT_APPLICABLE",
         "debug_state": "NOT_APPLICABLE",
         "actual_enabled": "ON_WHEN_INVOKED",
-        "control": "Python unittest with PYTHONHASHSEED=0"
+        "control": "Python unittest with PYTHONHASHSEED=0. Otherwise DerivedControlsWiring.test_seeded_run starts the seeded child and compares its reported count with unittest discovery for PressureAndTransportSaves."
       },
       "on_failure": "Fail the regression test and resolve the discrepancy before landing.",
       "affected_by": [
