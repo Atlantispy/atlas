@@ -320,10 +320,9 @@ class RestartSources:
         return self.profile.record()[QUERY_STORE_FLAG]
 
     def check_paths(self):
-        """No live sys.path entry may expose the historical runtime or helpers.
+        """Pass the profile's loaded historical inputs to verified_historical_inputs.
 
-        Native ALE workers inherit this list; a late historical entry would make
-        them import the old package only after hours of work.
+        This call does not inspect sys.path. The diagnostic pilot declares only its native package root.
         """
         verified_historical_inputs(self.historical_inputs)
 

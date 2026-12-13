@@ -4137,7 +4137,7 @@ def load_config(path, pin):
     top = config['package']['top_level']
     require(type(top) is list and top and len(set(top)) == len(top) and
             all(type(n) is str and n and '/' not in n and '\\' not in n and not folded(n, ('.dist-info',)) for n in top),
-            'package top_level must list distinct plain names (the one dist-info is implied)')
+            'package top_level must list distinct plain payload names (.dist-info metadata is checked separately)')
     if config['pth'] is not None:
         pinned(config['pth'], 'pth')
     delivery = shape(config['delivery'], {'materialiser', 'inventory_root', 'sha256'}, 'delivery')

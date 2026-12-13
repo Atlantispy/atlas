@@ -3,6 +3,10 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev309 - 2026-12-13
+
+- Clarify which package entries belong in the chain configuration and what `RestartSources.check_paths` does. Distinguish the dev290 diagnostic chain from the dev309 wheel check in the packaging guides (#69).
+
 ## 0.1.0.dev308 - 2026-12-13
 
 ### Tools
