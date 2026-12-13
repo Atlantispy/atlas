@@ -5,7 +5,8 @@ summary for the `remake` source branch through `v0.1.0.dev271` (`97b67091`, publ
 `atlas-shared==0.1.35`), after the `#111`/`#120` retirements of
 `engineering/`, `tectonics/evidence/`, `tectonics/optimisation/`,
 `shared_generator/` and dead `_r1`/`_r2` heat modules ([retirement register](RETIRED.md)).
-The source and packaging updates below extend through `v0.1.0.dev320` with `atlas-shared==0.1.44`.
+The source and packaging updates below extend through `v0.1.0.dev321` with `atlas-shared==0.1.44`.
+The dev321 regression test covers the diagnostic profile requirement at the previous-run planning step.
 The dev320 restart repair changes the chain driver. The dev319 evidence still applies to the unchanged
 `tectonics/src` and `shared/src` code. Full-chain recovery with the revised driver remains unqualified.
 The desktop row covers trials through dev296 and builder changes through dev302.

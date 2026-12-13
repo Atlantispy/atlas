@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev321 - 2026-12-13
+
+### Tectonics
+
+- Test that an identity override cannot enable previous-run reuse when either profile is non-diagnostic. Reuse between two diagnostic profiles remains ineligible for adoption (#76). Runtime behaviour is unchanged.
+
 ## 0.1.0.dev320 - 2026-12-13
 
 ### Tectonics

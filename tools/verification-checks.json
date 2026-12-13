@@ -641,6 +641,29 @@
       ]
     },
     {
+      "id": "atlas.reader.previous-run-override-profiles",
+      "module": "tests/test_reuse_previous_run.py",
+      "entry_point": "PreviousRunTests.test_override_requires_two_diagnostic_profiles",
+      "purpose": "Refuse an identity override if either profile is non-diagnostic and keep diagnostic reuse non-adoptable.",
+      "process": "Previous-run reader regression",
+      "owner": "Atlas tectonics",
+      "consumers": ["Fresh restart reader"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Unit test of the existing plan boundary after profile loading.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/76", "docs/SHARED_ENGINEERING.md"],
+      "execution": {
+        "stages": ["repository-root unit tests"],
+        "trigger": "Branch pushes, pull requests and focused local invocation",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest and .github/workflows/quick-tests.yml"
+      },
+      "on_failure": "Fail the test and investigate the profile gate or adoption flag.",
+      "affected_by": ["reuse_previous_run.plan", "FreshProfile", "diagnostic qualification status"],
+      "evidence": ["tectonics/src/atlas_tectonics/_private/integration/reuse_previous_run.py", "tests/test_reuse_previous_run.py"]
+    },
+    {
       "id": "atlas.chain.restored-heat-width",
       "module": "tools/runs/iv1_chain.py",
       "purpose": "Require two or more workers for pool calls. Accept width one only with complete pair or finish restoration and no pool or caller work.",
