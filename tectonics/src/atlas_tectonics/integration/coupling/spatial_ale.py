@@ -28,6 +28,10 @@ from atlas_tectonics.integration.geometry import wall_measures as W
 from atlas_tectonics.integration.resources import canonical_json
 
 
+class NonUniqueFallbackCirculation(V.VolumeError):
+    """No physical ordering and more than one admissible optimum."""
+
+
 class GCLInfeasible(V.VolumeError):
     """Exact cut certificate; no numerical or physical bound was relaxed."""
     def __init__(self, nodes, incoming_lower, outgoing_upper, unsatisfied):
@@ -132,7 +136,70 @@ class SpatialALEGraph:
         return LIVE_SPATIAL.holder_record(self)
 
 
-def _circulation(nodes, edges, arena):
+def _require_unique_circulation(labels, edges, values, arena, potentials=None):
+    """A different optimum exists iff a residual cycle changes the flow.
+
+    A single interior edge walked out and back changes nothing. Contract
+    bidirectional trees before looking for cycles among the one-way arcs.
+    Only original nodes (including the reservoir) and solver edges count.
+    """
+    count = len(labels)
+    arena.work(8 * (count + len(edges)))
+    neighbours = [[] for _ in range(count)]
+    directed = []
+    interior = 0
+    for edge, value in zip(edges, values, strict=True):
+        if edge[2] == edge[3]:
+            continue
+        u, v = labels[edge[0]], labels[edge[1]]
+        # The final dual is feasible. A zero-cost cycle uses only tight
+        # edges, and at most one of the two L1 slopes can be tight.
+        if potentials is not None and edge[4] + potentials[u] != potentials[v]:
+            continue
+        if value == edge[2]:
+            directed.append((u, v))
+        elif value == edge[3]:
+            directed.append((v, u))
+        else:
+            neighbours[u].append(v)
+            neighbours[v].append(u)
+            interior += 1
+
+    component = [-1] * count
+    groups = 0
+    for root in range(count):
+        if component[root] != -1:
+            continue
+        component[root] = groups
+        queue = deque([root])
+        while queue:
+            for v in neighbours[queue.popleft()]:
+                if component[v] == -1:
+                    component[v] = groups
+                    queue.append(v)
+        groups += 1
+    # A forest has exactly |V| - components edges, counting parallel
+    # edges and self-loops individually.
+    if interior != count - groups:
+        raise NonUniqueFallbackCirculation('ambiguous fallback circulation on interior edges')
+
+    outgoing = [[] for _ in range(groups)]
+    indegree = [0] * groups
+    for u, v in directed:
+        a, b = component[u], component[v]
+        outgoing[a].append(b)
+        indegree[b] += 1
+    queue = deque(i for i, degree in enumerate(indegree) if not degree)
+    while queue:
+        for b in outgoing[queue.popleft()]:
+            indegree[b] -= 1
+            if not indegree[b]:
+                queue.append(b)
+    if any(indegree):
+        raise NonUniqueFallbackCirculation('ambiguous fallback circulation on a residual cycle')
+
+
+def _circulation(nodes, edges, arena, *, require_unique=False):
     """Exact feasible bounded circulation, via residual augmenting paths.
 
     Each edge is (donor, receiver, lower, upper). No tolerances or floating
@@ -191,7 +258,10 @@ def _circulation(nodes, edges, arena):
                 adjacency[i][ei][2] = capacity-amount
                 adjacency[j][ri][2] += amount
             sent += amount
-    return tuple(hi-edge[2] for edge, lo, hi in saved)
+    values = tuple(hi-edge[2] for edge, lo, hi in saved)
+    if require_unique:
+        _require_unique_circulation(labels, edges, values, arena)
+    return values
 
 
 def _audit_outer_face(row, physical_normals, physical_streams, *, speed_scale, absolute_limit, relative_limit, budget):
@@ -857,8 +927,8 @@ def _close_record(record, start_volumes_m3, budget, *, _selected_fixed=False,
                 for original, value in zip(edge_order, values, strict=True):
                     restored[original] = value
                 return tuple(restored)
-            # The complete unresolved selection stays on the original canonical
-            # path below, including its pre-existing validations and refusals.
+            # Keep the legacy input contracts, but never issue a choice
+            # that could depend on the fallback traversal order.
             coordinate_limbs = 1
 
             def count(value):
@@ -927,7 +997,7 @@ def _close_record(record, start_volumes_m3, budget, *, _selected_fixed=False,
             edge_order = sorted(range(len(edges)), key=edge_keys.__getitem__)
             with B._Arena(budget) as arena:
                 ordered = _circulation([reservoir]+node_order,
-                                       [edges[i] for i in edge_order], arena)
+                                       [edges[i] for i in edge_order], arena, require_unique=True)
             restored = [None]*len(edges)
             for original, value in zip(edge_order, ordered, strict=True):
                 restored[original] = value

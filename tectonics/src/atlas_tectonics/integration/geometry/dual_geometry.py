@@ -127,7 +127,7 @@ def physical_record(record, booked, errors, finite, *, geometric_starts=None,
     return result, material
 
 
-def _minimum_cost(nodes, edges, arena):
+def _minimum_cost(nodes, edges, arena, *, require_unique=False):
     """Exact bounded min-cost circulation; integral costs, rational capacities.
 
     Saturate negative-cost arcs initially. Every initial residual cost is
@@ -247,6 +247,8 @@ def _minimum_cost(nodes, edges, arena):
         del operands
         augmentations += 1
     values = tuple(edge[3]-arc[2] for edge, arc in zip(edges, saved))
+    if require_unique:
+        A._require_unique_circulation(labels, edges, values, arena, potentials)
     return values, augmentations
 
 
@@ -419,8 +421,8 @@ def _selection_output_workspace(record, chosen):
 def _physical_problem(record, edges, preferred_starts, physical_surfaces, arena, resolved_ports):
     """Project only fully matched terminal symmetries; retain an exact lift.
 
-    None leaves the complete original selector unchanged. In particular it
-    cannot partially reorder an unresolved coupled choice or infer a surface.
+    None requests a unique solution on the original graph. Never partially
+    reorder an unresolved coupled choice or infer a surface.
     """
     from atlas_tectonics.integration.coupling import spatial_ale as A
     rows, faces = record['cells'], record['face_intervals']
@@ -573,8 +575,7 @@ def select_geometry(record, *, budget, preferred_starts=None, physical_surfaces=
             resolved_ports = {}
             problem = _physical_problem(record, edges, preferred_starts, surface_cache, arena, resolved_ports)
             if problem is None:
-                # Preserve the entire original callable on its unresolved
-                # domain, without claiming physical permutation closure.
+                # The identity lift makes solver uniqueness sufficient here.
                 node_order, edge_order = keys, list(range(len(edges)))
                 solver_edges, targets, solver_rows = edges, preferred_starts, len(rows)
                 lift = [(i, Q(1)) for i in range(len(edges))]
@@ -582,7 +583,8 @@ def select_geometry(record, *, budget, preferred_starts=None, physical_surfaces=
                 (node_order, edge_order), solver_edges, targets, lift, resolved_ports, solver_rows = problem
             if preferred_starts is None:
                 ordered = A._circulation([reservoir] + node_order,
-                                        [solver_edges[i] for i in edge_order], arena)
+                                        [solver_edges[i] for i in edge_order], arena,
+                                        require_unique=problem is None)
                 reduced = [None] * len(solver_edges)
                 for index, value in zip(edge_order, ordered, strict=True):
                     reduced[index] = value
@@ -600,7 +602,7 @@ def select_geometry(record, *, budget, preferred_starts=None, physical_surfaces=
                     indices.append((begin, len(expanded)))
                 expanded_order = [i for edge in edge_order for i in range(*indices[edge])]
                 ordered, augmentations = _minimum_cost([reservoir] + node_order,
-                    [expanded[i] for i in expanded_order], arena)
+                    [expanded[i] for i in expanded_order], arena, require_unique=problem is None)
                 values = [None] * len(expanded)
                 for index, value in zip(expanded_order, ordered, strict=True):
                     values[index] = value

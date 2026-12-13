@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev322 - 2026-12-13
+
+### Tectonics
+
+- Refuse ambiguous fallback flows when physical keys cannot order the free choices (#88, A-47). Both differential geometry selection and non-differential spatial closure retain unique solutions. Minimum-L1 selection rejects ties only among optima. Physically ordered selection is unchanged.
+
 ## 0.1.0.dev321 - 2026-12-13
 
 ### Tectonics

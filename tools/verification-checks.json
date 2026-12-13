@@ -641,6 +641,52 @@
       ]
     },
     {
+      "id": "atlas.geometry.unique-fallback-circulation",
+      "module": "tectonics/src/atlas_tectonics/integration/coupling/spatial_ale.py",
+      "entry_point": "_require_unique_circulation from _circulation or dual_geometry._minimum_cost",
+      "purpose": "Prevent label-dependent flow choices when physical ordering is unresolved.",
+      "process": "Spatial closure and differential geometry selection",
+      "owner": "Atlas tectonics",
+      "consumers": ["close_spatial_ale", "differential_geometry", "select_geometry"],
+      "classification": "END_CONSUMER_REQUIRED",
+      "classification_reason": "Feasibility and minimum cost alone can leave multiple choices for issued volumes and transfers.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/88", "docs/SHARED_ENGINEERING.md"],
+      "execution": {
+        "stages": ["fallback after successful solve, before graph assembly"],
+        "trigger": "Once per unresolved physical order on direct or dual selection",
+        "release_state": "ON",
+        "debug_state": "ON",
+        "control": "require_unique on fallback only"
+      },
+      "cost_note": "Linear work and temporary storage in solver nodes and arcs. Reuses the solution and final potentials.",
+      "on_failure": "Raise NonUniqueFallbackCirculation without entering the infeasible-cut retry.",
+      "affected_by": ["physical ordering", "bounded circulation", "L1 arc splitting and dual potentials"],
+      "evidence": ["tectonics/src/atlas_tectonics/integration/geometry/dual_geometry.py", "tectonics/tests/integration/geometry/test_fallback_circulation.py"]
+    },
+    {
+      "id": "atlas.geometry.fallback-regression",
+      "module": "tectonics/tests/integration/geometry/test_fallback_circulation.py",
+      "entry_point": "FallbackCirculation",
+      "purpose": "Exercise unique and tied flows under permutations, physical ordering and minimum-cost selection.",
+      "process": "Geometry solver and selection regression",
+      "owner": "Atlas tectonics",
+      "consumers": ["Spatial closure", "Differential geometry selection"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Small arithmetic fixtures cover both solvers and their fallback callers.",
+      "classification_refs": ["docs/SHARED_ENGINEERING.md", "https://github.com/Atlantispy/atlas/issues/88"],
+      "execution": {
+        "stages": ["geometry unit tests"],
+        "trigger": "Focused invocation or geometry test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest"
+      },
+      "on_failure": "Fail the test and resolve the changed selection or refusal.",
+      "affected_by": ["atlas.geometry.unique-fallback-circulation", "graph assembly", "surface keys"],
+      "evidence": ["tectonics/tests/integration/geometry/test_fallback_circulation.py"]
+    },
+    {
       "id": "atlas.reader.previous-run-override-profiles",
       "module": "tests/test_reuse_previous_run.py",
       "entry_point": "PreviousRunTests.test_override_requires_two_diagnostic_profiles",
