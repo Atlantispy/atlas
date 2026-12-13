@@ -1910,6 +1910,21 @@ limits remain. The isolated measurement handoff is accepted. Mixed-interface
 accuracy, composed-pool/reference/recovery and scientific acceptance remain open;
 the overlapped chain is not an isolated speed benchmark.
 
+The END thermal mesh uses flat facets. A smaller `max_thermal_span_m` can refine
+the witness grid without adding thermal cells. On a stored 934-cell
+Interval 1 mesh, skew between centre lines and face normals gave LOW median
+absolute relative flux errors of 14.5–24.9% per neighbouring cell pair across
+three uniform gradients. On 11,386 fitted interior facets, HIGH reproduced
+those gradients and the field `T = xy` with relative RMS flux errors of
+`4.9e-14` to `7.0e-13` before rounding and blending. The other 4,302 interior
+facets had no fitted row. The small-cell rule gives such facets the two-point
+row. In a [separate 855-cell comparison](https://github.com/Atlantispy/atlas/issues/112),
+substituting curved areas and distances changed LOW increments by about 5–8%
+in capacity-weighted RMS on non-thin cells. That measures sensitivity. The
+substitution required special treatment on 1,339 of 4,745 interior faces and
+cannot correct skew in general. Accuracy after blending and limiting remains
+[open](https://github.com/Atlantispy/atlas/issues/123).
+
 The interval solve of a heat certificate forms each approximate-inverse row's
 dot products against the same right-hand columns. Those columns are read by
 address and classified once for the whole loop. A batch uses the prepared rows

@@ -3,6 +3,10 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev316 - 2026-12-13
+
+- Document the END thermal mesh's flat facets, the effect of skew on two-point heat flux and the limits of the fitted flux measurements (#112). The heat solver is unchanged.
+
 ## 0.1.0.dev315 - 2026-12-13
 
 - Derive the expected seeded pressure and transport test count from the test class so adding a case no longer breaks the parent assertion.
