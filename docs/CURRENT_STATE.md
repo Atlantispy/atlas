@@ -5,7 +5,8 @@ summary for the `remake` source branch through `v0.1.0.dev271` (`97b67091`, publ
 `atlas-shared==0.1.35`), after the `#111`/`#120` retirements of
 `engineering/`, `tectonics/evidence/`, `tectonics/optimisation/`,
 `shared_generator/` and dead `_r1`/`_r2` heat modules ([retirement register](RETIRED.md)).
-The source and packaging updates below extend through `v0.1.0.dev322` with `atlas-shared==0.1.44`.
+The source and packaging updates below extend through `v0.1.0.dev323` with `atlas-shared==0.1.44`.
+In dev323 the [offline report](../tectonics/docs/how-it-works/06-physical-integration.md#read-the-retained-balance-of-adopted-intervals) reads adopted intervals without advancing the solver. Control accuracy and scientific qualification remain open.
 In dev322, unresolved physical ordering requires a unique fallback circulation or minimum-L1 optimum (#88). An ambiguous result stops before graph issue. This source change does not requalify earlier interval results.
 The dev321 regression test covers the diagnostic profile requirement at the previous-run planning step.
 The dev320 restart repair changes the chain driver. The dev319 evidence still applies to the unchanged

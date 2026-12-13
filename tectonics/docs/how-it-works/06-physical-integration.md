@@ -2337,6 +2337,38 @@ non-default; dependency promotion, runner/fold/desktop wiring, measured peaks an
 packaged parity remain outstanding. The policy changes neither the physical model
 nor its numerical tolerances.
 
+### Read the retained balance of adopted intervals
+
+Run the following command in the Atlas Python environment to print canonical JSON.
+Replace the catalogue path with the adopted store's path. The reader has a 1 GiB
+work budget. The default report took 102–104 seconds on the saved two-interval
+diagnostic case. Add `--recompute` for the optional transport audit.
+
+```sh
+python -B -m atlas_tectonics._private.integration.retained_balance interval-catalog.json
+```
+
+From Python, use [`report_catalog`](../../src/atlas_tectonics/_private/integration/retained_balance.py)
+as a context manager with the adopted catalogue path and an existing retained
+`scope`. Consume the report inside the context. The reader supports fresh
+finite-stock differential chains with a native root and compact successors.
+It reads the collar and source arrays, exterior cells, retained stocks and
+two exact energy terms from the heat checkpoint. Missing inputs stop the read.
+
+Each component has its own mass balance in kg. A transfer into a retained
+sink stays inside this domain. The collar already includes the native cells.
+For enthalpy in J, subtract the issued donor increase and joined source from
+the endpoint change, then add outward heat. The report shows the requested
+donor energy separately. The accounted residual includes the change in the
+cumulative spatial, finite and admission projections. A zero accounted residual
+can therefore coexist with a physical residual.
+
+The stored material and geometric volume differences use cubic metres.
+The default report compares stored L1 totals to policy limits and tests
+contraction. Pass `recompute=True` to compare the audit against the saved
+augmented graph, transported stocks and prior geometry, including local
+limits. Neither mode supplies an independent reference or certifies accuracy.
+
 ### Run the IV1 → IV2 chain on a seeded world
 
 A fresh-interval profile may carry a closed `world` block: `seeded-planetary-partition`

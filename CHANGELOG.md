@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev323 - 2026-12-13
+
+### Tectonics
+
+- Report exact component mass and enthalpy balances across adopted finite-stock intervals (#76). The offline reader separates physical changes, projection accounts and the stored material-volume audit. It leaves the independent control comparison unresolved.
+
 ## 0.1.0.dev322 - 2026-12-13
 
 ### Tectonics

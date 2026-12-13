@@ -155,6 +155,11 @@ def _lookup_key(receipt):
     return sha256(canonical(dict(schema=LOOKUP_SCHEMA, legacy=receipt))).hexdigest()
 
 
+def _ledger_record(backend, resolver, meta, scope, token):
+    segment = backend.open(resolver, SegmentRef.from_wire(meta['ledger']), scope=scope, cancel=token)
+    return CompactRecord.from_segment(segment, check=lambda: cancel_check(token))
+
+
 def open(resolver, receipt, *, expected_result_id, bindings, scope=None, budget=None, cancel=None, mesh=None):
     scope = _scope(resolver, scope, budget)
     token = _token(cancel)
@@ -176,8 +181,7 @@ def open(resolver, receipt, *, expected_result_id, bindings, scope=None, budget=
         return result
     meta = receipt['metadata']
     backend = SegmentBackend()
-    ledger_segment = backend.open(resolver, SegmentRef.from_wire(meta['ledger']), scope=scope, cancel=token)
-    record = CompactRecord.from_segment(ledger_segment, check=lambda: cancel_check(token))
+    record = _ledger_record(backend, resolver, meta, scope, token)
     payload = backend.open(resolver, SegmentRef.from_wire(meta['field_payload']), scope=scope, cancel=token)
     fields = []
     for row in meta['fields']:

@@ -47,40 +47,15 @@ def retained_inventory_accounts(collar_state, exterior_state, *, budget):
     Finite admission projections remain constant lineage accounts, counted once
     even after the physical stock has been exhausted or exported.
     """
-    from atlas_tectonics.integration.coupling.regional_inventory import _q, _encoded
+    from atlas_tectonics.integration.coupling.regional_inventory import _encoded
     with budget.reserve(65536+4*exterior_state._snapshot.nbytes+3*collar_state.fields.nbytes,
                         category='retained-inventory-accounts'):
         record = _COMPACT_SPATIAL.logical_record(exterior_state)
         fields = collar_state.fields
-        native = {'component_mass_kg:'+str(i): sum((Fraction(float(v)) for v in a.flat), Fraction(0))
-                  for i, a in enumerate(fields.array('component_mass_kg'))}
-        native.update({name: sum((Fraction(float(v)) for v in fields.array(name).flat), Fraction(0))
-                       for name in fields.array_names if name != 'component_mass_kg'})
-        sections = {kind: dict.fromkeys(native, Fraction(0)) for kind in
-                    ('exterior', 'finite', 'spatial_projection', 'finite_projection', 'admission_projection')}
-        sections['native'] = native
-
-        def add(kind, values):
-            for name, value in values.items():
-                sections[kind][name] += _q(value)
-
-        for cell in record['cells']:
-            add('exterior', cell['exact'])
-        add('spatial_projection', record['projection_accounts'])
+        sections = _inventory_sections({k: fields.array(k) for k in fields.array_names},
+                                       record, record['cells'], budget)
+        native = sections['native']
         finite = record.get('finite_stock_state')
-        if finite is not None:
-            for row in finite['stocks']:
-                add('finite', row['exact'])
-                add('finite_projection', finite['projection_accounts'][row['stock_id']])
-                if 'admission_projection' in row['lineage']:
-                    admission = row['lineage']['admission_projection']
-                    if 'material_quadrature_m3' in native:
-                        # B is declared exactly from the original booked stock
-                        # at fresh admission, so it has no extra physical-source
-                        # debit or projection. Do not change the older lineage.
-                        admission = dict(admission)
-                        admission.setdefault('material_quadrature_m3', ['0', '1'])
-                    add('admission_projection', admission)
         accounted = {name: sum((section[name] for section in sections.values()), Fraction(0)) for name in native}
         result = dict(schema='atlas.retained-inventory-accounts.v1', collar_state_id=collar_state.result_id,
             exterior_state_id=exterior_state.state_id, finite_state_id=None if finite is None else finite['state_id'],
@@ -90,6 +65,62 @@ def retained_inventory_accounts(collar_state, exterior_state, *, budget):
         if 'material_quadrature_m3' in native:
             result['material_quadrature_convention'] = 'conserved bookkeeping measure B, not geometric volume G or new mass'
         return dict(account_id=_hash(result), **result)
+
+
+def _inventory_sections(arrays, record, cells, budget, *, balance=False, cancel=None):
+    """One fold for live inventories and the saved mass/enthalpy subset."""
+    from atlas_shared.exact.exact_arithmetic import CarrySum
+    from atlas_tectonics.integration.coupling.regional_inventory import _q, _total
+    from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import iter_state_cells
+
+    native = {'component_mass_kg:'+str(i): _total(a) for i, a in enumerate(arrays['component_mass_kg'])}
+    native.update({k: _total(a) for k, a in arrays.items() if k != 'component_mass_kg'})
+    sections = {kind: dict.fromkeys(native, Fraction(0)) for kind in
+                ('finite', 'spatial_projection', 'finite_projection', 'admission_projection')}
+    sums = {name: CarrySum(Fraction(0)) for name in native}
+
+    def terms(values):
+        # The report excludes tracers and quadrature. Every requested field must exist.
+        if balance:
+            return ((name, _q(values[name])) for name in native)
+        return ((name, _q(value)) for name, value in values.items())
+
+    def add(kind, values):
+        for name, value in terms(values):
+            sections[kind][name] += value
+
+    for cell in iter_state_cells(cells, budget):
+        _COMPACT_RECORDS._check(cancel)
+        for name, value in terms(cell['exact']):
+            sums[name].add(value)
+    sections['exterior'] = {k: carry.total() for k, carry in sums.items()}
+    sections['native'] = native
+    add('spatial_projection', record['projection_accounts'])
+    finite = record.get('finite_stock_state')
+    if finite is not None:
+        for row in finite['stocks']:
+            add('finite', row['exact'])
+            add('finite_projection', finite['projection_accounts'][row['stock_id']])
+            if 'admission_projection' in row['lineage'] or (balance and row['kind'] == 'source'):
+                admission = row['lineage']['admission_projection']
+                if 'material_quadrature_m3' in native:
+                    # B is declared exactly at admission, with no additional projection.
+                    admission = dict(admission)
+                    admission.setdefault('material_quadrature_m3', ['0', '1'])
+                add('admission_projection', admission)
+    return sections
+
+
+def _spatial_blob(values, budget, stack):
+    stack.enter_context(budget.reserve(65536+2*values.nbytes, category='spatial-record-read'))
+    raw = values.tobytes()
+    # Conservative lexical object-width admission before parsing.
+    slots = 1+sum(raw.count(token) for token in (b'{', b'[', b':', b','))
+    stack.enter_context(budget.reserve(65536+6*len(raw)+128*slots, category='spatial-record-decode'))
+    try:
+        return json.loads(raw)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise RegionalOwnerRefused('saved spatial record is not valid JSON') from exc
 
 
 class RegionalWorkflow:
@@ -612,19 +643,7 @@ class CollarWorkflow:
             records = {}
             for kind in sorted(kinds):
                 _, values = refs[kind], arrays['spatial-record:'+kind]
-                stack.enter_context(budget.reserve(65536+2*values.nbytes, category='spatial-record-read'))
-                raw = values.tobytes()
-                # Conservative lexical object-width admission before parsing.
-                # Counting punctuation within strings only overestimates this
-                # bound; numeric tokens and container slots are charged too.
-                slots = 1+sum(raw.count(token) for token in (b'{', b'[', b':', b','))
-                stack.enter_context(budget.reserve(65536+6*len(raw)+128*slots,
-                                                   category='spatial-record-decode'))
-                try:
-                    record = json.loads(raw)
-                except (UnicodeDecodeError, ValueError) as exc:
-                    raise RegionalOwnerRefused('saved spatial record is not valid JSON') from exc
-                records[kind] = record
+                records[kind] = _spatial_blob(values, budget, stack)
             state = dict(records['state'], thermal_mesh=records['mesh'])
             exchange = None if exchange_header is None else dict(records['exchange'],
                 spatial_graph=records['graph'], transport=records['transport'], joined_heat=records['heat'])

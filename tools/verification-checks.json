@@ -5,6 +5,110 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.retained.owners",
+      "module": "tectonics/src/atlas_tectonics/_private/integration/retained_balance.py",
+      "entry_point": "main or report_catalog via _endpoint, _inventory, _heat and _audit",
+      "purpose": "Bind the adopted heads, participating finite stock IDs and component fields to the retained parent, heat receipt and transport audit.",
+      "process": "Offline retained-domain balance",
+      "owner": "Atlas tectonics",
+      "consumers": ["Interval qualification reviewers"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Read-only diagnostic evidence, outside the advancing solver.",
+      "classification_refs": [
+        "https://github.com/Atlantispy/atlas/issues/76",
+        "tectonics/docs/how-it-works/06-physical-integration.md"
+      ],
+      "execution": {
+        "stages": ["adopted catalogue report"],
+        "trigger": "Once per selected endpoint or interval on explicit invocation",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "report_catalog"
+      },
+      "on_failure": "Missing data or inconsistent bindings refuse the report.",
+      "affected_by": ["catalogue, stock lineage and heat receipt schemas"],
+      "evidence": ["tectonics/tests/integration/test_retained_balance.py"]
+    },
+    {
+      "id": "atlas.retained.conservation",
+      "module": "tectonics/src/atlas_tectonics/_private/integration/retained_balance.py",
+      "entry_point": "main or report_catalog via _balance",
+      "purpose": "Detect component and enthalpy imbalances even if component errors cancel or binary projections are nonzero.",
+      "process": "Offline retained-domain balance",
+      "owner": "Atlas tectonics",
+      "consumers": ["Interval qualification reviewers"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Read-only diagnostic evidence, outside the advancing solver.",
+      "classification_refs": [
+        "https://github.com/Atlantispy/atlas/issues/76",
+        "tectonics/docs/how-it-works/06-physical-integration.md"
+      ],
+      "execution": {
+        "stages": ["adopted catalogue report"],
+        "trigger": "Once per selected endpoint or interval on explicit invocation",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "report_catalog"
+      },
+      "on_failure": "Return exact residuals and accounted_closed false for any accounted mismatch.",
+      "affected_by": ["retained inventory, donor rounding and heat signs"],
+      "evidence": ["tectonics/tests/integration/test_retained_balance.py"]
+    },
+    {
+      "id": "atlas.retained.measure",
+      "module": "tectonics/src/atlas_tectonics/_private/integration/retained_balance.py",
+      "entry_point": "main or report_catalog via _audit",
+      "purpose": "Separate the stored L1 limits and contraction from optional transport_audit agreement and unresolved control evidence.",
+      "process": "Offline retained-domain balance",
+      "owner": "Atlas tectonics",
+      "consumers": ["Interval qualification reviewers"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Read-only diagnostic evidence, outside the advancing solver.",
+      "classification_refs": [
+        "https://github.com/Atlantispy/atlas/issues/76",
+        "tectonics/docs/how-it-works/06-physical-integration.md"
+      ],
+      "execution": {
+        "stages": ["adopted catalogue report"],
+        "trigger": "Once per selected endpoint or interval on explicit invocation",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "report_catalog, optional recompute=True or CLI --recompute"
+      },
+      "on_failure": "Return each failed comparison or propagate a refused transport audit. No control verdict.",
+      "affected_by": ["material policy, finite graph, transport and audit fields"],
+      "evidence": ["tectonics/tests/integration/test_retained_balance.py"]
+    },
+    {
+      "id": "atlas.retained.fixture",
+      "module": "tectonics/tests/integration/test_retained_balance.py",
+      "entry_point": "RetainedBalanceTests",
+      "purpose": "Exercise adopted ordinary and compact records, mismatched parent, heat and transport IDs, incomplete accounts, redistribution, outward sign and audit faults.",
+      "process": "Offline retained-domain balance",
+      "owner": "Atlas tectonics",
+      "consumers": ["Interval qualification reviewers"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Read-only diagnostic evidence, outside the advancing solver.",
+      "classification_refs": [
+        "https://github.com/Atlantispy/atlas/issues/76",
+        "tectonics/docs/how-it-works/06-physical-integration.md"
+      ],
+      "execution": {
+        "stages": ["unit tests"],
+        "trigger": "Focused invocation or integration test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest"
+      },
+      "on_failure": "Fail the regression suite.",
+      "affected_by": ["report interface and adopted chain codecs"],
+      "evidence": ["tectonics/tests/integration/test_retained_balance.py"]
+    },
+    {
       "id": "atlas.heat.control-end-mesh",
       "purpose": "Forward the checkpoint owner into the fresh END mesh build.",
       "module": "tectonics/tests/integration/test_end_mesh_query_saves.py",

@@ -475,16 +475,20 @@ class CompactRestartStore:
             manifest = self._manifest(invocation)
             if manifest is None:
                 return None
-            total = sum(math.prod(a['shape']) * np.dtype(a['dtype']).itemsize for a in manifest['arrays'].values())
-            result = {}
-            with self._workspace(total + 2 * self.limits.chunk_bytes, budget, category='restart-get'):
-                for name, desc in manifest['arrays'].items():
-                    dt = np.dtype(desc['dtype'])
-                    buffer = bytearray(math.prod(desc['shape']) * dt.itemsize)
-                    for start, chunk in self.iter_chunks(invocation, name, budget=budget):
-                        buffer[start * dt.itemsize:start * dt.itemsize + chunk.nbytes] = memoryview(chunk).cast('B')
-                    result[name] = np.frombuffer(self._output(buffer), dtype=dt).reshape(desc['shape'])
-            return result
+            return self._read_arrays(invocation, manifest['arrays'], budget)
+
+    def _read_arrays(self, invocation, arrays, budget):
+        """Selected descriptors from this snapshot's manifest within its read scope."""
+        total = sum(math.prod(a['shape']) * np.dtype(a['dtype']).itemsize for a in arrays.values())
+        result = {}
+        with self._workspace(total + 2 * self.limits.chunk_bytes, budget, category='restart-get'):
+            for name, desc in arrays.items():
+                dt = np.dtype(desc['dtype'])
+                buffer = bytearray(math.prod(desc['shape']) * dt.itemsize)
+                for start, chunk in self.iter_chunks(invocation, name, budget=budget):
+                    buffer[start * dt.itemsize:start * dt.itemsize + chunk.nbytes] = memoryview(chunk).cast('B')
+                result[name] = np.frombuffer(self._output(buffer), dtype=dt).reshape(desc['shape'])
+        return result
 
     def snapshot_keys(self):
         """Explicit streamed logical-alias census; never an implicit history cache."""
