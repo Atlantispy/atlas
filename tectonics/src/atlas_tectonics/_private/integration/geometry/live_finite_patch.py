@@ -80,20 +80,26 @@ def issue(cls, record, owner, ordinary):
         packed = RecordCodec().pack_record(payload, record_schema='atlas.finite-spatial-stock-proposal.v1',
                                            scope=scope, check=lambda: None)
     result = object.__new__(cls)
-    object.__setattr__(result, '_encoded', packed)
+    object.__setattr__(result, '_raw', packed)
+    object.__setattr__(result, '_chunks', None)
     object.__setattr__(result, '_owner', owner)
     return result
 
 
 def identity(proposal):
-    data = proposal._encoded
-    return data.identity().sha256 if LIVE_COMPOSITE.is_compact(data) else sha256(data).hexdigest()
+    cached = getattr(proposal, '_proposal_id', None)
+    if cached is not None:
+        return cached
+    data = proposal._raw
+    value = data.identity().sha256 if LIVE_COMPOSITE.is_compact(data) else sha256(data).hexdigest()
+    object.__setattr__(proposal, '_proposal_id', value)
+    return value
 
 
 def record(proposal):
-    data = proposal._encoded
+    data = proposal._raw
     if not LIVE_COMPOSITE.is_compact(data):
-        return dict(proposal_id=identity(proposal), **json.loads(data))
+        return dict(proposal_id=identity(proposal), **json.loads(proposal._encoded))
     base = data.root()
     header = RecordCodec().pack_record(dict(proposal_id=identity(proposal)),
         record_schema='atlas.finite-proposal-header.v1', scope=data.scope, check=data._check)
@@ -101,8 +107,9 @@ def record(proposal):
 
 
 def graph(proposal):
-    if LIVE_COMPOSITE.is_compact(proposal._encoded):
-        return proposal._encoded.root().field('graph')
+    data = proposal._raw
+    if LIVE_COMPOSITE.is_compact(data):
+        return data.root().field('graph')
     return json.loads(proposal._encoded)['graph']
 
 
@@ -111,9 +118,16 @@ def _decode_stocks(rows, decode):
 
 
 def stocks(proposal, decode):
-    if not LIVE_COMPOSITE.is_compact(proposal._encoded):
-        return _decode_stocks(json.loads(proposal._encoded)['stocks'], decode)
-    with proposal._encoded.root().field('stocks') as ref:
+    chunks = getattr(proposal, '_chunks', None)
+    if chunks is not None:
+        from atlas_tectonics._private.codecs.compact_restart_patch import member_span
+        after = b'{' + chunks.tail[1:]
+        s, e = member_span(after, 'stocks')
+        return _decode_stocks(json.loads(after[s:e]), decode)
+    data = proposal._raw
+    if not LIVE_COMPOSITE.is_compact(data):
+        return _decode_stocks(json.loads(data)['stocks'], decode)
+    with data.root().field('stocks') as ref:
         held = ref.export(max_logical_bytes=MAX_MUTABLE_BYTES, max_owned_bytes=MAX_MUTABLE_BYTES)
     # The caller receives an owned dictionary: converted exact arithmetic and
     # its input export stay funded for the actual result lifetime.
@@ -123,7 +137,7 @@ def stocks(proposal, decode):
 
 
 def transport_inputs(proposal, decode):
-    if type(proposal._encoded) is bytes:
+    if not LIVE_COMPOSITE.is_compact(proposal._raw):
         record = json.loads(proposal._encoded)
         detached_graph, rows = record['graph'], record['stocks']
         del record
@@ -151,7 +165,7 @@ def transport_operator(proposal, decode, construct):
     returned is an ordinary one, and any later reader of it computes from its content.
     """
     graph, stocks = _operator_inputs(proposal, decode)
-    known = getattr(proposal, '_graph_content_id', None) if type(proposal._encoded) is bytes else None
+    known = getattr(proposal, '_graph_content_id', None)
     with L.issued_identity(graph, known):
         operator = construct(graph)
     return graph, stocks, operator

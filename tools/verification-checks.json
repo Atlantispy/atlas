@@ -5,6 +5,149 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.spatial.bounds-release",
+      "purpose": "Keep exact bounds equality and hash across eviction and restore, distinguish source metadata and retain bytes without an active committed backing.",
+      "module": "tectonics/tests/integration/test_pressure_transport_saves.py",
+      "process": "Joined spatial transport qualification",
+      "entry_point": "tectonics.tests.integration.test_pressure_transport_saves.PressureAndTransportSaves.test_bounds_identity_and_backing_lifetime",
+      "owner": "Atlas spatial transport",
+      "consumers": [
+        "Differential interval workflow"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Focused regression outside the production run.",
+      "classification_refs": [
+        "docs/SHARED_ENGINEERING.md",
+        "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Changes to the affected spatial readers, proposal or save paths",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest with PYTHONHASHSEED=0"
+      },
+      "on_failure": "Fail the regression test and resolve the discrepancy before landing.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/_private/integration/geometry/live_spatial_patch.py",
+        "tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py",
+        "tectonics/src/atlas_tectonics/integration/coupling/spatial_ale.py"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_pressure_transport_saves.py#PressureAndTransportSaves.test_bounds_identity_and_backing_lifetime"
+      ]
+    },
+    {
+      "id": "atlas.spatial.surface-lookup",
+      "purpose": "Use cached surfaces first and resolve absent and escaped certificates in one sparse scan while preserving full export.",
+      "module": "tectonics/tests/integration/test_selective_bounds_reader.py",
+      "process": "Joined spatial transport qualification",
+      "entry_point": "tectonics.tests.integration.test_selective_bounds_reader.SelectiveBoundsParityTests.test_missing_and_tied_surfaces_share_one_sparse_scan",
+      "owner": "Atlas spatial transport",
+      "consumers": [
+        "Differential interval workflow"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Focused regression outside the production run.",
+      "classification_refs": [
+        "docs/SHARED_ENGINEERING.md",
+        "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Changes to the affected spatial readers, proposal or save paths",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest with PYTHONHASHSEED=0"
+      },
+      "on_failure": "Fail the regression test and resolve the discrepancy before landing.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/_private/codecs/compact_restart_patch.py",
+        "tectonics/src/atlas_tectonics/_private/integration/geometry/live_spatial_patch.py",
+        "tectonics/src/atlas_tectonics/integration/coupling/spatial_ale.py"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_selective_bounds_reader.py#SelectiveBoundsParityTests.test_missing_and_tied_surfaces_share_one_sparse_scan"
+      ]
+    },
+    {
+      "id": "atlas.spatial.proposal-finish",
+      "purpose": "Match the contiguous proposal and stock finish with shared graph spans and count only owned bytes.",
+      "module": "tectonics/tests/integration/test_finite_finish_record.py",
+      "process": "Joined spatial transport qualification",
+      "entry_point": "tectonics.tests.integration.test_finite_finish_record.FinishRecordTests.test_partial_decode_fallback_borrowed_result_and_compact_parity",
+      "owner": "Atlas spatial transport",
+      "consumers": [
+        "Differential interval workflow"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Focused regression outside the production run.",
+      "classification_refs": [
+        "docs/SHARED_ENGINEERING.md",
+        "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Changes to the affected spatial readers, proposal or save paths",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest with PYTHONHASHSEED=0"
+      },
+      "on_failure": "Fail the regression test and resolve the discrepancy before landing.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/integration/coupling/spatial_reservoir.py",
+        "tectonics/src/atlas_tectonics/_private/integration/geometry/live_finite_patch.py"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_finite_finish_record.py#FinishRecordTests.test_partial_decode_fallback_borrowed_result_and_compact_parity"
+      ]
+    },
+    {
+      "id": "atlas.spatial.proposal-restore",
+      "purpose": "Recover the same proposal bytes, identity and hash across the transport checkpoint and retain compact parity.",
+      "module": "tectonics/tests/integration/test_pressure_transport_saves.py",
+      "process": "Joined spatial transport qualification",
+      "entry_point": "tectonics.tests.integration.test_pressure_transport_saves.PressureAndTransportSaves.test_psup_trace_pressure_and_transport_chunk_stop_resume_and_parity",
+      "owner": "Atlas spatial transport",
+      "consumers": [
+        "Differential interval workflow"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Focused regression outside the production run.",
+      "classification_refs": [
+        "docs/SHARED_ENGINEERING.md",
+        "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Changes to the affected spatial readers, proposal or save paths",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest with PYTHONHASHSEED=0"
+      },
+      "on_failure": "Fail the regression test and resolve the discrepancy before landing.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/integration/coupling/spatial_owner.py",
+        "tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py",
+        "tectonics/src/atlas_tectonics/integration/coupling/spatial_reservoir.py"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_pressure_transport_saves.py#PressureAndTransportSaves.test_psup_trace_pressure_and_transport_chunk_stop_resume_and_parity"
+      ]
+    },
+    {
       "id": "atlas.restart.heat-pair-finish",
       "purpose": "Restore a saved predictor pair and correction through the real finish and projection without preparing geometry, ordering cells or solving again. Compare identity, exact fields and array bytes on an issued fixture with mocked solves.",
       "module": "tectonics/tests/integration/test_heat_finish_saves.py",

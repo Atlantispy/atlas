@@ -611,7 +611,8 @@ class PreparedSpatialOwner:
                             proposal_bytes = bytes(proposal_view)
                             del proposal_view
                             finite_proposal = object.__new__(FiniteStockProposal)
-                            object.__setattr__(finite_proposal, '_encoded', proposal_bytes)
+                            object.__setattr__(finite_proposal, '_raw', proposal_bytes)
+                            object.__setattr__(finite_proposal, '_chunks', None)
                             object.__setattr__(finite_proposal, '_owner', self._finite)
                             if gcid is not None:
                                 object.__setattr__(finite_proposal, '_graph_content_id', gcid)
@@ -742,10 +743,12 @@ class PreparedSpatialOwner:
                 compact_snap = type(snap) is not RegionalMechanicalSnapshot
                 snap_bytes = snap.nbytes
                 proposal = step.finite_proposal
-                compact_prop = proposal is not None and type(proposal._encoded) is not bytes
+                prop_chunks = None if proposal is None else getattr(proposal, '_chunks', None)
+                compact_prop = proposal is not None and LIVE_SPATIAL.LIVE_COMPOSITE.is_compact(proposal._raw)
                 prop_bytes = (0 if proposal is None else
-                              len(proposal._encoded) if not compact_prop else
-                              proposal._encoded.identity().canonical_bytes)
+                              prop_chunks.total_bytes if prop_chunks is not None else
+                              len(proposal._raw) if not compact_prop else
+                              proposal._raw.identity().canonical_bytes)
                 audit_bytes = 0 if step.measure_audit is None else len(step.measure_audit)
                 data_bytes = snap_bytes + prop_bytes + audit_bytes
                 copy_bytes = (snap_bytes if compact_snap else 0) + (prop_bytes if compact_prop else 0)
@@ -768,7 +771,8 @@ class PreparedSpatialOwner:
                         if proposal is not None:
                             proposal_id = proposal.proposal_id
                             if not compact_prop:
-                                parts['finite_proposal'] = proposal._encoded
+                                parts['finite_proposal'] = (prop_chunks.parts() if prop_chunks is not None
+                                                            else proposal._raw)
                                 proposal_gcid = getattr(proposal, '_graph_content_id', None)
                                 gspan = getattr(proposal, '_graph_span', None)
                                 pspan = getattr(proposal, '_parent_span', None)
@@ -779,7 +783,7 @@ class PreparedSpatialOwner:
                                     proposal_dspans = {k: list(v) for k, v in dspans.items()}
                             else:
                                 prop_buf = bytearray()
-                                with proposal._encoded.root() as root:
+                                with proposal._raw.root() as root:
                                     root._feed_json(prop_buf.extend, raw=True)
                                 parts['finite_proposal'] = bytes(prop_buf)
                                 del prop_buf

@@ -58,6 +58,31 @@ def _build_synthetic_bounds_payload(*, include_escaped_key=False, receipts_items
 
 
 class SelectiveBoundsParityTests(unittest.TestCase):
+    def test_missing_and_tied_surfaces_share_one_sparse_scan(self):
+        budget = R.WorkBudget(64 << 20)
+        fields = dict(origin_m=[0, 0, 0], tangent_u=[1, 0, 0], tangent_v=[0, 1, 0],
+                      coordinate_bounds_m=[0, 1, 0, 1])
+        rows = [dict(face_id=str(j), physical_certificate_id=key)
+                for j, key in enumerate(('missing', 'a"b', 'cached'))]
+        record = dict(transfers=rows, physical_measure_receipts={
+            'a"b': dict(face=fields), 'cached': dict(face=fields), 'unused': 'x' * 2048})
+        graph = A._issue(A.SpatialALEGraph, record, budget)
+        cache = {'2': (0, 'known')}
+        with LIVE_SPATIAL.shared_read(graph), mock.patch.object(
+                CRP, 'optional_member_spans', wraps=CRP.optional_member_spans) as scan:
+            shared = LIVE_SPATIAL.open_record(graph)
+            self.assertEqual(A._surface_key(shared, rows[2], cache), cache['2'])
+            scan.assert_not_called()
+            self.assertIsNone(A._surface_key(shared, rows[0], cache))
+            expected = A._read_surface_key(record, rows[1])
+            self.assertIsNotNone(expected)
+            self.assertEqual(A._surface_key(shared, rows[1], cache), expected)
+            self.assertEqual(A._surface_key(shared, rows[2], None), expected)
+            self.assertEqual(scan.call_count, 1)
+        self.assertEqual(graph.record(), record)
+        del graph
+        self.assertEqual(budget.reserved_bytes, 0)
+
     def test_selective_decode_matches_full_json_across_buffer_forms_and_nested_edges(self):
         blob = _build_synthetic_bounds_payload(include_escaped_key=True, receipts_items=350)
         full = json.loads(blob)

@@ -441,7 +441,12 @@ class PreparedSpatialTransport:
         # exact_gmp imports this module's workspace during ALE initialisation.
         from atlas_tectonics.integration.coupling.spatial_ale import _physical_cell_keys, _physical_region_width
         rows = geometry.get('cells'); faces = geometry.get('transfers')
-        encoded_bytes, encoding_scratch = LIVE_SPATIAL.graph_encoding(geometry, budget, _json_encoding_capacity)
+        encode_geometry = (
+            geometry if isinstance(LIVE_SPATIAL.reference(geometry), LIVE_SPATIAL.RecordRef)
+            or LIVE_SPATIAL._issued_content_id(geometry) is not None
+            else LIVE_SPATIAL.materialize_receipts_record(geometry)
+        )
+        encoded_bytes, encoding_scratch = LIVE_SPATIAL.graph_encoding(encode_geometry, budget, _json_encoding_capacity)
         plan_bytes, plan_scratch = _transport_plan_capacity(rows, faces, budget)
         # Physical declarations and ordering tables are call-local; they never
         # enter the persistent graph or its existing encoded identity.
@@ -455,8 +460,10 @@ class PreparedSpatialTransport:
                 category='spatial-transport-plan'))
             self._guard_finalizer = weakref.finalize(self, self._guard.close)
             with _workspace(budget, encoding_scratch, 'spatial-transport-encoding'):
-                self._encoded = LIVE_SPATIAL.graph_encoded(geometry, _json)
-            self.geometry_id = LIVE_SPATIAL.graph_content_identity(geometry, lambda value: hashlib.sha256(self._encoded if value is geometry else _json(value)).hexdigest())
+                self._encoded = LIVE_SPATIAL.graph_encoded(encode_geometry, _json)
+            self.geometry_id = LIVE_SPATIAL.graph_content_identity(
+                encode_geometry,
+                lambda value: hashlib.sha256(self._encoded if value is encode_geometry else _json(value)).hexdigest())
             with _workspace(budget, plan_scratch, 'spatial-transport-construction'):
                 lib = selected.library()
                 exact = Q if lib is None else lib.mpq

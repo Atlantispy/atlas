@@ -5,6 +5,7 @@ shared dictionaries below remain inside their original producer frames; no
 new public record or unowned result is issued.
 """
 import sys
+import weakref
 
 import numpy as np
 
@@ -140,9 +141,49 @@ def issue(cls, record, budget, ordinary):
     return result
 
 
+def bind_bounds_frame(bounds, store, path, size):
+    """Only committed enclosure frames, immutable under their request key, may back issued bounds."""
+    from atlas_tectonics.integration.coupling.spatial_ale import SpatialALEBounds
+    if type(bounds) is SpatialALEBounds:
+        object.__setattr__(bounds, '_backing', (path, size, weakref.ref(store)))
+
+
+def release_bounds(bounds):
+    backing = getattr(bounds, '_backing', None)
+    if backing is None or bounds._json is None:
+        return
+    store = backing[2]()
+    if store is None or not store._active:
+        return
+    # Content may omit source metadata. Pin the exact issued bytes before dropping them.
+    holder_identity(bounds)
+    object.__setattr__(bounds, '_json', None)
+    bounds._retained_lease()
+
+
+@contextmanager
+def bytes_payload(holder, *, budget=None):
+    """Borrow resident bytes or fund a transient read of the committed enclosure."""
+    if holder._json is not None:
+        yield holder._json
+        return
+    from atlas_shared.execution import byte_frames
+    path, size, _ = holder._backing
+    with workspace(holder._resource if budget is None else budget, 65536 + 2 * size):
+        raw = byte_frames.read(path, expect=size)
+        if sha256(raw).hexdigest() != holder._bytes_sha256:
+            raise ContractError('saved enclosure differs from issued bounds')
+        yield raw
+
+
 def holder_identity(holder):
-    payload = holder._json
-    return payload.identity().sha256 if LIVE_COMPOSITE.is_compact(payload) else sha256(payload).hexdigest()
+    known = getattr(holder, '_bytes_sha256', None)
+    if known is None:
+        payload = holder._json
+        known = payload.identity().sha256 if LIVE_COMPOSITE.is_compact(payload) else sha256(payload).hexdigest()
+        if hasattr(type(holder), '_bytes_sha256'):
+            object.__setattr__(holder, '_bytes_sha256', known)
+    return known
 
 
 def _code_keys():
@@ -166,19 +207,21 @@ def holder_content_identity(holder):
     known = getattr(holder, '_content_id', None)
     if known is None:
         payload = holder._json
-        if LIVE_COMPOSITE.is_compact(payload):
+        if payload is not None and LIVE_COMPOSITE.is_compact(payload):
             with payload.root() as root:
                 known = VALIDATION.content_identity(root, None)
-        elif not may_have_code_fields(payload):
-            # Canonical bytes that name no code field anywhere are their own content form: nothing is decoded.
-            # (A string that happens to hold such a key only sends the record to the decode below.)
-            known = sha256(payload).hexdigest()
         else:
-            from atlas_tectonics.integration.reuse import content_record
-            with holder._resource.reserve(65536+4*len(payload), category='spatial-content-id'):
-                record = json.loads(payload)
-                content = content_record(record)
-                known = sha256(payload).hexdigest() if content is record else json_sha256(content)
+            with bytes_payload(holder) as raw:
+                if not may_have_code_fields(raw):
+                    # Canonical bytes that name no code field anywhere are their own content form: nothing is decoded.
+                    # (A string that happens to hold such a key only sends the record to the decode below.)
+                    known = holder_identity(holder)
+                else:
+                    from atlas_tectonics.integration.reuse import content_record
+                    with holder._resource.reserve(65536+4*len(raw), category='spatial-content-id'):
+                        record = json.loads(raw)
+                        content = content_record(record)
+                        known = holder_identity(holder) if content is record else json_sha256(content)
         object.__setattr__(holder, '_content_id', known)
     return known
 
@@ -217,7 +260,10 @@ def graph_content_identity(value, ordinary):
 
 def holder_record(holder):
     payload = holder._json
-    return payload.root() if LIVE_COMPOSITE.is_compact(payload) else json.loads(payload)
+    if payload is not None and LIVE_COMPOSITE.is_compact(payload):
+        return payload.root()
+    with bytes_payload(holder) as raw:
+        return json.loads(raw)
 
 
 def holder_member(holder, name, default=None):
@@ -229,31 +275,36 @@ def holder_member(holder, name, default=None):
     inside record_access().
     """
     payload = holder._json
-    if LIVE_COMPOSITE.is_compact(payload):
+    if payload is not None and LIVE_COMPOSITE.is_compact(payload):
         raise ContractError('a packed holder is read through record_access, not holder_member')
     from atlas_tectonics._private.codecs.compact_restart_patch import member_span
     from atlas_tectonics._private.codecs.mesh_tables import _decode_charge_funded
-    try:
-        start, end = member_span(payload, name)
-    except KeyError:
-        return default
-    with workspace(holder._resource, 65536+end-start):
-        part = payload[start:end]
-        with workspace(holder._resource, _decode_charge_funded(part, holder._resource)):
-            return json.loads(part)
+    with bytes_payload(holder) as raw:
+        try:
+            start, end = member_span(raw, name)
+        except KeyError:
+            return default
+        with workspace(holder._resource, 65536+end-start):
+            part = raw[start:end]
+            with workspace(holder._resource, _decode_charge_funded(part, holder._resource)):
+                return json.loads(part)
 
 
 def holder_members(holder, names, *, budget=None):
     """Selected top-level members of a bytes-held holder's record, leaving unselected members unread."""
     payload = holder._json
-    if LIVE_COMPOSITE.is_compact(payload):
+    if payload is not None and LIVE_COMPOSITE.is_compact(payload):
         raise ContractError('a packed holder is read through record_access, not holder_members')
     from atlas_tectonics._private.codecs.compact_restart_patch import read_object_members
-    return read_object_members(payload, names, budget=holder._resource if budget is None else budget)
+    target_budget = holder._resource if budget is None else budget
+    with bytes_payload(holder, budget=target_budget) as raw:
+        return read_object_members(raw, names, budget=target_budget)
 
 
 def holder_bytes(holder):
     payload = holder._json
+    if payload is None:
+        return holder._backing[1]
     return payload.identity().canonical_bytes if LIVE_COMPOSITE.is_compact(payload) else len(payload)
 
 
@@ -492,29 +543,106 @@ def open_record(holder):
     return None
 
 
+class ReceiptSpan:
+    """Borrowed only during joined transport. A missing surface starts one sparse scan."""
+    def __init__(self, payload, first, last, budget, held):
+        self.view = memoryview(payload)[first:last]
+        self.budget = budget
+        self.held = held
+        self.spans = None
+        self.full = None
+
+    def surface_fields(self, record, certificate, names):
+        from atlas_tectonics._private.codecs import compact_restart_patch as codec
+        if self.spans is None:
+            faces = record.get('face_intervals', record.get('transfers', ()))
+            self.held.enter_context(workspace(self.budget, 65536 + 384 * (1 + len(faces))))
+            wanted = {row['physical_certificate_id'] for row in faces
+                      if type(row.get('physical_certificate_id')) is str}
+            wanted.add(certificate)
+            self.spans = codec.optional_member_spans(self.view, wanted, budget=self.budget)
+        span = self.spans.get(certificate)
+        if span is None or self.view[span[0]] != ord('{'):
+            return None
+        try:
+            start, end = codec.member_span(self.view, 'face', start=span[0], budget=self.budget)
+            if self.view[start] != ord('{'):
+                return None
+            # The physical keys derived from these values live through ordering.
+            self.held.enter_context(workspace(self.budget, 4096 + 16 * (end - start)))
+            return codec.read_object_members(self.view, names, start=start, budget=self.budget)
+        except KeyError:
+            return None
+
+    def materialize(self):
+        from atlas_tectonics._private.codecs.mesh_tables import _decode_charge_funded
+        if self.full is None:
+            self.held.enter_context(workspace(self.budget, _decode_charge_funded(self.view, self.budget)))
+            with workspace(self.budget, 65536 + len(self.view)):
+                self.full = json.loads(bytes(self.view))
+        return self.full
+
+
+def materialize_receipts_record(graph):
+    """Full-codec fallback for a layout that cannot borrow the original graph spans."""
+    receipts = graph.get('physical_measure_receipts') if type(graph) is dict else None
+    if type(receipts) is ReceiptSpan:
+        return dict(graph, physical_measure_receipts=receipts.materialize())
+    return graph
+
+
 @contextmanager
 def shared_read(holder):
-    """One funded decode of a bytes-held holder for every read inside; a packed holder is left as it is."""
-    if LIVE_COMPOSITE.is_compact(holder._json):
+    """Decode the graph once for both transport readers. Borrow its canonical receipt table."""
+    from atlas_tectonics._private.codecs.compact_restart_patch import member_span
+    from atlas_tectonics._private.codecs.mesh_tables import _decode_charge_funded
+    payload, budget = holder._json, holder._resource
+    if LIVE_COMPOSITE.is_compact(payload):
         yield
         return
-    with record_access(holder):
-        yield
+    span = None
+    if type(payload) is bytes and open_record(holder) is None and active_scope(budget) is None:
+        try:
+            span = member_span(payload, 'physical_measure_receipts', budget=budget)
+        except KeyError:
+            pass
+    if span is None or payload[span[0]] != ord('{'):
+        with record_access(holder):
+            yield
+        return
+    first, last = span
+    with ExitStack() as held:
+        with workspace(budget, 65536 + len(payload) - (last - first) + 4):
+            with memoryview(payload) as view:
+                reduced = b''.join((view[:first], b'null', view[last:]))
+            held.enter_context(workspace(budget, _decode_charge_funded(reduced, budget)))
+            record = json.loads(reduced)
+            del reduced
+        record['physical_measure_receipts'] = ReceiptSpan(payload, first, last, budget, held)
+        token = _LEGACY_READS.set(_LEGACY_READS.get() + ((holder, payload, budget, record),))
+        try:
+            yield
+        finally:
+            _LEGACY_READS.reset(token)
 
 
 @contextmanager
 def record_access(holder, *, scope=_UNSPECIFIED):
-    if not LIVE_COMPOSITE.is_compact(holder._json):
+    payload = holder._json
+    if payload is None or not LIVE_COMPOSITE.is_compact(payload):
         current = _LEGACY_READS.get()
         record = open_record(holder)
         if record is not None:
             yield record
             return
-        # Legacy compatibility still funds its explicit complete decode. Fresh
-        # compact holders never enter this branch or allocate a JSON body.
-        with workspace(holder._resource, _held_charge(holder)):
-            record = _held_record(holder)
-            token = _LEGACY_READS.set(current+((holder, holder._json, holder._resource, record),))
+        from atlas_tectonics._private.codecs.mesh_tables import _decode_charge_funded
+        with ExitStack() as held:
+            with bytes_payload(holder) as raw:
+                charge = _held_charge(holder) if payload is not None else _decode_charge_funded(raw, holder._resource)
+                held.enter_context(workspace(holder._resource, charge))
+                record = _held_record(holder) if payload is not None else json.loads(raw)
+                del raw
+            token = _LEGACY_READS.set(current+((holder, payload, holder._resource, record),))
             try:
                 yield record
             finally:
@@ -540,7 +668,8 @@ def cells_access(holder, *, scope=_UNSPECIFIED, times=None):
     the bytes it is. ``times`` are the record's (start_time_s, end_time_s), from a reader that had it open;
     they sort after the largest member, so they are not looked for here. Any other holder is record_access.
     """
-    if type(getattr(holder, '_json', None)) is not bytes:
+    payload = getattr(holder, '_json', None)
+    if type(payload) is not bytes and not (payload is None and getattr(holder, '_backing', None) is not None):
         with record_access(holder, scope=scope) as record:
             yield record
         return
@@ -557,13 +686,14 @@ def cells_only(holder, times=None):
     """The cells of a holder the caller knows is kept as bytes with no decode open: see cells_access."""
     from atlas_tectonics._private.codecs.compact_restart_patch import member_span
     from atlas_tectonics._private.codecs.mesh_tables import _decode_charge_funded
-    payload = holder._json
-    start, end = member_span(payload, 'cells')
-    with workspace(holder._resource, 65536+end-start):    # the copy alone: it is gone before the value is lent
-        part = payload[start:end]
-        held = Scratch(holder._resource, _decode_charge_funded(part, holder._resource))
-        record = {'cells': json.loads(part)}
-        del part
+    with bytes_payload(holder) as payload:
+        start, end = member_span(payload, 'cells')
+        with workspace(holder._resource, 65536+end-start):    # the copy alone: it is gone before the value is lent
+            part = payload[start:end]
+            held = Scratch(holder._resource, _decode_charge_funded(part, holder._resource))
+            record = {'cells': json.loads(part)}
+            del part
+        del payload
     if times is not None:
         record['start_time_s'], record['end_time_s'] = times
     yield record

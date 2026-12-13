@@ -569,8 +569,7 @@ class PreparedRegionalCollar3D:
                     if finite_proposal is not None:
                         # Issuance took this graph's content identifier as it made these bytes: the proposal
                         # is opened only where it holds none.
-                        geometry_id = (getattr(finite_proposal, '_graph_content_id', None)
-                                       if type(finite_proposal._encoded) is bytes else None)
+                        geometry_id = getattr(finite_proposal, '_graph_content_id', None)
                         if geometry_id is None:
                             # One decode: the record already holds the graph that graph() would decode again.
                             proposal = _collar_proposal.enter_context(LIVE_COLLAR.proposal_access(finite_proposal))

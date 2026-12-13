@@ -102,8 +102,10 @@ def finish_graph(graph, *, scope, check, graph_stack, inputs):
 
 def finish_proposal(proposal, budget, inputs, *, spatial_graph=None, origin=None):
     """Keep decoded storage funded until the exchange has consumed it."""
-    encoded = proposal._encoded
-    if type(encoded) is bytes:
+    chunks = getattr(proposal, '_chunks', None)
+    from atlas_tectonics._private.integration import live_composite
+    raw = proposal._raw
+    if not live_composite.is_compact(raw):
         from atlas_tectonics._private.codecs.mesh_tables import _decode_charge_funded
         from atlas_tectonics.integration.coupling.routing_views import _decode_workspace
         from atlas_shared.execution.budgets import _workspace
@@ -113,14 +115,21 @@ def finish_proposal(proposal, budget, inputs, *, spatial_graph=None, origin=None
         if (isinstance(spatial_graph, RecordRef) and origin is not None and source is not None
                 and source() is origin and span is not None and spans is not None):
             from atlas_tectonics._private.integration.geometry import live_spatial_patch
-            start, end = span
-            # Issued proposals have fields on both sides of "graph". Keep the following comma.
-            prefix = start - len(b',"graph":')
-            size = prefix + len(encoded) - end + sum(b-a for a, b in spans.values())
+            if chunks is not None:
+                size = len(chunks.head) + len(chunks.tail)
+            else:
+                start, end = span
+                # Issued proposals have fields on both sides of "graph". Keep the following comma.
+                prefix = start - len(b',"graph":')
+                size = prefix + len(raw) - end + sum(b-a for a, b in spans.values())
             with _workspace(budget, size, 'spatial-exchange-proposal-slices'):
-                view = memoryview(encoded)
-                outer = b''.join((view[:prefix], view[end:]))
-                pieces = {key: encoded[start+a:start+b] for key, (a, b) in spans.items()}
+                if chunks is not None:
+                    outer = chunks.outer_bytes()
+                    pieces = chunks.delta
+                else:
+                    view = memoryview(raw)
+                    outer = b''.join((view[:prefix], view[end:]))
+                    pieces = {key: raw[start+a:start+b] for key, (a, b) in spans.items()}
                 parts = (outer, *pieces.values())
                 charge = sum(_decode_charge_funded(part, budget) for part in parts)
                 inputs.enter_context(budget.reserve(charge, category='spatial-exchange-finite-proposal'))
@@ -133,10 +142,13 @@ def finish_proposal(proposal, budget, inputs, *, spatial_graph=None, origin=None
                     result.update(json.loads(outer))
                     result['proposal_id'] = proposal.proposal_id
                     return result
+        if chunks is not None:
+            inputs.enter_context(_workspace(budget, chunks.total_bytes, 'spatial-exchange-proposal-join'))
+        encoded = proposal._encoded
         inputs.enter_context(budget.reserve(_decode_charge_funded(encoded, budget),
                                             category='spatial-exchange-finite-proposal'))
         with _workspace(budget, _decode_workspace(encoded), 'spatial-exchange-finite-proposal-decode'):
-            return proposal.record()
+            return dict(proposal_id=proposal.proposal_id, **json.loads(encoded))
     result = proposal.record()
     if isinstance(result, RecordRef):
         inputs.enter_context(result)

@@ -102,6 +102,40 @@ class PressureAndTransportSaves(unittest.TestCase):
         self.addCleanup(held.cleanup)
         self.directory = Path(held.name)
 
+    def test_bounds_identity_and_backing_lifetime(self):
+        from atlas_tectonics._private.integration.geometry import live_spatial_patch as live
+        from atlas_tectonics.integration.coupling import spatial_ale as ale
+
+        budget = R.WorkBudget(128 << 20, max_predicate_work_units=1 << 30)
+        ctx = SimpleNamespace(identity='a' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}})
+        request = {'key': 'bounds-identity'}
+        row = dict(cells=[], source_sha256='b' * 64)
+        original = ale._issue(ale.SpatialALEBounds, row, budget)
+        distinct = ale._issue(ale.SpatialALEBounds, dict(row, source_sha256='c' * 64), budget)
+        self.assertEqual(original.bounds_id, distinct.bounds_id)
+        lookup = {original: 'original', distinct: 'distinct'}
+        live.release_bounds(distinct)
+        self.assertIsInstance(distinct._json, bytes)
+
+        def restore(payload, surfaces, known):
+            return ale._restore(ale.SpatialALEBounds, payload, budget, physical_surfaces=surfaces, content_id=known)
+
+        with EC.EndpointCheckpoints(self.directory, context=ctx, budget=budget) as saves:
+            self.assertIsNone(saves.enclosure_before(request, budget, restore))
+            saves.enclosure_after(original, budget)
+            live.release_bounds(original)
+            self.assertIsNone(original._json)
+            self.assertEqual(original.record(), row)
+        with EC.EndpointCheckpoints(self.directory, context=ctx, budget=budget) as saves:
+            restored = saves.enclosure_before(request, budget, restore)
+            self.assertEqual(lookup[restored], 'original')
+            self.assertEqual(lookup[distinct], 'distinct')
+        live.release_bounds(restored)
+        self.assertIsInstance(restored._json, bytes)
+        self.assertEqual(original.record(), restored.record())
+        del original, distinct, lookup, restored
+        self.assertEqual(budget.reserved_bytes, 0)
+
     def test_walls_chunk_as_you_go_stop_resume_and_version_agnostic(self):
         budget = R.WorkBudget(128 << 20, max_predicate_work_units=1 << 30)
         walls, regions, profiles, native_box, reservoirs, args = _wall_fixture(budget)
@@ -788,6 +822,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                         self.assertTrue(
                             np.array_equal(restored_arrays[name], baseline_arrays[name]), name)
                     self.assertEqual(restored_step.finite_proposal.proposal_id, baseline_step.finite_proposal.proposal_id)
+                    self.assertEqual({saved_step.finite_proposal: 'saved'}[restored_step.finite_proposal], 'saved')
                     self.assertEqual(restored_step.finite_proposal._encoded, baseline_step.finite_proposal._encoded)
                     self.assertEqual(restored_step.measure_audit, baseline_step.measure_audit)
                     self.assertEqual(restored_step._graph_times, baseline_step._graph_times)

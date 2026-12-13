@@ -77,6 +77,16 @@ class FinishRecordTests(unittest.TestCase):
                                           max_projection_errors=dict.fromkeys(NAMES, Fraction(1, 10**11)),
                                           nonnegative_fields=NONNEGATIVE)
             partial = owner.finish_record(proposal, result)
+            from atlas_tectonics.integration.coupling import spatial_ale as ale
+            issued = ale._issue(ale.SpatialALEGraph, graph, budget)
+            with LIVE_SPATIAL.input_stack() as inputs:
+                joined, _, _ = owner._prepare_joined(owner.initial(), graph, donor, [exchange],
+                    source_stage_id='source', transport_parent_id='spatial-parent', inputs=inputs, base_graph=issued)
+                chunks = joined._chunks
+                self.assertEqual(chunks.own_bytes, sum(len(p) for p in chunks.parts() if type(p) is bytes))
+                self.assertEqual(joined._encoded, proposal._encoded)
+                self.assertEqual(joined, proposal)
+                self.assertEqual(owner.finish_record(joined, result), partial)
             with LIVE_SPATIAL.transport_access(result) as borrowed_r:
                 borrowed = owner.finish_record(proposal, result, _result_record=borrowed_r)
                 self.assertIn('cell_ids', borrowed_r)

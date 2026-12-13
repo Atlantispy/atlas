@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev312 - 2026-12-13
+
+- Keep unchanged spatial graph bytes shared with joined finite-stock proposals (#115). Exterior and collar transport borrow the receipt table, resolving missing physical surfaces in one sparse lookup. Explicit exports retain the complete canonical record.
+- Release resident differential bounds before transport when a committed enclosure backs them under the active checkpoint store. Later reads bind to the original bytes. Without that backing the bounds stay resident. No new temporary files or save format.
+- A saved 87.5 MB bounds record (76.7 MB of receipts) stood in for a graph. Against dev311, shared read peak fell from 414 to 35 MiB and warm time from 1.4 to 0.20 s. The first call took 2.9 s including scanner compilation, paid once per process.
+- Release removed 334 MiB from the reservation ledger. Reload reproduced the bytes in 0.08 s at a 167 MiB peak. Requesting a full decoded record after release raised peak memory from 414 to 497 MiB. These isolated peaks do not add together or predict worker capacity.
+- Local comparisons cover bounds identity, transport checkpoints, stock finish and compact exchange. Whole-interval time, peak memory and cold worker admission remain unmeasured for this change (#59).
+
 ## 0.1.0.dev311 - 2026-12-13
 
 - Restore saved LOW and HIGH heat predictors before preparing geometry or sorting cells (#91). A complete FINISH result still takes precedence. The pair uses the original face order and the same exposed boundary values as a cold solve.

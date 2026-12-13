@@ -120,8 +120,12 @@ def pack_blob_parts(parts, fields):
     """Pack named byte payloads and raw float64 arrays into one contiguous buffer."""
     part_specs, field_specs, chunks = [], [], []
     for name, raw in parts.items():
-        part_specs.append([name, len(raw)])
-        chunks.append(raw)
+        if type(raw) is tuple:
+            part_specs.append([name, sum(map(len, raw))])
+            chunks.extend(raw)
+        else:
+            part_specs.append([name, len(raw)])
+            chunks.append(raw)
     for name, shape, raw in fields:
         field_specs.append([name, list(shape), len(raw)])
         chunks.append(raw)
@@ -973,6 +977,8 @@ class EndpointCheckpoints:
                 encoded = byte_frames.read(bounds_path, expect=size)
                 self._check()
                 result = restore(encoded, {face: (tag, text) for face, tag, text in surfaces}, known)
+                from atlas_tectonics._private.integration.geometry.live_spatial_patch import bind_bounds_frame
+                bind_bounds_frame(result, self, bounds_path, size)
                 del encoded
         except CancelledError:
             raise
@@ -1039,6 +1045,8 @@ class EndpointCheckpoints:
                 # The index is written last: a bounds frame without it is never read as a save.
                 self._used += byte_frames.write(index_path, index, digest=False)['stored_bytes']
                 self._entries += 1
+                from atlas_tectonics._private.integration.geometry.live_spatial_patch import bind_bounds_frame
+                bind_bounds_frame(bounds, self, bounds_path, len(encoded))
         except CancelledError:
             raise
         except Exception as error:

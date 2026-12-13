@@ -106,12 +106,44 @@ def _issue(cls, record, owner, *, base_graph=None):
 _CHANGED = ('cells', 'finite_inventory', 'transfers')
 
 
+class _ProposalChunks:
+    """Zero-copy joined FiniteStockProposal payload backed by base_graph._json."""
+    __slots__ = ('head', 'graph_chunks', 'tail', 'parent_span_in_tail',
+                 'delta', 'base_graph', 'total_bytes', 'own_bytes')
+
+    def __init__(self, head, graph_chunks, tail, parent_span_in_tail,
+                 delta, base_graph, total_bytes, own_bytes):
+        self.head = head
+        self.graph_chunks = graph_chunks
+        self.tail = tail
+        self.parent_span_in_tail = parent_span_in_tail
+        self.delta = delta
+        self.base_graph = base_graph
+        self.total_bytes = total_bytes
+        self.own_bytes = own_bytes
+
+    @property
+    def parent_bytes(self):
+        first, last = self.parent_span_in_tail
+        return self.tail[first:last]
+
+    def outer_bytes(self):
+        # Issued proposals have fields on both sides of "graph".
+        return self.head[:-len(b',"graph":')] + self.tail
+
+    def parts(self):
+        view = memoryview(self.base_graph._json)
+        return (self.head, *(p if type(p) is bytes else view[p[0]:p[1]] for p in self.graph_chunks), self.tail)
+
+    def join(self):
+        return b''.join(self.parts())
+
+
 def _graph_parts(graph, base):
-    """Borrow runs of unchanged canonical members. Ambiguous nested labels use the full codec."""
+    """Borrow spans of unchanged canonical members. Ambiguous nested labels use the full codec."""
     # The joined owner supplied the bytes whose decode _borrowed_graph extended.
     # Cells and transfers replace existing members. Finite inventory is inserted.
     keys = sorted(graph)
-    view = memoryview(base)
     parts = []
     positions = {}
     for i, key in enumerate(keys):
@@ -137,7 +169,7 @@ def _graph_parts(graph, base):
                 return None
             positions[name] = at
         stop = len(base)-1 if following is None else positions[following]-1
-        parts.append(view[positions[key]:stop])
+        parts.append((positions[key], stop))
     return parts
 
 
@@ -145,33 +177,49 @@ def _graph_parts(graph, base):
 def _proposal_capacity(record, budget, parts):
     if parts is None:
         return _json_encoding_capacity(record, budget)
-    # Only changed fields enter the JSON encoder. Borrowed runs need output
-    # bytes and a separating comma each, with no encoder scratch for their trees.
+    # The graph pays for borrowed spans. Only changed fields enter the encoder.
     delta = {key: record['graph'][key] for key in _CHANGED}
-    capacity, scratch = _json_encoding_capacity(dict(record, graph=delta), budget)
-    return capacity + sum(len(p)+1 for p in parts if isinstance(p, memoryview)), scratch
+    return _json_encoding_capacity(dict(record, graph=delta), budget)
 
 
 def _legacy_issue(cls, record, owner, *, base_graph=None):
     parts = _graph_parts(record['graph'], base_graph._json) if base_graph is not None else None
-    capacity, scratch = (_proposal_capacity(record, owner._budget, parts) if cls is FiniteStockProposal
+    chunked = parts is not None
+    if cls is FiniteStockProposal and not chunked:
+        mat_graph = LIVE_SPATIAL.materialize_receipts_record(record['graph'])
+        if mat_graph is not record['graph']:
+            record = dict(record, graph=mat_graph)
+    capacity, scratch = (_proposal_capacity(record, owner._budget, parts if chunked else None)
+                         if cls is FiniteStockProposal
                          else _json_encoding_capacity(record, owner._budget))
-    # One immutable byte buffer lives with the issued result. Admission occurs
-    # before encoding; string/encoder workspace ends when issuance returns.
+    # Only newly encoded bytes are reserved on the proposal lease; borrowed base_graph slices keep their own lease.
     retained = ExitStack()
     live = retained.enter_context(_ResizableLease(owner._budget, category='finite-spatial-stock-record'))
     live.resize(8192+capacity)
     committed = False
     try:
         with _workspace(owner._budget, scratch, 'finite-stock-issue-encode'):
-            if cls is FiniteStockProposal:
+            if chunked:
+                delta_spans = {}
+                chunks, prop_id, graph_id, graph_span, parent_span = _proposal_chunks(
+                    record, delta_spans, parts, base_graph)
+                live.resize(8192+chunks.own_bytes)
+                obj = object.__new__(cls)
+                object.__setattr__(obj, '_raw', None)
+                object.__setattr__(obj, '_chunks', chunks)
+                object.__setattr__(obj, '_proposal_id', prop_id)
+            elif cls is FiniteStockProposal:
                 delta_spans = {} if base_graph is not None else None
-                encoded, graph_id, graph_span, parent_span = _proposal_bytes(record, delta_spans, parts)
+                encoded, graph_id, graph_span, parent_span = _proposal_bytes(record, delta_spans)
+                live.resize(8192+len(encoded))
+                obj = object.__new__(cls)
+                object.__setattr__(obj, '_raw', encoded)
+                object.__setattr__(obj, '_chunks', None)
             else:
                 encoded, graph_id, graph_span = _json(record), None, None
-            live.resize(8192+len(encoded))
-            obj = object.__new__(cls)
-            object.__setattr__(obj, '_encoded', encoded)
+                live.resize(8192+len(encoded))
+                obj = object.__new__(cls)
+                object.__setattr__(obj, '_encoded', encoded)
             object.__setattr__(obj, '_owner', owner)
             if graph_id is not None:
                 object.__setattr__(obj, '_graph_content_id', graph_id)
@@ -193,7 +241,82 @@ def _legacy_issue(cls, record, owner, *, base_graph=None):
 
 
 @inclusive_timing('finite-prepare>proposal-encode')
-def _proposal_bytes(record, delta_spans=None, layout=None):
+def _proposal_chunks(record, delta_spans, layout, base_graph):
+    """Stream-hashed chunks of a joined FiniteStockProposal without allocating a contiguous copy."""
+    graph = record['graph']
+    base = base_graph._json
+    prop_hash = hashlib.sha256()
+    graph_hash = hashlib.sha256()
+    before = _json({key: value for key, value in record.items() if key < 'graph'})
+    after = _json({key: value for key, value in record.items() if key > 'graph'})
+    head = before[:-1] + (b',' if len(before) > 2 else b'') + b'"graph":'
+    tail = (b',' if len(after) > 2 else b'') + after[1:]
+    first, last = member_span(after, 'parent')
+    del before, after
+
+    prop_hash.update(head)
+    graph_chunks = [b'{']
+    graph_hash.update(b'{')
+    prop_hash.update(b'{')
+    offset = 1
+    own_bytes = len(head) + len(tail) + 1
+    delta = {}
+    has_code = False
+
+    with memoryview(base) as base_view:
+        last_idx = len(layout) - 1
+        for idx, item in enumerate(layout):
+            sep = b'}' if idx == last_idx else b','
+            if type(item) is tuple:
+                s, e = item
+                slice_len = e - s
+                with base_view[s:e] as chunk_view:
+                    if not has_code and LIVE_SPATIAL.may_have_code_fields(chunk_view):
+                        has_code = True
+                    graph_hash.update(chunk_view)
+                    prop_hash.update(chunk_view)
+                graph_chunks.append(item)
+                graph_chunks.append(sep)
+                offset += slice_len + 1
+            else:
+                label = _json(item) + b':'
+                value = _json(graph[item])
+                offset += len(label)
+                if item in _CHANGED:
+                    delta_spans[item] = (offset, offset + len(value))
+                    delta[item] = value
+                if not has_code and (LIVE_SPATIAL.may_have_code_fields(label) or LIVE_SPATIAL.may_have_code_fields(value)):
+                    has_code = True
+                graph_hash.update(label)
+                graph_hash.update(value)
+                prop_hash.update(label)
+                prop_hash.update(value)
+                graph_chunks.extend((label, value, sep))
+                offset += len(value) + 1
+                own_bytes += len(label) + len(value)
+            graph_hash.update(sep)
+            prop_hash.update(sep)
+            own_bytes += 1
+
+    prop_hash.update(tail)
+    start = len(head)
+    end = start + offset
+    if not has_code:
+        graph_id = graph_hash.hexdigest()
+    else:
+        mat_graph = LIVE_SPATIAL.materialize_receipts_record(graph)
+        unchanged = content_record(mat_graph) is mat_graph
+        graph_id = graph_hash.hexdigest() if unchanged else None
+    chunks = _ProposalChunks(
+        head=head, graph_chunks=tuple(graph_chunks), tail=tail,
+        parent_span_in_tail=(first, last), delta=delta, base_graph=base_graph,
+        total_bytes=start + offset + len(tail), own_bytes=own_bytes,
+    )
+    return chunks, prop_hash.hexdigest(), graph_id, (start, end), (end + first, end + last)
+
+
+@inclusive_timing('finite-prepare>proposal-encode')
+def _proposal_bytes(record, delta_spans=None):
     """_json(record) of a proposal, the content identifier of its graph taken as those bytes are made, and where
     the graph and parent lie in them (start, end).
 
@@ -202,7 +325,6 @@ def _proposal_bytes(record, delta_spans=None, layout=None):
     would reach by encoding the proposal's graph again; None when the graph holds fields a content
     identifier leaves out, and the operator then makes its own.
     """
-    from atlas_tectonics.integration.reuse import content_record
     graph = record['graph']
     if delta_spans is None or not graph:
         parts = [_json(graph)]
@@ -210,11 +332,7 @@ def _proposal_bytes(record, delta_spans=None, layout=None):
     else:
         parts = [b'{']
         offset = 1
-        for key in (sorted(graph) if layout is None else layout):
-            if isinstance(key, memoryview):
-                parts.extend((key, b','))
-                offset += len(key)+1
-                continue
+        for key in sorted(graph):
             label = _json(key) + b':'
             value = _json(graph[key])
             offset += len(label)
@@ -255,7 +373,7 @@ class FiniteStockState:
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
 class FiniteStockProposal:
-    _encoded: bytes = field(repr=False)
+    _raw: object = field(repr=False)
     _owner: object = field(repr=False, compare=False)
     # The content identifier of the graph these bytes hold, where issuance took it (unset otherwise).
     _graph_content_id: object = field(default=None, repr=False, compare=False)
@@ -265,9 +383,23 @@ class FiniteStockProposal:
     _parent_span: object = field(default=None, repr=False, compare=False)
     _graph_origin: object = field(default=None, repr=False, compare=False)
     _delta_spans: object = field(default=None, repr=False, compare=False)
+    _proposal_id: str = field(repr=False, compare=False)
+    _chunks: object = field(default=None, repr=False, compare=False)
+
+    def __eq__(self, other):
+        if type(other) is not type(self):
+            return NotImplemented
+        return self.proposal_id == other.proposal_id
+
+    def __hash__(self):
+        return hash(self.proposal_id)
 
     def __init__(self, *args, **kwargs):
         raise TypeError('finite proposals are issued from retained stock')
+
+    @property
+    def _encoded(self):
+        return self._raw if self._chunks is None else self._chunks.join()
 
     @property
     def proposal_id(self):
@@ -391,7 +523,7 @@ class PreparedFiniteStocks:
         with LIVE_FINITE.graph_input(physical_graph, budget=self._budget) as graph:
             return self._prepare_live(state, graph, physical_stocks, exchanges,
                 source_stage_id=source_stage_id, transport_parent_id=transport_parent_id, borrow_exact=True, inputs=inputs,
-                base_graph=base_graph if type(graph) is dict else None)
+                base_graph=base_graph if type(graph) is dict and 'finite_inventory' not in graph else None)
 
     @inclusive_timing('finite-prepare')
     def _prepare_live(self, state, physical_graph, physical_stocks, exchanges, *, source_stage_id,
@@ -468,7 +600,7 @@ class PreparedFiniteStocks:
                 stocks={k: list(map(_enc, v)) for k, v in stocks.items()}), self, base_graph=base_graph)
             if inputs is None:
                 return proposal
-            if type(proposal._encoded) is bytes:
+            if not LIVE_FINITE.LIVE_COMPOSITE.is_compact(proposal._raw):
                 # The caller holds the physical graph open through the measure audit.
                 # Carry the existing leases for its augmented lists, rows and exact stocks.
                 inputs.enter_context(owned.pop_all())
@@ -481,34 +613,46 @@ class PreparedFiniteStocks:
         ``_result_record``: the result's record as its caller already holds it open (the caller closes it).
         """
         self._verify()
-        budget, encoded = self._budget, proposal._encoded
+        budget = self._budget
+        chunks = getattr(proposal, '_chunks', None)
+        raw = getattr(proposal, '_raw', None)
+        is_bytes = not LIVE_FINITE.LIVE_COMPOSITE.is_compact(raw)
         with ExitStack() as held:
             r = (held.enter_context(LIVE_SPATIAL.transport_access(result)) if _result_record is None
                  else _result_record)
-            span = getattr(proposal, '_graph_span', None) if type(encoded) is bytes else None
+            span = getattr(proposal, '_graph_span', None) if is_bytes else None
             if span is not None:
                 # Decode only the parent and the cells holding the end volumes.
-                deltas = getattr(proposal, '_delta_spans', None)
-                if deltas is None:
-                    cells = member_span(encoded, 'cells', start=span[0])
+                if chunks is not None:
+                    first, last = chunks.parent_span_in_tail
+                    size = last - first
                 else:
-                    first, last = deltas['cells']
-                    cells = (span[0] + first, span[0] + last)
-                parent = proposal._parent_span
-                with _workspace(budget, parent[1]-parent[0]+cells[1]-cells[0],
-                                'finite-spatial-stock-finish-slices'):
-                    parts = (encoded[slice(*parent)], encoded[slice(*cells)])
+                    deltas = getattr(proposal, '_delta_spans', None)
+                    if deltas is None:
+                        cells = member_span(raw, 'cells', start=span[0])
+                    else:
+                        first, last = deltas['cells']
+                        cells = (span[0] + first, span[0] + last)
+                    parent = proposal._parent_span
+                    size = parent[1] - parent[0] + cells[1] - cells[0]
+                with _workspace(budget, size, 'finite-spatial-stock-finish-slices'):
+                    parts = ((chunks.parent_bytes, chunks.delta['cells']) if chunks is not None
+                             else (raw[slice(*parent)], raw[slice(*cells)]))
                     held.enter_context(budget.reserve(sum(map(_decoded_json_capacity, parts)),
                                                       category='finite-spatial-stock-finish-proposal'))
                     with _workspace(budget, sum(map(_decode_workspace, parts)), 'finite-spatial-stock-finish-decode'):
                         record = dict(parent=json.loads(parts[0]), graph=dict(cells=json.loads(parts[1])))
                     del parts
-            elif type(encoded) is bytes:
+            elif is_bytes:
+                if chunks is not None:
+                    held.enter_context(_workspace(budget, chunks.total_bytes, 'finite-stock-fallback-join'))
+                encoded = proposal._encoded
                 # The decoded proposal is this call's alone: funded for as long as it lives.
                 held.enter_context(budget.reserve(_decoded_json_capacity(encoded),
                                                   category='finite-spatial-stock-finish-proposal'))
                 with _workspace(budget, _decode_workspace(encoded), 'finite-spatial-stock-finish-decode'):
-                    record = proposal.record()
+                    record = dict(proposal_id=proposal.proposal_id, **json.loads(encoded))
+                del encoded
             else:
                 record = proposal.record()
                 held.callback(record.close)

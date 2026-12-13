@@ -76,7 +76,9 @@ def _hold(cls, encoded, budget):
         result = object.__new__(cls)
         object.__setattr__(result, '_json', encoded)
         object.__setattr__(result, '_resource', budget)
-        weakref.finalize(result, lease.__exit__, None, None, None)
+        fin = weakref.finalize(result, lease.__exit__, None, None, None)
+        if cls is SpatialALEBounds:
+            object.__setattr__(result, '_retained_lease', fin)
         return result
     except BaseException:
         lease.__exit__(None, None, None)
@@ -89,6 +91,17 @@ class SpatialALEBounds:
     _resource: object = field(repr=False, compare=False)
     _physical_surfaces: object = field(default=None, repr=False, compare=False)
     _content_id: object = field(default=None, repr=False, compare=False)
+    _retained_lease: object = field(default=None, repr=False, compare=False)
+    _backing: object = field(default=None, repr=False, compare=False)
+    _bytes_sha256: str = field(repr=False, compare=False)
+
+    def __eq__(self, other):
+        if type(other) is not type(self):
+            return NotImplemented
+        return LIVE_SPATIAL.holder_identity(self) == LIVE_SPATIAL.holder_identity(other)
+
+    def __hash__(self):
+        return hash(LIVE_SPATIAL.holder_identity(self))
 
     def __init__(self, *args, **kwargs):
         raise TypeError('spatial bounds are issued by enclose_spatial_ale()')
@@ -561,15 +574,15 @@ def _read_surface_key(record, face):
     table = record.get('physical_measure_receipts', {})
     if isinstance(table, RecordRef):
         return native_surface(table)
-    if not hasattr(table, 'get'):
-        return None
-    receipt = table.get(certificate)
-    if receipt is not None and hasattr(receipt, 'get'):
-        surface = receipt.get('face')
-        if hasattr(surface, 'get'):
-            values = tuple(_physical_value(surface.get(k)) for k in names)
-            if all(v is not None for v in values):
-                return (0, values)
+    if type(table) is LIVE_SPATIAL.ReceiptSpan:
+        surface = table.surface_fields(record, certificate, names)
+    else:
+        receipt = table.get(certificate) if hasattr(table, 'get') else None
+        surface = receipt.get('face') if hasattr(receipt, 'get') else None
+    if hasattr(surface, 'get'):
+        values = tuple(_physical_value(surface.get(k)) for k in names)
+        if all(v is not None for v in values):
+            return (0, values)
     return None
 
 

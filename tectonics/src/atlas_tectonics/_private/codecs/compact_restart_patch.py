@@ -419,7 +419,7 @@ def _scan_json_object(
                     if str_top_k:
                         top_ke = pos
                         top_k_esc = str_has_esc
-                        if str_has_esc:
+                        if str_has_esc or k_count < 0:
                             phase = 1
                             rc = 4
                             break
@@ -729,7 +729,7 @@ def _byte_view(blob):
         raise
 
 
-def _member_spans_impl(blob, names, check=None, *, start=0, budget=None, use_jit=None):
+def _member_spans_impl(blob, names, check=None, *, start=0, budget=None, use_jit=None, optional=False):
     requested = tuple(dict.fromkeys(names))
     for name in requested:
         if not isinstance(name, str):
@@ -805,7 +805,9 @@ def _member_spans_impl(blob, names, check=None, *, start=0, budget=None, use_jit
                 state[1] = start
                 state[19] = -1
                 state[22] = k_count
-                state[23] = k_count
+                # Sparse certificate sets use the caller's dictionary for every key, including
+                # unescaped keys. Comparing each one to all requested names is quadratic.
+                state[23] = -1 if optional else k_count
 
                 while True:
                     if check is not None:
@@ -854,7 +856,10 @@ def _member_spans_impl(blob, names, check=None, *, start=0, budget=None, use_jit
                             else budget.reserve(4096 + 6 * (ke - ks), category='selective-bounds-key-decode')
                         )
                         with lease:
-                            idx = wanted_idx.get(json.loads(bytes(octets[ks:ke]).decode('utf-8')), -1)
+                            key = (json.loads(bytes(octets[ks:ke])) if state[6] else
+                                   bytes(octets[ks+1:ke-1]).decode('utf-8'))
+                            idx = wanted_idx.get(key, -1)
+                            del key
                         state[19] = idx
                         continue
                     if rc == -2:
@@ -862,15 +867,20 @@ def _member_spans_impl(blob, names, check=None, *, start=0, budget=None, use_jit
                     raise json.JSONDecodeError('malformed JSON', '', int(state[1]))
 
                 for i in range(k_count):
-                    if not found_flags[i]:
+                    if not optional and not found_flags[i]:
                         raise KeyError(requested[i])
                 return {
                     requested[i]: (int(out_spans[i * 2]), int(out_spans[i * 2 + 1]))
-                    for i in range(k_count)
+                    for i in range(k_count) if found_flags[i]
                 }
             finally:
                 data = None
                 req_buf = None
+
+
+def optional_member_spans(blob, names, *, budget):
+    """One scan for a sparse set of object keys. Missing members have no span."""
+    return _member_spans_impl(blob, names, budget=budget, optional=True) if names else {}
 
 
 def member_span(blob, name, check=None, *, start=0, budget=None):

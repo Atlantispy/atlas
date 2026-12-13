@@ -993,6 +993,8 @@ class CollarWorkflow:
                  if differential_interval is None else self._validate_differential_solution(
                      differential_solution, source_flow_stage, differential_interval, differential_partition, bounds))
         _cancel(cancel)
+        if differential_interval is not None:
+            _LIVE_SPATIAL.release_bounds(bounds)
         TIMING.checkpoint('spatial-transport-inputs-ready')
         # One decode of the graph serves the exterior and the collar transport, which each held one in turn.
         # It ends here: the heat solve and the steps after it open their own, so nothing new is held over them.

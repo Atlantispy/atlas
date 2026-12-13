@@ -814,9 +814,9 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
     if (type(thermal_subdivisions) is not int or thermal_subdivisions < 1 or
             thermal_subdivisions & (thermal_subdivisions-1) or thermal_subdivisions**3 > max_leaves):
         raise V.VolumeError('shared dyadic thermal subdivision within the declared leaf ceiling required')
+    from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
     f = funding.descriptor()
-    if type(bounds) is SpatialALEBounds and type(bounds._json) is bytes:
-        from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
+    if type(bounds) is SpatialALEBounds and not LIVE_SPATIAL.LIVE_COMPOSITE.is_compact(bounds._json):
         b = LIVE_SPATIAL.holder_members(
             bounds,
             (
@@ -840,7 +840,7 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
                                             else ('interval_id', endpoint+'_time_s'))
     bounded = {r['cell_id']: r for r in b['cells'] if r['kind'] == 'exterior'}
     support_id = b['support_id'] if static else b[endpoint+'_support_id']
-    with budget.reserve(131072+2*funding._snapshot.nbytes+2*len(bounds._json)+
+    with budget.reserve(131072+2*funding._snapshot.nbytes+2*LIVE_SPATIAL.holder_bytes(bounds)+
                         2*_support_json_bytes(supports), category='differential-thermal-mesh'), B._Arena(budget) as arena:
         candidates, boxes, radials, groups = [], {}, {}, {}
         errors = CarrySum(Q(0))
