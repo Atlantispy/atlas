@@ -16,6 +16,14 @@ build and its backend scope. The regional UI does not supply whole-planet
 advancement. Native source and runtime checks remain active when opening or
 continuing old work; an older job is not silently rebound to new code.
 
+## Inspect a saved region
+
+Use **Load World** to open the `.atlas` project. In builds with the regional viewer, the footprint on the initial plate globe locates the calculation. The magnified view shows parcels inside that region. Select saved times and keep the same colour scale when comparing them. Use the small-change scale for subtle differences and the wide scale for larger contrasts. Only the saved region was calculated.
+
+A job from a different execution environment can still be displayed and saved again with **Save World**. Atlas carries the original job through unchanged and marks it as unavailable for continuation when its sources or runtime differ. The dev296 trial preserved all nine archive members on the same Windows PC. See [desktop evidence](../docs/CURRENT_STATE.md#current-delivery-and-acceptance) for the build and machine limits.
+
+The separate [interval summary](../docs/INTERVAL_RESULTS.md) opens with the reporting command. Use the full project for desktop inspection.
+
 ## Rebuild
 
 A rebuild needs four inputs. Three can be reproduced from this repository:

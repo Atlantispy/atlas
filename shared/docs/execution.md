@@ -32,6 +32,9 @@ opt-in profiling. Nothing here imports a domain package.
 
 [`save_points.py`](../src/atlas_shared/execution/save_points.py)
 
+- [`WriteCost`](../src/atlas_shared/execution/save_points.py#L244) collects bytes and elapsed write time per family. The [checkpoint writer](../../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py#L1339) calls `add` after a write. `record()` exposes `written_bytes` and `write_seconds` for reporting.
+- Use `FramedLog.count_retained` for inactive quota counts and `scan_entries` for verified content. A subsequent `read_entry(verify=False)` requires a verified scan and uninterrupted ownership of the folder lock.
+
 - `producer_save_key`, `prepare_producer_key`: the binding bytes and key of a saved result.
 - `runtime_compat_digest`, `legacy_runtime_digest`: the numerical runtime digest a store is keyed by, now and as an earlier build recorded it.
 - `FramedLog`: an append-only file of self-describing frames, written in committed batches.
@@ -45,7 +48,8 @@ opt-in profiling. Nothing here imports a domain package.
 [`schedule.py`](../src/atlas_shared/execution/schedule.py)
 
 - `schedule(...)`: the best set of eligible positions to dispatch to at most `workers`; pure.
-- `Schedule`: one pass's rolling batch schedule; the router calls `offer` and `advance`.
+- [`Schedule.offer`](../src/atlas_shared/execution/schedule.py#L319) takes a job and its estimate. Give it an exact cost when available. The [fixed-wall router](../../tectonics/src/atlas_tectonics/integration/parallel/selection.py#L1809) can prepare one further window during a wait. It keeps screening useful classes and accounts for that preparation separately from wall execution. The router calls `advance` as the pass moves on.
+- For worker width, apply [`available_cores`](../src/atlas_shared/machine/resources_gate.py) to the observed host load and the run’s core limit. The [parallel selector](../../tectonics/src/atlas_tectonics/integration/parallel/selection.py#L845) also considers available memory. A booking alone cannot predict the launch width.
 - `expectation`, `line`: expected seconds of one contact and the bounds a class of requests gives.
 
 [`memo.py`](../src/atlas_shared/execution/memo.py)

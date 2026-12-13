@@ -130,6 +130,8 @@ Bootstrap refuses an existing environment rather than overwriting it. Changes to
 
 ## Repository guide
 
+Start with the [branch documentation](docs/CURRENT_STATE.md#branch-documentation) for the method guides, implemented features, measured results and outstanding work.
+
 | Location | Purpose |
 | --- | --- |
 | [`shared/`](shared/) | `atlas-shared` runtime support (exact arithmetic, compressed frames, run layout, save points, resource gates), required by the tectonics package, tools and CI. |
@@ -204,6 +206,6 @@ python tools/atlas.py prepare-run --config CHAIN-CONFIG.json --config-sha256 PIN
 
 The default is `Save/WORLD/` beside this README. Use `--save-root` to select another storage volume or a shorter Windows path. Each module has its own directory. Tectonics writes interval reports in `tectonics/outputs/`, adopted state in `tectonics/store/`, and completed geometry queries in `tectonics/queries/`. Each attempt receives a distinct folder under `tectonics/attempts/` for its frozen configuration, journal and step logs. Supply the printed configuration path and digest to the ordinary chain and its printed process directory to the tracked launcher. Before a journal exists, repeating preparation with the same frozen inputs returns the existing packet. A confirmed failed process gets a separate retry attempt. Preparation does not enqueue a run.
 
-For an authorised resume or continuation, supply its prepared restart configuration and the same run ID and save root. Its pinned profile, adopted lineage and checkpoint locations are retained. Existing issued runs continue to use their original paths. A fresh profile using a save outside its issued workspace requires the updated native profile reader. Future modules can use the same run ID and bind their inputs to the upstream adoption record.
+For an interrupted diagnostic or a clean extension, follow [resume or extend an interval chain](docs/DIAGNOSTIC_RESTART.md). A copied save can use the journal in its new folder when the [layout and external inputs](docs/DEVELOPMENT_TOOLS.md#moving-a-diagnostic-chain-save-what-the-recipient-must-supply) are available. To share just the result, [export a read-only interval summary](docs/INTERVAL_RESULTS.md).
 
 The chain owns its writable query store and can move interrupted work during recovery. A new run starts with a fresh query directory. Cross-run reuse requires the chain's existing pinned reuse route where supported. The tracked launcher creates the process directory when it starts.

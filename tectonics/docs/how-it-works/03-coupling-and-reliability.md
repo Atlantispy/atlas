@@ -636,22 +636,23 @@ measurements that were still in memory. A recorded execution error excludes the
 unfinished producer's units. The existing capture, proof, package-change and
 scientific branding rules still apply.
 
-Saved completed queries, interface measures and enclosures are treated differently
-from those measurement units. Each is read back only after it matches its own
-request and digests, so the saves of a producer that failed are kept for the retry,
-which stays a branded diagnostic run. Any other unclean stop still sets them aside.
-Their keys hold the request, the numerical runtime, the ledger limits and the
-family's contract, not the package version. A later build therefore finds them
-unless a landing has raised that family's contract. Saves written before these
-keys are read only when a package-change record names the earlier build and the
-families to keep.
+A failed or interrupted producer can leave usable completed queries, moving
+interfaces and heat results. The stop reason is recorded. During settlement
+the driver considers the resume key, torn outputs and the selected save
+families. A single forward scan checks a growing interface log at both the
+checkpoint and the current end. An ordinary query log must keep its recorded
+size. A reader can reuse a verified frame while the folder lock has remained held.
+Counting inactive log frames for storage quotas skips the payload and therefore
+cannot establish that its contents are intact.
 
-For step 5, `keep_query_leftovers` lets an eligible restart use completed queries
-and matching heat faces. The diagnostic prefinish record contains the numerical
-inputs to the heat finish. The interval writer's transaction stays open until the
-seal, and the native projection also needs the live geometry and origin binding.
-Recovery therefore re-enters the producer from the adopted root and uses its
-saved units on the way through the heat calculation.
+A restarted producer re-enters from the adopted state. It can reuse committed
+pressure, partition, trace and transport work, a closed solution and a saved
+thermal mesh where supported. The heat worker tries a complete FINISH issue
+before the predictor pair. A pair supplies the original face order and avoids
+preparing geometry and sorting cells again. The LOW-only route still needs
+the inverse map for HIGH. A diagnostic prefinish record alone lacks the live
+geometry and origin binding required for native projection. See [restart
+choices and evidence](../../../docs/DIAGNOSTIC_RESTART.md).
 
 The interval-1 producer can likewise be seeded with run A's initial
 measurements. In a diagnostic tree a seed that fails (another store pin, an

@@ -834,6 +834,12 @@ RemapPlan uses a sorted O(Ns+Nt) overlap sweep and immutable coefficients for ex
 
 ## Numerical cost and reusable operators
 
+### Exact heat assembly and compiled enclosures
+
+The [assembly loop](../src/atlas_tectonics/_private/integration/heat/endpoint_assembly.py#L312) gathers contributions for a coefficient and folds them when the aggregate is needed. Where both ends coincide it can reuse the lower sum. If the endpoints round alike, the half-even fast path can sometimes rule out a tie. An inconclusive result returns to the midpoint calculation. The [conversion helper](../src/atlas_tectonics/_private/integration/heat/rational_decimal_kernel.py) retains the evidence route when requested.
+
+The [certification kernel](../src/atlas_tectonics/_private/integration/heat/certification_kernel.py#L863) can dispatch eligible small dense enclosure work through [`solve_enclosure_batch`](../src/atlas_tectonics/_private/integration/heat/compiled_enclosure.py#L567). It uses the MPFR handle already loaded for compiled dot products. Unsupported cases retain the ordinary calculation. For the exact representation at each boundary, see the [engineering reference](../../docs/SHARED_ENGINEERING.md#end-to-end-exact-rational-hot-paths-gmpy2mpq).
+
 
 ### Native periodic transport and exact totals
 
@@ -1781,6 +1787,23 @@ Only then choose chunk dimensions, codec or sparse hierarchy. The current small
 representation and not an obstacle to 3D development.
 
 ## Retained measurements and limits
+
+### Reading joined geometry and releasing bounds
+
+The joined finite-stock proposal shares the graph bytes. Transport borrows
+the physical receipt table and looks up missing surfaces together. When an
+active checkpoint owns a committed enclosure, differential bounds can release
+their resident copy and reopen the original bytes on demand. An explicit
+full export can still require a complete decoded record.
+
+In the [dev312 comparison](../../CHANGELOG.md#010dev312---2026-12-13), an
+87.5 MB bounds record stood in for the graph. Shared reading reduced peak
+memory from 414 to 35 MiB and warm time from 1.4 to 0.20 seconds. The first
+call took 2.9 seconds including compilation. Releasing the bounds freed
+334 MiB of reservations. Reload took 0.08 seconds at 167 MiB peak. Requesting
+the full decoded record after release raised peak memory from 414 to 497 MiB.
+These measurements cover different operations. Worker capacity and complete
+interval timing still need comparable runs.
 
 These are bounded historical observations under the exact source, platform, cache state and instrumentation described. They do not qualify a later source/runtime. WorkBudget is estimated admission; tracemalloc and sampled process memory have the stated blind spots. Preserve elapsed time, RAM and negative results together. Ratios across separate workloads/versions must not be added or multiplied into a forecast. Historical test counts identify their recorded campaign; passing them is not physical acceptance.
 
@@ -3172,6 +3195,8 @@ Keep this record with the selected case and its evidence. Missing fields affecti
 <a id="scientific-methods"></a>
 
 ## Language and native-call boundary
+
+The moving-interface geometry route has a Windows x64 Rust kernel for leaf calculations. A compiled leaf asks the [loader](../src/atlas_tectonics/_private/integration/geometry/mi_native_loader.py#L383) for its process-local selection. `ATLAS_MI_NATIVE=off` disables it. In the default `auto` mode an unavailable DLL leaves the ordinary route available. A present DLL that fails the loader checks is an error. `required` also refuses an unavailable kernel or missing compiled leaf factory. The [leaf caller](../src/atlas_tectonics/_private/integration/geometry/compiled_leaf_jets.py#L2622) and the [Rust implementation](../../tools/native/rust_mi_kernel/src/lib.rs) share ABI version 5 at dev325. The native route handles bounded operations including moving-cut jets and annular moments. A runtime record identifying `compiled:rust-mi` establishes selection. Measuring a complete interval requires a comparable workload and recorded timings.
 
 <a id="native-boundary"></a>
 

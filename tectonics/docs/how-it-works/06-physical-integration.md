@@ -1844,6 +1844,8 @@ preparation overlap does not establish full-interval performance or physical acc
 
 ### Compile heat certificates and observe the conservative finish
 
+A snapshot carries both heat content and the temperature exposed to consumers. For capacity `c` and temperature bounds `low` and `high`, the reader first checks exact heat content against the inclusive interval `[c*low, c*high]`. An r2 snapshot stores a temperature obtained by rounding heat and capacity to binary64 before division. Its reader applies the same projection to each endpoint. This matters when an exactly admissible stock rounds to a temperature just outside an unprojected bound. An r1 snapshot retains the strict temperature comparison under which it was issued. An unknown schema is refused. See the [projection](../../src/atlas_tectonics/_private/integration/heat/public_float.py#L27) and [per-cell reader](../../src/atlas_tectonics/_private/integration/heat/checkpoint_consumer.py#L55).
+
 The selected heat route reuses certificate work and retains the original rounding,
 precision and heat accounts. The [Plan13/14 record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans13-14/README.md)
 owns the comparisons. [Plan40 heat](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/heat/FINDINGS.md)
@@ -2100,6 +2102,8 @@ at every issue, and older views without a proof slot hash every time.
 
 ### Choose heat reconstruction workers and prepare exact geometry proofs
 
+Fresh intervals and migrated restarts share the [interval advance](../../src/atlas_tectonics/_private/integration/runtime_joined_control.py). The [fresh control](../../src/atlas_tectonics/_private/integration/heat/fresh_joined_control.py#L6) also handles fresh successors launched by the prepared driver. It selects the END provider where applicable, compact mesh handling, recorded rereads and scoped transport. The [prepared control](../../src/atlas_tectonics/_private/integration/heat/prepared_joined_control.py#L6) binds the migrated route. These controls pass their choices explicitly. The restart report identifies the selected interfaces.
+
 [Plan15](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan15/README.md) records the bounded worker
 comparison and its time/RAM trade-off; the global default remains six.
 [Plan17](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan17/README.md) records exact geometry
@@ -2203,6 +2207,21 @@ the caller's actual settings.
 The external LOW comparison calculates the stock-scaled residual target in
 joules in a fresh 80-digit half-even context. The forward heat solve takes
 the target already supplied by its caller.
+
+### When physical ordering leaves a choice
+
+Two transfers can satisfy every cell balance yet move material along different
+edges. Where physical keys cannot order the free choices, the solver examines
+the remaining capacity on each edge. A cycle that can change the flow gives
+a second solution. Traversing one edge out and back makes no change.
+
+[Spatial closure](../../src/atlas_tectonics/integration/coupling/spatial_ale.py#L263)
+requires a unique feasible circulation on this fallback. For the
+[minimum-L1 calculation](../../src/atlas_tectonics/integration/geometry/dual_geometry.py#L251)
+only equally optimal alternatives matter. The solver uses the final dual
+potentials to restrict the search to edges that can change without raising
+the objective. An ambiguous fallback stops before graph issue. The ordinary
+physically ordered route keeps its existing selection.
 
 ### Order moving-face and interface proofs by their geometry
 

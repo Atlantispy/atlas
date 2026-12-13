@@ -14,8 +14,7 @@ or a replacement for `tectonics/verify.py`; they never relax a test, a tolerance
 ## One command: `tools/atlas.py`
 
 `python -B tools/atlas.py <group> <target> [arguments]` runs the existing tool with its usual interpreter flags,
-passes every later argument (including `--help`) to it unchanged and returns its exit code. When `--settings` is
-omitted it sets no environment variable. `python -B tools/atlas.py --help` lists the targets.
+passes every later argument (including `--help`) to it unchanged and returns its exit code. Without a settings file the runtime launcher clears any inherited settings-file digest. `python -B tools/atlas.py --help` lists the targets.
 
 | Command | Runs |
 | --- | --- |
@@ -25,7 +24,7 @@ omitted it sets no environment variable. `python -B tools/atlas.py --help` lists
 | `check before-commit`, `check public-paths`, `check ruff` | `tools/check_before_commit.py`, `tools/check_public_paths.py`, `tools/check_introduced_ruff.py` (`-I`) |
 | `check environment`, `check candidate` | `check_tectonics_environment.main`, `verify_candidate.main`, in this process, so they inherit `atlas.py`'s own flags: run `check environment` as `python -I -B tools/atlas.py check environment`. Their direct script entry points are retired and exit 2 |
 | `report profile` (alias `profile`), `report read`, `report view` | The profile views; `tectonics/tools/report/{read,view}_tectonics.py` |
-| `report interval export`, `report interval read` | A small summary of a finished interval that can be sent to someone and read with no engine copy, store or other file; `tectonics/tools/report/interval_result.py`. Reading checks the file's schema and its own digest only. |
+| `report interval export`, `report interval read` | A small summary of a finished interval that can be sent to someone and read with no engine copy, store or other file; `tectonics/tools/report/interval_result.py`. See [export, field checks and interpretation](INTERVAL_RESULTS.md). |
 | `develop` | `tools/develop.py` (`-I`) |
 
 The run queue classifies `atlas.py check verify|tests|candidate` exactly as the direct tools.
@@ -49,7 +48,7 @@ For `run chain`, the pinned `CHAIN-CONFIG.json` selects the package, interpreter
 
 Before probing the interpreter the driver checks names against the selected package's [`run_settings.SUPPORTED_VARIABLES`](../shared/src/atlas_shared/execution/run_settings.py), available from `atlas-shared` 0.1.44. Older settings modules without this list accept any upper-case `ATLAS_*` name, so a typo may go unnoticed. Both routes accept `NUMBA_DISABLE_JIT` and `NUMBA_CACHE_DIR`.
 
-Chain children use hash seed 0 and refuse undeclared ambient `ATLAS_*` variables. The chain discards ambient `NUMBA_DISABLE_JIT` and inherits `NUMBA_CACHE_DIR` unless overridden. It records both switches when present in the child environment. Changing either affects resume eligibility, including when an older journal lacks a value now in use.
+Chain children use hash seed 0 and refuse undeclared ambient `ATLAS_*` variables. The [production start gate](../tectonics/src/atlas_tectonics/_private/integration/start_gate.py#L90) requires hash randomisation to be off. The [overlap reader](../tectonics/src/atlas_tectonics/_private/integration/geometry/overlap_reader.py#L202) passes the recorded seed flag to admission at start and before it opens the pending store. This is the Python hash seed, independent of the world seed. The chain discards ambient `NUMBA_DISABLE_JIT` and inherits `NUMBA_CACHE_DIR` unless overridden. It records both switches when present in the child environment. Changing either affects resume eligibility, including when an older journal lacks a value now in use.
 
 Start with `{"schema":"atlas.run-settings.v1"}`. Omitted or null fields use the defaults. The optional fields are:
 
@@ -89,6 +88,12 @@ one-line path file together. Stage the profile, historical inputs and output par
 `native\bin\atlas-runtime.exe fresh --profile PROFILE --profile-sha256 PIN --mode root`.
 Use the normal isolated pilot environment without external Python paths or user packages.
 Without `--launch` this prints the guarded command only. The separate desktop build has its own runtime.
+
+## Resume or extend a chain
+
+Use the [restart guide](DIAGNOSTIC_RESTART.md) to choose the source journal, determine the first affected step and supply any additional bookings. To inspect completed work without advancing the chain, use [interval results](INTERVAL_RESULTS.md).
+
+A fresh or prepared profile from before the `source_manifest` field was removed can be migrated with `python -I -B tools/runs/migrate_run_profile.py OLD_PROFILE OLD_SHA256 NEW_PROFILE`. The [migration command](../tools/runs/migrate_run_profile.py) reads the pinned profile and manifest, promotes `completed_query_store` and `qualification_status` into a new file, and prints its digest. The destination must be new. The [fresh profile reader](../tectonics/src/atlas_tectonics/_private/integration/run_fresh_interval.py) identifies when migration is needed.
 
 ## Moving a diagnostic chain save: what the recipient must supply
 
