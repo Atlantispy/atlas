@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev318 - 2026-12-13
+
+### Tectonics
+
+- Correct the reader guide's description of diagnostic reuse, the identity override and when the caller must recompute (#76). Runtime behaviour is unchanged.
+
 ## 0.1.0.dev317 - 2026-12-13
 
 - Replace runtime source editing in the initial spatial owner, continuation and both joined heat controls with explicit Python calls (#127). Fresh intervals and migrated restarts share the advance while retaining their own mesh, reread and transport handling. Restart reports now identify the selected interfaces instead of hashing generated text. When diagnostic capture is enabled and a focused artefact folder is set, the interval predictor now streams compact trace inputs through the continuation writer.

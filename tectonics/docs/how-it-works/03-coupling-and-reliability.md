@@ -604,21 +604,27 @@ resumed against a stopped run, so the identity check itself was not reached by
 a run; its guard tests cover it. Admission of a store written by an older
 version is not proven by a run. None of this is scientific acceptance.
 
-A diagnostic reader can be asked to reuse a previous run's producer instead of
-running its own. When the two code trees differ in a control case file, or the
-previous run was computed under another execution identity (and no identity
-override was given), that is a miss, not a refusal: the reader opens nothing
-more of the previous run, writes nothing at its own paths, prints one line with
-status `REUSE_MISS_RECOMPUTE` and the reason, and exits with code 76. The
-caller then runs this tree's producer and recomputes, and the ordinary reader
-that follows finds its paths free. Differences that would make the reuse
-unsound in any tree (a release receipt, another query-store setting, the
-override on a proof-mode producer) still refuse.
-[reuse_previous_run.py](../../src/atlas_tectonics/_private/integration/reuse_previous_run.py)
-implements this plan, identity-miss and exit-76 miss-reporting contract; the
-frozen-code reuse test files (`test_reuse_previous_run_cases.py`,
-`test_reuse_override_proof_r1.py` and `test_reuse_miss_r1.py`) were retired in
-`825db245`, and no live run has exercised a miss.
+A diagnostic reader can reuse a previous run's sealed interval. The
+[reuse plan](../../src/atlas_tectonics/_private/integration/reuse_previous_run.py)
+requires two different profile SHA-256 digests. Both profiles must declare
+`qualification_status` as `DIAGNOSTIC_UNCERTIFIED_NO_QUALIFICATION` and agree
+on the workspace, historical inputs and completed-query store setting.
+The reader refuses reuse if any of these conditions fails. The receipt's
+`run_mode` reflects profiling. Neither a `release` label nor the producer's
+`open_proofs` flag rules out reuse on its own. The reuse record carries
+`adoptable: false` and the label `NOT SCIENTIFICALLY PERMISSIBLE`.
+
+When the native roots differ, the reader compares the control case files.
+A difference counts as a cache miss. A missing or mismatched execution
+identity in the previous producer's receipt also counts as a miss unless
+the caller supplies `--reuse-identity-override`. The override applies only
+to that identity comparison. On a miss the reader reports
+`REUSE_MISS_RECOMPUTE` and the reason, then exits with code 76. The caller
+must run its own producer before retrying the ordinary read.
+
+The frozen-code reuse tests (`test_reuse_previous_run_cases.py`,
+`test_reuse_override_proof_r1.py` and `test_reuse_miss_r1.py`) were retired
+in `825db245`, and no live run has exercised a miss.
 
 An interrupted diagnostic root can reuse the component measurements SQLite has
 committed. With `takes_resumed_measurements` enabled, the chain settles the
