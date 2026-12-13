@@ -8,7 +8,7 @@
       "id": "atlas.heat.delivered-accuracy",
       "module": "tectonics/tests/integration/test_heat_accuracy.py",
       "entry_point": "measurements and HeatAccuracyTests",
-      "purpose": "Compare delivered cell temperatures and oriented integrated face transfers against analytic fields. Exercise sign, owner order, ID, boundary exclusion, class and uncertainty controls.",
+      "purpose": "Compare delivered cell temperatures and oriented integrated face transfers against analytic fields. Check the solver record and JSON report against the interval target, separately from reference uncertainty. Exercise sign, owner order, ID, boundary exclusion and class controls.",
       "process": "Offline heat comparison",
       "owner": "Atlas tectonics",
       "consumers": ["Heat accuracy reviewers"],
@@ -17,7 +17,7 @@
       "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123","tectonics/docs/how-it-works/06-physical-integration.md"],
       "execution": {"stages":["offline comparison","unit tests"],"trigger":"Explicit module invocation for measurements, unittest for controls","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"Python module and unittest"},
       "on_failure": "Report each discrepancy and exit 1 for missed allowances. Broken controls fail the unit tests.",
-      "affected_by": ["Grid metrics, boundary data, step, correction, public temperature and transfer semantics"],
+      "affected_by": ["Grid metrics, boundary data, step, correction, public temperature and transfer semantics", "tectonics/src/atlas_tectonics/_private/integration/heat/heat_interval_spec.py", "Measurement JSON and reference uncertainty"],
       "evidence": ["tectonics/tests/integration/test_heat_accuracy.py","tectonics/docs/how-it-works/06-physical-integration.md"]
     },
     {

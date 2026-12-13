@@ -32,6 +32,6 @@ A physical residual can coexist with a zero accounted residual because the accou
 
 ### Why a closed balance can still hide a flux error
 
-If two opposite faces carry equal and opposite errors, the cell can finish at the right temperature while both transfers are wrong. In the unfitted sheared-cube case at 1/64 second, the root mean square flux error stayed at 0.14144 W/m² on both the 8-cell and 64-cell grids. The largest cell temperature error next to a wall was below 10⁻¹² K on both grids. Compare temperature and face flux separately.
+If two opposite faces carry equal and opposite errors, the cell can finish at the right temperature while both transfers are wrong. In the unfitted sheared-cube case at 1/64 second, the root mean square flux error stayed at 0.14144 W/m² on both the 8-cell and 64-cell grids. At the interval solver’s residual target, every stored cell temperature matched the affine reference on both grids. Compare temperature and face flux separately.
 
 Seven of the nine [manufactured cases](../tectonics/docs/how-it-works/06-physical-integration.md#measure-delivered-heat-on-small-grids) missed at least one target. The independent comparison for real intervals remains open.

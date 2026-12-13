@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev328 - 2026-12-13
+
+### Tectonics
+
+- Use the interval solver’s energy residual target in the nine manufactured heat cases and report it with each result (#123). The affine temperature errors fall to zero at stored precision. Seven cases still miss at least one allowance, including the skewed-face flux cases. The solver is unchanged.
+
 ## 0.1.0.dev327 - 2026-12-13
 
 ### Documentation

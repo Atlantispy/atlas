@@ -9,7 +9,7 @@ import gmpy2 as gmp
 
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics._private.codecs import mesh_tables
-from atlas_tectonics._private.integration.heat import forward_kernel
+from atlas_tectonics._private.integration.heat import forward_kernel, heat_interval_spec
 from atlas_tectonics.integration.coupling.regional_inventory import _q
 from atlas_tectonics.integration.heat import mimetic_heat as MH
 
@@ -33,7 +33,7 @@ def _fixture(n, shear):
 def _step(fixture, old, dt):
     _, geometry, capacity, walls, budget = fixture
     with forward_kernel.advance(geometry, old, capacity, dt, [0.]*len(old), walls,
-                                conductivity=1., absolute_residual_target='1e-12',
+                                conductivity=1., absolute_residual_target=heat_interval_spec.TARGET,
                                 budget=budget) as owner:
         result, info = owner.value
         record = result.record()
@@ -164,6 +164,7 @@ def _measure(fixture, reference, horizon, steps):
         old = record['enthalpy_j']
     result = _compare(grid, capacity, reference, record['temperature_k'], total, horizon, flags, not walls)
     return dict(horizon=horizon, steps=steps, projection=projection, uncertainty=uncertainty,
+                absolute_residual_target_j=heat_interval_spec.TARGET,
                 flags=flags, **result)
 
 
@@ -188,6 +189,8 @@ class HeatAccuracyTests(unittest.TestCase):
         ref = _reference(grid, 2, shear, dt)
         initial, _, faces, _ = ref
         record, flags = _step(fixture, [float(t)/8 for t in initial], dt)
+        self.assertEqual(_q(record['independently_supplied_absolute_residual_target']),
+                         Q(heat_interval_spec.TARGET))
         total = dict.fromkeys(faces, Q(0))
         _add_transfers(total, faces, record)
         temperatures = record['temperature_k']
@@ -236,6 +239,13 @@ class HeatAccuracyTests(unittest.TestCase):
         self.assertEqual(wall['count'], 56)
         self.assertEqual(wall['worst'], grid['cells'][5]['cell_id'])
         self.assertEqual(wall['maximum'], .002)
+
+    def test_report_separates_target_from_cosine_uncertainty(self):
+        fixture = _fixture(2, Q(0))
+        reference = _reference(fixture[0], 2, Q(0), 1/64)
+        report = json.loads(json.dumps(_measure(fixture, reference, 1/64, 1)))
+        self.assertEqual(report['absolute_residual_target_j'], heat_interval_spec.TARGET)
+        self.assertEqual(report['uncertainty'], 1e-12)
 
     def test_reference_budget(self):
         self.assertEqual(_status(.001, 0), 'within')

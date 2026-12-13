@@ -1944,6 +1944,11 @@ any global RMS or boundary maximum misses its allowance. The separate
 `python -m unittest integration.test_heat_accuracy` tests the comparison itself.
 Passing those controls does not qualify the method.
 
+Each step uses the interval solver’s [absolute energy residual target](../../src/atlas_tectonics/_private/integration/heat/heat_interval_spec.py#L7)
+(about 4.917 × 10⁻⁴⁰ J). Each JSON record includes the full decimal string
+in `absolute_residual_target_j`. The table below replaces the dev326
+measurements at 10⁻¹² J. The separate cosine reference uncertainty is unchanged.
+
 Both grids divide a unit cube into equal cells, with conductivity 1 W/(m K),
 volumetric heat capacity 1 J/(m³ K) and no source. Each step goes through
 `forward_kernel.advance` including correction and public rounding. Compare
@@ -1975,11 +1980,11 @@ plus reference uncertainty must be at most 0.001 of its own scale, 1 K or
 
 | Field | Cells | Horizon (s) | Steps | Range on non-power faces | T RMS (K) | T wall max (K) | Flux RMS (W/m²) | Wall flux max (W/m²) |
 | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
-| Affine | 8 | 2⁻²² | 1 | Full | 3.48e−14 | 5.68e−14 | 4.28e−77 | 9.20e−77 |
-| Affine | 8 | 2⁻¹⁵ | 1 | Partial | 2.01e−14 | 5.68e−14 | 0.13013 | 0.22314 |
-| Affine | 8 | 1/64 | 1 | Unfitted | 6.96e−14 | 1.14e−13 | 0.14144 | 0.24254 |
-| Affine | 64 | 2⁻²² | 1 | Full | 5.94e−14 | 1.14e−13 | 7.48e−77 | 2.17e−76 |
-| Affine | 64 | 1/64 | 1 | Unfitted | 1.75e−13 | 6.25e−13 | 0.14144 | 0.24254 |
+| Affine | 8 | 2⁻²² | 1 | Full | 0 | 0 | 4.28e−77 | 9.20e−77 |
+| Affine | 8 | 2⁻¹⁵ | 1 | Partial | 0 | 0 | 0.13013 | 0.22314 |
+| Affine | 8 | 1/64 | 1 | Unfitted | 0 | 0 | 0.14144 | 0.24254 |
+| Affine | 64 | 2⁻²² | 1 | Full | 0 | 0 | 7.48e−77 | 2.17e−76 |
+| Affine | 64 | 1/64 | 1 | Unfitted | 0 | 0 | 0.14144 | 0.24254 |
 | Cosine | 8 | 1/64 | 1 | Unfitted | 0.02024 | 0.02024 | 0.21594 | 0 |
 | Cosine | 8 | 1/64 | 2 | Unfitted | 0.01829 | 0.01829 | 0.19505 | 0 |
 | Cosine | 64 | 1/64 | 1 | Unfitted | 0.01045 | 0.01366 | 0.11285 | 0 |
@@ -1992,7 +1997,8 @@ have two distinct explanations.
   Its missing normal component is `1/√17` W/m² on x-index faces regardless
   of spacing. RMS stayed at 0.141 W/m² and the wall maximum at 0.243 W/m²
   on both grids. Opposite errors cancel in the symmetric cell balances,
-  keeping temperatures close to exact. A general mesh lacks this guarantee.
+  leaving all stored temperatures equal to the affine reference. A general
+  mesh lacks this guarantee.
 * On the orthogonal cosine grid the errors are consistent with spatial and
   temporal truncation. One-step temperature RMS fell from 0.020 to 0.010 K
   with refinement and fell further with two half steps. All interior faces
