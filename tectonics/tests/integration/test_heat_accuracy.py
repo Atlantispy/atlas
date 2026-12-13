@@ -1,4 +1,5 @@
 """#123. Offline manufactured solutions through the delivered heat step, on uniform cells."""
+import argparse
 from fractions import Fraction as Q
 from itertools import pairwise
 import json
@@ -51,14 +52,16 @@ def _reference(grid, n, shear, horizon):
         initial = end = [300+(2*c['index'][1]+1)*h/2 for c in grid['cells']]
         uncertainty = 0.
     else:
-        # On these two grids the only nontrivial sine is sqrt(1/2).
         def rational(x):
             return Q(*map(int, x.as_integer_ratio()))
 
         with gmp.context(precision=200):
             pi = gmp.const_pi()
-            s = gmp.sqrt(.5)
-            sine = (0, 1, 0) if n == 2 else (0, s, 1, s, 0)
+            if n in (2, 4):  # Preserve the original rounded ordinates exactly.
+                s = gmp.sqrt(.5)
+                sine = (0, 1, 0) if n == 2 else (0, s, 1, s, 0)
+            else:
+                sine = [0, *(gmp.sin(k*pi/n) for k in range(1, n)), 0]
             decay = gmp.exp(-pi*pi*horizon)
             averages = [n*(b-a)/pi for a, b in pairwise(sine)]
             start_x = [rational(300+a) for a in averages]
@@ -111,18 +114,24 @@ def _add_transfers(total, faces, record):
         total[fid] += _q(amount)
 
 
-def _classes(flags, eligible):
-    # Each fixture has a single range class per horizon. Counts alone cannot locate mixed flags.
+def _classes(flags, eligible, *, allow_mixed=False):
+    # Counts alone cannot locate mixed flags. The study can still report global errors.
     step = flags[0]
     if any(other != step for other in flags[1:]):
+        if allow_mixed:
+            return 'mixed'
         raise ValueError('face decisions changed between steps')
     counts = (step['no_fit'], step['partial'], eligible-step['no_fit']-step['partial'])
     if sorted(counts) != [0, 0, eligible] or step['cut'] or step['limited']:
+        if allow_mixed:
+            return 'mixed'
         raise ValueError('mixed or flagged faces need individual labels')
+    if allow_mixed and step['theta'] not in (None, '1'):
+        return 'guarded'
     return ('unfitted', 'partial', 'full')[counts.index(eligible)]
 
 
-def _compare(grid, capacity, reference, temperatures, total, horizon, flags, insulated):
+def _compare(grid, capacity, reference, temperatures, total, horizon, flags, insulated, *, allow_mixed=False):
     _, end, faces, uncertainty = reference
     cells = [(cell['cell_id'], float(abs(Q(t)-ref)), c)
              for cell, t, ref, c in zip(grid['cells'], temperatures, end, capacity, strict=True)]
@@ -137,20 +146,26 @@ def _compare(grid, capacity, reference, temperatures, total, horizon, flags, ins
         else:
             interior.append(row)
     eligible = interior if insulated else fluxes
-    label = _classes(flags, len(eligible))
+    label = _classes(flags, len(eligible), allow_mixed=allow_mixed)
     groups = dict.fromkeys(('unfitted', 'partial', 'full', 'guard_cut', 'limited', 'power'), 'unexercised')
     all_flux = _errors(fluxes, uncertainty)
     wall_flux = _errors(boundary, uncertainty)
     inside = _errors(interior, uncertainty)
-    groups[label] = inside if insulated else all_flux
+    if label in ('mixed', 'guarded'):
+        groups = {label: 'unattributed'}
+    else:
+        groups[label] = inside if insulated else all_flux
     if insulated:
         groups['power'] = wall_flux
-    return dict(temperature=_errors(cells, uncertainty),
-                boundary_temperature=_errors([cells[i] for i in sorted(adjacent)], uncertainty),
-                flux=all_flux, interior_flux=inside, boundary_flux=wall_flux, classes=groups)
+    result = dict(temperature=_errors(cells, uncertainty),
+                  boundary_temperature=_errors([cells[i] for i in sorted(adjacent)], uncertainty),
+                  flux=all_flux, interior_flux=inside, boundary_flux=wall_flux, classes=groups)
+    if allow_mixed:
+        result['regime'] = label
+    return result
 
 
-def _measure(fixture, reference, horizon, steps):
+def _measure(fixture, reference, horizon, steps, *, study=False):
     grid, _, capacity, walls, _ = fixture
     initial, _, faces, uncertainty = reference
     old = [float(t)*c for t, c in zip(initial, capacity, strict=True)]
@@ -162,10 +177,14 @@ def _measure(fixture, reference, horizon, steps):
         flags.append(observed)
         _add_transfers(total, faces, record)
         old = record['enthalpy_j']
-    result = _compare(grid, capacity, reference, record['temperature_k'], total, horizon, flags, not walls)
-    return dict(horizon=horizon, steps=steps, projection=projection, uncertainty=uncertainty,
-                absolute_residual_target_j=heat_interval_spec.TARGET,
-                flags=flags, **result)
+    temperatures = record['temperature_k']
+    result = _compare(grid, capacity, reference, temperatures, total, horizon, flags, not walls,
+                      allow_mixed=study)
+    report = dict(horizon=horizon, steps=steps, projection=projection, uncertainty=uncertainty,
+                  absolute_residual_target_j=heat_interval_spec.TARGET, flags=flags, **result)
+    if study:
+        return report, (temperatures, [float(total[fid])/(horizon*f['area']) for fid, f in faces.items()])
+    return report
 
 
 def measurements():
@@ -179,6 +198,127 @@ def measurements():
                 reference = _reference(fixture[0], n, shear, horizon)
                 for steps in ((1,) if shear else (1, 2)):
                     yield dict(n=n, shear=float(shear), **_measure(fixture, reference, horizon, steps))
+
+
+def _unfitted_discrete_check(n, reference, case, fields):
+    """Compare every delivered value with the insulated two-point mode at finite M."""
+    if case['regime'] != 'unfitted' or case['uncertainty'] is None:
+        return dict(attribution='unresolved')
+    horizon, steps = case['horizon'], case['steps']
+    angle = math.pi/(2*n)
+    sinc = math.sin(angle)/angle
+    lam = (2*n*math.sin(angle))**2
+    a = math.exp(-horizon*math.pi**2)
+    b = math.exp(-steps*math.log1p(horizon*lam/steps))
+    c = math.exp(-horizon*lam)
+
+    initial, _, faces, _ = reference
+    temperatures, fluxes = fields
+    t_error = max(abs(t-(300+b*float(x-300))) for t, x in zip(temperatures, initial, strict=True))
+    # The continuous integral contains the same signed sine and area factor.
+    ratio = (1-b)/((1-a)*horizon)
+    flux_error = max(abs(q-ratio*float(f['energy'])/f['area'])
+                     for q, f in zip(fluxes, faces.values(), strict=True))
+    result = dict(max_abs_diff_vs_discrete_t_k=t_error, max_abs_diff_vs_discrete_flux_w_m2=flux_error,
+                  attribution='unresolved')
+    if max(t_error, flux_error) > 1e-12:
+        return result
+
+    def norms(decay_error):
+        t = abs(decay_error)*sinc
+        q = abs(decay_error)/(math.pi*horizon)
+        return dict(temperature_rms=t/math.sqrt(2), boundary_temperature_max=t*math.cos(angle),
+                    flux_rms=q*math.sqrt(n/(6*(n+1))), interior_flux_rms=q*math.sqrt(n/(6*(n-1))),
+                    interior_flux_max=q)  # All grids in the study have a face at x=1/2.
+
+    result.update(attribution='two_point', discrete_decomposition=dict(
+        spatial=norms(c-a), temporal=norms(b-c), total=norms(b-a)))
+    return result
+
+
+def _rms_difference(left, right):
+    # Within each orthogonal grid all capacities are equal and all face areas are equal.
+    return math.sqrt(math.fsum(float(a-b)**2 for a, b in zip(left, right, strict=True))/len(left))
+
+
+def _rate(cases, coarse, fine, *, flux=False, relative=False):
+    regimes = {row['regime'] for row in cases}
+    if len(regimes) != 1:
+        reason = 'regime change'
+    elif cases[0]['regime'] not in ('unfitted', 'full'):
+        reason = cases[0]['regime']
+    elif any(row['uncertainty'] is None for row in cases):
+        reason = 'unverified'
+    else:
+        floor = 1e-12 if flux else max(1e-13, *(max(row['projection'], row['uncertainty']) for row in cases))
+        # The floor has units of K, so apply it before dividing by the exact change.
+        errors = [row['temperature']['rms'] for row in cases] if relative else (coarse, fine)
+        if min(errors) > floor:
+            return dict(rate=math.log2(coarse/fine))
+        reason = 'zero or noise floor'
+    return dict(rate=None, suppressed_reason=reason)
+
+
+def _spatial_rates(left, right):
+    pair = (left, right)
+    rates = {}
+    for name, stat in (('temperature', 'rms'), ('boundary_temperature', 'maximum'),
+                       ('flux', 'rms'), ('interior_flux', 'rms'), ('interior_flux', 'maximum')):
+        rates[name+'_'+stat] = _rate(pair, left[name][stat], right[name][stat], flux='flux' in name)
+    if 'relative_temperature_change' in left:
+        rates['relative_temperature_change'] = _rate(
+            pair, left['relative_temperature_change'], right['relative_temperature_change'], relative=True)
+    return dict(n=[left['n'], right['n']], horizon=left['horizon'], steps=left['steps'], **rates)
+
+
+def cosine_convergence_study(*, fitted_n8=False):
+    """Apparent orders on matched grids and horizons. Only the previous fields stay live."""
+    cases, discrete, temporal, spatial = [], [], [], []
+    by_grid = {}
+    for n, counts in ((2, (1, 2, 4, 8, 16, 32)), (4, (1, 2, 4, 8, 16, 32, 64)), (8, (16, 32))):
+        fixture = _fixture(n, Q(0))
+        schedules = [(1/64, counts)]
+        if n < 8 or fitted_n8:
+            schedules.append((2.**-22, (1,)))
+        if n == 4:
+            schedules.append((2.**-13, (1,)))
+        for horizon, ladder in schedules:
+            reference = _reference(fixture[0], n, Q(0), horizon)
+            previous = None
+            for steps in ladder:
+                case, fields = _measure(fixture, reference, horizon, steps, study=True)
+                key = dict(n=n, horizon=horizon, steps=steps)
+                case.update(n=n, shear=0.)
+                if horizon == 2.**-22:
+                    change = _rms_difference(reference[1], reference[0])
+                    case['relative_temperature_change'] = case['temperature']['rms']/change
+                    for metric in ('temperature', 'boundary_temperature'):
+                        for status in ('rms_status', 'max_status'):
+                            case[metric][status] = 'diagnostic'
+                discrete.append(key | _unfitted_discrete_check(n, reference, case, fields))
+                if previous is not None:
+                    diff = [_rms_difference(x, y) for x, y in zip(previous, fields, strict=True)]
+                    case['difference_from_coarser_time_grid'] = dict(temperature_k=diff[0], flux_w_m2=diff[1])
+                    if steps >= 4*ladder[0]:
+                        triple = (cases[-2], cases[-1], case)
+                        last = cases[-1]['difference_from_coarser_time_grid']
+                        temporal.append(dict(n=n, horizon=horizon, steps=[steps//4, steps//2, steps],
+                                             temperature=_rate(triple, last['temperature_k'], diff[0]),
+                                             flux=_rate(triple, last['flux_w_m2'], diff[1], flux=True)))
+                previous = fields
+                if steps in (16, 32) or horizon == 2.**-22:
+                    left = by_grid.get((n//2, horizon, steps))
+                    if left is not None:
+                        spatial.append(_spatial_rates(left, case))
+                    by_grid[n, horizon, steps] = case
+                cases.append(case)
+    return dict(cases=cases, discrete_checks=discrete, temporal_rates=temporal, spatial_rates=spatial)
+
+
+def _outside(report):
+    return any(report[key][stat] not in ('within', 'diagnostic') for key, stat in (
+        ('temperature', 'rms_status'), ('boundary_temperature', 'max_status'),
+        ('flux', 'rms_status'), ('boundary_flux', 'max_status')))
 
 
 class HeatAccuracyTests(unittest.TestCase):
@@ -247,17 +387,91 @@ class HeatAccuracyTests(unittest.TestCase):
         self.assertEqual(report['absolute_residual_target_j'], heat_interval_spec.TARGET)
         self.assertEqual(report['uncertainty'], 1e-12)
 
+    def test_cosine_reference_arbitrary_n(self):
+        # One line of cells with just the x faces suffices for the reference.
+        for n in (2, 3, 4, 5, 6, 8):
+            grid = dict(cells=[dict(index=(i, 0, 0), faces=[(i, -1), (i+1, 1)]) for i in range(n)])
+            start, end, faces, _ = _reference(grid, n, Q(0), 1/64)
+            energy = [f['energy'] for f in faces.values()]
+            self.assertEqual((energy[0], energy[-1]), (0, 0))
+            for i in range(n):
+                self.assertLess(abs(end[i]+end[-1-i]-600), 1e-50)
+                self.assertLess(abs(energy[i]-energy[n-i]), 1e-50)
+            with gmp.context(precision=200):
+                pi = gmp.const_pi()
+                decay = gmp.exp(-pi*pi/64)
+                if n in (2, 4):
+                    s = gmp.sqrt(.5)
+                    old = (0, 1, 0) if n == 2 else (0, s, 1, s, 0)
+                    means = [n*(b-a)/pi for a, b in pairwise(old)]
+                    self.assertEqual(start, [300+a for a in means])
+                    self.assertEqual(end, [300+a*decay for a in means])
+                    self.assertEqual(energy, [x*(1-decay)/pi/n**2 for x in old])
+                if n in (6, 8):
+                    ordinate = .5 if n == 6 else gmp.sqrt(2-gmp.sqrt(2))/2
+                    self.assertLess(abs(energy[1]*pi*n**2/(1-decay)-ordinate), 1e-50)
+
+    def test_discrete_unfitted_closed_form(self):
+        fixture = _fixture(2, Q(0))
+        ref = _reference(fixture[0], 2, Q(0), 1/64)
+        for steps in (1, 2):
+            row, fields = _measure(fixture, ref, 1/64, steps, study=True)
+            result = _unfitted_discrete_check(2, ref, row, fields)
+            self.assertEqual(result['attribution'], 'two_point')
+            total = result['discrete_decomposition']['total']
+            for metric in ('temperature', 'flux', 'interior_flux'):
+                self.assertAlmostEqual(total[metric+'_rms'], row[metric]['rms'], delta=1e-12)
+        fields[1][:] = [-q for q in fields[1]]
+        self.assertEqual(_unfitted_discrete_check(2, ref, row, fields)['attribution'], 'unresolved')
+
+    def test_rate_suppression_and_mixed_controls(self):
+        flag = dict(no_fit=12, partial=0, cut=0, limited=0, theta='1')
+        row = dict(regime='unfitted', projection=1e-14, uncertainty=1e-12)
+        pair = [row, row]
+        self.assertEqual(_rate(pair, 4, 1)['rate'], 2)
+        self.assertIsNone(_rate(pair, 0, 0)['rate'])
+        self.assertIsNone(_rate(pair, 1, 1e-13, flux=True)['rate'])
+        self.assertIsNone(_rate([row, dict(row, uncertainty=None)], 1, .5)['rate'])
+        self.assertIsNone(_rate([row, row, dict(row, regime='full')], 1, .5)['rate'])
+        for changes in (dict(no_fit=0, partial=12), dict(theta='1/2'), dict(no_fit=6, partial=6),
+                        dict(cut=1), dict(limited=1)):
+            label = _classes([dict(flag, **changes)], 12, allow_mixed=True)
+            self.assertIsNone(_rate([dict(row, regime=label)]*2, 1, .5)['rate'])
+        grid = _sheared_grid(2, Q(0), indexed=True)
+        ref = _reference(grid, 2, Q(0), 1/64)
+        args = (grid, [1/8]*8, ref, ref[1], {k: v['energy'] for k, v in ref[2].items()},
+                1/64, [dict(flag, no_fit=6, partial=6)], True)
+        with self.assertRaisesRegex(ValueError, 'individual labels'):
+            _compare(*args)
+        mixed = _compare(*args, allow_mixed=True)
+        self.assertEqual(mixed['classes']['mixed'], 'unattributed')
+        self.assertEqual(mixed['flux']['rms'], 0)
+
     def test_reference_budget(self):
         self.assertEqual(_status(.001, 0), 'within')
         self.assertEqual(_status(.00099, .00002), 'outside')
         self.assertEqual(_status(0, None), 'unverified')
 
 
-if __name__ == '__main__':
+def _main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--convergence', action='store_true', help='Run the cosine refinement study.')
+    parser.add_argument('--fitted-n8', action='store_true', help='Include the expensive 512-cell fitted step.')
+    args = parser.parse_args()
+    if args.fitted_n8 and not args.convergence:
+        parser.error('--fitted-n8 requires --convergence')
+    if args.convergence:
+        from atlas_tectonics._private.integration.heat import functionals_parallel
+        functionals_parallel.configure(workers=1)
+        study = cosine_convergence_study(fitted_n8=args.fitted_n8)
+        print(json.dumps(study), flush=True)
+        return int(any(map(_outside, study['cases'])))
     outside = False
     for report in measurements():
         print(json.dumps(report), flush=True)
-        outside |= any(report[key][stat] != 'within' for key, stat in (
-            ('temperature', 'rms_status'), ('boundary_temperature', 'max_status'),
-            ('flux', 'rms_status'), ('boundary_flux', 'max_status')))
-    raise SystemExit(int(outside))
+        outside |= _outside(report)
+    return int(outside)
+
+
+if __name__ == '__main__':
+    raise SystemExit(_main())

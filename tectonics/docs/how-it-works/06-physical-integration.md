@@ -2015,6 +2015,132 @@ but the controls do not distinguish weighted from unweighted RMS. These
 grids lack isolated thin cells. No convergence order, real interval accuracy,
 curved-facet comparison or coupled qualification follows from this test.
 
+#### Compare spatial and temporal refinement on a cosine field
+
+For the [heat accuracy investigation](https://github.com/Atlantispy/atlas/issues/123),
+add `--convergence` to the offline command above. This selects a separate
+study on the insulated cube. It prints one JSON object with `cases`,
+`discrete_checks`, `temporal_rates` and `spatial_rates`. Run it once with
+`--convergence --fitted-n8` to include the more expensive fitted 512-cell case.
+The study requests serial reconstruction and keeps the 1 GiB fixture budget.
+
+Here `n` is the number of cells along **each** axis, `H` is the elapsed time
+in seconds and `M` is the number of equal steps. The schedule is fixed.
+
+| H | n | M | Question |
+| --- | --- | --- | --- |
+| 1/64 | 2 | 1, 2, 4, 8, 16, 32 | How does the solution change as the step shrinks and the range selection changes? |
+| 1/64 | 4 | 1, 2, 4, 8, 16, 32, 64 | How close does time refinement get to the fixed-grid spatial limit? |
+| 1/64 | 8 | 16, 32 | How does the error change at the same step counts as the coarser grids? |
+| 2⁻²² | 2, 4 and optionally 8 | 1 | How accurate is the fitted flux during a small temperature change? |
+| 2⁻¹³ | 4 | 1 | Can the report retain global errors when fitted and unfitted faces coexist? |
+
+**Reference and allowances.** The reference remains the exact cell mean.
+The [fit](../../src/atlas_tectonics/_private/integration/heat/functionals_kernel_owned.py#L96)
+uses cell centroids. The cell mean of this cosine differs from its centre
+value by a factor of `sin(z)/z` on the deviation from 300 K, with
+`z = π/(2n)`. The study keeps that spatial difference in the error.
+For the new grids evaluate interior sines at 200 bits and set both endpoints
+to zero. On this schedule each value uses fewer than 24 operations below
+512 in magnitude, with absolute rounding below 1e−56 per operation.
+Sine and the decaying exponential have slope at most one in magnitude.
+Even allowing amplification by 16 at every operation and a final
+area-time conversion of up to 2²⁸, the reference error stays below 1e−12
+in each reported physical unit. Solver rounding remains in the measured error.
+
+At 2⁻²² s the mode decays by only about 2.35 parts per million.
+`relative_temperature_change` divides temperature RMS error by the RMS
+exact temperature change. Temperature is diagnostic here. Flux still
+has a peak near π W/m². The study exits 1 on a missed or unverified
+flux RMS or wall flux maximum at any horizon, or either temperature
+allowance at the other horizons. A decreasing error can still miss its target.
+
+**Discrete prediction.** In the unfitted two-point scheme the cell averages
+of the cosine form an eigenvector with eigenvalue `λ = 4 n² sin²(z)`.
+Define `a = exp(−π²H)`, `b = (1 + Hλ/M)^(−M)` and `c = exp(−Hλ)`.
+The initial temperature deviation from 300 K is multiplied by `b` under
+backward Euler. Summing cell losses from the insulated left wall gives
+`(1−b) sin(πj/n)/(πn²)` joules through one positive x face at `j/n`.
+Compare every stored temperature and signed mean flux to this prediction.
+The attribution remains unresolved outside pure unfitted steps, on
+unverified inputs or if either maximum difference exceeds 1e−12 K or
+1e−12 W/m² respectively. This comparison threshold is separate from
+the physical allowances.
+
+For a match, the report splits the decay error `b−a` into `c−a` from
+space and `b−c` from time. For each component `d`, temperature RMS is
+`|d| sin(z)/(z√2)` and the wall-adjacent maximum is `|d| sin(z) cos(z)/z`.
+Interior flux peaks at `|d|/(πH)` on these even grids. Multiply that peak
+by `√(n/(6(n+1)))` for all-face RMS or `√(n/(6(n−1)))` for interior RMS.
+For example, at n = 16 and M = 32 over 1/64 s the **prediction** is
+0.000522 K temperature RMS and 0.00597 W/m² all-face flux RMS.
+This case is outside the study. The [factor reservation](../../src/atlas_tectonics/_private/integration/heat/mpfr_lu_resources.py#L118)
+alone exceeds 4.625 GiB for 4,096 cells. That figure describes accounting,
+not measured memory use.
+
+**Reading the rates.** Temporal rates use the base-two logarithm of the
+ratio of successive RMS differences on a fixed grid at M, 2M and 4M.
+Compare temperatures in K and signed mean fluxes in W/m². Each field has
+uniform weights here. Spatial rates use the corresponding error ratio
+at n and 2n for fixed H and M. They include temporal error. Mixed,
+changing, partial, guarded, limited or unverified results cannot supply
+a fixed-operator rate. The report also suppresses ratios at zero or the
+noise floor (1e−12 W/m² for flux and the largest of 1e−13 K, projection
+and reference uncertainty for temperature, before normalisation).
+
+**Measured results for dev329.** The combined command finished all 19
+cases and exited 1. All missed the 0.001 W/m² all-face flux RMS allowance.
+Every wall flux error was zero. Both temperature measures exceeded 0.001 K
+in all 15 long cases. Both were within the allowance in the mixed case.
+Over 2⁻¹³ s the exact temperature change was only 0.000830 K RMS, below
+the 0.001 K allowance, so the 0.0000422 K RMS error was still 5.09% of that change.
+The three short cases use the diagnostic temperature rule above.
+
+| H (s) | n | M | Fit | T RMS (K) | Wall-adjacent T max (K) | All faces RMS (W/m²) | Interior RMS (W/m²) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1/64 | 2 | 1 | unfitted | 0.020244 | 0.020244 | 0.21594 | 0.37401 |
+| 1/64 | 2 | 2 | unfitted | 0.018286 | 0.018286 | 0.19505 | 0.33783 |
+| 1/64 | 2 | 4 | unfitted | 0.017251 | 0.017251 | 0.18401 | 0.31871 |
+| 1/64 | 2 | 8 | unfitted | 0.016718 | 0.016718 | 0.17832 | 0.30887 |
+| 1/64 | 2 | 16 | unfitted | 0.016448 | 0.016448 | 0.17544 | 0.30387 |
+| 1/64 | 2 | 32 | partial | 0.016266 | 0.016266 | 0.17350 | 0.30052 |
+| 2⁻²² | 2 | 1 | full | 1.7339e-7 | 1.7339e-7 | 0.12121 | 0.20993 |
+| 1/64 | 4 | 1 | unfitted | 0.010454 | 0.013658 | 0.11285 | 0.14569 |
+| 1/64 | 4 | 2 | unfitted | 0.0076558 | 0.010003 | 0.082646 | 0.10670 |
+| 1/64 | 4 | 4 | unfitted | 0.0061642 | 0.0080539 | 0.066544 | 0.085908 |
+| 1/64 | 4 | 8 | unfitted | 0.0053931 | 0.0070465 | 0.058221 | 0.075162 |
+| 1/64 | 4 | 16 | unfitted | 0.0050010 | 0.0065342 | 0.053988 | 0.069698 |
+| 1/64 | 4 | 32 | unfitted | 0.0048033 | 0.0062758 | 0.051853 | 0.066942 |
+| 1/64 | 4 | 64 | unfitted | 0.0047040 | 0.0061461 | 0.050781 | 0.065558 |
+| 2⁻²² | 4 | 1 | full | 4.5255e-8 | 5.5449e-8 | 0.031770 | 0.041015 |
+| 2⁻¹³ | 4 | 1 | mixed | 0.000042193 | 0.000055148 | 0.058302 | 0.075268 |
+| 1/64 | 8 | 16 | unfitted | 0.0016228 | 0.0022509 | 0.018112 | 0.020537 |
+| 1/64 | 8 | 32 | unfitted | 0.0014063 | 0.0019506 | 0.015695 | 0.017796 |
+| 2⁻²² | 8 | 1 | full | 1.1344e-8 | 1.7333e-8 | 0.0080988 | 0.0091832 |
+
+All 14 unfitted cases agreed with the discrete prediction to within
+1.14e−13 K and 7.63e−13 W/m² at every cell and face. At n = 8 and M = 32,
+the spatial and temporal contributions to flux RMS were 0.013264 and
+0.002431 W/m². Time refinement alone cannot meet the allowance on that
+grid with the same two-point operator. For n = 4, temporal rates for
+both fields rose from 0.907 to 0.994. At M = 32 the apparent spatial
+rates from n = 4 to 8 were 1.77 for temperature RMS and 1.72 for flux RMS.
+
+For the short fitted cases, the relative temperature errors were 11.57%,
+2.79% and 0.686% of the exact change. Apparent flux RMS rates were 1.93
+and 1.97. The mixed case had 36 unfitted and 108 partially fitted
+interior faces. At n = 2 and M = 32 all 12 interior faces switched to
+partial fitting, so the affected rates were suppressed. No case recorded
+a guard cut or limiting. The single serial invocation on a shared host
+took 267.77 s with a peak process working set of 296.83 MiB. Other work
+ran concurrently, so these figures describe this invocation only.
+
+The field varies only in x. Its exact transverse flux is zero, so it
+cannot establish accuracy for varying transverse gradients. A product
+of cosines in all three coordinates would exercise those directions.
+The skewed affine cases above remain separate. Neither study qualifies
+irregular geometry, coupled transport or a full interval.
+
 ### Reduce repeated pressure arithmetic while preserving certified bounds
 
 The [Plan40 pressure route](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/pressure/FINDINGS.md)

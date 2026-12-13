@@ -7,17 +7,17 @@
     {
       "id": "atlas.heat.delivered-accuracy",
       "module": "tectonics/tests/integration/test_heat_accuracy.py",
-      "entry_point": "measurements and HeatAccuracyTests",
-      "purpose": "Compare delivered cell temperatures and oriented integrated face transfers against analytic fields. Check the solver record and JSON report against the interval target, separately from reference uncertainty. Exercise sign, owner order, ID, boundary exclusion and class controls.",
+      "entry_point": "measurements, cosine_convergence_study and HeatAccuracyTests",
+      "purpose": "Compare delivered cell temperatures and oriented integrated face transfers against analytic fields. Check the solver record and JSON report against the interval target, separately from reference uncertainty. Exercise sign, owner order, ID, boundary exclusion and class controls. Compare unfitted cosine fields with finite-step predictions and suppress invalid refinement ratios.",
       "process": "Offline heat comparison",
       "owner": "Atlas tectonics",
       "consumers": ["Heat accuracy reviewers"],
       "classification": "QUALIFICATION_ONLY",
-      "classification_reason": "Manufactured 8- and 64-cell fixtures only.",
+      "classification_reason": "Offline manufactured grids up to 512 cells. An incorrect ordinate, face orientation or operator change can distort a convergence estimate even when balances close.",
       "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123","tectonics/docs/how-it-works/06-physical-integration.md"],
-      "execution": {"stages":["offline comparison","unit tests"],"trigger":"Explicit module invocation for measurements, unittest for controls","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"Python module and unittest"},
-      "on_failure": "Report each discrepancy and exit 1 for missed allowances. Broken controls fail the unit tests.",
-      "affected_by": ["Grid metrics, boundary data, step, correction, public temperature and transfer semantics", "tectonics/src/atlas_tectonics/_private/integration/heat/heat_interval_spec.py", "Measurement JSON and reference uncertainty"],
+      "execution": {"stages":["offline comparison","unit tests"],"trigger":"Explicit module invocation for measurements, --convergence for refinement, optional --fitted-n8 for the third fitted grid, unittest for controls","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"Python module and unittest"},
+      "on_failure": "Report discrepancies and exit 1 for missed or unverified applicable allowances. Short fitted cosine temperature is diagnostic. A discrete mismatch leaves attribution unresolved. Broken controls fail the unit tests.",
+      "affected_by": ["Grid metrics, boundary data, step, correction, public temperature and transfer semantics", "tectonics/src/atlas_tectonics/_private/integration/heat/heat_interval_spec.py", "Measurement JSON, reference uncertainty, step selection, range blend and guard decisions"],
       "evidence": ["tectonics/tests/integration/test_heat_accuracy.py","tectonics/docs/how-it-works/06-physical-integration.md"]
     },
     {
