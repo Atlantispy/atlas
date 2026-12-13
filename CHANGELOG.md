@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev319 - 2026-12-13
+
+### Tectonics
+
+- Correct the P1 port and coding safety guides. Legacy cell means require explicit opt-in. Coupled feedback uses material-resolved trace support (#59). Runtime behaviour is unchanged.
+
 ## 0.1.0.dev318 - 2026-12-13
 
 ### Tectonics

@@ -68,7 +68,7 @@ consumers (the starting family's producer and the D1 balance) use the same code 
 
 | Port | Direction | Support | Owner and timing | Refusal codes |
 | --- | --- | --- | --- | --- |
-| **P1 columns** | I05 → I04 | **Trace support**: the midpoint of every plate-boundary edge, twice (left, then right) | I05; Part A uses authored or starting-family columns, labelled as such. Evaluated at `endpoint_s = start_s`. Amended 4 October 2026: a face of bitwise-equal layer structure gives an `fv-cell-mean` column, flagged per point (D-P2) | `missing value` (absent layer, name or datum); `unresolved column`; `unsupported` (water without an admitted source, `detail = water_source`; a kernel refusal, `detail` = the kernel message; rock lighter than water, `detail = REFUSED_WATER_IN_ROCK_COLUMN`) |
+| **P1 columns** | I05 → I04 | **Trace support**: the midpoint of every plate-boundary edge, twice (left, then right) | I05; Part A uses authored or starting-family columns, labelled as such. Evaluated at `endpoint_s = start_s`. Legacy controls can opt in to an `fv-cell-mean` column for a mixed face with bitwise-equal layer structure, flagged per point (D-P2) | `missing value` (absent layer, name or datum); `unresolved column`; `unsupported` (water without an admitted source, `detail = water_source`; a kernel refusal, `detail` = the kernel message; rock lighter than water, `detail = REFUSED_WATER_IN_ROCK_COLUMN`) |
 | **P2 strength state** | I05 → I04 | I03 cohort pieces per face, keyed by cohort or `history_id` | I05; at `endpoint_s`: the interval start (Part A) or the candidate endpoint `E^k` (coupled route); consumed by I04.3 | `missing value` (an unknown value, or a missing `healing_law_id`); `unsupported` (a healing law other than `atlas.i04-healing-none.v1`) |
 | **P3 rigidity** | declared input → I04, I08 | per declaration (one core) | **selected** by the owner or I08; **carried** with the columns by I05, never manufactured; **consumed** by I04 and I08; static | each `I01_ELASTIC_CORE` §6 refusal, applied in that section's order, maps to `unsupported` with the I01 code in `detail`. These include `REFUSED_UNSUPPORTED_CONTRACT`, `REFUSED_INVALID_COLUMNS`, `REFUSED_CORE_PLACEMENT_ABSENT`, `REFUSED_UNSUPPORTED_CORE`, `REFUSED_INVALID_CORE`, `REFUSED_CORE_OUTSIDE_ROCK`, `REFUSED_ZERO_RIGIDITY_NOT_A_CORE` and `REFUSED_CORE_SOLVER_MISMATCH` |
 | **P4 belt and basal state** | I05 → I04 | — | reserved | `unsupported` |
@@ -253,15 +253,14 @@ trace point whose adjacent face holds several cohort pieces whose material at th
 
 **P1 representation `fv-cell-mean` (amendment of 4 October 2026, coordinator ruling).** For one case only, this
 supersedes "columns are never averaged". I05's `moving_columns` codes it.
-- **Source route.** The primary `tectonics/src` implementation admits this labelled
-  approximation automatically for the equal-structure case. The
-  [composed-r2 successor](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/composed-r2/src/atlas_tectonics/integration_properties.py)
-  instead defaults to exact trace extraction (`allow_cell_mean=False`); its
-  approximation requires explicit `allow_cell_mean=True`. Its published I04
-  feedback uses material-resolved trace support and keeps the exact default;
-  a legacy cell-mean control must opt in explicitly. A default exact-trace
-  refusal must not be described as an automatically averaged column.
-- **When it applies.** A face holding several pieces is admitted when every piece has bitwise-equal layer structure:
+- **Source route.** In the current package, [`moving_columns`](../src/atlas_tectonics/integration/properties.py)
+  defaults to exact trace extraction (`allow_cell_mean=False`). If trace support leaves a mixed face
+  unresolved, the default is to refuse the column. [Coupled feedback](../src/atlas_tectonics/integration/feedback.py)
+  uses `material_trace_support` without opting in to averaging.
+  The pre-#101 primary implementation averaged compatible pieces automatically. The current package follows
+  the [composed-r2 successor](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/composed-r2/src/atlas_tectonics/integration_properties.py)
+  and requires legacy controls to pass `allow_cell_mean=True` explicitly.
+- **When it applies.** With that opt-in, averaging requires every piece on the face to have bitwise-equal layer structure:
   the same material, phase, `rho_ref`, `alpha` and `cp` per sublayer, and identical tuples of sublayer thicknesses
   and depths (not equal within a tolerance).
 - **The column.** Per sublayer, `T` is the caloric inverse of the exact `ΣH_i / Σ(rho t A)_i`, rounded once: the

@@ -1037,15 +1037,13 @@ three parts:
   - the columns that the plate balance reads at plate boundaries;
   - a strength state for each piece.
 
-  A boundary cell holding pieces of different cohorts gives one column only when the pieces share exactly the same
-  layering. The column is then their enthalpy-consistent cell mean, and it is labelled as such. Their histories are never
-  averaged.
+  [Coupled feedback](../../src/atlas_tectonics/integration/feedback.py) uses exact material traces to
+  identify the material on each side of a boundary. If the trace leaves several pieces unresolved,
+  the [property port](../../src/atlas_tectonics/integration/properties.py) refuses the column by default.
 
-  This is the primary package's labelled cell-mean route. The composed runtime's
-  [property port](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/composed-r2/src/atlas_tectonics/integration_properties.py)
-  instead uses exact material traces by default; its older cell mean requires
-  explicit opt-in. The composed feedback caller supplies that trace support.
-  Source selections and their approximation claims must stay distinct.
+  Legacy controls can request a cell mean with `allow_cell_mean=True` only when the pieces have
+  bitwise-equal layer structure. The column is then labelled as an enthalpy-consistent cell mean.
+  The pieces retain their separate histories.
 
   Heating rock makes it lighter and its surface higher, while its reference mass stays exactly the same.
 
@@ -1429,7 +1427,7 @@ every Atlas solver or assert that the final installed runtime is qualified.
   regional work a second time. It is incorrect to say all Atlas dissipation
   heating is missing.
 - **Resolved material traces are the default.** The
-  [property interface](https://github.com/Atlantispy/atlas/blob/8dcff0167877439f8dffefad3b1f86dc7d1d210d/tectonics/optimisation/composed-r2/src/atlas_tectonics/integration_properties.py) defaults to
+  [property interface](../../src/atlas_tectonics/integration/properties.py) defaults to
   `allow_cell_mean=False`; coupled feedback uses positioned material traces.
   The explicitly selected cell-mean test control does not describe the normal
   physical interface.
