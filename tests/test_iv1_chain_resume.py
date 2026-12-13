@@ -1119,6 +1119,68 @@ class ChainRestartTests(unittest.TestCase):
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
         return proc.returncode, json.loads(proc.stdout.strip().splitlines()[-1])
 
+    def test_chain_switch_names_and_capture_arguments(self):
+        from atlas_shared.execution.run_settings import SUPPORTED_VARIABLES
+
+        env = _build_home(self.root / 'switches')
+        cfg = env['config']
+
+        def load():
+            ref = _write_json(self.root / 'switches.json', cfg)
+            with mock.patch.object(iv1_chain, 'CHECK3_READER_SHA', env['check3_sha']):
+                return iv1_chain.load_config(ref['path'], ref['sha256'])
+
+        roots = {'ATLAS_J3_CACHE_ROOT', 'ATLAS_WIDTH_SCAN_CACHE_ROOT',
+                 'ATLAS_RECORD_CODEC_CACHE_ROOT', 'ATLAS_HEAT_SUPPORT_CACHE_ROOT'}
+        cfg['environment'] = dict.fromkeys(roots.union(SUPPORTED_VARIABLES), '1')
+        iv1_chain.check_switches(cfg)
+        cfg['environment'].update(ATLAS_MI_NATVE='off', atlas_mi_native='off',
+                                  ATLAS_RUN_SETTINGS_SHA256='0', NUMBA_NUM_THREADS='2')
+        with self.assertRaises(iv1_chain.ChainStop) as error:
+            iv1_chain.install_checks(load()[0], 'pre')
+        for key in ('ATLAS_MI_NATVE', 'atlas_mi_native', 'ATLAS_RUN_SETTINGS_SHA256', 'NUMBA_NUM_THREADS'):
+            self.assertIn(key, str(error.exception))
+        cfg['environment'] = {iv1_chain.STRICT: '1'}
+        cfg['diagnostic_captures'] = 1
+        with self.assertRaisesRegex(iv1_chain.ChainStop, 'diagnostic_captures must be true or false'):
+            load()
+        for enabled in (None, False):
+            if enabled is None:
+                del cfg['diagnostic_captures']
+            else:
+                cfg['diagnostic_captures'] = enabled
+            config, digest = load()
+            chain = iv1_chain.Chain(config, digest, str(self.root / 'switches.json'))
+            self.assertNotIn('--diagnostic-captures', chain.producer_argv('root', None))
+            self.assertNotIn('--diagnostic-captures', chain.command('reader', 'root'))
+
+        cfg['diagnostic_captures'] = True
+        cfg['environment'].update(NUMBA_DISABLE_JIT='1', NUMBA_CACHE_DIR='selected')
+        rc, out = _run_chain_inprocess(_write_json(self.root / 'capture.json', cfg), env,
+                                       env_override={'NUMBA_CACHE_DIR': 'host', 'NUMBA_NUM_THREADS': '2'})
+        self.assertEqual(rc, 0, out)
+        journal = json.loads(Path(out['journal']).read_bytes())
+        self.assertEqual([s['step'] for s in journal['steps'] if '--diagnostic-captures' in s['argv']],
+                         ['1-root-producer', '5-interval-producer'])
+        self.assertEqual(journal['environment']['NUMBA_DISABLE_JIT'], '1')
+        self.assertEqual(journal['environment']['NUMBA_CACHE_DIR'], 'selected')
+        self.assertNotIn('NUMBA_NUM_THREADS', journal['environment'])
+
+    def test_copied_driver_uses_legacy_target_switch_names(self):
+        driver = shutil.copy(iv1_chain.__file__, self.root)
+        target = self.root / 'native'
+        shared = target / 'atlas_shared'
+        (shared / 'execution').mkdir(parents=True)
+        (shared / '__init__.py').touch()
+        (shared / 'execution' / 'run_settings.py').write_text('_VARIABLES = ()\n', encoding='utf-8')
+        probe = (
+            'import runpy, sys; '
+            'driver = runpy.run_path(sys.argv[1]); '
+            'driver["check_switches"]({"package": {"root": sys.argv[2]}, '
+            '"environment": {"ATLAS_LEGACY": "1", "NUMBA_CACHE_DIR": "cache"}})'
+        )
+        subprocess.run([sys.executable, '-B', '-I', '-c', probe, driver, target], check=True)
+
     def test_same_package_keeps_set_the_config_only_when_asked(self):
         # #91 Slice 2c: an asked-for discard is written as false; omitted keeps leave the template's own settings
         env = _build_home(self.root)
@@ -1830,6 +1892,9 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(rc, 0, out3)
         j3_new = json.loads(Path(out3['journal']).read_bytes())
         self.assertEqual(j3_new['resume']['rerun_from'], '7-interval-finalise')
+        self.assertEqual(j3_new['resume']['brand_rule']['kinds_not_proved'],
+                         ['step-boundary', 'before-seal', 'saving-units unproved'])
+        self.assertIn('not_scientifically_permissible', j3_new)
         self.assertIn('reader-verdict-interval-0001.json', j3_new['resume']['kept']['store'])
         self.assertTrue((env3['home'] / 'resume-aside-1' / 'attempt' / 'reader-interval' / 'reopen-final.json').is_file())
 
@@ -2111,7 +2176,7 @@ class ChainRestartTests(unittest.TestCase):
 
         # 2) Environment mismatch even with package_change -> refuses (STOPPED)!
         cfg_env_doc = copy.deepcopy(json.loads(Path(cfg_src['path']).read_bytes()))
-        cfg_env_doc['environment']['ATLAS_EXTRA'] = 'changed'
+        cfg_env_doc['environment']['ATLAS_EXACT_ARITHMETIC'] = 'python'
         cfg_env = _write_json(self.root / 'cfg_env.json', cfg_env_doc)
         _, rc, out = _stage_and_run_inprocess(
             env, journal_path=j_path, config_ref=cfg_env, earlier_pkg=earlier_pkg,
@@ -2119,6 +2184,17 @@ class ChainRestartTests(unittest.TestCase):
         )
         self.assertEqual(rc, 1)
         self.assertEqual(out['status'], 'STOPPED')
+        self.assertIn('environment', out['stop'])
+
+        with mock.patch.dict(os.environ, NUMBA_DISABLE_JIT='1', NUMBA_CACHE_DIR=str(self.root / 'changed')):
+            child = iv1_chain.child_environment(env['config']['environment'])
+            self.assertNotIn('NUMBA_DISABLE_JIT', child)
+            self.assertEqual(child['NUMBA_CACHE_DIR'], os.environ['NUMBA_CACHE_DIR'])
+            _, rc, out = _stage_and_run_inprocess(
+                env, journal_path=j_path, config_ref=cfg_src, earlier_pkg=earlier_pkg,
+                earliest_step='5-interval-producer',
+            )
+        self.assertEqual(rc, 1)
         self.assertIn('environment', out['stop'])
 
         # 3) PAUSED journal with package_change + interpreter mismatch / post_check_failure -> refuses!

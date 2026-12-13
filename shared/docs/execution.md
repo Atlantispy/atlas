@@ -8,6 +8,8 @@ opt-in profiling. Nothing here imports a domain package.
 
 [`run_settings.py`](../src/atlas_shared/execution/run_settings.py) supplies `load_settings`, `read_settings` (the values with the file's digest), `validate_settings` and `resolve_run_settings` to the runtime dispatcher, `settings_receipt` to the runtime for its record, and `settings_differences` to a reader for its final record. The dispatcher uses these only when given a settings file. The resolver prepares arguments and a child environment in memory. Heavy tickets retain their resource policy. See the [settings format](../../docs/DEVELOPMENT_TOOLS.md#one-settings-file-per-run-atlasrun-settingsv1).
 
+`SUPPORTED_VARIABLES` lists the environment switches recorded by `settings_receipt`, including the J3, width scan, record codec and heat support cache roots. The [IV chain driver](../../tools/runs/iv1_chain.py) reads this list from the selected package. Older settings modules without the list retain upper-case `ATLAS_*` support.
+
 [`budgets.py`](../src/atlas_shared/execution/budgets.py): the byte and work ledger
 
 - `WorkBudget(max_bytes, ...)`: a parent-aware ledger of admitted bytes and work units; `reserve` charges every distinct ancestor once.

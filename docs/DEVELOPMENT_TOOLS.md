@@ -43,7 +43,13 @@ Place the options before the runtime target:
 python -B tools/atlas.py run --settings settings.json --settings-sha256 DIGEST runtime fresh --profile PROFILE --profile-sha256 PIN
 ```
 
-The same options work with `prepared`. The optional digest pins the raw UTF-8 file. Without the settings option the target inherits its normal environment. A chain already has its own settings in the pinned `CHAIN-CONFIG.json`.
+The same options work with `prepared`. The optional digest pins the raw UTF-8 file. Without the settings option the target inherits its normal environment.
+
+For `run chain`, the pinned `CHAIN-CONFIG.json` selects the package, interpreter, profile, producer and reader routes, and stage bookings. Its `environment` maps switch names to strings. Keep `ATLAS_HEAT_WORKERS_STRICT` set to `"1"`. Set the optional top-level boolean `diagnostic_captures` to `true` to request captures from diagnostic producers only.
+
+Before probing the interpreter the driver checks names against the selected package's [`run_settings.SUPPORTED_VARIABLES`](../shared/src/atlas_shared/execution/run_settings.py), available from `atlas-shared` 0.1.44. Older settings modules without this list accept any upper-case `ATLAS_*` name, so a typo may go unnoticed. Both routes accept `NUMBA_DISABLE_JIT` and `NUMBA_CACHE_DIR`.
+
+Chain children use hash seed 0 and refuse undeclared ambient `ATLAS_*` variables. The chain discards ambient `NUMBA_DISABLE_JIT` and inherits `NUMBA_CACHE_DIR` unless overridden. It records both switches when present in the child environment. Changing either affects resume eligibility, including when an older journal lacks a value now in use.
 
 Start with `{"schema":"atlas.run-settings.v1"}`. Omitted or null fields use the defaults. The optional fields are:
 

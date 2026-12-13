@@ -28,9 +28,14 @@ _FIELDS = {*_ENUMS, *_PATHS, "schema", "diagnostic_captures", "heat_workers_stri
            "closed_graph_interval", "plan15_assembly_contract", "caches"}
 _MAX_BYTES = 1 << 20
 DIGEST = "ATLAS_RUN_SETTINGS_SHA256"    # the applied file's SHA-256, set by resolve_run_settings; tools/atlas.py clears it otherwise
-_VARIABLES = (SETTING, *("ATLAS_" + key.upper() for key in (*_ENUMS, *_PATHS, "closed_graph_interval")),
-              "ATLAS_HEAT_WORKERS_STRICT", "ATLAS_DIAGNOSTIC_CAPTURES", "ATLAS_PLAN15_ASSEMBLY_CONTRACT", "ATLAS_PLAN15_ASSEMBLY_CONTRACT_SHA256",
-              *_CACHES.values(), "NUMBA_DISABLE_JIT", "NUMBA_CACHE_DIR")
+SUPPORTED_VARIABLES = (
+    SETTING, *("ATLAS_" + key.upper() for key in (*_ENUMS, *_PATHS, "closed_graph_interval")),
+    "ATLAS_HEAT_WORKERS_STRICT", "ATLAS_DIAGNOSTIC_CAPTURES",
+    "ATLAS_PLAN15_ASSEMBLY_CONTRACT", "ATLAS_PLAN15_ASSEMBLY_CONTRACT_SHA256",
+    *_CACHES.values(), "ATLAS_J3_CACHE_ROOT", "ATLAS_WIDTH_SCAN_CACHE_ROOT",
+    "ATLAS_RECORD_CODEC_CACHE_ROOT", "ATLAS_HEAT_SUPPORT_CACHE_ROOT",
+    "NUMBA_DISABLE_JIT", "NUMBA_CACHE_DIR",
+)
 
 
 def _fail(message):
@@ -147,7 +152,8 @@ def settings_receipt(environ=None):
     settings variable present. The digest is the one the launcher supplied; a runtime started without the launcher
     records whatever it inherited. Observations for the run's record; nothing is validated here."""
     env = os.environ if environ is None else environ
-    return {"sha256": env.get(DIGEST), "environment": {name: env[name] for name in sorted(_VARIABLES) if name in env}}
+    return {"sha256": env.get(DIGEST),
+            "environment": {name: env[name] for name in sorted(SUPPORTED_VARIABLES) if name in env}}
 
 
 def settings_differences(producer, reader):

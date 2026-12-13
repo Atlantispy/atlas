@@ -185,6 +185,28 @@
       ]
     },
     {
+      "id": "atlas.chain.environment-switches",
+      "module": "tools/runs/iv1_chain.py",
+      "purpose": "Refuse unsupported chain switch names using the selected package's vocabulary when available.",
+      "process": "IV chain configuration",
+      "owner": "Chain driver",
+      "consumers": ["chain launch", "restart", "continuation"],
+      "classification": "END_CONSUMER_REQUIRED",
+      "classification_reason": "The pinned chain configuration supplies raw environment names independently of the runtime settings dispatcher.",
+      "entry_point": "iv1_chain.install_checks -> check_switches",
+      "execution": {
+        "stages": ["chain admission"],
+        "trigger": "After package checks and before interpreter probes on each chain launch",
+        "release_state": "ON",
+        "debug_state": "ON",
+        "control": "Allow observer and audited Numba names plus the selected run_settings.SUPPORTED_VARIABLES, or upper-case ATLAS_* for older settings modules without that list"
+      },
+      "on_failure": "Raise ChainStop naming the unsupported switches before launch.",
+      "affected_by": ["chain schema", "selected package", "supported runtime environment variables", "shared_modules"],
+      "evidence": ["tests/test_iv1_chain_resume.py::ChainRestartTests::test_chain_switch_names_and_capture_arguments",
+                   "tests/test_iv1_chain_resume.py::ChainRestartTests::test_copied_driver_uses_legacy_target_switch_names"]
+    },
+    {
       "id": "atlas.runtime.settings-file",
       "module": "shared/src/atlas_shared/execution/run_settings.py, tools/atlas.py",
       "purpose": "Settings JSON, input pin, schema and selected path or contract are usable by the runtime dispatcher.",

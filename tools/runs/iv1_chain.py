@@ -25,8 +25,7 @@ Fast-loop r36 = r33 (ee1224fb) + design interpreter-hash-once-r1 (4e0f2c94; deci
          installed packages' .py files. A copy or disk that does not keep times only loses the saving (N-3).
 
 Fast-loop r33 = r32 (db9e93c8) + requirements 2f05ebed items 4 and 11 (Designer on N-66) and N-65.
-  N-65   the arm's list of saving units is read from atlas_tectonics/_private/integration/geometry/
-         endpoint_factory.py (the one SAVING_UNITS line, unchanged form), not the public store file.
+  N-65   superseded in dev308. The old saving-unit declaration is absent. Outside stops retain an unproved marker.
   item 4 at a pause (PAUSED or STEP_LIMIT_REACHED) the completed-heat folder of an interval producer journaled as
          passed is not a leftover whatever keep_query_leftovers says: it stays in place, is not listed as taken and
          does not brand the pause. A package change still moves it aside (r26 F-5); at any other stop the r24 and
@@ -37,10 +36,7 @@ Fast-loop r32 = r31 (aacfc0bb) + decisions 818 and 821 (design step5-save-as-it-
          (and, through the release, every recorded identity dead). Such a resume on an unchanged package (resume key
          equal) is unbranded only when every kind of save point the arm holds is in OUTSIDE_STOP_PROVED, a table from
          kind to {ticket, arm, revisions}, empty here: a one-line revision enters a kind after its real kill (818, 821).
-         The arm holds step boundaries and before-seal, and the kinds of the saving units its list names
-         (ARM_UNITS in the package tree, read as text at the resume: the one line SAVING_UNITS = ('U-2 1', ...),
-         each 'unit revision', Worker 4's form for M-1). No line, more than one, an unreadable one or an unknown unit:
-         a kind no table holds. The brand and journal name the stop and the kinds not proved; an unbranded resume
+         The brand and journal name the stop and the kinds not proved. An unbranded resume
          journals the stop, the digests and each kind's ticket, arm and unit revisions.
          F-13 (N-20): a saved result (query entries, the completed-heat folder) is listed as taken only when the first
          launch is the interval producer that reads it (the measurement store: step 1, as S-1 already holds); a
@@ -381,7 +377,6 @@ status, output shas, free RAM and cores at launch); install checks before (r13 K
 only between steps; a bounded wait for each launch's start-gate RAM. Standard library only.
 """
 import argparse
-import ast                                               # r32: the arm's list
 import copy
 import ctypes
 import gzip
@@ -445,6 +440,7 @@ FIELDS = {'schema', 'python', 'interpreter', 'package', 'pth', 'delivery', 'entr
 CAPTURE_FAILURE = 'thermal-mesh-failure-01.json.gz'      # JC:406: the joined control's END failure record (run-interval)
 CAPTURE_ERROR = 'issued closure or partition identity differs'          # PRV:151: the provider's own id refusal
 AUDITED = ('ATLAS_', 'RUNQ_', 'OMP_', 'OPENBLAS_', 'MKL_', 'NUMEXPR_', 'PYTHONHASHSEED')  # journaled child environment
+AUDITED_EXACT = ('NUMBA_DISABLE_JIT', 'NUMBA_CACHE_DIR')
 PROBE = ('import json, os, site, sys; u = site.getusersitepackages(); print(json.dumps({'
          '"executable": sys.executable, "prefix": sys.prefix, "base_prefix": sys.base_prefix, "path": sys.path[1:], '
          '"hash_randomization": sys.flags.hash_randomization, "dont_write_bytecode": sys.flags.dont_write_bytecode, '
@@ -945,10 +941,11 @@ def inside(path, root):
 
 
 def child_environment(declared):
-    """Step children: no PYTHON* variable but PYTHONHASHSEED=0 (no -I/-E: the start gate needs hash seed 0), and the
-    ATLAS_* variables exactly as the config declares them (r6: ATLAS_HEAT_WORKERS_STRICT); an undeclared one is refused."""
-    environment = {k: v for k, v in os.environ.items() if not k.upper().startswith('PYTHON')}
-    undeclared = sorted(k for k in environment if k.upper().startswith('ATLAS_') and k.upper() not in declared)
+    """Use hash seed 0 and the declared ATLAS switches. Only a declaration may disable JIT."""
+    environment = {k: v for k, v in os.environ.items()
+                   if not k.upper().startswith('PYTHON') and k.upper() != 'NUMBA_DISABLE_JIT'
+                   and k.upper() not in declared}
+    undeclared = sorted(k for k in environment if k.upper().startswith('ATLAS_'))
     require(not undeclared, f'undeclared ATLAS_* variables in the environment: {undeclared}')
     environment.update(declared)
     environment['PYTHONHASHSEED'] = '0'
@@ -1268,11 +1265,7 @@ def own_line(rows):
 DIAGNOSTIC = 'DIAGNOSTIC_UNCERTIFIED_NO_QUALIFICATION'     # R-1, S-1: as run_fresh_interval's diagnostic_tree reads it
 DRIVER_RELEASE = 'atlas.chain-release.driver.r1'          # R-1 (V-3): a release the driver wrote
 PAUSE_REQUEST, PAUSE_SCHEMA, PAUSED_EXIT = 'PAUSE-REQUEST.json', 'atlas.chain-pause-request.r1', 75  # B-2; 833: not 3
-SAVE_KINDS = ('step-boundary', 'measurements', 'queries', 'mesh-pieces', 'predictor', 'heat-faces', 'before-seal')  # 809
-UNIT_KIND = {'S-1': 'measurements', 'U-3': 'queries', 'M-1': 'mesh-pieces', 'L-1': 'predictor', 'U-2': 'heat-faces'}
 OUTSIDE_STOP_PROVED = {}     # B-1 (818, 821): kind -> {'ticket', 'arm', 'revisions': {unit: revision}}; empty until a real kill
-ARM_UNITS = 'atlas_tectonics/_private/integration/geometry/endpoint_factory.py'  # source of the explicit saving-unit label
-UNITS_LINE = 'SAVING_UNITS = '
 MEASUREMENT_STORE = 'initial-measurements.sqlite'        # S-1: the producer's store (RFI:128)
 _child_hook = [None]                                     # R-1: the chain notes each probe's identity here
 
@@ -1562,6 +1555,18 @@ def carry_scripts(config, folder, save):
     return config
 
 
+def check_switches(config):
+    """Use the selected package's vocabulary. Older targets accepted any upper-case ATLAS_* name."""
+    settings, = shared_modules(config['package']['root'], ('atlas_shared.execution.run_settings',))
+    names = config['environment'].keys() - AUDITED_EXACT
+    supported = getattr(settings, 'SUPPORTED_VARIABLES', None)
+    if supported is None:
+        unsupported = sorted(k for k in names if not k.startswith('ATLAS_') or k != k.upper())
+    else:
+        unsupported = sorted(names.difference(supported, OBSERVERS))
+    require(not unsupported, f'unsupported environment switch(es): {unsupported}')
+
+
 def install_checks(config, when, earlier=None):
     """Pre- and post-run checks of the pinned layout (TC condition 3; pre-review a-c; RT-1; L1-L3).
 
@@ -1573,6 +1578,7 @@ def install_checks(config, when, earlier=None):
     old = earlier.get('pre_checks') if type(earlier) is dict else None
     earlier_pth = member(old, 'interpreter', 'pth_sha256')      # a first run calls interpreter_checks as before
     package, pins = package_checks(config), None
+    check_switches(config)
     interpreter = interpreter_checks(config) if earlier_pth is None else interpreter_checks(config, earlier_pth)
     if 'pth_substitution' in config:
         require(is_sha(interpreter.get('earlier_pth_tree_sha256')) and
@@ -2511,22 +2517,8 @@ class Chain:
         return 'outside' if status in ('RUNNING', 'INTERRUPTED') else 'other'
 
     def arm_kinds(self):
-        """B-1 (818, N-17): [kind, unit, revision] for each kind the arm holds. Every arm holds step boundaries and
-        before-seal; its list (ARM_UNITS in the package tree) names its saving units. No list, an unreadable one or a
-        unit the driver does not know: an entry no table holds, so the resume is branded."""
-        held = [['step-boundary', None, None], ['before-seal', None, None]]
-        try:                                                     # Worker 4's form: one line, each 'unit revision'
-            text = (Path(self.config['package']['root'])/ARM_UNITS).read_text(encoding='utf-8')
-            lines = [line for line in text.splitlines() if line.startswith(UNITS_LINE)]
-            require(len(lines) == 1, f'{len(lines)} {UNITS_LINE.strip()} lines')
-            listed = ast.literal_eval(lines[0][len(UNITS_LINE):])
-            require(type(listed) is tuple and all(type(item) is str for item in listed), 'not a tuple of strings')
-            for item in listed:
-                unit, revision = item.split(' ')
-                held.append([UNIT_KIND.get(unit, f'unknown unit {unit}'), unit, revision])
-        except (OSError, ValueError, SyntaxError, ChainStop) as error:
-            held.append([f'no readable saving-units list ({type(error).__name__})', None, None])
-        return held
+        """Proof for the two boundaries alone cannot qualify the arm's saving units."""
+        return [['step-boundary', None, None], ['before-seal', None, None], ['saving-units unproved', None, None]]
 
     def kind_proved(self, held):
         """B-1 (818, 821): in the table, and for a unit at the revision its real kill passed on."""
@@ -3806,7 +3798,8 @@ class Chain:
             else:
                 require(profile_tool is None, '--profile-tool needs --run-profile tree')
             self.env = child_environment(self.config['environment'])
-            self.journal['environment'] = {k: v for k, v in sorted(self.env.items()) if k.upper().startswith(AUDITED)}
+            self.journal['environment'] = {k: v for k, v in sorted(self.env.items())
+                                           if k.upper().startswith(AUDITED) or k.upper() in AUDITED_EXACT}
             adopted_parent = self.config.get('adopted_interval_one_sha256')
             if adopted_parent is not None:
                 require(diagnostic_profile(self.profile), 'an adopted Interval 1 start needs a diagnostic profile')
@@ -4118,7 +4111,7 @@ def load_config(path, pin):
     config, digest = read_json(path, pin)
     shape(config, FIELDS | ({'overlap', 'keep_query_leftovers', 'stop_after', 'intervals', 'open_proofs',
                              'takes_resumed_measurements', 'adopted_interval_one_sha256', 'save_root',
-                             'pth_substitution'} & set(config)),
+                             'pth_substitution', 'diagnostic_captures'} & set(config)),
           'the configuration')                                       # o4, MSS, r20, r21: optional
     require(config['schema'] == CONFIG_SCHEMA, f'configuration schema is not {CONFIG_SCHEMA}')
     require(type(config.get('save_root', '')) is str and ('save_root' not in config or Path(config['save_root']).is_absolute()),
@@ -4170,9 +4163,8 @@ def load_config(path, pin):
                 all(type(a) is str for a in check['args']) and '--out' not in check['args'],
                 'layout_check needs a python and string args (the chain adds --out)')
     environment = config['environment']
-    require(type(environment) is dict and all(type(k) is str and k.startswith('ATLAS_') and k == k.upper() and
-                                              type(v) is str for k, v in environment.items()),
-            'environment must map upper-case ATLAS_* names to strings')
+    require(type(environment) is dict and all(type(v) is str for v in environment.values()),
+            'environment must map switch names to strings')
     require(environment.get(STRICT) == '1', f'environment must declare {STRICT}=1: IV1 needs strict heat workers')
     pool = shape(config['heat_pool'], {'member', 'sha256'}, 'heat_pool')
     member = pool['member']

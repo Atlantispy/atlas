@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev308 - 2026-12-13
+
+### Tools
+
+- Check chain environment switch names against the selected package's list, introduced in `atlas-shared` 0.1.44 (#70). Older packages retain upper-case `ATLAS_*` support.
+- Include the J3, width scan, record codec and heat support cache roots in the settings receipt.
+- Accept the optional `diagnostic_captures` boolean and pass the flag to producers only.
+- Ignore ambient `NUMBA_DISABLE_JIT`, inherit the cache directory unless overridden and include both effective Numba settings in resume comparisons.
+- Keep saving units marked unproved after an outside stop without searching the package source for a retired declaration.
+
 ## 0.1.0.dev307 - 2026-12-12
 
 ### Tools
