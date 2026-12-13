@@ -480,6 +480,7 @@ def _jet_mul(a, b):
 
 
 def _jet_reciprocal(a):
+    """Require zero outside a[0]. Independent wall rays keep _sqrt positive and wedge knots fix the sign for c != 0."""
     if _jet_is_constant(a) and a[0][0] != 0:
         return _jet_constant(1 / a[0][0])
     return _rounded(_divide(_ONE, a[0]))

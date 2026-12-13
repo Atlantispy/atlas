@@ -3,6 +3,10 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev314 - 2026-12-13
+
+- Document why the radius and edge intervals passed to both pressure jet reciprocals exclude zero (#117). The arithmetic is unchanged.
+
 ## 0.1.0.dev313 - 2026-12-13
 
 - Clarify which Phase A roadmap labels are historical and link the decisions on repository layout, command-line tools and development practices (#38).
