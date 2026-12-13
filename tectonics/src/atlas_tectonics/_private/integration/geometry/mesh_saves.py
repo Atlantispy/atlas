@@ -15,7 +15,8 @@ import hashlib
 import json
 import os
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from atlas_shared.execution import process_meter as METER
@@ -26,6 +27,17 @@ from atlas_tectonics._private.integration.heat import functionals_parallel as FP
 from atlas_tectonics._private.integration.heat import issuer_resources as JSON
 
 SCHEMA = 'atlas.private.differential-mesh-save.r1'
+_RUN: ContextVar[dict | None] = ContextVar('atlas_mesh_save_run', default=None)
+
+
+@contextmanager
+def capture(record):
+    """Attach events to this workload's next normal receipt write, including on failure."""
+    token = _RUN.set(record)
+    try:
+        yield
+    finally:
+        _RUN.reset(token)
 
 
 def open_save(funding, bounds, support_ids, *, endpoint, closed_graph, options, compact):
@@ -40,7 +52,7 @@ order the builder records them, asked only when a folder is set. A compact build
                 # Typed: the string '1' is not the integer 1, so a warm save never admits what a cold build refuses.
                 options={key: [type(value).__name__, str(value)] for key, value in sorted(options.items())})
     key = hashlib.sha256(json.dumps(name, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
-    return MeshSave(Path(folder), key)
+    return MeshSave(Path(folder), key, endpoint=endpoint, compact=compact)
 
 
 def encoded_record(record):
@@ -66,9 +78,20 @@ def restored_record(data, support_table, budget):
 
 
 class MeshSave:
-    def __init__(self, folder, key):
+    def __init__(self, folder, key, *, endpoint, compact):
         self.folder, self.key = folder, key
+        self.endpoint, self.compact = endpoint, compact
         self.path = folder/f'{key}.mesh-{SCHEMA.rsplit(".", 1)[1]}.json'
+
+    def _record(self, status, **details):
+        record = _RUN.get()
+        if record is not None:
+            record.setdefault('mesh_saves', []).append(dict(
+                endpoint=self.endpoint, compact=self.compact, key=self.key, status=status, **details))
+
+    def note_restored(self, size):
+        """Only the consumer knows when the saved bytes have become a usable mesh."""
+        self._record('restored', bytes=size)
 
     def take(self, budget):
         """The saved record's bytes, or None when there is none. A committed file that cannot be read or booked, or
@@ -97,8 +120,11 @@ goes on without the save."""
             SP.plain_path(self.folder, directory=True)
             SP.atomic_write(self.path, data, encoding=None)
         except (OSError, SP.SavePointRefused) as error:
+            self._record('not saved', error=type(error).__name__)
             print(json.dumps(dict(stage='differential mesh save', saved=False,
                                   error=f'{type(error).__name__}: {error}')), flush=True)
             return
         cost.add(len(data), began)
-        print(json.dumps(dict(stage='differential mesh save', saved=True, **cost.record())), flush=True)
+        written = cost.record()
+        self._record('saved', bytes=written['written_bytes'], write_seconds=written['write_seconds'])
+        print(json.dumps(dict(stage='differential mesh save', saved=True, **written)), flush=True)

@@ -29,14 +29,28 @@ def _build(width=Q(9, 25), endpoint='end', budget=None, **options):
 
 class MeshSaves(unittest.TestCase):
     def test_a_saved_mesh_is_taken_and_another_build_is_not(self):
+        from atlas_tectonics._private.integration import run_prepared_restart as RUN
+        from atlas_tectonics._private.integration.geometry import endpoint_factory
         built = _build()
+        cold, warm = {}, {}
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {FP.FACES_VARIABLE: folder}):
-            self.assertEqual(_build(), built)                                   # built and saved
+            with RUN.mesh_save_capture(cold):
+                with mock.patch.object(endpoint_factory, 'claim'), mock.patch.object(endpoint_factory, 'release'), \
+                        mock.patch.object(H, '_build_differential_mesh'), mock.patch.object(MS, 'open_save') as opened:
+                    _build(end_geometry_provider=object())
+                    opened.assert_not_called()
+                self.assertNotIn('mesh_saves', cold)
+                self.assertEqual(_build(), built)
+                with MS.capture(warm), mock.patch.object(H, '_build_differential_mesh', side_effect=AssertionError('rebuilt')):
+                    self.assertEqual(_build(), built)
             self.assertEqual(len(list(Path(folder).iterdir())), 1)
-            with mock.patch.object(H, '_build_differential_mesh', side_effect=AssertionError('rebuilt')):
-                self.assertEqual(_build(), built)                               # taken, not rebuilt
             self.assertNotEqual(_build(Q(1, 2)), built)                          # another width: built and saved
             self.assertEqual(len(list(Path(folder).iterdir())), 2)
+            saved, = cold['mesh_saves']
+            self.assertEqual((saved['status'], saved['bytes']), ('saved', len(built)))
+            self.assertGreaterEqual(saved['write_seconds'], 0)
+            self.assertEqual(warm['mesh_saves'], [dict(endpoint='end', compact=False, key=saved['key'],
+                                                      status='restored', bytes=len(built))])
 
     def test_the_start_route_is_saved_and_taken(self):
         built = _build(endpoint='start')
@@ -82,10 +96,13 @@ class MeshSaves(unittest.TestCase):
                                            endpoint='end', closed_graph=None, options={}, compact=False))
 
     def test_a_disk_error_is_reported_and_the_run_goes_on(self):
+        record = {}
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {FP.FACES_VARIABLE: folder}), \
-                mock.patch.object(MS.SP, 'atomic_write', side_effect=OSError('disk full')):
+                mock.patch.object(MS.SP, 'atomic_write', side_effect=OSError('disk full')), MS.capture(record):
             self.assertTrue(_build())
             self.assertEqual(list(Path(folder).iterdir()), [])
+            event, = record['mesh_saves']
+            self.assertEqual((event['status'], event['error']), ('not saved', 'OSError'))
 
     def test_under_a_meter_the_read_is_one_step(self):
         from atlas_shared.execution import process_meter as METER
@@ -140,8 +157,10 @@ class CompactMeshSaves(unittest.TestCase):
                        max_witness_refinements=1)
         native = H.build_differential_mesh(funding, bounds, (support,), **options).record()
         scope = create_retained_scope(budget, process_epoch='mesh-save-test')
+        record, failed = {}, {}
         try:
-            with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {FP.FACES_VARIABLE: folder}):
+            with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {FP.FACES_VARIABLE: folder}), \
+                    MS.capture(record):
                 built = H.build_differential_mesh(funding, bounds, (support,), compact_context={'scope': scope},
                                                   **options)
                 self.assertEqual(len(list(Path(folder).iterdir())), 1)
@@ -154,9 +173,14 @@ class CompactMeshSaves(unittest.TestCase):
                 del exported, taken, built
                 saved, = Path(folder).iterdir()
                 saved.write_bytes(b'not json')                                  # the compact record is parsed
-                with self.assertRaises(ValueError), \
+                with self.assertRaises(ValueError), MS.capture(failed), \
                         mock.patch.object(H, '_build_differential_mesh', side_effect=AssertionError('rebuilt')):
                     H.build_differential_mesh(funding, bounds, (support,), compact_context={'scope': scope}, **options)
+                self.assertNotIn('mesh_saves', failed)
+                write, restore = record['mesh_saves']
+                self.assertEqual((write['status'], restore['status']), ('saved', 'restored'))
+                self.assertTrue(restore['compact'])
+                self.assertEqual(restore['bytes'], write['bytes'])
         finally:
             gc.collect()
             scope.close()

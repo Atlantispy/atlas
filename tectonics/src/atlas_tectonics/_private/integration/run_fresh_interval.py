@@ -1554,7 +1554,7 @@ def _workload(profile, *, mode, stop_before_advance=False, seed=None, start_gate
     try:
         guard = G.ContinuationGuard(output, record, save, **SG.child_limits(start_gate))
         record_stages = 'stages' in run_profile
-        with profiling.collect(guard, output.parent, enabled=record_stages, record=record,
+        with RUN.mesh_save_capture(record), profiling.collect(guard, output.parent, enabled=record_stages, record=record,
                             metadata={'profile_sha256': profile.sha256, 'mode': mode}):
             budget = run_fresh_interval(profile, sources=sources, guard=guard, record=record, save=save, mode=mode,
                                         stop_before_advance=stop_before_advance, seed=seed,

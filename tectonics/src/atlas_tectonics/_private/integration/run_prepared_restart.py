@@ -748,6 +748,9 @@ class QueryStages:
         self._safely(step)
 
 
+CHECKPOINT_FAMILIES = ('walls', 'trace', 'psup')
+
+
 @contextmanager
 def completed_queries(owner_type, directory, *, declared, arguments, execution, budget, cancel, limits, record,
                       save, query_stages=None, routine_poll=None, include_interfaces=False):
@@ -783,6 +786,10 @@ def completed_queries(owner_type, directory, *, declared, arguments, execution, 
             finally:
                 if query_stages is not None:
                     query_stages.closed(owner)
+                family_stats = getattr(owner, 'family_stats', None)
+                families = ({name: stats for name in CHECKPOINT_FAMILIES
+                             if (stats := family_stats(name)) is not None}
+                            if family_stats is not None else None)
                 record['completed_queries'] = {
                     'directory': str(directory), 'store': declared, 'arguments': arguments,
                     'hits': owner.hits, 'misses': owner.misses, 'written': owner.written,
@@ -795,10 +802,18 @@ def completed_queries(owner_type, directory, *, declared, arguments, execution, 
                     'entries_at_open': getattr(owner, 'entries_at_open', None),
                     'enclosure': getattr(owner, 'enclosure', None),
                     'solution': getattr(owner, 'solution', None),
+                    'families': families,
+                    'pressure': getattr(owner, 'pressure', None),
+                    'transport': getattr(owner, 'transport', None),
                     **({'interfaces': getattr(owner, 'interfaces', None)} if include_interfaces else {}),
                     'flush': 'flushed before recording' if flush is not None else 'serial store holds none',
                     'scope': 'validated completed queries only; strict current execution binding'}
                 save()
+
+
+def mesh_save_capture(record):
+    from atlas_tectonics._private.integration.geometry import mesh_saves
+    return mesh_saves.capture(record)
 
 
 def run_prepared_restart(profile, *, sources, guard, record, save, stop_before_advance=False, start_gate=None,
@@ -1085,7 +1100,7 @@ def _workload(profile, *, stop_before_advance=False, start_gate=None, run_profil
     try:
         guard = G.ContinuationGuard(output, record, save, **SG.guardian_limits(child))
         record_stages = 'stages' in run_profile
-        with profiling.collect(guard, output.parent, enabled=record_stages, record=record,
+        with mesh_save_capture(record), profiling.collect(guard, output.parent, enabled=record_stages, record=record,
                             metadata=dict(profile_sha256=profile.sha256)):
             budget = run_prepared_restart(profile, sources=sources, guard=guard, record=record, save=save,
                                           stop_before_advance=stop_before_advance, start_gate=start_gate,
