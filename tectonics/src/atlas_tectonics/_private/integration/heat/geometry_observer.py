@@ -95,9 +95,8 @@ class _Observer:
 def observe(guard, stages, ticks, *, joined, geometry):
     """Observe stages, releasing only our tool inside the explicit ALE seam.
 
-    ``joined`` must be the actual module that owns _advance_current_interval,
-    including a private derivative when one is used. A separately imported
-    public fixture has a different ContextVar and cannot scope that derivative.
+    Pass the same joined control used for the advance. Each entry module
+    binds its own ALE observation scope to the shared implementation.
     """
     observer = _Observer(guard, stages, ticks, geometry)
     observer.install()

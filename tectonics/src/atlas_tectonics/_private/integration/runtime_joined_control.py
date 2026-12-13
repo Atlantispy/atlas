@@ -15,6 +15,7 @@ import json
 import os
 
 import numpy as np
+import atlas_tectonics._private.integration.heat.indexed_runtime as INDEXED_REOPEN
 
 from atlas_tectonics._fixtures.tests.i04_differential_modes import ORIGINAL_CONTROL
 from atlas_tectonics._private.integration.coupling.initial_pressure_force import trace_moment_width
@@ -38,22 +39,76 @@ from atlas_tectonics.integration.heat.mimetic_heat import _q
 
 from atlas_tectonics.integration.geometry.native_projection import project_native_faces, choose_native_directed_volumes
 
-_ALE_COMPUTE_CONTEXT = ContextVar('joined_ale_compute_context', default=None)
+# Separate observer scopes for migrated and fresh intervals, including fresh successors.
+_ALE_COMPUTE_CONTEXT = (ContextVar('prepared_ale_compute_context', default=None),
+                        ContextVar('fresh_ale_compute_context', default=None))
+
+def _write_overlap_witness(target, budget, graph_id, partition_id, plane, first, second, shared):
+    """Bounded optional write at the failure site; no payload survives this call."""
+    from atlas_tectonics.integration.coupling.exterior_mesh import _enc
+    def small(value):
+        return value if isinstance(value, str) and len(value) <= 256 else None
+    def identity(item):
+        key, sign, ring, ring_index, metadata = item
+        support = metadata.get('physical_support')
+        support = support if isinstance(support, dict) else {}
+        return dict(key=small(key), sign=sign, plane_entry_index=ring_index,
+                    source=dict(kind=small(metadata.get('kind')),
+                        logical_cell_id=small(metadata.get('logical_cell_id')),
+                        physical_cell_id=small(metadata.get('physical_cell_id')),
+                        differential_support_id=small(support.get('differential_support_id')),
+                        support_logical_cell_id=small(support.get('logical_cell_id')),
+                        voxel_id=small(support.get('voxel_id'))))
+    rings = (first[2], second[2], shared)
+    counts = [len(ring) for ring in rings]
+    detail_ok = all(n <= 64 for n in counts)
+    if detail_ok:
+        for values in (plane, *(point for ring in rings for point in ring)):
+            if any(max(q.numerator.bit_length(), q.denominator.bit_length()) > 2048 for q in values):
+                detail_ok = False
+                break
+    with budget.try_reserve(4*1024*1024, category='thermal-overlap-witness') as admitted:
+        if not admitted:
+            raise ValueError('optional overlap witness reservation declined: '+repr(
+                (small(first[0]), first[1], small(second[0]), second[1], first[4] is second[4])))
+        payload = dict(schema='atlas.diagnostic.thermal-overlap-witness.v1', graph_id=graph_id,
+            partition_id=partition_id, first=identity(first), second=identity(second),
+            same_key=first[0] == second[0], same_sign=first[1] == second[1],
+            same_candidate=first[4] is second[4],
+            ring_counts=counts, detail_status='COMPLETE' if detail_ok else 'DECLINED_SIZE')
+        if detail_ok:
+            payload.update(plane=list(map(_enc, plane)),
+                first_projected=[list(map(_enc, q)) for q in rings[0]],
+                second_projected=[list(map(_enc, q)) for q in rings[1]],
+                intersection=[list(map(_enc, q)) for q in rings[2]])
+        encoded = json.dumps(payload, sort_keys=True, separators=(',', ':'), allow_nan=False)
+        if len(encoded) > 1024*1024:
+            raise ValueError('overlap witness encoded size exceeds bound')
+        created = False
+        try:
+            stream = Path(target).open('x', encoding='utf8', newline='\n')
+            created = True
+            with stream:
+                stream.write(encoded)
+        except BaseException:
+            if created:
+                Path(target).unlink(missing_ok=True)
+            raise
 
 @contextmanager
-def ale_compute_context(factory):
+def ale_compute_context(_fresh_mode, /, factory):
     """Explicit diagnostic scope around the original ALE call only.
 
     A benchmark may temporarily release its own observation tools while the
     ordinary issuer runs. The caller owns cancellation, resource observation,
-    restoration and capture. No context is installed by default; nesting is
-    refused. This test-only seam changes no physical argument or policy.
+    restoration and capture. No context is installed by default.
+    The previous scope is restored on exit.
     """
-    token = _ALE_COMPUTE_CONTEXT.set(factory)
+    token = _ALE_COMPUTE_CONTEXT[_fresh_mode].set(factory)
     try:
         yield
     finally:
-        _ALE_COMPUTE_CONTEXT.reset(token)
+        _ALE_COMPUTE_CONTEXT[_fresh_mode].reset(token)
 
 def stream_allowance(partition, interval, native_cells, *, force_control=ORIGINAL_CONTROL):
     """Existing relative stream factor, declared before integrating streams.
@@ -155,12 +210,16 @@ def _report_interface_parallel(folder, number, previous, error=None):
             except Exception:
                 pass
 
-def _advance_current_interval(test, case, workflow, *, current, parent, owner, driver,
+def _advance_current_interval(_fresh_mode, /, test, case, workflow, *, current, parent, owner, driver,
                               pressure, datum, network, prior_interval=None, force_control=ORIGINAL_CONTROL,
                               predictor=None, orientation_max_leaves=64,
                               native_directed_max_leaves=None, native_mask_max_leaves=None,
                               ale_max_leaves=None, final_trace_max_leaves=64,
-                              thermal_max_leaves=64, thermal_witness_refinements=8, ale_parallel=None):
+                              thermal_max_leaves=64, thermal_witness_refinements=8, ale_parallel=None,
+                              heat_execution=None, absolute_heat_residual_target=None, cancel=None,
+                              before_advance=None, completed_observer=None, max_partition_components=8192,
+                              endpoint_checkpoints=None, end_geometry_provider_factory=None,
+                              end_mesh_scope=nullcontext):
     """One proposal/publication from the actual head; no initial-state fallback.
 
     The helper's local proposal, iteration and mesh leave scope before a second
@@ -170,6 +229,11 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
     ``ale_parallel`` is the enclosure's InterfaceParallelPolicy; None takes it
     from the launch environment. It schedules exact interface queries only.
     """
+    if type(max_partition_components) is not int or max_partition_components < 1:
+        raise ValueError('max_partition_components must be an explicit positive integer work ceiling')
+    for callback in (cancel, before_advance, completed_observer):
+        if callback is not None and not callable(callback):
+            raise TypeError('Optional driver callbacks must be callable')
     # Refused before any expensive work, like the ceilings below.
     ale_parallel = _interface_parallel_policy(ale_parallel)
     if native_directed_max_leaves is None:
@@ -197,11 +261,14 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
         minimum_capacity = min(Q(float(v)) for v in capacities.flat)
     test.assertEqual(state.result_id, before_head['state_id'])
     test.assertEqual(spatial_state.state_id, before_head['exterior_state_id'])
+    from atlas_tectonics._private.integration.continuation_transfer import parent_geometry_transfer
     with PreparedDifferentialIteration(sphere, network, current, parent, funding,
             collar, state, owner, spatial_state, driver, pressure, datum,
             supplies=case['supplies'], sinks=case['sinks'], prior_interval=prior_interval, max_attempts=4,
-            max_orientation_leaves=orientation_max_leaves, max_partition_components=8192,
-            heat_source='test:no extra heat; native mechanical source booked once', budget=budget) as iteration, \
+            max_orientation_leaves=orientation_max_leaves, max_partition_components=max_partition_components,
+            endpoint_checkpoints=endpoint_checkpoints,
+            heat_source='test:no extra heat; native mechanical source booked once', budget=budget,
+            _runtime_transfer=parent_geometry_transfer(workflow, parent)) as iteration, \
             ExitStack() as predictors:
         try:
             proposal = iteration.propose()
@@ -292,13 +359,14 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
         print('ACTUAL_DIFFERENTIAL_PROPOSAL', json.dumps(progress, sort_keys=True), flush=True)
         scheduled = PS.last_decision()
         try:
-            compute_context = _ALE_COMPUTE_CONTEXT.get()
+            compute_context = _ALE_COMPUTE_CONTEXT[_fresh_mode].get()
             with nullcontext() if compute_context is None else compute_context():
                 bounds = G.enclose_differential_ale(partition, interval, funding, collar, source,
                     native_measures=measured, native_projection=projection, native_directed_volumes=directed,
                     finite_stock_state=finite, max_volume_error_m3=volume_error,
                     max_stream_error_m3=width, max_leaves=ale_leaf_limit,
-                    max_native_mask_leaves=native_mask_leaf_limit, budget=budget, parallel=ale_parallel)
+                    max_native_mask_leaves=native_mask_leaf_limit, budget=budget, parallel=ale_parallel,
+                    _endpoint_checkpoints=endpoint_checkpoints)
         except Exception as error:
             _report_interface_parallel(folder, before_head['intervals']+1, scheduled, error)
             # Geometry owns these bounded operands. Capture BOTH resource
@@ -333,13 +401,19 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
         TIMING.checkpoint('geometry-end-bounds-enclosed')
         original_trace = driver._lift._trace
         try:
-            with T.PreparedDifferentialTrace(original_trace._native, case['volume_map'], interval,
-                    V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget), network=network, plate_ids=original_trace._plate_ids,
-                    endpoint=None, open_side='z0', max_moment_width=trace_moment_width(case['native']),
-                    max_volume_width=width, max_leaves=final_trace_max_leaves,
-                    component_partition=partition, budget=budget) as final_trace:
-                solution = iteration.certify(proposal, final_trace, bounds,
-                    max_l2_error_squared=10000, max_work_error=10000)
+            def certify():
+                with T.PreparedDifferentialTrace(original_trace._native, case['volume_map'], interval,
+                        V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget), network=network, plate_ids=original_trace._plate_ids,
+                        endpoint=None, open_side='z0', max_moment_width=trace_moment_width(case['native']),
+                        max_volume_width=width, max_leaves=final_trace_max_leaves,
+                        component_partition=partition, budget=budget,
+                        endpoint_checkpoints=endpoint_checkpoints) as final_trace:
+                    solution = iteration.certify(proposal, final_trace, bounds,
+                        max_l2_error_squared=10000, max_work_error=10000)
+                return solution
+            solution = iteration.saved_certify(endpoint_checkpoints, proposal, bounds, [
+                str(final_trace_max_leaves), str(width), str(trace_moment_width(case['native'])),
+                list(case.get('radial_layer', (10, 0, 3))), 10000, 10000], certify)
         except Exception as error:
             # Failure-only replay operands of the final-rate trace and of the
             # exact carried-volume closure: an unmet plate or component moment
@@ -364,11 +438,30 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
         TIMING.checkpoint('geometry-final-trace-and-closure-certified')
         # The exact closure names the components that carry material: those
         # are the thermal cells, as the heat solve requires.
+        if _fresh_mode:
+            from atlas_tectonics.integration.coupling import exterior_mesh as _OVERLAP
+            witness_target = None if not folder else Path(folder)/('thermal-overlap-witness-%02d.json' % (before_head['intervals']+1))
+            witness_owner = None if witness_target is None else lambda plane, first, second, shared: _write_overlap_witness(
+                witness_target, budget, solution.graph.geometry_id, partition.partition_id, plane, first, second, shared)
+            witness_token = _OVERLAP._OVERLAP_OWNER.set(witness_owner)
         try:
-            mesh = H.build_differential_mesh(funding, bounds, partition.supports, endpoint='end',
-                max_geometry_volume_error_m3=volume_error, max_leaves=thermal_max_leaves,
-                max_witness_refinements=thermal_witness_refinements,
-                closed_graph=solution.graph, budget=budget, max_thermal_span_m=case.get('max_thermal_span_m'))
+            if _fresh_mode:
+                import atlas_tectonics._private.integration.geometry.publish_mesh_patch as _PUBLISH_MESH
+                with end_mesh_scope():
+                    mesh = H.build_differential_mesh(funding, bounds, partition.supports, endpoint='end',
+                        max_geometry_volume_error_m3=volume_error, max_leaves=thermal_max_leaves,
+                        max_witness_refinements=thermal_witness_refinements,
+                        closed_graph=solution.graph, budget=budget, max_thermal_span_m=case.get('max_thermal_span_m'),
+                        **({} if end_geometry_provider_factory is None else {'end_geometry_provider':
+                            end_geometry_provider_factory(interval=interval, partition=partition,
+                                funding=funding, bounds=bounds, closed_graph=solution.graph, budget=budget)}),
+                        _endpoint_checkpoints=endpoint_checkpoints,
+                        **_PUBLISH_MESH.mesh_options(workflow, partition, parallel=ale_parallel))
+            else:
+                mesh = H.build_differential_mesh(funding, bounds, partition.supports, endpoint='end',
+                    max_geometry_volume_error_m3=volume_error, max_leaves=thermal_max_leaves,
+                    max_witness_refinements=thermal_witness_refinements,
+                    closed_graph=solution.graph, budget=budget, max_thermal_span_m=case.get('max_thermal_span_m'))
         except Exception as error:
             # Failure-only replay operands of the end thermal mesh: the exact
             # closure whose booked volumes name the thermal cells. Nothing is
@@ -379,14 +472,23 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
                     target = Path(folder)/('thermal-mesh-failure-%02d.json.gz' % (before_head['intervals']+1))
                     _retain_failure(target, budget, len(solution.graph._json),
                         category='test-thermal-mesh-failure-encode',
-                        error=str(error), closed_graph=solution.graph.record)
+                        error=str(error), closed_graph=solution.graph.record,
+                        **({'overlap_witness_notes': getattr(error, '__notes__', [])} if _fresh_mode else {}))
                     print('Thermal mesh replay retained:', target.name, flush=True)
                 except Exception as capture_error:
                     error.add_note('Thermal mesh replay capture failed: %s: %s' %
                                    (type(capture_error).__name__, capture_error))
             raise
-        boundary = {name: ('power', 0.) for name in mesh.record()['required_thermal_boundary_faces']}
-        TIMING.checkpoint('geometry-end-thermal-mesh-built')    # after the line above: a source-text patch is anchored on it
+        finally:
+            if _fresh_mode:
+                _OVERLAP._OVERLAP_OWNER.reset(witness_token)
+        if _fresh_mode:
+            _PUBLISH_MESH.note_end_mesh(partition, mesh, budget)
+            boundary = {name: ('power', 0.) for name in
+                        _PUBLISH_MESH.required_boundary_faces(mesh)}
+        else:
+            boundary = {name: ('power', 0.) for name in mesh.record()['required_thermal_boundary_faces']}
+        TIMING.checkpoint('geometry-end-thermal-mesh-built')
         # This owner funds finite stocks, so the caller declares the finite
         # exchanges explicitly: exactly the selection of the exact closure it
         # hands over, which may be empty. Nothing is added or left out here.
@@ -396,47 +498,69 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
             exchanges = list(exchanges)
         arguments = dict(differential_interval=interval, differential_partition=partition,
             differential_solution=solution, heat_boundary=boundary, finite_exchanges=exchanges)
+        if heat_execution is not None or absolute_heat_residual_target is not None:
+            arguments.update(heat_execution=heat_execution,
+                             absolute_heat_residual_target=absolute_heat_residual_target)
         with test.assertRaises(CancelledError):
             workflow.advance_spatial(source, bounds, mesh, cancel=lambda: True, **arguments)
+        if before_advance is not None:
+            before_advance(source, bounds, mesh, solution)
         try:
-            accepted = workflow.advance_spatial(source, bounds, mesh, **arguments)
+            accepted = workflow.advance_spatial(source, bounds, mesh, cancel=cancel,
+                                                endpoint_checkpoints=endpoint_checkpoints, **arguments)
         except Exception as error:
-            # Failure-only replay operands of the joint transport and heat:
-            # the closed graph, the thermal mesh and, when it can be repeated,
-            # the transport result. Nothing is repaired or admitted from them.
-            # The refusal text is taken before the transport is repeated, and
-            # the repeat runs before the encoding is reserved. A repeat that
-            # refuses is recorded in the capture; a capture that fails is a
-            # note on this refusal, never its replacement.
+            # Retain existing graph and mesh only. The original exception
+            # and traceback survive; transport is never repeated here.
             if folder:
                 try:
                     target = Path(folder)/('joint-advance-failure-%02d.json.gz' % (before_head['intervals']+1))
-                    parts = dict(error=str(error), closed_graph=solution.graph.record, thermal_mesh=mesh.record)
-                    size = len(solution.graph._json)+len(mesh._json)
-                    try:
-                        repeated = owner.transport(spatial_state, source, solution.graph,
-                                                   finite_exchanges=exchanges).result
-                        size += len(repeated._snapshot._metadata)
-                        parts['transport'] = repeated.record
-                    except Exception as repeat_error:
-                        parts['transport_error'] = '%s: %s' % (type(repeat_error).__name__, repeat_error)
+                    if _fresh_mode:
+                        mesh_part, mesh_bytes = _PUBLISH_MESH.failure_mesh_operand(mesh)
+                        parts = dict(error=str(error), closed_graph=solution.graph.record, thermal_mesh=mesh_part)
+                        size = len(solution.graph._json)+mesh_bytes
+                    else:
+                        parts = dict(error=str(error), closed_graph=solution.graph.record, thermal_mesh=mesh.record)
+                        size = len(solution.graph._json)+len(mesh._json)
                     _retain_failure(target, budget, size, category='test-joint-advance-failure-encode', **parts)
                     print('Joint advance replay retained:', target.name, flush=True)
                 except Exception as capture_error:
                     error.add_note('Joint advance replay capture failed: %s: %s' %
                                    (type(capture_error).__name__, capture_error))
             raise
-        # The global accounts close with any booked projection error, and the
-        # owner bounds a created tracer only by the total mass. Hold each one
-        # the control declared to the inventory this advance transported.
-        transported = accepted.exterior._transport.record()
-        created = created_tracer_bounds(transported, case.get('created_tracers', ()))
+        if completed_observer is not None:
+            completed_observer(accepted)
+        # Bound each declared tracer by the inventory this advance transported.
+        if _fresh_mode:
+            from atlas_tectonics._private.integration.geometry import live_spatial_patch as _POST_TRANSPORT
+            with _POST_TRANSPORT.transport_access(accepted.exterior._transport, scope=getattr(owner, '_record_scope', None)) as transported:
+                created = {}
+                for name in case.get('created_tracers', ()):
+                    created.update(created_tracer_bounds(transported, (name,)))
+                    _POST_TRANSPORT.release_columns(transported, 'exact_input_stocks')
+                projection_report = {name: [float(_q(row['sum_absolute_local_and_binary_residual'])),
+                                            float(_q(row['allowed']))]
+                    for name, row in sorted(transported['field_errors'].items())}
+        else:
+            transported = accepted.exterior._transport.record()
+            created = created_tracer_bounds(transported, case.get('created_tracers', ()))
         test.assertIs(accepted.collar.transport_stage.spatial_result, accepted.exterior._transport)
         test.assertIs(accepted.collar.heat_stage.joined_result, accepted.exterior._heat)
+        # The first inspection after publication re-reads the committed endpoint through the
+        # cold reader. Where the process meter applies, the ledger follows the process while it
+        # does; where it does not, nothing differs.
+        import atlas_shared.execution.process_meter as _meter
+        from atlas_tectonics._private.integration.heat.meter_policy import HEAT as _meter_policy
+        if _fresh_mode:
+            import atlas_tectonics._private.integration.heat.check3_recording as _check3_existing_reread
+            with _meter.read_scope(budget, _meter_policy, 'producer-re-read-after-publication'), _check3_existing_reread.existing_reread():
+                workflow.inspect()
+        else:
+            with _meter.read_scope(budget, _meter_policy, 'producer-re-read-after-publication'):
+                workflow.inspect()
         ids = (accepted.state.result_id, accepted.exterior.state.state_id,
                accepted.collar.source_stage.source_audit.result_id)
         restored = dict(ids=ids, head=workflow.inspect()['head'],
-            record=accepted.exterior.state.record(), fields=accepted.exterior.state.arrays(),
+            record=INDEXED_REOPEN.spatial_record(accepted.exterior.state), fields=accepted.exterior.state.arrays(),
             partition_id=partition.partition_id, interval_id=interval.interval_id,
             intervals=before_head['intervals']+1)
         result = dict(interval_id=interval.interval_id, solution_id=solution.solution_id,
@@ -460,8 +584,9 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
             accepted_start_pressure_uses_spatial_state_id=pressure_record['spatial_state_id'],
             finite_exchanges=len(exchanges),
             # Measured against the declared bound of each field, in its units.
-            transport_projection_error_and_bound={name: [float(_q(row['sum_absolute_local_and_binary_residual'])),
-                                                         float(_q(row['allowed']))]
+            transport_projection_error_and_bound=projection_report if _fresh_mode else {
+                name: [float(_q(row['sum_absolute_local_and_binary_residual'])),
+                       float(_q(row['allowed']))]
                 for name, row in sorted(transported['field_errors'].items())},
             geometry_scope=('coarse construction %s only; not physical/thermal spatial accuracy acceptance'
                             % ('32R^3' if 'ale_volume_error_m3' not in case else 'shell-scaled bound')),
@@ -494,4 +619,13 @@ def _advance_current_interval(test, case, workflow, *, current, parent, owner, d
         return result, restored
 
 def _check_reopened(test, workflow, expected):
-    pass
+    INDEXED_REOPEN.compare_spatial_records(test, workflow.exterior_state, expected['record'])
+
+
+def joined_derivation(fresh):
+    return dict(schema='atlas.private.joined-interface.v1', source=__file__,
+                route='fresh' if fresh else 'migrated',
+                end_mesh='scoped' if fresh else 'plain',
+                existing_reread=fresh, scoped_transport=fresh,
+                cancellation_scope='Actual advance callback; synthetic early-cancellation probe unchanged',
+                failure_transport_repeated=False, max_partition_components_default=8192)

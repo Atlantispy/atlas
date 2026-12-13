@@ -5,6 +5,156 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.heat.control-end-mesh",
+      "purpose": "Forward the checkpoint owner into the fresh END mesh build.",
+      "module": "tectonics/tests/integration/test_end_mesh_query_saves.py",
+      "process": "Heat control wiring",
+      "entry_point": "tectonics.tests.integration.test_end_mesh_query_saves.SelectedRouteForwardsTheStore.test_fresh_joined_control_passes_its_store_to_the_end_mesh",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Interval drivers"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Unit test of control wiring outside physical runs.",
+      "classification_refs": [
+        "docs/SHARED_ENGINEERING.md",
+        "https://github.com/Atlantispy/atlas/issues/127"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Changes to the selected heat controls or their consumers",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest"
+      },
+      "on_failure": "Fail the test and resolve the wiring discrepancy before landing.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/_private/integration/runtime_joined_control.py",
+        "tectonics/src/atlas_tectonics/_private/integration/heat/fresh_joined_control.py",
+        "tectonics/tests/integration/heat_control_calls.py"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_end_mesh_query_saves.py#SelectedRouteForwardsTheStore.test_fresh_joined_control_passes_its_store_to_the_end_mesh"
+      ]
+    },
+    {
+      "id": "atlas.heat.control-solution",
+      "purpose": "Use the endpoint solution save in both joined controls.",
+      "module": "tectonics/tests/integration/test_interval_solution_saves.py",
+      "process": "Heat control wiring",
+      "entry_point": "tectonics.tests.integration.test_interval_solution_saves.Wiring.test_both_joined_controls_certify_through_the_save",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Interval drivers"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Unit test of control wiring outside physical runs.",
+      "classification_refs": [
+        "docs/SHARED_ENGINEERING.md",
+        "https://github.com/Atlantispy/atlas/issues/127"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Changes to the selected heat controls or their consumers",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest"
+      },
+      "on_failure": "Fail the test and resolve the wiring discrepancy before landing.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/_private/integration/runtime_joined_control.py",
+        "tectonics/src/atlas_tectonics/_private/integration/heat/fresh_joined_control.py",
+        "tectonics/src/atlas_tectonics/_private/integration/heat/prepared_joined_control.py",
+        "tectonics/tests/integration/heat_control_calls.py"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_interval_solution_saves.py#Wiring.test_both_joined_controls_certify_through_the_save"
+      ]
+    },
+    {
+      "id": "atlas.heat.control-checkpoints",
+      "purpose": "Forward checkpoints through the real cancellable advance on both routes and through continuation.",
+      "module": "tectonics/tests/integration/test_pressure_transport_saves.py",
+      "process": "Heat control wiring",
+      "entry_point": "tectonics.tests.integration.test_pressure_transport_saves.DerivedControlsWiring.test_joined_and_continuation_controls_thread_endpoint_checkpoints",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Interval drivers"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Unit test of control wiring outside physical runs.",
+      "classification_refs": [
+        "docs/SHARED_ENGINEERING.md",
+        "https://github.com/Atlantispy/atlas/issues/127"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Changes to the selected heat controls or their consumers",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest"
+      },
+      "on_failure": "Fail the test and resolve the wiring discrepancy before landing.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/_private/integration/runtime_joined_control.py",
+        "tectonics/src/atlas_tectonics/_private/integration/runtime_continuation_control.py",
+        "tectonics/src/atlas_tectonics/_private/integration/heat/fresh_joined_control.py",
+        "tectonics/src/atlas_tectonics/_private/integration/heat/prepared_joined_control.py",
+        "tectonics/src/atlas_tectonics/_private/integration/heat/original_continuation.py",
+        "tectonics/tests/integration/heat_control_calls.py"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_pressure_transport_saves.py#DerivedControlsWiring.test_joined_and_continuation_controls_thread_endpoint_checkpoints"
+      ]
+    },
+    {
+      "id": "atlas.heat.control-funding",
+      "purpose": "Keep the fixture bounds and identities and forward one selected funding transfer to both pressure builders.",
+      "module": "tectonics/tests/integration/test_seeded_world_admission.py",
+      "process": "Heat control wiring",
+      "entry_point": "tectonics.tests.integration.test_seeded_world_admission.FixtureRoutes.test_the_fixture_keeps_its_bounds_and_funding_transfer",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Interval drivers"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Unit test of control wiring outside physical runs.",
+      "classification_refs": [
+        "docs/SHARED_ENGINEERING.md",
+        "https://github.com/Atlantispy/atlas/issues/127"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Changes to the selected heat controls or their consumers",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest"
+      },
+      "on_failure": "Fail the test and resolve the wiring discrepancy before landing.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/_private/integration/runtime_continuation_control.py",
+        "tectonics/src/atlas_tectonics/_private/integration/heat/original_continuation.py",
+        "tectonics/src/atlas_tectonics/_private/integration/funding_transfer.py",
+        "tectonics/src/atlas_tectonics/_private/integration/heat/runtime_radial_fixture.py",
+        "tectonics/tests/integration/heat_control_calls.py"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_seeded_world_admission.py#FixtureRoutes.test_the_fixture_keeps_its_bounds_and_funding_transfer"
+      ]
+    },
+    {
       "id": "atlas.spatial.bounds-release",
       "purpose": "Keep exact bounds equality and hash across eviction and restore, distinguish source metadata and retain bytes without an active committed backing.",
       "module": "tectonics/tests/integration/test_pressure_transport_saves.py",

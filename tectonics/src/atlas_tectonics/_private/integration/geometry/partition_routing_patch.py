@@ -1,7 +1,7 @@
 """Explicit compact-support retention at native routing/scheduling boundaries.
 
-Runtime helpers for the text edits in partition_routing_transform. Not a
-replacement scientific issuer: native queries receive an actual native
+The continuation control uses these helpers for compact partitions.
+Native queries receive an actual native
 DifferentialSupport with the identical canonical bytes (identity checked),
 except exterior fixed-wall queries on proven _Memory-backed PartitionV2 RecordRef
 handles via differential_geometry._enclose_v2_kept_wall, which bypass redundant

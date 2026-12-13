@@ -68,6 +68,9 @@ def _retain_trace_inputs(number, partition, volume_map, arguments, budget, *, na
     folder = os.environ.get('ATLAS_FOCUSED_ARTIFACT_DIR')
     if not folder or not diagnostic_captures_enabled():
         return
+    if getattr(partition, '_compact', None) is not None:
+        from atlas_tectonics._private.integration.geometry.partition_routing_patch import retain_compact_trace
+        return retain_compact_trace(number, partition, volume_map, arguments, budget, name=name, scope=scope)
     from atlas_tectonics._private.integration.runtime_joined_control import _retain_failure
     size = len(partition._json)+sum(len(support._json) for support in partition.supports)+len(volume_map._record)+4096
     if number is None:
@@ -98,7 +101,8 @@ def _retain_trace_failure(error, name):
 
 
 def continuation_pressure_force(test, case, workflow, prepared_control, *, force_control=ORIGINAL_CONTROL,
-                                endpoint_checkpoints=None):
+                                endpoint_checkpoints=None,
+                                pressure_max_leaves=4096, current_trace_max_leaves=64):
     """Call prepared_control while the refreshed force/trace contexts are live.
 
     The callback receives driver, pressure, datum, current, partition,
@@ -108,6 +112,10 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
     The actual current state arguments must replace the initial case['state']
     and owner.initial_state in the caller's next PreparedDifferentialIteration.
     """
+    for name, value in (('pressure_max_leaves', pressure_max_leaves),
+                        ('current_trace_max_leaves', current_trace_max_leaves)):
+        if type(value) is not int or value < 1:
+            raise ValueError(name+' must be an explicit positive integer work ceiling')
     budget, native, collar, funding = (case[k] for k in ('budget', 'native', 'collar', 'funding'))
     before = workflow.inspect()
     state, spatial_state = workflow.state, workflow.exterior_state
@@ -117,8 +125,14 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
     # endpoint_network is issued GEOMETRY ONLY. No old SphereState/material
     # shadow is constructed around it, and no support is resampled from it.
     network = prior.endpoint_network
-    geo, part, accepted = current.record(), partition.record(), prior.record()
-    material_state = spatial_state.record()
+    from atlas_tectonics._private.integration.geometry.partition_routing_patch import compact_continuation_state, continuation_records
+    if compact_continuation_state(partition, spatial_state):
+        # Same order: geometry, selected partition fields, interval, material record.
+        geo, part, accepted, material_state, _compact_owner = continuation_records(
+            current, partition, prior, spatial_state)
+    else:
+        geo, part, accepted = current.record(), partition.record(), prior.record()
+        material_state = spatial_state.record()
     start = network.time_s
     duration = force_control.duration(case)  # Same frozen initial workload, not updated from solved rates/heat.
     end = start+duration
@@ -139,6 +153,8 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
     force_control.boundary(source_sphere.network)
     boundary = force_control.boundary(network)
     plates = boundary.left_plate_id, boundary.right_plate_id
+    from atlas_tectonics._private.integration.funding_transfer import for_workflow
+    _funding_transfer = for_workflow(workflow)
     datum = RadialDatum(10., 1., 1., 7., 1.1, 0.,
         'synthetic constant-magnitude radial gravity; zero outer load; fixed support sphere')
     if 'radial_datum' in case:  # a seeded world's radius and support sphere; the line above stays a derivation anchor
@@ -153,7 +169,8 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
         # profile inferred from depleted/mixed reservoir stocks or locations.
         reservoir = P.prescribe_reservoir_pressure(funding, collar, prototype,
             pressure_at_origin_pa=Q(5), gradient_pa_m=(0, 0, 0), origin_world_m=(0, 0, 0),
-            source='synthetic explicit5Pa finite-compartment boundary pressure', budget=budget)
+            source='synthetic explicit5Pa finite-compartment boundary pressure', budget=budget,
+            _runtime_funding_transfer=_funding_transfer)
         layer = V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget)
         torque_width = pressure_torque_width_n_m(layer)
         pressure = P.differential_pressure_forcing(source_sphere, network, current, funding,
@@ -161,7 +178,8 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
             source_moving=source_moving, supports=partition.supports, endpoint='end',
             exterior_parent_state_id=state.result_id, max_torque_width_n_m=torque_width,
             endpoint_checkpoints=endpoint_checkpoints,
-            max_operator_error=Q(1, 10**20), max_leaves=4096, budget=budget)
+            max_operator_error=Q(1, 10**20), max_leaves=pressure_max_leaves, budget=budget,
+            _runtime_funding_transfer=_funding_transfer)
         report = pressure.descriptor()
         test.assertEqual(report['native_state_id'], state.native_state.result_id)
         test.assertEqual(report['spatial_state_id'], spatial_state.state_id)
@@ -179,11 +197,11 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
         moment_width = trace_moment_width(native)
         _retain_trace_inputs(before['intervals']+1, partition, case['volume_map'],
             dict(plate_ids=list(plates), endpoint='current', open_side='z0', max_moment_width=V._encoded(moment_width),
-                 max_volume_width=V._encoded(Q(0)), max_leaves=64), budget)
+                 max_volume_width=V._encoded(Q(0)), max_leaves=current_trace_max_leaves), budget)
         with _current_trace(before['intervals']+1, prototype, case['volume_map'], current,
                 layer, network=network,
                 plate_ids=plates, endpoint='current', open_side='z0',
-                max_moment_width=moment_width, max_volume_width=0, max_leaves=64,
+                max_moment_width=moment_width, max_volume_width=0, max_leaves=current_trace_max_leaves,
                 component_partition=partition, endpoint_checkpoints=endpoint_checkpoints, budget=budget) as trace, \
              T.DifferentialPlateBoundaryLift(network, prototype, case['volume_map'], trace,
                 boundary.boundary_id, angular_rate_basis=basis,

@@ -54,7 +54,8 @@ def projection_allowances(totals, created_tracers=()):
     return {k: (mass if k in created and not q else q)/Q(10**10) for k, q in totals.items()}
 
 @contextmanager
-def initial_spatial_owner(case, partition, bounds, mesh, *, created_tracers=(), measure_policy=None):
+def initial_spatial_owner(case, partition, bounds, mesh, *, created_tracers=(), measure_policy=None,
+                          heat_method='hybrid-mimetic'):
     budget, funding = case['budget'], case['funding']
     dual = measure_policy is not None
     if dual:
@@ -91,5 +92,5 @@ def initial_spatial_owner(case, partition, bounds, mesh, *, created_tracers=(), 
             field_names=names, nonnegative_fields=positive, budget=budget) as finite, \
          PreparedSpatialOwner(funding, case['collar'], bounds, mesh, method='implicit-upwind',
             max_projection_errors=errors, finite_stocks=finite, budget=budget,
-            measure_policy=measure_policy) as owner:
+            measure_policy=measure_policy, heat_method=heat_method) as owner:
         yield owner

@@ -137,8 +137,11 @@ class SavedSolution(unittest.TestCase):
 class Wiring(unittest.TestCase):
     def test_both_joined_controls_certify_through_the_save(self):
         from atlas_tectonics._private.integration.heat import fresh_joined_control, prepared_joined_control
+        from .heat_control_calls import control_calls
         for module in (fresh_joined_control, prepared_joined_control):
-            self.assertIn('solution = iteration.saved_certify(endpoint_checkpoints,', module._DERIVED_TEXT)
+            calls = control_calls(module._advance_current_interval)
+            self.assertIn(['endpoint_checkpoints'], [args[:1] for name, args, _ in calls
+                                                    if name == 'iteration.saved_certify'])
 
     @unittest.skipIf(SEEDED, 'already seeded')
     def test_seeded_run(self):

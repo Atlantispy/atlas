@@ -248,16 +248,13 @@ class FixtureRoutes(unittest.TestCase):
         odd = SimpleNamespace(lengths_m=(0.3, 0.3, 0.3), cells=(2, 2, 2))
         self.assertEqual(trace_moment_width(odd), Q(1, 10**24)*Q(0.3)**2)    # exact for binary64 inputs
 
-    def test_the_fixture_keeps_its_bounds_and_derived_sources(self):
-        from atlas_tectonics._private.integration.heat import original_continuation  # derives at import
-        # funding_transfer rewrites by plain str.replace, so its forwarding must be seen in the derived text.
-        derived = original_continuation._DERIVED_TEXT
-        self.assertEqual([derived.count(text) for text in ('_runtime_funding_transfer=_funding_transfer',
-            'for_workflow(workflow)')], [2, 1])
-        from atlas_tectonics._private.integration import funding_transfer, runtime_continuation_control
-        from pathlib import Path
-        before_limits = funding_transfer.continuation_control_source(Path(runtime_continuation_control.__file__).read_text())
-        self.assertEqual(before_limits.count('_runtime_funding_transfer=_funding_transfer'), 2)
+    def test_the_fixture_keeps_its_bounds_and_funding_transfer(self):
+        from atlas_tectonics._private.integration.heat import original_continuation
+        from .heat_control_calls import control_calls
+        calls = control_calls(original_continuation.continuation_pressure_force)
+        self.assertEqual([args for name, args, _ in calls if name == 'for_workflow'], [['workflow']])
+        self.assertCountEqual([name for name, _, kw in calls if kw.get('_runtime_funding_transfer') == '_funding_transfer'],
+                              ['P.prescribe_reservoir_pressure', 'P.differential_pressure_forcing'])
         with RF.radial_differential_fixture(budget=WorkBudget(1 << 30), **DRIVER.FIXTURE) as case:
             self.assertNotIn('force_control', case)
             self.assertNotIn('max_thermal_span_m', case)

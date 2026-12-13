@@ -92,8 +92,10 @@ class EndMeshQuerySaves(unittest.TestCase):
 class SelectedRouteForwardsTheStore(unittest.TestCase):
     def test_fresh_joined_control_passes_its_store_to_the_end_mesh(self):
         from atlas_tectonics._private.integration.heat import fresh_joined_control as J
-        call = J._DERIVED_TEXT.index('mesh = H.build_differential_mesh(')
-        self.assertIn('_endpoint_checkpoints=endpoint_checkpoints,', J._DERIVED_TEXT[call:call+1200])
+        from .heat_control_calls import control_calls
+        calls = control_calls(J._advance_current_interval)
+        self.assertIn('endpoint_checkpoints', [kw.get('_endpoint_checkpoints') for name, _, kw in calls
+                                                if name == 'H.build_differential_mesh'])
 
     @unittest.skipIf(SEEDED, 'already seeded')
     def test_seeded_run(self):

@@ -1564,10 +1564,13 @@ class DerivedControlsWiring(unittest.TestCase):
         from atlas_tectonics._private.integration.heat import (
             fresh_joined_control, original_continuation, prepared_joined_control,
         )
+        from .heat_control_calls import control_calls
         for mod in (fresh_joined_control, prepared_joined_control):
-            self.assertIn('endpoint_checkpoints=endpoint_checkpoints,', mod._DERIVED_TEXT)
-            self.assertIn('workflow.advance_spatial(source, bounds, mesh, cancel=cancel,\n', mod._DERIVED_TEXT)
-        self.assertIn('endpoint_checkpoints=endpoint_checkpoints', original_continuation._DERIVED_TEXT)
+            calls = control_calls(mod._advance_current_interval)
+            self.assertIn('endpoint_checkpoints', [kw.get('endpoint_checkpoints') for name, _, kw in calls
+                                                    if name == 'workflow.advance_spatial' and kw.get('cancel') == 'cancel'])
+        calls = control_calls(original_continuation.continuation_pressure_force)
+        self.assertIn('endpoint_checkpoints', [kw.get('endpoint_checkpoints') for _, _, kw in calls])
 
     @unittest.skipIf(SEEDED, 'already seeded')
     def test_seeded_run(self):

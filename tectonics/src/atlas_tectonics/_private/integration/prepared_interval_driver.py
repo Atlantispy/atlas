@@ -468,7 +468,7 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
                 max_partition_components=MAX_PARTITION_COMPONENTS,
                 cancel=D._Cancel(guard.check), before_advance=before_advance, completed_observer=completed,
                 endpoint_checkpoints=query_checkpoints,
-                # Only the fresh-lineage joined source takes end_mesh_scope (unmonitored end mesh).
+                # Only fresh successors use an unmonitored END mesh build.
                 **({'end_mesh_scope': end_mesh_scope} if ordinary else {}),
                 ale_parallel=InterfaceParallelPolicy(**selected_ale,
                     profile_path=str(profile_path)), **options)

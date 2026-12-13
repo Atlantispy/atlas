@@ -52,31 +52,6 @@ def parent_geometry_transfer(workflow, parent_partition):
                                   workflow._budget, base._bridge)
 
 
-def _replace(source, changes, label):
-    for old, new in changes:
-        if source.count(old) != 1:
-            raise ValueError('source-text anchor missing or ambiguous: '+label)
-        source = source.replace(old, new, 1)
-    return source
-
-
-def joined_control_source(source):
-    """Transform only the helper's actual workflow -> PDI capability argument.
-
-    Apply this transform before other optional joined-control edits.
-    """
-    return _replace(source, (
-        ('''    with PreparedDifferentialIteration(sphere, network, current, parent, funding,
-''', '''    from atlas_tectonics._private.integration.continuation_transfer import parent_geometry_transfer
-    with PreparedDifferentialIteration(sphere, network, current, parent, funding,
-'''),
-        ('''            heat_source='test:no extra heat; native mechanical source booked once', budget=budget) as iteration, \\
-''', '''            heat_source='test:no extra heat; native mechanical source booked once', budget=budget,
-            _runtime_transfer=parent_geometry_transfer(workflow, parent)) as iteration, \\
-'''),
-    ), 'joined continuation control')
-
-
 FRESH_PROCESS_REOPEN_CONTRACT = (
     'Process A composes the complete final source tree/helpers before any native import and records its actual runtime source identity.',
     'A tiny fixture may issue explicitly synthetic historical/runtime admissions, but retains actual native/spatial transfers, funding, original complete chain, partition, interval and source-audit bytes.',
