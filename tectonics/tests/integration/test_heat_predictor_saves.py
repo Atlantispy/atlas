@@ -13,7 +13,7 @@ from pathlib import Path
 import tempfile
 from unittest import TestCase, mock
 
-from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget, _drop_preserved_workspaces
 
 from atlas_tectonics._private.integration.heat import door as DOOR
 from atlas_tectonics._private.integration.heat import finish_arithmetic as ARITHMETIC
@@ -247,7 +247,7 @@ class KernelResume(TestCase):
                 high=F.ORDER._restore_high_without_energy(high.value, ORDER, INCIDENCE, None)))),
             mock.patch.object(F.SPARSE.P, 'OwnedSolve', lambda value, work: (work.__exit__(None, None, None), value)[1]),
         ]
-        geometry = mock.Mock(_face_ids=['f0', 'f1'])
+        geometry = mock.Mock(_face_ids=['f0', 'f1'], _incidence=INCIDENCE)
         with _patched(patches):
             try:
                 F._run(geometry, [1.0, 2.0], [3.0, 4.0], 1.0, [0.0, 0.0], {}, Q(1), Q(1, 10**9),
@@ -270,7 +270,13 @@ class KernelResume(TestCase):
             self.assertEqual(saves.taken, ['low-high'])
             self.assertEqual(after_high, unbroken)
 
-    def test_a_refused_booking_of_the_taken_views_stops_without_redoing(self):
+    def test_normalised_boundary_uses_only_exposed_faces(self):
+        geometry = mock.Mock(_face_ids=['a', 'inside', 'b'], _incidence=[*INCIDENCE, [(1, 1)]])
+        result = F.LOW_GEOMETRY.normalised_boundary(geometry, {'a': ('temperature', Q(1, 3)), 'inside': ('power', 1)})
+        self.assertEqual(result, {'a': ('temperature', 1/3), 'b': ('power', 0.)})
+        self.assertIsInstance(result['a'][1], float)
+
+    def test_a_refused_or_corrupt_pair_stops_before_preparation(self):
         with _folder():
             self._run(SAVES.open_saves('call-a'))
             reserve = WorkBudget.reserve
@@ -280,10 +286,20 @@ class KernelResume(TestCase):
                     raise MemoryLimitError('refused')
                 return reserve(budget, count, category=category)
             saves = SAVES.open_saves('call-a')
-            with mock.patch.object(WorkBudget, 'reserve', refuse), self.assertRaises(MemoryLimitError):
-                self._run(saves)
-            self.assertEqual(saves.taken, [])
-            self.assertTrue(saves._path('low-high').is_file())
+            budget = WorkBudget(256 << 20)
+            geometry = mock.Mock(_face_ids=['f0', 'f1'], _incidence=INCIDENCE)
+            for failure in (MemoryLimitError, ValueError):
+                if failure is ValueError:
+                    saves._path('low-high').write_bytes(b'{')
+                with mock.patch.object(WorkBudget, 'reserve', refuse), \
+                        mock.patch.object(F.GEOMETRY, 'prepare', side_effect=AssertionError('recomputed')), \
+                        self.assertRaises(failure) as caught:
+                    F._run(geometry, [1., 2.], [3., 4.], 1., [0., 0.], {}, Q(1), Q(1, 10**9),
+                           budget, lambda: False, lambda name: None, None, saves=saves)
+                _drop_preserved_workspaces(caught.exception)
+                self.assertEqual(budget.reserved_bytes, 0)
+                self.assertEqual(saves.taken, [])
+                self.assertTrue(saves._path('low-high').is_file())
 
     def test_without_saves_every_stage_runs(self):
         calls, _ = self._run(None)

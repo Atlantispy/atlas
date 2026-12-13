@@ -561,7 +561,7 @@ class FinishSubPhaseSavesTests(TestCase):
                     mock.patch.object(F.SPARSE.P, 'OwnedSolve',
                                       lambda value, work: (work.__exit__(None, None, None), value)[1]),
                 ]
-                geometry = mock.Mock(_face_ids=['f0', 'f1'])
+                geometry = mock.Mock(_face_ids=['f0', 'f1'], _incidence=TPS.INCIDENCE)
                 with TPS._patched(patches):
                     F._run(geometry, [1.0, 2.0], [3.0, 4.0], 1.0, [0.0, 0.0], {}, Q(1), Q(1, 10**9),
                            WorkBudget(256 << 20), lambda: False, lambda name: None, None, saves=saves2)
@@ -614,6 +614,7 @@ class FinishSubPhaseSavesTests(TestCase):
             self.assertFalse(saves_o._path('finish').exists())
 
     def test_complete_issue_earliest_bypass_on_genuine_issued_call(self):
+        """Mocked solves seed a genuine issued call. Exercise real pair/correction and issue restores."""
         with _folder() as folder:
             budget = WorkBudget(256 << 20)
             grid = _sheared_grid(2, Q(1, 4))
@@ -701,14 +702,10 @@ class FinishSubPhaseSavesTests(TestCase):
                 ref_meta_sha = ref_res._snapshot.metadata_identity.sha256
                 ref_exact_new = snap_field(ref_res, 'exact_corrected_enthalpy_j')
                 ref_exact_faces = snap_field(ref_res, 'exact_paired_face_energy_j')
-                ref_arrays = {name: ref_res.array(name).tolist() for name in ref_res.array_names}
+                ref_plan = ref_res.plan_descriptor()
+                ref_arrays = {name: ref_res.array(name).tobytes() for name in ref_res.array_names}
 
-                # Remove predictor and earlier sub-phase saves: ONLY heat-finish.json remains.
                 saves_handle = SAVES.open_saves(call.call_id)
-                for kind in ('low', 'low-high', 'finish-correction', 'finish-guard'):
-                    saves_handle._path(kind).unlink(missing_ok=True)
-                self.assertTrue(saves_handle._path('finish').is_file())
-                self.assertEqual([p.name for p in folder.iterdir()], [saves_handle._path('finish').name])
 
                 # Bypass with all geometry/order/predictor/finish-stage paths poisoned and guard recording enabled.
                 guard = object.__new__(CG.ContinuationGuard)
@@ -719,7 +716,7 @@ class FinishSubPhaseSavesTests(TestCase):
                 guard.path = folder / 'missing.cancel'
                 cancel = HIS._Cancel(MethodType(CG.ContinuationGuard.check, guard))
 
-                forbid_patches = [
+                forbid_predictors = [
                     mock.patch.object(F.GEOMETRY, 'prepare', _raise_stage('GEOMETRY.prepare')),
                     mock.patch.object(F.ORDER, '_prepare_issued', _raise_stage('ORDER._prepare_issued')),
                     mock.patch.object(F.SMALL, 'shares', _raise_stage('SMALL.shares')),
@@ -730,6 +727,29 @@ class FinishSubPhaseSavesTests(TestCase):
                     mock.patch.object(F.ASSEMBLY, '_assess_owned', _raise_stage('ASSEMBLY._assess_owned')),
                     mock.patch.object(F.SPARSE, 'solve_rounded', _raise_stage('SPARSE.solve_rounded')),
                     mock.patch.object(F.SPARSE, '_solve_issued', _raise_stage('SPARSE._solve_issued')),
+                ]
+
+                def check_result(result):
+                    self.assertEqual(result.result_id, ref_id)
+                    self.assertEqual(result._snapshot.metadata_identity.sha256, ref_meta_sha)
+                    self.assertEqual(snap_field(result, 'exact_corrected_enthalpy_j'), ref_exact_new)
+                    self.assertEqual(snap_field(result, 'exact_paired_face_energy_j'), ref_exact_faces)
+                    self.assertEqual(result.plan_descriptor(), ref_plan)
+                    self.assertEqual({name: result.array(name).tobytes() for name in result.array_names}, ref_arrays)
+
+                # A stop after correction leaves the original pair and correction, with no issue yet.
+                saves_handle._path('finish').unlink()
+                with TPS._patched(forbid_predictors):
+                    check_result(NI.advance(call, cancel=cancel))
+                pair_path, = guard.record.pop('f13_paths')
+                self.assertEqual(pair_path['predictor_saves']['taken'], ['low-high'])
+                self.assertEqual(pair_path['predictor_saves']['finish_taken'], ['correction'])
+
+                # The resumed FINISH wrote a complete issue. It must work alone.
+                for kind in ('low', 'low-high', 'finish-correction', 'finish-guard'):
+                    saves_handle._path(kind).unlink(missing_ok=True)
+                self.assertEqual([p.name for p in folder.iterdir()], [saves_handle._path('finish').name])
+                forbid_patches = [*forbid_predictors,
                     mock.patch.object(F.DOOR, 'offer', _raise_stage('DOOR.offer')),
                     mock.patch.object(F.FINISH, 'finish', _raise_stage('FINISH.finish')),
                     mock.patch.object(SAVES.Saves, 'take', _raise_stage('Saves.take')),
@@ -739,13 +759,8 @@ class FinishSubPhaseSavesTests(TestCase):
                     cand_res = NI.advance(call, cancel=cancel)
 
                 self.assertEqual(asked_stages, ['issue'])
-                self.assertEqual(cand_res.result_id, ref_id)
+                check_result(cand_res)
                 self.assertEqual(cand_res._snapshot.verify_identity(), ref_id)
-                self.assertEqual(cand_res._snapshot.metadata_identity.sha256, ref_meta_sha)
-                self.assertEqual(snap_field(cand_res, 'exact_corrected_enthalpy_j'), ref_exact_new)
-                self.assertEqual(snap_field(cand_res, 'exact_paired_face_energy_j'), ref_exact_faces)
-                self.assertEqual(cand_res.plan_descriptor(), ref_res.plan_descriptor())
-                self.assertEqual({name: cand_res.array(name).tolist() for name in cand_res.array_names}, ref_arrays)
                 self.assertEqual(len(guard.record['f13_paths']), 1)
                 ps = guard.record['f13_paths'][0]['predictor_saves']
                 self.assertEqual(ps['taken'], [])
@@ -797,36 +812,6 @@ class FinishSubPhaseSavesTests(TestCase):
                 self.assertEqual(saves_obs.taken, [])
                 self.assertEqual(saves_obs.finish_taken, ['issue'])
 
-                # Distinct correction/guard sub-phase resume path still goes through predictors + FINISH.finish.
-                saves_handle._path('finish').unlink()
-                corr_dir_saves = SAVES.open_saves(call.call_id)
-                # Write a clean low-high + correction save and remove issue; F._run must load low-high and enter FINISH.
-                corr_dir_saves.save('low-high', dict(low=low, high=high), budget=budget)
-                corr_seen = []
-
-                def fake_finish_corr(*a, **kw):
-                    corr_seen.append(kw.get('saves').taken[:])
-                    return mock.MagicMock(__enter__=lambda s: s, __exit__=lambda *_: False,
-                                          value=('res', {}), close=lambda: None)
-
-                with TPS._patched([
-                    mock.patch.object(F.GEOMETRY, 'prepare', lambda *a, **kw: TPS._Own({'prepared': {
-                        'boundary': {fid: tuple(val) for fid, val in boundary.items()}}})),
-                    mock.patch.object(F.ORDER, '_prepare_issued', lambda *a, **kw: TPS._Own(ordered)),
-                    mock.patch.object(F.METER, 'active', lambda *a, **kw: None),
-                    mock.patch.object(F.LOW, 'solve', _raise_stage('LOW.solve')),
-                    mock.patch.object(F.FUNCTIONS, 'reconstruct', _raise_stage('FUNCTIONS.reconstruct')),
-                    mock.patch.object(F.SPARSE, 'solve_rounded', _raise_stage('SPARSE.solve_rounded')),
-                    mock.patch.object(F.FINISH, 'finish', fake_finish_corr),
-                    mock.patch.object(F.SPARSE.P, 'OwnedSolve',
-                                      lambda value, work: (work.__exit__(None, None, None), value)[1]),
-                ]):
-                    obs_corr = []
-                    F._run(geom, old, cap, dt, source, boundary, Q(k), target_text, budget,
-                           lambda: False, lambda name: obs_corr.append(name), None, saves=corr_dir_saves)
-                self.assertEqual(obs_corr, ['prepare-issued-metric-low', 'finish-conservative-ledger'])
-                self.assertEqual(corr_seen, [['low-high']])
-                self.assertEqual(corr_dir_saves.taken, ['low-high'])
                 del ref_res, cand_res, cand_tight, call, geom, arrays
             scope.close()
             self.assertEqual(budget.reserved_bytes, 0)

@@ -56,6 +56,7 @@ from types import MethodType, SimpleNamespace
 from typing import cast
 
 from atlas_tectonics._private.integration.heat import geometry_inventory as GEOMETRY
+from atlas_tectonics._private.integration.heat import low_geometry_kernel as LOW_GEOMETRY
 from atlas_tectonics._private.integration.heat import low_solver_kernel as LOW
 from atlas_tectonics._private.integration.heat import functionals_kernel_owned as FUNCTIONS
 from atlas_tectonics._private.integration.heat import owned_interval_assessment as ASSEMBLY
@@ -300,31 +301,34 @@ frame disappears before the returned result graph replaces its entire stack.
             stage('finish-conservative-ledger')
             result, info = FINISH._restore_issue(saved_issue, len(old), work, budget, check, began, amount, saves)
             return SPARSE.P.OwnedSolve((result, _forward_info(info, began, amount, None, [], None)), work)
-        stage('prepare-issued-metric-low')
-        startup = complete(GEOMETRY.prepare(geometry, k, boundary, budget=budget, cancel=check, _trusted=True))
-        normalized = startup.value['prepared']['boundary']
-        temperatures = {fid for fid, (kind, _) in normalized.items() if kind == 'temperature'}
-        powers = set(normalized)-temperatures
-        order_owner = retain(ORDER._prepare_issued(geometry, startup, old, capacity, source,
-            budget, check, len(powers)))
-        ordered = order_owner.value
-        prepared, payload = ordered['prepared'], ordered['payload']
-        old, capacity, source = ordered['old'], ordered['capacity'], ordered['source']
-        order, incidence = ordered['canonical_to_original'], ordered['original_incidence']
-        # #91 Slice 2: a restart of this call takes its saved FINISH views (LOW and HIGH, else LOW); FINISH runs live.
-        taken = None
-        if saves is not None:
-            taken = (saves.take('low-high', budget=budget, check=check)
-                     or saves.take('low', budget=budget, check=check))
+        # The saved pair is in original order. A LOW-only restore still needs the inverse map for HIGH.
+        pair = None if saves is None else saves.take('low-high', budget=budget, check=check)
+        if pair is not None:
+            retain(budget.reserve(SAVES.held(pair), category='heat-saved-predictors'))
+            saves.taken.append('low-high')
+            normalized = LOW_GEOMETRY.normalised_boundary(geometry, boundary, cancel=check)
+            face_ids = list(geometry._face_ids)
+            original_old, original_capacity, original_source = old, capacity, source
+        else:
+            stage('prepare-issued-metric-low')
+            startup = complete(GEOMETRY.prepare(geometry, k, boundary, budget=budget, cancel=check, _trusted=True))
+            normalized = startup.value['prepared']['boundary']
+            temperatures = {fid for fid, (kind, _) in normalized.items() if kind == 'temperature'}
+            powers = set(normalized)-temperatures
+            order_owner = retain(ORDER._prepare_issued(geometry, startup, old, capacity, source,
+                budget, check, len(powers)))
+            ordered = order_owner.value
+            prepared, payload = ordered['prepared'], ordered['payload']
+            face_ids = prepared['face_ids']
+            original_old, original_capacity, original_source = ordered['original_inputs']
+            old, capacity, source = ordered['old'], ordered['capacity'], ordered['source']
+            order, incidence = ordered['canonical_to_original'], ordered['original_incidence']
+            taken = None if saves is None else saves.take('low', budget=budget, check=check)
             if taken is not None:
-                # a pair bypasses the inverse map FINISH's inputs are built with; LOW alone still restores HIGH.
-                # Resume never redoes: committed views the budget refuses stop the heat (MemoryLimitError).
-                retain(budget.reserve(SAVES.held(taken)+(0 if 'high' in taken else ORDER.finish_bytes(order_owner)),
+                retain(budget.reserve(SAVES.held(taken)+ORDER.finish_bytes(order_owner),
                                       category='heat-saved-predictors'))
-                saves.taken.append('low-high' if 'high' in taken else 'low')
-        saved_low = taken and taken['low']
-        pair = taken if taken and 'high' in taken else None
-        if pair is None:
+                saves.taken.append('low')
+            saved_low = taken and taken['low']
             small = SMALL.shares(prepared, capacity, dt, cancel=check)
         refinements = []
         # No pool is held between the reconstructions: idle workers kept through assembly held the memory the
@@ -524,11 +528,10 @@ frame disappears before the returned result graph replaces its entire stack.
             if saves is not None and pair is None:
                 saves.save('low-high', dict(low=finish_inputs.value['low'], high=finish_inputs.value['high']),
                            budget=budget, check=check)
-            original_old, original_capacity, original_source = ordered['original_inputs']
-            DOOR.offer(original_old, original_capacity, dt, original_source, normalized, prepared['face_ids'],
+            DOOR.offer(original_old, original_capacity, dt, original_source, normalized, face_ids,
                 finish_inputs.value['low'], finish_inputs.value['high'], target, budget=budget)
             finished = retain(FINISH.finish(original_old, original_capacity, dt, original_source, normalized,
-                prepared['face_ids'], finish_inputs.value['low'], finish_inputs.value['high'], target,
+                face_ids, finish_inputs.value['low'], finish_inputs.value['high'], target,
                 cancelled=check, budget=budget, observe=observe, _sealed_output=sealed_output, saves=saves,
                 issue_checked=True))
             result, info = finished.value

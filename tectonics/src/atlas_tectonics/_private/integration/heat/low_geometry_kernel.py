@@ -18,6 +18,17 @@ def _check(cancel):
         raise CancelledError('Issued-metric LOW preparation cancelled')
 
 
+def normalised_boundary(geometry, boundary, *, cancel=None):
+    """Exposed faces and their binary64 values for both LOW and restored FINISH inputs."""
+    exposed = {fid for fid, linked in zip(geometry._face_ids, geometry._incidence, strict=True) if len(linked) == 1}
+    normalised = {}
+    for fid in exposed:
+        _check(cancel)
+        kind, value = boundary.get(fid, ('power', 0.))
+        normalised[fid] = (kind, float(_binary(value)))
+    return normalised
+
+
 def prepare_geometry(geometry, conductivity, boundary, *, cancel=None):
     from atlas_tectonics._exact_runtime import selected
     G = selected.library()
@@ -31,11 +42,7 @@ def prepare_geometry(geometry, conductivity, boundary, *, cancel=None):
         values = [conductivity]*count
     k = [_binary(value, q_type) for value in values]
     face_ids, incidence = geometry._face_ids, geometry._incidence
-    exposed = {fid for fid, linked in zip(face_ids, incidence, strict=True) if len(linked) == 1}
-    normalised = {}
-    for fid in exposed:
-        kind, value = boundary.get(fid, ('power', 0.))
-        normalised[fid] = (kind, float(_binary(value)))
+    normalised = normalised_boundary(geometry, boundary, cancel=cancel)
     rows = []
     for fi, (fid, linked) in enumerate(zip(face_ids, incidence, strict=True)):
         _check(cancel)

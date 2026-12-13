@@ -5,6 +5,75 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.restart.heat-pair-finish",
+      "purpose": "Restore a saved predictor pair and correction through the real finish and projection without preparing geometry, ordering cells or solving again. Compare identity, exact fields and array bytes on an issued fixture with mocked solves.",
+      "module": "tectonics/tests/integration/test_heat_finish_saves.py",
+      "process": "Heat restart regression tests",
+      "entry_point": "tectonics.tests.integration.test_heat_finish_saves.FinishSubPhaseSavesTests.test_complete_issue_earliest_bypass_on_genuine_issued_call",
+      "owner": "Atlas heat integration",
+      "consumers": ["Interval heat restart"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Fixture coverage for the heat restart implementation.",
+      "classification_refs": ["docs/SHARED_ENGINEERING.md", "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"],
+      "execution": {
+        "stages": ["unit tests"],
+        "trigger": "When the affected heat tests run",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest"
+      },
+      "on_failure": "Fail the regression test and resolve the discrepancy before landing.",
+      "affected_by": ["tectonics/src/atlas_tectonics/_private/integration/heat/forward_kernel.py", "tectonics/src/atlas_tectonics/_private/integration/heat/native_issuer.py", "tectonics/src/atlas_tectonics/_private/integration/heat/finish_kernel_owned.py", "tectonics/src/atlas_tectonics/_private/integration/heat/predictor_saves.py"],
+      "evidence": ["tectonics/tests/integration/test_heat_finish_saves.py"]
+    },
+    {
+      "id": "atlas.restart.heat-pair-refusal",
+      "purpose": "Refuse corrupt or unbookable pairs before preparation, retain the file and release reservations after handling the exception.",
+      "module": "tectonics/tests/integration/test_heat_predictor_saves.py",
+      "process": "Heat restart regression tests",
+      "entry_point": "tectonics.tests.integration.test_heat_predictor_saves.KernelResume.test_a_refused_or_corrupt_pair_stops_before_preparation",
+      "owner": "Atlas heat integration",
+      "consumers": ["Interval heat restart"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Fixture coverage for the heat restart implementation.",
+      "classification_refs": ["docs/SHARED_ENGINEERING.md", "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"],
+      "execution": {
+        "stages": ["unit tests"],
+        "trigger": "When the affected heat tests run",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest"
+      },
+      "on_failure": "Fail the regression test and resolve the discrepancy before landing.",
+      "affected_by": ["tectonics/src/atlas_tectonics/_private/integration/heat/forward_kernel.py", "tectonics/src/atlas_tectonics/_private/integration/heat/predictor_saves.py"],
+      "evidence": ["tectonics/tests/integration/test_heat_predictor_saves.py"]
+    },
+    {
+      "id": "atlas.restart.heat-exposed-boundary",
+      "purpose": "Check exposed-face defaults, exclusion of interior faces and binary64 conversion shared by cold preparation and pair restore.",
+      "module": "tectonics/tests/integration/test_heat_predictor_saves.py",
+      "process": "Heat restart regression tests",
+      "entry_point": "tectonics.tests.integration.test_heat_predictor_saves.KernelResume.test_normalised_boundary_uses_only_exposed_faces",
+      "owner": "Atlas heat integration",
+      "consumers": ["Interval heat restart"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Fixture coverage for the heat restart implementation.",
+      "classification_refs": ["docs/SHARED_ENGINEERING.md", "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"],
+      "execution": {
+        "stages": ["unit tests"],
+        "trigger": "When the affected heat tests run",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest"
+      },
+      "on_failure": "Fail the regression test and resolve the discrepancy before landing.",
+      "affected_by": ["tectonics/src/atlas_tectonics/_private/integration/heat/forward_kernel.py", "tectonics/src/atlas_tectonics/_private/integration/heat/low_geometry_kernel.py"],
+      "evidence": ["tectonics/tests/integration/test_heat_predictor_saves.py"]
+    },
+    {
       "id": "atlas.restart.release-kill-resume-parity",
       "purpose": "Compare all stored records and arrays from a fresh killed and resumed Root to IV1 to IV2 chain with an uninterrupted reference on the same release, workload and configuration. Retain width and continuation gates, the 256-step ceiling and the actual stop or failure cause.",
       "module": "tools/runs/iv1_chain.py",
