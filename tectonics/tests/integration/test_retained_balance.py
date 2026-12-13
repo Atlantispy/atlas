@@ -3,16 +3,22 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from contextlib import closing
 from fractions import Fraction as Q
+from hashlib import sha256
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace as NS
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
 from atlas_shared.execution.budgets import WorkBudget
+from atlas_tectonics._private.codecs import compact_restart_store
 from atlas_tectonics._private.codecs.compact_restart_store import CompactRestartStore
 from atlas_tectonics._private.codecs.content_cache import create_retained_scope
 from atlas_tectonics._private.codecs.heat_ledger_tables import CompactHeatSnapshot
+from atlas_tectonics._private.codecs.interval_catalog import CatalogEntry
+from atlas_tectonics._private.integration import reopen_fresh_restart as reader, width_gate
 from atlas_tectonics._private.integration import retained_balance as report
 from atlas_tectonics._private.integration.geometry import spatial_records_patch as records
 from atlas_tectonics._private.integration.heat import snapshot_store
@@ -49,8 +55,7 @@ def _measure(budget):
     return policy, transport, dict(dual_measure_audit=audit, finite_proposal=dict(graph=graph))
 
 
-def _fixture(path, scope, **overrides):
-    budget = scope.run_budget
+def _fixture(path, scope, *, intervals=1, seal=CompactRestartStore.seal_and_promote, extra_mass=0, **overrides):
     with CompactRestartStore.create_migration(path, scope=scope, workflow_id='1'*64, **_IDS) as store:
         root = CollarWorkflow._key('root', store.workflow_id)
         def head(key, i, refs):
@@ -58,36 +63,130 @@ def _fixture(path, scope, **overrides):
                         state=dict(result_id='c'+str(i)), exterior_state=dict(
                             state_id='s'+str(i), funding_id='f', record_blobs=refs))
         blob = np.frombuffer(canonical_json(_state(0)), dtype=np.uint8)
-        meta = head(root, 0, dict(state=dict(array='spatial-record:state', bytes=blob.nbytes)))
+        meta = head(root, 0, dict(state=dict(array='spatial-record:state', bytes=blob.nbytes,
+                                            sha256=sha256(blob).hexdigest())))
+        meta.update(geometry_family='differential-plate-component-partition-v1', exterior_owner={'finite_stocks': {}})
         store.put(root, {'spatial-record:state': blob, 'component_mass_kg': np.array([[4.], [7.]]),
                          'enthalpy_j': np.array([10.])}, meta)
-        store.seal_and_promote(root)
-        store.start_next_interval(**_IDS)
-        key = CollarWorkflow._key('successor', root)
-        ledger = dict(exact_source_energy_j=enc(4), exact_outward_boundary_energy_j=enc(3))
-        with closing(CompactHeatSnapshot.from_components(ledger, {'x': np.array([1.])}, scope=scope)) as snap:
-            receipt = snapshot_store.save(store.candidate, snap, bindings={})
-            heat_id = snap.result_id
-        policy, transport, exchange = _measure(budget)
-        rows = dict(state=dict(_state(1), measure_policy=policy), exchange=exchange, transport=transport,
-                    heat=dict(checkpoint=receipt))
-        refs = records.publish_records(store.candidate, rows, budget=budget, source_producer={})
-        meta = head(key, 1, dict(state=refs.pop('state')))
-        meta['exterior_state'].update(parent_state_id='s0', collar_state_id='c1')
-        meta.update(parent_key=root, advance=dict(source_audit_id='a'), exterior_advance=dict(
-            parent_state_id='s0', parent_collar_state_id='c0', state_id='s1', source_audit_id='a',
-            global_transport_id='t', joined_heat_id=heat_id, record_blobs=refs))
-        meta['exterior_advance'].update(overrides)
-        store.put(key, {'component_mass_kg': np.array([[5.], [6.]]), 'enthalpy_j': np.array([12.]),
-                        'source-audit:enthalpy_before_sources_j': np.array([10.]),
-                        'source-audit:enthalpy_after_sources_j': np.array([12.]),
-                        'source-audit:requested_source_energy_j': np.array([2.5])}, meta)
-        store.seal_and_promote(key)
+        seal(store, root)
+        parent = root
+        for i in range(1, intervals+1):
+            store.start_next_interval(**_IDS)
+            key = CollarWorkflow._key('successor', parent)
+            _successor(store, head, parent, key, i, extra_mass, overrides)
+            seal(store, key)
+            parent = key
+
+
+def _successor(store, head, parent, key, i, extra_mass, overrides):
+    scope, budget = store.scope, store.scope.run_budget
+    ledger = dict(exact_source_energy_j=enc(4), exact_outward_boundary_energy_j=enc(3))
+    with closing(CompactHeatSnapshot.from_components(ledger, {'x': np.array([1.])}, scope=scope)) as snap:
+        receipt = snapshot_store.save(store.candidate, snap, bindings={})
+        heat_id = snap.result_id
+    policy, transport, exchange = _measure(budget)
+    rows = dict(state=dict(_state(i), measure_policy=policy), exchange=exchange, transport=transport,
+                heat=dict(checkpoint=receipt))
+    refs = records.publish_records(store.candidate, rows, budget=budget, source_producer={})
+    meta = head(key, i, dict(state=refs.pop('state')))
+    meta['exterior_state'].update(parent_state_id=f's{i-1}', collar_state_id=f'c{i}')
+    meta.update(parent_key=parent, advance=dict(source_audit_id='a'), exterior_advance=dict(
+        parent_state_id=f's{i-1}', parent_collar_state_id=f'c{i-1}', state_id=f's{i}', source_audit_id='a',
+        global_transport_id='t', joined_heat_id=heat_id, record_blobs=refs))
+    meta['exterior_advance'].update(overrides)
+    store.put(key, {'component_mass_kg': np.array([[4.+i+extra_mass], [7.-i]]), 'enthalpy_j': np.array([10.+2*i]),
+                    'source-audit:enthalpy_before_sources_j': np.array([10.]),
+                    'source-audit:enthalpy_after_sources_j': np.array([12.]),
+                    'source-audit:requested_source_energy_j': np.array([2.5])}, meta)
 
 
 class RetainedBalanceTests(unittest.TestCase):
     def setUp(self):
         self.budget = WorkBudget(512 << 20)
+
+    def _pending(self, path, results, *, legacy=False):
+        guard = NS(phase=lambda _: None, check=lambda: False)
+        root = CollarWorkflow._key('root', '1'*64)
+        def seal(writer, key):
+            sealed = writer.seal_pending(key, record_head=lambda _: None)
+            entry = CatalogEntry.from_wire(sealed['entry'])
+            pins = dict(expected_sha256=entry.file_sha256, expected_logical_seal=entry.logical_seal,
+                        head=entry.head, expected_catalog_digest=sealed['expected_catalog_digest'], **_IDS)
+            runner = dict(workflow_id=writer.workflow_id, head=entry.head.to_wire(), **_IDS,
+                          widths=width_gate.WidthTable(entry.interval).wire())
+            producer = dict(root={'root_key': root}, entry=sealed['entry'], sealed=sealed, runner=runner,
+                            interval=entry.interval)
+            if results:
+                saved = results[-1]['retained_balance']
+                producer.update(parent_key=saved['endpoint']['key'], parent_balance=None if legacy else saved,
+                                parent_widths=results[-1]['widths'])
+            result = {}
+            results.append(result)
+            reads = []
+            read = CompactRestartStore._read_arrays
+            def counted(store, invocation, arrays, budget):
+                reads.append(invocation)
+                return read(store, invocation, arrays, budget)
+            with (closing(create_retained_scope(self.budget, process_epoch='reader')) as scope,
+                  patch.object(CompactRestartStore, '_read_arrays', counted)):
+                reader._records_only(compact_restart_store, catalog=path, scope=scope, producer=producer,
+                    mode='interval' if entry.interval else 'root', record=result, save=lambda: None,
+                    checks={}, guard=guard)
+                self.assertEqual(reads, [producer['parent_key'], key] if legacy and entry.interval else [key])
+            writer.store_set.adopt_and_promote(entry.filename, reader_view_digest=result['view_digest'], **pins)
+            writer._pending_candidate.close()
+        return seal
+
+    def test_incremental_matches_adopted_report_and_reuses_parent(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy), tempfile.TemporaryDirectory() as tmp:
+                path, results = Path(tmp)/'catalog.json', []
+                with closing(create_retained_scope(self.budget, process_epoch='write')) as scope:
+                    _fixture(path, scope, intervals=2, seal=self._pending(path, results, legacy=legacy))
+                with closing(create_retained_scope(self.budget, process_epoch='read')) as scope:
+                    with report.report_catalog(path, scope=scope) as offline:
+                        balances = [r['retained_balance'] for r in results]
+                        self.assertEqual([b['interval_balance'] for b in balances[1:]], offline['intervals'])
+                        self.assertEqual(balances[-1]['accounted']['total_mass_kg'], enc(20))
+                        self.assertEqual(balances[-1]['accounted']['enthalpy_j'], enc(Q(105, 4)))
+                        canonical_json(balances)
+                self.assertEqual(self.budget.reserved_bytes, 0)
+
+    def test_nonclosing_pending_mass_keeps_residual_and_refuses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, results = Path(tmp)/'catalog.json', []
+            with closing(create_retained_scope(self.budget, process_epoch='write')) as scope:
+                with self.assertRaisesRegex(reader.ReaderRefused, 'did not close'):
+                    _fixture(path, scope, seal=self._pending(path, results), extra_mass=1)
+            row = results[-1]['retained_balance']['interval_balance']
+            self.assertEqual(row['conservation']['accounted_residual']['component_mass_kg:0'], enc(1))
+            self.assertFalse(row['conservation']['accounted_closed'])
+
+    def test_outside_scope_is_inherited_without_opening_data(self):
+        store = NS(store_set=NS(pending_entry=NS(interval=0)))
+        saved = report.pending_balance(store, {}, root={'geometry_family': 'common-rigid'})
+        self.assertEqual(saved, {'status': 'not_applicable'})
+        store.store_set.pending_entry = NS(interval=1)
+        self.assertEqual(report.pending_balance(store, {'parent_balance': saved}), saved)
+
+    def test_saved_parent_totals_need_the_producer_or_adoption_pin(self):
+        F = reader.F
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = dict(schema=F.VERDICT_SCHEMA, widths={}, retained_balance={'accounted': _values(1)})
+            pin = F._record_sha(verdict)
+            receipt = dict(reused_initial_cache=dict(verdict_sha256=pin))
+            path = F.verdict_path(tmp, 0)
+            path.write_bytes(F.canonical(verdict))
+            self.assertEqual(reader._parent_evidence(tmp, receipt, None)[1], verdict['retained_balance'])
+            self.assertIsNone(reader._parent_evidence(tmp, {}, None)[1])
+            verdict['retained_balance']['accounted'] = _values(2)
+            path.write_bytes(F.canonical(verdict))
+            with self.assertRaisesRegex(F.FreshRefused, 'recorded SHA-256'):
+                reader._parent_evidence(tmp, receipt, None)
+            gate = dict(parent_verdict=verdict, parent_adopted=dict(verdict_sha256=pin),
+                        lineage=dict(records=[dict(verdict_sha256=F._record_sha(verdict))]))
+            with self.assertRaisesRegex(reader.ReaderRefused, 'differs from its adoption'):
+                reader._parent_evidence(tmp, {}, gate)
 
     def test_adopted_root_and_compact_successor(self):
         # Mass (10,10) both times. Physical heat 20 -> 22, projection +1.

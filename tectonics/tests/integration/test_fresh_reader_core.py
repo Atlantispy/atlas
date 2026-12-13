@@ -132,6 +132,7 @@ class FreshReaderTests(unittest.TestCase):
             checks = dict.fromkeys(reader.REVIEW_CHECKS if review else reader.CHECKS[mode], True)
             producer = dict(review=review, runner=dict(record_identities={'state': 'id'}, widths={}))
             receipt = dict(reader_core='full', independent_checks=checks, status=reader.WORKLOAD_STATUS[mode],
+                           retained_balance={'status': 'not_applicable'},
                            errors=[], final_reserved_bytes=0, record_identities={'state': 'id'}, retained_scope=retained)
             def validate(**changes):
                 reader.validate_reopen_receipt(dict(receipt, **changes), guard_receipt={}, guard_control={},
@@ -189,14 +190,59 @@ class FreshReaderTests(unittest.TestCase):
 
     def test_full_root_emits_an_accepted_receipt(self):
         record = {}
-        with (patch.object(CollarWorkflow, 'open', return_value=nullcontext(None)),
+        with (patch.object(CollarWorkflow, 'open', return_value=nullcontext(NS(_head={}))),
               patch.object(reader, 'root_record_identities', return_value={})):
             profile, producer, budget = self._read_pending_root(record)
         self.assertEqual(record['reader_core'], 'full')
-        record.update(status=reader.WORKLOAD_STATUS['root'], errors=[], final_reserved_bytes=budget.reserved_bytes)
-        with patch.object(ctypes, 'windll', NS(kernel32=NS(GetSystemDirectoryW=lambda *_: 1)), create=True):
-            reader.validate_reopen_receipt(record, guard_receipt={}, guard_control={}, profile=profile,
-                                           producer=producer, mode='root', full_core=True)
+        self.assertEqual(record['retained_balance'], {'status': 'not_applicable'})
+        record.update(status=reader.WORKLOAD_STATUS['root'], errors=[], final_reserved_bytes=budget.reserved_bytes, pid=1)
+        pin = producer['receipt_sha256']
+        producer.update(runner_sha256=pin, run_settings=None)
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)/'store'
+            store.mkdir()
+            profile = _profile(store_directory=str(store), output_directory=tmp)
+            reader.reader_output(profile.record(), 'root').mkdir()
+            with (patch.object(ctypes, 'windll', NS(kernel32=NS(GetSystemDirectoryW=lambda *_: 1)), create=True),
+                  patch.object(F, 'FreshSources'), patch.object(reader, '_producer_inputs_retry', return_value=producer),
+                  patch.object(reader.OR, 'read_json', side_effect=[(record, pin), ({}, pin), ({}, pin)]),
+                  redirect_stdout(StringIO()) as output):
+                code = reader.finalise(profile, mode='root', producer_receipt_sha256=pin, full_core=True,
+                    reopen_receipt_sha256=pin, guard_receipt_sha256=pin, guard_control_sha256=pin)
+            self.assertEqual(code, 0, output.getvalue())
+            verdict = F.read_record(F.verdict_path(store, 0), schema=F.VERDICT_SCHEMA,
+                                    expected_sha256=json.loads(output.getvalue())['verdict_sha256'])
+            self.assertEqual(verdict['retained_balance'], record['retained_balance'])
+
+    def test_recording_finaliser_refuses_unclosed_records_balance(self):
+        pin = 'a'*64
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)/'store'
+            store.mkdir()
+            profile = _profile(store_directory=str(store), output_directory=tmp)
+            reader.reader_output(profile.record(), 'interval').mkdir()
+            producer = dict(review=False, runner={'widths': {}}, interval=1, entry={}, runner_sha256=pin,
+                            run_settings=None)
+            with _scope() as scope:
+                before = reader.RO.retained_accounting(scope)
+            receipt = dict(reader_core='records', status='FAILED', errors=[{'message': 'imbalance'}],
+                           retained_balance=dict(status='recorded', interval_balance=dict(
+                               conservation=dict(accounted_closed=False))),
+                           independent_checks=dict.fromkeys(reader.RECORDS_CHECKS['interval'], True),
+                           retained_scope=dict(before_close=before, after_close=reader.RO.retained_accounting(scope)),
+                           final_reserved_bytes=0, pid=1, widths={}, view_digest=pin, accepted_catalog_digest=pin)
+            with (patch.object(ctypes, 'windll', NS(kernel32=NS(GetSystemDirectoryW=lambda *_: 1)), create=True),
+                  patch.object(F, 'FreshSources', return_value=NS(profile=profile)),
+                  patch.object(reader, '_producer_inputs_retry', return_value=producer),
+                  patch.object(reader.OR, 'read_json', side_effect=[(receipt, pin), ({}, pin), ({}, pin)]),
+                  redirect_stdout(StringIO()) as output):
+                code = reader.finalise(profile, mode='interval', producer_receipt_sha256=pin,
+                    reopen_receipt_sha256=pin, guard_receipt_sha256=pin, guard_control_sha256=pin,
+                    record_failed_prior=True)
+            self.assertEqual(code, 1)
+            self.assertEqual(json.loads(output.getvalue())['errors'][0]['message'],
+                             'retained accounted balance did not close')
+            self.assertFalse(F.verdict_path(store, 1).exists())
 
     def test_overlap_finalise_refuses_records_only(self):
         pin = 'a'*64

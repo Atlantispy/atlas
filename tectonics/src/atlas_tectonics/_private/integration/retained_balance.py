@@ -1,4 +1,4 @@
-"""Read-only conservation report for adopted fresh, finite-stock differential intervals.
+"""Read-only conservation report for fresh finite-stock differential intervals.
 
 The sealed producer accounts are inputs. This does not qualify a solver, compare
 against a control run or admit a pending restart.
@@ -38,6 +38,8 @@ def _inventory(arrays, state, cells, budget, cancel):
     sections = _inventory_sections(fields, state, cells, budget, balance=True, cancel=cancel)
     physical = {k: sum(sections[s][k] for s in ('native', 'exterior', 'finite')) for k in sections['native']}
     accounted = {k: sum(section[k] for section in sections.values()) for k in physical}
+    for totals in (physical, accounted):
+        totals['total_mass_kg'] = sum(v for k, v in totals.items() if k.startswith('component_mass_kg:'))
     return dict(physical=physical, accounted=accounted, stocks=ids, owner=finite['owner_id'])
 
 
@@ -58,7 +60,6 @@ def _balance(parent, current, energy):
     for kind in ('physical', 'accounted'):
         change = {k: v-parent[kind][k] for k, v in current[kind].items()}
         change['enthalpy_j'] -= energy['net']
-        change['total_mass_kg'] = sum(v for k, v in change.items() if k.startswith('component_mass_kg:'))
         result[kind+'_residual'] = {k: _encoded(v) for k, v in change.items()}
         if kind == 'accounted':
             result['accounted_closed'] = not any(change.values())
@@ -98,9 +99,10 @@ def _heat(store, ref, expected, arrays, cancel):
                 return _net_heat(arrays, values)
 
 
-def _endpoint(store, entry, parent, budget, cancel, recompute, retained):
+def _endpoint(store, entry, parent, budget, cancel, recompute, retained, *, baseline_key=None, proved=False):
     old = None if parent is None else parent['key']
-    key = CollarWorkflow._key('root', store.workflow_id) if old is None else CollarWorkflow._key('successor', old)
+    key = baseline_key or (CollarWorkflow._key('root', store.workflow_id) if old is None
+                           else CollarWorkflow._key('successor', old))
     if store._alias(key) != entry.head:
         raise ValueError('catalogue head differs from workflow sequence')
     manifest = store._manifest(key)
@@ -112,9 +114,10 @@ def _endpoint(store, entry, parent, budget, cancel, recompute, retained):
     endpoint = dict(key=key, funding=row['funding_id'], state=header['state_id'], collar=row['state']['result_id'])
     refs = dict(header['record_blobs'])
     names = list(_FIELDS)
-    if old is None:
+    native = old is None and 'array' in refs['state']
+    if native:
         names.append(refs['state']['array'])
-    else:
+    if old is not None:
         advance = row['exterior_advance']
         if (row['parent_key'] != old or row['funding_id'] != parent['funding']
                 or header['parent_state_id'] != parent['state'] or advance['parent_state_id'] != parent['state']
@@ -129,23 +132,60 @@ def _endpoint(store, entry, parent, budget, cancel, recompute, retained):
     retained.enter_context(budget.reserve(1_048_576 + 4*refs['state']['bytes'] +
         4*sum(v.nbytes for v in arrays.values()), category='retained-balance-totals'))
     with ExitStack() as stack:
-        if old is None:
+        if native:
             state = _spatial_blob(arrays[names[-1]], budget, stack)
             cells = state['cells']
         else:
-            opened = stack.enter_context(records.open_records(store, refs, budget=budget, cancel=cancel))
-            state, exchange = stack.enter_context(views.access(opened['state'], opened['exchange']))
+            opened = stack.enter_context(records.open_records(store, refs, budget=budget, cancel=cancel,
+                                                               prove=not proved))
+            state = stack.enter_context(views.access(opened['state']))
             cells = stack.enter_context(opened['state'].field('cells'))
         if state['state_id'] != header['state_id']:
             raise ValueError('different exterior state')
         current = _inventory(arrays, state, cells, budget, cancel)
         if old is None:
             return endpoint, current, None
+        exchange = stack.enter_context(views.access(opened['exchange']))
         energy = _heat(store, opened['heat'], advance['joined_heat_id'], arrays, cancel)
         audit = _audit(exchange, state['measure_policy'], advance['global_transport_id'],
                        budget=budget, transport=opened.get('transport'))
         return endpoint, current, dict(interval=entry.interval, endpoint=endpoint, material_m3=audit,
             conservation=_balance(parent['inventory'], current, energy))
+
+
+def _totals(inventory, convert):
+    return {kind: {k: convert(v) for k, v in inventory[kind].items()} for kind in ('physical', 'accounted')}
+
+
+def pending_balance(store, producer, *, root=None, cancel=None, proved=False):
+    """Fold the pending endpoint. Only legacy or unanchored starts need a parent read."""
+    entry = store.store_set.pending_entry
+    saved = producer.get('parent_balance')
+    if saved is None:
+        if root is None:
+            root = store.metadata(producer['root']['root_key'])
+        if (root.get('geometry_family') != 'differential-plate-component-partition-v1'
+                or 'finite_stocks' not in root['exterior_owner']):
+            return {'status': 'not_applicable'}
+    elif saved['status'] == 'not_applicable':
+        return saved
+
+    budget = store.scope.run_budget
+    cancel = heat._token(cancel)
+    with store._read_scope(), ExitStack() as retained, budget.reserve(
+            8*store.limits.max_manifest_bytes, category='retained-balance-manifest'):
+        parent = None
+        if saved is not None:
+            inventory = dict(owner=saved['owner'], stocks=set(saved['stocks']), **_totals(saved, _q))
+            parent = dict(saved['endpoint'], inventory=inventory)
+        elif entry.interval:
+            previous = store.store_set._entries()[-2]
+            endpoint, inventory, _ = _endpoint(store, previous, None, budget, cancel, False, retained,
+                                               baseline_key=producer['parent_key'])
+            parent = dict(endpoint, inventory=inventory)
+        endpoint, current, row = _endpoint(store, entry, parent, budget, cancel, False, retained, proved=proved)
+        return dict(status='recorded', owner=current['owner'], stocks=sorted(current['stocks']),
+                    endpoint=endpoint, **_totals(current, _encoded), interval_balance=row, r0_comparison='UNRESOLVED')
 
 
 @contextmanager

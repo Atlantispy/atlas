@@ -2361,6 +2361,25 @@ approval for adoption. A reader pass alone cannot establish accuracy.
 
 ### Read the retained balance of adopted intervals
 
+Both fresh readers now save `retained_balance` by default in the reader
+receipt and its pinned verdict. The root supplies the baseline. Each
+successor adds an `interval_balance` for that step. The saved physical
+and accounted totals include each component mass, their sum and enthalpy
+as exact hexadecimal numerator and denominator pairs. The root owner
+and geometry determine applicability. Other domains record
+`not_applicable`. Missing inputs in an applicable fold stop the read.
+
+Interval 1 takes the root verdict pinned by its producer’s seed record.
+Later intervals use the previous verdict bound to the pinned adoption.
+An unseeded start or a legacy parent without totals requires reading only
+the previous inventory alongside the new endpoint. A digest mismatch
+refuses reuse and stops the reader. A nonzero accounted residual stops
+before adoption and remains in the reader receipt. Physical residuals,
+the stored material L1 comparisons and unresolved R0 remain diagnostic.
+
+To recalculate from the adopted files without using saved totals, use
+the offline report below. It shares the arithmetic with the pending reader.
+
 Run the following command in the Atlas Python environment to print canonical JSON.
 Replace the catalogue path with the adopted store's path. The reader has a 1 GiB
 work budget. The default report took 102–104 seconds on the saved two-interval

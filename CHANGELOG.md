@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev325 - 2026-12-13
+
+### Tectonics
+
+- Save exact retained mass and enthalpy totals in each fresh reader verdict by default (#76). Use the previous verified totals to report each interval as it finishes. An accounted imbalance stops adoption and leaves the residuals in the reader record.
+
 ## 0.1.0.dev324 - 2026-12-13
 
 ### Tectonics

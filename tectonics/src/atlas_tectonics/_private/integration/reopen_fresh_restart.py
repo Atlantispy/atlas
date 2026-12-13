@@ -300,6 +300,18 @@ def validate_producer_receipt(receipt, *, profile, receipt_sha256, runner, seale
                 measurement_store=receipt.get('initial_measurement_store'))
 
 
+def _parent_evidence(directory, receipt, gate):
+    """Return widths and only digest-bound totals. Unseeded IV1 reads the root inventory itself."""
+    if gate is None:
+        pin = (receipt.get('reused_initial_cache') or {}).get('verdict_sha256')
+        verdict = F.read_record(F.verdict_path(directory, 0), schema=F.VERDICT_SCHEMA, expected_sha256=pin)
+        return verdict['widths'], None if pin is None else verdict.get('retained_balance')
+    verdict = gate['parent_verdict']
+    require(gate['lineage']['records'][-1]['verdict_sha256'] == gate['parent_adopted']['verdict_sha256'],
+            'parent verdict differs from its adoption')
+    return verdict['widths'], verdict.get('retained_balance')
+
+
 def producer_inputs(profile, *, sources, mode, receipt_sha256, consumer_pid, review=False, interval=None,
                     reuse=None, recorded=None):
     """Store-free preflight: pinned receipt, guard records, durable records, closed sealed file.
@@ -329,15 +341,13 @@ def producer_inputs(profile, *, sources, mode, receipt_sha256, consumer_pid, rev
         require(value.get('schema') == schema, 'canonical '+schema+' record required: '+str(path))
         records.append((value, digest))
     (runner, runner_pin), (sealed, sealed_pin) = records
-    root_runner = parent_widths = gate = None
+    root_runner = gate = None
     if number >= 2:
         gate = F.sealed_lineage(store_directory, number, runner.get('parent_adopted_sha256'),
                                 interval_one=F.interval_one_route(profile) if number == 2 else None)
-        root_runner, parent_widths = gate['root_runner'], gate['parent_verdict']['widths']
+        root_runner = gate['root_runner']
     elif mode == 'interval':
         root_runner = F.read_record(F.runner_record_path(store_directory, 0), schema=F.RUNNER_RECORD_SCHEMA)
-        verdict = F.read_record(F.verdict_path(store_directory, 0), schema=F.VERDICT_SCHEMA)
-        parent_widths = verdict['widths']
     member = RUN.ordinary(store_directory/sealed['entry']['filename'])
     require(member.parent == store_directory and not os.access(member, os.W_OK) and
             not any(Path(str(member)+suffix).exists() for suffix in ('-wal', '-journal', '-shm')),
@@ -347,8 +357,8 @@ def producer_inputs(profile, *, sources, mode, receipt_sha256, consumer_pid, rev
         root_runner=root_runner, review=review, interval=interval, lineage=gate,
         recorded=recorded,
         _runner_sha256=runner_pin)
-    if parent_widths is not None:
-        expected['parent_widths'] = parent_widths
+    if mode == 'interval':
+        expected['parent_widths'], expected['parent_balance'] = _parent_evidence(store_directory, receipt, gate)
     if gate is not None and gate['parent_producer'] is not None:
         expected['parent_producer'] = gate['parent_producer'][0]
     expected['gate_pins'] = dict(producer_receipt_sha256=receipt_pin, guard_receipt_sha256=guard_pin,
@@ -381,6 +391,23 @@ def records_only(mode, producer, row, full_core):
     """Only sequential, ordinary diagnostics can rely on producer widths."""
     return (not full_core and row['qualification_status'] == F.DIAGNOSTIC and not producer['review']
             and (mode == 'root' or 'widths' in producer['runner']))
+
+
+def _require_balance(balance, interval):
+    require(type(balance) is dict and balance.get('status') in ('recorded', 'not_applicable'),
+            'retained balance status required')
+    if interval and balance['status'] == 'recorded':
+        row = balance.get('interval_balance') or {}
+        require(row.get('conservation', {}).get('accounted_closed') is True,
+                'retained accounted balance did not close')
+
+
+def _record_balance(store, producer, record, guard, *, root=None, proved=False):
+    from atlas_tectonics._private.integration.retained_balance import pending_balance
+    guard.phase('retained-balance')
+    balance = pending_balance(store, producer, root=root, cancel=guard.check, proved=proved)
+    record['retained_balance'] = balance
+    _require_balance(balance, producer['interval'] > 0)
 
 
 def _records_only(CRS, *, catalog, scope, producer, mode, record, save, checks, guard):
@@ -424,6 +451,7 @@ def _records_only(CRS, *, catalog, scope, producer, mode, record, save, checks, 
                 if producer['interval'] == 1 else
                 WG.gate_next(WG.WidthTable.from_wire(producer['parent_widths']), table))
             checks['width_gate_evaluated'] = True
+        _record_balance(store, producer, record, guard, root=head if mode == 'root' else None)
         record['reader_core'] = 'records'
         save()
 
@@ -675,6 +703,9 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
                             WG.gate_next(WG.WidthTable.from_wire(producer['parent_widths']), table))
                         checks['width_gate_evaluated'] = True
                     record['evidence'] = evidence
+                    # Reuse the logical proofs just collected on this unchanged view.
+                    _record_balance(store, producer, record, guard,
+                                    root=workflow._head if mode == 'root' else None, proved=True)
                     save()
                     del workflow
                 require(store.change_token() == token, 'independent reopen wrote to the pending view')
@@ -928,6 +959,8 @@ def validate_reopen_receipt(reopen, *, guard_receipt, guard_control, profile, pr
         RO.prior(reopen['errors'] == [], 'reader errors: '+_said(reopen['errors']), recorded)
         false = sorted(name for name, value in checks.items() if value is not True)
         RO.prior(not false, 'independent reopen checks not passed: '+', '.join(false), recorded)
+    # Recording a diagnostic failure must never authorise an unbalanced baseline.
+    _require_balance(reopen.get('retained_balance'), mode == 'interval')
     RO.prior(reopen.get('final_reserved_bytes') == 0,
              f"reader final_reserved_bytes {reopen.get('final_reserved_bytes')!r}", recorded)
     pid = reopen.get('pid')
@@ -1024,6 +1057,7 @@ def finalise(profile, *, mode, producer_receipt_sha256, reopen_receipt_sha256, g
                    'view_digest': reopen['view_digest'], 'accepted_catalog_digest': reopen['accepted_catalog_digest'],
                    'producer_receipt_sha256': producer_receipt_sha256, 'reopen_receipt_sha256': reopen_receipt_sha256,
                    'reader_pid': reopen['pid'], 'widths': reopen['widths'], 'reader_core': core,
+                   'retained_balance': reopen['retained_balance'],
                    **({} if gate is None else {'width_gate': gate}),
                    **({'review_only': True, 'preseal_refused': producer['runner']['preseal_refused'],
                        'record_identities': reopen['record_identities']} if review else {})}
