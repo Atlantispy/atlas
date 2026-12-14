@@ -2470,6 +2470,50 @@ The external LOW comparison calculates the stock-scaled residual target in
 joules in a fresh 80-digit half-even context. The forward heat solve takes
 the target already supplied by its caller.
 
+### Measure wall pressure and time integration
+
+When a carved box ends on a plate wall, it removes half the pressure from
+its own side. A box that crosses the wall removes half from each side.
+Two boxes meeting on the wall therefore give the same result as one box
+spanning it, even with unequal pressure profiles. The density update is
+independent of this partition. When a moving wall's contact is uncertain,
+the bounds include every possible side and the torque width limit still applies.
+
+The [wall tests](../../tests/integration/test_wall_pressure_accuracy.py)
+compare signed moments on a unit rectangle in the plane y = 0. With x and z
+between 1 and 2 and normal along positive y, uniform unit pressure gives
+(−1.5, 0, 1.5) N m for the whole rectangle. The tests also move the seam,
+vary donor densities and exercise uncertain poses. New correction and forcing
+records carry `owned_wall_coplanar_rule=side-half-weight`. Both the wall log
+and the differential pressure save use v2 contracts to exclude v1 results.
+Set `PYTHONHASHSEED=0` before starting Python to run the
+[save isolation test](../../tests/integration/test_pressure_transport_saves.py) directly.
+
+In the stored dev319 case, only wall index 7 contributed to the removal
+inside the reservoir boxes. Its z torque was −44,467.0 N m in IV1 and
+−22,281.6 N m in IV2. The shared face counted twice in IV1. Halving that
+term suggests a 12.6% drop from the stored IV1 rate. For heating proportional
+to rate squared, the stored value would exceed the corrected one by about
+31%. Roughly 0.1% separates the estimated IV1 rate from the old
+IV2 rate. Only a fresh chain can establish the corrected rates and heating.
+For each interval record wall contributions and count exposed cut faces
+lying on wall planes. The separate imposed cut load still needs assessment
+for such coincidences.
+
+Run `python -B -m tests.regional.test_time_integration_accuracy --json`
+from the tectonics directory with both packages on the import path.
+The [regional comparison](../../tests/regional/test_time_integration_accuracy.py)
+advances a 3 × 3 × 3 mesh for 0.1 s in 1, 2, 4 and 8 steps. Successive RMS
+differences decreased by factors of 1.91 and 1.95 for cell enthalpy and
+2.02 and 2.01 for specific accumulated strain. These ratios are consistent
+with first-order splitting on this example. The test requires ratios between
+1.5 and 2.5 inclusive. Ratios are null if either RMS is at or below
+10⁻⁸ in the respective units. A separate rotation comparison freezes the rate at the
+start of each step. Constant-rate error stayed below 3 × 10⁻¹⁷ rad and
+feedback error fell from 0.0595 to 0.00982 rad. This tests kinematics alone.
+The seeded chain used one 0.001 s step per interval. Its coupled time error
+still requires a refinement study.
+
 ### Measure regional Stokes accuracy
 
 From `tectonics`, with its `src` and `../shared/src` on the Python path, run
