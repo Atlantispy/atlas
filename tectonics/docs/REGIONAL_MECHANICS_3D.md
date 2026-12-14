@@ -3,6 +3,16 @@
 Status: This is an implemented same-time mechanical solver
 and finite-mode force connection, not a generated rift or evolved planet.
 
+## Accuracy limits
+
+The [regional comparisons](how-it-works/06-physical-integration.md#measure-regional-stokes-accuracy)
+exercise the assembled solver and the force connection. A small linear
+residual can coexist with an incorrect physical pressure lift. At a sharp
+velocity jump, refining the boundary representation can increase the torque
+needed to impose the same motion. Use the separate prescribed and force-driven
+results when assessing resolution. No trace allowance changes follow from
+the synthetic examples.
+
 ## Responsibility and inputs
 
 `atlas_tectonics.regional_execution3d.PreparedRegionalStokes3D` solves an

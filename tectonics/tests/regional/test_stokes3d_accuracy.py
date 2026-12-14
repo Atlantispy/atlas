@@ -1,0 +1,501 @@
+"""#76. Manufactured 3D Stokes solutions and regional accuracy measurements."""
+import argparse
+import json
+import math
+import time
+import unittest
+from unittest import mock
+
+import numpy as np
+from numpy.testing import assert_allclose
+from scipy import sparse
+from scipy.sparse.linalg import spsolve
+
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
+from atlas_shared.execution.world_spec import validate_world_spec
+from atlas_tectonics._validation import TectonicsError
+from atlas_tectonics._private.regional import runtime_regional_source as source_fixture
+from atlas_tectonics.integration._column import R
+from atlas_tectonics.integration.coupling import radial_strength as strength
+from atlas_tectonics.integration.coupling.strength import CreepLaw
+from atlas_tectonics.materials.constitutive import strain_rate_invariant
+from atlas_tectonics.regional.elements3d import _shape
+
+from tests.integration.test_seeded_world_admission import world
+from .test_regional_execution3d import (
+    _RegionalExecutionAssertions, _process_memory, pattern, prepare, quadrature, request, solve, zeros,
+)
+
+
+def _smooth(points, contrast, *, velocity_only=False):
+    """Divergence-free trigonometric field with log-linear viscosity."""
+    pi = np.pi
+    z = points[..., 2]
+    sx, sy, sz = np.moveaxis(np.where(points == 1, 0., np.sin(pi*points)), -1, 0)
+    cx, cy, cz = np.moveaxis(np.cos(pi*points), -1, 0)
+    u = np.stack((sx*cy*cz, cx*sy*cz, -2*cx*cy*sz), axis=-1)
+    if velocity_only:
+        return u
+    slope = math.log(contrast)/1.8*np.array([1., .5, -.3])
+    eta = np.exp(points @ slope)
+    p = u[..., 0]+1-z
+    dp = pi*np.stack((cx*cy*cz, -sx*sy*cz, -sx*cy*sz), axis=-1)
+    dp[..., 2] -= 1
+    # (grad u + grad u.T) grad(log eta), using the symmetric off-diagonals.
+    a, b, c = slope
+    xy, xz, yz = -2*sx*sy*cz, sx*cy*sz, cx*sy*sz
+    d = cx*cy*cz
+    product = pi*np.stack((2*d*a+xy*b+xz*c, xy*a+2*d*b+yz*c, xz*a+yz*b-4*d*c), axis=-1)
+    force = dp+eta[..., None]*(3*pi**2*u-product)
+    return u, p, eta, force
+
+
+def _jump(points, contrast, *, velocity_only=False):
+    """At x=1/2 the pressure jumps but normal and shear traction agree."""
+    pi = np.pi
+    x, _, z = np.moveaxis(points, -1, 0)
+    eta = np.where(x < .5, 1., contrast)
+    a = pi*(x-.5)
+    phi = np.sin(a)/pi+(np.cos(a)-1)/eta
+    derivative = np.cos(a)-pi*np.sin(a)/eta
+    sz, cz = np.sin(pi*z), np.cos(pi*z)
+    u = np.stack((phi*cz, np.zeros_like(x), -derivative*sz/pi), axis=-1)
+    if velocity_only:
+        return u
+    p = 2*eta*derivative*cz+np.cos(pi*x)*sz
+    # phi'' + pi^2 phi = -pi^2/eta on both sides.
+    force = np.stack((-pi**2*cz-pi*np.sin(pi*x)*sz, np.zeros_like(x),
+                      -4*pi*eta*derivative*sz+pi*np.cos(pi*x)*cz), axis=-1)
+    return u, p, eta, force
+
+
+def _flow(result, weights, eta, budget):
+    data = result.descriptor()
+    g = result.array('velocity_gradient_s_inv')
+    div = np.trace(g, axis1=-2, axis2=-1)
+    shear = strain_rate_invariant((g+g.swapaxes(-1, -2))/2-div[..., None, None]*np.eye(3)/3,
+                                  budget=budget)
+    shear_norm = np.sqrt(np.sum(weights*shear**2))
+    dissipation = data['power_w']['viscous_dissipation']
+    div_norm = data['quadrature_divergence_l2']  # all comparison plans use unit scales
+    return dict(linear_relative_residual=data['linear_relative_residual'],
+                iterations=data['krylov_iterations'], quadrature_divergence_l2=div_norm,
+                max_cell_outflow_m3_s=float(np.max(abs(div @ weights))),
+                div_rms_over_shear_rms=float(div_norm/shear_norm) if shear_norm else None,
+                viscous_dissipation_w=dissipation,
+                volumetric_fraction=float(np.sum((2/3)*eta*div**2*weights)/dissipation) if dissipation else None)
+
+
+def _velocity_l2(diff, weights):
+    return float(np.sqrt(np.sum(weights*np.sum(diff**2, axis=-1))))
+
+
+def _errors(mesh, result, velocity, pressure, *, closed):
+    w = mesh.quadrature_weights
+    if 'physical_pressure_q_pa' in result.array_names:
+        field = result.array('physical_pressure_q_pa')
+    else:
+        field = result.array('physical_pressure_pa')[mesh.pressure_cells] @ mesh._shape_p.T
+    if closed:
+        pressure = pressure-np.sum(pressure*w)/(mesh.nc*np.sum(w))
+    diff = result.array('velocity_q_m_s')-velocity
+    pressure_l2 = float(np.sqrt(np.sum(w*(field-pressure)**2)))
+    reference_l2 = float(np.sqrt(np.sum(w*pressure**2)))
+    return dict(velocity_l2=_velocity_l2(diff, w),
+                pressure_l2=pressure_l2, pressure_reference_l2=reference_l2,
+                pressure_relative_l2=pressure_l2/reference_l2)
+
+
+def _manufactured(n, space, *, budget, method='direct', contrast=10, closed=False, field=_smooth,
+                  mutant=False):
+    cells = (n, 2, n) if field is _jump else (n, n, n)
+    u, p, eta, force = field(quadrature(cells), contrast)
+    sides, traction = pattern(), zeros()
+    if not closed:
+        sides['z0'] = ('traction',)*3
+    with prepare(cells=cells, eta=eta, boundary=sides, pressure_space=space, budget=budget,
+                 physical_mean_pressure_pa=0. if closed else None, method=method) as plan:
+        if not closed:
+            x, y, _ = np.moveaxis(plan.coordinates('z0'), -1, 0)
+            t = traction['z0'] = np.zeros((*x.shape, 3))
+            if field is _smooth:
+                # At z=0 both shear components vanish and sigma_zz = -4*pi*eta*cos(x*pi)*cos(y*pi)-p.
+                viscosity = np.exp(math.log(contrast)/1.8*(x+.5*y))
+                t[..., 2] = 1+np.cos(np.pi*y)*(np.sin(np.pi*x)+4*np.pi*viscosity*np.cos(np.pi*x))
+            else:
+                # -sigma_zz = p + 2 eta phi' at z=0.
+                a = np.pi*(x-.5)
+                t[..., 2] = 4*(np.where(x < .5, 1., contrast)*np.cos(a)-np.pi*np.sin(a))
+        result = solve(plan, force, field(plan.coordinates('velocity'), contrast, velocity_only=True), traction)
+        row = _flow(result, plan._mesh.quadrature_weights, eta, budget)
+        row.update(_errors(plan._mesh, result, u, p, closed=closed))
+        if mutant:
+            wrong = result.array('velocity_q_m_s')+[.1, 0., 0.]
+            row['mutant_l2'] = _velocity_l2(wrong-u, plan._mesh.quadrature_weights)
+        return row, result
+
+
+def _endpoint(budget):
+    """Small seeded transform. Use the actual constrained projector and FE reaction."""
+    from atlas_tectonics._private.integration.coupling.initial_pressure_force import trace_moment_width
+    from atlas_tectonics._private.integration.geometry.runtime_spatial_fixture import initial_partition
+    from atlas_tectonics._private.integration.heat.runtime_radial_fixture import differential_fixture_for_world
+    from atlas_tectonics.integration.geometry.differential_trace import PreparedDifferentialTrace
+    from atlas_tectonics.integration.geometry.volume import RadialLayer
+    from atlas_tectonics.integration.geometry.wall_measures import _decode
+
+    with differential_fixture_for_world(validate_world_spec(world(plates=2)), budget=budget,
+                                         pressure_space='q1-p0') as case:
+        current, partition = initial_partition(case, max_components=4096)
+        network = case['source'][0].network
+        edge = case['force_control'].boundary(network)
+        native = case['native']
+        layer = RadialLayer(*case['radial_layer'], budget=budget)
+        with prepare(cells=native.cells, lengths=native.lengths_m, boundary=native._pattern,
+                     frame_id=native._frame, vertical_datum=native._datum, material_source=native.plan_id,
+                     pressure_space='q1-p0', physical_mean_pressure_pa=None, method='direct', budget=budget) as plan, \
+             PreparedDifferentialTrace(plan, case['volume_map'], current, layer, network=network,
+                 plate_ids=(edge.left_plate_id, edge.right_plate_id), endpoint='current', open_side='z0',
+                 max_moment_width=trace_moment_width(native), max_volume_width=0, max_leaves=64,
+                 budget=budget, component_partition=partition) as trace:
+            rates = np.array([[0., 0., .001], [0., 0., -.001]])
+            result = solve(plan, velocity=trace.velocity(rates))
+            audit = trace.error_and_work(rates, result.array('velocity_constraint_reaction_n'),
+                max_l2_error_squared=10000, max_work_error=10000, actual_velocity_m_s=result.array('velocity_m_s'))
+            return dict(l2_squared_m4_s2_bounds=[float(_decode(x)) for x in audit['l2_error_squared_bounds']],
+                        work_bound_w=math.sqrt(_decode(audit['work_error_squared_upper'])),
+                        torques_n_m=audit['projected_plate_torque_n_m'])
+
+
+def _projection(mesh, smooth):
+    """Sparse conforming Q2 L2 projection with one normal integral per closed cell face.
+
+    Local east/north/up coordinates in the seeded 10 m box. Opposite rotations
+    about the polar axis give (80+z, 0, 5-x) on one side and its negative on
+    the other. Only the synthetic ramp needs sub-face integration.
+    """
+    faces, samples = [], []
+    for side in ('x0', 'x1', 'y0', 'y1', 'z1'):
+        axis = 'xyz'.index(side[0])
+        cells, shape, weights, points = mesh._face(side)
+        keep = np.flatnonzero(np.any(shape, axis=0))
+        h = mesh._spacing[1]
+        for cell, xyz in zip(cells, points, strict=True):
+            nodes = mesh.velocity_cells[cell, keep]
+            faces.append((nodes, axis))
+            y = mesh._origins[cell, 1]
+            cuts = [v for v in (3.75, 6.25) if smooth and axis != 1 and y < v < y+h]
+            for low, high in zip([y, *cuts], [*cuts, y+h], strict=True):
+                scale = (high-low)/h
+                basis = shape[:, keep]
+                pos = xyz
+                if cuts:
+                    pos = xyz.copy()
+                    pos[:, 1] = low+(xyz[:, 1]-y)*scale
+                    reference = 2*(pos-mesh._origins[cell])/mesh._spacing-1
+                    basis = _shape(reference, 2)[0][:, keep]
+                x, north, z = pos.T
+                sign = np.clip((north-5)/1.25, -1, 1) if smooth else np.sign(north-5)
+                target = sign[:, None]*np.stack((80+z, np.zeros_like(x), 5-x), axis=1)
+                samples.append((len(faces)-1, basis, weights*scale, target))
+
+    # The three component systems share the scalar mass. A face centre
+    # belongs to no other face, so the normal constraints are independent.
+    ids, axes = zip(*faces, strict=True)
+    nodes, local = np.unique(np.array(ids).ravel(), return_inverse=True)
+    local = local.reshape(-1, 9)
+    face, basis, w, target = map(np.asarray, zip(*samples, strict=True))
+    idx = local[face]
+    weighted = basis*w[:, :, None]
+    blocks = weighted.transpose(0, 2, 1) @ basis
+    mass = sparse.coo_matrix((blocks.ravel(), (np.repeat(idx, 9), np.tile(idx, (1, 9)).ravel())),
+                             shape=(len(nodes), len(nodes))).tocsc()
+    rhs = np.zeros((len(nodes), 3))
+    np.add.at(rhs, idx, weighted.transpose(0, 2, 1) @ target)
+    normal = sparse.coo_matrix((weighted.sum(axis=1).ravel(), (np.repeat(face, 9), idx.ravel())),
+                               shape=(len(faces), len(nodes))).tocsr()
+    flux = np.zeros((len(faces), 3))
+    np.add.at(flux, face, (w[:, :, None]*target).sum(axis=1))
+    mode = np.zeros((mesh.nv, 3))
+    for axis in (0, 2):
+        rows = np.asarray(axes) == axis
+        c = normal[rows]
+        system = sparse.bmat([[mass, c.T], [c, None]], format='csc')
+        solution = spsolve(system, np.r_[rhs[:, axis], flux[rows, axis]])
+        mode[nodes, axis] = solution[:len(nodes)]
+    residual = basis @ mode[nodes[idx]]-target
+    squared = np.sum(w*np.sum(residual**2, axis=2))
+    return mode, float(squared), nodes, mass
+
+
+def _plates(n, smooth, budget, method):
+    sides = pattern()
+    sides['z0'] = ('traction',)*3
+    with prepare(cells=(n,)*3, lengths=(10.,)*3, boundary=sides, pressure_space='q1-p0',
+                 physical_mean_pressure_pa=None, method=method, budget=budget) as plan:
+        mesh = plan._mesh
+        mode, squared, nodes, mass = _projection(mesh, smooth)
+        fixed = solve(plan, velocity=.001*mode)
+        coupled = plan.solve_force_coupled(0., 0., zeros(), mode[None], np.array([.02]), np.array([[.002]]),
+                                           coupling_source='opposite polar rotations', **request())
+        row, fields = {}, {}
+        for name, result, rate in (('fixed', fixed, .001),
+                                   ('solved', coupled, float(coupled.array('generalized_rates_s_inv')[0]))):
+            r = result.array('velocity_constraint_reaction_n')[nodes]
+            error = squared*rate**2
+            # Discrete traction Riesz norm on the five prescribed faces.
+            row[name] = dict(_flow(result, mesh.quadrature_weights, 2., budget),
+                             rate_jump_rad_s=2*rate, torque_n_m=float(np.sum(mode[nodes]*r)),
+                             l2_squared_m4_s2=error, discrete_work_bound_w=math.sqrt(error*np.sum(r*spsolve(mass, r))))
+            fields[name] = result.array('velocity_m_s').reshape(*((2*n+1,)*3), 3)
+        return row, fields
+
+
+def _hydrostatic(n, budget):
+    """Compare identical physical loads. Derive the z0 pressure from the real map."""
+    from atlas_tectonics._private.integration.heat.runtime_radial_fixture import differential_fixture_for_world
+    from atlas_tectonics.integration.coupling.pressure_coupling import radial_gravity_field
+    from atlas_tectonics.integration.coupling.radial_pressure import RadialDatum
+    from atlas_tectonics.regional.radial_hydrostatic import radial_hydrostatic_lift
+
+    spec = validate_world_spec(world(collar_cells=[n]*3))
+    datum = RadialDatum(100., 1., 1., 70., 1.1, 0., 'zero surface load, radial support')
+    sides = pattern()
+    sides['z0'] = ('traction',)*3
+    with differential_fixture_for_world(spec, budget=budget, pressure_space='q1-p0') as case:
+        collar, native = case['collar'], case['native']
+        rho = case['material'].density_kg_m3
+        gravity = radial_gravity_field(collar, datum, budget=budget)
+        parent = case['state'].native_state.result_id
+        with prepare(cells=native.cells, lengths=native.lengths_m, boundary=sides,
+                     frame_id=native._frame, vertical_datum=native._datum, material_source=native.plan_id,
+                     pressure_space='q1-p0', physical_mean_pressure_pa=None, method='direct', budget=budget) as plan:
+            lift = radial_hydrostatic_lift(gravity, plan, density_kg_m3=rho,
+                                           parent_state_id=parent, time_s=0., budget=budget)
+            loads = zeros()
+            xyz = collar._origin+plan.coordinates('z0') @ collar._basis.T
+            loads['z0'] = np.zeros_like(xyz)
+            loads['z0'][..., 2] = rho*datum.gravity_m_s2*(datum.reference_radius_m-np.linalg.norm(xyz, axis=-1))
+            pressure = rho*datum.gravity_m_s2*native._radial_constitutive.array('depth_m')
+            force = rho*gravity.array()
+            errors = dict(lift_pressure_max_pa=float(np.max(abs(lift.array('pressure_q_pa')-pressure))),
+                          lift_traction_max_pa=float(np.max(abs(lift.array('traction:z0')-loads['z0']))))
+            for label, options in (('plain', {}), ('lifted', dict(hydrostatic_lift=lift,
+                                                                   residual_body_force_n_m3=0.))):
+                result = solve(plan, force, tractions=loads, parent_state_id=parent, **options)
+                errors[label] = dict(max_speed_m_s=float(np.max(np.linalg.norm(result.array('velocity_m_s'), axis=-1))),
+                                     pressure_max_pa=float(np.max(abs(result.array('physical_pressure_q_pa')-pressure))),
+                                     linear_relative_residual=result.descriptor()['linear_relative_residual'])
+            return errors
+
+
+def _stokes_rate(coarse, fine, metric):
+    a, b = coarse[metric], fine[metric]
+    if coarse['space'] != fine['space'] or min(a, b) <= 1e-12:
+        return None
+    return math.log2(a/b)
+
+
+class StokesAccuracy(_RegionalExecutionAssertions, unittest.TestCase):
+    def test_radial_response(self):
+        row = self._radial_response(WorkBudget(1 << 30))
+        # At 2 Pa the total rate grows at least linearly with stress, so the
+        # 2e-11 rate tolerance bounds relative stress error. Here the creep
+        # and plastic log slopes are both below 1.5 and work is linear in stress.
+        for name, error in row['max_relative_errors'].items():
+            self.assertLessEqual(error, 4e-11, name)
+
+    def _radial_response(self, budget):
+        spec = validate_world_spec(world())
+        with source_fixture.seeded_physical_source(spec, budget, alpha_per_k=.02) as (source, layout):
+            sphere, moving = source[:2]
+            volume_map = source_fixture.physical_map(source, budget)
+            rows = volume_map.record()['cell_sources']
+            # Independent input temperatures of the two isothermal columns, before heat conversion.
+            t = np.array([moving.cohort(row['cohort_id']).sublayers[0].top_temperature_k
+                          for row in rows])[:, None]
+            self.assertEqual(set(t[:, 0]), {1.25, 1.75})
+
+            def issue(power, plastic):
+                law = CreepLaw((dict(a=.25, n=1., energy_j_mol=2.),
+                                dict(a=.01, n=power, energy_j_mol=3., volume_m3_mol=.1)),
+                               'two synthetic parallel SI mechanisms')
+                material = strength.RadialPlasticity3D(.5, .2, plastic, 1., (0., .6), .5, .8,
+                                                       'synthetic partially weakened material')
+                return strength.radial_strength_source(moving, sphere, volume_map,
+                    materials={'synthetic': material}, creep_laws={'test:constant-creep': law},
+                    provenance='seeded two-temperature columns', budget=budget)
+
+            local = issue(3.5, 1.)
+            temp = np.broadcast_to(t, (len(rows), 27))
+            assert_allclose(local.array('temperature_k'), temp, rtol=0, atol=1e-12)
+            zero = np.zeros((*temp.shape, 3, 3))
+            stress, pressure = 2., 1.
+            linear = .25*np.exp(-2/(R*temp))
+            tangent = strength.evaluate_radial_strength(local, zero, pressure, budget=budget)
+            assert_allclose(tangent.array('viscosity_pa_s'), .5/linear, rtol=1e-12)
+            # At kappa=.3 the weakening interval is half traversed. The pore pressure is zero.
+            phi = .2*.9
+            y = 6*(.5*.75*math.cos(phi)+pressure*math.sin(phi))/(math.sqrt(3)*(3+math.sin(phi)))
+            plastic = (stress-y)/2
+            creep = linear*stress+.01*stress**3.5*np.exp(-(3+.1*pressure)/(R*temp))
+            shear = zero.copy()
+            shear[..., 0, 1] = shear[..., 1, 0] = creep+plastic
+            response = strength.evaluate_radial_strength(local, shear, pressure, budget=budget)
+            self.assertGreater(response.array('plastic_rate_ii_s_1').min(), 0.)
+            assert_allclose(response.array('yield_stress_pa'), y, rtol=1e-12)
+            errors = {}
+            for key, expected in (('stress_ii_pa', stress),
+                                  ('creep_rate_ii_s_1', creep), ('plastic_rate_ii_s_1', plastic),
+                                  ('dissipation_w_m3', 2*stress*(creep+plastic))):
+                errors[key] = float(np.max(abs(response.array(key)-expected)/expected))
+
+            coupled = issue(3., None)
+            with prepare(cells=layout['cells'], lengths=source[4], eta=1., method='direct',
+                         frame_id=source[2].region_id, material_source=coupled.source_id,
+                         pressure_space='q1-p0', budget=budget) as plan:
+                velocity = _smooth(plan.coordinates('velocity')/source[4], 10, velocity_only=True)
+                args = (plan, coupled, 0., velocity, zeros())
+                inputs = request(epoch_id=sphere.network.epoch_id, parent_state_id=moving.moving_id)
+                with mock.patch.object(strength, 'MAX_ITERATIONS', 1):
+                    with self.assertRaisesRegex(strength.RadialStrengthRefused, 'did not converge'):
+                        strength.solve_radial_strength(*args, **inputs)
+                result = strength.solve_radial_strength(*args, **inputs)
+                self.assert_gates(result.mechanics)
+                self.assertLessEqual(result.constitutive_log_residual, 1e-8)
+                stress_tensor = result.mechanics.array('full_cauchy_stress_q_pa')
+                mean = -np.trace(stress_tensor, axis1=-2, axis2=-1)/3
+                self.assertGreater(np.max(abs(mean-result.mechanics.array('physical_pressure_q_pa'))), 1e-12)
+                assert_allclose(result.constitutive.array('physical_mean_pressure_pa'), mean, rtol=1e-12, atol=1e-12)
+                return dict(max_relative_errors=errors, constitutive_log_residual=result.constitutive_log_residual)
+
+    def test_smooth(self):
+        for space in ('q1-p0', 'q1'):
+            for closed in (False, True):
+                with self.subTest(space=space, closed=closed):
+                    previous = None
+                    for n in (2, 4):
+                        row, result = _manufactured(n, space, budget=WorkBudget(1 << 30), closed=closed,
+                                                    mutant=n == 4 and not closed and space == 'q1-p0')
+                        self.assert_gates(result)
+                        if space == 'q1-p0':
+                            self.assertLessEqual(row['max_cell_outflow_m3_s'], 1e-12)
+                        if previous:
+                            self._decrease(previous, row)
+                            if 'mutant_l2' in row:
+                                with self.assertRaisesRegex(AssertionError, 'velocity_l2'):
+                                    self._decrease(previous, dict(row, velocity_l2=row['mutant_l2']))
+                        previous = row
+
+    def _decrease(self, coarse, fine):
+        for key in ('velocity_l2', 'pressure_l2', 'quadrature_divergence_l2'):
+            self.assertLess(fine[key], coarse[key], key)
+
+    def test_rate_controls(self):
+        coarse = dict(space='q1', error=1.)
+        self.assertEqual(_stokes_rate(coarse, dict(coarse, error=.25), 'error'), 2.)
+        self.assertIsNone(_stokes_rate(coarse, dict(coarse, error=1e-13), 'error'))
+        self.assertIsNone(_stokes_rate(coarse, dict(coarse, space='q1-p0'), 'error'))
+
+
+def _differences(coarse, fine, n):
+    # Both fields at the coarse cell centres. At 2 -> 4 the exclusion
+    # covers the whole box. No empty mean or invented convergence order.
+    for name, current in fine[0].items():
+        previous = coarse[0][name]
+        for key in ('torque_n_m', 'viscous_dissipation_w'):
+            current['delta_'+key] = current[key]-previous[key]
+        old = coarse[1][name][1::2, 1::2, 1::2]
+        new = fine[1][name][2::4, 2::4, 2::4]
+        keep = np.abs(np.arange(n//2)+.5-n/4) > 1
+        diff = (old-new)[:, keep]
+        current['interior_velocity_rms_difference_m_s'] = (
+            float(np.sqrt(np.mean(np.sum(diff**2, axis=-1)))) if diff.size else None)
+
+
+def _convergence(n16=False):
+    """Emit one JSON record per case, including any solver refusal or missed target."""
+    failed = False
+    controls = StokesAccuracy()
+
+    def measure(label, n, method, run, **options):
+        nonlocal failed
+        budget = WorkBudget((8 if n == 16 else 2) << 30)
+        row = dict(case=label, n=n, method=method, **options)
+        start = time.perf_counter()
+        try:
+            result = run(budget)
+            row.update(result)
+            if label == 'hydrostatic':
+                row['target_met'] = result['lifted']['max_speed_m_s'] <= 1e-12
+            elif label == 'radial_response':
+                row['target_met'] = max(result['max_relative_errors'].values()) <= 1e-12
+            elif method == 'direct' and options.get('space') == 'q1-p0':
+                row['target_met'] = result['max_cell_outflow_m3_s'] <= 1e-12
+            failed |= 'failure' in row or not row.get('target_met', True)
+        except (TectonicsError, MemoryLimitError, AssertionError) as exc:
+            row.update(failure=type(exc).__name__, detail=str(exc))
+            failed = True
+        row.update(seconds=time.perf_counter()-start, budget_bytes=budget.max_bytes,
+                   peak_reserved_bytes=budget.peak_reserved_bytes,
+                   process_peak_bytes=_process_memory()['peak_working_set_bytes'])
+        print(json.dumps(row, allow_nan=False), flush=True)
+        return row
+
+    grids = (2, 4, 8, 16) if n16 else (2, 4, 8)
+
+    def series(field, contrast, closed, space, levels):
+        previous = None
+        for n in levels:
+            method = 'gmres' if n >= 8 or contrast in (100, 1000) else 'direct'
+
+            def run(budget):
+                values, result = _manufactured(n, space, budget=budget, method=method, field=field,
+                                               contrast=contrast, closed=closed)
+                try:
+                    controls.assert_gates(result)
+                except AssertionError as exc:
+                    values.update(failure='AssertionError', detail=str(exc),
+                                  weak_divergence_max=result.descriptor()['weak_divergence_max'])
+                if previous and 'failure' not in previous:
+                    values['rates'] = {key: _stokes_rate(previous, dict(values, space=space), key)
+                                       for key in ('velocity_l2', 'pressure_l2', 'quadrature_divergence_l2')}
+                return values
+
+            previous = measure('aligned' if field is _jump else 'smooth', n, method, run,
+                               space=space, contrast=contrast, closed=closed)
+
+    for space in ('q1-p0', 'q1'):
+        for closed in (False, True):
+            series(_smooth, 10, closed, space, grids)
+    for n in (2, 4):
+        measure('hydrostatic', n, 'direct', lambda budget: _hydrostatic(n, budget))
+    measure('endpoint', 2, 'direct', _endpoint)
+    for smooth in (False, True):
+        last = None
+        for n in grids:
+            method = 'direct' if n <= 4 else 'gmres'
+
+            def plates(budget):
+                nonlocal last
+                values = _plates(n, smooth, budget, method)
+                if last:
+                    _differences(last, values, n)
+                last = values
+                return values[0]
+
+            if 'failure' in measure('ramp' if smooth else 'sharp', n, method, plates):
+                last = None
+    for space in ('q1-p0', 'q1'):
+        for contrast in (100, 1000):
+            series(_smooth, contrast, False, space, grids[1:])
+        series(_jump, 10000, False, space, grids)
+    measure('radial_response', 2, 'direct', controls._radial_response)
+    return int(failed)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--convergence', action='store_true', required=True)
+    parser.add_argument('--n16', action='store_true', help='requires separate heavy-run admission')
+    raise SystemExit(_convergence(parser.parse_args().n16))

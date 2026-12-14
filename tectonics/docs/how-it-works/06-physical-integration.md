@@ -2470,6 +2470,96 @@ The external LOW comparison calculates the stock-scaled residual target in
 joules in a fresh 80-digit half-even context. The forward heat solve takes
 the target already supplied by its caller.
 
+### Measure regional Stokes accuracy
+
+From `tectonics`, with its `src` and `../shared/src` on the Python path, run
+`python -B -m tests.regional.test_stokes3d_accuracy --convergence`.
+The [comparison](../../tests/regional/test_stokes3d_accuracy.py) writes one
+JSON record per case. A missed target or refusal gives a nonzero exit
+after the remaining cases. The smaller unit tests exercise smooth error
+decrease, rate guards, an injected velocity error, the material tangent,
+yielding, pressure feedback and refusal after one iteration.
+
+The dev332 study produced 36 records and exited 1. It used one numerical
+thread, a 2 GiB budget per case and about 85 s of measured case time.
+The largest reservation was 606.3 MiB and the process peak working set
+was 307.3 MiB. Process peaks accumulate across cases. The separately
+admitted `--n16` extension was excluded. The runs used direct solves at
+2 and 4 cells per axis and GMRES at 8. The smooth high-contrast series
+used GMRES throughout. None of these measurements establishes interval cost.
+
+**Smooth fields.** Compare velocity and pressure at physical quadrature
+points on a unit cube. For a closed box remove the weighted mean from
+the reference pressure. The open box has bottom traction and an absolute
+pressure datum. At viscosity contrast 10, both pressure spaces and both
+boundaries gave orders of 3.01–3.02 in velocity, 2.32–2.41 in pressure
+and 1.97–1.98 in divergence from 4 to 8. In the open enriched case the
+largest absolute cell outflow, including the omitted pressure indicator,
+was 4.0e-15 m³/s at 4 and 1.21e-9 m³/s at 8. The 1e-12 m³/s comparison
+applies to direct enriched solves. Continuous Q1 alone has no such local
+constraint.
+
+**Opposing rotations.** On a 10 m cube, prescribe opposite rates of
+0.001 rad/s or solve for their amplitude with driving torque 0.02 N m
+and resistance 0.002 J s. The torque is conjugate to that amplitude.
+Integrate the five prescribed faces with shared Q2 nodes and constrain
+each face's normal integral. Split quadrature at both ends of the 2.5 m
+linear ramp. The bottom has zero traction.
+
+| Boundary | Cells per axis | Fixed torque (N m) | Fixed dissipation (W) | Solved rate jump (1/s) | Solved dissipation (W) |
+| --- | --- | --- | --- | --- | --- |
+| Sharp | 2 / 4 / 8 | 1817 / 2352 / 2992 | 1.817 / 2.352 / 2.992 | 2.201 / 1.701 / 1.337 × 10⁻⁸ | 2.201 / 1.701 / 1.337 × 10⁻¹⁰ |
+| Ramp | 2 / 4 / 8 | 1291 / 1385 / 1459 | 1.291 / 1.385 / 1.459 | 3.099 / 2.888 / 2.743 × 10⁻⁸ | 3.099 / 2.888 / 2.743 × 10⁻¹⁰ |
+
+The sharp fixed-rate trend is consistent with logarithmic growth near
+a discontinuity. Three grids cannot establish an asymptotic law. The
+ramp has yet to converge on these grids. Its fixed-rate torque still
+rose by about 5% when the cell width halved from 4 to 8 cells. At 8,
+the divergence to deviatoric strain invariant RMS ratio was 0.361 for
+the sharp boundary and 0.0885 for the ramp. Volumetric work accounted
+for 2.13% and 0.130% of viscous dissipation respectively. The interior
+comparison uses common coarse cell centres outside a one-coarse-cell
+band on each side of the jump. No centres remain for 2 to 4. For 4 to 8
+the solved RMS velocity differences were 1.75e-7 and 7.23e-8 m/s.
+
+The actual seeded two-plate endpoint audit at 2 gave 0.28263 m⁴/s²
+squared trace error and a discrete reaction work bound of 1.182 W at
+the fixed rates. The synthetic sharp projection reproduced these figures.
+Its solved-rate estimates were 3.42e-11 m⁴/s² and 1.43e-10 W. These
+endpoint quantities differ from interval integrals in m⁴/s and J.
+The estimates do not certify continuum traction or justify changing the
+stored trace limits.
+
+**Outstanding failures.** In a seeded 100 m radius world the reference
+body load and bottom traction were held fixed. The lift reads decimal
+origin components as hexadecimal, moving the radial coordinate from
+80 to 128 m. The resulting pressure error reached 52.80 Pa. At 2 and 4
+the lifted peak speeds were 0.01280 and 0.01045 m/s against a 1e-12
+target. Without the lift they were 0.00835 and 0.00157 m/s.
+
+At contrast 100 both smooth spaces completed. At 1000 on the open
+4 × 4 × 4 grid, the reference pressure L2 norm was 0.677 Pa on the
+unit cube. The enriched error was 0.585 Pa (86.4%) and the Q1 error
+was 0.317 Pa (46.8%). At 1000 and 8, enriched
+GMRES refused the block residual. Q1 solved but its weak divergence
+maximum was 2.17e-8 against a test limit of 2e-8. For a 10000-fold
+viscosity jump aligned with the grid, velocity and traction are continuous
+while pressure jumps. On 4 × 2 × 4 cells the reference pressure L2 norm
+was 7069.65 Pa. The enriched error was 1836 Pa (26.0%) against 4119 Pa
+(58.3%) for Q1. Enriched outflow reached 1.55e-12 m³/s. From 2 to 4
+cells in x and z, the velocity and pressure orders were 2.48 and 1.25
+with enrichment and 1.21 and 0.64 with Q1. From 4 to 8 the Q1 orders
+were 1.16 and 0.56.
+At 8 × 2 × 8 the enriched solver refused the linear residual.
+
+The mixed creep and plasticity example reached 2.94e-12 relative error
+against the study target of 1e-12. The unit test checks stress, creep
+rate, plastic rate and dissipation against the known solution to 4e-11,
+twice the stress solver's relative rate tolerance for this fixture.
+The separate coupled iteration reached a constitutive
+log residual of 6.94e-10 against 1e-8. These results leave the production
+methods, thresholds and checkpoint settings unchanged.
+
 ### Measure implicit transport on a chain
 
 From `tectonics/tests` with both source packages on the Python path, run

@@ -1,6 +1,6 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 14 December 2026, tectonics `0.1.0.dev331` (parent `3fca8988`) and `atlas-shared` `0.1.44`.
+**Source baseline** — `remake` on 14 December 2026, tectonics `0.1.0.dev332` (parent `c2ea8436`) and `atlas-shared` `0.1.44`.
 
 The three-plate seeded regional case reached IV2 on a diagnostic restart across a package change. The two-plate full chain, a matched uninterrupted and resumed run through IV2, and whole-planet scientific validation remain open. The [retirement register](RETIRED.md) identifies the earlier generator, evidence and optimisation trees.
 
@@ -26,6 +26,7 @@ and its [transport/heat limitations](../tectonics/docs/how-it-works/06-physical-
 
 | Area | Delivered scope and remaining work | Owner and evidence |
 | --- | --- | --- |
+| Regional Stokes accuracy | Smooth velocity errors fell roughly eightfold on doubling resolution. The sharp plate jump remained mesh-sensitive. The hydrostatic lift failed to remove flow, mixed creep and plasticity missed the comparison tolerance and some high-contrast cases failed. | [Measured limits](../tectonics/docs/how-it-works/06-physical-integration.md#measure-regional-stokes-accuracy) |
 | Reader evidence and balances | Both fresh reader cores save exact retained totals where applicable. A nonzero accounted residual stops adoption. Full proof compares the reopened successor to its producer. The offline calculation covers adopted stores. Independent control accuracy and full-scale cost remain open. | [Results guide](INTERVAL_RESULTS.md), [reader selection](../tectonics/docs/how-it-works/06-physical-integration.md#request-a-full-fresh-reader-proof) |
 | Heat accuracy on small grids | Only the two fully fitted affine cases out of the original nine met all four allowances. The unfitted sheared-grid flux error persisted from 8 to 64 cells despite exact stored temperatures. All 19 cases in the orthogonal cosine study missed the flux RMS allowance. At 512 cells even the spatial contribution alone exceeded it for the two-point operator. Accuracy on real intervals remains open. | [Measurements](../tectonics/docs/how-it-works/06-physical-integration.md#measure-delivered-heat-on-small-grids) and [refinement study](../tectonics/docs/how-it-works/06-physical-integration.md#compare-spatial-and-temporal-refinement-on-a-cosine-field) |
 | Physical choices and accuracy | Ambiguous fallback circulation stops before graph issue. Coupled feedback uses material-resolved P1 traces. Flat thermal facets and skew remain limits on heat flux accuracy. | [Flow selection](../tectonics/docs/how-it-works/06-physical-integration.md#when-physical-ordering-leaves-a-choice), [P1 contract](../tectonics/docs/I04_I05_PORTS.md), [heat limitations](../tectonics/docs/how-it-works/06-physical-integration.md#moving-geometry-transport-and-heat-limitations) |
