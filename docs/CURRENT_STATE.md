@@ -1,6 +1,8 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 14 December 2026, tectonics `0.1.0.dev333` (parent `a0740370`) and `atlas-shared` `0.1.44`.
+**Source baseline** — `remake` on 14 December 2026, tectonics `0.1.0.dev334` (parent `a418e74a`) and `atlas-shared` `0.1.44`.
+
+The [seeded chain](../tectonics/docs/how-it-works/06-physical-integration.md#run-the-iv1--iv2-chain-on-a-seeded-world) now reports its experimental status even on a clean `PASS`. The [kernel checks](../shared/docs/exact.md#qualification) cover selected numerical operations. Both production and scientific acceptance remain false.
 
 The three-plate seeded regional case reached IV2 on a diagnostic restart across a package change. The two-plate full chain, a matched uninterrupted and resumed run through IV2, and whole-planet scientific validation remain open. The [retirement register](RETIRED.md) identifies the earlier generator, evidence and optimisation trees.
 

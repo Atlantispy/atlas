@@ -410,6 +410,7 @@ CHECK3_MEASURED = {'heat_peak_tree_rss_bytes', 'heat_samples', 'reread_peak_tree
 RETAINED = ('1-root-producer', '2-root-reader', '3-root-finalise', '4-root-adopt', '5-interval-producer')
 REVIEWED = 'REVIEWED'                                                  # K2: the issue record status F3 accepts
 JOURNAL_SCHEMA = 'atlas.iv1-chain-journal.r6'
+CHAIN_VALIDITY = {'production_acceptance': False, 'scientific_acceptance': False, 'experimental': True}
 EARLIER_SCHEMAS = ('atlas.iv1-chain-journal.r4', 'atlas.iv1-chain-journal.r5', JOURNAL_SCHEMA)   # r4 has no checkpoints, so nothing is reused
 PLACEHOLDER = '0'*64                     # run B's seed in its pre-launch call before run A exists (_seed checks form)
 DRY_STATUS = 'SOURCE_BOUND_COMMAND_ONLY_NOT_ADMISSION'                 # run_fresh_interval.py:1549
@@ -2032,7 +2033,7 @@ class Chain:
         self.env = {}                                   # built after the pre-checks, inside the journaled try
         self.journal = {'schema': JOURNAL_SCHEMA, 'config_sha256': config_sha, 'profile_sha256': self.profile_sha,
                         'chain_sha256': sha_file(__file__), 'records_mapped_against': MAPPED, 'started_utc': utc(),
-                        'intervals': config.get('intervals', 1),
+                        'intervals': config.get('intervals', 1), **CHAIN_VALIDITY,
                         'steps': [], 'status': 'RUNNING', 'driver_identity': process_identity(os.getpid()),
                         'child_identities': []}                                 # R-1: from the start
         if self.move is not None:                       # #126: where this journal is written, after where the profile was
@@ -2407,7 +2408,7 @@ class Chain:
             return
         brand = {'brand': BRAND, 'reason': reason, **extra}                   # B-1: the change and what was taken
         self.journal['not_scientifically_permissible'] = brand
-        self.journal.update(diagnostic_only=True, scientific_acceptance=False)
+        self.journal['diagnostic_only'] = True
         brand['brand_file'] = str(self.brand_file(brand, keep=True))
 
     def pause_point(self, name):
@@ -2548,7 +2549,7 @@ class Chain:
             return
         require(self.config['record_failed_steps'], what)
         self.journal.setdefault('recorded', []).append({'step': step, 'what': what, 'status': 'RECORDED'})
-        self.journal.update(diagnostic_only=True, scientific_acceptance=False)
+        self.journal['diagnostic_only'] = True
         self.brand_recorded()
         self.save()
         self.log_event('WARNING', 'diagnostic_recorded', step=step, detail=what)
@@ -3394,6 +3395,8 @@ class Chain:
 
     def log_event(self, level, event, *, stamp=None, step=None, detail=None):
         if self.run_log:
+            if event in ('run_finished', 'run_stopped'):
+                detail = {**(detail or {}), **CHAIN_VALIDITY}
             self.run_log.event(level, event, utc=stamp if stamp is not None else utc(), step=step, detail=detail)
 
     def log_reused(self, entry):
@@ -3559,7 +3562,6 @@ class Chain:
             self.journal[check3_key(n)] = {'status': 'RECORDED', **measured}
             if measured['heat_peak_below_reread_peak'] is not True:
                 self.journal['diagnostic_only'] = True
-                self.journal['scientific_acceptance'] = False
             self.save()
         else:
             # TC condition 4: r5 only yields this report (fresh_interval_driver.py:131). A build that records it needs
@@ -3817,7 +3819,7 @@ class Chain:
             if adopted_parent is not None:
                 require(diagnostic_profile(self.profile), 'an adopted Interval 1 start needs a diagnostic profile')
                 self.journal['adopted_interval_one_sha256'] = adopted_parent
-                self.journal.update(diagnostic_only=True, scientific_acceptance=False)
+                self.journal['diagnostic_only'] = True
             elif self.earlier is None:
                 for path in (self.attempt, self.store, self.queries):
                     require(not path.exists(), f'output exists before the run: {path}')
@@ -4905,7 +4907,7 @@ def main(argv=None):
         print(json.dumps({'status': 'REFUSED', 'error': f'{type(error).__name__}: {error}'}), flush=True)
         return 1
     print(('[NOT SCIENTIFICALLY PERMISSIBLE] ' if 'not_scientifically_permissible' in chain.journal else '') +   # BR1
-          json.dumps({'status': chain.journal['status'], 'stop': chain.journal.get('stop'),
+          json.dumps({'status': chain.journal['status'], **CHAIN_VALIDITY, 'stop': chain.journal.get('stop'),
                       'journal': str(chain.journal_dir/'CHAIN-JOURNAL.json')}), flush=True)
     return code
 

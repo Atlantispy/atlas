@@ -1587,13 +1587,33 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         return env, json.loads(Path(out['journal']).read_bytes())
 
+    def _assert_terminal(self, directory, event, *records):
+        last = json.loads((directory / 'run.log').read_bytes().splitlines()[-1])
+        self.assertEqual(last['event'], event)
+        for record in (*records, last['detail']):
+            self.assertIs(record['production_acceptance'], False)
+            self.assertIs(record['scientific_acceptance'], False)
+            self.assertIs(record['experimental'], True)
+        return last['detail']
+
+    def test_run_log_on_unhandled_error(self):
+        env = _build_home(self.root / 'exception')
+        with mock.patch.object(iv1_chain.Chain, 'execute_admitted', side_effect=ValueError('fixture refusal')):
+            rc, out = _run_chain_inprocess(env['config_ref'], env)
+        self.assertEqual((rc, out['status']), (1, 'REFUSED'))
+        detail = self._assert_terminal(Path(env['config']['journal_directory']), 'run_stopped')
+        self.assertIn('fixture refusal', detail['reason'])
+
     def test_resume_after_producer_acceptance_stop(self):
         env = _build_home(self.root / 'acceptance')
         with mock.patch.object(iv1_chain, 'check_pool', side_effect=iv1_chain.ChainStop('pool refused')):
             rc, stopped = _run_chain_inprocess(env['config_ref'], env)
         self.assertEqual((rc, stopped['stop']), (1, 'pool refused'))
         source = Path(stopped['journal'])
-        last = json.loads(source.read_bytes())['steps'][-1]
+        journal = json.loads(source.read_bytes())
+        self.assertEqual((stopped['status'], journal['status']), ('STOPPED', 'STOPPED'))
+        self._assert_terminal(source.parent, 'run_stopped', stopped, journal)
+        last = journal['steps'][-1]
         self.assertTrue(iv1_chain.passed_in(last))
         self.assertNotIn('checkpoint', last)
         staged, rc, out = _stage_and_run_inprocess(
@@ -2904,6 +2924,9 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(out_full['status'], 'PASS')
         j_path = Path(env['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
         j_full = json.loads(j_path.read_bytes())
+        self._assert_terminal(j_path.parent, 'run_finished', out_full, j_full)
+        for record in (out_full, j_full):
+            self.assertNotIn('diagnostic_only', record)
         self.assertEqual(iv1_chain.complete_adopted_intervals(j_full['steps']), 4)
         old_adopted2_sha = _sha_file(env['home'] / 'store' / 'adopted-interval-0002.json')
 

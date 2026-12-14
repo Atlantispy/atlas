@@ -52,6 +52,22 @@ few irrational steps in rigorous intervals and sizes the scratch memory a calcul
   [`retained_record_blocks.py`](../../tectonics/src/atlas_tectonics/_private/integration/heat/retained_record_blocks.py) and four others) charge completed results with `counted_blocks`.
 - [`exact_gmp.py`](../../tectonics/src/atlas_tectonics/integration/geometry/exact_gmp.py) tries the filtered predicates before its exact clip signs.
 
+## Qualification
+
+[Shared kernel tests](../../tests/test_shared_exact_kernels.py) compare interval arithmetic
+with rational values and corner extrema. They cover cancellation, signed zero, exponent
+limits and cases where rounding to nearest loses enclosure. The sign tests distinguish
+settled signs from uncertain turns and plane sides. They exercise the fallback signal
+even on machines that support gradual underflow.
+
+[Directed face tests](../../tectonics/tests/integration/test_q2_directed_accuracy.py)
+use the interval arithmetic through the order-32 Python jets. They check the series for
+`1/(1+x)` and `sqrt(1+x)` through degree 32 and bound six known negative-part integrals
+on the unit square to width at most `10^-25` within 16 leaves. The two shifted linear
+examples distinguish a successful Lipschitz correction from a return to integration of
+the shifted flux. This is a conditional path in the native projection. The order-12
+moving-face and interface jets have separate tests.
+
 ## Invariants and limits
 
 - Python `int` and `Fraction` are the reference representation and the only one stored, hashed,

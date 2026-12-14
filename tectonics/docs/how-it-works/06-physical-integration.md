@@ -2999,6 +2999,19 @@ limits. Neither mode supplies an independent reference or certifies accuracy.
 
 ### Run the IV1 → IV2 chain on a seeded world
 
+In the chain driver, `experimental: true` means the calculation is a synthetic prototype
+that still needs full-scale physical validation. For example, the seeded source prescribes
+density 1.1, temperatures 1.25 and 1.75, conductivity 0.1 and a test creep law. These
+inputs have no physical calibration. A clean `PASS` reports completion under the
+selected checks. It leaves `production_acceptance` and `scientific_acceptance` false.
+
+The driver writes all three fields in the journal, in its final chain JSON and in the
+detail of `run_finished` or `run_stopped` when logging is available. A diagnostic
+condition can still add `diagnostic_only` to the journal. Earlier journals can lack
+the new fields. A refusal before the chain produces a result still has its own format.
+Existing receipt readers require false production acceptance, so changing that flag
+would require a separate decision about the readers.
+
 A fresh-interval profile may carry a closed `world` block: `seeded-planetary-partition`
 with radius, seed, two or three plates, `collar_cells` (even across the plate boundary)
 and the required boundary classification rule. Without it, or with the explicit

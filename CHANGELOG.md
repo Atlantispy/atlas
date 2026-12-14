@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev334 - 2026-12-14
+
+### Tectonics
+
+- Mark the chain journal, final JSON and terminal log events as experimental even when the run passes. Both acceptance flags stay false (#76).
+- Check directed decimal bounds, geometric sign filters and the order-32 face integrator against known answers. The numerical kernels are unchanged.
+
 ## 0.1.0.dev333 - 2026-12-14
 
 ### Tectonics
