@@ -2141,6 +2141,136 @@ of cosines in all three coordinates would exercise those directions.
 The skewed affine cases above remain separate. Neither study qualifies
 irregular geometry, coupled transport or a full interval.
 
+#### Measure shell geometry and heat on cut cells
+
+Run these modules from `tectonics/tests` with the source packages on the
+Python path. Each prints one JSON record per case. Exit 1 after a complete
+set means at least one applicable comparison failed or remained unverified.
+A traceback or missing rows indicate an incomplete measurement.
+
+* `python -m integration.geometry.test_enclosure_known_answers` compares
+  [17 enclosure and facet cases](../../tests/integration/geometry/test_enclosure_known_answers.py)
+  with analytic volumes. Width, containment and sign are distinct results.
+* `python -m integration.test_heat_curved_sliver_accuracy` prints the mesh
+  description and [17 heat cases](../../tests/integration/test_heat_curved_sliver_accuracy.py).
+  Use `--split` for the plane 3x − 4y = 0. The default grid has 50 m cells.
+  With `--refine 25` the cells are 25 m across. Smaller arguments
+  (12.5, 10, 5 or 2.5 m) cap the facet span **on that same 25 m grid**.
+  Run one size at a time. The number of Cartesian subboxes can grow
+  cubically before witness knots are added. Changing the facet span alone
+  does not measure spatial convergence of the heat solver.
+* `python -m unittest integration.geometry.test_enclosure_known_answers integration.test_heat_curved_sliver_accuracy`
+  runs the small sign, containment, affine and radial orientation controls.
+
+**Geometry.** Two perpendicular planes through the axis divide the
+7–10 m shell into quarters of 219π m³. Each of the fixed and co-rotating
+poses has 16 positive and 16 empty voxel fragments. For a separate
+0.1–0.9 m octant, each half has volume 91π/1500 m³. The comparisons use
+outward bounds at 200 bits for π and for the angles. Width requests are
+absolute in m³, with an additional relative limit in the tighter octant
+case. The signed wall cases include a box with flow in both directions,
+a wedge that crosses between endpoint observations, and a moving
+interface whose volume uses the relative angular speed.
+
+On the octant the linear interpolant of squared radius removes material
+at the outer sphere and adds it at the inner sphere. Integrating the
+outward position vector divided by three over the facets separates
+those effects. A small signed difference can hide both. The physical
+volume enclosure and the flat mesh's deviation bound answer different
+questions.
+
+**Heat.** The exterior octant spans radii 70–100 m. Conductivity and
+volumetric heat capacity are one in SI units. The compact mesh enters
+the same forward step and uses the same absolute energy residual target
+as the manufactured grids above. Each oriented transfer uses the first
+issued owner and its face ID. The reported flux is the signed sum of
+step energies divided by area and elapsed time. Errors use flat-volume
+weights for temperature and flat-area weights for flux. The four
+allowances above use 0.001 times 1 K for temperature, 0.01 W/m² for the
+polynomial flux scale and (700/3)/85² W/m² for the radial flux scale.
+
+For X, Y, Z equal to the coordinates divided by 100 m, the stationary
+fields in kelvin are 300 + X + 2Y − Z and
+300 + X² − Y² + (XY + YZ − 2XZ)/2. The reference uses exact polynomial
+means on the cells and boundary faces. The mean gradient of the
+quadratic equals its gradient at the face centroid. Input rounding,
+the difference between the metric point and the volume mean, and
+the error against the solution are reported separately.
+
+The radial solution in kelvin is 893/3 + (700/3)/r, with r in metres.
+Only the coordinate planes are insulated. Compare fixed spherical
+boundary values, facet means and centroid samples separately.
+The transient adds 85 sin(π(r − 70)/30) exp(−λt)/r with λ = π²/900 s⁻¹.
+Its flux integral uses (1 − exp(−λH))/λ over H = 9 s. The physical
+octant totals use areas πr²/2 and the inward radial normal at 70 m.
+Per-face references instead integrate over the actual flat facets.
+These can extend below 70 m, so the physical wall temperatures need
+not match the analytic field there. The two comparisons include
+different geometric effects.
+
+The steady face integral uses signed solid angles. Each cell must
+close and the inner and outer surfaces must each cover π/2 steradians
+with opposite signs. For the transient, edge and planar divergence
+identities give moments of s = r/100. Expand sin(10πs/3 − 7π/3)/s,
+integrate the singular term by solid angle and differentiate terms
+through order 64. On 0 < s ≤ 1, the remaining series for the negative
+derivative divided by s is bounded by 130 × 11⁶⁵ / 65! since successive
+absolute majorants have ratio below 1/4. The outward intervals include
+this tail. The volume mean follows from the mode equation by summing
+the face powers and dividing by λ and volume. Reported uncertainty
+covers the analytic references. Binary64 input projection and metric
+rounding are separate.
+
+Each time ladder uses the same initial temperature means, face set
+and error weights with either flat volumes or physical enclosure
+midpoints as capacities. This is a sensitivity comparison. The coupled
+chain uses projected transported mass times specific heat. The step
+record identifies range blending, guard cuts and limiting. A mixed
+count cannot locate affected faces. The maximum combined shift compares
+delivered temperature with the low stock plus permitted face corrections
+divided by capacity, including the low residual. It includes any flux
+limiting, public or closed contraction and final rounding on that step.
+It cannot reconstruct a separate unlimited trajectory. Doubling ratios
+compare RMS errors at fixed horizon and can reflect spatial error.
+
+**Measured cases.** All 17 geometry comparisons met their stated
+bounds. At the tightest setting for each case, the widest interval
+as a fraction of its nonzero reference was 4.64% for fixed quarters,
+18.31% for rotating quarters, 5.20% for octant halves, 2.28% for the
+wall, 18.26% for the full wall and 91.12% for the thin wedge, which
+tests detection of the crossing. The box, component, reverse and
+interface sweeps gave exact bounds.
+
+On the small octant, reducing the maximum span from 0.5 to
+0.25 to 0.125 m changed the signed flat-volume difference from
+−0.08454 to −0.02135 to −0.004997 m³. At the finest of those three
+spans the outer deficit was 0.005435 m³ and the inner gain 0.0004383 m³.
+
+Each heat invocation completed 39 steps across 17 cases. Only the
+affine step at 2⁻²² s met all four allowances on each mesh. Even at
+that step the fully fitted quadratic missed the flux RMS allowance
+of 0.00001 W/m². The table gives flux RMS in W/m². The three radial
+columns compare the steady solution at 1/64 s.
+
+| Grid | Cells | Faces | Fitted quadratic | Spherical wall | Facet mean | Centroid |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 m | 8 | 35 | 0.0008740 | 0.03078 | 0.008123 | 0.006814 |
+| 50 m split | 14 | 74 | 0.001062 | 0.02817 | 0.006652 | 0.005740 |
+| 25 m split | 63 | 238 | 0.0003211 | 0.01090 | 0.003968 | 0.003517 |
+
+For the decaying mode over 9 s in eight steps with flat capacities,
+`sphere_totals_j` on the 25 m split grid gave 16,600.5 J against
+15,281.4 J at the outer wall and 1,798.5 J against 5,089.2 J at the
+inner wall. A 50 m cell spans more than the 30 m shell thickness.
+Both 50 m grids gave the wrong inner sign (−361 J and −428 J).
+
+No case triggered flux limiting or a final contraction. On the 25 m
+split grid all transient steps used two-point rows. At eight steps
+the midpoint capacity reduced temperature RMS from 0.04128 to
+0.03595 K but increased flux RMS from 0.02201 to 0.02261 W/m².
+The smaller meshes used mixed rows at eight steps. These measurements
+do not establish a capacity choice or accuracy on the coupled chain.
+
 ### Reduce repeated pressure arithmetic while preserving certified bounds
 
 The [Plan40 pressure route](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/pressure/FINDINGS.md)

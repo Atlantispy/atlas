@@ -1,0 +1,289 @@
+"""#123. Offline known answers for physical shell volumes, facets and directed sweeps."""
+from fractions import Fraction as Q
+from itertools import pairwise, product
+import json
+import math
+from time import perf_counter
+from types import SimpleNamespace
+import unittest
+
+import gmpy2 as gmp
+
+from atlas_shared.execution.budgets import WorkBudget
+from atlas_tectonics._private.codecs import partition_tables
+from atlas_tectonics.integration.geometry import differential_geometry as D
+from atlas_tectonics.integration.geometry import differential_mesh as M
+from atlas_tectonics.integration.geometry import volume as V
+from atlas_tectonics.integration.geometry import wall_measures as W
+from atlas_tectonics.mechanics.pressure_midpoint_values import _scale
+
+
+def _bracket(fn):
+    bounds = []
+    for mode in (gmp.RoundDown, gmp.RoundUp):
+        with gmp.context(precision=200, round=mode):
+            bounds.append(Q(*map(int, fn().as_integer_ratio())))
+    return tuple(bounds)
+
+
+PI = _bracket(gmp.const_pi)
+
+
+def _support(box, layer, constraints, signs, budget, *, duration=0, spin=0, index=(0, 0, 0)):
+    """One synthetic component per support, without an interval store."""
+    key = W._hash([list(index), list(signs)])
+    component = dict(logical_cell_id=key, constraints=list(zip(constraints, signs, strict=True)),
+                     partition_path=['inherited', 0, list(signs)], owner_ray_ids=[],
+                     parent_cell_id=None, start_identity='same')
+    row = dict(schema=partition_tables.SUPPORT, interval_id=None, kind='inherited',
+               plate_id='fixture:'+str(signs), source_key=['patch', list(signs)], radial_layer=layer.record(),
+               voxel=box.record(), voxel_index=list(index), exclusion_ids=[], exclusion_cells=[],
+               material_angular_velocity_rad_s=D._store_vec((0, 0, spin)), constraints=constraints,
+               components=[component], max_components=1, work_units=1, start_time_s=V._encoded(0),
+               end_time_s=V._encoded(duration), duration_s=V._encoded(duration),
+               coverage='synthetic', grid_id=W._hash('grid'), radial_band=0,
+               chart=W._hash('chart'), source_chart_id=W._hash('chart'))
+    if duration:
+        row['interval_id'] = W._hash(row)
+    else:
+        row['current_geometry_id'] = W._hash('static')
+    return D._issue(D.DifferentialSupport, row, budget), key
+
+
+def _plane(normal, spin=0):
+    if spin:
+        return dict(kind='rotated-normal', normal=D._store_vec(normal),
+                    angular_velocity_rad_s=D._store_vec((0, 0, spin)))
+    return dict(kind='fixed-plane', normal=D._store_vec(normal), offset=V._encoded(0))
+
+
+def _comparison(bounds, reference):
+    lo, hi = bounds
+    a, b = reference
+    return dict(lower=float(lo), upper=float(hi), width=float(hi-lo), expected=float((a+b)/2),
+                containment='yes' if lo <= a <= b <= hi else
+                'no' if hi < a or lo > b else 'unresolved')
+
+
+def _sweep(case, width, leaves, budget):
+    spin = Q(1, 10)
+    duration = Q(1, 2)
+    layer = V.RadialLayer(10, 0, 5 if case == 'box' else 3, budget=budget)
+    lower, upper = (0, 0, -11 if case.endswith('full') else 0), (11, 11, 11)
+    options = dict(max_width_m3=width, max_leaves=leaves, budget=budget)
+    end = 0
+    inward, outward = (Q(219, 10) if lower[2] else Q(219, 20),)*2, (0, 0)
+    constraints = {}
+    if case == 'box':
+        lower, upper, duration = (-2, 0, 7), (4, 2, 8), 1
+        inward, outward = (Q(4, 5),)*2, (Q(1, 5),)*2
+    elif case == 'reverse':
+        lower, upper, end = (0, -11, 0), (11, 0, 11), 1
+        inward, outward = outward, inward
+    elif case == 'interface':
+        rays = [dict(direction=D._store_vec(ray), angular_velocity_rad_s=D._store_vec((0, 0, Q(1, 40))))
+                for ray in ((1, 1, 0), (0, 0, 1))]
+        constraints = {'edge': dict(kind='moving-ray-edge', rays=rays)}
+        inward, outward = outward, (Q(657, 80),)*2
+    elif case == 'thin':
+        a = _bracket(lambda: gmp.atan(gmp.mpfr(3)/100))
+        b = _bracket(lambda: gmp.atan(gmp.mpfr(1)/100))
+        inward = _scale((a[0]-b[1], a[1]-b[0]), 219)
+    box = V.CartesianCell(lower, upper, budget=budget)
+    if case in ('wall', 'wall-full', 'thin'):
+        first, last = ((100, -3, 0), (100, -1, 0)) if case == 'thin' else ((1, -1, 0), (1, 0, 0))
+        cones = [(first, last, (0, 0, 1))]
+        if lower[2]:
+            cones.append((last, first, (0, 0, -1)))
+        result = W.enclose_rotating_wall(layer, cones, box, 1, end, angular_velocity_rad_s=(0, 0, spin),
+                                         start_offset_s=0, end_offset_s=duration, **options)
+    else:
+        if case in ('component', 'component-full', 'reverse'):
+            constraints = {'trailing': _plane((1, 1, 0), spin), 'leading': _plane((0, -1, 0), spin)}
+        support, key = _support(box, layer, constraints, (1,)*len(constraints), budget,
+                                   duration=duration, spin=spin)
+        if case == 'interface':
+            answer = D.enclose_component_interface(support, key, 'edge', **options)
+        else:
+            answer = D.enclose_component_wall(support, key, 1, end, endpoint=None, **options)
+        result = answer.record()
+        for name in ('inward', 'outward'):
+            result[name] = tuple(map(W._decode, result[name+'_volume_bounds_m3']))
+    signs = {name: _comparison(result[name], ref) for name, ref in (('inward', inward), ('outward', outward))}
+    return dict(case=case, requested=float(width), leaves=result['leaves'], work=result['work_units'],
+                met=result['met'], within_width=all(hi-lo <= width for lo, hi in
+                  (result['inward'], result['outward'])), **signs)
+
+
+def _shell(lines, radii, normals, budget, *, spin=0):
+    layer = V.RadialLayer(*radii, budget=budget)
+    constraints = {str(i): _plane(normal, spin) for i, normal in enumerate(normals)}
+    groups = list(product((-1, 1), repeat=len(normals)))
+    supports, keys = [], {}
+    for index in product(range(len(lines)-1), repeat=3):
+        box = V.CartesianCell(tuple(lines[i] for i in index), tuple(lines[i+1] for i in index), budget=budget)
+        for group in groups:
+            support, key = _support(box, layer, constraints, group, budget, index=index,
+                                       duration=int(bool(spin)), spin=spin)
+            supports.append(support)
+            keys[key] = group, index
+    return supports, keys
+
+
+def _initial(lines, supports, keys, width, budget, *, relative=None, leaves=256):
+    # As in test_pose_rounding_width, supply only synthetic geometry, with no collar.
+    header = dict(native_cells=[], funding_id=W._hash('fund'), collar_plan_id=None,
+                  source={'fixture_only': True}, current_geometry_id=W._hash('static'),
+                  network_id=W._hash('network'), start_time_s=V._encoded(0), grid_id=W._hash('grid'),
+                  grid_lines=[D._store_vec(lines)]*3, grid_origin_m=D._store_vec((0, 0, 0)),
+                  grid_basis=[D._store_vec(axis) for axis in V._IDENTITY],
+                  support_ids=[s.support_id for s in supports], component_keys=list(keys),
+                  component_registry={}, excluded_static_cells=[])
+    partition = SimpleNamespace(supports=supports, record=lambda: header, partition_id=W._hash(header))
+    bounds = D.enclose_initial_partition(partition, max_volume_error_m3=width, max_leaves=leaves,
+                                         relative_error=relative, budget=budget)
+    funding = SimpleNamespace(funding_id=header['funding_id'], _snapshot=SimpleNamespace(nbytes=64),
+                              descriptor=lambda: dict(source=header['source'], cell_geometries=[]))
+    return funding, bounds, supports
+
+
+def _mesh(inputs, width, span, budget):
+    return M.build_differential_mesh(*inputs, endpoint='start', max_geometry_volume_error_m3=width,
+                                     max_leaves=256, max_witness_refinements=1,
+                                     max_thermal_span_m=span, budget=budget).record()
+
+
+def _summarise(keys, rows, unit, width):
+    totals = {}
+    zero = positive = 0
+    for key, (lo, hi) in rows.items():
+        group, index = keys[key]
+        if len(group) == 2:
+            # For both poses the two sectors meeting a quadrant are the ones at its axes.
+            x, y = (2*i-1 for i in index[:2])
+            empty = group not in ((x, -x), (y, y))
+        else:
+            empty = (index[0]-index[1])*group[0] < 0
+        zero += empty and lo == hi == 0
+        positive += not empty and lo > 0
+        a, b = totals.get(group, (0, 0))
+        totals[group] = a+lo, b+hi
+    total = tuple(map(sum, zip(*totals.values(), strict=True)))
+    return dict(groups=[_comparison(pair, unit) for pair in totals.values()],
+                total=_comparison(total, _scale(unit, len(totals))), requested=float(width),
+                within_width=total[1]-total[0] <= width, zero=zero, positive=positive,
+                classified=zero+positive == len(keys))
+
+
+def _quarters(spin, width, budget):
+    supports, keys = _shell((-10, 0, 10), (10, 0, 3), [(3, 4, 0), (-4, 3, 0)], budget, spin=spin)
+    rows = {}
+    leaves = 0
+    met = True
+    for support, key in zip(supports, keys, strict=True):
+        r = D.component_volume_bounds(support, key, endpoint='end' if spin else 'start',
+                                     max_width_m3=width/len(keys), max_leaves=256,
+                                     positive_witness=True, budget=budget).record()
+        rows[key] = W._decode(r['lower_m3']), W._decode(r['upper_m3'])
+        leaves += r['leaves']
+        met &= r['met'] and rows[key][1]-rows[key][0] <= width/len(keys)
+    return dict(case='rotated' if spin else 'fixed', met=met, leaves=leaves,
+                **_summarise(keys, rows, _scale(PI, 219), width))
+
+
+def _octant(width, budget, relative=None):
+    lines = (0, Q(1, 2), 1)
+    supports, keys = _shell(lines, (2, Q(11, 10), Q(19, 10)), [(1, -1, 0)], budget)
+    inputs = _initial(lines, supports, keys, width, budget, relative=relative)
+    rows = {c['cell_id']: tuple(map(W._decode, c['volume_bounds_m3'])) for c in inputs[1].record()['cells']}
+    met = all(hi-lo <= width/len(keys) and (relative is None or hi-lo <= relative*lo)
+              for lo, hi in rows.values())
+    return inputs, dict(case='octant', met=met, relative=None if relative is None else float(relative),
+                        **_summarise(keys, rows, _scale(PI, Q(91, 1500)), width))
+
+
+def _facets(mesh):
+    # Divergence of x/3 is one. Coordinate planes contribute zero.
+    signs = {fid: sign for cell in mesh['cells'] for fid, sign in cell['faces']}
+    inner = outer = Q(0)
+    for face in mesh['faces']:
+        if len(face['owners']) != 1:
+            continue
+        term = signs[face['face_id']]*V._dot(tuple(map(W._decode, face['centroid_m'])),
+                                              tuple(map(W._decode, face['area_vector_m2'])))/3
+        if term > 0:
+            outer += term
+        else:
+            inner -= term
+    flat = sum(W._decode(c['volume_m3']) for c in mesh['cells'])
+    exact = _scale(PI, Q(91, 750))
+    bound = W._decode(mesh['geometry_volume_max_deviation_m3'])
+    knots = [list(map(W._decode, axis)) for axis in mesh['thermal_shared_lines']]
+    return dict(case='facets', intervals=[len(k)-1 for k in knots],
+                max_span=float(max(b-a for k in knots for a, b in pairwise(k))),
+                outer_deficit=float(PI[0]*Q(729, 6000)-outer), inner_gain=float(PI[0]/6000-inner),
+                signed_net=float(flat-exact[0]), deviation=float(bound), closed=outer-inner == flat,
+                containment=_comparison((flat-bound, flat+bound), exact)['containment'])
+
+
+def _passed(row):
+    if row['case'] == 'facets':
+        return row['closed'] and row['containment'] == 'yes'
+    if 'groups' in row:
+        return row['met'] and row['classified'] and row['within_width'] and all(
+            result['containment'] == 'yes' for result in [*row['groups'], row['total']])
+    return row['met'] and row['within_width'] and all(row[s]['containment'] == 'yes'
+                                                    for s in ('inward', 'outward'))
+
+
+def measurements(budget):
+    yield _sweep('box', Q(1, 1000), 8, budget)
+    for case in ('wall', 'wall-full', 'thin', 'component', 'component-full', 'reverse', 'interface'):
+        width = {'wall': Q(1, 4), 'wall-full': 4, 'thin': 4}.get(case, Q(1, 10**8))
+        yield _sweep(case, width, 2048 if case == 'wall' else 1024, budget)
+    for spin in (0, Q(1, 10)):
+        for width in (Q(4096), Q(1024 if spin else 256)):
+            yield _quarters(spin, width, budget)
+    yield _octant(Q(1), budget)[1]
+    inputs, row = _octant(Q(1, 16), budget, Q(1, 16))
+    yield row
+    previous = None
+    for span in (None, Q(1, 4), Q(1, 8)):
+        row = _facets(_mesh(inputs, Q(1), span, budget))
+        if previous and previous['max_span'] > row['max_span']:
+            ratio = previous['max_span']/row['max_span']
+            row['observed_rates'] = {k: math.log(abs(previous[k]/row[k]), ratio)
+                                     for k in ('outer_deficit', 'inner_gain', 'signed_net')
+                                     if row[k] and previous[k]}
+        yield row
+        previous = row
+
+
+class KnownAnswers(unittest.TestCase):
+    def test_signed_wall_and_moving_edge(self):
+        budget = WorkBudget(256 << 20)
+        for case in ('box', 'component', 'reverse', 'interface'):
+            with self.subTest(case=case):
+                row = _sweep(case, Q(1, 1000), 8, budget)
+                self.assertTrue(_passed(row), row)
+                self.assertGreater(max(row[s]['lower'] for s in ('inward', 'outward')), 0)
+
+    def test_shell_and_octant(self):
+        budget = WorkBudget(256 << 20)
+        for spin in (0, Q(1, 10)):
+            row = _quarters(spin, Q(4096), budget)
+            self.assertTrue(_passed(row), row)
+        inputs, row = _octant(Q(1, 16), budget, Q(1, 16))
+        self.assertTrue(_passed(row), row)
+        self.assertTrue(_passed(_facets(_mesh(inputs, Q(2), None, budget))))
+
+
+if __name__ == '__main__':
+    resource = WorkBudget(256 << 20)
+    start = perf_counter()
+    passed = True
+    for result in measurements(resource):
+        passed &= _passed(result)
+        print(json.dumps(dict(result, elapsed_s=perf_counter()-start,
+                              peak_reserved_bytes=resource.peak_reserved_bytes)), flush=True)
+    raise SystemExit(int(not passed))

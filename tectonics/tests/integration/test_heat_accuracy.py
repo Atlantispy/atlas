@@ -31,18 +31,20 @@ def _fixture(n, shear):
     return grid, geometry, capacity, walls, budget
 
 
+def _flags(info):
+    counts = info['small_cell_rule']
+    return dict(no_fit=counts['faces_no_fit'], partial=counts['faces_blended_by_range'],
+                cut=counts['faces_cut_by_guard'], limited=info['limited_nonzero_faces'],
+                theta=str(info['stability']['scalar']) if 'scalar' in info['stability'] else None)
+
+
 def _step(fixture, old, dt):
     _, geometry, capacity, walls, budget = fixture
     with forward_kernel.advance(geometry, old, capacity, dt, [0.]*len(old), walls,
                                 conductivity=1., absolute_residual_target=heat_interval_spec.TARGET,
                                 budget=budget) as owner:
         result, info = owner.value
-        record = result.record()
-        counts = info['small_cell_rule']
-        flags = dict(no_fit=counts['faces_no_fit'], partial=counts['faces_blended_by_range'],
-                     cut=counts['faces_cut_by_guard'], limited=info['limited_nonzero_faces'],
-                     theta=str(info['stability']['scalar']) if 'scalar' in info['stability'] else None)
-        return record, flags
+        return result.record(), _flags(info)
 
 
 def _reference(grid, n, shear, horizon):
@@ -250,7 +252,10 @@ def _rate(cases, coarse, fine, *, flux=False, relative=False):
     elif any(row['uncertainty'] is None for row in cases):
         reason = 'unverified'
     else:
-        floor = 1e-12 if flux else max(1e-13, *(max(row['projection'], row['uncertainty']) for row in cases))
+        if flux:
+            floor = max(1e-12, *(row.get('flux_uncertainty', row['uncertainty']) for row in cases))
+        else:
+            floor = max(1e-13, *(max(row['projection'], row['uncertainty']) for row in cases))
         # The floor has units of K, so apply it before dividing by the exact change.
         errors = [row['temperature']['rms'] for row in cases] if relative else (coarse, fine)
         if min(errors) > floor:
