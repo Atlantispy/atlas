@@ -22,7 +22,7 @@ from atlas_tectonics._validation import TectonicsError, scalar, frozen, input_sh
 from atlas_tectonics.materials.constitutive import (evaluate_rheology, advance_memory, boussinesq_response)
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.regional.execution3d import (PreparedRegionalStokes3D, SIDES, _array, _cancel,
-    _name, _json, _hash, _digest_array, _selection)
+    _name, _json, _hash, _digest_array, _selection, _check_pressure_method)
 from atlas_tectonics.regional.solver_selection3d import POLICY as _SELECTION_POLICY
 from atlas_tectonics.regional.transport3d import PreparedRegionalTransport3D
 from atlas_tectonics.regional.heat3d import PreparedRegionalHeat3D
@@ -115,6 +115,7 @@ class PreparedRegionalEvolution3D:
                  radial_constitutive=None, physical_mean_pressure_pa=None,
                  pressure_reference_pa=None, pressure_reference_source=None, pressure_load_partition=None,
                  max_components=16, pressure_space='q1'):
+        _check_pressure_method(mechanics_method, pressure_space)
         if radial_constitutive is not None:
             from atlas_tectonics.integration.coupling import radial_strength as radial
             rheology = radial.native_descriptor(radial_constitutive)
@@ -244,7 +245,7 @@ class PreparedRegionalEvolution3D:
                 self._mechanics_selection_bytes = max(
                     0, self._resource.available_bytes-self._advance_work_bytes)
                 selection = _selection(self.cells, self.lengths_m, self._ms, self._pattern,
-                                       1., self._mechanics_selection_bytes)
+                                       1., self._mechanics_selection_bytes, pressure_space)
                 self._definition['mechanics_selection_admission'] = {
                     method: item['admitted'] for method, item in selection['admission'].items()}
             self.plan_id = _hash(content_record(self._definition))

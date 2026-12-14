@@ -14,7 +14,7 @@ Rule (policy v2), in order:
    the method itself reserves with, and compared with the budget's available
    bytes. If the method rules 2 and 3 choose does not fit, the plan is refused;
    the other method is never substituted.
-2. Multigrid whenever the workload lies inside the range where the matrix-free
+2. Multigrid for Q1 pressure whenever the workload lies inside the range where the matrix-free
    method has been shown to meet every gate at least as reliably as the
    assembled route: at least ``MIN_AXIS_CELLS`` cells along every axis, and
    either brick aspect at most ``MAX_ELEMENT_ASPECT`` with viscosity contrast at
@@ -138,9 +138,11 @@ def multigrid_bytes(cells, spacing, pattern):
     return projected['structure']+projected['work']+multigrid3d.factor_allowance(geometry)
 
 
-def unsupported(features):
+def unsupported(features, pressure_space='q1'):
     """Reasons the workload lies outside multigrid's shown range (empty inside it)."""
     reasons = []
+    if pressure_space != 'q1':
+        reasons.append('multigrid requires q1 pressure')
     contrast, aspect = features['log10_viscosity_contrast'], features['element_aspect']
     if contrast > MAX_LOG10_CONTRAST+_TOLERANCE:
         reasons.append('viscosity contrast above 1e%g' % MAX_LOG10_CONTRAST)
@@ -154,15 +156,15 @@ def unsupported(features):
     return reasons
 
 
-def select(features, needs, available_bytes):
-    """Resolve ``auto`` to ``multigrid`` or ``gmres``; ``method`` is None when neither is admitted.
+def select(features, needs, available_bytes, pressure_space='q1'):
+    """Resolve ``auto`` to ``multigrid`` or ``gmres``; ``method`` is None if the selected method cannot fit.
 
     ``needs`` maps each method to its complete predicted reservation in bytes.
     The returned record is deterministic in its arguments and is stored in the
     plan definition; the available byte count itself is not recorded there.
     """
     admitted = {m: int(needs[m]) <= available_bytes for m in ('gmres', 'multigrid')}
-    outside = unsupported(features)
+    outside = unsupported(features, pressure_space)
     record = dict(policy=POLICY, requested='auto', features=dict(features),
                   admission={m: dict(bytes=int(needs[m]), admitted=admitted[m]) for m in admitted},
                   multigrid_supported=not outside, unsupported=outside)

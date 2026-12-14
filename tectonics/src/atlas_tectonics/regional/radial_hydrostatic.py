@@ -44,7 +44,7 @@ def radial_hydrostatic_lift(gravity, plan, *, density_kg_m3, parent_state_id, ti
     time = scalar(time_s, 'hydrostatic current time', nonnegative=True)
     gd, pd = gravity.descriptor(), plan.descriptor()
     embedding, datum = gd['embedding'], gd['datum']
-    decode = lambda pair: Fraction(int(pair[0], 16), int(pair[1], 16))
+    decode = lambda pair: Fraction(int(pair[0]), int(pair[1]))
     basis = np.asarray([[float(decode(v)) for v in row] for row in embedding['basis']])
     origin = np.asarray([float(decode(v)) for v in embedding['origin_global_m']])
     R, g, P0 = datum['reference_radius_m'], datum['gravity_m_s2'], datum['surface_pressure_pa']
@@ -63,7 +63,7 @@ def radial_hydrostatic_lift(gravity, plan, *, density_kg_m3, parent_state_id, ti
             traction = np.zeros_like(local)
             traction[..., index//2] = pressure(local)*(1 if index%2 == 0 else -1)
             arrays['traction:'+side] = traction
-        snapshot = RegionalMechanicalSnapshot(dict(schema='atlas.analytic-radial-hydrostatic-lift.v1',
+        snapshot = RegionalMechanicalSnapshot(dict(schema='atlas.analytic-radial-hydrostatic-lift.v2',
             gravity_field_id=gravity.field_id, volume_map_id=gd['volume_map_id'],
             native={k: pd[k] for k in ('cells', 'lengths_m', 'scales', 'frame_id', 'material_source', 'boundary_types')},
             parent_state_id=parent_state_id, time_s=time,

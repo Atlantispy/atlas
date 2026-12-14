@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev335 - 2026-12-14
+
+### Tectonics
+
+- Read radial hydrostatic coordinates as decimal fractions and mark corrected lifts as v2. Earlier stored chains predate this fix. Start a fresh chain for corrected results. The effect on dev319 remains unmeasured (#76, #88).
+- Include cell pressure storage in automatic GMRES selection and evolution restart decisions. Enriched Q1-P0 pressure now refuses multigrid and uses GMRES in automatic mode only when it fits (#76).
+
 ## 0.1.0.dev334 - 2026-12-14
 
 ### Tectonics

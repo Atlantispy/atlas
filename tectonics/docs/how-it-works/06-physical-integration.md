@@ -2574,12 +2574,24 @@ endpoint quantities differ from interval integrals in m⁴/s and J.
 The estimates do not certify continuum traction or justify changing the
 stored trace limits.
 
-**Outstanding failures.** In a seeded 100 m radius world the reference
-body load and bottom traction were held fixed. The lift reads decimal
-origin components as hexadecimal, moving the radial coordinate from
-80 to 128 m. The resulting pressure error reached 52.80 Pa. At 2 and 4
-the lifted peak speeds were 0.01280 and 0.01045 m/s against a 1e-12
-target. Without the lift they were 0.00835 and 0.00157 m/s.
+**Hydrostatic balance.** In the seeded 100 m radius example the earlier
+lift read the decimal origin coordinate 80 as hexadecimal 128 m. The
+pressure error reached 52.80 Pa. At 2 and 4 cells per axis the lifted
+peak speeds were 0.01280 and 0.01045 m/s against a 1e-12 target.
+With decimal decoding and unchanged physical loads, both grids gave zero
+measured error in nodal pressure, quadrature pressure and bottom traction.
+The lifted peak speed and final quadrature pressure error also measured
+zero on both grids. Without the lift the speeds were 0.00835 and 0.00157 m/s.
+
+The v2 lift record distinguishes the corrected calculation even when
+the decoded values coincide. The mechanical result identifies its lift.
+The source stage and audit feed the force proposal that keys the saved
+interval solution. A changed proposal requires fresh certification even
+with the same parent. Recalculate from the start for a corrected chain.
+All earlier stored runs predate the fix. These grids do not measure the
+effect on the stored dev319 chain.
+
+**Outstanding failures.**
 
 At contrast 100 both smooth spaces completed. At 1000 on the open
 4 × 4 × 4 grid, the reference pressure L2 norm was 0.677 Pa on the
@@ -2590,7 +2602,8 @@ maximum was 2.17e-8 against a test limit of 2e-8. For a 10000-fold
 viscosity jump aligned with the grid, velocity and traction are continuous
 while pressure jumps. On 4 × 2 × 4 cells the reference pressure L2 norm
 was 7069.65 Pa. The enriched error was 1836 Pa (26.0%) against 4119 Pa
-(58.3%) for Q1. Enriched outflow reached 1.55e-12 m³/s. From 2 to 4
+(58.3%) for Q1. Enriched outflow reached 1.55e-12 m³/s against the
+1e-12 study target. From 2 to 4
 cells in x and z, the velocity and pressure orders were 2.48 and 1.25
 with enrichment and 1.21 and 0.64 with Q1. From 4 to 8 the Q1 orders
 were 1.16 and 0.56.
@@ -2598,11 +2611,11 @@ At 8 × 2 × 8 the enriched solver refused the linear residual.
 
 The mixed creep and plasticity example reached 2.94e-12 relative error
 against the study target of 1e-12. The unit test checks stress, creep
-rate, plastic rate and dissipation against the known solution to 4e-11,
-twice the stress solver's relative rate tolerance for this fixture.
+rate, plastic rate and dissipation against the known solution to 4e-11.
+The stress solver itself limits the relative residual in total rate to 2e-11.
 The separate coupled iteration reached a constitutive
-log residual of 6.94e-10 against 1e-8. These results leave the production
-methods, thresholds and checkpoint settings unchanged.
+log residual of 6.94e-10 against 1e-8. The study targets and solver
+tolerances remain unchanged.
 
 ### Measure implicit transport on a chain
 

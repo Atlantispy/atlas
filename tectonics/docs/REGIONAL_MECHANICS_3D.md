@@ -91,7 +91,7 @@ it faces exactly the gates below. The default, `method='auto'`, chooses multigri
 wherever it has been shown to converge and GMRES elsewhere, for each prepared
 operator before anything is reserved
 ([automatic choice](#automatic-choice-between-gmres-and-multigrid-methodauto));
-explicit requests are honoured unchanged. The fixed tolerances are linear relative residual
+explicit multigrid requires Q1 pressure. The fixed tolerances are linear relative residual
 2e-9, mechanical-work residual 5e-9 and coupled-force residual 5e-8. GMRES asks
 for relative tolerance 1e-11 of the right-hand side (absolute tolerance 0, so
 SciPy's stopping target is purely relative) and at most 1,200 iterations.
@@ -593,8 +593,8 @@ reference was not run there.
 Status: implemented and focused-tested on 30 September 2026, subsequently reviewed
 and integrated within the bounded source scope recorded in
 [current state](../../docs/CURRENT_STATE.md). `auto` is the default for new plans and new 3D evolution runs.
-Explicit `gmres`, `direct` and `multigrid` requests are honoured exactly as
-before. The choice never changes an equation, coefficient, gate, tolerance,
+Explicit requests use the named method or refuse an unsupported combination.
+The choice never changes an equation, coefficient, gate, tolerance,
 iteration ceiling, output field or pressure-gauge rule.
 
 ### What it does
@@ -605,7 +605,20 @@ policy `atlas.regional3d-solver-selection.v2` and prepares the chosen method in
 the ordinary way. Nothing is solved or timed to decide. A decision took 0.3-1.4
 ms in the measured runs, against preparations of 0.2-10 s.
 
-**The rule (multigrid first).**
+**Enriched pressure.** The matrix-free solver only supports continuous Q1 pressure.
+With `pressure_space='q1-p0'`, `auto` selects assembled GMRES if admitted and
+refuses otherwise, including on grids with four or more cells along every axis.
+An explicit multigrid request fails before preparation. A true admission bit for
+multigrid only says its Q1 storage estimate fits. It cannot enable enrichment.
+The GMRES prediction includes the cell pressure storage once. Its incomplete
+factor still uses just the free velocity block. The evolution restart mask uses
+the same prediction as the solver. The Q1 policy and feature record are unchanged.
+
+Admission cannot guarantee convergence. Enriched GMRES refused two
+[high-contrast examples](how-it-works/06-physical-integration.md#measure-regional-stokes-accuracy).
+The direct solver requires an explicit request and enough memory for the factor.
+
+**The rule for Q1 (multigrid first).**
 1. *Admission.* Each method's complete reservation is predicted with the
    formulas that method itself reserves with. Focused tests check that the
    prediction equals the actual peak reservation for both methods.

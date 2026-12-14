@@ -24,6 +24,7 @@ import numpy as np
 from scipy import sparse
 from scipy.sparse.linalg import LinearOperator, gmres, spilu, splu
 
+from . import conservative3d
 from . import elements3d as elements3d
 from . import multigrid3d as multigrid3d
 from . import solver_selection3d as selection3d
@@ -109,7 +110,12 @@ def _lu_allowance(nnz, n):
     return max(24*_LU_FILL*nnz, 16*n*n)+1024*n
 
 
-def _selection(cells, lengths, scales, pattern, viscosity_pa_s, available):
+def _check_pressure_method(method, pressure_space):
+    if method == 'multigrid' and pressure_space != 'q1':
+        raise TectonicsError('multigrid requires q1 pressure')
+
+
+def _selection(cells, lengths, scales, pattern, viscosity_pa_s, available, pressure_space='q1'):
     """The ``auto`` selection record for a validated box, pattern and scales.
 
     Both methods' complete reservations are predicted with their own formulas
@@ -126,8 +132,10 @@ def _selection(cells, lengths, scales, pattern, viscosity_pa_s, available):
     needs = dict(gmres=_assembly_bytes(nc, nv, np_)+_ilu_allowance(nnz, free),
                  multigrid=selection3d.multigrid_bytes(cells, np.asarray(dimension, dtype=float)/np.asarray(cells),
                                                        pattern))
+    if pressure_space == 'q1-p0':
+        needs['gmres'] += conservative3d.assembly_bytes(nc)
     try:
-        return selection3d.select(features, needs, available)
+        return selection3d.select(features, needs, available, pressure_space)
     except ValueError as exc:
         raise TectonicsError(str(exc)) from exc
 
@@ -160,8 +168,8 @@ class PreparedRegionalStokes3D:
     definition. ``gmres`` (assembled operator, incomplete factor) is the reference
     path; ``direct`` is an explicitly bounded check. ``multigrid`` is the
     matrix-free method (see ``regional_multigrid3d``): the same equations, gates
-    and outputs without an assembled velocity block. Explicit methods are
-    honoured unchanged.
+    and outputs without an assembled velocity block for Q1 pressure. Enriched
+    pressure requires an assembled method.
     """
     def __init__(self, cells, lengths_m, viscosity_pa_s, boundary_types, *,
                  scales, reference_viscosity_pa_s, frame_id, vertical_datum,
@@ -170,6 +178,7 @@ class PreparedRegionalStokes3D:
                  pressure_reference_pa=None, pressure_reference_source=None, pressure_load_partition=None,
                  pressure_space='q1'):
         start = perf_counter()
+        _check_pressure_method(method, pressure_space)
         if (type(cells) not in (tuple, list) or len(cells) != 3
                 or any(type(n) is not int or not 2 <= n <= 24 for n in cells)):
             raise TectonicsError('3D grid needs three integer cell counts from 2 to 24')
@@ -241,8 +250,7 @@ class PreparedRegionalStokes3D:
                 self._retain(projected['work'], 'regional3d-multigrid-work')
             _cancel(cancel)
             if pressure_space == 'q1-p0':
-                from . import conservative3d as regional_conservative3d
-                self._retain(regional_conservative3d.assembly_bytes(nc), 'regional3d-cell-pressure')
+                self._retain(conservative3d.assembly_bytes(nc), 'regional3d-cell-pressure')
             self._context = ExecutionContext('numba' if method == 'multigrid' else 'scipy')
             self._context_id = self._context.identity
             dimension = _factored_scale(np.asarray(lengths), (), (scales.length_m,), 'scaled box')
@@ -265,7 +273,7 @@ class PreparedRegionalStokes3D:
                     self._A, self._B, self._pw, self._pd = mesh.assemble(eta, cancel=cancel)
             self._pressure_constant = np.ones(mesh.np)
             if pressure_space == 'q1-p0':
-                self._B, self._pw, self._pd, self._pressure_constant = regional_conservative3d.enrich(
+                self._B, self._pw, self._pd, self._pressure_constant = conservative3d.enrich(
                     mesh, self._B, self._pw, self._pd, eta)
             self._pressure_dofs = self._B.shape[0]
             coord = mesh.velocity_coordinates
@@ -463,7 +471,7 @@ class PreparedRegionalStokes3D:
         decision_available = (available if self._selection_available_bytes is None
                               else self._selection_available_bytes)
         record = _selection(self._cells, self._lengths, self._scales, self._pattern,
-                            viscosity_pa_s, decision_available)
+                            viscosity_pa_s, decision_available, self._pressure_space)
         if record['method'] is None:
             needs = record['admission']
             raise MemoryLimitError('automatic 3D solver selection refused: %s (gmres %d bytes, multigrid %d '
@@ -1195,8 +1203,7 @@ class PreparedRegionalStokes3D:
                 coupling_arrays=None, products=None):
         mesh = self._mesh
         if self._pressure_space == 'q1-p0':
-            from atlas_tectonics.regional.conservative3d import evaluate
-            values = evaluate(mesh, u, p)
+            values = conservative3d.evaluate(mesh, u, p)
         else:
             values = mesh.evaluate(u,p)
         gradient = values['gradient_q']
@@ -1257,10 +1264,9 @@ class PreparedRegionalStokes3D:
                 arrays['physical_pressure_pa'] = (arrays['relative_pressure_pa']+
                                                   self._pressure_reference['pressure'])
         if self._pressure_space == 'q1-p0':
-            from atlas_tectonics.regional.conservative3d import cell_coefficients
             arrays['relative_pressure_q1_coefficients_pa'] = arrays.pop('relative_pressure_pa')
             arrays['relative_pressure_cell_coefficients_pa'] = convert(
-                cell_coefficients(mesh, p), stress_scale, 'cell pressure coefficients')
+                conservative3d.cell_coefficients(mesh, p), stress_scale, 'cell pressure coefficients')
             arrays['relative_pressure_q_pa'] = convert(values['pressure_q']+datum['mean'], stress_scale, 'pressure quadrature')
             if self._physical:
                 arrays['physical_pressure_q1_coefficients_pa'] = arrays.pop('physical_pressure_pa')

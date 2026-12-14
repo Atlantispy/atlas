@@ -304,6 +304,47 @@ class SelectionRuleTests(unittest.TestCase):
 
 
 class AdmissionPredictionTests(unittest.TestCase):
+    def test_enriched_pressure_needs_assembled_storage(self):
+        import tests.regional.test_regional_evolution3d as evolution
+
+        cells = (4, 4, 4)
+        options = dict(cells=cells, pressure_space='q1-p0')
+        limit = 1 << 28
+        budget = WorkBudget(limit)
+        with self.assertRaisesRegex(TectonicsError, 'multigrid requires q1'):
+            reference.prepare(method='multigrid', budget=budget, **options)
+        with self.assertRaisesRegex(TectonicsError, 'multigrid requires q1'):
+            evolution.prepare(mechanics_method='multigrid', budget=budget, **options)
+        self.assertEqual(budget.peak_reserved_bytes, 0)
+
+        with reference.prepare(budget=budget, **options) as plan:
+            record = plan.solver_selection()
+            self.assertEqual(plan.method, 'gmres')
+            self.assertFalse(record['multigrid_supported'])
+            self.assertTrue(record['admission']['multigrid']['admitted'])
+            required = budget.peak_reserved_bytes
+            self.assertEqual(record['admission']['gmres']['bytes'], required)
+            with plan.with_viscosity(3., material_source='changed') as changed:
+                self.assertEqual(changed.method, 'gmres')
+                self.assertEqual(changed.descriptor()['pressure_space'], 'q1-p0')
+        # At 5³ the multigrid estimate fits 112 MiB but enriched GMRES does not.
+        tight = WorkBudget(112 << 20)
+        with self.assertRaisesRegex(MemoryLimitError, 'gmres is not admitted'):
+            reference.prepare(cells=(5,)*3, pressure_space='q1-p0', budget=tight)
+        self.assertEqual(tight.peak_reserved_bytes, 0)
+
+        # A one-byte change across the actual GMRES threshold changes the pinned restart mask.
+        with evolution.prepare(budget=WorkBudget(limit), **options) as plan:
+            overhead = limit-plan._mechanics_selection_bytes
+        for delta in (0, 1, -1):
+            with evolution.prepare(budget=WorkBudget(overhead+required+delta), **options) as plan:
+                self.assertEqual(plan.descriptor()['mechanics_selection_admission'],
+                                 {'gmres': delta >= 0, 'multigrid': False})
+                if delta == 0:
+                    admitted_id = plan.plan_id
+                else:
+                    self.assertEqual(plan.plan_id == admitted_id, delta > 0)
+
     def test_predicted_bytes_equal_each_methods_reservation(self):
         closed, open_top = reference.pattern(), case('lithosphere', 4)['boundary']
         mixed = dict(closed, z1=('traction',)*3, x1=('velocity', 'traction', 'traction'))

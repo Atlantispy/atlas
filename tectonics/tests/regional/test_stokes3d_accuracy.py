@@ -278,7 +278,10 @@ def _hydrostatic(n, budget):
             loads['z0'][..., 2] = rho*datum.gravity_m_s2*(datum.reference_radius_m-np.linalg.norm(xyz, axis=-1))
             pressure = rho*datum.gravity_m_s2*native._radial_constitutive.array('depth_m')
             force = rho*gravity.array()
-            errors = dict(lift_pressure_max_pa=float(np.max(abs(lift.array('pressure_q_pa')-pressure))),
+            nodes = collar._origin+plan.coordinates('pressure') @ collar._basis.T
+            nodal = rho*datum.gravity_m_s2*(datum.reference_radius_m-np.linalg.norm(nodes, axis=-1))
+            errors = dict(lift_nodal_max_pa=float(np.max(abs(lift.array('pressure_pa')-nodal))),
+                          lift_pressure_max_pa=float(np.max(abs(lift.array('pressure_q_pa')-pressure))),
                           lift_traction_max_pa=float(np.max(abs(lift.array('traction:z0')-loads['z0']))))
             for label, options in (('plain', {}), ('lifted', dict(hydrostatic_lift=lift,
                                                                    residual_body_force_n_m3=0.))):
@@ -297,6 +300,14 @@ def _stokes_rate(coarse, fine, metric):
 
 
 class StokesAccuracy(_RegionalExecutionAssertions, unittest.TestCase):
+    def test_mapped_hydrostatic_balance(self):
+        row = _hydrostatic(2, WorkBudget(1 << 30))
+        for key in ('lift_nodal_max_pa', 'lift_pressure_max_pa', 'lift_traction_max_pa'):
+            self.assertLessEqual(row[key], 1e-12, key)
+        self.assertLessEqual(row['lifted']['pressure_max_pa'], 1e-12)
+        self.assertLessEqual(row['lifted']['max_speed_m_s'], 1e-12)
+        self.assertGreater(row['plain']['max_speed_m_s'], 1e-12)
+
     def test_radial_response(self):
         row = self._radial_response(WorkBudget(1 << 30))
         # At 2 Pa the total rate grows at least linearly with stress, so the

@@ -40,9 +40,9 @@ class SavedSolution(unittest.TestCase):
         return DC._issue(DC.DifferentialIntervalSolution, {'schema': 'solution', 'graph_id': graph.geometry_id},
                          self.budget, proposal=self.proposal, trace_audit=audit, bounds=self.bounds, graph=graph)
 
-    def _run(self, saves, proposal=None):
+    def _run(self, saves):
         return DC.PreparedDifferentialIteration.saved_certify(
-            self.iteration, saves, proposal or self.proposal, self.bounds, SETTINGS, self._certify)
+            self.iteration, saves, self.proposal, self.bounds, SETTINGS, self._certify)
 
     def _saves(self, build='a'):
         # A real open: the key's runtime digest is taken there, from the runtime and not the build.
@@ -114,9 +114,61 @@ class SavedSolution(unittest.TestCase):
         self.assertEqual(self._run(self._saves()).solution_id, again_id)
 
     def test_another_proposal_is_unfinished_work(self):
+        from fractions import Fraction
+        from unittest.mock import patch
+
+        from atlas_shared.execution.world_spec import validate_world_spec
+        from atlas_tectonics._private.integration.heat.runtime_radial_fixture import differential_fixture_for_world
+        from atlas_tectonics.integration.coupling.radial_pressure import RadialDatum
+        from atlas_tectonics.regional import radial_hydrostatic as lift
+        from .test_seeded_world_admission import world
+
+        # Freeze the exterior and geometry. Only the real source stage and its audit
+        # can change the proposal on this same parent. Fresh plans prevent in-process reuse.
+        datum = RadialDatum(100., 1., 1., 70., 1.1, 0., 'zero surface load, radial support')
+        geometry = NS(geometry_id='current', interval_id='next', partition_id='fixed')
+        trace = NS(_endpoint='current', _interval=geometry,
+                   descriptor=lambda: {'component_partition': {'partition_id': 'fixed'}})
+        force = NS(result_id='fixed', array=lambda name: [(0., 0., 0.)]*3)
+        driver = NS(_lift=NS(_trace=trace), driving_id='gravity', coupling=lambda: None,
+                    reconstruct=lambda *a, **kw: NS(exchange=force))
+        pressure = NS(descriptor=lambda: {'reservoir_native_side': 'z0'}, array=lambda name: 0.)
+
+        def propose(decode):
+            budget = WorkBudget(128 << 20)
+            with differential_fixture_for_world(validate_world_spec(world()), budget=budget,
+                                                pressure_space='q1-p0') as case:
+                collar = case['collar']
+                iteration = NS(**vars(self.iteration), _attempts=0, _max_attempts=1, _last_interval_id=None,
+                               _current=geometry, _parent_partition=geometry, _pressure=pressure,
+                               _network=case['source'][0].network, _collar=collar, _state=case['state'],
+                               _gravity=DC.radial_gravity_field(collar, datum, budget=budget),
+                               _duration=.001, _body=0., _heat=0., _heat_source='none',
+                               _end_step=1, _supplies=case['supplies'], _sinks=case['sinks'],
+                               _orientation_leaves=1, _prior=None, _funding=case['funding'],
+                               _sphere=case['source'][0], _max_components=1, _runtime_transfer=None,
+                               _endpoint_checkpoints=None)
+                with patch.object(lift, 'Fraction', decode), \
+                     patch.object(DC, 'measure_native_faces', return_value=NS(measure_id='fixed')), \
+                     patch.object(DC.G, 'prepare_differential_interval', return_value=geometry), \
+                     patch.object(DC.G, 'prepare_interval_partition', return_value=geometry):
+                    proposal = DC.PreparedDifferentialIteration.propose(iteration, driver)
+                stage = proposal.source_flow_stage
+                mechanics = stage.source_stage.initial_mechanics
+                hydro = mechanics.descriptor()['request']['hydrostatic_lift']
+                self.assertEqual(hydro['schema'], 'atlas.analytic-radial-hydrostatic-lift.v2')
+                return proposal, (hydro['lift_id'], mechanics.result_id, stage.result_id, proposal.proposal_id)
+
+        # Keep the schema fixed to isolate the decimal parsing change.
+        self.proposal, before = propose(lambda n, d: Fraction(int(str(n), 16), int(str(d), 16)))
         self._run(self._saves())
+        old_parent = self.proposal.record()['parent_state_id']
+        self.proposal, after = propose(Fraction)
+        self.assertEqual(self.proposal.record()['parent_state_id'], old_parent)
+        for old, new in zip(before, after, strict=True):
+            self.assertNotEqual(old, new)
         saves = self._saves()
-        self._run(saves, NS(proposal_id='q'*64))
+        self._run(saves)
         self.assertEqual((self.calls, saves.solution['status']), (2, 'saved'))
 
     def test_no_store_certifies(self):
