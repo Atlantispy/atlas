@@ -2470,6 +2470,71 @@ The external LOW comparison calculates the stock-scaled residual target in
 joules in a fresh 80-digit half-even context. The forward heat solve takes
 the target already supplied by its caller.
 
+### Measure implicit transport on a chain
+
+From `tectonics/tests` with both source packages on the Python path, run
+`python -B -m integration.test_spatial_transport_accuracy --refine`.
+Omit `--refine` to skip the 160 and 320 cell cases. The
+[comparison](../../tests/integration/test_spatial_transport_accuracy.py)
+writes one JSON record per case. It reports refusals, deviations from the
+discrete solution and errors against continuous translation separately.
+
+A unit-length chain has cubic cells of side 1/n. Each step moves a volume
+of ν times one cell volume across each face. The source shrinks and the
+sink grows. Interior volumes and connectivity stay fixed. For each field,
+sweep from the inlet using
+`new[i] = (old[i] + ν new[i-1]) / (1 + ν)`.
+Compare the delivered concentrations at every step with that recurrence.
+Check each local stock change exactly against signed transfers and the
+recorded projection account. A nonzero account can balance exactly.
+Track prescribed and numerical inlet amounts, and compare export with
+both the recurrence and the translated profile.
+
+At dev331 all 24 cases agreed with the recurrence to within 2.01e-13
+(allowance 1e-12). The 16-cell two-step comparisons include the ordered,
+equivariant and finite-inventory routes. At ν = 1 the initially empty
+first cell reached 0.75 after two steps. The cosine and step stayed in
+[0, 1]. The sign-reversed enthalpy ramp exceeded one in nine cases,
+by at most 4.5e-15 in the reported profiles. No values were clipped.
+The small route cases used zero componentwise refinements. At 40 cells
+and eight steps each field used eight.
+
+The continuous reference translates exact cell averages through 0.2 of
+the chain at ν = 1. The cosine starts on [0.1, 0.5] and the ramp falls
+from one to zero on [0.1, 0.4]. The step enters at the inlet. Widths
+interpolate the 90% and 10% crossings between cell centres in chain
+lengths. A missing crossing gives `null`. The ideal widths are zero
+for the step and 0.24 for the ramp.
+
+| Cells | Steps | Cosine mean absolute error | Cosine RMS | Step width | Ramp width |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 20 | 4 | 0.13517 | 0.19260 | 0.35148 | 0.42341 |
+| 40 | 8 | 0.09431 | 0.13960 | 0.25203 | 0.34280 |
+| 80 | 16 | 0.05882 | 0.09096 | 0.17964 | 0.29277 |
+| 160 | 32 | 0.03372 | 0.05389 | 0.12759 | 0.26463 |
+| 320 | 64 | 0.01818 | 0.02979 | 0.09045 | 0.24995 |
+
+Halving the cell size reduced the step width by factors of 1.39–1.41
+(about half order) and the mean absolute errors by factors rising from
+1.43 to 1.86 for the cosine and 1.79 to 2.00 for the ramp (approaching
+first order). At 20 cells the sharp front spread over about seven cells
+after travelling a fifth of the chain.
+
+At fixed travel, increasing the step count from one to 32 reduced cosine
+RMS from 0.26114 to 0.11859 at 32 cells and from 0.25623 to 0.08294
+at 64 cells. Spatial diffusion remains. A separate 16-cell single step
+at ν = 0.0001, 0.0035, 1 or 250 travels ν/16. These cases sample the
+range of outflow divided by end volume in a dev319 diagnostic. The
+largest ratios occurred in tiny appearing cells, where inflow divided by
+end volume equals 1 + ν. This fixed chain cannot measure their behaviour
+or transverse diffusion on an irregular mesh.
+
+The owner explicitly selects implicit first-order transport. The geometry
+producer establishes discrete geometric conservation before transport.
+The legacy wording in [snapshot metadata](../../src/atlas_tectonics/regional/collar3d.py#L593)
+is bound into result identity and remains for the next identity revision.
+Docstring changes can still affect source fingerprints.
+
 ### When physical ordering leaves a choice
 
 Two transfers can satisfy every cell balance yet move material along different
@@ -2484,6 +2549,39 @@ only equally optimal alternatives matter. The solver uses the final dual
 potentials to restrict the search to edges that can change without raising
 the objective. An ambiguous fallback stops before graph issue. The ordinary
 physically ordered route keeps its existing selection.
+
+The [ordered fork](../../tests/integration/geometry/test_closure_uniqueness_and_dual_measure.py)
+starts with volumes (2, 1, 1). The donor must end at one and either
+receiver can take the entire spare unit. Every split costs zero. Swapping
+the receivers' physical ranks swaps the selected recipient. Reversing the
+input lists preserves the choice. Requiring uniqueness on the same
+expanded minimum-cost problem rejects it. With two units of mass at
+the donor, the selected recipient gains one and ends at density 0.5.
+The other receives none.
+
+The same solve carries material quadrature B alongside mass q. Geometric
+volume G gives physical density q/G. For positive q, G and B the relative
+difference of q/B from q/G is (G − B)/B. The synthetic starting ratios
+B/G of 1.00999 and 0.99002 approach opposite ends of the 1% allowance.
+The audit accepts the separate prior, rebase, input, output and contraction
+comparisons. With exact positive upwinding and geometric conservation,
+each positive end volume mixes the starting ratios with nonnegative
+weights summing to one. The numerical audit includes projection accounts.
+A constructed change from G = 1 to 1000/1001 at B = 1.01 passes the
+rebase allowance but fails the input limit. Zero G with nonzero B also
+fails locally.
+
+In the two stored dev319 intervals, joining end stocks by cell ID gave
+B = G exactly on all 926 and 1,222 positive-volume exterior cells
+respectively. All eight collar cells in each interval had (B − G)/G
+near −1.11e-16. The 18 disappearing cells in interval two had zero end
+volume and zero B, so they contribute no ratio. The stored minimum
+objectives were zero and 2.871e-40 m³. The records omit the algebraic
+port rows and final dual potentials. They cannot establish uniqueness
+of either stored selection or supply a complete fixed-start witness.
+Where minimum-cost flows tie, the chain result can therefore depend on
+physical cell rank, an open limitation until uniqueness is assessed for
+each interval.
 
 ### Order moving-face and interface proofs by their geometry
 

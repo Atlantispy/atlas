@@ -227,7 +227,7 @@ def _proved_composed(checkpoint, owner, state, collar_state, exchange, audit_arr
 
 
 class PreparedSpatialOwner:
-    """Explicit first-order spatial advection and one joined finite-cell heat solve.
+    """Implicit first-order backward-Euler upwinding and one joined finite-cell heat solve.
 
     This route is selected at construction and recorded in the workflow identity.
     It never replaces the ordinary prepared donor-cell or MUSCL method silently.

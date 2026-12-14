@@ -5,6 +5,38 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.transport.chain-accuracy",
+      "module": "tectonics/tests/integration/test_spatial_transport_accuracy.py",
+      "entry_point": "measurements and Chain",
+      "purpose": "Compare implicit transport with an independent recurrence, exact local accounts and continuous translation on a uniform chain.",
+      "process": "Offline material transport comparison",
+      "owner": "Atlas tectonics",
+      "consumers": ["Transport accuracy reviewers"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Discrete agreement and conservation alone cannot measure spatial and temporal spreading.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/76","tectonics/docs/how-it-works/06-physical-integration.md"],
+      "execution": {"stages":["offline comparison","unit tests"],"trigger":"Module invocation for ladders, unittest for small route controls","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"Python module and unittest"},
+      "on_failure": "Fail on refusal, broken accounting or discrete disagreement above 1e-12. Report continuum error, bounds and widths.",
+      "affected_by": ["Graph order, finite inventory, concentration projection, implicit transport and reference profiles"],
+      "evidence": ["tectonics/tests/integration/test_spatial_transport_accuracy.py","tectonics/docs/how-it-works/06-physical-integration.md"]
+    },
+    {
+      "id": "atlas.geometry.ordered-closure",
+      "module": "tectonics/tests/integration/geometry/test_closure_uniqueness_and_dual_measure.py",
+      "entry_point": "Closure",
+      "purpose": "Expose equal-cost ordered flow choices, their downstream stock effects and local material discrepancy limits.",
+      "process": "Offline geometry and transport comparison",
+      "owner": "Atlas tectonics",
+      "consumers": ["Geometry and transport accuracy reviewers"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "A verified optimum need not be unique. Synthetic cases separate sensitivity from proof about stored intervals.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/76","tectonics/docs/how-it-works/06-physical-integration.md"],
+      "execution": {"stages":["unit tests"],"trigger":"Synthetic ordered fork and discrepancy controls","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"Python unittest"},
+      "on_failure": "Fail on changed flow selection, unexpected uniqueness, stock differences or missed refusals.",
+      "affected_by": ["Physical ordering, minimum-cost circulation, material transport and dual-measure policy"],
+      "evidence": ["tectonics/tests/integration/geometry/test_closure_uniqueness_and_dual_measure.py","tectonics/docs/how-it-works/06-physical-integration.md"]
+    },
+    {
       "id": "atlas.geometry.shell-enclosures",
       "module": "tectonics/tests/integration/geometry/test_enclosure_known_answers.py",
       "entry_point": "measurements and KnownAnswers",

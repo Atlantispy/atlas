@@ -1,6 +1,6 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 13 December 2026, tectonics `0.1.0.dev330` (parent `11294113`) and `atlas-shared` `0.1.44`.
+**Source baseline** — `remake` on 14 December 2026, tectonics `0.1.0.dev331` (parent `3fca8988`) and `atlas-shared` `0.1.44`.
 
 The three-plate seeded regional case reached IV2 on a diagnostic restart across a package change. The two-plate full chain, a matched uninterrupted and resumed run through IV2, and whole-planet scientific validation remain open. The [retirement register](RETIRED.md) identifies the earlier generator, evidence and optimisation trees.
 

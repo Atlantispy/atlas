@@ -1,7 +1,7 @@
 """Closed, space-time finite-volume transport with disappearing cut cells.
 
 The geometry producer owns physical support and the interval flux certificate.
-This operator checks its exact discrete GCL. Backward-Euler upwinding is an
+This operator relies on the producer's exact discrete GCL check. Backward-Euler upwinding is an
 explicitly selected FIRST-ORDER method, never a fallback from MUSCL/SSPRK2.
 Reference: Schlichting & Seis (2018), doi:10.1007/s00211-017-0935-1,
 implicit upwind method; moving geometry uses integrated ALE face measures.

@@ -986,7 +986,7 @@ class CollarWorkflow:
 
         No callback or raw record can substitute for the issued source stage,
         physical geometry, conservative transport or current-capacity heat.
-        The explicit first-order method is bound by the owner before step one.
+        The owner explicitly selects implicit backward-Euler upwinding before step one.
         """
         from atlas_tectonics.regional.execution3d import _cancel
         self._certification_required(self._is_differential(), differential_solution)
