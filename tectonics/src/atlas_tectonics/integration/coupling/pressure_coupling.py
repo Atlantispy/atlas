@@ -1108,6 +1108,11 @@ def _ray_length(planes, points, radial, bottom, top):
     return min(low, top-bottom), min(high, top-bottom)
 
 
+def _wall_sides(contact):
+    """A box ending on the wall owns just its own half of the trace."""
+    return (contact,) if contact is not None else (0, 1)
+
+
 def wall_integrals(first, second, profiles, cells, densities, owned_box, *, gravity,
                    support_radius, width, max_leaves, budget):
     """Bound current-minus-archived global torque and current owned wall torque.
@@ -1122,9 +1127,10 @@ def wall_integrals(first, second, profiles, cells, densities, owned_box, *, grav
     for cell, density in zip(cells, densities):
         poly, side = wall_polygon(cell, a, b)
         if poly:
-            sides = ((side, _HALF),) if side is not None else ((0, _HALF), (1, _HALF))
+            sides = tuple((s, _HALF) for s in _wall_sides(side))
             active.append((cell, Q(density), poly, sides, O._box_planes(cell)))
-    native_poly, _ = wall_polygon(owned_box, a, b)
+    native_poly, native_side = wall_polygon(owned_box, a, b)
+    owned_sides = _wall_sides(native_side)
     allowance = width/max(1, len(active)+1)
     delta = [_ZERO_PAIR for _ in range(3)]
     leaves = 0
@@ -1146,7 +1152,8 @@ def wall_integrals(first, second, profiles, cells, densities, owned_box, *, grav
         centre = tuple(sum(p[j] for p in points)/3 for j in range(3))
         linear = O._cross(O._cross(a, b), centre)
         average = _radial_linear_mean(points, radial, O._cross(a, b))
-        for profile in profiles:
+        for side in owned_sides:
+            profile = profiles[side]
             row = next((row for row in profile if row[0] <= radial[0] and row[1] >= radial[1]), None)
             if row is not None:
                 _, top, rho, ptop = row
@@ -1159,6 +1166,8 @@ def wall_integrals(first, second, profiles, cells, densities, owned_box, *, grav
         changed = _ZERO_PAIR
         for _, density, _, sides, planes in active:
             for side, weight in sides:
+                if side not in owned_sides:
+                    continue
                 for bottom, top, rho, _ in profiles[side]:
                     if density == rho:
                         continue
@@ -1342,6 +1351,7 @@ def owned_pressure_correction(sphere, moving, support, base_port, funding, colla
             remainder='unchanged source cone/shell minus the exact funded cell exclusion union',
             pressure='hydrostatic force reference, not solved material mean stress',
             partition='b_exterior=b_D1+delta_density-actual_owned_wall; native Q1 reference counterterm is separate',
+            owned_wall_coplanar_rule='side-half-weight',
             scope='current fixed-grid material; unchanged exterior CSG geometry and source field only')
         snapshot = RegionalMechanicalSnapshot(metadata, arrays)
         out = object.__new__(OwnedPressureCorrection)

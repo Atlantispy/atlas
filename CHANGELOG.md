@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev333 - 2026-12-14
+
+### Tectonics
+
+- Correct the pressure torque removed where a carved box ends on a plate wall (#76, #88). Adjacent boxes previously counted the shared wall twice. Wall and pressure saves now use v2 contracts. Recalculate from the start for a corrected seeded chain. For dev319 we estimate a 12.6% drop from the stored first-interval plate rate. Stored viscous heating may be about 31% above the corrected value. These are estimates pending a fresh run.
+- Measure signed wall moments, regional time splitting and frozen-rate rotation errors (#76). The interval time step is unchanged.
+
 ## 0.1.0.dev332 - 2026-12-14
 
 ### Tectonics

@@ -24,7 +24,7 @@ from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import canonical_json
 
 PRESSURE_SAVE_SCHEMA = 'private.completed-differential-pressure.v1'
-PRESSURE_SAVE_CONTRACT = 'atlas.differential-pressure-save.v1'
+PRESSURE_SAVE_CONTRACT = 'atlas.differential-pressure-save.v2'
 
 
 def _exact(value):
@@ -501,6 +501,7 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
             request=dict(max_torque_width_n_m=V._encoded(width), max_operator_error=V._encoded(operator_error), max_leaves=max_leaves),
             integration_leaves=leaves,
             partition='current wall - native wall + imposed reservoir cut - reservoir wall; native discrete reference separate',
+            owned_wall_coplanar_rule='side-half-weight',
             background='uniform radial mantle/support and surface load have zero closed-plate torque; no mantle stock created',
             external_work='reservoir cut loads and natural native pressure are external, not dissipation')
         forcing = _issue(DifferentialPressureForcing, metadata, arrays, budget)

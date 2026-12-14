@@ -136,6 +136,26 @@ class PressureAndTransportSaves(unittest.TestCase):
         del original, distinct, lookup, restored
         self.assertEqual(budget.reserved_bytes, 0)
 
+    def test_coplanar_pressure_save_isolation(self):
+        ctx = SimpleNamespace(identity='a'*64, backend='serial', _runtime={'versions': {}, 'binaries': {}})
+        budget = R.WorkBudget(128 << 20)
+        request = {'id': 'same-wall-and-forcing'}
+        for wall, pressure, expected in (
+                ('atlas.pressure-wall-save.v1', 'atlas.differential-pressure-save.v1', None),
+                (PW.WALL_SAVE_CONTRACT, P.PRESSURE_SAVE_CONTRACT, None),
+                (PW.WALL_SAVE_CONTRACT, P.PRESSURE_SAVE_CONTRACT, b'current')):
+            with EC.EndpointCheckpoints(self.directory, context=ctx, budget=budget) as saves:
+                log = saves.family_log('walls', PW.WALL_SAVE_SCHEMA, wall)
+                self.assertEqual(log.get(request, budget), expected)
+                blob = saves.blob_before('pressure', P.PRESSURE_SAVE_SCHEMA, pressure,
+                                         request, budget, lambda meta, data: bytes(data))
+                self.assertEqual(blob, expected)
+                if expected is None:
+                    payload = b'old' if wall.endswith('.v1') else b'current'
+                    self.assertTrue(log.put(request, payload, budget=budget))
+                    saves.blob_after('pressure', {}, payload, budget)
+        self.assertEqual(budget.reserved_bytes, 0)
+
     def test_walls_chunk_as_you_go_stop_resume_and_version_agnostic(self):
         budget = R.WorkBudget(128 << 20, max_predicate_work_units=1 << 30)
         walls, regions, profiles, native_box, reservoirs, args = _wall_fixture(budget)

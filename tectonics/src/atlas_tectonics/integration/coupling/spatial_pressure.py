@@ -324,6 +324,31 @@ def _ray_length(region, points, radial, bottom, top, pose, axis=None):
     return min(max(Q(0), exit_[0]-entry[1])*rlo, maximum), min(max(Q(0), exit_[1]-entry[0])*rhi, maximum)
 
 
+def _box_wall_weights(cell, contact, normal, pose, invariant_wall):
+    """Enclose each half-trace on the true wall, not just the dilated box."""
+    if pose._error and invariant_wall:
+        signed = [O._dot(normal, point) for point in cell.vertices_m]
+        lo, hi = min(signed), max(signed)
+        if lo > 0 or hi < 0:
+            return ()
+        contact = 0 if lo == 0 else (1 if hi == 0 else None)
+    elif pose._error:
+        rotation = pose.rotation()
+        direction = tuple(O._dot(row, normal) for row in rotation)
+        scale = pose._error*sum(map(abs, normal))
+        bounds = []
+        for point in cell.vertices_m:
+            value = O._dot(direction, point)
+            error = scale*sum(map(abs, point))
+            bounds.append((value-error, value+error))
+        if min(lo for lo, _ in bounds) > 0 or max(hi for _, hi in bounds) < 0:
+            return ()
+        crosses = min(hi for _, hi in bounds) < 0 < max(lo for lo, _ in bounds)
+        weight = (C._HALF if crosses else C._ZERO, C._HALF)
+        return ((0, weight), (1, weight))
+    return tuple((side, (C._HALF, C._HALF)) for side in C._wall_sides(contact))
+
+
 def moving_wall_integrals(first, second, profiles, regions, owned_box, pose, *,
                          gravity, support_radius, radius, width, max_leaves, budget, compute_density=True,
                          _held=None, _back_boxes=None):
@@ -358,7 +383,7 @@ def moving_wall_integrals(first, second, profiles, regions, owned_box, pose, *,
     if _held is not None and 'active' in _held:
         reused = _held['active']
     for original in (regions if reused is None else ()):
-        relevant = (0, 1) if original['side'] is None else (original['side'],)
+        relevant = C._wall_sides(original['side'])
         # An exactly zero EOS anomaly contributes neither the density integral
         # nor the pressure-ray update. Its stock/support remains in the bound
         # state; this is exact algebra, not a negligible-temperature filter.
@@ -406,27 +431,11 @@ def moving_wall_integrals(first, second, profiles, regions, owned_box, pose, *,
         if not poly:
             continue
         if region['side'] is not None:
-            weights = ((region['side'], (Q(1, 2), Q(1, 2))),)
-        elif pose._error == 0:
-            sides = (contact,) if contact is not None else (0, 1)
-            weights = tuple((side, (Q(1, 2), Q(1, 2))) for side in sides)
-        elif invariant_wall:
-            # The true wall plane is normal.x = 0 in the fixed frame, so the
-            # voxel's own vertices decide contact and crossing exactly.
-            signed = [O._dot(normal, point) for point in cell.vertices_m]
-            if min(signed) > 0 or max(signed) < 0:
-                continue
-            contact = 0 if min(signed) == 0 else (1 if max(signed) == 0 else None)
-            sides = (contact,) if contact is not None else (0, 1)
-            weights = tuple((side, (Q(1, 2), Q(1, 2))) for side in sides)
+            weights = ((region['side'], (C._HALF, C._HALF)),)
         else:
-            signed = []
-            for point in region['cell'].vertices_m:
-                value = sum(normal[k]*sum(pose.rotation()[j][k]*point[j] for j in range(3)) for k in range(3))
-                error = pose._error*sum(map(abs, point))*sum(map(abs, normal))
-                signed.append((value-error, value+error))
-            crosses = min(v[1] for v in signed) < 0 < max(v[0] for v in signed)
-            weights = tuple((side, (Q(1, 2) if crosses else Q(0), Q(1, 2))) for side in (0, 1))
+            weights = _box_wall_weights(cell, contact, normal, pose, invariant_wall)
+            if not weights:
+                continue
         region.update(poly=poly, weights=weights, inner=inner, posed=posed)
         active.append(region)
     if reused is not None:
@@ -435,7 +444,8 @@ def moving_wall_integrals(first, second, profiles, regions, owned_box, pose, *,
         _held.update(regions=regions, profiles=profiles, pose=pose, wall=(a, b, outer),
                      items=tuple(dict(region) for region in regions), active=active)
     back_owned = _kept_back_box(_back_boxes, owned_box, pose, outer, budget, axis=axis)
-    native_poly, _ = C.wall_polygon(back_owned, a, b)
+    native_poly, contact = C.wall_polygon(back_owned, a, b)
+    owned_weights = _box_wall_weights(owned_box, contact, normal, pose, invariant_wall) if native_poly else ()
     owned = dict(planes=O._box_planes(owned_box), radial=(rc, outer), cone=())
     # Q is orthogonal and ||Q-Qtrue||_2 <= delta. For r<=R each local
     # Cartesian coordinate differs by at most R*delta. Therefore the wall
@@ -445,7 +455,7 @@ def moving_wall_integrals(first, second, profiles, regions, owned_box, pose, *,
     low2, high2 = owned_box.radial_bounds_squared_m2
     inner_poly, strip_area = native_poly, Q(0)
     certain_domain = rc**2 <= low2 and high2 <= outer**2
-    if certain_domain:
+    if certain_domain and owned_weights:
         inner = _kept_back_box(_back_boxes, owned_box, pose, outer, budget, erode=True, axis=axis)
         inner_poly = C.wall_polygon(inner, a, b)[0] if inner is not None else ()
         strip_area = _polygon_area(native_poly)-_polygon_area(inner_poly)
@@ -533,6 +543,11 @@ def moving_wall_integrals(first, second, profiles, regions, owned_box, pose, *,
                     sort_keys=True, separators=(',', ':')))
                 raise
         delta = [C._add(v, w) for v, w in zip(delta, bounds)]; leaves += used
+    # Donors already carry half weights. A receiver either takes that side,
+    # excludes it or (uncertain contact) encloses both possibilities.
+    owned_side_map = dict(owned_weights)
+    exact_contact = all(lo == hi for _, (lo, hi) in owned_weights)
+
     def pressure(points, radial, moment):
         membership = (Q(1), Q(1)) if certain_domain else _membership(owned, points, radial, pose, axis)
         if membership == (0, 0):
@@ -542,19 +557,25 @@ def moving_wall_integrals(first, second, profiles, regions, owned_box, pose, *,
         centre = tuple(sum(p[j] for p in points)/3 for j in range(3))
         linear = O._cross(normal, centre)
         average = C._radial_linear_mean(points, radial, normal) if membership == (1, 1) else None
-        for profile in profiles:
+        for side, weight in owned_weights:
+            profile = profiles[side]
             row = next((r for r in profile if r[0] <= radial[0] and r[1] >= radial[1]), None)
             if row is not None and average is not None:
                 _, top, rho, ptop = row
                 for j in range(3):
-                    constant = (ptop+gravity*rho*top)*linear[j]/2
-                    total[j] = C._add(total[j], C._add((constant, constant), C._scale(average[j], -gravity*rho/2)))
+                    constant = (ptop+gravity*rho*top)*linear[j]
+                    term = C._add((constant, constant), C._scale(average[j], -gravity*rho))
+                    total[j] = C._add(total[j], C._mul(term, weight))
             else:
-                pressure_range = C._pressure(profile, upper, gravity)/2, C._pressure(profile, lower, gravity)/2
+                pressure_range = C._mul((C._pressure(profile, upper, gravity), C._pressure(profile, lower, gravity)), weight)
                 total = [C._add(v, C._mul(pressure_range, w)) for v, w in zip(total, moment)]
         changed = (Q(0), Q(0))
         for region in active:
             for side, weight in region['weights']:
+                if side not in owned_side_map:
+                    continue
+                if not exact_contact:
+                    weight = (C._ZERO, weight[1])
                 for bottom, top, rho, _ in profiles[side]:
                     if region['density'] == rho:
                         continue
@@ -567,7 +588,7 @@ def moving_wall_integrals(first, second, profiles, regions, owned_box, pose, *,
             all(len(plane) == 4 or plane[4] == 0 for plane in region['planes']) and
             all(weight[0] == weight[1] for _, weight in region['weights']) for region in active)
         strips, receiver = None, inner_poly
-        if not exact_rays and axis is not None and certain_domain and all(region['inner'] is not None and
+        if owned_weights and exact_contact and not exact_rays and axis is not None and certain_domain and all(region['inner'] is not None and
                 all(weight[0] == weight[1] for _, weight in region['weights']) for region in active):
             # Representative receiver and donors keep every shared edge shared.
             # A donor's column above a wall point differs from the true one by
@@ -582,23 +603,30 @@ def moving_wall_integrals(first, second, profiles, regions, owned_box, pose, *,
             for region in active:
                 head = Q(0)
                 for side, weight in region['weights']:
+                    if side not in owned_side_map:
+                        continue
                     for bottom, top, rho, _ in profiles[side]:
                         low, high = max(rc, bottom, region['radial'][0]), min(outer, top, region['radial'][1])
                         if low < high:
                             head += gravity*abs(region['density']-rho)*weight[0]*(high**2-rc**2)/(2*high)
-                strips = [s+e for s, e in zip(strips, _strip_moments(
-                    region['poly'], region['inner'], a, b, normal, head, reach=native_poly))]
+                if head:
+                    strips = [s+e for s, e in zip(strips, _strip_moments(
+                        region['poly'], region['inner'], a, b, normal, head, reach=native_poly), strict=True)]
             if 4*max(strips) > allowance:
                 strips = None
             else:
                 receiver = C.wall_polygon(_kept_back_box(_back_boxes, owned_box, pose, 0, budget), a, b)[0]
         try:
-            if exact_rays or strips is not None:
-                radial_profiles = tuple((*row, Q(1, 2)) for profile in profiles for row in profile)
+            if not owned_weights:
+                removed, used = (C._ZERO_PAIR,)*3, 0
+            elif exact_rays or strips is not None:
+                radial_profiles = tuple((*row, weight[0]) for side, weight in owned_weights for row in profiles[side])
                 donors = []
                 for region in active:
                     shape = region['poly'] if strips is None else region['posed']
                     for side, weight in region['weights']:
+                        if side not in owned_side_map:
+                            continue
                         for bottom, top, rho, _ in profiles[side]:
                             low, high = max(rc, bottom, region['radial'][0]), min(outer, top, region['radial'][1])
                             coefficient = gravity*(region['density']-rho)*weight[0]
@@ -637,10 +665,12 @@ def moving_wall_integrals(first, second, profiles, regions, owned_box, pose, *,
             # On the omitted true strip use the whole radial support, including
             # every retained density anomaly on a possibly intersected ray.
             # Sum-absolute bounds may overcount, but can never hide a contrast.
-            pressure_bound = sum((max(abs(ptop), abs(ptop+gravity*rho*(top-bottom)))
-                for profile in profiles for bottom, top, rho, ptop in profile), Q(0))/2
+            pressure_bound = sum((weight[1]*max(abs(ptop), abs(ptop+gravity*rho*(top-bottom)))
+                for side, weight in owned_weights for bottom, top, rho, ptop in profiles[side]), Q(0))
             for region in active:
                 for side, weight in region['weights']:
+                    if side not in owned_side_map:
+                        continue
                     pressure_bound += sum((gravity*abs(region['density']-rho)*(top-bottom)*weight[1]
                         for bottom, top, rho, _ in profiles[side]), Q(0))
             points = [tuple(u*x+v*y for x, y in zip(a, b)) for u, v in native_poly]
@@ -795,6 +825,7 @@ def spatial_pressure_correction(sphere, moving, support, base_port, funding, col
             remainder='current spatial cell fields on moving cone/shell intersect fixed exterior voxels',
             pressure='hydrostatic force reference, not solved material mean stress',
             partition='Q*b_D1+delta_density-actual_current_owned_wall; native Q1 counterterm separate',
+            owned_wall_coplanar_rule='side-half-weight',
             scope='one current common rigid exterior pose; distinct solved plate rates do not advance this support')
         snapshot = RegionalMechanicalSnapshot(metadata, arrays)
         out = object.__new__(C.OwnedPressureCorrection)

@@ -74,7 +74,7 @@ from atlas_tectonics.integration.resources import is_sha256 as _digest
 
 SCHEMA = 'atlas.private.pressure-wall.r1'
 WALL_SAVE_SCHEMA = 'private.completed-pressure-wall.v1'
-WALL_SAVE_CONTRACT = 'atlas.pressure-wall-save.v1'
+WALL_SAVE_CONTRACT = 'atlas.pressure-wall-save.v2'
 INPUT_SCHEMA = 'atlas.private.pressure-wall-inputs.r1'
 REPORT_SCHEMA = 'atlas.private.pressure-wall-report.r1'
 WALL_FIELDS = frozenset(('schema', 'wall', 'walls', 'inputs', 'max_leaves', 'test'))
