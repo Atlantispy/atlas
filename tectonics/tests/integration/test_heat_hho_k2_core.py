@@ -35,6 +35,63 @@ def _rms(v,w):
 
 
 class DirectHeat(unittest.TestCase):
+    def test_panel_target_identity(self):
+        H = core.closure
+        g = H.g
+        zero = H._target_bytes(g.mpfr(0,H.BITS))
+        self.assertEqual(zero,H._target_bytes(g.mpfr(0,H.BITS)))
+        self.assertNotEqual(zero,H._target_bytes(g.mpfr('-0',H.BITS)))
+        I = H._Directed()
+        z = I.down.div(I.zero,-1),I.up.div(I.zero,-1)
+        self.assertEqual(math.copysign(1,I.pinch(z)),1.)
+        self.assertEqual(math.copysign(1,I.pinch(I.point(g.mpq(-1,1<<1076)))),-1.)
+        with self.assertRaises(H._Ambiguous):
+            I.pinch((-I.one,I.one))
+
+    def test_last_owner_exact_panel(self):
+        H = core.closure
+        grid,geo,_,_,_ = uniform._fixture(2,Q(1,4))
+        j = next(j for j,row in enumerate(geo._incidence)
+                 if len(row)==2 and H._point(grid['faces'][j]['area_vector_m2'])[2])
+        raw = grid['faces'][j]
+        I = H._Directed()
+        ref = H._face(raw,j,geo._incidence[j],I,None)
+        with patch.object(H,'_small',return_value=False):
+            f = H._face(raw,j,geo._incidence[j],I,None)
+        f.remaining = ref.remaining = 2
+        for hp in (False,True):
+            with H.g.context(precision=H.BITS if hp else 53):
+                f.remaining -= 1
+                ref.remaining -= 1
+                if hp:
+                    self.assertFalse(hasattr(f,'C'))
+                    # The second owner needs a different precision after the raw borrow ended.
+                    f.ic = (*f.ic[:-1],(I.zero,I.one))
+                p = H._Basis(hp,None,I).quadrature(f)
+                q = H._Basis(hp,None,I).quadrature(ref)
+                for field in ('n','y','w','M','W','project'):
+                    self.assertEqual(H._target_bytes(tuple(getattr(p,field).flat)),
+                                     H._target_bytes(tuple(getattr(q,field).flat)))
+        self.assertEqual(f.remaining,0)
+        np.testing.assert_array_equal(f.C,H.F.face_second_moment(raw))
+
+    def test_dyadic_box_and_forced_recovery(self):
+        H = core.closure
+        _,geo,_,_,budget = uniform._fixture(2,Q(0))
+        def collect():
+            with core.assemble(geo,1.,budget=budget) as a:
+                return [(b.hp,*(v.tobytes() for v in (b.K,b.m,b.c,b.lo,b.mu))) for b in a.cells]
+        entry = budget.reserved_bytes
+        with patch.object(H,'_recover',side_effect=AssertionError), \
+             patch.object(H,'_interval_face',side_effect=AssertionError), \
+             patch.object(H,'_interval_cell',side_effect=AssertionError):
+            expected = collect()
+        with patch.object(H,'_small',return_value=False), \
+             patch.object(H._Directed,'pinch',side_effect=H._Ambiguous) as pinch:
+            self.assertEqual(collect(),expected)
+            self.assertTrue(pinch.called)
+        self.assertEqual(budget.reserved_bytes,entry)
+
     def test_region_order_disconnected(self):
         # A chain, a separate pair with two faces and an isolated wall cell.
         mesh = core.NS(cells=range(6), first=np.array([0, 3, 1, 5, 3]),

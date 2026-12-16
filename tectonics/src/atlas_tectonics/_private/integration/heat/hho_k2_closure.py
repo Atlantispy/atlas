@@ -4,7 +4,7 @@ The cell space is P2, the reconstruction is P3 and each face has six P2
 coefficients. All offsets are formed before converting to floating point.
 """
 from collections import defaultdict
-from itertools import combinations_with_replacement
+from itertools import combinations_with_replacement, pairwise
 import math
 from struct import pack
 import sys
@@ -15,6 +15,8 @@ import numpy as np
 from scipy.special import roots_legendre
 
 from . import functionals_kernel as F, mpfr_lu
+from .endpoint_assembly_inventory import shape_tuple
+from .finish_arithmetic import _mul_interval
 from .low_geometry_kernel import _check
 
 BITS = 160
@@ -91,35 +93,223 @@ def _point(row):
     return tuple(g.mpq(int(a,16),int(b,16)) for a,b in row)
 
 
-def _face(raw, j, linked):
-    if not raw.get('vertices_m') or len(raw.get('owners', ())) != len(linked):
+axes = range(3)
+pairs = tuple(combinations_with_replacement(axes,2))
+
+
+def _symmetric(entries):
+    a = np.empty((3,3),object)
+    for (i,j),v in zip(pairs,entries,strict=True):
+        a[i,j] = a[j,i] = v
+    return a
+
+
+class _Ambiguous(Exception):
+    pass
+
+
+class _Directed(F.K.Arithmetic):
+    def __init__(self):
+        super().__init__(256)
+        self.third = self.point(g.mpq(1,3))
+        self.twelfth = self.point(g.mpq(1,12))
+        self.rn160 = g.context(precision=BITS,round=g.RoundToNearest)
+
+    def mul(self,a,b):
+        return _mul_interval(*a,*b,self.down.mul,self.up.mul)
+
+    def div(self,a,b):
+        if b[0] <= 0:
+            raise _Ambiguous('denominator')
+        return (self.down.div(a[0],b[1 if a[0]>=0 else 0]),
+                self.up.div(a[1],b[0 if a[1]>=0 else 1]))
+
+    def dot(self,a,b):
+        x,y,z = (self.mul(i,j) for i,j in zip(a,b,strict=True))
+        return self.add(self.add(x,y),z)
+
+    def pinch(self,x,hp=False):
+        # Equal rounded endpoints certify the cast. Rational zero always maps to +0.
+        a,b = x
+        if a == b == 0:
+            return g.mpfr(0,BITS,self.rn160) if hp else 0.
+        if hp:
+            u,v = g.mpfr(a,BITS,self.rn160),g.mpfr(b,BITS,self.rn160)
+            finite = g.is_finite
+        else:
+            with self.near:
+                u,v = float(a),float(b)
+            finite = math.isfinite
+        if finite(u) and finite(v) and u == v and (u or a>0 or b<0):
+            return u
+        raise _Ambiguous
+
+    def split(self,q):
+        h = self.pinch(q)
+        return h,self.pinch(self.sub(q,(h,h)))
+
+
+def _chart(f):
+    i,b = sorted((a for a in axes if a!=f.k),key=lambda a:-f.C[a,a])
+    if f.C[i,i]<=0:
+        raise Refused(('singular face chart',f.j))
+    r = f.C[i,b]/f.C[i,i]
+    return i,b,f.k,r,f.C[i,i],f.C[b,b]-r*f.C[i,b]
+
+
+class _Face(NS):
+    def _ensure_exact(self):
+        if not hasattr(self,'C'):
+            _check(self.cancel)
+            total = [g.mpq(0)]*6
+            for tri,av in self.fan:
+                _check(self.cancel)
+                w = self.orient*F.dot(av,self.a)
+                t = tuple(map(sum,zip(*tri,strict=True)))
+                for k,(i,j) in enumerate(pairs):
+                    total[k] += w*(sum(v[i]*v[j] for v in tri)+t[i]*t[j])
+            den = 24*F.dot(self.a,self.a)
+            self.C = _symmetric(x/den for x in total)
+            self.chart = _chart(self)
+            del self.fan
+        return self.C
+
+
+def _recover(exc,cancel):
+    # Only an undecided cast or an MPFR trap can select the rational path.
+    if not isinstance(exc,_Ambiguous) and type(exc).__module__.split('.')[0] != 'gmpy2':
+        raise exc
+    _check(cancel)
+
+
+def _small(q):
+    n,d,dyadic = shape_tuple(q,g.mpq)
+    return dyadic and max(n,d)<=64
+
+
+def _face(raw,j,linked,I,cancel):
+    if not raw.get('vertices_m') or len(raw.get('owners',()))!=len(linked):
         raise Refused(('polygon and owners required',j))
-    a, centre = _point(raw['area_vector_m2']), _point(raw['centroid_m'])
-    k = max(range(3),key=lambda axis:abs(a[axis]))
+    a,p = _point(raw['area_vector_m2']),_point(raw['centroid_m'])
+    k = max(axes,key=lambda i:abs(a[i]))
     if not a[k]:
         raise Refused(('zero face area',j))
     ring = tuple(map(_point,raw['vertices_m']))
-    C = np.array([[F.mq(q) for q in row] for row in F.face_second_moment(raw)],object)
-    i,b = sorted((axis for axis in range(3) if axis!=k),key=lambda axis:-C[axis,axis])
-    if C[i,i]<=0:
-        raise Refused(('singular face chart',j))
-    ratio = C[i,b]/C[i,i]
-    # face_second_moment already checked the signed sum against +/- a.
-    offset = [F.sub(t,centre) for t in ring]
-    root = offset[0]
-    pieces = [((root,y,z),F.cross(F.sub(y,root),F.sub(z,root))[k]/(2*a[k]))
-              for y,z in zip(offset[1:-1],offset[2:],strict=True)]
-    orient = 1 if sum(q for _,q in pieces)>0 else -1
-    return NS(j=j, a=a, p=centre, C=C, chart=(i,b,k,ratio,C[i,i],C[b,b]-ratio*C[i,b]),
-              tri=[(tri,q*orient) for tri,q in pieces if q], ring=ring,
-              role=(raw.get('geometry_kind','unspecified'),raw.get('boundary_role','unspecified')),
-              kind=raw.get('kind'), wall=len(linked)==1)
+    off = [F.sub(t,p) for t in ring]
+    edges = [F.sub(t,ring[0]) for t in ring[1:]]
+    fan = []
+    for n,(u,v) in enumerate(pairwise(edges),1):
+        _check(cancel)
+        fan.append(((off[0],off[n],off[n+1]),F.cross(u,v)))
+    area = tuple(sum(av[i] for _,av in fan) for i in axes)
+    orient = 1 if (area[k]>0)==(a[k]>0) else -1
+    if area != tuple(orient*2*x for x in a):
+        raise ValueError('Polygon area does not match declared face area')
+    f = _Face(j=j,a=a,p=p,k=k,ring=ring if len(linked)==1 else None,fan=fan,orient=orient,wall=len(linked)==1,
+             role=(raw.get('geometry_kind','unspecified'),raw.get('boundary_role','unspecified')),
+             kind=raw.get('kind'),panels={},cancel=cancel,
+             tri=[(t,orient*av[k]/(2*a[k])) for t,av in fan if av[k]])
+    # The exact route is cheap for small dyadic boxes, whose chart axes often tie.
+    f.small = len(ring)==4 and all(_small(x) for row in (a,p,*ring) for x in row)
+    if f.small:
+        f._ensure_exact()
+    else:
+        try:
+            _interval_face(f,edges,off[0],I)
+        except (_Ambiguous,ArithmeticError) as exc:
+            _recover(exc,cancel)
+            f._ensure_exact()
+    return f
 
 
-def _cell(cell, faces):
+def _interval_face(f,edges,d,I):
+    add,mul,sub,div = I.add,I.mul,I.sub,I.div
+    f.ai = tuple(map(I.point,f.a))
+    f.pi = tuple(map(I.point,f.p))
+    f.square = I.dot(f.ai,f.ai)
+    normaliser = div(I.point(g.mpq(f.orient,2)),f.square)
+    third,twelfth = I.third,I.twelfth
+    d = tuple(map(I.point,d))
+    mu,T = [(I.zero,I.zero)]*3,[(I.zero,I.zero)]*6
+    u = tuple(map(I.point,edges[0]))
+    for (_,av),edge in zip(f.fan,edges[1:],strict=True):
+        _check(f.cancel)
+        v = tuple(map(I.point,edge))
+        w = mul(normaliser,I.dot(tuple(map(I.point,av)),f.ai))
+        s = [add(u[i],v[i]) for i in axes]
+        for i in axes:
+            mu[i] = add(mu[i],mul(w,s[i]))
+        for n,(i,j) in enumerate(pairs):
+            term = add(add(mul(u[i],u[j]),mul(v[i],v[j])),mul(s[i],s[j]))
+            T[n] = add(T[n],mul(w,term))
+        u = v
+    mu = [mul(third,x) for x in mu]
+    # Shift the fan back to the issued centroid. Keep all signed triangles.
+    M = f.M = _symmetric(add(add(mul(twelfth,x),mul(d[i],mu[j])),
+                            add(mul(mu[i],d[j]),mul(d[i],d[j])))
+                        for x,(i,j) in zip(T,pairs,strict=True))
+    i,b = sorted((a for a in axes if a!=f.k),key=lambda a:M[a,a][0],reverse=True)
+    if M[i,i][0]<=max(M[b,b][1],0):
+        raise _Ambiguous('axis')
+    r = div(M[i,b],M[i,i])
+    f.ic = i,b,f.k,r,M[i,i],sub(M[b,b],mul(r,M[i,b]))
+
+
+def _frame(S):
+    vals,U = np.linalg.eigh(S)
+    if not (vals>0).all():
+        raise Refused('nonpositive covariance')
+    return (U/np.sqrt(vals)).T,bool(vals[-1]/vals[0]>=1e7)
+
+
+def _interval_cell(volume,rows,I,cancel):
+    add,mul,sub,div = I.add,I.mul,I.sub,I.div
+    v = I.point(volume)
+    if v[0]<=0:
+        raise _Ambiguous('volume')
+    sums = [(I.zero,I.zero)]*3
+    for f,s in rows:
+        _check(cancel)
+        if not hasattr(f,'M'):
+            # Mixed cells can still use a small neighbour's exact moment.
+            f.ai = tuple(map(I.point,f.a))
+            f.pi = tuple(map(I.point,f.p))
+            f.M = _symmetric(I.point(f.C[i,j]) for i,j in pairs)
+        w = I.dot(f.ai,f.pi)
+        op = add if s==1 else sub
+        for i in axes:
+            sums[i] = op(sums[i],mul(w,f.pi[i]))
+    four,five = mul(v,(4,4)),mul(v,(5,5))
+    centre = [div(x,four) for x in sums]
+    hi,lo = map(np.array,zip(*(I.split(q) for q in centre),strict=True))
+    T,links = [(I.zero,I.zero)]*6,[]
+    for f,s in rows:
+        _check(cancel)
+        off = tuple(map(sub,f.pi,centre))
+        cone = I.dot(f.ai,off)
+        if s==-1:
+            cone = sub((I.zero,I.zero),cone)
+        if cone[0]<=0:
+            raise _Ambiguous('cone')
+        for n,(i,j) in enumerate(pairs):
+            T[n] = add(T[n],mul(add(f.M[i,j],mul(off[i],off[j])),cone))
+        links.append((f,s,off,cone))
+    S = _symmetric(I.pinch(div(x,five)) for x in T).astype(float)
+    frame,hp = _frame(S)
+    def cast(q):
+        return I.pinch(q,hp)
+    return hi,lo,S,[(f,s,tuple(map(cast,o)),cast(w)) for f,s,o,w in links],frame,hp
+
+
+def _cell(cell,faces,I,cancel):
     volume, _, ids, signs = cell[:4]
     volume = F.mq(volume)
     links = [(faces[j],sign) for j,sign in zip(ids,signs,strict=True)]
+    if not (len(links)==6 and all(f.small for f,_ in links) and _small(volume)):
+        try:
+            return _interval_cell(volume,links,I,cancel)
+        except (_Ambiguous,ArithmeticError) as exc:
+            _recover(exc,cancel)
     # The stored metric point can differ from the volume centroid.
     weights = [sign*F.dot(f.a,f.p) for f,sign in links]
     centre = tuple(sum(w*f.p[d] for w,(f,_) in zip(weights,links,strict=True))/(4*volume)
@@ -127,21 +317,64 @@ def _cell(cell, faces):
     covariance = np.zeros((3,3),object)
     cones = []
     for f,sign in links:
+        _check(cancel)
         off = F.sub(f.p,centre)
         cone = sign*F.dot(f.a,off)
         if cone<=0:
             raise Refused(('nonpositive star height',f.j))
-        covariance += (f.C+np.outer(off,off))*cone
+        covariance += (f._ensure_exact()+np.outer(off,off))*cone
         cones.append((f,sign,off,cone))
     S = np.array(covariance/(5*volume),float)
-    vals,U = np.linalg.eigh(S)
-    if not (vals>0).all():
-        raise Refused('nonpositive covariance')
-    return centre, S, cones, (U/np.sqrt(vals)).T, vals[-1]/vals[0] >= 1e7
+    frame,hp = _frame(S)
+    cast = g.mpfr if hp else float
+    with g.context(precision=BITS if hp else 53,round=g.RoundToNearest):
+        links = [(f,s,tuple(map(cast,o)),cast(w)) for f,s,o,w in cones]
+    return *_split(centre),S,links,frame,hp
+
+
+def _panel(f,hp,I):
+    if hp not in f.panels:
+        if hasattr(f,'ic'):
+            try:
+                f.panels[hp] = _panel_data(f,hp,I)
+            except (_Ambiguous,ArithmeticError) as exc:
+                _recover(exc,f.cancel)
+        if hp not in f.panels:
+            f.panels[hp] = _panel_data(f,hp,None)
+    return f.panels[hp]
+
+
+def _panel_data(f,hp,I):
+    if I:
+        i,b,k,r,c0,c1 = f.ic
+        def cast(q):
+            return I.pinch(q,hp)
+        c0,c1,square = map(cast,(c0,c1,f.square))
+    else:
+        f._ensure_exact()
+        i,b,k,r,c0,c1 = f.chart
+        cast = g.mpfr if hp else float
+    with g.context(precision=BITS if hp else 53,round=g.RoundToNearest):
+        if not I:
+            c0,c1,square = map(cast,(c0,c1,F.dot(f.a,f.a)))
+        if min(c0,c1,square)<=0:
+            raise Refused(('degenerate panel',f.j))
+        targets = []
+        convert = g.mpfr if hp else float
+        for tri,frac in f.tri:
+            _check(f.cancel)
+            xyz = tuple(tuple(map(convert,t)) for t in tri)
+            if I:
+                residual = tuple(cast(I.sub(I.point(t[b]),I.mul(r,I.point(t[i])))) for t in tri)
+            else:
+                residual = tuple(convert(t[b]-r*t[i]) for t in tri)
+            targets.append((xyz,residual,convert(frac)))
+        return i,b,k,c0,c1,square,tuple(map(convert,f.a)),tuple(targets)
 
 
 class _Basis:
-    def __init__(self,hp,cancel):
+    def __init__(self,hp,cancel,I):
+        self.interval = I
         self.dtype = object if hp else float
         self.cast = g.mpfr if hp else float
         self.sqrt = g.sqrt if hp else math.sqrt
@@ -167,24 +400,21 @@ class _Basis:
     def quadrature(self,f):
         if f.j in self.faces:
             return self.faces.pop(f.j)
-        i,j,k,r,c0,c1 = f.chart
-        c0,c1 = self.cast(c0),self.cast(c1)
-        square = self.cast(F.dot(f.a,f.a))
-        if min(c0,c1,square)<=0:
-            raise Refused(('degenerate panel',f.j))
-        r0,r1 = self.sqrt(c0),self.sqrt(c1)
-        A = self.sqrt(square)
+        i,_,_,c0,c1,square,a,tris = _panel(f,self.dtype is object,self.interval)
+        r0,r1,A = self.sqrt(c0),self.sqrt(c1),self.sqrt(square)
         y,uv,w = [],[],[]
-        for tri,frac in f.tri:
-            y.append(self.bary@np.array([self.arr(t) for t in tri]))
-            uv.append(self.bary@np.array([[self.cast(t[i])/r0,self.cast(t[j]-r*t[i])/r1] for t in tri]))
-            w.append(self.w*self.cast(frac))
+        for xyz,residual,frac in tris:
+            _check(self.cancel)
+            y.append(self.bary@np.array(xyz,dtype=self.dtype))
+            coords = [[t[i]/r0,v/r1] for t,v in zip(xyz,residual,strict=True)]
+            uv.append(self.bary@np.array(coords,dtype=self.dtype))
+            w.append(self.w*frac)
         y,w = np.vstack(y),np.concatenate(w)
         u,v = np.vstack(uv).T
         chi = np.column_stack((np.ones(len(u),int),u,v,u*u,u*v,v*v))
         W = chi.T*w
         M = W@chi
-        p = NS(A=A, n=self.arr(f.a)/A, w=w, y=y, M=M, W=W, project=self.solve(M,W))
+        p = NS(A=A, n=np.asarray(a,dtype=self.dtype)/A, w=w, y=y, M=M, W=W, project=self.solve(M,W))
         if not f.wall and f.remaining:
             self.faces[f.j] = p
         return p
@@ -203,16 +433,15 @@ class _Basis:
             p = self.quadrature(f)
             if f.wall:
                 walls[f.j] = _wall(f,p)
-            x = (p.y+self.arr(off))@B.T
+            x = (p.y+np.asarray(off,dtype=self.dtype))@B.T
             mon = values(x,len(powers))
-            weight = self.cast(cone)
-            moments += (p.w@mon)*weight
+            moments += (p.w@mon)*cone
             T = p.project@mon[:,:20]
             normal = (B@p.n)*s
             dn = (normal@self.grad.reshape(3,-1)).reshape(10,19)
             sl = slice(10+6*pos,16+6*pos)
             rhs[:,sl] = (dn.T@(mon[:,:10].T@p.W.T))*p.A
-            tabs.append((p,sl,T,weight/p.A))
+            tabs.append((p,sl,T,cone/p.A))
         moments *= self.radial
         cross = moments[gram]
         M = cross[:,:10]
@@ -263,17 +492,29 @@ def _wall(f,p):
               role=f.role, ring=f.ring)
 
 
-def _template_key(links,frame,hp,kappa):
-    """Exact ordered local inputs. Only translations can drop out of the key."""
-    if len(links)!=6 or any(f.wall for f, *_ in links):
+def _target_bytes(x):
+    if isinstance(x,tuple):
+        return tuple(map(_target_bytes,x))
+    if isinstance(x,g.mpfr):
+        # Compare numerical fields, independent of binary header padding.
+        if x.is_zero():
+            return 'zero',x.precision,x.is_signed()
+        if not x.is_finite():
+            return ('nan' if x.is_nan() else 'inf'),x.precision,x.is_signed()
+        return x.precision,*x.as_mantissa_exp()
+    return x if type(x) is int else pack('<d',x)
+
+
+def _template_key(links,frame,hp,kappa,I):
+    """Key every consumed panel operand, including the rounded chart residual."""
+    if len(links)!=6 or any(f.wall for f,*_ in links):
         return None
-    return (bool(hp),pack('<d',kappa),frame.tobytes(),
-            tuple((sign,f.a,tuple(f.C.flat),f.chart,tuple(f.tri),off,cone)
-                  for f,sign,off,cone in links))
+    return (hp,pack('<d',kappa),frame.tobytes(),
+            tuple((s,_target_bytes((_panel(f,hp,I),off,cone))) for f,s,off,cone in links))
 
 
 def _key_bytes(value):
-    # Count the exact rationals too. A key can outlive its decoded faces.
+    # A key can outlive its decoded faces.
     size = sys.getsizeof(value)
     if type(value) is tuple:
         size += sum(map(_key_bytes,value))
@@ -288,9 +529,11 @@ def build(geometry,conductivity,append,keys,budget,cancel):
     cells, walls, neighbours = [], {}, [set() for _ in geometry._cells]
     arms = {}
     templates = {}
+    I = _Directed()
     for i,cell in enumerate(geometry._cells):
         _check(cancel)
         for j in cell[2]:
+            _check(cancel)
             if j in faces:
                 continue
             linked = geometry._incidence[j]
@@ -299,21 +542,21 @@ def build(geometry,conductivity,append,keys,budget,cancel):
             else:
                 owned = view.face(j)
                 raw = owned.value
-            f = faces[j] = _face(raw,j,linked)
+            faces[j] = _face(raw,j,linked,I,cancel)
             if view is not None:
                 del owned,raw
-            f.remaining = len(linked)
+            faces[j].remaining = len(linked)
             if len(linked)==2:
                 a,b = linked[0][0],linked[1][0]
                 neighbours[a].add(b)
                 neighbours[b].add(a)
-        centre,S,links,frame,hp = _cell(cell,faces)
-        key = _template_key(links,frame,hp,conductivity[i])
+        hi,lo,S,links,frame,hp = _cell(cell,faces,I,cancel)
+        key = _template_key(links,frame,hp,conductivity[i],I)
         hit = templates.get(key) if key is not None else None
         if hit is None:
-            with g.context(precision=BITS if hp else 53):
+            with g.context(precision=BITS if hp else 53,round=g.RoundToNearest):
                 if hp not in arms:
-                    arms[hp] = _Basis(hp,cancel)
+                    arms[hp] = _Basis(hp,cancel,I)
                 K,m = arms[hp].build(links,frame,conductivity[i],walls)
             if templates and budget.available_bytes < K.nbytes:
                 templates.clear()
@@ -329,9 +572,8 @@ def build(geometry,conductivity,append,keys,budget,cancel):
                     templates[key] = (start,m)
         else:
             start,m = hit
-            for f, *_ in links:
-                f.remaining -= 1
-        hi,lo = _split(centre)
+            for j in cell[2]:
+                faces[j].remaining -= 1
         cells.append(NS(ids=np.asarray(cell[2],np.int32),m=m,c=hi,lo=lo,
                         mu=S[[0,1,2,0,0,1],[0,1,2,1,2,2]],hp=hp,K=start))
         for j in cell[2]:

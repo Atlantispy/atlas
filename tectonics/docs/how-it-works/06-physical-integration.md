@@ -1862,10 +1862,14 @@ below. Fresh insulated and prescribed-temperature steps use one process and
 keep the issued cell and face order.
 
 1. The [degree-two hybrid high-order method](../../src/atlas_tectonics/_private/integration/heat/hho_k2_solver.py)
-   builds local cell and face operators. Within one assembly, six-face interior
-   cells can share a read-only stiffness matrix and mean weights when their
-   ordered local geometry, effective frame, precision and conductivity match
-   exactly. Each cell retains its own centre, face identifiers and neighbours.
+   builds local cell and face operators. It bounds polygon and cell moments
+   with directed rounding at 256 bits. It uses a rounded value only when both
+   bounds agree at the required precision, including the sign of zero.
+   Ambiguous cases and simple dyadic boxes use exact rational arithmetic.
+   Within one assembly, six-face interior cells can share a read-only stiffness
+   matrix and mean weights when their ordered quadrature inputs, effective
+   frame, precision and conductivity match exactly. Each cell retains its own
+   centre, face identifiers and neighbours.
    Once the stored matrices reach 16 MiB, the solver maps a temporary file.
    Each prepared operator stores the projected first row and column per cell
    for the binary64 equations. Recovery and residual checks insert these
