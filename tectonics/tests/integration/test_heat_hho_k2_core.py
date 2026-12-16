@@ -35,6 +35,38 @@ def _rms(v,w):
 
 
 class DirectHeat(unittest.TestCase):
+    def test_action_rounding_and_exception_order(self):
+        K = np.ones((1, 2))
+        u = np.array([[1., 0.], [2.**-53, 0.]])
+        with np.errstate(under='ignore', over='raise', invalid='raise'):
+            expected = core.dd_rows(*core.prod(K, u))
+            counts = dict(compiled_calls=0, fallback_calls=0, status_fallbacks=0)
+            np.testing.assert_array_equal(core.action(K, u, _counts=counts).view(np.uint64),
+                                          expected.view(np.uint64))
+            if core._compiled_action is not None:
+                self.assertEqual(counts['compiled_calls'], 1)
+
+            # The high products overflow before the low products cancel them.
+            v = 2.**511
+            for name, matrix, words, under, error in (
+                ('ordered overflow', K * 2.**512, np.array([[v, -v], [v, -v]]),
+                 'ignore', OverflowError),
+                ('underflow', np.array([[2.**-600]]), np.array([[2.**-600, 0.]]),
+                 'raise', FloatingPointError),
+                ('empty split', np.empty((0, 1)), np.array([[1.35e300, 0.]]),
+                 'ignore', FloatingPointError),
+            ):
+                with self.subTest(name=name), np.errstate(under=under):
+                    with self.assertRaises(error) as reference:
+                        core.dd_rows(*core.prod(matrix, words))
+                    counts = dict.fromkeys(counts, 0)
+                    with self.assertRaises(error) as actual:
+                        core.action(matrix, words, _counts=counts)
+                    self.assertEqual(actual.exception.args, reference.exception.args)
+                    if core._compiled_action is not None:
+                        self.assertEqual(counts['fallback_calls'], 1)
+                        self.assertEqual(counts['status_fallbacks'], int(under == 'ignore'))
+
     def check_result(self,r,geo,old,cap,source,dt):
         self.assertLessEqual(r.local_dd_bw,1e-30)
         self.assertLessEqual(r.max_pair_J,1e-14)

@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev337 - 2026-12-16
+
+### Tectonics
+
+- Compute both words of each direct heat matrix product in a single pass over the matrix. The compiled path uses row scratch space and preserves the order of the four product blocks. Unsupported inputs and exceptional arithmetic use the existing NumPy and `math.fsum` calculation.
+
 ## 0.1.0.dev336 - 2026-12-16
 
 ### Tectonics

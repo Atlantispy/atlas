@@ -1855,7 +1855,15 @@ keep the issued cell and face order.
    builds local cell and face operators. The [wall closure](../../src/atlas_tectonics/_private/integration/heat/hho_k2_closure.py)
    reconstructs boundary modes from specified face values. Eliminating local
    unknowns leaves a sparse system on interior faces. SuperLU solves it and
-   refinement checks the recovered equations and paired fluxes. Each interior
+   refinement checks the recovered equations and paired fluxes. During local
+   recovery, each unknown has a high word and a low correction. A compiled
+   loop reads each matrix row once. It sums products and their rounding errors
+   for the high word, then for the low word, in that order. It rounds the
+   sum, subtracts that value from the unrounded expansion and rounds the
+   remainder. This preserves the two `math.fsum` steps without building
+   four product matrices. If compilation is unavailable, an operand or
+   error mode is unsupported, or arithmetic exceeds the compiled path's
+   limits, the original calculation handles the whole call. Each interior
    transfer is a single energy in joules, positive out of the first owner.
    The step reserves space for a copy and releases the factor and operator.
 2. The low-order solve supplies conductances, neighbouring temperatures,

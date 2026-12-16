@@ -4,6 +4,7 @@ Borrow results inside their scopes. Each prepared operator owns one mask,
 capacity vector and time step. A new load never changes its factors.
 """
 from collections import defaultdict
+from concurrent.futures import CancelledError
 from contextlib import contextmanager
 import math
 from tempfile import TemporaryFile
@@ -16,7 +17,7 @@ from scipy.linalg import lu_factor, lu_solve
 from scipy.sparse.linalg import splu
 
 from atlas_shared.execution import process_meter as METER
-from atlas_shared.execution.budgets import _workspace
+from atlas_shared.execution.budgets import MemoryLimitError, _workspace
 from . import geometry_inventory, hho_k2_closure as closure
 from .hho_k2_closure import Refused
 from .low_geometry_kernel import _check
@@ -171,7 +172,163 @@ def prod(a,u):
     return (*exact_terms(a,u[:,0]),*exact_terms(a,u[:,1]))
 
 
-def action(K,u,*extra):
+def _compile_action():
+    import numba
+    from numba import njit, types
+
+    if numba.config.DISABLE_JIT:
+        return None
+
+    # Keep non-overlapping partial sums, smallest first. A negative count
+    # returns the whole operation to NumPy and math.fsum, including exceptions.
+    @njit(fastmath=False, cache=False)
+    def _fsum_add(partials, n, x):
+        if x == 0.:
+            return n
+        i = 0
+        for j in range(n):
+            y = partials[j]
+            if abs(x) < abs(y):
+                x, y = y, x
+            hi = x + y
+            lo = y - (hi - x)
+            if lo != 0.:
+                if i == len(partials):
+                    return -1
+                partials[i] = lo
+                i += 1
+            x = hi
+        if x != 0.:
+            if not math.isfinite(x) or i == len(partials):
+                return -1
+            partials[i] = x
+            i += 1
+        return i
+
+    @njit(fastmath=False, cache=False)
+    def _fsum_round(partials, n):
+        # Snapshot without consuming the expansion. As in CPython math.fsum,
+        # a smaller partial of the same sign can move a sum past a tie.
+        if n == 0:
+            return 0.
+        hi = partials[n-1]
+        for j in range(n-2, -1, -1):
+            y = partials[j]
+            x = hi + y
+            lo = y - (x - hi)
+            hi = x
+            if lo != 0.:
+                if j > 0 and ((lo > 0. and partials[j-1] > 0.) or
+                              (lo < 0. and partials[j-1] < 0.)):
+                    y = 2. * lo
+                    x = hi + y
+                    if x - hi == y:
+                        hi = x
+                break
+        return hi
+
+    @njit(fastmath=False, cache=False)
+    def _tail(kh, kl, uh, ul, product):
+        return ((kh*uh - product) + kh*ul + kl*uh) + kl*ul
+
+    @njit(nogil=True, fastmath=False, cache=False)
+    def _apply(K, u, out):
+        rows, width = K.shape
+        split = np.empty((width, 4))
+        for j in range(width):
+            for word in range(2):
+                value = u[j, word]
+                c = SPLIT * value
+                if not math.isfinite(c):
+                    return 1
+                high = c - (c - value)
+                split[j, 2*word] = high
+                split[j, 2*word+1] = value - high
+        partials = np.empty(128)
+        rest = np.empty((3, width))
+        for i in range(rows):
+            n = 0
+            for j in range(width):
+                k = K[i, j]
+                a = SPLIT * k
+                if not math.isfinite(a):
+                    return 1
+                kh = a - (a - k)
+                kl = k - kh
+                p = k * u[j, 0]
+                n = _fsum_add(partials, n, p)
+                if n < 0:
+                    return 1
+                q = k * u[j, 1]
+                rest[0, j] = _tail(kh, kl, split[j, 0], split[j, 1], p)
+                rest[1, j] = q
+                rest[2, j] = _tail(kh, kl, split[j, 2], split[j, 3], q)
+            # Interleaving words can conceal overflow of the first block.
+            for block in range(3):
+                for j in range(width):
+                    n = _fsum_add(partials, n, rest[block, j])
+                    if n < 0:
+                        return 1
+            h = _fsum_round(partials, n)
+            n = _fsum_add(partials, n, -h)
+            if n < 0:
+                return 1
+            out[i, 0] = h
+            out[i, 1] = _fsum_round(partials, n)
+        return 0
+
+    source = types.Array(types.float64, 2, 'C', readonly=True)
+    _apply.compile((source, source, types.float64[:, ::1]))
+    _apply.disable_compile()
+    return _apply
+
+
+try:
+    _compiled_action = _compile_action()
+except (CancelledError, MemoryLimitError, MemoryError, Refused):
+    raise
+except Exception as error:
+    _compiled_action = None
+    _ACTION_ROUTE = 'reference:' + type(error).__name__
+else:
+    _ACTION_ROUTE = 'compiled:numba' if _compiled_action is not None else 'reference:disabled'
+
+
+def action_build_info():
+    """Inspect the selected implementation only on diagnostic request."""
+    if _compiled_action is None:
+        return dict(route=_ACTION_ROUTE)
+    import hashlib
+    import llvmlite
+    import numba
+    sig, = _compiled_action.signatures
+    asm = _compiled_action.inspect_asm(sig)
+    return dict(route=_ACTION_ROUTE, numba=numba.__version__, llvmlite=llvmlite.__version__,
+                fastmath=False, nogil=True, disk_jit_cache=False, signature=str(sig),
+                compiled_assembly_sha256=hashlib.sha256(asm.encode()).hexdigest())
+
+
+def _action_operand(a):
+    return (type(a) in (np.ndarray, np.memmap) and a.ndim == 2 and
+            a.dtype == np.float64 and a.flags.c_contiguous and a.flags.aligned)
+
+
+def action(K, u, *extra, _counts=None):
+    if (_compiled_action is not None and not extra and _action_operand(K) and
+            _action_operand(u) and u.shape == (K.shape[1], 2)):
+        err = np.geterr()
+        modes = ('ignore', 'warn', 'raise')
+        if err['under'] == 'ignore' and err['over'] in modes and err['invalid'] in modes:
+            out = np.empty((len(K), 2))
+            if _compiled_action(K, u, out) == 0:
+                if _counts is not None:
+                    _counts['compiled_calls'] += 1
+                return out
+            del out
+            if _counts is not None:
+                _counts['status_fallbacks'] += 1
+    if _counts is not None:
+        _counts['fallback_calls'] += 1
     return dd_rows(*prod(K,u),*extra)
 
 
@@ -443,13 +600,14 @@ def local_recover(b,H,xe,job,i,cancel):
     den = abs(H[np.ix_(L,L)])
     den[:10,:10] += b.cd*np.outer(abs(b.m),abs(b.m))
     rows_K = K[b.inner]
+    counts = getattr(job, '_action_counts', None)
     y = np.zeros_like(full)
     prev_bw=math.inf
     for t in range(13):
         v = centre(full)
-        y[b.inner] = action(rows_K,v)
+        y[b.inner] = action(rows_K,v,_counts=counts and counts['inner'])
         y[0] = anchor(y[10::6])
-        mean = action(b.m[None,:],full[:10])
+        mean = action(b.m[None,:],full[:10],_counts=counts and counts['mean'])
         scalar = dd_rows(*prod(-b.cd,mean),np.array([job.off[i]]))
         mass = dd_rows(*prod(b.m,scalar))
         res = -y[L]
@@ -463,7 +621,7 @@ def local_recover(b,H,xe,job,i,cancel):
         full[L,0],full[L,1] = dd_add(full[L,0],full[L,1],dx)
     if not bw<=1e-30: raise Refused(('local_dd_bw',i,bw))
     if len(b.outer):
-        y[b.outer] = action(K[b.outer],v)
+        y[b.outer] = action(K[b.outer],v,_counts=counts and counts['outer'])
     return full,mean[0],bw,y
 
 
@@ -515,6 +673,8 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
     work = 2048*len(p.mask)+128*width**2+128*p.top.n
     with _workspace(p.assembly.budget,work,'heat-hho-solve'):
         job = _load(p,old_energy,source_power,wall_values,cancel)
+        job._action_counts = {site: dict(compiled_calls=0, fallback_calls=0, status_fallbacks=0)
+                              for site in ('inner','mean','outer')}
         rhs,loads = _rhs(p,job,cancel)
         initial,bw = _solve_schur(p,rhs)
         original = _original(p.top,initial,loads,cancel)
@@ -531,6 +691,7 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
         _check(cancel)
         F = _transfer(p,state.actions)
         result = NS(F=F,linear_T=state.linear_T,k_used=k,routes=job.routes,
+                    _action_route=_ACTION_ROUTE,_action_counts=job._action_counts,
                     local_dd_bw=state.local_dd_bw,max_pair_J=state.max_pair_J,
                     g2_bw=state.g2_bw,schur_back=bw,original_bw=original)
         try:
