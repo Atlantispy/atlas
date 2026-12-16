@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev336 - 2026-12-16
+
+### Tectonics
+
+- Use a degree-two hybrid high-order heat solve and conservative inward correction for fresh composed steps with prescribed temperatures or insulated faces (#123). Release the direct factor before preparing the low-order ledger. A refused ledger stops the step before issue.
+- Distinguish direct heat from pooled reconstruction and restored results. Existing predictor saves and nonzero outward power retain the previous route.
+- Preserve the original temperature bound rule when packaging heat checkpoints. Restored composed records without a recognised rule still fail validation.
+
 ## 0.1.0.dev335 - 2026-12-14
 
 ### Tectonics

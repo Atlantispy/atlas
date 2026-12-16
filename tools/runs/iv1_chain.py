@@ -1698,13 +1698,13 @@ def check_rows(rows, bound):
 
 
 def restored_agrees(checked, pool):
-    """#91 Slice 2b / Slice B: CHECK3 has no reconstruction entry iff every heat call restored its pair or issue."""
+    """Only live legacy reconstruction enters the pool and the CHECK3 reconstruction journal."""
     result = checked.get('result') if type(checked) is dict else None
     entries = result.get('entries') if type(result) is dict else None
     calls = pool.get('calls_total') if type(pool) is dict else None
     require(type(entries) is int and entries >= 0 and type(calls) is int and calls >= 0
             and (entries == 0) == (calls == 0),
-            'CHECK3 reconstruction entries and the heat pool disagree on whether the heat ran live')
+            'CHECK3 reconstruction entries and the heat pool disagree on live reconstruction')
 
 
 def check_pool(receipt, bound):
@@ -1752,11 +1752,21 @@ def check_pool(receipt, bound):
     # The caller computes a pooled face only after a fallback or a worker problem (pool r4 :1045, :1054), so with
     # neither allowed none may remain, whether or not every call was kept (only the last 16 are, pool r4 :187).
     require(totals['in_caller'] == 0, 'pool totals show faces computed in the caller')
+    paths = receipt.get('f13_paths')
+    direct = 0
+    if type(paths) is list:
+        for row in paths:
+            if type(row) is dict and row.get('route') == 'direct_hho_k2':
+                saves = row.get('predictor_saves', {})
+                require(type(row.get('workers')) is int and row['workers'] == 1
+                        and row.get('face_rows_reused') == 0 and not calls
+                        and type(saves) is dict and ('predictor_saves' not in row or
+                            all(saves.get(k) == [] for k in ('taken', 'finish_taken', 'written', 'finish_written'))),
+                        'direct heat conflicts with saved predictors or pool work')
+                direct += 1
     if not calls:
-        # #91 Slice 2b / Slice B: no live pool call is lawful only when every heat call took its saved LOW+HIGH pair
-        # or bypassed directly to its saved complete FINISH issue, as the kernel's own record says.
-        # An empty report alone also fits heat that ran in the caller (R6-1), so it still stops.
-        paths = receipt.get('f13_paths')      # the guard's own record of each forward advance (forward_kernel.advance)
+        # A direct step has no reconstruction pass. An empty report alone also fits
+        # legacy heat computed in the caller, so require the kernel record for every step.
 
         def _restored(row):
             if type(row) is not dict or type(row.get('predictor_saves')) is not dict:
@@ -1768,14 +1778,15 @@ def check_pool(receipt, bound):
         # At width one the serial loop bypasses the pool, so live heat can also leave calls empty.
         advice = ' At width one, live heat runs in the caller. Rerun on a freer host.' if workers == 1 else ''
         require(totals['calls'] == totals['faces'] == totals['collected'] == 0
-                and type(paths) is list and bool(paths) and all(_restored(row) for row in paths),
+                and type(paths) is list and bool(paths) and direct + sum(map(_restored, paths)) == len(paths),
                 'pool report lacks calls, and not every heat call was restored from its saved pair or finish issue' + advice)
-        restored_pairs = sum(1 for row in paths if row['predictor_saves'].get('taken') == ['low-high'])
-        restored_issues = len(paths) - restored_pairs
+        restored_pairs = sum(1 for row in paths if row.get('predictor_saves', {}).get('taken') == ['low-high'])
+        restored_issues = len(paths) - restored_pairs - direct
         return {'workers': workers, 'calls_total': 0, 'calls_kept': 0, 'workers_per_call': [], 'faces_per_worker': [],
                 'in_caller_total': 0, 'worker_problems': problems, 'all_calls_kept': True, 'faces': totals['faces'],
                 'assembly_observer_bound': bound, 'route_counts': {}, 'largest_call_all_workers_computed': None,
-                'restored_pairs': restored_pairs, 'restored_issues': restored_issues}
+                'restored_pairs': restored_pairs, 'restored_issues': restored_issues,
+                **({'direct_calls': direct, 'direct_workers': 1} if direct else {})}
     used, worker_faces, largest = [], [], None
     for call in calls:
         require(call.get('fallback') is None and call.get('second_fallback') is None and

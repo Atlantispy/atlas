@@ -1842,11 +1842,44 @@ The [interval-chain method](https://github.com/Atlantispy/atlas/blob/1542b8d717f
 sets those gates and the measured time/RAM trade-off. A producer-only smoke or
 preparation overlap does not establish full-interval performance or physical acceptance.
 
+### Solve the composed heat step
+
+The [forward kernel](../../src/atlas_tectonics/_private/integration/heat/forward_kernel.py)
+first looks for a complete issue, then a predictor pair, then a low-order
+predictor in the selected restart folder. These saves retain their original
+method. Nonzero prescribed outward power also uses the earlier reconstruction
+below. Fresh insulated and prescribed-temperature steps use one process and
+keep the issued cell and face order.
+
+1. The [degree-two hybrid high-order method](../../src/atlas_tectonics/_private/integration/heat/hho_k2_solver.py)
+   builds local cell and face operators. The [wall closure](../../src/atlas_tectonics/_private/integration/heat/hho_k2_closure.py)
+   reconstructs boundary modes from specified face values. Eliminating local
+   unknowns leaves a sparse system on interior faces. SuperLU solves it and
+   refinement checks the recovered equations and paired fluxes. Each interior
+   transfer is a single energy in joules, positive out of the first owner.
+   The step reserves space for a copy and releases the factor and operator.
+2. The low-order solve supplies conductances, neighbouring temperatures,
+   face orientation and the exact retained residual. A refused memory estimate
+   stops the step before issue.
+3. The [inward correction](../../src/atlas_tectonics/_private/integration/heat/hho_k2_finish.py)
+   tries the high-order transfers first. If necessary it adjusts transfers
+   against the fixed low-order temperature box, accounting for rounding to
+   stored stock and public temperature. The correction uses one step (h = 1).
+   Closed source-free steps require non-increase of the quadratic measure
+   for exact, rounded-stock and exposed values. Failure to find an admissible
+   ledger stops the solve. The issuer seals the selected paired transfers,
+   stocks and retained residual for projection and checkpoint storage.
+
+The first durable result of a fresh direct step is the heat checkpoint.
+An interruption before that save repeats the direct step. With proofs enabled
+the reader checks the original inputs and balance equations. Physical accuracy
+still needs independent temperature and flux references.
+
 ### Compile heat certificates and observe the conservative finish
 
 A snapshot carries both heat content and the temperature exposed to consumers. For capacity `c` and temperature bounds `low` and `high`, the reader first checks exact heat content against the inclusive interval `[c*low, c*high]`. An r2 snapshot stores a temperature obtained by rounding heat and capacity to binary64 before division. Its reader applies the same projection to each endpoint. This matters when an exactly admissible stock rounds to a temperature just outside an unprojected bound. An r1 snapshot retains the strict temperature comparison under which it was issued. An unknown schema is refused. See the [projection](../../src/atlas_tectonics/_private/integration/heat/public_float.py#L27) and [per-cell reader](../../src/atlas_tectonics/_private/integration/heat/checkpoint_consumer.py#L55).
 
-The selected heat route reuses certificate work and retains the original rounding,
+The legacy reconstruction route reuses certificate work and retains the original rounding,
 precision and heat accounts. The [Plan13/14 record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans13-14/README.md)
 owns the comparisons. [Plan40 heat](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/heat/FINDINGS.md)
 selects C3 and forward-only C8 while excluding C13; its
@@ -1936,6 +1969,11 @@ matrix. Rounding, directed bounds and accounts are unchanged; only repeated
 reads and conversions are removed.
 
 #### Measure delivered heat on small grids
+
+Direct reports identify the unmodified high-order solution as `direct_hho_k2`
+and any inward correction as `inward`, with the selected arm and number of
+edited faces. The two-point cosine control and earlier comparison tables below
+describe the prior operator. Their decomposition applies only to its unfitted mode.
 
 Run `python -m integration.test_heat_accuracy` from `tectonics/tests` with the
 source packages on the Python path. The [offline comparison](../../tests/integration/test_heat_accuracy.py)
@@ -2142,6 +2180,9 @@ The skewed affine cases above remain separate. Neither study qualifies
 irregular geometry, coupled transport or a full interval.
 
 #### Measure shell geometry and heat on cut cells
+
+Direct steps report the actual correction arm and edited face count. The
+earlier contraction and combined shift fields belong to the legacy operator.
 
 Run these modules from `tectonics/tests` with the source packages on the
 Python path. Each prints one JSON record per case. Exit 1 after a complete
@@ -2363,6 +2404,11 @@ rebuilt bytes and not only the stored files. The view's freshness check still ru
 at every issue, and older views without a proof slot hash every time.
 
 ### Choose heat reconstruction workers and prepare exact geometry proofs
+
+The configured launch width describes the reconstruction pool. A direct heat
+step records an effective width of one and makes no pool calls. The chain
+distinguishes that record from a restored pair or complete issue. A live
+legacy reconstruction still requires the strict worker evidence below.
 
 Fresh intervals and migrated restarts share the [interval advance](../../src/atlas_tectonics/_private/integration/runtime_joined_control.py). The [fresh control](../../src/atlas_tectonics/_private/integration/heat/fresh_joined_control.py#L6) also handles fresh successors launched by the prepared driver. It selects the END provider where applicable, compact mesh handling, recorded rereads and scoped transport. The [prepared control](../../src/atlas_tectonics/_private/integration/heat/prepared_joined_control.py#L6) binds the migrated route. These controls pass their choices explicitly. The restart report identifies the selected interfaces.
 

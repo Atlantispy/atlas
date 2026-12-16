@@ -568,7 +568,7 @@ def _projection_stages(m):
     # Observe the loaded calculator N5 actually calls; N4 keeps R's original alias.
     N = m.J.I.N
     numerical = getattr(N, 'NUMERICS', N.R)
-    return [(N.project, 'heat-native-projection'), (N.R.verified_private, 'heat-projection-decode'),
+    return [(N._project, 'heat-native-projection'), (N.R.verified_private, 'heat-projection-decode'),
             (numerical.calculate, 'heat-projection-exact')]
 
 

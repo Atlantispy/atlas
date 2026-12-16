@@ -38,6 +38,25 @@ def receipt(*taken, finish=None, live=False, faces=0):
 
 
 class RestoredPool(unittest.TestCase):
+    def test_direct_has_no_reconstruction_even_with_a_wide_launch(self):
+        direct = dict(route='direct_hho_k2', workers=1, face_rows_reused=0)
+        case = receipt(['low-high'], [], finish=[[], ['issue']])
+        case['f13_paths'].append(direct)
+        pool = iv1_chain.check_pool(case, None)
+        self.assertEqual((pool['workers'], pool['direct_workers'], pool['direct_calls'],
+                          pool['restored_pairs'], pool['restored_issues']), (7, 1, 1, 1, 1))
+        iv1_chain.restored_agrees(dict(result=dict(entries=0)), pool)
+        with self.assertRaises(iv1_chain.ChainStop):
+            iv1_chain.restored_agrees(dict(result=dict(entries=1)), pool)
+        for change in (dict(workers=True), dict(workers=2), dict(route='unknown'),
+                       dict(face_rows_reused=1), dict(predictor_saves=dict(taken=['low']))):
+            with self.assertRaises(iv1_chain.ChainStop):
+                iv1_chain.check_pool(dict(case, f13_paths=[dict(direct, **change)]), None)
+        for name in ('calls', 'in_caller', 'fallbacks'):
+            with self.assertRaises(iv1_chain.ChainStop):
+                iv1_chain.check_pool(dict(case, heat_first_pass=dict(case['heat_first_pass'],
+                    totals=dict(TOTALS, **{name: 1}))), None)
+
     def test_width_one_needs_a_complete_restore(self):
         for case in (receipt(['low-high']), receipt([], finish=[['issue']]),
                      receipt(['low-high'], [], finish=[[], ['issue']])):

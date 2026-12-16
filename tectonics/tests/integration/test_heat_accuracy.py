@@ -5,10 +5,11 @@ from itertools import pairwise
 import json
 import math
 import unittest
+from unittest import mock
 
 import gmpy2 as gmp
 
-from atlas_shared.execution.budgets import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget, _drop_preserved_workspaces
 from atlas_tectonics._private.codecs import mesh_tables
 from atlas_tectonics._private.integration.heat import forward_kernel, heat_interval_spec
 from atlas_tectonics.integration.coupling.regional_inventory import _q
@@ -32,6 +33,8 @@ def _fixture(n, shear):
 
 
 def _flags(info):
+    if info.get('route') == 'direct_hho_k2':
+        return {k: info[k] for k in ('route', 'arm', 'edited_faces', 'moving_misses')}
     counts = info['small_cell_rule']
     return dict(no_fit=counts['faces_no_fit'], partial=counts['faces_blended_by_range'],
                 cut=counts['faces_cut_by_guard'], limited=info['limited_nonzero_faces'],
@@ -119,6 +122,10 @@ def _add_transfers(total, faces, record):
 def _classes(flags, eligible, *, allow_mixed=False):
     # Counts alone cannot locate mixed flags. The study can still report global errors.
     step = flags[0]
+    if step.get('route') == 'direct_hho_k2':
+        if all(f.get('arm') == 'passthrough' and not f['edited_faces'] for f in flags):
+            return 'direct_hho_k2'
+        return 'inward'
     if any(other != step for other in flags[1:]):
         if allow_mixed:
             return 'mixed'
@@ -247,7 +254,7 @@ def _rate(cases, coarse, fine, *, flux=False, relative=False):
     regimes = {row['regime'] for row in cases}
     if len(regimes) != 1:
         reason = 'regime change'
-    elif cases[0]['regime'] not in ('unfitted', 'full'):
+    elif cases[0]['regime'] not in ('unfitted', 'full', 'direct_hho_k2'):
         reason = cases[0]['regime']
     elif any(row['uncertainty'] is None for row in cases):
         reason = 'unverified'
@@ -327,6 +334,30 @@ def _outside(report):
 
 
 class HeatAccuracyTests(unittest.TestCase):
+    def test_temperature_wall_low_refusal_stops_before_issue(self):
+        from atlas_tectonics._private.integration.heat import finish_issue_owned
+        fixture = _fixture(2, Q(1, 4))
+        budget = fixture[-1]
+        entry = budget.reserved_bytes
+        refusal = ValueError('LOW ledger admission')
+        with mock.patch.object(forward_kernel.LOW, 'solve', side_effect=refusal) as low, \
+                mock.patch.object(finish_issue_owned, 'issue', side_effect=AssertionError) as issue:
+            try:
+                _step(fixture, [37.5]*8, 2.**-22)
+            except ValueError as error:
+                self.assertIs(error, refusal)
+                _drop_preserved_workspaces(error)
+            else:
+                self.fail('accepted a refused LOW')
+            low.assert_called_once()
+            issue.assert_not_called()
+            low.reset_mock(side_effect=True)
+        del low, refusal
+        self.assertTrue(forward_kernel.METER.settle(budget, forward_kernel.METER_POLICY))
+        self.assertEqual(budget.reserved_bytes, entry)
+        del fixture
+        self.assertEqual(budget.reserved_bytes, 0)
+
     def test_controls_on_fitted_step(self):
         dt, shear = 2.**-22, Q(1, 4)
         fixture = _fixture(2, shear)
@@ -344,7 +375,7 @@ class HeatAccuracyTests(unittest.TestCase):
             return _compare(grid, capacity, ref, temperatures, total, dt, [flags], False)
 
         clean = compare()
-        self.assertEqual(clean['classes']['full']['count'], 36)
+        self.assertEqual(clean['classes']['direct_hho_k2']['count'], 36)
         self.assertEqual(clean['interior_flux']['count']+clean['boundary_flux']['count'], 36)
         self.assertEqual(clean['flux']['max_status'], 'within')
         self.assertEqual(clean['temperature']['max_status'], 'within')
@@ -365,7 +396,7 @@ class HeatAccuracyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'face order'):
             _add_transfers(total, faces, record)
         with self.assertRaisesRegex(ValueError, 'individual labels'):
-            _classes([dict(flags, partial=1)], 36)
+            _classes([dict(no_fit=0, partial=1, cut=0, limited=0)], 36)
 
     def test_boundary_excludes_interior(self):
         grid = _sheared_grid(4, indexed=True)
@@ -420,7 +451,9 @@ class HeatAccuracyTests(unittest.TestCase):
         fixture = _fixture(2, Q(0))
         ref = _reference(fixture[0], 2, Q(0), 1/64)
         for steps in (1, 2):
-            row, fields = _measure(fixture, ref, 1/64, steps, study=True)
+            # The two-point eigenmode checks the legacy operator only.
+            with mock.patch.object(forward_kernel, '_direct_boundary', return_value=False):
+                row, fields = _measure(fixture, ref, 1/64, steps, study=True)
             result = _unfitted_discrete_check(2, ref, row, fields)
             self.assertEqual(result['attribution'], 'two_point')
             total = result['discrete_decomposition']['total']

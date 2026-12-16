@@ -228,6 +228,7 @@ class KernelResume(TestCase):
                        source=[0.0, 0.0], canonical_to_original=ORDER, original_incidence=INCIDENCE,
                        original_inputs=([1.0, 2.0], [3.0, 4.0], [0.0, 0.0]))
         patches = [
+            mock.patch.object(F, '_direct_boundary', return_value=False),
             mock.patch.object(F.GEOMETRY, 'prepare', lambda *a, **k: _Own({'prepared': {'boundary': {
                 'f0': ('temperature', 1.0), 'f1': ('power', 0.0)}}})),
             mock.patch.object(F.ORDER, '_prepare_issued', lambda *a, **k: _Own(ordered)),

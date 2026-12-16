@@ -472,7 +472,8 @@ def _advance_verified(call, meta, plan, cancel, metadata_binding):
             projected, private = projection_owner.value
             record = projected['metadata']
             record.pop('unverified_advance_context')
-            record.update(schema=SCHEMA, method_id=METHOD, private_correction_method_id=private['method_id'],
+            record.update(public_bound_schema=record['schema'], schema=SCHEMA,
+                method_id=METHOD, private_correction_method_id=private['method_id'],
                 plan_id=meta['plan_id'], state_id=meta['state_id'], duration_s=meta['duration_s'],
                 call_id=call.call_id, caller_snapshot=meta,
                 origin_binding_status=('TEST_FIXTURE_NOT_NATIVE_OWNER' if call._fixture

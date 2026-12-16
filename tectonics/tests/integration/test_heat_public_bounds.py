@@ -98,6 +98,15 @@ class SnapshotRuleTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 CC._projected(meta)
 
+    def test_composed_snapshot_requires_its_original_rule(self):
+        composed = {'schema': CC.I.SCHEMA}
+        self.assertTrue(CC._projected(dict(composed, public_bound_schema=PUBLIC.PROJECTED_SNAPSHOT)))
+        self.assertFalse(CC._projected(dict(composed, public_bound_schema=PUBLIC.STRICT_SNAPSHOT)))
+        for meta in (composed, dict(composed, public_bound_schema='unknown'),
+                     {'schema': 'unknown', 'public_bound_schema': PUBLIC.PROJECTED_SNAPSHOT}):
+            with self.assertRaises(ValueError):
+                CC._projected(meta)
+
     def test_plateau_cell_by_rule(self):
         # aiv343 cell 422 at the exact lower bound: r1 (strict) refuses its stored E/C, r2 (projected) accepts it.
         ar = _owner(1)

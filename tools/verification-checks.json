@@ -261,6 +261,54 @@
       "evidence": ["tectonics/tests/integration/test_heat_curved_sliver_accuracy.py","tectonics/tests/integration/geometry/test_enclosure_known_answers.py","tectonics/tests/integration/test_heat_accuracy.py","tectonics/docs/how-it-works/06-physical-integration.md"]
     },
     {
+      "id": "atlas.heat.direct-operator",
+      "module": "tectonics/tests/integration/test_heat_hho_k2_core.py",
+      "entry_point": "DirectHeat",
+      "purpose": "Exercise degree-two local and global solves, boundary recovery, signed first-owner transfers, masks and operator lifetime.",
+      "process": "Heat operator unit tests",
+      "owner": "Atlas tectonics",
+      "consumers": ["Composed heat", "Heat accuracy reviewers"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Isolates operator and boundary errors before limiting.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail the operator test.",
+      "affected_by": ["hho_k2_closure", "hho_k2_solver", "metric order and lifetime"],
+      "evidence": ["tectonics/tests/integration/test_heat_hho_k2_core.py"]
+    },
+    {
+      "id": "atlas.heat.inward-finish",
+      "module": "tectonics/tests/integration/test_heat_inward_finish.py",
+      "entry_point": "InwardFinish",
+      "purpose": "Exercise passthrough, inward adjustment, exact projection, ties, refusal and owner release.",
+      "process": "Heat issue unit tests",
+      "owner": "Atlas tectonics",
+      "consumers": ["Composed heat", "Checkpoint reader"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Tests delivered stock and signed fluxes after limiting and rounding.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail the issue test.",
+      "affected_by": ["hho_k2_finish", "finish_issue_owned", "native_projection", "checkpoint_consumer"],
+      "evidence": ["tectonics/tests/integration/test_heat_inward_finish.py"]
+    },
+    {
+      "id": "atlas.heat.snapshot-bound-rule",
+      "module": "tectonics/tests/integration/test_heat_public_bounds.py",
+      "entry_point": "SnapshotRuleTest",
+      "purpose": "Select strict or projected bounds for raw and composed heat snapshots. Refuse missing or unknown rules and unknown outer schemas.",
+      "process": "Heat restart regression tests",
+      "owner": "Atlas tectonics",
+      "consumers": ["Checkpoint restoration", "Restored binding validation"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Unit coverage for the stored heat public-bound rule.",
+      "classification_refs": ["docs/SHARED_ENGINEERING.md", "https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail the snapshot rule test.",
+      "affected_by": ["native_projection", "native_issuer", "checkpoint_consumer", "public_float"],
+      "evidence": ["tectonics/tests/integration/test_heat_public_bounds.py"]
+    },
+    {
       "id": "atlas.heat.delivered-accuracy",
       "module": "tectonics/tests/integration/test_heat_accuracy.py",
       "entry_point": "measurements, cosine_convergence_study and HeatAccuracyTests",
@@ -273,8 +321,8 @@
       "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123","tectonics/docs/how-it-works/06-physical-integration.md"],
       "execution": {"stages":["offline comparison","unit tests"],"trigger":"Explicit module invocation for measurements, --convergence for refinement, optional --fitted-n8 for the third fitted grid, unittest for controls","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"Python module and unittest"},
       "on_failure": "Report discrepancies and exit 1 for missed or unverified applicable allowances. Short fitted cosine temperature is diagnostic. A discrete mismatch leaves attribution unresolved. Broken controls fail the unit tests.",
-      "affected_by": ["Grid metrics, boundary data, step, correction, public temperature and transfer semantics", "tectonics/src/atlas_tectonics/_private/integration/heat/heat_interval_spec.py", "Measurement JSON, reference uncertainty, step selection, range blend and guard decisions"],
-      "evidence": ["tectonics/tests/integration/test_heat_accuracy.py","tectonics/docs/how-it-works/06-physical-integration.md"]
+      "affected_by": ["Grid metrics, boundary data, direct and legacy selection, LOW refusal and lease unwind, correction, public temperature and transfer semantics", "tectonics/src/atlas_tectonics/_private/integration/heat/heat_interval_spec.py", "Measurement JSON, reference uncertainty, step selection, range blend and guard decisions"],
+      "evidence": ["tectonics/tests/integration/test_heat_accuracy.py","tectonics/docs/how-it-works/06-physical-integration.md","tectonics/src/atlas_tectonics/_private/integration/heat/forward_kernel.py"]
     },
     {
       "id": "atlas.restart.pending-catalog",
@@ -1128,12 +1176,12 @@
     {
       "id": "atlas.chain.restored-heat-width",
       "module": "tools/runs/iv1_chain.py",
-      "purpose": "Require two or more workers for pool calls. Accept width one only with complete pair or finish restoration and no pool or caller work.",
+      "purpose": "Require two or more workers for pool calls. Accept empty pools only for recorded serial direct heat or complete pair or finish restoration.",
       "process": "Interval producer acceptance",
       "owner": "Chain driver",
       "consumers": ["interval reader", "restart"],
       "classification": "END_CONSUMER_REQUIRED",
-      "classification_reason": "The chain requires strict heat workers for live calls and distinguishes restored advances using the producer receipt.",
+      "classification_reason": "The chain requires strict workers for live reconstruction and distinguishes direct and restored advances using the producer receipt.",
       "entry_point": "Chain.producer_checks -> check_pool",
       "execution": {
         "stages": ["interval producer acceptance"],
@@ -1143,7 +1191,7 @@
         "control": "Heat first-pass report and per-advance predictor saves"
       },
       "on_failure": "Stop before accepting the producer.",
-      "affected_by": ["worker admission", "pool receipt", "predictor and finish save selection"],
+      "affected_by": ["worker admission", "pool receipt", "direct route selection", "predictor and finish save selection"],
       "evidence": ["tests/test_check_pool_restored.py"]
     },
     {

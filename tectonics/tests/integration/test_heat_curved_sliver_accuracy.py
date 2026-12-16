@@ -129,6 +129,10 @@ def _advance(geometry, old, capacity, dt, walls, budget):
                                 budget=budget) as owner:
         result, info = owner.value
         record = result.record()
+        if info.get('route') == 'direct_hho_k2':
+            effect = dict(branch=info['arm'], edited_faces=info['edited_faces'],
+                          residual_max_j=float(_q(record['exact_cell_residual_max'])))
+            return record, _flags(info), effect
         correction = info['correction']
         guard = correction['public_rounding_contraction']
         shifts = [abs(Q(t)-Q(e)/Q(c)) for t, e, c in
@@ -396,7 +400,7 @@ class CurvedHeat(unittest.TestCase):
         data = _geometry(_fixture(2, False, budget), None, budget)
         row = next(measurements(data, budget))
         self.assertFalse(_outside(row))
-        self.assertEqual(row['attribution'], 'full')
+        self.assertEqual(row['attribution'], 'direct_hho_k2')
 
     def test_radial_orientation(self):
         budget = WorkBudget(1 << 30)

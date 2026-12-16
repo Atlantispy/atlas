@@ -46,7 +46,10 @@ def _bindings(call, cancel):
 
 def _projected(meta):
     """True for a snapshot verified against the projected public enclosure, False for a strict (r1) one."""
-    rule = {PUBLIC.PROJECTED_SNAPSHOT: True, PUBLIC.STRICT_SNAPSHOT: False}.get(meta.get('schema'))
+    schema = meta.get('schema')
+    if schema == I.SCHEMA:
+        schema = meta.get('public_bound_schema')
+    rule = {PUBLIC.PROJECTED_SNAPSHOT: True, PUBLIC.STRICT_SNAPSHOT: False}.get(schema)
     if rule is None:
         raise ValueError('Stored heat snapshot names no known public-bound rule')
     return rule

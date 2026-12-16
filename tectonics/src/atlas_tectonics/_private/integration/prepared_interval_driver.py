@@ -383,7 +383,7 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
         stages = [(G.enclose_differential_ale, 'actual-differential-geometry'),
             (J.forward, 'actual-composed-heat-forward'), (J.I.F.LOW.solve, 'heat-low-predictor'),
             (J.I.F.FUNCTIONS.reconstruct, 'heat-certified-polygon-reconstruction'),
-            (J.I.F.FINISH.finish, 'heat-conservative-finish'), (J.I.N.project, 'heat-native-projection')]
+            (J.I.F.FINISH.finish, 'heat-conservative-finish'), (J.I.N._project, 'heat-native-projection')]
         ticks = [(G.component_volume_bounds, 'component_volume_queries'),
                  (J.I.F.FUNCTIONS._face, 'heat_faces'),
                  (J.I.F.FUNCTIONS.PARALLEL.completed, 'heat_faces_collected')]

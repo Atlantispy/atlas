@@ -1,7 +1,8 @@
 """Private forward heat with complete-output custody at completed stage seams.
 
-Same issued metric, physical functionals, precision ladder, LOW/HIGH equations
-and conservative FINISH as the fixed predecessors. A complete output (or a
+Fresh zero-power and temperature boundaries use direct HHO then inward
+correction. The legacy route below handles nonzero outward power and
+previously saved predictors. A complete output (or a
 still-needed proof) is admitted before its producer workspace retires. This is
 accounted object ownership, NOT an allocator/RSS bound or a whole-case fit proof.
 
@@ -254,6 +255,46 @@ def _forward_info(info, began, amount, proof, refinements, small_counts):
     return info
 
 
+def _direct_boundary(boundary):
+    return all(kind != 'power' or float(value) == 0 for kind, value in boundary.values())
+
+
+def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, check,
+            stage, work, sealed_output, counts):
+    from . import hho_k2_solver as high, hho_k2_finish as inward
+
+    keep = work.stack.enter_context
+    stage('heat-hho-assemble')
+    with high.assemble(geometry, k, budget=budget, cancel=check) as assembly:
+        kinds = {fid: kind for fid, (kind, _) in boundary.items()}
+        values = {fid: val for fid, (_, val) in boundary.items()}
+        stage('heat-hho-prepare')
+        with high.prepare(assembly, capacity, dt, kinds, cancel=check) as operator:
+            stage('heat-hho-solve')
+            with high.solve(operator, old, source, values, cancel=check) as solved:
+                # Only first-owner transfers survive the operator and its factor.
+                keep(budget.reserve(solved.F.nbytes + 256, category='heat-high-transfers'))
+                transfers = solved.F.copy()
+                iterations = solved.k_used
+
+    stage('prepare-issued-metric-low')
+    prepared = keep(GEOMETRY.prepare_low(geometry, k, boundary, budget=budget, cancel=check)).value
+    stage('heat-low-predictor')
+    low = keep(LOW.solve(prepared, old, capacity, dt, source, target=target,
+                         budget=budget, cancel=check)).value
+    stage('finish-conservative-ledger')
+    issue, info = inward.finish(old, capacity, dt, source, prepared['boundary'],
+                                low['energy'], low['faces'], [r['conductance'] for r in prepared['rows']],
+                                low['temperature'], transfers, prepared['face_ids'],
+                                low_residual=low['residual_exact'], target=target, budget=budget,
+                                cancel=check, _sealed_output=sealed_output)
+    result = keep(issue).value
+    info.update(route='direct_hho_k2', workers=1, k_used=iterations)
+    if counts is not None:
+        counts.update(route=info['route'], workers=info['workers'])
+    return SPARSE.P.OwnedSolve((result, info), work)
+
+
 def _run(geometry, old, capacity, dt, source, boundary, k, target, budget, check, stage, observe, issued=False,
          owned_guard=False, counts=None, sealed_output=None, saves=None):
     """Own all producer frames until success; return before final union transfer.
@@ -310,6 +351,14 @@ frame disappears before the returned result graph replaces its entire stack.
             face_ids = list(geometry._face_ids)
             original_old, original_capacity, original_source = old, capacity, source
         else:
+            taken = None if saves is None else saves.take('low', budget=budget, check=check)
+            if taken is None and _direct_boundary(boundary):
+                with threadpool_limits(1):
+                    return _direct(geometry, old, capacity, dt, source, boundary, k, target,
+                                   budget, check, stage, work, sealed_output, counts)
+            if taken is not None:
+                retain(budget.reserve(SAVES.held(taken), category='heat-saved-predictors'))
+                saves.taken.append('low')
             stage('prepare-issued-metric-low')
             startup = complete(GEOMETRY.prepare(geometry, k, boundary, budget=budget, cancel=check, _trusted=True))
             normalized = startup.value['prepared']['boundary']
@@ -323,11 +372,8 @@ frame disappears before the returned result graph replaces its entire stack.
             original_old, original_capacity, original_source = ordered['original_inputs']
             old, capacity, source = ordered['old'], ordered['capacity'], ordered['source']
             order, incidence = ordered['canonical_to_original'], ordered['original_incidence']
-            taken = None if saves is None else saves.take('low', budget=budget, check=check)
             if taken is not None:
-                retain(budget.reserve(SAVES.held(taken)+ORDER.finish_bytes(order_owner),
-                                      category='heat-saved-predictors'))
-                saves.taken.append('low')
+                retain(budget.reserve(ORDER.finish_bytes(order_owner), category='heat-saved-order'))
             saved_low = taken and taken['low']
             small = SMALL.shares(prepared, capacity, dt, cancel=check)
         refinements = []
@@ -578,8 +624,8 @@ def advance(geometry, old, capacity, dt, source, boundary, *, conductivity,
             _sealed_output=None, _predictor_saves=None):
     """Return a compact owner of (sealed result, diagnostics), with fixed physics.
 
-Caller inputs/native metric stay caller-owned and immutable. Precision-only
-refinement retains the same support, Decimal80 operator and absolute target.
+Caller inputs/native metric stay caller-owned and immutable. Both routes
+use the supplied absolute target and return an issued conservative ledger.
 Drop borrowed outputs before closing. Failure tracebacks retain all still-live
 work; no old-generation credit precedes independent output admission.
 """

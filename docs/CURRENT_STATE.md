@@ -1,6 +1,6 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 14 December 2026, tectonics `0.1.0.dev335` (parent `83e38566`) and `atlas-shared` `0.1.44`.
+**Source baseline** — `remake` on 16 December 2026, tectonics `0.1.0.dev336` and `atlas-shared` `0.1.44`.
 
 The [seeded chain](../tectonics/docs/how-it-works/06-physical-integration.md#run-the-iv1--iv2-chain-on-a-seeded-world) now reports its experimental status even on a clean `PASS`. The [kernel checks](../shared/docs/exact.md#qualification) cover selected numerical operations. Both production and scientific acceptance remain false.
 
@@ -25,6 +25,16 @@ For scientific review, start with the
 and its [transport/heat limitations](../tectonics/docs/how-it-works/06-physical-integration.md#moving-geometry-transport-and-heat-limitations).
 
 ## Current delivery and acceptance
+
+Fresh composed heat steps with insulated or prescribed-temperature faces now use
+[direct degree-two heat reconstruction](../tectonics/docs/how-it-works/06-physical-integration.md#solve-the-composed-heat-step).
+The large insulated reference has 1,230 cells and 28,214 faces. Its separate
+assembly process took about 19 minutes including input restoration, with about
+1,039 seconds in assembly itself. Each fresh step builds its operator again.
+Reducing this cost remains follow-up work. The [existing low-order ledger
+limit on the manufactured temperature walls](https://github.com/Atlantispy/atlas/issues/123)
+remains open. The insulated cases establish neither wall qualification nor a
+whole-interval memory or accuracy guarantee.
 
 | Area | Delivered scope and remaining work | Owner and evidence |
 | --- | --- | --- |

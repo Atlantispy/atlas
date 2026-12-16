@@ -668,6 +668,7 @@ class FinishSubPhaseSavesTests(TestCase):
                                capacity=cap, source=source, canonical_to_original=list(range(8)),
                                original_incidence=geom._incidence, original_inputs=(old, cap, source))
                 seed_patches = [
+                    mock.patch.object(F, '_direct_boundary', return_value=False),
                     mock.patch.object(F.GEOMETRY, 'prepare', lambda *a, **kw: TPS._Own({'prepared': {
                         'boundary': {fid: tuple(val) for fid, val in boundary.items()}}})),
                     mock.patch.object(F.ORDER, '_prepare_issued', lambda *a, **kw: TPS._Own(ordered)),
