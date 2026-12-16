@@ -51,24 +51,26 @@ class DirectHeat(unittest.TestCase):
             initial,end,faces,_ = uniform._reference(grid,n,shear,DT)
             wall = {fid:value for fid,(_,value) in walls.items()}
             source = np.zeros(len(cap))
-            old = np.asarray(initial,float)*cap
+            gradient = np.asarray(initial,float)-300.
             flux = np.array([float(f['energy']) for f in faces.values()])
             area = np.array([f['area'] for f in faces.values()])
             for geo in (compact,MH.MimeticGeometry(grid,budget=budget)):
                 entry = budget.reserved_bytes
                 with core.assemble(geo,1.,budget=budget) as a:
-                    def run(p,offset):
-                        with core.solve(p,old+offset*np.asarray(cap),source,
-                                        {key:v+offset for key,v in wall.items()}) as r:
-                            self.check_result(r,geo,old+offset*np.asarray(cap),cap,source,DT)
-                            np.testing.assert_allclose(r.linear_T,np.array(end,float)+offset,rtol=0,atol=1e-12)
-                            self.assertLessEqual(max(abs(r.F-flux)/area/DT),1e-12)
+                    def run(p,slope):
+                        state = (300.+slope*gradient)*cap
+                        boundary = {key:300.+slope*(v-300.) for key,v in wall.items()}
+                        with core.solve(p,state,source,boundary) as r:
+                            self.check_result(r,geo,state,cap,source,DT)
+                            truth = 300.+slope*(np.array(end,float)-300.)
+                            np.testing.assert_allclose(r.linear_T,truth,rtol=0,atol=1e-12)
+                            self.assertLessEqual(max(abs(r.F-slope*flux)/area/DT),1e-12)
                             return r.F.tobytes(),r.linear_T.tobytes()
                     with core.prepare(a,cap,DT,_kinds(wall)) as p:
-                        same = [run(p,i) for i in (0,1)]
-                    for i in (0,1):
+                        same = {s:run(p,s) for s in (1,-1)}
+                    for s in same:
                         with core.prepare(a,cap,DT,_kinds(wall)) as fresh:
-                            self.assertEqual(run(fresh,i),same[i])
+                            self.assertEqual(run(fresh,s),same[s])
                 self.assertEqual(budget.reserved_bytes,entry)
 
     def test_split_shell(self):
@@ -106,7 +108,8 @@ class DirectHeat(unittest.TestCase):
                             self.check_result(r,geo,old,cap,zero,DT)
                             self.assertTrue(insulated)
                             self.assertTrue(np.all(r.F[insulated]==0.))
-                            self.physical(name,r,initial,end,energy,faces,area,cap)
+                            groups = self.physical(name,r,initial,end,energy,faces,area,cap)
+                            self.assertLessEqual(groups['temperature'],.001)
 
     def physical(self,name,r,initial,end,energy,faces,area,cap):
         # A single coarse mesh cannot certify convergence. Include reference
@@ -124,9 +127,10 @@ class DirectHeat(unittest.TestCase):
             lower = np.maximum(0.,abs(ref[take])-W[take]/(DT*area[take]))
             groups[key] = _rms(err[take],area[take])/_rms(lower,area[take])
         self.assertTrue(all(math.isfinite(v) for v in groups.values()))
-        print(name,'single mesh relative RMS including reference uncertainty',groups,
+        print(name,'n=4 coarse flux diagnostic, relative RMS including uncertainty',groups,
               'outside 0.1%',[k for k,v in groups.items() if v>.001],
               'peak density error',float(err.max()),flush=True)
+        return groups
 
     def test_thin_cell_and_closed_source(self):
         grid = _sheared_grid(1,Q(0),indexed=True)
@@ -148,6 +152,7 @@ class DirectHeat(unittest.TestCase):
             self.assertTrue(a.cells[0].hp)
             with core.prepare(a,[1.],.5,{}) as p:
                 with core.solve(p,[300.],[2.],{}) as r:
+                    self.check_result(r,geo,[300.],np.ones(1),[2.],.5)
                     self.assertTrue(np.all(r.F==0.))
                     self.assertAlmostEqual(r.linear_T[0],301.,places=12)
 
@@ -165,9 +170,8 @@ class DirectHeat(unittest.TestCase):
                 self.assertTrue(np.all(v.ids>=len(a.first)))
                 self.assertFalse(any(0 in s.ids for j,s in p.stencils.items() if j and s))
                 old = np.full(len(a.cells),300.)
-                values = np.full(len(a.first),300.)
-                _,routes = core.closure.wall_modes(p,values,old,300.,None)
-                self.assertEqual(routes[0],'fcell2')
+                with core.solve(p,old,np.zeros_like(old),wall) as result:
+                    self.assertEqual(result.routes[0],'fcell2')
                 # Force a resolvable jump by perturbing one donor, outside the
                 # span of the fitted columns, without changing the geometry.
                 for route,threshold in (('fcell2',.05),('p2',.25)):
@@ -182,8 +186,60 @@ class DirectHeat(unittest.TestCase):
                         self.fail('missing jump control '+route)
                     data = np.full(len(a.first)+len(old),300.)
                     data[donor] += 100.
-                    _,routes = core.closure.wall_modes(p,data[:len(a.first)],data[len(a.first):],300.,None)
-                    self.assertEqual(routes[j],'mean')
+                    jumped = {a.face_ids[t]:data[t] for t in a.walls}
+                    with core.solve(p,data[len(a.first):],np.zeros_like(old),jumped) as result:
+                        self.assertEqual(result.routes[j],'mean')
+
+    def test_planar_fallback_and_overshoot(self):
+        grid,geo,cap,_,budget = uniform._fixture(2,Q(1,4))
+        # Three untagged faces on the lower z plane give a determined
+        # tangential slope with no extra faces to use for a residual test.
+        keys = [c['faces'][4][0] for c in grid['cells'] if c['index'][2]==0][:3]
+        old = np.asarray(cap)*300.
+        source = np.arange(len(cap),dtype=float)
+        with core.assemble(geo,1.,budget=budget) as a:
+            j = a.face_ids.index(keys[0])
+            with core.prepare(a,cap,DT,_kinds(keys)) as p:
+                self.assertEqual(p.stencils[j].route,'p1')
+                self.assertIsNone(p.stencils[j].detector)
+                with self.assertRaisesRegex(core.Refused,'missing temperature') as caught:
+                    with core.solve(p,old,source,{}):
+                        self.fail('missing temperature accepted')
+                _drop_preserved_workspaces(caught.exception)
+                wall = dict.fromkeys(keys,300.)
+                with core.solve(p,old,source,wall) as r:
+                    self.check_result(r,geo,old,cap,source,DT)
+                    self.assertEqual(r.routes[j],'p1')
+                # The two unit rises extrapolate below the central face by
+                # more than half the observed span at its far corner.
+                wall[keys[1]] = wall[keys[2]] = 301.
+                with core.solve(p,old,source,wall) as r:
+                    self.check_result(r,geo,old,cap,source,DT)
+                    self.assertEqual(r.routes[j],'mean')
+
+    def test_mapped_assembly_escape(self):
+        budget = WorkBudget(1<<30)
+        geo = MH.MimeticGeometry(_sheared_grid(10,indexed=True),budget=budget)
+        entry = budget.reserved_bytes
+        files,maps = [],[]
+        temporary,memmap = core.TemporaryFile,np.memmap
+        def opened():
+            files.append(temporary())
+            return files[-1]
+        def mapped(*args,**kw):
+            array = memmap(*args,**kw)
+            maps.append(array._mmap)
+            return array
+        with patch.object(core,'TemporaryFile',opened),patch.object(np,'memmap',mapped):
+            try:
+                with core.assemble(geo,1.,budget=budget,cancel=lambda:bool(maps)):
+                    self.fail('cancelled assembly yielded')
+            except CancelledError as error:
+                self.assertGreater(budget.reserved_bytes,entry)
+                self.assertFalse(files[0].closed or maps[0].closed)
+                _drop_preserved_workspaces(error)
+        self.assertTrue(files[0].closed and maps[0].closed)
+        self.assertEqual(budget.reserved_bytes,entry)
 
     def test_leases_masks_and_refusals(self):
         _,geo,cap,walls,budget = uniform._fixture(2,Q(1,4))
@@ -198,15 +254,26 @@ class DirectHeat(unittest.TestCase):
                         self.assertGreater(budget.reserved_bytes,charged)
                 self.assertEqual(factor.call_count,4)
             self.assertEqual(budget.reserved_bytes,charged)
+            with budget.reserve(budget.max_bytes-charged):
+                with self.assertRaises(MemoryLimitError):
+                    with core.prepare(a,cap,DT,{}):
+                        self.fail('over-budget preparation')
             with core.prepare(a,cap,DT,{}) as p:
                 before = budget.reserved_bytes
-                def refuse(kind,**kw):
+                with budget.reserve(budget.max_bytes-before):
+                    with self.assertRaises(MemoryLimitError):
+                        with core.solve(p,np.zeros(len(cap)),np.zeros(len(cap)),{}):
+                            self.fail('over-budget solve')
+                self.assertEqual(budget.reserved_bytes,before)
+                def refuse(kind,prepared=p,wall=None,**kw):
                     try:
-                        with core.solve(p,np.arange(len(cap),dtype=float),np.zeros(len(cap)),{},**kw):
+                        with core.solve(prepared,np.arange(len(cap),dtype=float),np.zeros(len(cap)),
+                                        wall or {},**kw):
                             self.fail('expected refusal')
                     except kind as exc:
                         _drop_preserved_workspaces(exc)
                     self.assertEqual(budget.reserved_bytes,before)
+                refuse(core.Refused,wall={next(iter(walls)):1.})
                 polls = iter((False,True))
                 refuse(CancelledError,cancel=lambda:next(polls,True))
                 with patch.object(core,'_local',side_effect=lambda b,r:np.zeros_like(r)):

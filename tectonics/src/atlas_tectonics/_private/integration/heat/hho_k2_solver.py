@@ -252,10 +252,13 @@ def _fill(top,cap,dt,stack,cancel):
             dst = data[top.ptr[row]:top.ptr[row+6]].reshape(6,-1)
             dst[:,np.searchsorted(cols,b.eg)] += S[6*pos:6*pos+6]
     csr = sparse.csr_matrix((data,top.idx,top.ptr),shape=(top.n,top.n))
+    # Each block row uses the sorted union of its neighbours' modes.
+    csr.has_sorted_indices = csr.has_canonical_format = True
     # Use identical sorted support for S and its scaled factor input.
     values = _array(stack,len(data))
     values[:] = csr.tocsc().data
     S = sparse.csc_matrix((values,top.idx,top.ptr),shape=csr.shape)
+    S.has_sorted_indices = S.has_canonical_format = True
     diag = S.diagonal()
     if not (np.all(diag>0) and np.isfinite(S.data).all()):
         raise Refused('Schur diagonal or entries')
@@ -308,6 +311,12 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None):
             with METER.burst(a.budget,transient) if METER.active(a.budget) else _workspace(
                     a.budget,transient,'heat-hho-factor-work'):
                 lu = _direct(S,d,data)
+            # Same retained fill price as multigrid3d._native_factor_bytes.
+            # The advance already covers four entries per input and row costs.
+            # Accessing either exported factor would allocate both CSC copies.
+            extra = 24*(int(lu.nnz)-4*int(S.nnz))
+            if extra>0:
+                stack.enter_context(a.budget.reserve(extra,category='heat-hho-direct'))
         _check(cancel)
         owner = NS(assembly=a,cap=cap,dt=dt,kinds=kinds,mask=mask,stencils=stencils,
                    top=top,S=S,d=d,lu=lu)
@@ -326,7 +335,10 @@ def _load(p,old_energy,source_power,wall_values,cancel):
     for j in a.walls:
         fid = a.face_ids[j]
         if p.mask[j]:
-            wall[j] = wall_values[fid]
+            try:
+                wall[j] = wall_values[fid]
+            except KeyError as exc:
+                raise Refused(('missing temperature',fid)) from exc
         elif wall_values.get(fid,0.)!=0:
             raise Refused('nonzero outward power needs the existing heat route')
     if not all(np.isfinite(v).all() for v in (old,source,wall)):

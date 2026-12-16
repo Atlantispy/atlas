@@ -93,10 +93,14 @@ def _face(raw, j, linked):
     if not raw.get('vertices_m') or len(raw.get('owners', ())) != len(linked):
         raise Refused(('polygon and owners required',j))
     a, centre = _point(raw['area_vector_m2']), _point(raw['centroid_m'])
+    k = max(range(3),key=lambda axis:abs(a[axis]))
+    if not a[k]:
+        raise Refused(('zero face area',j))
     ring = tuple(map(_point,raw['vertices_m']))
     C = np.array([[F.mq(q) for q in row] for row in F.face_second_moment(raw)],object)
-    k = max(range(3),key=lambda axis:abs(a[axis]))
     i,b = sorted((axis for axis in range(3) if axis!=k),key=lambda axis:-C[axis,axis])
+    if C[i,i]<=0:
+        raise Refused(('singular face chart',j))
     ratio = C[i,b]/C[i,i]
     # face_second_moment already checked the signed sum against +/- a.
     offset = [F.sub(t,centre) for t in ring]
@@ -162,8 +166,12 @@ class _Basis:
         if f.j in self.faces:
             return self.faces.pop(f.j)
         i,j,k,r,c0,c1 = f.chart
-        r0,r1 = self.sqrt(self.cast(c0)),self.sqrt(self.cast(c1))
-        A = self.sqrt(self.cast(F.dot(f.a,f.a)))
+        c0,c1 = self.cast(c0),self.cast(c1)
+        square = self.cast(F.dot(f.a,f.a))
+        if min(c0,c1,square)<=0:
+            raise Refused(('degenerate panel',f.j))
+        r0,r1 = self.sqrt(c0),self.sqrt(c1)
+        A = self.sqrt(square)
         y,uv,w = [],[],[]
         for tri,frac in f.tri:
             y.append(self.bary@np.array([self.arr(t) for t in tri]))
@@ -273,6 +281,8 @@ def build(geometry,conductivity,storage,cancel):
                 owned = view.face(j)
                 raw = owned.value
             f = faces[j] = _face(raw,j,linked)
+            if view is not None:
+                del owned,raw
             f.remaining = len(linked)
             if len(linked)==2:
                 a,b = linked[0][0],linked[1][0]
@@ -373,7 +383,10 @@ def _stencil(j,face,adj,centres,low,mu,first,neighbours,nfaces):
         for depth in range(start,limit+1):
             r = ring(depth)
             if r is None:
-                break
+                # Coincident centres can gain span at the next physical depth.
+                if depth>len(rings):
+                    break
+                continue
             v = candidate(r,cols,depth)
             if v is None:
                 continue
@@ -391,7 +404,7 @@ def _stencil(j,face,adj,centres,low,mu,first,neighbours,nfaces):
     augmented = False
     if v is None:
         limit = 4
-        if face.role[0] in ('cartesian','unspecified'):
+        if face.role[0]=='cartesian':
             donors = {first[j]}
             for _ in range(2):
                 donors.update(set().union(*(neighbours[i] for i in donors)))
