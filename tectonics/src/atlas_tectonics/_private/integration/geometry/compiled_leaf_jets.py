@@ -2544,9 +2544,16 @@ def make_leaf_evaluator(
     J,
     arena,
     backend: FastLimbBackend | None = None,
+    _selected_backends=None,
 ):
     """Build ``(eval_leaf, enclose_leaf)`` over prepared ``IM.integrate`` state."""
-    be = _get_backend() if backend is None else backend
+    if backend is not None:
+        # Explicit backends belong to the cache self-test, without native dispatch.
+        be, dll = backend, None
+    elif _selected_backends is not None:
+        be, dll = _selected_backends
+    else:
+        be, dll = _get_backend(), MI.selected()
     limb_ikey = _limb_interval_key(J)
     top_r2 = layer.top_radius_m ** 2
     bottom_r2 = layer.bottom_radius_m ** 2
@@ -2618,8 +2625,6 @@ def make_leaf_evaluator(
                 moving_cut_specs.append((idx, mc_mode, sign, rates_a, rates_b))
 
     native = None
-    # Explicit backends belong to the J-3 cache self-test, which compares peak bytes.
-    dll = MI.selected() if backend is None else None
     if dll is not None and len(ordered_all) < MI.MAX_EDGES and len(clip_edges) <= MI.MAX_EDGES:
         native = _NativeLeaf(dll, (*ordered_all, T._PHYSICAL_ORIGIN), ordered_rank, clip_edges,
                              initial_polygon, rectangle, (top_r2, bottom_r2), physical_plane_keys,

@@ -5,6 +5,34 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.geometry.moving-interface-root",
+      "purpose": "Select required backends, evaluate the physical root once, defer Taylor setup only for two point bounds and release live charges.",
+      "module": "tectonics/src/atlas_tectonics/integration/geometry/moving_interface_moments.py",
+      "process": "Moving-interface integration qualification",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.geometry.test_moving_interface_corner_guard.PhysicalRoot -v",
+      "owner": "Tectonics geometry",
+      "consumers": ["differential_geometry.enclose_component_interface", "compiled_leaf_jets.make_leaf_evaluator"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Synthetic root, refusal and selection controls run in the geometry suite.",
+      "classification_refs": ["docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"],
+      "execution": {
+        "stages": ["development"],
+        "trigger": "Changes to root order, narrowing, native selection or admission",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "unittest discovery or the module entry point"
+      },
+      "on_failure": "Fail on missed backend refusal, duplicate physical work, lost refinement, leaked lease or incorrect scratch admission.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/integration/geometry/moving_interface_moments.py",
+        "tectonics/src/atlas_tectonics/_private/integration/geometry/compiled_leaf_jets.py",
+        "tectonics/src/atlas_tectonics/_private/integration/geometry/mi_native_loader.py"
+      ],
+      "evidence": ["tectonics/tests/integration/geometry/test_moving_interface_corner_guard.py#PhysicalRoot"],
+      "cost_note": "One-leaf arithmetic and synthetic refusals."
+    },
+    {
       "id": "atlas.shared.exact-kernels",
       "module": "tests/test_shared_exact_kernels.py",
       "entry_point": "DirectedIntervals, SignFilters",

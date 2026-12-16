@@ -2902,6 +2902,13 @@ same Taylor model's range, so constant residuals settle in one leaf. A residual
 identically zero along a symmetry axis, or touching zero at an interior extremum,
 still bisects.
 
+The driver resolves any required compiled backend before the first physical
+evaluation. When both directed bounds are points, it returns them without
+allocating Taylor scratch or a native leaf arena. Otherwise the first Taylor
+leaf reuses that physical result, even when its width already meets the target.
+The live reservations therefore overlap differently. Tight budgets can admit
+contacts that previously needed space for unused or simultaneous work.
+
 An external compiled leaf route in `_private/integration/geometry/`
 (`compiled_leaf_limbs.py` and `compiled_leaf_jets.py`) accelerates moving-interface
 leaf arithmetic behind the single `moving_interface_moments.integrate` driver via

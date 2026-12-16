@@ -942,6 +942,19 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
     from . import differential_geometry as D
     from atlas_tectonics.integration.coupling import regional_inventory as R
     from . import wall_measures as W
+    factory = _compiled_leaf_factory
+    selection = None
+    if factory is not None:
+        from atlas_tectonics._private.integration.geometry import compiled_leaf_jets as CL
+        if factory is CL.make_leaf_evaluator:
+            # Required backend failures must still surface on exact physical roots.
+            selection = (CL._get_backend(), CL.MI.selected())
+    root = fallback(Q(0), duration, 0)
+    if all(lo == hi for lo, hi in root):
+        arena.keep(tuple(q for pair in root for q in pair), 8)
+        return tuple(tuple(pair) for pair in root), 1, all(
+            hi-lo <= width for (lo, hi), width in zip(root, widths, strict=False))
+
     J = T._Jets()
     radius = layer.top_radius_m
     rectangle = ((-radius, radius),)*2
@@ -1037,16 +1050,6 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
         exact_jets, endpoint_coefficients = {}, {}
         E=T._Jets(T._RationalIntervals(), budget=arena.resource)
         interface_record = dict(kind='moving-ray-edge', rays=(first, second))
-        cone_zero_line = (J.z, J.constant(1), J.z)
-        rectangle_lines = {
-            ('rectangle', axis, end): tuple(J.constant(q) for q in
-                ((1, 0, -rectangle[axis][end]) if axis == 0 else (0, 1, -rectangle[axis][end])))
-            for axis in range(2) for end in range(2)
-        }
-        fixed_jets = tuple((i, tuple(J.constant(q) for q in normal), offset) for i, (normal, offset) in enumerate(fixed))
-        initial_polygon = tuple((J.constant(u), J.constant(v), frozenset(
-            ('rectangle', axis, end) for axis, q in enumerate((u, v)) for end in range(2)
-            if q == rectangle[axis][end])) for u, v in W._rectangle(rectangle))
         preposed_cache = [None, None]
         def ray_prefix(index):
             entry = preposed_cache[index]
@@ -1365,7 +1368,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             start_cache[key]=result
             return result
 
-        leaf_pair = None if _compiled_leaf_factory is None else _compiled_leaf_factory(
+        leaf_pair = None if factory is None else factory(
             layer=layer,
             first=first,
             second=second,
@@ -1401,7 +1404,20 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             numerator_exact=numerator_exact,
             J=J,
             arena=arena,
+            **({'_selected_backends': selection} if selection is not None else {}),
         )
+        if leaf_pair is None:
+            cone_zero_line = (J.z, J.constant(1), J.z)
+            rectangle_lines = {
+                ('rectangle', axis, end): tuple(J.constant(q) for q in
+                    ((1, 0, -rectangle[axis][end]) if axis == 0 else (0, 1, -rectangle[axis][end])))
+                for axis in range(2) for end in range(2)
+            }
+            fixed_jets = tuple((i, tuple(J.constant(q) for q in normal), offset)
+                               for i, (normal, offset) in enumerate(fixed))
+            initial_polygon = tuple((J.constant(u), J.constant(v), frozenset(
+                ('rectangle', axis, end) for axis, q in enumerate((u, v)) for end in range(2)
+                if q == rectangle[axis][end])) for u, v in W._rectangle(rectangle))
 
         scope = getattr(leaf_pair[0], '_native_contact_scope', None) if leaf_pair is not None else None
         native_reference = contact.enter_context(scope(arena.resource)) if scope is not None else None
@@ -1924,7 +1940,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             whose sign changes inside this leaf; None where nothing is proved.
             The bracket itself always keeps the original geometric kernel."""
             original = fallback(a, b, level) if initial is None else initial
-            if not attempt or all(lo == hi for lo, hi in original):
+            if not attempt or (initial is None and all(lo == hi for lo, hi in original)):
                 return original, None
             arena.work(64*(ORDER+1)**2*(planes+4))
             event = [None]
@@ -1955,7 +1971,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             except _Branch:
                 return original, event[0]
 
-        initial, located = leaf(Q(0), duration, 0)
+        initial, located = leaf(Q(0), duration, 0, initial=root)
         arena.keep(tuple(q for pair in initial for q in pair), 8)
         if (max_leaves <= 1 or not any(hi-lo for lo, hi in initial)
                 or not any(hi-lo > width for (lo, hi), width in zip(initial, widths, strict=False))):
