@@ -35,6 +35,15 @@ def _rms(v,w):
 
 
 class DirectHeat(unittest.TestCase):
+    def test_region_order_disconnected(self):
+        # A chain, a separate pair with two faces and an isolated wall cell.
+        mesh = core.NS(cells=range(6), first=np.array([0, 3, 1, 5, 3]),
+                       last=np.array([1, 4, 2, 5, 4]))
+        order = core.region_order(mesh, None)
+        np.testing.assert_array_equal(np.sort(order), np.arange(4))
+        np.testing.assert_array_equal(core.region_order(mesh, None), order)
+        np.testing.assert_array_equal(order[-2:], [1, 3])
+
     def test_action_rounding_and_exception_order(self):
         K = np.ones((1, 2))
         u = np.array([[1., 0.], [2.**-53, 0.]])

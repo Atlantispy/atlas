@@ -1854,8 +1854,13 @@ keep the issued cell and face order.
 1. The [degree-two hybrid high-order method](../../src/atlas_tectonics/_private/integration/heat/hho_k2_solver.py)
    builds local cell and face operators. The [wall closure](../../src/atlas_tectonics/_private/integration/heat/hho_k2_closure.py)
    reconstructs boundary modes from specified face values. Eliminating local
-   unknowns leaves a sparse system on interior faces. SuperLU solves it and
-   refinement checks the recovered equations and paired fluxes. During local
+   unknowns leaves a sparse system on interior faces. The [ordering routine](../../src/atlas_tectonics/_private/integration/heat/hho_k2_order.py)
+   splits each connected set of cells by breadth-first distance, then moves
+   cells to reduce the number of modes crossing the split while maintaining
+   balance. It numbers faces within the two regions before those between them.
+   Each face retains all six modes, including when several faces join the same
+   cell pair. SuperLU uses this column order and can still pivot rows.
+   Refinement checks the recovered equations and paired fluxes. During local
    recovery, each unknown has a high word and a low correction. A compiled
    loop reads each matrix row once. It sums products and their rounding errors
    for the high word, then for the low word, in that order. It rounds the

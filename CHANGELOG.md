@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev338 - 2026-12-16
+
+### Tectonics
+
+- Order the direct heat solve by connected regions, placing faces between regions last. Physical face identifiers and transfer directions stay fixed. Changing the elimination order can change the last bits of the computed fluxes.
+
 ## 0.1.0.dev337 - 2026-12-16
 
 ### Tectonics

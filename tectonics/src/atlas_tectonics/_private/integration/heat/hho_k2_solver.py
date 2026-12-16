@@ -20,6 +20,7 @@ from atlas_shared.execution import process_meter as METER
 from atlas_shared.execution.budgets import MemoryLimitError, _workspace
 from . import geometry_inventory, hho_k2_closure as closure
 from .hho_k2_closure import Refused
+from .hho_k2_order import region_order
 from .low_geometry_kernel import _check
 
 TOL = 1e-11
@@ -76,7 +77,8 @@ def modes(ids):
 def _topology(a,mask,stack,cancel):
     ef = np.flatnonzero(a.first!=a.last)
     index = np.full(len(mask),-1,np.int32)
-    index[ef] = np.arange(len(ef))
+    # Permute solver coordinates only. _transfer still visits physical faces.
+    index[ef[region_order(a,cancel)]] = np.arange(len(ef))
     neighbours = [[] for _ in ef]
     shared = defaultdict(list)
     blocks = []
@@ -440,7 +442,7 @@ def _direct(S,d,data):
     B = sparse.csc_matrix((data,S.indices,S.indptr),shape=S.shape,copy=False)
     B.has_sorted_indices = B.has_canonical_format = True
     scale(B,d)
-    return splu(B,permc_spec='MMD_AT_PLUS_A',diag_pivot_thresh=.001,
+    return splu(B,permc_spec='NATURAL',diag_pivot_thresh=.001,
                 options=dict(SymmetricMode=True))
 
 
