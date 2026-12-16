@@ -98,6 +98,13 @@ class DirectHeat(unittest.TestCase):
             for geo in (compact,MH.MimeticGeometry(grid,budget=budget)):
                 entry = budget.reserved_bytes
                 with core.assemble(geo,1.,budget=budget) as a:
+                    if n == 4:
+                        # Two translated interior boxes with different temperatures.
+                        left,right = (a.cells[np.ravel_multi_index((1,j,1),(n,n,n))] for j in (1,2))
+                        self.assertTrue(np.shares_memory(left.K,right.K))
+                        self.assertFalse(left.K.flags.writeable)
+                        self.assertFalse(np.array_equal(left.c,right.c))
+                        self.assertFalse(np.array_equal(left.ids,right.ids))
                     def run(p,slope):
                         state = (300.+slope*gradient)*cap
                         boundary = {key:300.+slope*(v-300.) for key,v in wall.items()}
@@ -273,7 +280,9 @@ class DirectHeat(unittest.TestCase):
             return array
         with patch.object(core,'TemporaryFile',opened),patch.object(np,'memmap',mapped):
             try:
-                with core.assemble(geo,1.,budget=budget,cancel=lambda:bool(maps)):
+                # Distinct coefficients keep the stored blocks above the mapping threshold.
+                k = 1.+1e-4*np.arange(len(geo._cells))
+                with core.assemble(geo,k,budget=budget,cancel=lambda:bool(maps)):
                     self.fail('cancelled assembly yielded')
             except CancelledError as error:
                 self.assertGreater(budget.reserved_bytes,entry)

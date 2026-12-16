@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev341 - 2026-12-16
+
+### Tectonics
+
+- Share read-only heat matrices between interior cells with identical local geometry, precision and conductivity. Allocate matrix storage as each distinct block is built.
+
 ## 0.1.0.dev340 - 2026-12-16
 
 ### Tectonics

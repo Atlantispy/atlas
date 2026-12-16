@@ -264,7 +264,7 @@
       "id": "atlas.heat.direct-operator",
       "module": "tectonics/tests/integration/test_heat_hho_k2_core.py",
       "entry_point": "DirectHeat",
-      "purpose": "Exercise degree-two local and global solves, exactly one pair per interior mode, shared sorted row support within each pair, one coarse factor per nonempty preparation, deterministic interior face permutations across disconnected components and parallel faces, both words of a rounded matrix action, ordered overflow and NumPy exceptions, boundary recovery, signed first-owner transfers, masks and operator lifetime.",
+      "purpose": "Exercise degree-two local and global solves, read-only block sharing across translated interior cells, mapped cancellation with distinct conductivities, exactly one pair per interior mode, shared sorted row support within each pair, one coarse factor per nonempty preparation, deterministic interior face permutations across disconnected components and parallel faces, both words of a rounded matrix action, ordered overflow and NumPy exceptions, boundary recovery, signed first-owner transfers, masks and operator lifetime.",
       "process": "Heat operator unit tests",
       "owner": "Atlas tectonics",
       "consumers": ["Composed heat", "Heat accuracy reviewers"],

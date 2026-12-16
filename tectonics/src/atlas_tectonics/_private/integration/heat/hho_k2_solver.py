@@ -6,6 +6,7 @@ capacity vector and time step. A new load never changes its factors.
 from collections import defaultdict
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
+from io import BytesIO
 import math
 from tempfile import TemporaryFile
 from types import SimpleNamespace as NS
@@ -17,7 +18,7 @@ from scipy.linalg import cho_factor, cho_solve, eigh, lu_factor, lu_solve
 from scipy.sparse.linalg import LinearOperator, gmres, splu
 
 from atlas_shared.execution import process_meter as METER
-from atlas_shared.execution.budgets import MemoryLimitError, _workspace
+from atlas_shared.execution.budgets import MemoryLimitError, _ResizableLease, _workspace
 from . import geometry_inventory, hho_k2_closure as closure
 from .hho_k2_closure import Refused
 from .hho_k2_order import region_order
@@ -27,10 +28,11 @@ TOL = 1e-11
 _TAU = .20
 _K_MAX = 12
 SPLIT = 134217729.
+_MAP_BYTES = 1 << 24
 
 
 def _array(stack,n,dtype=float):
-    if n*np.dtype(dtype).itemsize < 1<<24:
+    if n*np.dtype(dtype).itemsize < _MAP_BYTES:
         return np.empty(n,dtype)
     handle = stack.enter_context(TemporaryFile())
     mm = np.memmap(handle,dtype=dtype,mode='w+',shape=(n,))
@@ -51,18 +53,44 @@ def assemble(geometry,conductivity,*,budget,cancel=None):
     """Create one local stiffness store. The caller retains the geometry."""
     _check(cancel)
     nc,nf = len(geometry._cells),len(geometry._incidence)
-    size = sum((10+6*len(cell[2]))**2 for cell in geometry._cells)
-    # Account mapped arrays at logical size. Quadrature objects are transient.
-    retained = 8*size + 4096*nc + 12288*nf
+    retained = 4096*nc + 12288*nf
     with _workspace(budget,retained,'heat-hho-blocks') as stack:
         k = _positive(conductivity,nc)
-        storage = _array(stack,size)
+        blocks = stack.enter_context(_ResizableLease(budget,category='heat-hho-blocks'))
+        stream = BytesIO()
+
+        def append(K):
+            nonlocal stream
+            start = blocks.count
+            blocks.resize(start+K.nbytes)
+            if start < _MAP_BYTES <= blocks.count:
+                handle = stack.enter_context(TemporaryFile())
+                handle.write(stream.getbuffer())
+                stream = handle
+            stream.write(K.ravel())
+            return start//8
+
         width = max(10+6*len(cell[2]) for cell in geometry._cells)
         decode = (geometry_inventory.json_decode_inventory(geometry._encoded,cancel=cancel)[0]
                   if geometry._encoded is not None else 0)
         work = decode + 65536*nf + 384*width**2
-        with _workspace(budget,work,'heat-hho-quadrature'):
-            cells,walls,neighbours = closure.build(geometry,k,storage,cancel)
+        with _workspace(budget,work,'heat-hho-quadrature') as scratch:
+            keys = scratch.enter_context(_ResizableLease(budget,category='heat-hho-templates'))
+            cells,walls,neighbours = closure.build(geometry,k,append,keys,budget,cancel)
+        if blocks.count < _MAP_BYTES:
+            storage = np.frombuffer(stream.getvalue(),dtype=float)
+            stream.close()
+            del stream
+        else:
+            stream.flush()
+            storage = np.memmap(stream,dtype=float,mode='r',shape=(blocks.count//8,))
+            stack.callback(storage._mmap.close)
+        # Offsets survive the switch from memory to disk. Bind only after
+        # the last append, with cancellation still inside the mapped lifetime.
+        for cell in cells:
+            _check(cancel)
+            n = 10+6*len(cell.ids)
+            cell.K = storage[cell.K:cell.K+n*n].reshape(n,n)
         first = np.array([linked[0][0] for linked in geometry._incidence])
         last = np.array([linked[-1][0] for linked in geometry._incidence])
         owner = NS(cells=cells,walls=walls,neighbours=neighbours,first=first,last=last,

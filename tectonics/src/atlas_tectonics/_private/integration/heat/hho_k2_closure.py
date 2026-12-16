@@ -6,6 +6,8 @@ coefficients. All offsets are formed before converting to floating point.
 from collections import defaultdict
 from itertools import combinations_with_replacement
 import math
+from struct import pack
+import sys
 from types import SimpleNamespace as NS
 
 import gmpy2 as g
@@ -261,14 +263,31 @@ def _wall(f,p):
               role=f.role, ring=f.ring)
 
 
-def build(geometry,conductivity,storage,cancel):
+def _template_key(links,frame,hp,kappa):
+    """Exact ordered local inputs. Only translations can drop out of the key."""
+    if len(links)!=6 or any(f.wall for f, *_ in links):
+        return None
+    return (bool(hp),pack('<d',kappa),frame.tobytes(),
+            tuple((sign,f.a,tuple(f.C.flat),f.chart,tuple(f.tri),off,cone)
+                  for f,sign,off,cone in links))
+
+
+def _key_bytes(value):
+    # Count the exact rationals too. A key can outlive its decoded faces.
+    size = sys.getsizeof(value)
+    if type(value) is tuple:
+        size += sum(map(_key_bytes,value))
+    return size
+
+
+def build(geometry,conductivity,append,keys,budget,cancel):
     """Decode once. Adjacent owners share panels only at matching precision."""
     view = getattr(geometry,'_indexed',None)
     record = None if view is not None else geometry.record()
     faces = {}
     cells, walls, neighbours = [], {}, [set() for _ in geometry._cells]
     arms = {}
-    start = 0
+    templates = {}
     for i,cell in enumerate(geometry._cells):
         _check(cancel)
         for j in cell[2]:
@@ -289,23 +308,38 @@ def build(geometry,conductivity,storage,cancel):
                 neighbours[a].add(b)
                 neighbours[b].add(a)
         centre,S,links,frame,hp = _cell(cell,faces)
-        with g.context(precision=BITS if hp else 53):
-            if hp not in arms:
-                arms[hp] = _Basis(hp,cancel)
-            K,m = arms[hp].build(links,frame,conductivity[i],walls)
-        end = start+K.size
-        storage[start:end] = K.ravel()
+        key = _template_key(links,frame,hp,conductivity[i])
+        hit = templates.get(key) if key is not None else None
+        if hit is None:
+            with g.context(precision=BITS if hp else 53):
+                if hp not in arms:
+                    arms[hp] = _Basis(hp,cancel)
+                K,m = arms[hp].build(links,frame,conductivity[i],walls)
+            if templates and budget.available_bytes < K.nbytes:
+                templates.clear()
+                keys.resize(0)
+            start = append(K)
+            del K
+            m.flags.writeable = False
+            if key is not None and len(templates)<4096:
+                # First seen wins. Include the table slot and (offset, mean) pair.
+                cost = _key_bytes(key)+256
+                if keys.count+cost <= 8<<20 and cost <= budget.available_bytes:
+                    keys.resize(keys.count+cost)
+                    templates[key] = (start,m)
+        else:
+            start,m = hit
+            for f, *_ in links:
+                f.remaining -= 1
         hi,lo = _split(centre)
         cells.append(NS(ids=np.asarray(cell[2],np.int32),m=m,c=hi,lo=lo,
-                        mu=S[[0,1,2,0,0,1],[0,1,2,1,2,2]],hp=hp,
-                        K=storage[start:end].reshape(K.shape)))
-        start = end
+                        mu=S[[0,1,2,0,0,1],[0,1,2,1,2,2]],hp=hp,K=start))
         for j in cell[2]:
             if not faces[j].remaining:
                 del faces[j]
                 for arm in arms.values():
                     arm.faces.pop(j,None)
-        del K,links
+        del key,links
     return cells,walls,neighbours
 
 
