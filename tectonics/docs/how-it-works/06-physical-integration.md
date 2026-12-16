@@ -1867,6 +1867,10 @@ keep the issued cell and face order.
    ordered local geometry, effective frame, precision and conductivity match
    exactly. Each cell retains its own centre, face identifiers and neighbours.
    Once the stored matrices reach 16 MiB, the solver maps a temporary file.
+   Each prepared operator stores the projected first row and column per cell
+   for the binary64 equations. Recovery and residual checks insert these
+   values into the rows they use. The two-word matrix action still reads
+   the original stiffness matrix.
    The [wall closure](../../src/atlas_tectonics/_private/integration/heat/hho_k2_closure.py)
    reconstructs boundary modes from specified face values. Eliminating local
    unknowns leaves a sparse system on interior faces. The [ordering routine](../../src/atlas_tectonics/_private/integration/heat/hho_k2_order.py)

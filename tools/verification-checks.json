@@ -273,7 +273,7 @@
       "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
       "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
       "on_failure": "Fail the operator test.",
-      "affected_by": ["hho_k2_closure", "hho_k2_solver", "hho_k2_order", "metric order and lifetime", "SciPy eigenvectors, GMRES and sparse factors", "NumPy error handling", "Numba and llvmlite code generation"],
+      "affected_by": ["hho_k2_closure", "hho_k2_solver", "hho_k2_order", "prepared binary64 borders and local recovery layout", "metric order and lifetime", "SciPy eigenvectors, GMRES and sparse factors", "NumPy error handling", "Numba and llvmlite code generation"],
       "evidence": ["tectonics/tests/integration/test_heat_hho_k2_core.py"]
     },
     {

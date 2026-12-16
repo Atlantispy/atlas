@@ -370,12 +370,15 @@ def quotient(a,b):
     return ratio(a,b)
 
 
-def projected64(K):
-    # Only for the preconditioner, denominator and binary64 comparison.
-    H = K.copy()
-    H[:,0] = -K[:,10::6].sum(axis=1)
-    H[0] = -H[10::6].sum(axis=0)
-    return H
+def _border(K):
+    """Projected column and row for the binary64 equations only."""
+    c0 = -K[:,10::6].sum(axis=1)
+    # Reduce the corner in the same two-dimensional order as the rest of the row.
+    slab = K[10::6].copy()
+    slab[:,0] = c0[10::6]
+    r0 = -slab.sum(axis=0)
+    c0[0] = r0[0]
+    return c0,r0
 
 
 def centre(full):
@@ -405,8 +408,9 @@ def _local(b,rhs):
 
 
 def _operator(b):
-    H = projected64(b.K)
-    A = H[np.ix_(b.free,b.free)]
+    A = b.K[np.ix_(b.free,b.free)]
+    A[:,0] = b.c0[b.free]
+    A[0] = b.r0[b.free]
     A[:10,:10] += b.cd*np.outer(b.m,b.m)
     return A
 
@@ -415,6 +419,7 @@ def _fill(top,cap,dt,data,cancel,acc):
     for i,b in enumerate(top.blocks):
         _check(cancel)
         b.cd = cap[i]/dt
+        b.c0,b.r0 = _border(b.K)
         A = _operator(b)
         l = len(b.L)
         ll = A[:l,:l]
@@ -617,9 +622,13 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None):
         raise Refused('invalid duration')
     # Account sparse support before building it. Sum of local squares
     # bounds its union. Parallel faces share entries in the actual matrix.
-    entries = sum((6*int(np.count_nonzero(a.first[b.ids]!=a.last[b.ids])))**2 for b in a.cells)
-    local = sum(len(b.K)**2 for b in a.cells)
-    retained = 4096*(nf+nc) + 20*int(entries) + 8*local
+    entries = local = slab = 0
+    for b in a.cells:
+        entries += (6*int(np.count_nonzero(a.first[b.ids]!=a.last[b.ids])))**2
+        n = len(b.K)
+        local += 8*n*n + 16*n + 256  # Local factors and two projected borders.
+        slab = max(slab,8*len(b.ids)*n)
+    retained = 4096*(nf+nc) + 20*entries + local
     with _workspace(a.budget,retained,'heat-hho-operator') as stack:
         cap = _positive(capacity,nc)
         kinds = {a.face_ids[j]:boundary_kinds.get(a.face_ids[j],'power') for j in a.walls}
@@ -628,7 +637,7 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None):
         mask = np.zeros(nf,bool)
         for j in a.walls:
             mask[j] = kinds[a.face_ids[j]]=='temperature'
-        with _workspace(a.budget,16*int(entries)+32768*nf,'heat-hho-condense'):
+        with _workspace(a.budget,16*entries+32768*nf+slab,'heat-hho-condense'):
             top = _topology(a,mask,stack,cancel)
             S,d,factors = _factors(top,cap,dt,stack,cancel,a.budget)
             stencils = closure.stencils(a,np.flatnonzero(mask),cancel)
@@ -782,7 +791,7 @@ def _original(top,x,loads,cancel):
     return bw
 
 
-def local_recover(b,H,xe,job,i,cancel):
+def local_recover(b,xe,job,i,cancel):
     K = b.K
     L = b.L
     full = np.zeros((len(K),2))
@@ -790,11 +799,17 @@ def local_recover(b,H,xe,job,i,cancel):
     if len(b.W):
         full[b.W] = job.wdd[b.fixed].reshape(-1,2)
 
-    init = -H[L]@full[:,0]
+    HL = K[L]
+    HL[:,0] = b.c0[L]
+    HL[0] = b.r0
+    init = -HL@full[:,0]
     init[:10] += b.m*job.off[i]
     _check(cancel)
     full[L,0] = _local(b,init)
-    den = abs(H[np.ix_(L,L)])
+    # A column-only gather would change the layout of the residual product.
+    den = HL[np.ix_(np.arange(len(L)),L)]
+    del HL
+    np.abs(den,out=den)
     den[:10,:10] += b.cd*np.outer(abs(b.m),abs(b.m))
     rows_K = K[b.inner]
     counts = getattr(job, '_action_counts', None)
@@ -829,14 +844,17 @@ def _sweep(p,job,x,cancel):
     linear = np.empty(len(p.cap))
     local_bw = 0.
     for i,b in enumerate(p.top.blocks):
-        H = projected64(b.K)
-        full,mean,bw,y = local_recover(b,H,x[b.eg],job,i,cancel)
+        full,mean,bw,y = local_recover(b,x[b.eg],job,i,cancel)
         local_bw = max(local_bw,bw)
         linear[i] = math.fsum([job.ref,*mean])
         side = (~b.first).astype(int)
         pos = (b.E[::6]-10)//6
         sides[np.repeat(side[pos],6),b.eg] = -y[b.E]
-        scale_e[b.eg] += abs(H[b.E])@abs(full[:,0]+full[:,1])
+        E = b.K[b.E]
+        E[:,0] = b.c0[b.E]
+        np.abs(E,out=E)
+        scale_e[b.eg] += E@abs(full[:,0]+full[:,1])
+        del E
         actions[side,b.ids] = -y[10::6]
     r = dd_rows(*sides)
     pair = p.dt*abs(r[::6,0]).max(initial=0.)

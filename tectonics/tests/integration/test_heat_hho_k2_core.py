@@ -344,7 +344,7 @@ class DirectHeat(unittest.TestCase):
                     block = p.top.blocks[0]
                     job = core.NS(off=np.ones(len(cap)))
                     with self.assertRaisesRegex(core.Refused,'local_dd_bw'):
-                        core.local_recover(block,core.projected64(block.K),np.zeros((len(block.E),2)),job,0,None)
+                        core.local_recover(block,np.zeros((len(block.E),2)),job,0,None)
         self.assertEqual(budget.reserved_bytes,entry)
         small = WorkBudget(1)
         with self.assertRaises(MemoryLimitError):
