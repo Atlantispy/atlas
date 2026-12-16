@@ -1,0 +1,601 @@
+"""Bounded correction of first-owner heat transfers before the exact FINISH issuer.
+
+Inputs are borrowed in LOW face order. The caller owns the returned IssueOwner
+and any separately admitted seal bundle. All energies are in joules.
+"""
+from collections import defaultdict, deque
+from math import inf, nextafter, ulp
+from warnings import catch_warnings, simplefilter
+
+import gmpy2 as g
+import numpy as np
+from scipy import sparse
+from scipy.sparse.csgraph import connected_components, reverse_cuthill_mckee
+from scipy.sparse.linalg import MatrixRankWarning, splu
+
+from atlas_shared.execution import process_meter as METER
+from atlas_shared.execution.budgets import _workspace
+from . import closed_owned, finish_entry_arithmetic, finish_issue_owned, gmp_resources, mpfr_lu
+from .finish_arithmetic import rational
+from .hho_k2_closure import Refused
+from .low_geometry_kernel import _check
+
+Q = g.mpq
+EPS = Q(1, 10**14)
+
+
+def _greatest(lo, hi, steps):
+    # Descending powers of two. A subset of smaller steps totalling at
+    # least one larger step can replace that step exactly.
+    bits = {}
+    value = 0
+    for weight, face, high in steps:
+        take = value + weight <= hi
+        bits[face] = high if take else 1-high
+        if take:
+            value += weight
+    return bits if lo <= value <= hi else None
+
+
+def _row(stock, moves, limits, cap, floor, ceiling):
+    """Intersect the exact dyadic offset lattice with the public projection."""
+    origin = stock + sum(min(d, 0) for _, d in moves)
+    unit = min((abs(d) for _, d in moves), default=Q(1))
+    steps = []
+    for face, delta in moves:
+        ratio = abs(delta)/unit
+        if ratio.denominator != 1 or int(ratio.numerator).bit_count() != 1:
+            raise Refused('non-dyadic offset')
+        steps.append((int(ratio), face, int(delta > 0)))
+    steps.sort(reverse=True)
+    total = sum(w for w, _, _ in steps)
+    lo = max(0, int(-((origin-limits[0])//unit)))
+    hi = min(total, int((limits[1]-origin)//unit))
+
+    def projected(x):
+        return float(origin+x*unit)/cap
+
+    if lo <= hi and projected(lo) < floor:
+        a, b = lo, hi+1
+        while b-a > 1:
+            mid = (a+b)//2
+            if projected(mid) < floor:
+                a = mid
+            else:
+                b = mid
+        lo = b
+    if lo <= hi and projected(hi) > ceiling:
+        a, b = lo-1, hi
+        while b-a > 1:
+            mid = (a+b)//2
+            if projected(mid) > ceiling:
+                b = mid
+            else:
+                a = mid
+        hi = a
+    if lo > hi:
+        raise Refused('no admissible adjacent stock')
+    return None if (lo, hi) == (0, total) else (lo, hi, steps)
+
+
+def _tree(part, graph, rows, check):
+    """Propagate feasible bits to the root, then recover one joint assignment."""
+    parent = {part[0]: None}
+    order = [part[0]]
+    for i in order:
+        for f, j in graph[i]:
+            if f != parent[i]:
+                parent[j] = f
+                order.append(j)
+    states = {}
+    for i in reversed(order):
+        check()
+        lo, hi, steps = rows[i]
+        edge = parent[i]
+        free, fixed = [], {}
+        offset = 0
+        options = [(0, 0)]
+        for w, f, h in steps:
+            if f == edge:
+                options = [(1-h, 0), (h, w)]
+            elif f not in states or len(states[f]) == 2:
+                free.append((w, f, h))
+            else:
+                fixed[f] = next(iter(states[f]))
+                if fixed[f] == h:
+                    offset += w
+        states[edge] = {}
+        for bit, cost in options:
+            shift = offset+cost
+            choice = _greatest(lo-shift, hi-shift, free)
+            if choice is not None:
+                states[edge][bit] = fixed | choice
+        if not states[edge]:
+            raise Refused('incompatible tree choices')
+    answer = {}
+    for i in order:
+        edge = parent[i]
+        answer.update(states[edge][answer[edge] if edge is not None else 0])
+    return answer
+
+
+def _cyclic(part, graph, rows, stats, check):
+    """Branch on shared face IDs, including distinct parallel edges."""
+    peer = {i: dict(graph[i]) for i in part}
+    # Keep only a path of pending decisions, not a dictionary per depth.
+    path = []
+    while True:
+        check()
+        if stats['nodes'] >= 100_000:
+            raise Refused('cyclic search unresolved at node cap')
+        stats['nodes'] += 1
+        fixed = dict(path)
+        queue = deque(part)
+        while queue:
+            check()
+            i = queue.popleft()
+            lo, hi, steps = rows[i]
+            remaining = []
+            span = 0
+            for w, f, h in steps:
+                if f not in fixed:
+                    remaining.append((w, f, h))
+                    span += w
+                elif fixed[f] == h:
+                    lo -= w
+                    hi -= w
+            if hi < 0 or lo > span or _greatest(lo, hi, remaining) is None:
+                break
+            for w, f, h in remaining:
+                if w <= hi and span-w >= lo:
+                    break
+                if f in peer[i]:
+                    fixed[f] = 1-h if w > hi else h
+                    queue.append(peer[i][f])
+        else:
+            branch = None
+            proposed = fixed.copy()
+            for i in part:
+                lo, hi, steps = rows[i]
+                local, shared = [], []
+                for w, f, h in steps:
+                    if f not in peer[i]:
+                        local.append((w, f, h))
+                    else:
+                        if f not in fixed:
+                            shared.append((w, f, h))
+                        if fixed.get(f, 0) == h:
+                            lo -= w
+                            hi -= w
+                choice = _greatest(lo, hi, local)
+                if choice is None:
+                    credit = sum(w for w, _, h in shared if not h)
+                    repair = _greatest(lo+credit, hi+credit, sorted(local+shared, reverse=True))
+                    if repair is None:
+                        break
+                    branch = next(f for _, f, _ in shared if repair[f])
+                    break
+                proposed.update(choice)
+            else:
+                return proposed
+            if branch is not None:
+                path.append((branch, 1))
+                continue
+        while path and not path[-1][1]:
+            path.pop()
+        if not path:
+            raise Refused('incompatible cyclic choices')
+        path[-1] = (path[-1][0], 0)
+
+
+def _adjacent(rows, stats, check):
+    graph = defaultdict(list)
+    first = {}
+    for i, (_, _, steps) in rows.items():
+        for _, f, _ in steps:
+            if f in first:
+                j = first.pop(f)
+                graph[i].append((f, j))
+                graph[j].append((f, i))
+            else:
+                first[f] = i
+    seen, flips = set(), []
+    for root in rows:
+        if root in seen:
+            continue
+        part = [root]
+        seen.add(root)
+        for i in part:
+            for _, j in graph[i]:
+                if j not in seen:
+                    part.append(j)
+                    seen.add(j)
+        if sum(len(graph[i]) for i in part) == 2*(len(part)-1):
+            stats['trees'] += 1
+            picked = _tree(part, graph, rows, check)
+        else:
+            stats['cycles'] += 1
+            picked = _cyclic(sorted(part), graph, rows, stats, check)
+        flips.extend(f for f, bit in picked.items() if bit)
+    return flips
+
+class _Laplacian:
+    """One operator per duration and boundary mask. Reuse the last active factor."""
+    def __init__(self, n, faces, weights, dt, check, cancel):
+        self.check, self.cancel = check, cancel
+        self.edges = []
+        self.rows = [dict() for _ in range(n)]
+        grounds = []
+        for f, ((i, j, _), conductance) in enumerate(zip(faces, weights, strict=True)):
+            check()
+            w = Q(dt*float(conductance))
+            if not w:
+                continue
+            self.edges.append((f, i, j, w))
+            a = self.rows[i]
+            a[i] = a.get(i, 0)+w
+            if j is None:
+                grounds.append(i)
+            else:
+                b = self.rows[j]
+                b[j] = b.get(j, 0)+w
+                a[j] = b[i] = a.get(j, 0)-w
+        idx, col, data = [], [], []
+        for i, row in enumerate(self.rows):
+            for j, w in row.items():
+                idx.append(i)
+                col.append(j)
+                data.append(float(w))
+        self.matrix = sparse.csr_matrix((data, (idx, col)), shape=(n, n))
+        self.diag = self.matrix.diagonal()
+        count, self.labels = connected_components(self.matrix, directed=False)
+        self.floating = np.ones(count, bool)
+        self.floating[self.labels[grounds]] = False
+        self.key = None
+        self.lu = None
+        self.fallbacks = 0
+
+    def solve(self, on, rhs):
+        if np.any(on & (self.diag == 0)):
+            raise Refused('active zero diagonal')
+        if np.any(self.floating & (np.bincount(self.labels[~on], minlength=len(self.floating)) == 0)):
+            raise Refused('fully active floating component')
+        ids = list(rhs)
+        norm = max(map(abs, rhs.values()))
+        x = dict.fromkeys(ids, Q(0))
+        if not norm:
+            return x
+        tol = norm/10**30
+        key = on.tobytes()
+        if key != self.key:
+            self.key, self.lu = key, None
+            self.sub = self.matrix[on, :][:, on]
+            try:
+                with catch_warnings():
+                    simplefilter('error', MatrixRankWarning)
+                    self.lu = splu(self.sub.tocsc())
+            except (RuntimeError, MatrixRankWarning, ValueError):
+                pass
+
+        def residual():
+            return {i: rhs[i]-sum(v*x[j] for j, v in self.rows[i].items() if j in x)
+                    for i in ids}
+
+        prev = None
+        if self.lu is not None:
+            for step in range(17):
+                self.check()
+                r = residual()
+                peak = max(map(abs, r.values()))
+                if peak <= tol:
+                    return x
+                if step == 16 or (prev is not None and peak > prev/10):
+                    break
+                d = self.lu.solve(np.array([float(r[i]) for i in ids]))
+                if not np.isfinite(d).all():
+                    break
+                for i, change in zip(ids, d, strict=True):
+                    if change:
+                        x[i] = Q(g.mpfr(x[i])+g.mpfr(float(change)))
+                prev = peak
+
+        self.fallbacks += 1
+        order = [ids[k] for k in reverse_cuthill_mckee(self.sub, symmetric_mode=True)]
+        pos = {i: k for k, i in enumerate(order)}
+        rows = [[(pos[j], v) for j, v in self.rows[i].items() if j in pos] for i in order]
+        try:
+            factors = mpfr_lu.factor(rows, precision=288, cancel=self.cancel)
+            sol = mpfr_lu.solve(factors, [rhs[i] for i in order], cancel=self.cancel)
+        except ValueError as exc:
+            raise Refused('singular active solve') from exc
+        if not all(map(g.is_finite, sol)):
+            raise Refused('nonfinite active solve')
+        x = dict(zip(order, map(Q, sol), strict=True))
+        if max(map(abs, residual().values())) > tol:
+            raise Refused('active residual')
+        return x
+
+
+def _box(initial, neighbours, faces, fixed):
+    lo, hi = initial.copy(), initial.copy()
+    for f, (i, j, _) in enumerate(faces):
+        if j is None:
+            if f not in fixed:
+                continue
+            value = float(fixed[f])
+        else:
+            value = neighbours[j]
+            lo[j] = min(lo[j], neighbours[i])
+            hi[j] = max(hi[j], neighbours[i])
+        lo[i] = min(lo[i], value)
+        hi[i] = max(hi[i], value)
+    return lo, hi
+
+
+def _decay(ar, old, new, cap, temperature):
+    before = [c*Q(float(e)/float(c)) for e, c in zip(old, cap, strict=True)]
+    after = [c*Q(float(t)) for c, t in zip(cap, temperature, strict=True)]
+    return [closed_owned._quadratic(ar, a, b, cap)['nonincrease'] for a, b in (
+        (old, new), (old, [Q(float(e)) for e in new]), (before, after))]
+
+
+class _Finish:
+    def __init__(self, ar, old, cap, source, fixed, low_faces, low_T, high, residual):
+        self.ar, self.check = ar, ar.check
+        self.old, self.cap, self.fixed = old, cap, fixed
+        self.closed = not fixed and not any(source)
+        self.faces = low_faces
+        self.high = np.asarray(high, dtype=float)
+        if not np.isfinite(self.high).all():
+            raise Refused('nonfinite HIGH')
+        self.hq = [Q(float(f)) for f in self.high]
+        self.capacity = np.array(cap, float)
+        self.initial = np.array(old, float)/self.capacity
+        load = [e+s for e, s in zip(old, source, strict=True)]
+        hull = [e/c for e, c in zip(load, cap, strict=True)] + list(fixed.values())
+        lower, upper = min(hull), max(hull)
+        public = np.array(load, float)/self.capacity
+        walls = list(map(float, fixed.values()))
+        self.floor = min(public.min(), min(walls, default=inf))
+        self.ceiling = max(public.max(), max(walls, default=-inf))
+        lo, hi = _box(self.initial, low_T, low_faces, fixed)
+        self.lo = np.maximum(lo, self.floor)
+        self.hi = np.minimum(hi, self.ceiling)
+        self.box, self.limits, self.projected = [], [], []
+        for c, l, h in zip(cap, self.lo, self.hi, strict=True):
+            l, h = Q(float(l)), Q(float(h))
+            left, right = c*max(l, lower), c*min(h, upper)
+            if left > right:
+                raise Refused('empty clamped box')
+            self.box.append((left, right))
+            self.limits.append((c*max(l-EPS, lower), c*min(h+EPS, upper)))
+            self.projected.append((float(c*(l-EPS))/float(c), float(c*(h+EPS))/float(c)))
+        self.stock = [e+r for e, r in zip(load, residual, strict=True)]
+        for f, ((i, j, _), amount) in enumerate(zip(low_faces, self.hq, strict=True)):
+            if j is None and f not in fixed and amount:
+                raise Refused('nonzero outward power')
+            self.stock[i] -= amount
+            if j is not None:
+                self.stock[j] += amount
+        self.stats = dict(solves=0, trees=0, cycles=0, nodes=0, flips=0, fallbacks=0)
+
+    def public(self, energies):
+        return np.array(energies, float)/self.capacity
+
+    def admissible(self, stock, active, ideal, rounding, *, raw=False):
+        t = self.public(stock)
+        if not np.isfinite(t).all() or np.any(t < self.floor) or np.any(t > self.ceiling):
+            return False
+        for i, (e, (l, h), (a, b)) in enumerate(zip(stock, self.limits, self.projected, strict=True)):
+            if not (l <= e <= h and a <= t[i] <= b):
+                return False
+        for i, side in active.items():
+            c = self.cap[i]
+            target = self.box[i][int(side > 0)]/c
+            cast = Q(float(stock[i]))/c
+            public = Q(float(t[i]))
+            envelope = (rounding[i]+abs(Q(float(stock[i]))-stock[i]))/c + abs(public-cast)
+            if abs(ideal[i]/c-target) > EPS or abs(public-target) > EPS+envelope:
+                return False
+        lo, hi = _box(self.initial, t, self.faces, self.fixed)
+        excess = np.maximum(lo-t, t-hi)
+        misses = int(np.count_nonzero(excess > 1e-9))
+        if raw and misses:
+            return False
+        signs = _decay(self.ar, self.old, stock, self.cap, t) if self.closed else []
+        if not all(signs):
+            return False
+        self.stats.update(issued_1A=True, active_ok=True, active=len(active),
+                          moving_misses=misses, decay=signs)
+        return True
+
+    def rebuild(self, psi, alternatives=False):
+        stock = self.stock.copy()
+        ideal = self.stock.copy()
+        rounding = [Q(0)]*len(stock)
+        flux = self.high.copy()
+        choices = {}
+        for f, i, j, weight in self.op.edges:
+            shift = weight*(psi.get(i, 0)-psi.get(j, 0))
+            if not shift:
+                continue
+            value = self.hq[f]-shift
+            flux[f] = float(value)
+            rounded = Q(float(flux[f]))
+            error = value-rounded
+            ideal[i] += shift
+            stock[i] += shift+error
+            rounding[i] += abs(error)
+            if j is not None:
+                ideal[j] -= shift
+                stock[j] -= shift+error
+                rounding[j] += abs(error)
+                if alternatives and error:
+                    alt = nextafter(flux[f], inf if error > 0 else -inf)
+                    choices[f] = (alt, Q(alt)-rounded, abs(value-Q(alt))-abs(error))
+        return flux, stock, ideal, rounding, choices
+
+    def adjacent(self, state):
+        flux, stock, ideal, rounding, choices = state
+        moves = [[] for _ in stock]
+        for f, (_, delta, _) in choices.items():
+            i, j, _ = self.faces[f]
+            moves[i].append((f, -delta))
+            moves[j].append((f, delta))
+        rows = {}
+        for i, steps in enumerate(moves):
+            row = _row(stock[i], steps, self.limits[i], self.capacity[i], self.floor, self.ceiling)
+            if row is not None:
+                rows[i] = row
+        flips = _adjacent(rows, self.stats, self.check)
+        for f in flips:
+            flux[f], delta, change = choices[f]
+            i, j, _ = self.faces[f]
+            stock[i] -= delta
+            stock[j] += delta
+            rounding[i] += change
+            rounding[j] += change
+        self.stats['flips'] = len(flips)
+
+    def arm(self, oracle):
+        op = self.op
+        scale = op.diag/self.capacity
+
+        def membership(t):
+            return (t > self.hi).astype(int)-(t < self.lo).astype(int)
+
+        active = membership(self.public(self.stock))
+        seen = set()
+        solves = r1 = 0
+        while active.any():
+            key = active.tobytes()
+            if key in seen or solves == 64:
+                return None
+            seen.add(key)
+            on = active != 0
+            sides = {int(i): int(active[i]) for i in np.flatnonzero(on)}
+            targets = {}
+            for i, side in sides.items():
+                l, h = self.box[i]
+                bound = l if side < 0 else h
+                targets[i] = bound-side*min(Q(ulp(float(bound))), (h-l)/2)
+            target_T = np.where(active > 0, self.hi, self.lo)
+            energy = self.stock
+            psi = {}
+            while True:
+                self.check()
+                dp = op.solve(on, {i: e-energy[i] for i, e in targets.items()})
+                solves += 1
+                self.stats['solves'] += 1
+                psi = {i: psi.get(i, 0)+dp[i] for i in sides}
+                if oracle:
+                    energy = [e+sum(v*psi[j] for j, v in row.items() if j in psi)
+                              for e, row in zip(self.stock, op.rows, strict=True)]
+                    t = np.array([float(e/c) for e, c in zip(energy, self.cap, strict=True)])
+                else:
+                    state = self.rebuild(psi)
+                    energy = state[1]
+                    t = self.public(energy)
+                potential = np.zeros(len(t))
+                for i, value in psi.items():
+                    potential[i] = float(value)
+                new = membership(t-scale*potential)
+                if not np.array_equal(active, new):
+                    active = new
+                    break
+                converged = (max(abs(t[on]-target_T[on])) <= 1e-14
+                             and max(max(self.lo-t), max(t-self.hi)) <= 1e-14
+                             and min(t) >= self.floor and max(t) <= self.ceiling)
+                if converged or r1 == (32 if oracle else 5) or solves == 64:
+                    if oracle:
+                        state = self.rebuild(psi, alternatives=True)
+                    flux, stock, ideal, rounding, _ = state
+                    if converged and self.admissible(stock, sides, ideal, rounding):
+                        return flux, stock
+                    if oracle:
+                        self.adjacent(state)
+                        if self.admissible(stock, sides, ideal, rounding):
+                            return flux, stock
+                    return None
+                r1 += 1
+        return None
+
+    def select(self, weights, dt, cancel):
+        if self.admissible(self.stock, {}, None, None, raw=True):
+            self.stats['arm'] = 'passthrough'
+            return self.high, self.stock
+        # Keep the latest factor charged across R1 updates. The dense fill
+        # bound covers both sparse LU and the pivoted MPFR fallback.
+        n = len(self.cap)
+        budget = self.ar.workspace.lease.budgets[0]
+        amount = 384*n*n + 65536*n
+        with METER.burst(budget, amount) if METER.active(budget) else _workspace(
+                budget, amount, 'heat-inward-factor'):
+            try:
+                return self._limited(weights, dt, cancel)
+            finally:
+                self.op = None
+
+    def _limited(self, weights, dt, cancel):
+        self.op = _Laplacian(len(self.cap), self.faces, weights, dt, self.check, cancel)
+        for oracle in (False, True):
+            try:
+                result = self.arm(oracle)
+            except Refused:
+                if oracle:
+                    raise
+                continue
+            if result is not None:
+                self.stats.update(arm='exact_Q_flux' if oracle else 'issued_F', fallbacks=self.op.fallbacks)
+                return result
+        raise Refused('no admissible inward issue')
+
+
+def _correct(ar, old, cap, dt, source, boundary, low_energy, low_faces, weights,
+             low_T, high, ids, residual, cancel):
+    old, cap, src = [[Q(float(v)) for v in seq] for seq in (old, cap, source)]
+    src = [Q(dt)*v for v in src]
+    fixed, powers = {}, {}
+    for f, fid in enumerate(ids):
+        if fid in boundary:
+            kind, value = boundary[fid]
+            if kind == 'temperature':
+                fixed[f] = Q(float(value))
+            elif value:
+                raise Refused('nonzero outward power')
+            else:
+                powers[f] = Q(0)
+    if residual is None:
+        load = [e+s for e, s in zip(old, src, strict=True)]
+        residual = closed_owned._residual(ar, list(map(rational, low_energy)),
+                                         [(i, j, rational(v)) for i, j, v in low_faces], load)
+    else:
+        residual = list(map(rational, residual))
+    step = _Finish(ar, old, cap, src, fixed, low_faces, low_T, high, residual)
+    flux, stock = step.select(weights, dt, cancel)
+    step.stats['edited_faces'] = int(np.count_nonzero(flux != step.high))
+    faces = [(i, j, Q(float(v))) for (i, j, _), v in zip(low_faces, flux, strict=True)]
+    return (old, cap, stock, faces, ids, src, residual), fixed, powers, step.stats
+
+
+def finish(old, capacity, dt, source, normalized_boundary, low_energy, low_faces,
+           low_conductances, low_T, high_F, face_ids, *, low_residual=None,
+           target, budget, cancel=None, _sealed_output=None):
+    """Return (issue owner, diagnostics). Never blend a failed closed candidate."""
+    def check():
+        _check(cancel)
+        METER.tick(budget)
+        return False
+
+    check()
+    n, nf = len(old), len(face_ids)
+    with gmp_resources.OwnedWorkspace(budget, 65536, category='heat-inward', cancelled=cancel) as work:
+        ar = finish_entry_arithmetic.Arithmetic(work, g, gmp_resources, n, nf, 1075, check)
+        with g.context(precision=288):
+            args, fixed, powers, info = _correct(ar, old, capacity, float(dt), source,
+                normalized_boundary, low_energy, low_faces, low_conductances,
+                low_T, high_F, face_ids, low_residual, cancel)
+        ar.settle((args, fixed, powers))
+        owner = finish_issue_owned.issue(*args, rational(target), fixed, powers, check,
+                                         budget=budget, _sealed_output=_sealed_output)
+        return owner, info
