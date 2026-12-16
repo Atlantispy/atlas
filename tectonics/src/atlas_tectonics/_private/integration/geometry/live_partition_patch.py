@@ -81,68 +81,23 @@ def owned_support(row, budget):
     return result
 
 
-def native_projection(row, budget):
-    """The contact/identity projection of a natively issued support row.
-
-    Step 8: the native route keeps these few IDs instead of decoding every
-    issued support twice more for contacts and identities; same values.
-    """
-    owner = M._Allocation(budget, 4096+512*len(row['components']))
-    components = tuple({k: p[k] for k in ('logical_cell_id', 'parent_cell_id') if k in p}
-                       for p in row['components'])
-    return components, owner
-
-
-class _Support:
-    __slots__ = ('support_id', 'components', '_owner')
-
-    def __init__(self, row, budget, identity):
-        self._owner = M._Allocation(budget, 4096+512*len(row['components']))
-        self.support_id = identity.sha256
-        self.components = tuple({k: p[k] for k in ('logical_cell_id', 'parent_cell_id') if k in p}
-                                for p in row['components'])
-
-
 class SupportBatch:
-    """One bounded incremental DAG; only contact projections stay native."""
+    """One incremental DAG. The producer keeps the ordered support IDs."""
     def __init__(self, scope, *, check=lambda: None):
         from atlas_tectonics._private.integration.geometry.partition_adapter import PartitionV2Builder
         self.scope, self.check = scope, check
         self._builder = PartitionV2Builder(scope=scope, check=check)
-        self._rows, self._next = [], None
-        self._inventory_chunks = []
 
     @inclusive_timing('SupportBatch.issue')
-    def issue(self, row):
+    def issue_id(self, row):
         self.check()
-        identity = self._builder.add_support(row)
-        self._next = _Support(row, self.scope.run_budget, identity)
-        return self._next
-
-    def append(self, support):
-        if len(self._rows) % 128 == 0:
-            self._inventory_chunks.append(M._Allocation(self.scope.run_budget, 65536))
-        self._rows.append(support)
-        self._next = None
-
-    def __iter__(self):
-        return iter(self._rows)
-
-    def __len__(self):
-        return len(self._rows)
+        return self._builder.add_support(row).sha256
 
     def finish(self, body, identity):
-        # The contact projections are spent once the body exists; they and
-        # their inventory bookings end before the whole-partition build.
-        self._rows.clear()
-        self._inventory_chunks.clear()
         return self._builder.finish(body, expected_partition_id=identity)
 
     def close(self):
         self._builder.close()
-        self._rows.clear()
-        self._next = None
-        self._inventory_chunks.clear()
 
 
 @inclusive_timing('live_partition.finish')
@@ -158,13 +113,19 @@ def finish(body_owner, supports, funding, collar, geometry, *, source=None):
         body_owner = body_owner.pop()
     body = body_owner.value
     budget = supports.scope.run_budget
-    identity = P._hash_json(body, budget)
-    view = supports.finish(body, identity)
-    del body, body_owner
-    result = PN.admit_partition(PN._native().DifferentialPartition, view,
-                                funding, collar, geometry, budget=budget, _source=source)
-    supports.close()
-    return result
+    try:
+        identity = P._hash_json(body, budget)
+        view = supports.finish(body, identity)  # successful finish closes the builder
+    except BaseException:
+        supports.close()
+        raise
+    try:
+        del body, body_owner
+        return PN.admit_partition(PN._native().DifferentialPartition, view,
+                                  funding, collar, geometry, budget=budget, _source=source)
+    except BaseException:
+        view.close()
+        raise
 
 
 # Step 8: carried charts are re-booked, not copied, on every parent route. A

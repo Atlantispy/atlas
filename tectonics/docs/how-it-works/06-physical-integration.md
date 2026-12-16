@@ -207,6 +207,16 @@ own cells, so a thin background sliver closes against its geometry.
 The initial differential partition groups funded patches and components by
 face while keeping their declared traversal order.
 
+Both initial and moving partitions visit every Cartesian grid box in order.
+Before the walk, the grid lines and native cell bounds identify which boxes
+can touch a native face. The walk keeps neighbour details for those contacts
+and records each native box's owner. It can discard each temporary box after
+processing it, even when its native neighbour comes later in the walk.
+An excluded subface keeps the subdivided box's identity. An empty neighbour
+inside the grid leaves the contact list empty. A native face beyond the grid
+still stops construction. Memory use still grows with the issued supports,
+native boxes, contacts and moving cell identities.
+
 Fresh coordinates may round differently from the earlier matrix path and give
 the newly rotated network a different identity. Stored networks retain exact
 recovery from their saved records. The existing physical tolerances and
