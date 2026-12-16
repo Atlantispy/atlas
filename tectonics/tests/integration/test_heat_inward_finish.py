@@ -98,6 +98,7 @@ class InwardFinish(unittest.TestCase):
                 # The nearest pair (+16,-16) hides a negative residual
                 # under the public floor. An adjacent value must move.
                 args['high_F'] = [16.5, -15.5, 0.]
+            replay = []
             for restore in (False, True):
                 seals = []
                 inputs = dict(args)
@@ -125,13 +126,11 @@ class InwardFinish(unittest.TestCase):
                             self.assertEqual(Q(bundle.exact_cell_residual[i]), r)
                             self.assertLessEqual(abs(r), Q(TARGET))
                             self.assertTrue(1 <= e <= 128)
-                        if restore:
-                            self.assertEqual(bundle.result_id, identity)
-                        else:
-                            identity = bundle.result_id
+                        replay.append(bundle.result_id)
                     finally:
                         finish_issue_owned._clear_sealed_output(seals)
                 self.assertEqual(budget.reserved_bytes, 0)
+            self.assertEqual(replay[0], replay[1])
 
     def test_parallel_edges_and_incompatible_ties(self):
         stats = dict(nodes=0, trees=0, cycles=0)
