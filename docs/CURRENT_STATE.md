@@ -36,6 +36,37 @@ limit on the manufactured temperature walls](https://github.com/Atlantispy/atlas
 remains open. The insulated cases establish neither wall qualification nor a
 whole-interval memory or accuracy guarantee.
 
+**Temperature limits in direct heat steps.** A single cell with one fixed
+temperature wall can still refuse a step when the stored energy divided by heat
+capacity rounds outside the allowed temperature range. This test exercised the
+final correction in isolation. At each temperature, the same 1,000 sampled heat
+capacities were used for a lower overshoot, an upper overshoot and a nominal
+zero-width interval. The directional rate covers only the 2,000 overshoots.
+
+| Wall (K) | Lower refusals | Upper refusals | Nominal zero-width refusals | All refusals / 3,000 | Directional rate |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 300 | 0 | 0 | 0 | 0 | 0% |
+| 1,000 | 80 | 86 | 0 | 166 | 8.3% |
+| 2,000 | 93 | 95 | 0 | 188 | 9.4% |
+| 4,000 | 101 | 102 | 0 | 203 | 10.15% |
+| 6,000 | 51 | 44 | 0 | 95 | 4.75% |
+| 100,000 | 66 | 60 | 0 | 126 | 6.3% |
+
+In `hho_k2_finish.py` at `75f4705f`, each refusal followed the public range
+check (line 388) and the lower or upper projection in `_row` (lines 59 or 68).
+With no interior face to adjust, line 77 rejected the step. Every refusal
+released the reservation without returning the uncorrected high-order result.
+
+An insulated eight-cell mesh had **0 refusals in 16 steps**. Each step started
+with one corner 100 K hotter than the nominal base of 1,000, 2,000, 4,000 or
+6,000 K. Four capacity vectors were used at each temperature. Every step had
+four active cells and nine edited faces. All 16 issued on the first corrective
+arm (`issued_F`) within the temperature range set by the loaded energies and
+capacities. None reached `adjacent()` at line 516. These steps leave that repair
+untested, and the cell observations are dependent. The frequency of refusals
+at realistic temperatures on the full seeded regional mesh remains unmeasured
+([#123](https://github.com/Atlantispy/atlas/issues/123)).
+
 | Area | Delivered scope and remaining work | Owner and evidence |
 | --- | --- | --- |
 | Pressure and time integration | Carved boxes now share a coplanar wall. The dev319 chain double counted this pressure in IV1. Fresh chain measurements and time refinement remain open. | [Wall and time comparisons](../tectonics/docs/how-it-works/06-physical-integration.md#measure-wall-pressure-and-time-integration) |
