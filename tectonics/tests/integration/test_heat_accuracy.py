@@ -1,5 +1,6 @@
 """#123. Offline manufactured solutions through the delivered heat step, on uniform cells."""
 import argparse
+from contextlib import contextmanager
 from fractions import Fraction as Q
 from itertools import pairwise
 import json
@@ -334,6 +335,52 @@ def _outside(report):
 
 
 class HeatAccuracyTests(unittest.TestCase):
+    def test_direct_step_meters_high_and_inward_work(self):
+        from atlas_tectonics._private.integration.heat import hho_k2_finish
+
+        fixture = _fixture(2, Q(0))
+        budget = fixture[-1]
+        meter = forward_kernel.METER
+        if not (meter.supported(budget) and meter.fits(budget)):
+            self.skipTest('requires a supported heat process meter that fits the fixture budget')
+        entry = budget.reserved_bytes
+        burst = meter.burst
+        charges = []
+
+        @contextmanager
+        def tracked(caller, count):
+            with burst(caller, count):
+                active = meter.active(caller, forward_kernel.METER_POLICY)
+                if active is not None:
+                    self.assertIs(caller, budget)
+                    charges.append(active.bursts[-1][0])
+                yield
+
+        class LimitReached(Exception):
+            pass
+
+        def stop_at_limit(*args):
+            raise LimitReached
+
+        # Stop inside the real inward reservation, before numerical steering.
+        with mock.patch.object(meter, 'burst', tracked), \
+                mock.patch.object(hho_k2_finish._Finish, '_limited', stop_at_limit):
+            try:
+                _step(fixture, [50.]+[37.5]*7, 2.**-12)
+            except LimitReached as error:
+                _drop_preserved_workspaces(error)
+            else:
+                self.fail('hot corner did not reach inward limiting')
+        self.assertTrue(meter.settle(budget, forward_kernel.METER_POLICY))
+        # Twelve interior faces, six modes each, five coupled faces per row.
+        rows = 12*6
+        nnz = rows*5*6
+        self.assertEqual(charges, [4*nnz, 8*nnz, 20*nnz+4*rows+4096,
+                                   128*nnz+1024*rows, 384*8**2+65536*8])
+        self.assertEqual(budget.reserved_bytes, entry)
+        del fixture
+        self.assertEqual(budget.reserved_bytes, 0)
+
     def test_temperature_wall_low_refusal_stops_before_issue(self):
         from atlas_tectonics._private.integration.heat import finish_issue_owned
         fixture = _fixture(2, Q(1, 4))

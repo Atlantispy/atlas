@@ -96,9 +96,11 @@ def _topology(a,mask,stack,cancel):
         for j in b.faces:
             neighbours[j].append(b.faces)
     for j in ef:
+        _check(cancel)
         shared[a.first[j],a.last[j]].append(index[j])
     overlap = []
     for (i,k),faces in shared.items():
+        _check(cancel)
         rows = []
         for cell in (i,k):
             b = blocks[cell]
@@ -106,7 +108,10 @@ def _topology(a,mask,stack,cancel):
             rows.append(b.E[modes(np.array([pos[j] for j in faces]))])
         overlap.append((i,k,*rows,modes(np.array(faces))))
     # Symmetric support only. Numeric entries may be unsymmetric.
-    columns = [modes(np.unique(np.concatenate(parts))) for parts in neighbours]
+    columns = []
+    for parts in neighbours:
+        _check(cancel)
+        columns.append(modes(np.unique(np.concatenate(parts))))
     size = 6*len(ef)
     ptr = np.zeros(size+1,np.int64)
     np.cumsum(np.repeat([len(ids) for ids in columns],6),out=ptr[1:])
@@ -114,8 +119,11 @@ def _topology(a,mask,stack,cancel):
         raise Refused('SuperLU index range')
     ptr = ptr.astype(np.int32)
     idx = _array(stack,int(ptr[-1]),np.int32)
-    for j,ids in enumerate(columns):
-        idx[ptr[6*j]:ptr[6*j+6]].reshape(6,-1)[:] = ids
+    # First writes bring mapped pages into the metered working set.
+    with METER.burst(a.budget,idx.nbytes):
+        for j,ids in enumerate(columns):
+            _check(cancel)
+            idx[ptr[6*j]:ptr[6*j+6]].reshape(6,-1)[:] = ids
     return NS(ptr=ptr,idx=idx,n=size,overlap=overlap,blocks=blocks,ef=ef)
 
 
@@ -223,9 +231,10 @@ def _operator(b):
     return A
 
 
-def _fill(top,cap,dt,stack,cancel):
+def _fill(top,cap,dt,stack,cancel,budget):
     data = _array(stack,len(top.idx))
-    data.fill(0.)
+    with METER.burst(budget,data.nbytes):
+        data.fill(0.)
     for i,b in enumerate(top.blocks):
         _check(cancel)
         b.cd = cap[i]/dt
@@ -256,7 +265,11 @@ def _fill(top,cap,dt,stack,cancel):
     csr.has_sorted_indices = csr.has_canonical_format = True
     # Use identical sorted support for S and its scaled factor input.
     values = _array(stack,len(data))
-    values[:] = csr.tocsc().data
+    # The temporary CSC and its mapped values coexist until the copy completes.
+    with METER.burst(budget,20*len(top.idx)+4*top.n+4096):
+        csc = csr.tocsc()
+        values[:] = csc.data
+        del csc
     S = sparse.csc_matrix((values,top.idx,top.ptr),shape=csr.shape)
     S.has_sorted_indices = S.has_canonical_format = True
     diag = S.diagonal()
@@ -298,7 +311,7 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None):
             mask[j] = kinds[a.face_ids[j]]=='temperature'
         with _workspace(a.budget,16*int(entries)+32768*nf,'heat-hho-condense'):
             top = _topology(a,mask,stack,cancel)
-            S,d,data = _fill(top,cap,dt,stack,cancel)
+            S,d,data = _fill(top,cap,dt,stack,cancel,a.budget)
             stencils = closure.stencils(a,np.flatnonzero(mask),cancel)
         _check(cancel)
         lu = None
@@ -308,7 +321,7 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None):
             factor_bytes = 96*int(S.nnz)+1024*top.n
             stack.enter_context(a.budget.reserve(int(factor_bytes),category='heat-hho-direct'))
             transient = 32*int(S.nnz)
-            with METER.burst(a.budget,transient) if METER.active(a.budget) else _workspace(
+            with METER.burst(a.budget,int(factor_bytes)+transient) if METER.active(a.budget) else _workspace(
                     a.budget,transient,'heat-hho-factor-work'):
                 lu = _direct(S,d,data)
             # Same retained fill price as multigrid3d._native_factor_bytes.
