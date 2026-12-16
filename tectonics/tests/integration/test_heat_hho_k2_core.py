@@ -1,0 +1,226 @@
+"""Private high-order heat controls on polygon-bearing native and compact meshes."""
+from concurrent.futures import CancelledError
+from fractions import Fraction as Q
+import gc
+import math
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError, _drop_preserved_workspaces
+from atlas_tectonics._private.integration.heat import hho_k2_solver as core
+from atlas_tectonics.integration.heat import mimetic_heat as MH
+from . import test_heat_accuracy as uniform, test_heat_curved_sliver_accuracy as shell
+from .test_mpq_hot_paths import _sheared_grid
+
+DT = 1/3300
+
+
+def _kinds(wall):
+    return dict.fromkeys(wall,'temperature')
+
+
+def _net(geo,F):
+    result = [[] for _ in geo._cells]
+    for linked,q in zip(geo._incidence,F,strict=True):
+        result[linked[0][0]].append(q)
+        if len(linked)==2:
+            result[linked[1][0]].append(-q)
+    return np.array(list(map(math.fsum,result)))
+
+
+def _rms(v,w):
+    return math.sqrt(np.average(np.square(v),weights=w))
+
+
+class DirectHeat(unittest.TestCase):
+    def check_result(self,r,geo,old,cap,source,dt):
+        self.assertLessEqual(r.local_dd_bw,1e-30)
+        self.assertLessEqual(r.max_pair_J,1e-14)
+        self.assertLessEqual(max(r.schur_back,r.original_bw,r.g2_bw),1e-11)
+        self.assertIn(r.k_used,range(1,5))
+        load = np.asarray(old)+dt*np.asarray(source)
+        np.testing.assert_allclose((load-_net(geo,r.F))/cap,r.linear_T,rtol=0,atol=1e-12)
+
+    def test_sheared_reuse_and_oriented_transfers(self):
+        shear = Q(1,4)
+        for n in (2,4):
+            grid,compact,cap,walls,budget = uniform._fixture(n,shear)
+            grid['faces'][0]['vertices_m'].reverse()
+            initial,end,faces,_ = uniform._reference(grid,n,shear,DT)
+            wall = {fid:value for fid,(_,value) in walls.items()}
+            source = np.zeros(len(cap))
+            old = np.asarray(initial,float)*cap
+            flux = np.array([float(f['energy']) for f in faces.values()])
+            area = np.array([f['area'] for f in faces.values()])
+            for geo in (compact,MH.MimeticGeometry(grid,budget=budget)):
+                entry = budget.reserved_bytes
+                with core.assemble(geo,1.,budget=budget) as a:
+                    def run(p,offset):
+                        with core.solve(p,old+offset*np.asarray(cap),source,
+                                        {key:v+offset for key,v in wall.items()}) as r:
+                            self.check_result(r,geo,old+offset*np.asarray(cap),cap,source,DT)
+                            np.testing.assert_allclose(r.linear_T,np.array(end,float)+offset,rtol=0,atol=1e-12)
+                            self.assertLessEqual(max(abs(r.F-flux)/area/DT),1e-12)
+                            return r.F.tobytes(),r.linear_T.tobytes()
+                    with core.prepare(a,cap,DT,_kinds(wall)) as p:
+                        same = [run(p,i) for i in (0,1)]
+                    for i in (0,1):
+                        with core.prepare(a,cap,DT,_kinds(wall)) as fresh:
+                            self.assertEqual(run(fresh,i),same[i])
+                self.assertEqual(budget.reserved_bytes,entry)
+
+    def test_split_shell(self):
+        budget = WorkBudget(2<<30)
+        cells,faces,compact,_ = shell._geometry(shell._fixture(4,True,budget),Q(25),budget)
+        shell._polynomials(cells,faces)
+        shell._radial_cells(cells,faces)
+        cap = np.array([float(shell._decode(c['volume_m3'])) for c in cells])
+        area = np.array([f['area'] for f in faces.values()])
+        zero = np.zeros(len(cap))
+        refs = {name:shell._radial_reference(cells,faces,name,DT) for name in ('steady','mode')}
+        native = MH.MimeticGeometry(compact.legacy_record().value,budget=budget)
+        for geo in (compact,native):
+            with core.assemble(geo,1.,budget=budget) as a:
+                exposed = [k for k,f in faces.items() if f['second'] is None]
+                with core.prepare(a,cap,DT,_kinds(exposed)) as p:
+                    for field in ('affine','quadratic'):
+                        truth = np.array([float(c[field]) for c in cells])
+                        wall = {k:float(300+faces[k][field]) for k in exposed}
+                        q = np.array([float(f[field+'_power']) for f in faces.values()])/area
+                        with core.solve(p,truth*cap,zero,wall) as r:
+                            self.check_result(r,geo,truth*cap,cap,zero,DT)
+                            t_max = max(abs(r.linear_T-truth))
+                            q_max = max(abs(r.F/DT/area-q))
+                            with self.subTest(field=field,compact=geo is compact):
+                                self.assertLessEqual(t_max,1e-12)
+                                self.assertLessEqual(q_max,1e-12 if field=='affine' else 1e-9*max(abs(q)))
+                wall = {k:float(faces[k]['physical']) for k in exposed if faces[k]['role']!='symmetry'}
+                insulated = [j for j,f in enumerate(faces.values()) if f['role']=='symmetry']
+                with core.prepare(a,cap,DT,_kinds(wall)) as p:
+                    for name,(start,end,energy,_) in refs.items():
+                        initial = np.array(list(map(float,map(shell._mid,start))))
+                        old = initial*cap
+                        with core.solve(p,old,zero,wall) as r:
+                            self.check_result(r,geo,old,cap,zero,DT)
+                            self.assertTrue(insulated)
+                            self.assertTrue(np.all(r.F[insulated]==0.))
+                            self.physical(name,r,initial,end,energy,faces,area,cap)
+
+    def physical(self,name,r,initial,end,energy,faces,area,cap):
+        # A single coarse mesh cannot certify convergence. Include reference
+        # widths and report any group outside the physical target explicitly.
+        def interval(pair):
+            return float(shell._mid(pair)),float((pair[1]-pair[0])/2)
+        T,U = np.array(list(map(interval,end))).T
+        F,W = np.array([interval(energy[k]) for k in faces]).T
+        ref = F/(DT*area)
+        err = (abs(r.F-F)+W)/(DT*area)
+        roles = np.array([f['role'] for f in faces.values()])
+        groups = {'temperature':_rms(abs(r.linear_T-T)+U,cap)/np.ptp(initial)}
+        for key in ('interior','wall','inner','outer'):
+            take = roles==key if key!='wall' else roles!='interior'
+            lower = np.maximum(0.,abs(ref[take])-W[take]/(DT*area[take]))
+            groups[key] = _rms(err[take],area[take])/_rms(lower,area[take])
+        self.assertTrue(all(math.isfinite(v) for v in groups.values()))
+        print(name,'single mesh relative RMS including reference uncertainty',groups,
+              'outside 0.1%',[k for k,v in groups.items() if v>.001],
+              'peak density error',float(err.max()),flush=True)
+
+    def test_thin_cell_and_closed_source(self):
+        grid = _sheared_grid(1,Q(0),indexed=True)
+        cell = grid['cells'][0]
+        thin = Q(1,4096)
+        def compress(point):
+            point[2] = MH._enc(thin*MH._q(point[2]))
+        compress(cell['centroid_m'])
+        cell['volume_m3'] = MH._enc(thin)
+        for f in grid['faces']:
+            compress(f['centroid_m'])
+            for v in f['vertices_m']:
+                compress(v)
+            for axis in (0,1):
+                f['area_vector_m2'][axis] = MH._enc(thin*MH._q(f['area_vector_m2'][axis]))
+        budget = WorkBudget(1<<28)
+        geo = MH.MimeticGeometry(grid,budget=budget)
+        with core.assemble(geo,1.,budget=budget) as a:
+            self.assertTrue(a.cells[0].hp)
+            with core.prepare(a,[1.],.5,{}) as p:
+                with core.solve(p,[300.],[2.],{}) as r:
+                    self.assertTrue(np.all(r.F==0.))
+                    self.assertAlmostEqual(r.linear_T[0],301.,places=12)
+
+    def test_role_isolation_and_load_jump(self):
+        grid = _sheared_grid(4,indexed=True)
+        # One distinct planar face has no same-role wall neighbours.
+        grid['faces'][0].update(geometry_kind='cartesian',boundary_role='separate')
+        budget = WorkBudget(1<<30)
+        geo = MH.MimeticGeometry(grid,budget=budget)
+        with core.assemble(geo,1.,budget=budget) as a:
+            wall = {a.face_ids[j]:300. for j in a.walls}
+            with core.prepare(a,np.ones(len(a.cells)),DT,_kinds(wall)) as p:
+                v = p.stencils[0]
+                self.assertEqual(v.route,'fcell2')
+                self.assertTrue(np.all(v.ids>=len(a.first)))
+                self.assertFalse(any(0 in s.ids for j,s in p.stencils.items() if j and s))
+                old = np.full(len(a.cells),300.)
+                values = np.full(len(a.first),300.)
+                _,routes = core.closure.wall_modes(p,values,old,300.,None)
+                self.assertEqual(routes[0],'fcell2')
+                # Force a resolvable jump by perturbing one donor, outside the
+                # span of the fitted columns, without changing the geometry.
+                for route,threshold in (('fcell2',.05),('p2',.25)):
+                    for j,s in p.stencils.items():
+                        if not s or s.route!=route or s.detector is None:
+                            continue
+                        residual = np.eye(len(s.support))-s.detector.X@s.detector.A
+                        if abs(residual).max()>threshold:
+                            donor = s.support[np.unravel_index(abs(residual).argmax(),residual.shape)[1]]
+                            break
+                    else:
+                        self.fail('missing jump control '+route)
+                    data = np.full(len(a.first)+len(old),300.)
+                    data[donor] += 100.
+                    _,routes = core.closure.wall_modes(p,data[:len(a.first)],data[len(a.first):],300.,None)
+                    self.assertEqual(routes[j],'mean')
+
+    def test_leases_masks_and_refusals(self):
+        _,geo,cap,walls,budget = uniform._fixture(2,Q(1,4))
+        entry = budget.reserved_bytes
+        with core.assemble(geo,1.,budget=budget) as a:
+            charged = budget.reserved_bytes
+            self.assertGreater(charged,entry)
+            with patch.object(core,'splu',wraps=core.splu) as factor:
+                for dt,c,kinds in ((DT,cap,{}),(DT,cap,_kinds(walls)),(2*DT,cap,{}),
+                                   (DT,np.asarray(cap)*2,{})):
+                    with core.prepare(a,c,dt,kinds) as p:
+                        self.assertGreater(budget.reserved_bytes,charged)
+                self.assertEqual(factor.call_count,4)
+            self.assertEqual(budget.reserved_bytes,charged)
+            with core.prepare(a,cap,DT,{}) as p:
+                before = budget.reserved_bytes
+                def refuse(kind,**kw):
+                    try:
+                        with core.solve(p,np.arange(len(cap),dtype=float),np.zeros(len(cap)),{},**kw):
+                            self.fail('expected refusal')
+                    except kind as exc:
+                        _drop_preserved_workspaces(exc)
+                    self.assertEqual(budget.reserved_bytes,before)
+                polls = iter((False,True))
+                refuse(CancelledError,cancel=lambda:next(polls,True))
+                with patch.object(core,'_local',side_effect=lambda b,r:np.zeros_like(r)):
+                    # Exercise the actual DD refusal apart from the initial Schur solve.
+                    block = p.top.blocks[0]
+                    job = core.NS(off=np.ones(len(cap)))
+                    with self.assertRaisesRegex(core.Refused,'local_dd_bw'):
+                        core.local_recover(block,core.projected64(block.K),np.zeros((len(block.E),2)),job,0,None)
+        self.assertEqual(budget.reserved_bytes,entry)
+        small = WorkBudget(1)
+        with self.assertRaises(MemoryLimitError):
+            with core.assemble(geo,1.,budget=small):
+                self.fail('unexpected admission')
+        self.assertEqual(small.reserved_bytes,0)
+        del geo,a,p,factor,block
+        gc.collect()
+        self.assertEqual(budget.reserved_bytes,0)
