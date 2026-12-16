@@ -280,7 +280,7 @@
       "id": "atlas.heat.inward-finish",
       "module": "tectonics/tests/integration/test_heat_inward_finish.py",
       "entry_point": "InwardFinish",
-      "purpose": "Exercise passthrough, inward adjustment, exact projection, ties, refusal and owner release.",
+      "purpose": "Exercise passthrough, inward adjustment, exact projection, ties, refusal and owner release. Cover both wall endpoints and singleton boxes from 1 to 100000 K at several capacities. Reject fixed steering error beyond the original active endpoint tolerance before issue.",
       "process": "Heat issue unit tests",
       "owner": "Atlas tectonics",
       "consumers": ["Composed heat", "Checkpoint reader"],
@@ -289,7 +289,7 @@
       "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
       "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
       "on_failure": "Fail the issue test.",
-      "affected_by": ["hho_k2_finish", "finish_issue_owned", "native_projection", "checkpoint_consumer"],
+      "affected_by": ["hho_k2_finish", "finish_issue_owned", "native_projection", "checkpoint_consumer", "public_float.enclosed"],
       "evidence": ["tectonics/tests/integration/test_heat_inward_finish.py"]
     },
     {
@@ -328,7 +328,7 @@
       "id": "atlas.heat.delivered-accuracy",
       "module": "tectonics/tests/integration/test_heat_accuracy.py",
       "entry_point": "measurements, cosine_convergence_study and HeatAccuracyTests",
-      "purpose": "Compare delivered cell temperatures and oriented integrated face transfers against analytic fields. Check the solver record and JSON report against the interval target, separately from reference uncertainty. Exercise sign, owner order, ID, boundary exclusion and class controls. Compare unfitted cosine fields with finite-step predictions and suppress invalid refinement ratios.",
+      "purpose": "Compare delivered cell temperatures and oriented integrated face transfers against analytic fields. Check the solver record and JSON report against the interval target, separately from reference uncertainty. Exercise sign, owner order, ID, boundary exclusion and class controls. Compare unfitted cosine fields with finite-step predictions and suppress invalid refinement ratios. Require the insulated 300 K hot corner to issue via issued_F with active bounds, decay, exact and public containment and full budget release.",
       "process": "Offline heat comparison",
       "owner": "Atlas tectonics",
       "consumers": ["Heat accuracy reviewers"],

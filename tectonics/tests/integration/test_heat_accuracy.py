@@ -48,7 +48,7 @@ def _step(fixture, old, dt):
                                 conductivity=1., absolute_residual_target=heat_interval_spec.TARGET,
                                 budget=budget) as owner:
         result, info = owner.value
-        return result.record(), _flags(info)
+        return result.record(), info
 
 
 def _reference(grid, n, shear, horizon):
@@ -184,7 +184,7 @@ def _measure(fixture, reference, horizon, steps, *, study=False):
     flags = []
     for _ in range(steps):
         record, observed = _step(fixture, old, horizon/steps)
-        flags.append(observed)
+        flags.append(_flags(observed))
         _add_transfers(total, faces, record)
         old = record['enthalpy_j']
     temperatures = record['temperature_k']
@@ -381,6 +381,20 @@ class HeatAccuracyTests(unittest.TestCase):
         del fixture
         self.assertEqual(budget.reserved_bytes, 0)
 
+    def test_hot_corner_issues_at_300_k(self):
+        fixture = _fixture(2, Q(0))
+        budget = fixture[-1]
+        entry = budget.reserved_bytes
+        record, info = _step(fixture, [50.]+[37.5]*7, 2.**-12)
+        self.assertEqual((info['route'], info['arm']), ('direct_hho_k2', 'issued_F'))
+        self.assertGreater(info['edited_faces'], 0)
+        self.assertTrue(info['issued_1A'] and info['active_ok'])
+        self.assertEqual(info['decay'], [True]*3)
+        self.assertTrue(record['exact_bounds_pass'] and record['projected_public_bounds_pass'])
+        self.assertEqual(budget.reserved_bytes, entry)
+        del fixture
+        self.assertEqual(budget.reserved_bytes, 0)
+
     def test_temperature_wall_low_refusal_stops_before_issue(self):
         from atlas_tectonics._private.integration.heat import finish_issue_owned
         fixture = _fixture(2, Q(1, 4))
@@ -411,7 +425,8 @@ class HeatAccuracyTests(unittest.TestCase):
         grid, _, capacity, _, _ = fixture
         ref = _reference(grid, 2, shear, dt)
         initial, _, faces, _ = ref
-        record, flags = _step(fixture, [float(t)/8 for t in initial], dt)
+        record, info = _step(fixture, [float(t)/8 for t in initial], dt)
+        flags = _flags(info)
         self.assertEqual(_q(record['independently_supplied_absolute_residual_target']),
                          Q(heat_interval_spec.TARGET))
         total = dict.fromkeys(faces, Q(0))

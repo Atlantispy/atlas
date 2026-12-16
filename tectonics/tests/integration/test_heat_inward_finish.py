@@ -11,7 +11,7 @@ from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError, _drop_p
 from atlas_tectonics._private.integration.heat import (
     checkpoint_consumer as reader, finish_issue_owned, gmp_resources,
     heat_interval_spec, hho_k2_finish as inward, low_geometry_kernel,
-    meter_policy, native_projection)
+    meter_policy, native_projection, public_float)
 from atlas_tectonics.integration.heat.mimetic_heat import MimeticGeometry
 from .test_mpq_hot_paths import _sheared_grid
 
@@ -45,7 +45,55 @@ def _case(extra=0):
                 target=TARGET)
 
 
+def _wall_case(t, c, side):
+    # Unit wall conductance and duration. HIGH overshoots the fixed wall
+    # from below (+1), above (-1) or the same temperature (0).
+    old = [c*(t-side/8)]
+    return dict(old=old, capacity=[c], dt=1., source=[0.],
+                normalized_boundary={'a': ('temperature', t)},
+                low_energy=old, low_T=[old[0]/c], low_faces=[(0, None, 0)],
+                low_conductances=[1.], high_F=[-(side or -1)*c/4],
+                face_ids=['a'], target=TARGET)
+
+
 class InwardFinish(unittest.TestCase):
+    def test_inward_at_wall_endpoints(self):
+        budget = WorkBudget(1 << 30)
+        for t in (1., 64., 300., 1e5):
+            for c in (1., .3, 1.3):
+                for side in (-1, 1, 0):
+                    with self.subTest(t=t, c=c, side=side):
+                        args = _wall_case(t, c, side)
+                        owner, info = inward.finish(**args, budget=budget)
+                        with owner:
+                            self.assertEqual(info['active'], 1)
+                            self.assertTrue(info['issued_1A'] and info['active_ok'])
+                            record = owner.value.record()
+                            self.assertTrue(record['exact_bounds_pass'] and record['projected_public_bounds_pass'])
+                            lo, hi = sorted((Q(args['old'][0]), Q(c)*Q(t)))
+                            self.assertTrue(public_float.enclosed(record['temperature_k'][0], Q(c), lo, hi))
+                        self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_fixed_inward_error_cannot_issue(self):
+        budget = WorkBudget(1 << 30)
+
+        def stalled(op, on, rhs):
+            # The one active diagonal is 1. Leave a fixed inward error
+            # inside the loaded hull but beyond the ideal endpoint tolerance.
+            return {0: rhs[0]+5*inward.EPS}
+
+        with patch.object(inward._Laplacian, 'solve', stalled), \
+                patch.object(finish_issue_owned, 'issue', side_effect=AssertionError) as issue:
+            try:
+                inward.finish(**_wall_case(300., 1., -1), budget=budget)
+            except inward.Refused as error:
+                self.assertEqual(str(error), 'no admissible inward issue')
+                _drop_preserved_workspaces(error)
+            else:
+                self.fail('issued a stalled correction')
+            issue.assert_not_called()
+        self.assertEqual(budget.reserved_bytes, 0)
+
     def test_signed_passthrough_and_consumer(self):
         budget = WorkBudget(2 << 30)
         grid = _sheared_grid(indexed=True)

@@ -478,7 +478,7 @@ class _Finish:
             for i, side in sides.items():
                 l, h = self.box[i]
                 bound = l if side < 0 else h
-                targets[i] = bound-side*min(Q(ulp(float(bound))), (h-l)/2)
+                targets[i] = bound-side*min(Q(ulp(float(bound))), (h-l)/2, self.cap[i]*EPS/2)
             target_T = np.where(active > 0, self.hi, self.lo)
             energy = self.stock
             psi = {}
