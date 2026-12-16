@@ -207,7 +207,19 @@ own cells, so a thin background sliver closes against its geometry.
 The initial differential partition groups funded patches and components by
 face while keeping their declared traversal order.
 
-Both initial and moving partitions visit every Cartesian grid box in order.
+Both initial and moving partitions process boxes in grid order. On ordered
+axes the squared distance to the origin separates into three terms in the
+common orthonormal frame. The walk adds the exact minima and maxima for
+each axis interval. An interval crossing zero contributes a minimum of zero.
+The walk skips ordinary boxes outside all radial layers, including boxes
+that only touch a layer. A box crossing several layers is visited once.
+Irregular axes retain the full walk.
+
+The proof that a carried chart is empty visits possible parent boxes first,
+then the remaining candidates in grid order. It builds boxes on demand.
+The cone proof can reuse the same voxel's axes and vertices across charts
+within this grid. Its memory still depends on the number of entries admitted.
+
 Before the walk, the grid lines and native cell bounds identify which boxes
 can touch a native face. The walk keeps neighbour details for those contacts
 and records each native box's owner. It can discard each temporary box after

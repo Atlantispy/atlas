@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev345 - 2026-12-16
+
+### Tectonics
+
+- Skip grid boxes outside all radial layers during partition assembly. Stream the empty-chart proof in its original order and retain native contacts and excluded subface identities.
+
 ## 0.1.0.dev344 - 2026-12-16
 
 ### Tectonics

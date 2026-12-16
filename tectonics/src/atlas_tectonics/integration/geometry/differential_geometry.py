@@ -17,9 +17,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 from atlas_shared.errors import AtlasError
 from atlas_shared.exact.accounting import work_bytes as _wp23_work_bytes
 from atlas_shared.exact.exact_arithmetic import reduced_fraction as _wp23_fraction
+from atlas_shared.execution.budgets import _workspace
 from atlas_shared.execution.memo import BoundedLRUMemo
 from atlas_shared.formulas import counting as _counting
 from atlas_shared.formulas import geometry_pose as _geometry_pose
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from atlas_shared.execution.profiling import inclusive_timing
 from fractions import Fraction as Q
@@ -34,7 +36,7 @@ from typing import Any, cast
 from atlas_tectonics._exact_runtime import selected as _exact_backend
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
 from atlas_tectonics._private.integration.geometry import live_finite_patch as LIVE_FINITE
-from itertools import chain, product
+from itertools import chain, pairwise, product
 from contextlib import ExitStack, closing, nullcontext
 
 import numpy as np
@@ -3119,14 +3121,19 @@ def prepare_differential_partition(funding, sphere, geometry, collar, *,
         endpoint_checkpoints=endpoint_checkpoints)
 
 
-def _native_neighbours(native, lines, shape, arena):
-    """Candidate face neighbours only. The ordered walk still owns overlap and boundary errors."""
-    def runs(cell, axis):
-        # Use the same exact bounds as CartesianCell, including separated index runs.
-        start = None
+def _cell_axis_spans(cell, lines, shape, ordered):
+    def runs(axis):
         line = lines[axis]
+        lo, hi = cell.lower_m[axis], cell.upper_m[axis]
+        if ordered:
+            start, stop = bisect_left(line, lo), bisect_right(line, hi)-1
+            if start < stop:
+                yield range(start, stop)
+            return
+        # Irregular grids can have several separated runs on one axis.
+        start = None
         for i in range(shape[axis]):
-            if cell.lower_m[axis] <= line[i] and line[i+1] <= cell.upper_m[axis]:
+            if lo <= line[i] and line[i+1] <= hi:
                 if start is None:
                     start = i
             elif start is not None:
@@ -3135,20 +3142,202 @@ def _native_neighbours(native, lines, shape, arena):
         if start is not None:
             yield range(start, shape[axis])
 
+    return product(*(runs(k) for k in range(3)))
+
+
+def _native_neighbours(bricks, shape, arena):
+    """Candidate face neighbours only. The ordered walk owns overlap errors."""
     needed = set()
-    with arena.resource.reserve(4096+256*sum(shape), category='partition-axis-runs'):
-        for cell in native:
-            for brick in product(*(runs(cell, k) for k in range(3))):
-                for axis, span in enumerate(brick):
-                    for i in (span.start-1, span.stop):
-                        if 0 <= i < shape[axis]:
-                            face = list(brick)
-                            face[axis] = (i,)
-                            for at in product(*face):
-                                if at not in needed:
-                                    arena._retain(320, 'partition-neighbours')
-                                    needed.add(at)
+    for _, brick in bricks:
+        for axis, span in enumerate(brick):
+            for i in (span.start-1, span.stop):
+                if 0 <= i < shape[axis]:
+                    face = list(brick)
+                    face[axis] = (i,)
+                    for at in product(*face):
+                        if at not in needed:
+                            arena._retain(320, 'partition-neighbours')
+                            needed.add(at)
     return needed
+
+
+def _grid_translation(origin, basis):
+    return tuple(sum(basis[k][j]*origin[k] for k in range(3)) for j in range(3))
+
+
+class _RadialGrid:
+    """Separate CartesianCell._radial_bounds on a common orthonormal frame."""
+    def __init__(self, lines, origin, basis, arena, translation=None):
+        self.lines, self.origin, self.basis = lines, origin, basis
+        self.budget = arena.resource
+        self.shape = tuple(len(line)-1 for line in lines)
+        self.ordered = all(x <= y for line in lines for x, y in pairwise(line))
+        if not self.ordered:
+            return
+        # Shifted coordinates and squares, two references per interval, row scratch.
+        width = sum(map(V._bits, origin)) + sum(V._bits(q) for row in basis for q in row)
+        size = sum(512+4*(width+V._bits(q)) for line in lines for q in line)
+        arena.stack.enter_context(_workspace(self.budget, 16384+size, 'partition-radial-axes'))
+        if translation is None:
+            translation = _grid_translation(origin, basis)
+        self.axes = []
+        for line, offset in zip(lines, translation, strict=True):
+            shifted = [x+offset for x in line]
+            squares = [x*x for x in shifted]
+            low = [Q(0) if shifted[i] <= 0 <= shifted[i+1] else min(a, b)
+                   for i, (a, b) in enumerate(pairwise(squares))]
+            high = list(map(max, squares, squares[1:]))
+            self.axes.append((low, high))
+        # Reverse the negative half for bisect. The one sign-crossing interval
+        # can span an entire shell even when neither endpoint lies inside it.
+        p = bisect_left(shifted, 0)
+        split = max(0, p-1)
+        self.segments = [(low[:split][::-1], high[:split][::-1], split, True),
+                         (low[split:p], high[split:p], split, False),
+                         (low[p:], high[p:], p, False)]
+        self.max_z = max(high)
+        self.max_yz = max(self.axes[1][1])+self.max_z
+
+    def box(self, at):
+        return V.CartesianCell(tuple(line[i] for line, i in zip(self.lines, at, strict=True)),
+                               tuple(line[i+1] for line, i in zip(self.lines, at, strict=True)),
+                               self.origin, self.basis, budget=self.budget)
+
+    def bounds(self, at):
+        (x, xmax), (y, ymax), (z, zmax) = self.axes
+        i, j, k = at
+        return x[i]+y[j]+z[k], xmax[i]+ymax[j]+zmax[k]
+
+    def rows(self, bands, bricks=()):
+        """Ascending (i,j) rows. Shell ranges can overlap across distinct bands."""
+        (x, xmax), (y, ymax), _ = self.axes
+        for i in range(self.shape[0]):
+            active = [(owner, r) for owner, r in bricks if i in r[0]]
+            far = xmax[i]+self.max_yz
+            possible = [(lo, hi) for lo, hi in bands if x[i] < hi and far > lo]
+            if not active and not possible:
+                continue
+            for j in range(self.shape[1]):
+                fixed = [(owner, r[2]) for owner, r in active if j in r[1]]
+                low, high = x[i]+y[j], xmax[i]+ymax[j]
+                spans = []
+                far = high+self.max_z
+                for lo, hi in possible:
+                    if low >= hi or far <= lo:
+                        continue
+                    lower, upper = lo-high, hi-low
+                    for mins, maxes, start, reverse in self.segments:
+                        a, b = bisect_right(maxes, lower), bisect_left(mins, upper)
+                        if a < b:
+                            spans.append(range(start-b, start-a) if reverse else range(start+a, start+b))
+                if fixed or spans:
+                    yield i, j, spans, fixed, low, high
+
+
+def _row_visits(spans, fixed, needed):
+    """Sweep half-open ranges. Count overlapping shells, visit each index once."""
+    events = []
+    for owner, span in chain(fixed, ((None, span) for span in spans)):
+        events.append((span.start, owner, 1))
+        events.append((span.stop, owner, -1))
+    active = set()
+    shells = excluded = left = 0
+    for right, owner, delta in sorted(events, key=lambda event: event[0]):
+        if left < right:
+            if active:
+                if len(active) > 1:
+                    raise V.VolumeError('native full cells overlap in partition')
+                ordinal = next(iter(active))
+                for k in range(left, right):
+                    yield k, ordinal
+            elif excluded:
+                for n in range(bisect_left(needed, left), bisect_left(needed, right)):
+                    yield needed[n], -1
+            elif shells:
+                for k in range(left, right):
+                    yield k, None
+        if owner is None:
+            shells += delta
+        elif owner < 0:
+            excluded += delta
+        elif delta > 0:
+            active.add(owner)
+        else:
+            active.remove(owner)
+        left = right
+
+
+def _partition_walk(grid, native, excluded, regions, arena):
+    """Return the contact neighbourhood and a lazy stream in original product order."""
+    shape = grid.shape
+    def bricks(cells):
+        for ordinal, cell in enumerate(cells):
+            for brick in _cell_axis_spans(cell, grid.lines, shape, grid.ordered):
+                yield ordinal, brick
+
+    def irregular():
+        for at in product(*(range(n) for n in shape)):
+            box = grid.box(at)
+
+            def contains(c, box=box):
+                return all(c.lower_m[k] <= box.lower_m[k] and box.upper_m[k] <= c.upper_m[k] for k in range(3))
+
+            matches = [j for j, c in enumerate(native) if contains(c)]
+            if matches:
+                if len(matches) != 1:
+                    raise V.VolumeError('native full cells overlap in partition')
+                yield at, matches[0], None, None
+            elif any(map(contains, excluded)):
+                if at in needed:
+                    yield at, -1, box, None
+            else:
+                yield at, None, box, box._radial_bounds()
+
+    if not grid.ordered:
+        with arena.resource.reserve(4096+256*sum(shape), category='partition-axis-runs'):
+            needed = _native_neighbours(bricks(native), shape, arena)
+        return needed, irregular()
+
+    size = 8192+256*sum(shape)+2048*(len(native)+len(excluded)+len(regions))
+    scratch = arena.stack.enter_context(_workspace(arena.resource, size, 'partition-axis-runs'))
+    fixed = list(bricks(native))
+    needed = _native_neighbours(fixed, shape, arena)
+    by_row = {}
+    if excluded:
+        fixed.extend((-1, r) for _, r in bricks(excluded))
+        scratch.enter_context(arena.resource.reserve(512*len(needed), category='partition-contact-rows'))
+        for i, j, k in needed:
+            by_row.setdefault((i, j), []).append(k)
+        for row in by_row.values():
+            row.sort()
+
+    bands = []
+    seen = set()
+    for _, layer, _, squares, _, _ in regions:
+        if id(squares) in seen:
+            continue
+        seen.add(id(squares))
+        _layer_square(layer, 1, arena, squares, category='differential-layer-squares')
+        _layer_square(layer, 0, arena, squares, category='differential-layer-squares')
+        if None in squares:
+            # Never extend the lifetime of an unbooked exact boundary.
+            return needed, irregular()
+        bands.append((squares[0], squares[1]))
+    merged = []
+    for lo, hi in sorted(bands):
+        if merged and lo < merged[-1][1]:
+            merged[-1] = merged[-1][0], max(hi, merged[-1][1])
+        else:
+            merged.append((lo, hi))
+
+    def ordered():
+        z, z_max = grid.axes[2]
+        for i, j, spans, occupied, low, high in grid.rows(merged, fixed):
+            for k, owner in _row_visits(spans, occupied, by_row.get((i, j), ())):
+                at = i, j, k
+                box = grid.box(at) if owner is None or owner < 0 else None
+                yield at, owner, box, (low+z[k], high+z_max[k]) if owner is None else None
+    return needed, ordered()
 
 
 @inclusive_timing('_assemble_partition')
@@ -3352,24 +3541,18 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                          if psup_log is not None else (None,) * len(prepared_regions))
         stream_counter = _counting.PairQueryCounter(contiguous=True)
         plane_count = sum(len(planes) for groups in owner_planes.values() for planes in groups)
-        needed = _native_neighbours(native, lines, shape, arena)
-        for at in product(*(range(n) for n in shape)):
-            box = V.CartesianCell(tuple(lines[j][at[j]] for j in range(3)),
-                tuple(lines[j][at[j]+1] for j in range(3)), origin, basis, budget=budget)
-            matches = [j for j, c in enumerate(native) if all(c.lower_m[k] <= box.lower_m[k] and
-                       box.upper_m[k] <= c.upper_m[k] for k in range(3))]
-            if matches:
-                if len(matches) != 1:
-                    raise V.VolumeError('native full cells overlap in partition')
-                arena._retain(320, 'partition-native-index')
-                native_voxels[at] = matches[0]
-                continue
-            if any(all(c.lower_m[k] <= box.lower_m[k] and box.upper_m[k] <= c.upper_m[k] for k in range(3)) for c in excluded):
-                if at in needed:
+        grid = _RadialGrid(lines, origin, basis, arena)
+        needed, walk = _partition_walk(grid, native, excluded, prepared_regions, arena)
+        for at, owner, box, radial in walk:
+            if owner is not None:
+                if owner < 0:
                     body._retain(448, 'partition-excluded-id')
                     excluded_cell_ids[at] = box.cell_id
+                else:
+                    arena._retain(320, 'partition-native-index')
+                    native_voxels[at] = owner
                 continue
-            radial_min, radial_max = box._radial_bounds()
+            radial_min, radial_max = radial
             vertices = box._vertices()
             absolute = sum(max(abs(p[j]) for p in vertices) for j in range(3))
             arena.work((16+8*len(vertices))*plane_count)
@@ -3381,18 +3564,13 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
             pending_supports = []
             for (region, layer, cone, squares, normals, cone_cache), wholes, rhash in zip(
                     prepared_regions, region_whole, region_hashes, strict=True):
-                # Preserve the short circuit, including the first bottom-radius admission.
-                top2, bottom2 = squares
+                bottom2, top2 = squares
                 if top2 is None:
-                    top2 = layer.top_radius_m**2
-                    if _optional_keep(arena, V._keep_bytes((top2,), 1), 'differential-layer-squares'):
-                        squares[0] = top2
+                    top2 = _layer_square(layer, 1, arena, squares, category='differential-layer-squares')
                 if radial_min >= top2:
                     continue
                 if bottom2 is None:
-                    bottom2 = layer.bottom_radius_m**2
-                    if _optional_keep(arena, V._keep_bytes((bottom2,), 1), 'differential-layer-squares'):
-                        squares[1] = bottom2
+                    bottom2 = _layer_square(layer, 0, arena, squares, category='differential-layer-squares')
                 if radial_max <= bottom2:
                     continue
                 # Convex linear predicates: an entire box outside one source
@@ -3559,7 +3737,37 @@ class _ChartDeclines:
         self.impossible_pair_families = 0
 
 
-def _growth_chart_empty(region, old_time, grid, arena, budget, *, _radial_cache=None, _bounds_memo=None):
+def _growth_voxels(grid, first, lower2, upper2):
+    """Test parents first, then every other possible voxel in numeric order."""
+    if not grid.ordered:
+        for priority in (True, False):
+            for at in product(*(range(n) for n in grid.shape)):
+                if (','.join(map(str, at)) in first) == priority:
+                    box = grid.box(at)
+                    low, high = box._radial_bounds()
+                    if low < upper2 and high > lower2:
+                        yield at, box, (low, high)
+        return
+    parents = sorted(tuple(map(int, key.split(','))) for key in first)
+    for at in parents:
+        low, high = grid.bounds(at)
+        if low < upper2 and high > lower2:
+            yield at, grid.box(at), (low, high)
+    index = 0
+    z, z_max = grid.axes[2]
+    for i, j, spans, _, low, high in grid.rows(((lower2, upper2),)):
+        for span in spans:
+            for k in span:
+                at = i, j, k
+                while index < len(parents) and parents[index] < at:
+                    index += 1
+                if index < len(parents) and parents[index] == at:
+                    index += 1
+                    continue
+                yield at, grid.box(at), (low+z[k], high+z_max[k])
+
+
+def _growth_chart_empty(region, old_time, grid, arena, budget, *, _bounds_memo):
     """Exact proof that a carried chart's cone has zero volume at the parent end instant.
 
     Returns the certificate name or None. See the growth_successor transform docstring.
@@ -3588,35 +3796,22 @@ def _growth_chart_empty(region, old_time, grid, arena, budget, *, _radial_cache=
     lower2, upper2 = layer.bottom_radius_m**2, layer.top_radius_m**2
     # Voxels holding parent pieces first: a positive chart fails fast there.
     first = region.get('parent_cells', {})
-    parents, rest = [], []
-    for item in grid:  # product already visits numeric indices in lexicographic order
-        (parents if item[2] in first else rest).append(item)
-    for at, box, _ in chain(parents, rest):
-        if _radial_cache is None:
-            radial = box._radial_bounds()
-        else:
-            radial = _radial_cache.get(at)
-            if radial is None:
-                radial = box._radial_bounds()
-                if len(_radial_cache) < 4096:
-                    _radial_cache[at] = radial
-        low, high = radial
-        if low >= upper2 or high <= lower2:
-            continue
-        zero = False
-        for level in (0, 16, 32):
-            detail = {}
-            bounds, _, _, _ = _component_volume_certificate(layer, box, literals, inner, old_time, level,
-                                                            arena, detail=detail, _radial=radial,
-                                                            _bounds_memo=_bounds_memo, _cone_query=declines,
-                                                            _layer_squares=(lower2, upper2))
-            if bounds[1] == 0:
-                zero = True
-                break
-            if not detail.get('angular_inner_empty'):
-                break
-        if not zero:
-            return None
+    with _workspace(budget, 4096+256*len(first), 'growth-parent-order'):
+        for _, box, radial in _growth_voxels(grid, first, lower2, upper2):
+            zero = False
+            for level in (0, 16, 32):
+                detail = {}
+                bounds, _, _, _ = _component_volume_certificate(layer, box, literals, inner, old_time, level,
+                                                                arena, detail=detail, _radial=radial,
+                                                                _bounds_memo=_bounds_memo, _cone_query=declines,
+                                                                _layer_squares=(lower2, upper2))
+                if bounds[1] == 0:
+                    zero = True
+                    break
+                if not detail.get('angular_inner_empty'):
+                    break
+            if not zero:
+                return None
     return 'C5-every-voxel-instant-zero'
 
 
@@ -3629,25 +3824,34 @@ def _growth_drop_empty_charts(regions, step, old_time, grid_lines, collar, budge
     origin, basis = base.origin_m, base.basis
     lines = tuple(tuple(map(W._decode, axis)) for axis in grid_lines)
     radius = W._decode(step['radius_m'])
-    translation = tuple(sum(basis[k][j]*origin[k] for k in range(3)) for j in range(3))
-    if any(line[0] > -radius-t or line[-1] < radius-t for line, t in zip(lines, translation)):
+    translation = _grid_translation(origin, basis)
+    if any(line[0] > -radius-t or line[-1] < radius-t for line, t in zip(lines, translation, strict=True)):
         return regions, None   # coverage not proved here: drop nothing/order later
-    grid = [(at, V.CartesianCell(tuple(lines[j][at[j]] for j in range(3)),
-                                 tuple(lines[j][at[j]+1] for j in range(3)), origin, basis, budget=budget),
-             ','.join(map(str, at))) for at in product(*(range(len(a)-1) for a in lines))]
     kept = {}
     prefixes = []
-    radial_cache = {}
     with B._Arena(budget) as arena:
         from atlas_tectonics.integration.geometry.cone_zero import BoundsMemo
-        bounds_memo = BoundsMemo(arena)   # charts share literal triples and the voxels one basis
+
+        class GrowthMemo(BoundsMemo):
+            # One immutable grid. A new temporary box for a later chart must
+            # reuse the same funded axes without retaining the CartesianCell.
+            def _cell_entry(self, cell):
+                return self.cells.get((cell.lower_m, cell.upper_m))
+
+            def keep_axes(self, cell, axes, vertices):
+                super().keep_axes(cell, axes, vertices)
+                if self.cells.pop(id(cell), None) is not None:
+                    key = cell.lower_m, cell.upper_m
+                    self.cells[key] = key, axes, vertices
+
+        grid = _RadialGrid(lines, origin, basis, arena, translation)
+        bounds_memo = GrowthMemo(arena)
         ordered = [(_owned_order_key(region, lambda row: _region_order_key(
             row, step, None, (lines, origin, basis)), budget), key, region) for key, region in regions.items()]
         ordered.sort(key=lambda item: item[0].value, reverse=True)
         while ordered:
             _key_owner, key, region = ordered.pop()
-            if _growth_chart_empty(region, old_time, grid, arena, budget,
-                                   _radial_cache=radial_cache, _bounds_memo=bounds_memo) is None:
+            if _growth_chart_empty(region, old_time, grid, arena, budget, _bounds_memo=bounds_memo) is None:
                 kept[key] = region
                 # Retain only the paid layer/class prefix; release the full key.
                 prefixes.append(_owned_order_key(region['radial_layer'],
@@ -6026,11 +6230,11 @@ def _component_interior_cube(layer, cell, literals, posed, mask, arena, centre):
             radius = margin = squared = absolute = slack = coefficient = volume = upper = dyadic = None
 
 
-def _layer_square(layer, index, arena, layer_squares=None):
+def _layer_square(layer, index, arena, layer_squares=None, *, category='component-volume-layer-squares'):
     if layer_squares is not None and layer_squares[index] is not None:
         return layer_squares[index]
     value = (layer.bottom_radius_m if index == 0 else layer.top_radius_m)**2
-    if type(layer_squares) is list and _optional_keep(arena, V._keep_bytes((value,), 1), 'component-volume-layer-squares'):
+    if type(layer_squares) is list and _optional_keep(arena, V._keep_bytes((value,), 1), category):
         layer_squares[index] = value
     return value
 
