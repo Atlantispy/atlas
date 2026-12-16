@@ -1859,7 +1859,18 @@ keep the issued cell and face order.
    cells to reduce the number of modes crossing the split while maintaining
    balance. It numbers faces within the two regions before those between them.
    Each face retains all six modes, including when several faces join the same
-   cell pair. SuperLU uses this column order and can still pivot rows.
+   cell pair. The regional solver groups all faces shared by a pair. It
+   estimates which modes are easy to excite by letting the other interior
+   faces respond freely. A generalised eigenproblem selects those modes
+   for the coarse system, keeping at least one per pair. A pair needing
+   more than twelve modes stops the solve.
+
+   Each GMRES iteration combines independent pair solves with a correction
+   from the coarse system. SuperLU factors that system once per prepared
+   operator. The iteration restarts every 40 steps. It checks the unscaled
+   face equations after each pass and uses the remaining residual for the
+   next pass. Failure to reach a backward error of at most `1e-11` within
+   four passes and 300 iterations in total stops that face solve.
    Refinement checks the recovered equations and paired fluxes. During local
    recovery, each unknown has a high word and a low correction. A compiled
    loop reads each matrix row once. It sums products and their rounding errors

@@ -293,6 +293,19 @@ class DirectHeat(unittest.TestCase):
                                    (DT,np.asarray(cap)*2,{})):
                     with core.prepare(a,c,dt,kinds) as p:
                         self.assertGreater(budget.reserved_bytes,charged)
+                        # Only the projected matrix is factored. Its columns use
+                        # the common sorted support of all modes of each pair.
+                        size = p.factors.offsets[-1]
+                        self.assertLess(size,p.top.n)
+                        self.assertEqual(factor.call_args.args[0].shape,(size,size))
+                        covered = np.concatenate([eg for eg,*_ in p.factors.blocks])
+                        np.testing.assert_array_equal(np.sort(covered),np.arange(p.top.n))
+                        for eg,_,_,_ in p.factors.blocks:
+                            rows = p.S.indices[p.S.indptr[eg[0]]:p.S.indptr[eg[0]+1]]
+                            self.assertTrue(np.all(np.diff(rows)>0))
+                            for col in eg[1:]:
+                                np.testing.assert_array_equal(
+                                    p.S.indices[p.S.indptr[col]:p.S.indptr[col+1]],rows)
                 self.assertEqual(factor.call_count,4)
             self.assertEqual(budget.reserved_bytes,charged)
             with budget.reserve(budget.max_bytes-charged):

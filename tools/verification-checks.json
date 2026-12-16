@@ -264,7 +264,7 @@
       "id": "atlas.heat.direct-operator",
       "module": "tectonics/tests/integration/test_heat_hho_k2_core.py",
       "entry_point": "DirectHeat",
-      "purpose": "Exercise degree-two local and global solves, deterministic interior face permutations across disconnected components and parallel faces, both words of a rounded matrix action, ordered overflow and NumPy exceptions, boundary recovery, signed first-owner transfers, masks and operator lifetime.",
+      "purpose": "Exercise degree-two local and global solves, exactly one pair per interior mode, shared sorted row support within each pair, one coarse factor per nonempty preparation, deterministic interior face permutations across disconnected components and parallel faces, both words of a rounded matrix action, ordered overflow and NumPy exceptions, boundary recovery, signed first-owner transfers, masks and operator lifetime.",
       "process": "Heat operator unit tests",
       "owner": "Atlas tectonics",
       "consumers": ["Composed heat", "Heat accuracy reviewers"],
@@ -273,7 +273,7 @@
       "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
       "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
       "on_failure": "Fail the operator test.",
-      "affected_by": ["hho_k2_closure", "hho_k2_solver", "hho_k2_order", "metric order and lifetime", "NumPy error handling", "Numba and llvmlite code generation"],
+      "affected_by": ["hho_k2_closure", "hho_k2_solver", "hho_k2_order", "metric order and lifetime", "SciPy eigenvectors, GMRES and sparse factors", "NumPy error handling", "Numba and llvmlite code generation"],
       "evidence": ["tectonics/tests/integration/test_heat_hho_k2_core.py"]
     },
     {
@@ -312,7 +312,7 @@
       "id": "atlas.heat.direct-step-meter",
       "module": "tectonics/tests/integration/test_heat_accuracy.py",
       "entry_point": "HeatAccuracyTests.test_direct_step_meters_high_and_inward_work",
-      "purpose": "Require exactly five active forward meter charges for index fill, zero fill, CSC conversion, direct factorisation and inward admission. Stop before numerical steering and check the caller balance and final release after unwind.",
+      "purpose": "Require six separate forward meter charges for index fill, zero fill, pair construction, CSC conversion, coarse factorisation and inward admission. Stop before numerical steering and check the caller balance and final release after unwind.",
       "process": "Composed heat unit tests",
       "owner": "Atlas tectonics",
       "consumers": ["Composed heat", "Heat resource qualification"],
@@ -320,8 +320,8 @@
       "classification_reason": "Small process-meter regression for direct heat. It does not measure full mesh memory requirements.",
       "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
       "execution": {"stages":["unit tests"],"trigger":"Integration test discovery when the runtime supports the process meter and the meter fits the fixture budget","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
-      "on_failure": "Fail the regression on a missing or mispriced burst or an unreleased reservation.",
-      "affected_by": ["forward_kernel.advance", "hho_k2_solver", "hho_k2_finish", "process_meter", "fixture topology"],
+      "on_failure": "Fail the regression on a nested, missing or mispriced burst or an unreleased reservation.",
+      "affected_by": ["forward_kernel.advance", "hho_k2_solver", "hho_k2_finish", "process_meter", "fixture topology", "pair basis and coarse sparsity"],
       "evidence": ["tectonics/tests/integration/test_heat_accuracy.py"]
     },
     {

@@ -1,4 +1,4 @@
-"""Private direct HHO heat operator. No stock limiting or native issuance here.
+"""Private two-level HHO heat operator. No stock limiting or native issuance here.
 
 Borrow results inside their scopes. Each prepared operator owns one mask,
 capacity vector and time step. A new load never changes its factors.
@@ -13,8 +13,8 @@ from types import SimpleNamespace as NS
 import gmpy2 as g
 import numpy as np
 from scipy import sparse
-from scipy.linalg import lu_factor, lu_solve
-from scipy.sparse.linalg import splu
+from scipy.linalg import cho_factor, cho_solve, eigh, lu_factor, lu_solve
+from scipy.sparse.linalg import LinearOperator, gmres, splu
 
 from atlas_shared.execution import process_meter as METER
 from atlas_shared.execution.budgets import MemoryLimitError, _workspace
@@ -24,6 +24,8 @@ from .hho_k2_order import region_order
 from .low_geometry_kernel import _check
 
 TOL = 1e-11
+_TAU = .20
+_K_MAX = 12
 SPLIT = 134217729.
 
 
@@ -366,16 +368,7 @@ def schur_back(S,x,b):
         sl = slice(j,j+512)
         den += abs(S[:,sl])@ax[sl]
     residual = b-S@x
-    return float(quotient(abs(residual).max(),den.max()))
-
-
-def scale(S,d):
-    # In place, B = D S D.
-    for j in range(0,len(d),512):
-        end = min(j+512,len(d))
-        sl = slice(S.indptr[j],S.indptr[end])
-        S.data[sl] *= d[S.indices[sl]]
-        S.data[sl] *= np.repeat(d[j:end],np.diff(S.indptr[j:end+1]))
+    return float(quotient(abs(residual).max(),den.max())),residual
 
 
 def _local(b,rhs):
@@ -390,10 +383,7 @@ def _operator(b):
     return A
 
 
-def _fill(top,cap,dt,stack,cancel,budget):
-    data = _array(stack,len(top.idx))
-    with METER.burst(budget,data.nbytes):
-        data.fill(0.)
+def _fill(top,cap,dt,data,cancel,acc):
     for i,b in enumerate(top.blocks):
         _check(cancel)
         b.cd = cap[i]/dt
@@ -413,6 +403,7 @@ def _fill(top,cap,dt,stack,cancel,budget):
         if err.max()>TOL:
             raise Refused(('unscaled local elimination',i,err.max()))
         S = A[l:,l:]-A[l:,:l]@X
+        _accumulate_pairs(acc,i,b,S,cancel)
         # Each cell contributes independently, including parallel faces.
         for pos,j in enumerate(b.faces):
             row = 6*j
@@ -422,28 +413,169 @@ def _fill(top,cap,dt,stack,cancel,budget):
     csr = sparse.csr_matrix((data,top.idx,top.ptr),shape=(top.n,top.n))
     # Each block row uses the sorted union of its neighbours' modes.
     csr.has_sorted_indices = csr.has_canonical_format = True
-    # Use identical sorted support for S and its scaled factor input.
-    values = _array(stack,len(data))
-    # The temporary CSC and its mapped values coexist until the copy completes.
-    with METER.burst(budget,20*len(top.idx)+4*top.n+4096):
-        csc = csr.tocsc()
-        values[:] = csc.data
-        del csc
-    S = sparse.csc_matrix((values,top.idx,top.ptr),shape=csr.shape)
-    S.has_sorted_indices = S.has_canonical_format = True
-    diag = S.diagonal()
-    if not (np.all(diag>0) and np.isfinite(S.data).all()):
+    diag = csr.diagonal()
+    if not (np.all(diag>0) and np.isfinite(data).all()):
         raise Refused('Schur diagonal or entries')
-    return S,1/np.sqrt(diag),data
+    return csr,1/np.sqrt(diag)
 
 
-def _direct(S,d,data):
-    data[:] = S.data
-    B = sparse.csc_matrix((data,S.indices,S.indptr),shape=S.shape,copy=False)
-    B.has_sorted_indices = B.has_canonical_format = True
-    scale(B,d)
-    return splu(B,permc_spec='NATURAL',diag_pivot_thresh=.001,
-                options=dict(SymmetricMode=True))
+def _csc(csr,budget):
+    # Symmetric support lets the CSC values replace the spent CSR values.
+    with METER.burst(budget,20*csr.nnz+4*csr.shape[0]+4096):
+        csc = csr.tocsc()
+        csr.data[:] = csc.data
+        del csc
+    S = sparse.csc_matrix((csr.data,csr.indices,csr.indptr),shape=csr.shape)
+    S.has_sorted_indices = S.has_canonical_format = True
+    return S
+
+
+def _accumulate_pairs(acc, i, b, S, cancel):
+    # Free the other incident faces before estimating soft modes on this pair.
+    sym = .5*(S+S.T)
+    inverse = acc.inverse
+    inverse[b.eg] = np.arange(len(b.eg))
+    for j in acc.incident[i]:
+        _check(cancel)
+        p = inverse[acc.groups[j]]
+        other = np.ones(len(b.eg), bool)
+        other[p] = False
+        pp = np.ix_(p,p)
+        acc.raw[j] += S[pp]
+        N = sym[pp]
+        if other.any():
+            oo = sym[np.ix_(other,other)]
+            op = sym[np.ix_(other,p)]
+            try:
+                X = cho_solve(cho_factor(oo),op)
+            except (ValueError,np.linalg.LinAlgError):
+                try:
+                    ff = lu_factor(oo)
+                    if np.any(ff[0].diagonal()==0):
+                        raise Refused(('singular complement', i, j))
+                    X = lu_solve(ff,op)
+                except (ValueError,np.linalg.LinAlgError) as err:
+                    raise Refused(('local complement', i, j)) from err
+            N -= op.T@X
+        acc.neumann[j] += N
+
+
+def _pair_modes(acc,d,cancel):
+    packed = []
+    for j,eg in enumerate(acc.groups):
+        _check(cancel)
+        scale = d[eg]
+        B,N = acc.raw[j],acc.neumann[j]
+        for matrix in (B,N):
+            matrix *= scale[:,None]
+            matrix *= scale[None,:]
+        # Symmetrise only for mode selection. The smoother uses the actual block.
+        try:
+            lam,V = eigh(.5*(N+N.T),.5*(B+B.T))
+        except (ValueError,np.linalg.LinAlgError) as err:
+            raise Refused(('coarse_geneo',j)) from err
+        acc.neumann[j] = None
+        if not np.isfinite(lam).all():
+            raise Refused(('spectrum',j))
+        k = max(1,int(np.searchsorted(lam,_TAU,side='right')))
+        if k>_K_MAX:
+            raise Refused(('coarse dimension',j,k))
+        P = V[:,:k].copy()
+        if not np.isfinite(P).all():
+            raise Refused(('basis',j))
+        lu,piv = lu_factor(B,overwrite_a=True)
+        if not np.isfinite(lu).all() or np.any(lu.diagonal()==0):
+            raise Refused(('pair_block',j))
+        packed.append((eg,lu,piv,P))
+    return packed
+
+
+def _coarse_matrix(S,d,packed,neighbours,offset,heights,nz,cancel):
+    # _topology gives every mode of a pair the same sorted union of both cells' modes.
+    data = np.empty(nz)
+    idx = np.empty(nz,np.int32)
+    ptr = np.zeros(offset[-1]+1,np.int32)
+    cursor = 0
+    for j,(eg,_,_,P) in enumerate(packed):
+        _check(cancel)
+        start,end = S.indptr[eg[0]:eg[0]+2]
+        rows = S.indices[start:end]
+        W = S.data[S.indptr[eg,None]+np.arange(len(rows))].T @ (d[eg,None]*P)
+        W *= d[rows,None]
+        height = heights[j]
+        k = P.shape[1]
+        stop = cursor+height*k
+        slab = data[cursor:stop].reshape(k,height).T
+        ids = idx[cursor:stop].reshape(k,height)
+        pos = 0
+        for q in neighbours[j]:
+            other,_,_,Q = packed[q]
+            sub = slice(pos,pos+Q.shape[1])
+            slab[sub] = Q.T @ W[np.searchsorted(rows,other)]
+            ids[:,sub] = np.arange(offset[q],offset[q+1])
+            pos += Q.shape[1]
+        ptr[offset[j]+1:offset[j+1]+1] = cursor+height*np.arange(1,k+1)
+        cursor = stop
+    return sparse.csc_matrix((data,idx,ptr),shape=(len(ptr)-1,)*2)
+
+
+def _factors(top,cap,dt,stack,cancel,budget):
+    data = _array(stack,len(top.idx))
+    with METER.burst(budget,data.nbytes):
+        data.fill(0.)
+    if not top.n:
+        csr,d = _fill(top,cap,dt,data,cancel,None)
+        return _csc(csr,budget),d,None
+    groups = [item[-1] for item in top.overlap]
+    n,m = top.n,len(groups)
+    size = 8*sum(len(g)**2 for g in groups)
+    retained = size+4*n+8*n*_K_MAX+2048*m+65536
+    stack.enter_context(budget.reserve(retained,category='heat-hho-twolevel-pairs'))
+    # Neumann blocks and the largest local complement or eigensolve.
+    width = max(len(b.eg) for b in top.blocks)
+    scratch = size+max(16<<20,64*width**2)+16*n+2048*m
+    with _workspace(budget,scratch,'heat-hho-pair-build'):
+        with METER.burst(budget,retained+scratch):
+            incident = [[] for b in top.blocks]
+            for j,(left,right,*_) in enumerate(top.overlap):
+                incident[left].append(j)
+                incident[right].append(j)
+            acc = NS(groups=groups,incident=incident,inverse=np.empty(n,np.int32),
+                     raw=[np.zeros((len(g),len(g)),order='F') for g in groups],
+                     neumann=[np.zeros((len(g),len(g))) for g in groups])
+            csr,d = _fill(top,cap,dt,data,cancel,acc)
+            packed = _pair_modes(acc,d,cancel)
+            del acc
+        S = _csc(csr,budget)
+        del csr
+        offsets = [0]
+        neighbours = []
+        for (left,right,*_),(_,_,_,P) in zip(top.overlap,packed,strict=True):
+            offsets.append(offsets[-1]+P.shape[1])
+            neighbours.append(sorted(set(incident[left]).union(incident[right])))
+        nc = offsets[-1]
+        heights = [sum(packed[q][3].shape[1] for q in links) for links in neighbours]
+        nz = sum(height*block[3].shape[1] for height,block in zip(heights,packed,strict=True))
+        # Each pair has at most as many modes as fine unknowns. The coarse
+        # pattern is bounded by the fine one admitted in _topology.
+        amount = 96*nz+1024*nc
+        stack.enter_context(budget.reserve(amount,category='heat-hho-twolevel-coarse'))
+        with _workspace(budget,32*nz,'heat-hho-coarse-work'), METER.burst(budget,amount+32*nz):
+            C = _coarse_matrix(S,d,packed,neighbours,offsets,heights,nz,cancel)
+            if not np.isfinite(C.data).all():
+                raise Refused('coarse product')
+            _check(cancel)
+            try:
+                coarse = splu(C,permc_spec='MMD_AT_PLUS_A',diag_pivot_thresh=.001,
+                              options=dict(SymmetricMode=True))
+            except RuntimeError as err:
+                raise Refused('coarse factor') from err
+            # As in multigrid3d, the initial lease covers four entries per input.
+            extra = 24*(int(coarse.nnz)-4*nz)
+            if extra>0:
+                stack.enter_context(budget.reserve(extra,category='heat-hho-twolevel-coarse'))
+            del C
+    return S,d,NS(blocks=packed,offsets=offsets,coarse=coarse)
 
 
 @contextmanager
@@ -470,28 +602,11 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None):
             mask[j] = kinds[a.face_ids[j]]=='temperature'
         with _workspace(a.budget,16*int(entries)+32768*nf,'heat-hho-condense'):
             top = _topology(a,mask,stack,cancel)
-            S,d,data = _fill(top,cap,dt,stack,cancel,a.budget)
+            S,d,factors = _factors(top,cap,dt,stack,cancel,a.budget)
             stencils = closure.stencils(a,np.flatnonzero(mask),cancel)
         _check(cancel)
-        lu = None
-        if top.n:
-            # Prospective allowance for direct fill and its temporary workspace.
-            # Fill is graph dependent. Native peak protection remains external.
-            factor_bytes = 96*int(S.nnz)+1024*top.n
-            stack.enter_context(a.budget.reserve(int(factor_bytes),category='heat-hho-direct'))
-            transient = 32*int(S.nnz)
-            with METER.burst(a.budget,int(factor_bytes)+transient) if METER.active(a.budget) else _workspace(
-                    a.budget,transient,'heat-hho-factor-work'):
-                lu = _direct(S,d,data)
-            # Same retained fill price as multigrid3d._native_factor_bytes.
-            # The advance already covers four entries per input and row costs.
-            # Accessing either exported factor would allocate both CSC copies.
-            extra = 24*(int(lu.nnz)-4*int(S.nnz))
-            if extra>0:
-                stack.enter_context(a.budget.reserve(extra,category='heat-hho-direct'))
-        _check(cancel)
         owner = NS(assembly=a,cap=cap,dt=dt,kinds=kinds,mask=mask,stencils=stencils,
-                   top=top,S=S,d=d,lu=lu)
+                   top=top,S=S,d=d,factors=factors)
         try:
             yield owner
         finally:
@@ -545,14 +660,66 @@ def _rhs(p,job,cancel):
     return rhs,loads
 
 
-def _solve_schur(p,rhs):
-    if not len(rhs):
-        return rhs,0.
-    x = p.d*p.lu.solve(p.d*rhs)
-    bw = schur_back(p.S,x,rhs)
-    if not bw<=TOL:
-        raise Refused(('Schur backward error',bw))
-    return x,bw
+def _solve_schur(p,rhs,cancel):
+    if not np.any(rhs):
+        return np.zeros_like(rhs),0.
+    # Restart basis plus vectors held by GMRES, preconditioning and residual checks.
+    with _workspace(p.assembly.budget,8*(41+40)*len(rhs)+1048576,'heat-hho-krylov'):
+        return _krylov(p,rhs,cancel)
+
+
+def _krylov(p,rhs,cancel):
+    S,d,h = p.S,p.d,p.factors
+    iterations = 0
+
+    def precondition(v):
+        q = np.empty(h.offsets[-1])
+        for j,(eg,_,_,P) in enumerate(h.blocks):
+            if j%128==0:
+                _check(cancel)
+            q[h.offsets[j]:h.offsets[j+1]] = P.T@v[eg]
+        c = h.coarse.solve(q)
+        z = np.empty_like(v)
+        for j,(eg,lu,piv,P) in enumerate(h.blocks):
+            if j%128==0:
+                _check(cancel)
+            local = lu_solve((lu,piv),v[eg],overwrite_b=True,check_finite=False)
+            z[eg] = local + P@c[h.offsets[j]:h.offsets[j+1]]
+        if not np.isfinite(z).all():
+            raise Refused('nonfinite preconditioner')
+        return z
+
+    def apply(v):
+        product = d*(S@(d*precondition(v)))
+        if not np.isfinite(product).all():
+            raise Refused('nonfinite product')
+        return product
+
+    def count(value):
+        nonlocal iterations
+        iterations += 1
+        _check(cancel)
+        if not np.isfinite(value) or iterations>300:
+            raise Refused(('Krylov callback',iterations,float(value)))
+
+    operator = LinearOperator(S.shape,matvec=apply,dtype=np.float64)
+    x = np.zeros_like(rhs)
+    residual = rhs
+    # GMRES stops in scaled coordinates. Only the original equations decide acceptance.
+    for step in range(1,5):
+        b = d*residual
+        scale = float(np.max(np.abs(b)))
+        if not scale or not math.isfinite(scale):
+            raise Refused('invalid scaled RHS')
+        y,info = gmres(operator,b/scale,restart=40,maxiter=300-iterations,rtol=1.e-8,atol=0.,
+                       callback=count,callback_type='legacy')
+        x += d*precondition(scale*y)
+        bw,residual = schur_back(S,x,rhs)
+        if bw<=TOL:
+            return x,bw
+        if iterations>=300:
+            break
+    raise Refused(('unscaled Schur',bw,info,iterations,step))
 
 
 def _original(top,x,loads,cancel):
@@ -678,7 +845,7 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
         job._action_counts = {site: dict(compiled_calls=0, fallback_calls=0, status_fallbacks=0)
                               for site in ('inner','mean','outer')}
         rhs,loads = _rhs(p,job,cancel)
-        initial,bw = _solve_schur(p,rhs)
+        initial,bw = _solve_schur(p,rhs,cancel)
         original = _original(p.top,initial,loads,cancel)
         x = np.column_stack((initial,np.zeros(p.top.n)))
         for k in range(5):
@@ -687,7 +854,7 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
                 break
             if k==4:
                 raise Refused(('pair convergence',state.max_pair_J,state.g2_bw))
-            dx,err = _solve_schur(p,state.r[:,0])
+            dx,err = _solve_schur(p,state.r[:,0],cancel)
             bw = max(bw,err)
             x[:,0],x[:,1] = dd_add(x[:,0],x[:,1],dx)
         _check(cancel)

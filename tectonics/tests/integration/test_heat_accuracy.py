@@ -336,7 +336,7 @@ def _outside(report):
 
 class HeatAccuracyTests(unittest.TestCase):
     def test_direct_step_meters_high_and_inward_work(self):
-        from atlas_tectonics._private.integration.heat import hho_k2_finish
+        from atlas_tectonics._private.integration.heat import hho_k2_finish, hho_k2_solver
 
         fixture = _fixture(2, Q(0))
         budget = fixture[-1]
@@ -353,7 +353,8 @@ class HeatAccuracyTests(unittest.TestCase):
                 active = meter.active(caller, forward_kernel.METER_POLICY)
                 if active is not None:
                     self.assertIs(caller, budget)
-                    charges.append(active.bursts[-1][0])
+                    self.assertEqual(len(active.bursts), 1)
+                    charges.append(active.bursts[0][0])
                 yield
 
         class LimitReached(Exception):
@@ -364,6 +365,7 @@ class HeatAccuracyTests(unittest.TestCase):
 
         # Stop inside the real inward reservation, before numerical steering.
         with mock.patch.object(meter, 'burst', tracked), \
+                mock.patch.object(hho_k2_solver, 'splu', wraps=hho_k2_solver.splu) as factor, \
                 mock.patch.object(hho_k2_finish._Finish, '_limited', stop_at_limit):
             try:
                 _step(fixture, [50.]+[37.5]*7, 2.**-12)
@@ -375,8 +377,11 @@ class HeatAccuracyTests(unittest.TestCase):
         # Twelve interior faces, six modes each, five coupled faces per row.
         rows = 12*6
         nnz = rows*5*6
-        self.assertEqual(charges, [4*nnz, 8*nnz, 20*nnz+4*rows+4096,
-                                   128*nnz+1024*rows, 384*8**2+65536*8])
+        # Two dense blocks per pair plus pivots, basis, work vectors and overhead.
+        pairs = 2*12*6**2*8 + (4+8*12+16)*rows + 2*2048*12 + 65536 + (16 << 20)
+        coarse = factor.call_args.args[0]
+        self.assertEqual(charges, [4*nnz, 8*nnz, pairs, 20*nnz+4*rows+4096,
+                                   128*coarse.nnz+1024*coarse.shape[0], 384*8**2+65536*8])
         self.assertEqual(budget.reserved_bytes, entry)
         del fixture
         self.assertEqual(budget.reserved_bytes, 0)
