@@ -36,6 +36,21 @@ limit on the manufactured temperature walls](https://github.com/Atlantispy/atlas
 remains open. The insulated cases establish neither wall qualification nor a
 whole-interval memory or accuracy guarantee.
 
+**Integrated insulated reference.** At `7b7d09db`, one process restored the
+mesh once and ran two independent heat steps (1/3300 s and 1,000 s) on one
+core in 2,633.9 s overall. For each step, all 28,214 face transfers and 1,230
+cell temperatures matched the earlier split calculation bit for bit in binary64.
+
+Private commit peaked at 10,234.17 MiB during factorisation, leaving just
+236.8 MiB under the one-off external cap of 10,471 MiB. The peak working set
+(RSS) was 6,235.15 MiB. Private commit exceeded 8 GiB, and this run gives no
+assurance that larger meshes or concurrent jobs will fit.
+
+The main budget's logical reservations peaked at 11,341.62 MiB and returned
+to zero at exit. The separate diagnostic ledger peaked at 28.49 GB under
+its own ceiling of 2^62 bytes. Neither ledger measures physical memory,
+and their peaks cannot be added to obtain a memory total.
+
 **Temperature limits in direct heat steps.** A single cell with one fixed
 temperature wall can still refuse a step when the stored energy divided by heat
 capacity rounds outside the allowed temperature range. This test exercised the
