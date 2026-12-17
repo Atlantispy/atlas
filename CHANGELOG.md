@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev351 - 2026-12-17
+
+### Tectonics
+
+- Reuse exact wall geometry across pressure integration leaves. Each shell reserves space for its coefficients when available and otherwise computes them per leaf. The reservation can increase the minimum budget for integration.
+- Evaluate fixed shell midpoints with scalar bounds when their rounding decisions are known. Ambiguous cases use the full derivative calculation.
+
 ## 0.1.0.dev350 - 2026-12-17
 
 ### Tectonics

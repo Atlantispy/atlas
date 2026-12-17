@@ -344,26 +344,20 @@ def _angular_wedges(poly):
     return tuple(result)
 
 
-def _radial_chart_jets(a, b, normal, left, right, bits):
+def _radial_chart_jets(a, b, normal, left, right, bits, constants=None):
     """Jets of |(1-t)a+tb| and the exact polar moment/Jacobian factor."""
-    direction = _minus(b, a)
-    dd = O._dot(direction, direction)
-    ad = O._dot(a, direction)
-    closest = max(left, min(right, -ad/dd)) if dd else left
-    def radius2(t):
-        point = tuple(x+t*y for x, y in zip(a, direction))
-        return O._dot(point, point)
-    square = radius2(closest), max(radius2(left), radius2(right))
-    s = _sqrt(square[0], bits)[0], _sqrt(square[1], bits)[1]
+    if constants is None:
+        constants = MV._chart_constants(a, b, normal)
+    direction, dd, ad, closest_t, expression, centre_moment, derivative_moment = constants
+    s = MV._chart_radius_bounds(a, direction, closest_t, left, right, bits)
     qprime = tuple(2*(ad+dd*t) for t in (left, right))
     inv_s = _divide(_ONE, s)
     s_jet = _RadialJet((s, _scale(_mul(qprime, inv_s), _HALF),
              _add(_scale(inv_s, dd),
                   _scale(_mul(_mul(qprime, qprime), _mul(_mul(inv_s, inv_s), inv_s)), _MINUS_QUARTER))),
-             ('sqrt-quadratic', O._dot(a, a), 2*ad, dd))
+             expression)
     inverse = _jet_reciprocal(s_jet)
     factor = _jet_mul(_jet_mul(inverse, inverse), inverse)
-    centre_moment, derivative_moment = O._cross(normal, a), O._cross(normal, direction)
     result = []
     for x, y in zip(centre_moment, derivative_moment):
         values = x+y*left, x+y*right
@@ -386,36 +380,44 @@ def _radial_interval_jets(s_jet, left, right, entry, exit_, bottom, top):
             # c/(x+y*t) == 1/(x/c+(y/c)*t), including negative rescaling.
             result = _RadialJet(result, ('radial-edge', s_jet.expression, x/c, y/c))
         return result
-    lower_edge, upper_edge = radial_edge(entry), radial_edge(exit_)
+    return _clip_radial(radial_edge(entry), radial_edge(exit_), bottom, top, _jet_constant,
+                        _clamped_jet, _same_radial)
+
+
+def _clamped_jet(pair):
+    return pair, _ZERO_PAIR, _ZERO_PAIR
+
+
+def _clip_radial(lower_edge, upper_edge, bottom, top, constant, clamp, same):
     fixed = True
     if lower_edge[0][1] <= bottom:
-        lower = _jet_constant(bottom)
+        lower = constant(bottom)
     elif lower_edge[0][0] >= bottom:
         lower = lower_edge
     else:
-        lower = ((bottom, max(bottom, lower_edge[0][1])), _ZERO_PAIR, _ZERO_PAIR)
+        lower = clamp((bottom, max(bottom, lower_edge[0][1])))
         fixed = False
     if upper_edge[0][0] >= top:
-        upper = _jet_constant(top)
+        upper = constant(top)
     elif upper_edge[0][1] <= top:
         upper = upper_edge
     else:
-        upper = ((min(top, upper_edge[0][0]), top), _ZERO_PAIR, _ZERO_PAIR)
+        upper = clamp((min(top, upper_edge[0][0]), top))
         fixed = False
-    if _same_radial(lower, upper) or upper[0][1] <= lower[0][0]:
+    if same(lower, upper) or upper[0][1] <= lower[0][0]:
         return lower, upper, True, False
     if upper[0][0] < lower[0][1]:
         fixed = False
     return lower, upper, fixed, True
 
 
-def _radial_slice(a, b, normal, left, right, entry, exit_, bottom, top, rc, bits):
+def _radial_slice(a, b, normal, left, right, entry, exit_, bottom, top, rc, bits, constants=None):
     """Analytic radial primitive, with explicit shell max/min branches.
 
     du dv=lambda d(lambda)dt and normal cross x=lambda*(normal cross d).
     Thus the radial primitive is (normal cross d)/|d|^3*[r^4/4-rc^3*r].
     """
-    s_jet, factors = _radial_chart_jets(a, b, normal, left, right, bits)
+    s_jet, factors = _radial_chart_jets(a, b, normal, left, right, bits, constants)
     lower, upper, fixed, possible = _radial_interval_jets(s_jet, left, right, entry, exit_, bottom, top)
     if not possible:
         return (_JET_ZERO,)*3, True
@@ -425,13 +427,129 @@ def _radial_slice(a, b, normal, left, right, entry, exit_, bottom, top, rc, bits
     if fixed:
         span = _jet_add(primitive(upper), _jet_scale(primitive(lower), -1))
     else:
-        # F is increasing for r>=rc. Clamp both actual endpoints there before
-        # taking these scalar bounds; no empty radial interval is integrated.
-        f = lambda r: r**4/4-rc**3*r
-        low = max(_ZERO, f(max(rc, upper[0][0]))-f(max(rc, lower[0][1])))
-        high = max(_ZERO, f(max(rc, upper[0][1]))-f(max(rc, lower[0][0])))
-        span = ((low, high), _ZERO_PAIR, _ZERO_PAIR)
+        span = _clamped_jet(_shell_span(lower[0], upper[0], rc))
     return tuple(_jet_mul(factor, span) for factor in factors), fixed
+
+
+def _shell_span(lower, upper, rc):
+    # F increases for r >= rc. Exclude any empty part of the interval.
+    def f(r):
+        return r**4/4-rc**3*r
+    return (max(_ZERO, f(max(rc, upper[0]))-f(max(rc, lower[1]))),
+            max(_ZERO, f(max(rc, upper[1]))-f(max(rc, lower[0]))))
+
+
+# A singleton value does not establish that both derivatives vanish.
+_CONST, _NONCONST, _UNKNOWN = range(3)
+
+
+def _scalar_const(q):
+    return (q, q), _CONST, None
+
+
+_SCALAR_ZERO = _scalar_const(_ZERO)
+
+
+def _scalar_constant(value):
+    if value[1] == _UNKNOWN:
+        raise MV.UnknownConstant
+    return value[1] == _CONST
+
+
+def _scalar_value(pair, singleton=_UNKNOWN, expression=None):
+    return pair, _NONCONST if pair[0] != pair[1] else singleton, expression
+
+
+def _scalar_scale(a, q, grid):
+    if q == 0:
+        return _SCALAR_ZERO
+    if q == 1:
+        return a
+    if _scalar_constant(a):
+        return _scalar_const(a[0][0]*q)
+    return _scalar_value(_dyadic_outward(_scale(a[0], q), grid), _NONCONST)
+
+
+def _scalar_mul(a, b, grid, singleton=_UNKNOWN):
+    if _scalar_constant(a):
+        return _scalar_scale(b, a[0][0], grid)
+    if _scalar_constant(b):
+        return _scalar_scale(a, b[0][0], grid)
+    return _scalar_value(_dyadic_outward(_mul(a[0], b[0]), grid), singleton)
+
+
+def _scalar_add(a, b, grid):
+    ca = _scalar_constant(a)
+    if ca and a[0][0] == 0:
+        return b
+    cb = _scalar_constant(b)
+    if cb and b[0][0] == 0:
+        return a
+    if ca and cb:
+        return _scalar_const(a[0][0]+b[0][0])
+    pair = _add(a[0], b[0])
+    return _scalar_value(pair if _on_grid(pair, grid) else _dyadic_outward(pair, grid),
+                         _NONCONST if ca or cb else _UNKNOWN)
+
+
+def _scalar_reciprocal(a, grid):
+    if _scalar_constant(a) and a[0][0] != 0:
+        return _scalar_const(1/a[0][0])
+    return _scalar_value(_dyadic_outward(_divide(_ONE, a[0]), grid), _NONCONST)
+
+
+def _scalar_same(a, b):
+    if _scalar_constant(a) and _scalar_constant(b):
+        return a[0][0] == b[0][0]
+    return a[2] is not None and a[2] == b[2]
+
+
+def _scalar_shell(a, constants, middle, edges, bottom, top, rc, bits):
+    """Midpoint values only. The full leaf still supplies the curvature bound."""
+    direction, dd, _, closest, expression, centre, derivative = constants
+    grid = 1 << bits
+    radius = MV._chart_radius_bounds(a, direction, closest, middle, middle, bits)
+    # At the stationary point the second derivative is dd/radius.
+    s = _scalar_value(radius, _NONCONST if dd else _CONST, expression)
+    inverse = _scalar_reciprocal(s, grid)
+    factor = _scalar_mul(_scalar_mul(inverse, inverse, grid), inverse, grid)
+
+    def edge_value(edge):
+        if edge is None or edge[0] == 0:
+            return _SCALAR_ZERO
+        c, x, y = edge
+        v = x+y*middle
+        coefficient = _scalar_value((v, v), _NONCONST if y else _CONST)
+        result = _scalar_mul(s, _scalar_scale(_scalar_reciprocal(coefficient, grid), c, grid), grid)
+        return result[0], result[1], ('radial-edge', expression, x/c, y/c)
+
+    lower, upper, fixed, possible = _clip_radial(
+        edge_value(edges[0]), edge_value(edges[1]), bottom, top, _scalar_const,
+        _scalar_clamp, _scalar_same)
+    if not possible:
+        return (_ZERO_PAIR,)*3, True
+
+    def primitive(r):
+        square = _scalar_mul(r, r, grid)
+        fourth = _scalar_mul(square, square, grid)
+        return _scalar_add(_scalar_scale(fourth, _QUARTER, grid), _scalar_scale(r, -rc**3, grid), grid)
+
+    if fixed:
+        span = _scalar_add(primitive(upper), _scalar_scale(primitive(lower), -1, grid), grid)
+    else:
+        span = _scalar_clamp(_shell_span(lower[0], upper[0], rc))
+    points = []
+    for x, y in zip(centre, derivative, strict=True):
+        v = x+y*middle
+        linear = _scalar_value((v, v), _NONCONST if y else _CONST)
+        # At v=0 the first derivative is y*factor, with no cancelling term.
+        tag = _NONCONST if v == 0 and y and factor[0][0] > 0 else _UNKNOWN
+        points.append(_scalar_mul(_scalar_mul(linear, factor, grid, tag), span, grid)[0])
+    return tuple(points), fixed
+
+
+def _scalar_clamp(pair):
+    return _scalar_value(pair, _CONST)
 
 
 def _integrate_radial_shell(poly, a, b, bottom, top, rc, *, width, max_leaves, budget):
@@ -442,11 +560,40 @@ def _integrate_radial_shell(poly, a, b, bottom, top, rc, *, width, max_leaves, b
     with V._work((*a, *b, bottom, top, rc, *(q for p in poly for q in p)), budget, convert_values=False):
         wedges = _angular_wedges(poly)
     pieces = tuple((left, right, (entry, exit_)) for left, right, entry, exit_ in wedges)
+    constants = MV._chart_constants(a, b, normal)
+    size = _chart_bytes(constants)
+
     def evaluate(left, right, edges, bits):
-        return _radial_slice(a, b, normal, left, right, *edges, bottom, top, rc, bits)
+        return _radial_slice(a, b, normal, left, right, *edges, bottom, top, rc, bits, holder[0])
     def coefficients(edges):
         return (*a, *b, bottom, top, rc, *(q for edge in edges if edge is not None for q in edge))
-    return _integrate_angular(pieces, evaluate, coefficients, width=width, max_leaves=max_leaves, budget=budget)
+    def midpoint(middle, edges, bits):
+        chart = holder[0]
+        try:
+            if chart is None:
+                chart = MV._chart_constants(a, b, normal)
+            return True, _scalar_shell(a, chart, middle, edges, bottom, top, rc, bits)
+        except MV.UnknownConstant:
+            return False, None
+        finally:
+            chart = None
+
+    with budget.try_reserve(size, category='pressure-chart-constants') as admitted:
+        holder = [constants if admitted else None]
+        constants = None
+        try:
+            return _integrate_angular(pieces, evaluate, coefficients, width=width,
+                                      max_leaves=max_leaves, budget=budget, midpoint=midpoint)
+        finally:
+            holder.clear()
+
+
+def _chart_bytes(constants):
+    direction, dd, ad, closest, expression, centre, derivative = constants
+    # The final expression coefficient is the same dd. Count the holder,
+    # chart, three vectors, polynomial tuple and its label separately.
+    values = (*direction, dd, ad, *expression[1:3], *centre, *derivative)
+    return V._keep_bytes(values if closest is None else (*values, closest), objects=7)
 
 
 def _integrate_angular(pieces, evaluate, coefficients, *, width, max_leaves, budget, midpoint=None):
@@ -954,9 +1101,10 @@ def _integrate_radial_pressure(poly, a, b, profiles, donors, rc, outer, gravity,
             return (_ZERO_PAIR,)*3, 0
         pieces = _bounded_pressure_partition(receiver, donors, budget)
         normal = O._cross(a, b)
+        constants = MV._chart_constants(a, b, normal)
         def evaluate_original(left, right, data, bits):
             edges, rows = data
-            s, factors = _radial_chart_jets(a, b, normal, left, right, bits)
+            s, factors = _radial_chart_jets(a, b, normal, left, right, bits, constants)
             low, high, fixed, possible = _radial_interval_jets(s, left, right, *edges, rc, outer)
             if not possible:
                 return (_JET_ZERO,)*3, True
@@ -986,7 +1134,7 @@ def _integrate_radial_pressure(poly, a, b, profiles, donors, rc, outer, gravity,
             key = saved = None
             try:
                 edges, rows = data
-                s, factors = _radial_chart_jets(a, b, normal, left, right, bits)
+                s, factors = _radial_chart_jets(a, b, normal, left, right, bits, constants)
                 low, high, fixed, possible = _radial_interval_jets(s, left, right, *edges, rc, outer)
                 if not possible:
                     return ((_JET_ZERO,) * 3, True)
@@ -1050,7 +1198,7 @@ def _integrate_radial_pressure(poly, a, b, profiles, donors, rc, outer, gravity,
             def midpoint(middle, data, bits):
                 return MV.attempt_pressure_midpoint(middle, middle, data, bits, a=a, b=b, normal=normal,
                     profiles=profiles, rc=rc, outer=outer, gravity=gravity,
-                    refused=PressureCouplingRefused, budget=budget, custody=midpoint_custody)
+                    refused=PressureCouplingRefused, budget=budget, custody=midpoint_custody, constants=constants)
         return _integrate_angular(tuple(pieces), evaluate, coefficients, width=width,
                                   max_leaves=max_leaves, budget=budget, midpoint=midpoint)
 

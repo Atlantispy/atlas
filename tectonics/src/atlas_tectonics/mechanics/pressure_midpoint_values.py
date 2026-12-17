@@ -486,20 +486,38 @@ def _jet_reciprocal(a):
     return _rounded(_divide(_ONE, a[0]))
 
 
-def _radial_chart_jets(a, b, normal, left, right, bits):
+def _chart_constants(a, b, normal):
+    """Exact coefficients for one wall chart, independent of leaf and precision."""
     direction = _minus(b, a)
-    dd, ad = (O._dot(direction, direction), O._dot(a, direction))
-    closest = max(left, min(right, -ad / dd)) if dd else left
+    dd, ad = O._dot(direction, direction), O._dot(a, direction)
+    return (direction, dd, ad, -ad / dd if dd else None,
+            ('sqrt-quadratic', O._dot(a, a), 2 * ad, dd),
+            O._cross(normal, a), O._cross(normal, direction))
 
+
+def _chart_radius_bounds(a, direction, closest_t, left, right, bits):
     def radius2(t):
-        point = tuple((x + t * y for x, y in zip(a, direction, strict=False)))
+        point = tuple(x + t * y for x, y in zip(a, direction, strict=False))
         return O._dot(point, point)
-    square = (radius2(closest), max(radius2(left), radius2(right)))
-    s = (_sqrt(square[0], bits)[0], _sqrt(square[1], bits)[1])
-    s_jet = ValueRadial(Value(s), ('sqrt-quadratic', O._dot(a, a), 2 * ad, dd))
+
+    start = radius2(left)
+    if left == right or closest_t is None:
+        return _sqrt(start, bits)
+    end = radius2(right)
+    minimum = start if closest_t <= left else end if closest_t >= right else radius2(closest_t)
+    maximum = max(start, end)
+    low = _sqrt(minimum, bits)
+    return low if minimum == maximum else (low[0], _sqrt(maximum, bits)[1])
+
+
+def _radial_chart_jets(a, b, normal, left, right, bits, constants=None):
+    if constants is None:
+        constants = _chart_constants(a, b, normal)
+    direction, _, _, closest_t, expression, centre_moment, derivative_moment = constants
+    s = _chart_radius_bounds(a, direction, closest_t, left, right, bits)
+    s_jet = ValueRadial(Value(s), expression)
     inverse = _jet_reciprocal(s_jet)
     factor = _jet_mul(_jet_mul(inverse, inverse), inverse)
-    centre_moment, derivative_moment = (O._cross(normal, a), O._cross(normal, direction))
     result = []
     for x, y in zip(centre_moment, derivative_moment, strict=False):
         values = (x + y * left, x + y * right)
@@ -508,9 +526,9 @@ def _radial_chart_jets(a, b, normal, left, right, bits):
     return (s_jet, tuple(result))
 
 
-def _evaluate_pressure(left, right, data, bits, *, a, b, normal, profiles, rc, outer, gravity):
+def _evaluate_pressure(left, right, data, bits, *, a, b, normal, profiles, rc, outer, gravity, constants=None):
     edges, rows = data
-    s, factors = _radial_chart_jets(a, b, normal, left, right, bits)
+    s, factors = _radial_chart_jets(a, b, normal, left, right, bits, constants)
     low, high, fixed, possible = _radial_interval_jets(s, left, right, *edges, rc, outer)
     if not possible:
         return ((_JET_ZERO,) * 3, True)
@@ -534,13 +552,13 @@ def _evaluate_pressure(left, right, data, bits, *, a, b, normal, profiles, rc, o
     return (tuple((_jet_mul(factor, total) for factor in factors)), fixed)
 
 
-def _run_attempt(left, right, data, bits, *, a, b, normal, profiles, rc, outer, gravity, refused, scratch):
+def _run_attempt(left, right, data, bits, *, a, b, normal, profiles, rc, outer, gravity, refused, scratch, constants=None):
     owner_token = _OWNER.set(scratch)
     precision_token = _JET_PRECISION.set(bits)
     refusal_token = _REFUSAL.set(refused)
     try:
         jets, fixed = _evaluate_pressure(left, right, data, bits, a=a, b=b, normal=normal,
-                                        profiles=profiles, rc=rc, outer=outer, gravity=gravity)
+                                        profiles=profiles, rc=rc, outer=outer, gravity=gravity, constants=constants)
         # Export only original value-result payloads, no tags, owner or wrapper.
         return True, (tuple(jet[0] for jet in jets), fixed)
     except (UnknownConstant, _Capacity):
@@ -553,7 +571,7 @@ def _run_attempt(left, right, data, bits, *, a, b, normal, profiles, rc, outer, 
 
 
 def attempt_pressure_midpoint(left, right, data, bits, *, a, b, normal, profiles, rc, outer, gravity,
-                              refused, budget, custody=None):
+                              refused, budget, custody=None, constants=None):
     if left != right or not _eligible(budget, custody):
         return False, None
     # Optional shortfall is a miss, never a caught mandatory resource refusal.
@@ -562,4 +580,4 @@ def attempt_pressure_midpoint(left, right, data, bits, *, a, b, normal, profiles
             return False, None
         scratch = _Scratch()
         return _run_attempt(left, right, data, bits, a=a, b=b, normal=normal, profiles=profiles,
-                            rc=rc, outer=outer, gravity=gravity, refused=refused, scratch=scratch)
+                            rc=rc, outer=outer, gravity=gravity, refused=refused, scratch=scratch, constants=constants)
