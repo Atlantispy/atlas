@@ -16,6 +16,7 @@ import sys
 import unittest
 from unittest import mock
 
+from atlas_shared.exact.exact_arithmetic import mpfr_key
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics._exact_runtime import selected
 from atlas_tectonics._private.integration.heat import certification_kernel as K
@@ -32,7 +33,7 @@ G = selected.library()
 
 
 def _mpfr_key(value):
-    return (value.precision, value.rc, value.is_signed(), G.to_binary(value))
+    return mpfr_key(value, include_rc=True)
 
 
 class RationalDecimalKernelTests(unittest.TestCase):

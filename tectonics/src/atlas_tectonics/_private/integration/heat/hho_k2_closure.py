@@ -14,6 +14,7 @@ import gmpy2 as g
 import numpy as np
 from scipy.special import roots_legendre
 
+from atlas_shared.exact.exact_arithmetic import mpfr_key
 from . import functionals_kernel as F, mpfr_lu
 from .endpoint_assembly_inventory import shape_tuple
 from .finish_arithmetic import _mul_interval
@@ -496,12 +497,7 @@ def _target_bytes(x):
     if isinstance(x,tuple):
         return tuple(map(_target_bytes,x))
     if isinstance(x,g.mpfr):
-        # Compare numerical fields, independent of binary header padding.
-        if x.is_zero():
-            return 'zero',x.precision,x.is_signed()
-        if not x.is_finite():
-            return ('nan' if x.is_nan() else 'inf'),x.precision,x.is_signed()
-        return x.precision,*x.as_mantissa_exp()
+        return mpfr_key(x)
     return x if type(x) is int else pack('<d',x)
 
 

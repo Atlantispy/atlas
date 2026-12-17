@@ -8,6 +8,7 @@ few irrational steps in rigorous intervals and sizes the scratch memory a calcul
 
 [`exact_arithmetic.py`](../src/atlas_shared/exact/exact_arithmetic.py)
 
+- `mpfr_key(value, *, include_rc=False)` compares precision and exact numerical fields, including the sign of zero, infinity and NaN. Include the rounding code when comparing directed arithmetic. The helper does not load GMP.
 - `select(refusal_type)`: choose the process's exact backend (Python or gmpy2) from `ATLAS_EXACT_ARITHMETIC`.
 - `reduced_fraction(value)`: a `Fraction` from a value already in lowest terms, without a second gcd.
 - `tree_sum(count, item, zero, check=None, combine=None)`: a balanced pairwise sum of `item(0..count-1)`; `check` runs before each combine.
@@ -45,6 +46,7 @@ few irrational steps in rigorous intervals and sizes the scratch memory a calcul
 
 ## Callers
 
+- Heat panel template keys use `mpfr_key` without the rounding code. The compiled dot and enclosure self-tests include it.
 - [`_exact_runtime.py`](../../tectonics/src/atlas_tectonics/_exact_runtime.py) makes the tectonics package's one backend selection.
 - [`q2_directed.py`](../../tectonics/src/atlas_tectonics/integration/coupling/q2_directed.py) uses `DecimalIntervals`;
   [`gmp_resources.py`](../../tectonics/src/atlas_tectonics/_private/integration/heat/gmp_resources.py) uses the accounting.

@@ -9,6 +9,7 @@ from unittest.mock import patch
 import numpy as np
 
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError, _drop_preserved_workspaces
+from atlas_shared.execution.temp_arrays import temp_array
 from atlas_tectonics._private.integration.heat import hho_k2_solver as core
 from atlas_tectonics.integration.heat import mimetic_heat as MH
 from . import test_heat_accuracy as uniform, test_heat_curved_sliver_accuracy as shell
@@ -101,6 +102,25 @@ class DirectHeat(unittest.TestCase):
         np.testing.assert_array_equal(core.region_order(mesh, None), order)
         np.testing.assert_array_equal(order[-2:], [1, 3])
 
+    def test_region_order_cancels_inside_pair(self):
+        from atlas_tectonics._private.integration.heat import hho_k2_order as ordering
+        mesh = core.NS(cells=range(2), first=[0]*2049, last=[1]*2049)
+        dissect = ordering.dissect_edge_order
+        polls = None
+        def cancel():
+            nonlocal polls
+            if polls is not None:
+                polls += 1
+            return polls == 2
+        def ordered(*args, **kwargs):
+            nonlocal polls
+            pairs = dissect(*args, **kwargs)
+            polls = 0
+            return pairs
+        with patch.object(ordering, 'dissect_edge_order', ordered):
+            with self.assertRaises(CancelledError):
+                core.region_order(mesh, cancel)
+
     def test_action_rounding_and_exception_order(self):
         K = np.ones((1, 2))
         u = np.array([[1., 0.], [2.**-53, 0.]])
@@ -161,14 +181,14 @@ class DirectHeat(unittest.TestCase):
                 with self.subTest(index=index, mapped=mapped), ExitStack() as stack:
                     S = matrix.copy()
                     # Assign after construction so SciPy cannot downcast the int64 fixture.
-                    with patch.object(core, '_MAP_BYTES', 1 if mapped else 1 << 24):
-                        for name in ('data','indices','indptr'):
-                            src = getattr(matrix,name)
-                            dest = core._array(stack, len(src), np.float64 if name == 'data' else index)
-                            dest[:] = src
-                            setattr(S,name,dest)
-                            self.assertEqual(isinstance(dest,np.memmap),mapped)
-                            self.assertTrue(dest.flags.writeable)
+                    for name in ('data','indices','indptr'):
+                        src = getattr(matrix,name)
+                        dest = temp_array(stack, len(src), np.float64 if name == 'data' else index,
+                                          threshold_bytes=1 if mapped else 1 << 24)
+                        dest[:] = src
+                        setattr(S,name,dest)
+                        self.assertEqual(isinstance(dest,np.memmap),mapped)
+                        self.assertTrue(dest.flags.writeable)
                     self.assertEqual(S.indptr.dtype,index)
                     self.assertEqual(S.indices.dtype,index)
                     def capture(*args):

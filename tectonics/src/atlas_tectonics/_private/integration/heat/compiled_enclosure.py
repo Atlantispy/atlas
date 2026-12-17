@@ -11,6 +11,7 @@ exceptional flag differs.
 import ctypes
 import sys
 
+from atlas_shared.exact.exact_arithmetic import mpfr_key
 import gmpy2 as G
 import numpy as np
 from llvmlite import ir
@@ -701,7 +702,7 @@ def _self_test():
     traps = dict(trap_underflow=True, trap_overflow=True, trap_invalid=True, trap_divzero=True, trap_erange=True)
 
     def same_mpfr(a, b):
-        return (a.precision, a.rc, a.is_signed(), G.to_binary(a)) == (b.precision, b.rc, b.is_signed(), G.to_binary(b))
+        return mpfr_key(a, include_rc=True) == mpfr_key(b, include_rc=True)
 
     def ref_dot(x, y, down, up, zero):
         lo = hi = zero

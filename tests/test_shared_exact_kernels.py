@@ -13,6 +13,33 @@ from atlas_shared.exact import filtered_predicates as filters  # noqa: E402
 from atlas_shared.exact.decimal_intervals import DecimalIntervals  # noqa: E402
 
 
+class MpfrKeys(unittest.TestCase):
+    def test_fields(self):
+        import gmpy2 as g
+        from atlas_shared.exact.exact_arithmetic import mpfr_key
+        for literal, tag in [('0','zero'),('inf','inf'),('nan','nan')]:
+            for sign in (-1,1):
+                value = g.copy_sign(g.mpfr(literal),g.mpfr(sign))
+                self.assertEqual(mpfr_key(value),(tag,value.precision,sign < 0))
+        self.assertNotEqual(mpfr_key(g.mpfr(1,53)),mpfr_key(g.mpfr(1,100)))
+        x = g.mpfr(1)/3
+        exact = g.mpfr(g.mpq(x))
+        self.assertEqual(mpfr_key(x),mpfr_key(exact))
+        self.assertNotEqual(mpfr_key(x,include_rc=True),mpfr_key(exact,include_rc=True))
+        self.assertTrue(all(type(v) is int for v in mpfr_key(x)))
+        with self.assertRaises(TypeError):
+            mpfr_key(1.)
+
+    def test_python_backend(self):
+        import os
+        import subprocess
+        code = ('import sys; from atlas_shared.exact.exact_arithmetic import select; '
+                'assert select(ValueError).library() is None and "gmpy2" not in sys.modules')
+        subprocess.run([sys.executable,'-B','-S','-c',code],check=True,
+                       env=dict(os.environ,ATLAS_EXACT_ARITHMETIC='python',
+                                PYTHONPATH=str(Path(__file__).resolve().parents[1]/'shared/src')))
+
+
 class DirectedIntervals(unittest.TestCase):
     def test_rational_arithmetic_and_cancellation(self):
         d = DecimalIntervals()

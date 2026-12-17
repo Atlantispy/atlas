@@ -19,6 +19,7 @@ from scipy.sparse.linalg import LinearOperator, gmres, splu
 
 from atlas_shared.execution import process_meter as METER
 from atlas_shared.execution.budgets import MemoryLimitError, _ResizableLease, _workspace
+from atlas_shared.execution.temp_arrays import temp_array
 from . import geometry_inventory, hho_k2_closure as closure
 from .hho_k2_closure import Refused
 from .hho_k2_order import region_order
@@ -38,15 +39,6 @@ def _face_count(faces):
     if count > np.iinfo(np.int32).max:
         raise Refused('face index range')
     return count
-
-
-def _array(stack,n,dtype=float):
-    if n*np.dtype(dtype).itemsize < _MAP_BYTES:
-        return np.empty(n,dtype)
-    handle = stack.enter_context(TemporaryFile())
-    mm = np.memmap(handle,dtype=dtype,mode='w+',shape=(n,))
-    stack.callback(mm._mmap.close)
-    return mm
 
 
 def _positive(values,n):
@@ -159,7 +151,7 @@ def _topology(a,mask,stack,cancel):
     np.cumsum(np.repeat([len(ids) for ids in columns],6),out=ptr[1:])
     if size<=_INDEX32_MAX and ptr[-1]<=_INDEX32_MAX:
         ptr = ptr.astype(np.int32)
-    idx = _array(stack,int(ptr[-1]),ptr.dtype)
+    idx = temp_array(stack, int(ptr[-1]), ptr.dtype, threshold_bytes=_MAP_BYTES)
     # First writes bring mapped pages into the metered working set.
     with METER.burst(a.budget,idx.nbytes):
         for j,ids in enumerate(columns):
@@ -636,7 +628,7 @@ def _coarse_matrix(S,d,packed,neighbours,offset,heights,nz,cancel):
 
 
 def _factors(top,cap,dt,stack,cancel,budget):
-    data = _array(stack,len(top.idx))
+    data = temp_array(stack, len(top.idx), threshold_bytes=_MAP_BYTES)
     with METER.burst(budget,data.nbytes):
         data.fill(0.)
     if not top.n:

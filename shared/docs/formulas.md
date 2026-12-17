@@ -5,6 +5,8 @@ exact 3-vector products and edge-pose certification, and exact pair counting for
 
 ## Public names
 
+[`graph_order.py`](../src/atlas_shared/formulas/graph_order.py) supplies `dissect_edge_order(node_weights, edge_weights, *, check=None)`. Supply non-negative node weights and positive weights for unique pairs `u < v` joining positive-weight nodes. The result lists each edge once, placing separator edges after the two partitions. The optional callback can interrupt the traversal.
+
 [`sphere.py`](../src/atlas_shared/formulas/sphere.py): binary64 spherical angles and Cartesian components
 
 - `angle_scalar`: unsigned minor-arc angle between two directions.
@@ -28,6 +30,7 @@ exact 3-vector products and edge-pose certification, and exact pair counting for
 
 ## Callers
 
+- The heat solver's `region_order` assigns six degrees of freedom per interior face, combines repeated pairs and expands each ordered edge back into the original face ordinals.
 - [`driving.py`](../../tectonics/src/atlas_tectonics/integration/coupling/driving.py) and
   [`strength.py`](../../tectonics/src/atlas_tectonics/integration/coupling/strength.py) use the sphere angles.
 - [`differential_geometry.py`](../../tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py)

@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev353 - 2026-12-17
+
+### Tectonics
+
+- Use `atlas-shared` 0.1.45 for MPFR comparison keys, temporary numeric arrays and weighted graph ordering in the heat solver. Compiled self-tests compare numerical fields independently of binary padding.
+- Poll cancellation while expanding large groups of faces between the same two cells.
+
 ## 0.1.0.dev352 - 2026-12-17
 
 ### Tectonics

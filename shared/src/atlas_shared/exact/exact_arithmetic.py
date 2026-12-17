@@ -324,6 +324,21 @@ def select(refusal_type):
     return _Selection(requested, 'gmpy2', gmpy2, files, sealed, 'gmpy2 %s (%s)' % pair, versions=pair)
 
 
+def mpfr_key(value, *, include_rc=False):
+    """Compare MPFR fields without serialisation padding or a backend import."""
+    cls = type(value)
+    if cls.__module__.split('.')[0] != 'gmpy2' or cls.__name__ != 'mpfr':
+        raise TypeError('expected a gmpy2 mpfr')
+    precision = int(value.precision)
+    if value.is_zero():
+        key = ('zero', precision, bool(value.is_signed()))
+    elif not value.is_finite():
+        key = ('nan' if value.is_nan() else 'inf', precision, bool(value.is_signed()))
+    else:
+        mantissa, exponent = value.as_mantissa_exp()
+        key = (precision, int(mantissa), int(exponent))
+    return (*key, int(value.rc)) if include_rc else key
+
 
 class _Selection:
     def __init__(self, requested, backend, library, files, sealed, reason, *, versions=()):

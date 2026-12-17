@@ -50,6 +50,7 @@ from pathlib import Path
 
 _STARTED = time.perf_counter()
 
+from atlas_shared.exact.exact_arithmetic import mpfr_key
 import gmpy2 as G
 import numba
 import numpy as np
@@ -408,8 +409,7 @@ def _self_test():
             for i, x in enumerate(x_rows):
                 for j, y in enumerate(y_rows):
                     for a, b in zip(got[i][j], _r1_dot(x, y, down, up, zero), strict=True):
-                        if ((a.precision, a.rc, a.is_signed(), G.to_binary(a))
-                                != (b.precision, b.rc, b.is_signed(), G.to_binary(b))):
+                        if mpfr_key(a, include_rc=True) != mpfr_key(b, include_rc=True):
                             return False
         # Exponents outside the band: only the skipped corner (-tiny)*tiny underflows, so the
         # batch must decline where r1 traps.
