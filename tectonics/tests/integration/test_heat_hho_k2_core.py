@@ -251,6 +251,89 @@ class DirectHeat(unittest.TestCase):
                 self.assertIsNone(matrix_ref())
         self.assertEqual(budget.reserved_bytes, 0)
 
+    def test_multivector_basis(self):
+        l2 = core.L2
+        budget = WorkBudget(1 << 20)
+        c = core.sparse.block_diag([.1*np.eye(n) + .9 for n in (4, 3)], format='csr')
+        candidate = np.arange(1., 8.)
+
+        def tentative(values, cancel=None, limit=budget):
+            with core._workspace(limit, 0, 'test') as stack:
+                null = stack.enter_context(core._ResizableLease(limit, category='candidate'))
+                packed = stack.enter_context(core._ResizableLease(limit, category='tentative'))
+                return l2._tentative_multi(c, c.diagonal(), [0, 4, 5, 6, 7], values, cancel,
+                                           True, limit, stack, null, packed)
+
+        t, following, offsets = tentative(candidate)
+        self.assertEqual(sorted(np.diff(offsets)), [1, 3])
+        np.testing.assert_allclose(t @ following, candidate, atol=1e-14, rtol=0)
+        np.testing.assert_allclose((t.T @ t).toarray(), np.eye(4), atol=1e-14, rtol=0)
+        self.assertEqual(budget.reserved_bytes, 0)
+        tiny = WorkBudget(4096)
+        for error, values, cancel, limit in (
+                (core.Refused, candidate * [1, 1, 1, 1, 1e-18, 1e-18, 1e-18], None, budget),
+                (CancelledError, candidate, lambda: True, budget),
+                (MemoryLimitError, candidate, None, tiny)):
+            with self.assertRaises(error) as caught:
+                tentative(values, cancel, limit)
+            _drop_preserved_workspaces(caught.exception)
+            self.assertEqual(limit.reserved_bytes, 0)
+        with patch.object(l2, 'eigh', side_effect=np.linalg.LinAlgError):
+            with self.assertRaisesRegex(core.Refused, 'coarse_spectral') as caught:
+                tentative(candidate)
+            _drop_preserved_workspaces(caught.exception)
+        with patch.object(l2, 'eigh', return_value=(np.zeros(3), np.eye(3))), patch.object(
+                l2.np.linalg, 'qr', side_effect=[(np.eye(4), None), (np.full((4, 3), np.nan), None)]):
+            with self.assertRaisesRegex(core.Refused, 'coarse_basis') as caught:
+                tentative(candidate)
+            _drop_preserved_workspaces(caught.exception)
+        self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_multivector_ring_and_sweeps(self):
+        l2 = core.L2
+        rhs = np.array([1., 2.])
+        np.testing.assert_allclose(l2._ring_solve(np.diag([2., -1.]), rhs, 0), [.5, -2.])
+        with patch.object(l2, 'lu_factor', side_effect=np.linalg.LinAlgError):
+            with self.assertRaisesRegex(core.Refused, 'coarse_schur'):
+                l2._ring_solve(-np.eye(2), rhs, 0)
+        sweep, route = l2._sgs_route()
+        if sweep is None:
+            self.assertTrue(route.startswith('reference:'))
+        else:
+            self.assertEqual(len(sweep.signatures), 2)
+            for dtype in (np.int32, np.int64):
+                args = (2, np.array([0, 2, 4], dtype), np.array([0, 1, 0, 1], dtype),
+                        np.array([2., -.25, -.25, 3.]), np.array([2., 3.]), rhs)
+                a, b = np.zeros(2), np.zeros(2)
+                for forward in (True, False):
+                    sweep(*args, a, forward)
+                    l2._sgs_sweep(*args, b, forward)
+                    np.testing.assert_array_equal(a.view(np.uint64), b.view(np.uint64))
+
+    def test_multivector_dispatch(self):
+        from weakref import ref
+        l2 = core.L2
+        budget = WorkBudget(1 << 20)
+        c = core.sparse.csc_matrix([[3., -.25, 0.], [-.5, 3., -.5], [0., -.5, 3.]])
+        v = np.arange(1., 4.)
+        for cap, inner in ((3, 4), (2, 0), (2, 4)):
+            with core._workspace(budget, 0, 'test') as stack:
+                matrix = stack.enter_context(core._ResizableLease(budget, category='input'))
+                null = stack.enter_context(core._ResizableLease(budget, category='candidate'))
+                policy = l2.direct_coarse_policy(force_l2=True, leaf_cap=cap, inner_maxiter=inner)
+                h = l2.build([v, c], [0, 3], policy, budget, stack, None, matrix, null)
+                self.assertEqual(h.is_multivec, cap < 3)
+                self.assertIs(h.matrix, None if cap < 3 else c)
+                x = l2.correction(h, v, None)
+                self.assertLess(np.linalg.norm(v-c@x), np.linalg.norm(v))
+                if not inner:
+                    with patch.object(l2, '_sgs_route', return_value=(None, 'reference:disabled')):
+                        np.testing.assert_array_equal(x, l2._kcycle(h.levels, 0, v))
+                matrix_ref = ref(h.levels[0].c)
+                del h
+                self.assertIsNone(matrix_ref())
+            self.assertEqual(budget.reserved_bytes, 0)
+
     def test_coarse_refusals(self):
         l2 = core.L2
         budget = WorkBudget(1 << 24)

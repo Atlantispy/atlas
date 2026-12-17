@@ -4,7 +4,6 @@ Borrow results inside their scopes. Each prepared operator owns one mask,
 capacity vector and time step. A new load never changes its factors.
 """
 from collections import defaultdict
-from concurrent.futures import CancelledError
 from contextlib import ExitStack, contextmanager
 from io import BytesIO
 import math
@@ -18,7 +17,7 @@ from scipy.linalg import cho_factor, cho_solve, eigh, lu_factor, lu_solve
 from scipy.sparse.linalg import LinearOperator, gmres, splu
 
 from atlas_shared.execution import process_meter as METER
-from atlas_shared.execution.budgets import MemoryLimitError, _ResizableLease, _workspace
+from atlas_shared.execution.budgets import _ResizableLease, _workspace
 from atlas_shared.execution.temp_arrays import BoundedMappedArray, effective_threshold
 from . import geometry_inventory, hho_k2_closure as closure
 from .hho_k2_closure import Refused
@@ -488,16 +487,6 @@ def _compile_action():
     return _apply
 
 
-def _compile_route(build):
-    try:
-        kernel = build()
-    except (CancelledError, MemoryLimitError, MemoryError, Refused):
-        raise
-    except Exception as error:
-        return None, 'reference:' + type(error).__name__
-    return kernel, 'compiled:numba' if kernel is not None else 'reference:disabled'
-
-
 def _compile_schur_acc():
     import numba
     from numba import njit, types
@@ -564,8 +553,8 @@ def _compile_schur_acc():
     return accumulate
 
 
-_compiled_action, _ACTION_ROUTE = _compile_route(_compile_action)
-_compiled_schur_acc, _SCHUR_ROUTE = _compile_route(_compile_schur_acc)
+_compiled_action, _ACTION_ROUTE = L2._compile_route(_compile_action)
+_compiled_schur_acc, _SCHUR_ROUTE = L2._compile_route(_compile_schur_acc)
 
 
 def action_build_info():
@@ -1138,6 +1127,8 @@ def _solve_schur(p,rhs,cancel):
         h = p.factors.coarse
         nc = p.factors.offsets[-1]
         work = 8*(16*len(rhs)+4*h.total+8*nc+2*h.inner*nc)+1048576
+        if h.is_multivec:
+            work += 8*(4*h.total+4*nc)
         if isinstance(p.S,_WindowedCSC):
             work += 8*p.S.step
         with _workspace(p.assembly.budget,8*81*len(rhs),'heat-hho-krylov-basis'):

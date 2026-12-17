@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev363 - 2026-12-17
+
+### Tectonics
+
+- Retain local low-energy modes when multiple heat modes per pair
+  require a multilevel coarse solve. The regional memory fallback can
+  use four explicit inner iterations. Automatic selection still uses
+  one cycle. Linear storage growth on thin cells and Earth-scale
+  memory feasibility remain open.
+
 ## 0.1.0.dev362 - 2026-12-17
 
 ### Tectonics

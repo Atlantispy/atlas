@@ -1934,8 +1934,12 @@ keep the issued cell and face order.
    prepared operator. When predicted factor storage exceeds half the root
    memory budget, or a direct call requests it, the [algebraic solver](../../src/atlas_tectonics/_private/integration/heat/hho_k2_coarse.py)
    groups strongly coupled pairs, smooths their constant modes and factors
-   only the last level. Flexible GMRES then uses a V-cycle with one Jacobi
-   step on each side. The hierarchy must shrink below 85% at each step
+   only the last level. With one mode per pair, flexible GMRES uses a
+   V-cycle with one Jacobi step on each side. Multilevel systems with
+   wider pairs retain local low-energy modes and use a K-cycle with
+   forward and backward Gauss–Seidel sweeps. A positive inner iteration
+   limit selects flexible conjugate gradients on that symmetric hierarchy.
+   The hierarchy must shrink below 85% at each step
    and reach the leaf limit within 16 levels. The estimate selects a route
    without guaranteeing admission or convergence.
 
