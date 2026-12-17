@@ -105,6 +105,10 @@ An interval is a span of simulated time. A real computer might spend minutes on 
 
 This is the order of dependencies. Calculations can feed back into one another within a step. The regional demonstration, the assembled component workflow and the long-term goal of evolving a whole planet have different scopes. [Check which combinations have actually run](CURRENT_STATE.md#current-delivery-and-acceptance).
 
+### Can a moving boundary cross a cell between two snapshots?
+
+Yes. Imagine a strip of rock that enters a grid cell and leaves again before the next snapshot. Both pictures show an empty cell. To skip the calculation, Atlas can show that the moving strip stayed strictly beyond one wall for the entire interval. If it might have touched that wall, this shortcut cannot settle the question.
+
 ## When a computer has to decide
 
 Suppose a point lies very close to a plate boundary. A tiny numerical error can put it on the wrong side. When fast arithmetic establishes the side unambiguously, that answer can be used. Otherwise a more exact calculation may be needed. An exact tie can have its own physical ownership rule.
@@ -116,6 +120,8 @@ There are three separate questions. Did the program solve the chosen equations c
 ## How the machine shares the work
 
 The main process can look ahead and give a group of upcoming calculations to a worker. While the worker is busy, the main process handles earlier requests. Sending tiny jobs can take longer than doing them locally. Sending too much at once can leave the main process waiting for one slow job or use too much memory. The scheduler uses time and size estimates and responds to the results it sees.
+
+The heat solver can work through a large table on disk a section at a time. This can help a calculation fit on a smaller machine. In one regional comparison it more than doubled the time spent preparing and solving the equations. [The measured trade-off](SYSTEMS_REFERENCE.md#heat-solver-memory-and-time) depends on how the data are stored.
 
 A memory reservation is space the program sets aside in its budget. The operating system measures memory differently. Idle workers, result buffers and the main calculation can all need space at once. This helps explain why eight processor cores need not mean eight workers.
 
@@ -130,6 +136,8 @@ A memory reservation is space the program sets aside in its budget. The operatin
 | Recover interrupted work | The original [chain save and its dependencies](DIAGNOSTIC_RESTART.md), including the required earlier stores |
 | Run another interval | A completed, adopted chain and a compatible continuation configuration |
 | Reproduce a numerical claim | The exact method, inputs, version, runtime, reference, units and comparison conditions |
+
+One interval ends at the instant the next begins. Suppose Atlas established that a particular piece of rock occupied between 10 and 11 cubic metres at that instant. If the region and calculation still match, the next interval can start with those bounds. If the range includes zero, Atlas needs another calculation before relying on the piece being present.
 
 A checkpoint is a place from which some work can be recovered. A summary is a report. Sharing a summary does not give its recipient the data needed to resume a simulation.
 

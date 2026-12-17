@@ -43,9 +43,17 @@ In an incompressible creeping-flow example, `−∇p + ∇·τ + ρg = 0` and `�
 
 [Regional solver](../tectonics/docs/W07_REGIONAL_SOLVER.md) · [Surface and strength](../tectonics/docs/W07_SURFACE_STRENGTH.md) · [3D mechanics](../tectonics/docs/REGIONAL_MECHANICS_3D.md) · [3D evolution](../tectonics/docs/REGIONAL_EVOLUTION_3D.md) · [Evolving mechanics](../tectonics/docs/EVOLVING_MECHANICS.md) · [Regional Stokes measurements](../tectonics/docs/how-it-works/06-physical-integration.md#measure-regional-stokes-accuracy)
 
+The physical Q2 boundary projection solves each velocity component separately. The global condition number still uses the largest singular value across all blocks divided by the smallest across all blocks. Equal masks share the scalar face mass. Changed rounding can invalidate a saved trace and its dependent solutions even when the face moments remain reusable.
+
 ## Motion and transfer
 
 The [moving-state method](../tectonics/docs/I05_MOVING_STATE.md) separates transport of history from updates to properties. For a control face with velocity w, oriented normal n and material velocity v, let `u = (v−w)·n`. The two volume streams are the integrals of `max(u,0)` and `max(−u,0)` over the physical face and time. The net outward volume is their difference. Each donor's composition and density determine material transfer. In the limiting case of material moving exactly with the face, this relative flux vanishes.
+
+### When geometry can rule out a transfer
+
+Ordered-grid masks conservatively screen regions and moving fans. Without space for the masks the search visits the full list. Exact tests decide the survivors. Pressure integration can reuse wall geometry across subdivisions and evaluates a fixed shell midpoint with scalar bounds only when the rounding decision is settled.
+
+After chart certification, the [sector exclusion](SHARED_ENGINEERING.md) bounds the projection of the entire moving arc over time and shell radius, including possible interior minima. A lower bound strictly above a wall limit proves zero transfer in both directions. Tangency or uncertainty leaves the remaining calculation in place. Interface checkpoints use contract v2. Earlier v1 records are for offline analysis.
 
 ### From candidate contact to accepted volume
 
@@ -71,8 +79,8 @@ For a fixed cell during a conduction substep with constant capacity C, write `E 
 1. **Dispatch.** [The forward kernel](../tectonics/src/atlas_tectonics/_private/integration/heat/forward_kernel.py#L341) first considers a completed issue, a saved predictor pair and a saved low-order predictor. A fresh step with insulated or prescribed-temperature faces can use the degree-two hybrid high-order (HHO) route. Nonzero prescribed outward power and restored predictors use the older route. The word *direct* in the route name does not imply a global direct factorisation.
 2. **Local equations.** The high-order operator represents variation within cells and on faces. Its geometry uses directed rounding where both enclosing values imply the same working value, with exact arithmetic for ambiguous cases and simple dyadic boxes. Compatible translated interior cells can share read-only local matrices. Equal volume alone is insufficient.
 3. **Elimination.** In a block system with cell block A, couplings B and C and face block D, eliminating cell unknowns gives `(D − C A⁻¹ B) f = b_face − C A⁻¹ b_cell`. This is a description of elimination, not a requirement to form an inverse. Each internal face keeps six modes. Distinct faces between the same cells retain their own unknowns.
-4. **Solve and recover.** The [regional solver](../tectonics/src/atlas_tectonics/_private/integration/heat/hho_k2_solver.py#L492) groups faces by cell pair. A generalised eigenproblem chooses coarse modes. Local pair solves and a coarse correction precondition the iterative face solve. Recover cell values and assess the original equations. See the [solver limits and residual criteria](../tectonics/docs/how-it-works/06-physical-integration.md#solve-the-composed-heat-step).
-5. **Transfer.** [The two face actions](../tectonics/src/atlas_tectonics/_private/integration/heat/hho_k2_solver.py#L861) enter one signed transfer, `Δt (a₀ − a₁)/2`, in 288-bit working precision before conversion to a stored floating-point value. This convention assumes outward actions on both sides. A boundary face uses its single action.
+4. **Solve and recover.** The [regional solver](../tectonics/src/atlas_tectonics/_private/integration/heat/hho_k2_solver.py#L864) groups faces by cell pair. A generalised eigenproblem chooses coarse modes. Local pair solves and a coarse correction precondition the iterative face solve. Recover cell values and assess the original equations. See the [solver limits and residual criteria](../tectonics/docs/how-it-works/06-physical-integration.md#solve-the-composed-heat-step).
+5. **Transfer.** [The two face actions](../tectonics/src/atlas_tectonics/_private/integration/heat/hho_k2_solver.py#L1270) enter one signed transfer, `Δt (a₀ − a₁)/2`, in 288-bit working precision before conversion to a stored floating-point value. This convention assumes outward actions on both sides. A boundary face uses its single action.
 6. **Correct.** The [inward correction](../tectonics/src/atlas_tectonics/_private/integration/heat/hho_k2_finish.py#L460) tries to keep the high-order answer. The low-order calculation supplies a fixed admissible temperature range. Active constraints drive a weighted graph solve. Differences in potentials adjust a shared transfer, changing the two stocks in opposite directions.
 7. **Represent.** When necessary, an eligible internal transfer can move to an adjacent floating-point value. In local units each choice has a power-of-two weight. [The row calculation](../tectonics/src/atlas_tectonics/_private/integration/heat/hho_k2_finish.py#L40) includes the temperature recovered from the rounded stock. A tree propagates feasible alternatives to a root and recovers one assignment. Cyclic components use a search capped at 100,000 nodes. Reaching the cap leaves feasibility unresolved.
 8. **Issue.** A discrete assignment still has to meet the physical acceptance conditions. Closed source-free steps require a non-increasing quadratic measure for the exact account, rounded stocks and exposed temperatures. A refusal can occur after a satisfactory linear solve. The [rounding fixtures](../tectonics/tests/integration/test_heat_inward_finish.py) include parallel faces and incompatible choices. [Core solver cases](../tectonics/tests/integration/test_heat_hho_k2_core.py) exercise the upstream calculation.
@@ -97,7 +105,17 @@ A worker that completes a prefix can return an unfinished suffix. The suffix may
 
 [Budget and lifetime machinery](../shared/docs/execution.md) accounts for live allocations and work. A borrowed record depends on its owner. Streaming permits release of earlier items only once consumers no longer need them. Logical reservations, process private commit and resident memory answer different questions. A return to zero reservations says nothing about the largest working set during a solve.
 
+### Heat solver memory and time
+
+The solver chooses storage separately for stiffness blocks, sparse row indices and Schur values. The default spill threshold is the larger of 16 MiB and a quarter of available bytes. [Bounded mappings](../shared/docs/execution.md) limit the active file range. Sparse traversal preserves column order and the 512-column grouping used for backward error even when a window splits a column. Shared-face corrections can be retained across loads.
+
+In the [dev358 regional C3 comparison](https://github.com/Atlantispy/atlas/commit/4a75e356d5ca5ba2ac1784754fbbfa33974f85d5), forced 64 MiB file windows reduced peak working set from 2,238 to 841 MiB against dev356. Preparation and solve time rose from 153 to 333 seconds. Retaining corrections added about 82 MiB of committed memory. Forced RAM timings were 158 and 156 seconds respectively. These measurements cover forced storage choices on C3. Automatic selection and whole-interval performance remain unmeasured in that comparison.
+
 ### Persistence and continuation
+
+**Reusing an endpoint.** Within one root query the cone and plane proofs can share vertices and ordered rigid planes while their temporary reservations live. Across intervals, [EndCarry](../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py) can supply a certified END volume before START dispatch. The instant, ordered posed region, limits and ledger must match and the lower volume bound must be strictly positive. Otherwise the normal query runs. Initial partition bounds have a separate contract.
+
+Count carried STARTs in end-carry statistics alongside ordinary query frames. A carried START has no new queries.log frame. A fresh subdivided solve can prove different valid bounds and produce a different identifier. The [single-leaf example](https://github.com/Atlantispy/atlas/commit/19e5f548d9f3f667a9f7600805f88e49fc612689) matched byte for byte. Net savings across intervals remain open.
 
 | Granularity | Reusable information | Boundary |
 | --- | --- | --- |

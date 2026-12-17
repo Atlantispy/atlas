@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev360 - 2026-12-17
+
+### Documentation
+
+- Explain when geometry can rule out a transfer as a boundary moves between snapshots.
+- Document the measured trade-off between memory and time when the heat solver reads data from disk.
+
 ## 0.1.0.dev359 - 2026-12-17
 
 ### Tectonics
