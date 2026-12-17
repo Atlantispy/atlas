@@ -3490,8 +3490,7 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
         pose_cache = _PoseCache(arena)
         angular_cache = _AngularCache(arena)
         plane_identities = {}
-        owner_planes = {}
-        owner_whole = {}
+        owner_fans = {}
         current_duration = W._decode(current['duration_s'])
         plate_parts, fan_poses, chart_poses = {}, {}, {}     # what each support would decode and look up again
         if not static:
@@ -3511,8 +3510,7 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                 if type(geometry) is DifferentialInterval and plate in current['plate_angular_velocity_rad_s']:
                     plate_parts[plate] = (_load_vec(current['plate_angular_velocity_rad_s'][plate]),
                                           tuple(fans_by_plate[plate]))
-                owner_planes[plate] = tuple(tuple(item[:3] for item in group) for group in posed_fans)
-                owner_whole[plate] = tuple(tuple(item[3] for item in group) for group in posed_fans)
+                owner_fans[plate] = posed_fans, sum(map(len, posed_fans))
         carried_planes = {}
         carried_whole = {}
         for region in regions:
@@ -3540,7 +3538,6 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
         region_hashes = ([_record_hash(item[0]) for item in prepared_regions]
                          if psup_log is not None else (None,) * len(prepared_regions))
         stream_counter = _counting.PairQueryCounter(contiguous=True)
-        plane_count = sum(len(planes) for groups in owner_planes.values() for planes in groups)
         grid = _RadialGrid(lines, origin, basis, arena)
         needed, walk = _partition_walk(grid, native, excluded, prepared_regions, arena)
         for at, owner, box, radial in walk:
@@ -3555,12 +3552,8 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
             radial_min, radial_max = radial
             vertices = box._vertices()
             absolute = sum(max(abs(p[j]) for p in vertices) for j in range(3))
-            arena.work((16+8*len(vertices))*plane_count)
             points = _v2_points(vertices)
-            fan_candidates = {plate: tuple(i for i, planes in enumerate(groups) if not any(
-                _v2_max(normal, whole, vertices, points, offset)+error*absolute <= 0
-                for (normal, error, offset), whole in zip(planes, owner_whole[plate][i], strict=True)))
-                for plate, groups in owner_planes.items()}
+            fan_candidates = {}
             pending_supports = []
             for (region, layer, cone, squares, normals, cone_cache), wholes, rhash in zip(
                     prepared_regions, region_whole, region_hashes, strict=True):
@@ -3593,19 +3586,27 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                     support = None
                     continue
                 if support is None:
-                    support = partition_physical_support(geometry, region['plate_id'], layer, box,
+                    plate = region['plate_id']
+                    # Only a moving support miss needs the fan ordinals. An empty tuple rules out all fans.
+                    if not static and plate not in fan_candidates:
+                        groups, plane_count = owner_fans[plate]
+                        arena.work((16+8*len(vertices))*plane_count)
+                        fan_candidates[plate] = tuple(i for i, planes in enumerate(groups) if not any(
+                            _v2_max(normal, whole, vertices, points, offset)+error*absolute <= 0
+                            for normal, error, offset, whole in planes))
+                    support = partition_physical_support(geometry, plate, layer, box,
                         source_key=region['source_key'], source_cones=None if cone is None else (cone,),
                         kind=region.get('kind', 'inherited'), max_components=max_components, budget=budget,
                         _source_chart=region.get('source_constraint_chart'),
-                        _start_fans=start_fans.get(region['plate_id']),
-                        _owner_fan_indices=None if static else fan_candidates[region['plate_id']],
+                        _start_fans=start_fans.get(plate),
+                        _owner_fan_indices=None if static else fan_candidates[plate],
                         _pose_cache=pose_cache,
                         _angular_cache=angular_cache,
                         _plane_identities=plane_identities, _identity_owner=arena,
                         _interval_record=current, _rays=ray_pair,
                         _owner_face_ids=(region['source_face_id'],) if static else None,
                         _owned_result=True, _points=points, _vertices=(vertices, absolute),
-                        _plate=plate_parts.get(region['plate_id']), _fan_poses=fan_poses,
+                        _plate=plate_parts.get(plate), _fan_poses=fan_poses,
                         _chart_poses=chart_poses.get(id(region.get('source_constraint_chart'))),
                         _component_ids=False, _cone_cache=cone_cache)
                     if psup_log is not None:

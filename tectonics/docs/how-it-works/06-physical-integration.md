@@ -215,6 +215,14 @@ The walk skips ordinary boxes outside all radial layers, including boxes
 that only touch a layer. A box crossing several layers is visited once.
 Irregular axes retain the full walk.
 
+In a moving partition, the walk first checks the radial layer, carried
+constraints and any saved support. Only a request for fresh support tests
+that plate's ownership fans against the box. Later requests for the same
+plate in that box reuse the surviving fan indices in their original order.
+Even an empty selection goes through the support calculation so that the
+producer can save an empty row. The walk charges the plate's plane tests
+once when it makes the selection.
+
 The proof that a carried chart is empty visits possible parent boxes first,
 then the remaining candidates in grid order. It builds boxes on demand.
 The cone proof can reuse the same voxel's axes and vertices across charts
