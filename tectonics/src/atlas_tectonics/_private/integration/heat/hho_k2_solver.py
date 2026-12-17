@@ -29,6 +29,15 @@ _TAU = .20
 _K_MAX = 12
 SPLIT = 134217729.
 _MAP_BYTES = 1 << 24
+_INDEX32_MAX = np.iinfo(np.int32).max
+
+
+def _face_count(faces):
+    # Physical IDs and the regional permutation remain signed 32-bit.
+    count = len(faces)
+    if count > np.iinfo(np.int32).max:
+        raise Refused('face index range')
+    return count
 
 
 def _array(stack,n,dtype=float):
@@ -52,7 +61,7 @@ def _positive(values,n):
 def assemble(geometry,conductivity,*,budget,cancel=None):
     """Create one local stiffness store. The caller retains the geometry."""
     _check(cancel)
-    nc,nf = len(geometry._cells),len(geometry._incidence)
+    nc,nf = len(geometry._cells),_face_count(geometry._incidence)
     retained = 4096*nc + 12288*nf
     with _workspace(budget,retained,'heat-hho-blocks') as stack:
         k = _positive(conductivity,nc)
@@ -102,11 +111,12 @@ def assemble(geometry,conductivity,*,budget,cancel=None):
 
 
 def modes(ids):
-    return (6*ids[:,None]+np.arange(6,dtype=np.int32)).ravel()
+    return (6*ids[:,None]+np.arange(6,dtype=ids.dtype)).ravel()
 
 def _topology(a,mask,stack,cancel):
     ef = np.flatnonzero(a.first!=a.last)
-    index = np.full(len(mask),-1,np.int32)
+    size = 6*len(ef)
+    index = np.full(len(mask),-1,np.int64 if size>_INDEX32_MAX else np.int32)
     # Permute solver coordinates only. _transfer still visits physical faces.
     index[ef[region_order(a,cancel)]] = np.arange(len(ef))
     neighbours = [[] for _ in ef]
@@ -139,19 +149,17 @@ def _topology(a,mask,stack,cancel):
             b = blocks[cell]
             pos = {j:n for n,j in enumerate(b.faces)}
             rows.append(b.E[modes(np.array([pos[j] for j in faces]))])
-        overlap.append((i,k,*rows,modes(np.array(faces))))
+        overlap.append((i,k,*rows,modes(np.asarray(faces,dtype=index.dtype))))
     # Symmetric support only. Numeric entries may be unsymmetric.
     columns = []
     for parts in neighbours:
         _check(cancel)
         columns.append(modes(np.unique(np.concatenate(parts))))
-    size = 6*len(ef)
     ptr = np.zeros(size+1,np.int64)
     np.cumsum(np.repeat([len(ids) for ids in columns],6),out=ptr[1:])
-    if ptr[-1]>np.iinfo(np.int32).max:
-        raise Refused('SuperLU index range')
-    ptr = ptr.astype(np.int32)
-    idx = _array(stack,int(ptr[-1]),np.int32)
+    if size<=_INDEX32_MAX and ptr[-1]<=_INDEX32_MAX:
+        ptr = ptr.astype(np.int32)
+    idx = _array(stack,int(ptr[-1]),ptr.dtype)
     # First writes bring mapped pages into the metered working set.
     with METER.burst(a.budget,idx.nbytes):
         for j,ids in enumerate(columns):
@@ -437,30 +445,18 @@ def _fill(top,cap,dt,data,cancel,acc):
             raise Refused(('unscaled local elimination',i,err.max()))
         S = A[l:,l:]-A[l:,:l]@X
         _accumulate_pairs(acc,i,b,S,cancel)
-        # Each cell contributes independently, including parallel faces.
+        # Scatter columns in cell order. Only the support is symmetric.
         for pos,j in enumerate(b.faces):
-            row = 6*j
-            cols = top.idx[top.ptr[row]:top.ptr[row+1]]
-            dst = data[top.ptr[row]:top.ptr[row+6]].reshape(6,-1)
-            dst[:,np.searchsorted(cols,b.eg)] += S[6*pos:6*pos+6]
-    csr = sparse.csr_matrix((data,top.idx,top.ptr),shape=(top.n,top.n))
-    # Each block row uses the sorted union of its neighbours' modes.
-    csr.has_sorted_indices = csr.has_canonical_format = True
-    diag = csr.diagonal()
+            col = 6*int(j)
+            rows = top.idx[top.ptr[col]:top.ptr[col+1]]
+            dst = data[top.ptr[col]:top.ptr[col+6]].reshape(6,-1)
+            dst[:,np.searchsorted(rows,b.eg)] += S[:,6*pos:6*pos+6].T
+    S = sparse.csc_matrix((data,top.idx,top.ptr),shape=(top.n,top.n))
+    S.has_sorted_indices = S.has_canonical_format = True
+    diag = S.diagonal()
     if not (np.all(diag>0) and np.isfinite(data).all()):
         raise Refused('Schur diagonal or entries')
-    return csr,1/np.sqrt(diag)
-
-
-def _csc(csr,budget):
-    # Symmetric support lets the CSC values replace the spent CSR values.
-    with METER.burst(budget,20*csr.nnz+4*csr.shape[0]+4096):
-        csc = csr.tocsc()
-        csr.data[:] = csc.data
-        del csc
-    S = sparse.csc_matrix((csr.data,csr.indices,csr.indptr),shape=csr.shape)
-    S.has_sorted_indices = S.has_canonical_format = True
-    return S
+    return S,1/np.sqrt(diag)
 
 
 def _accumulate_pairs(acc, i, b, S, cancel):
@@ -531,7 +527,8 @@ def _coarse_matrix(S,d,packed,neighbours,offset,heights,nz,cancel):
     cursor = 0
     for j,(eg,_,_,P) in enumerate(packed):
         _check(cancel)
-        start,end = S.indptr[eg[0]:eg[0]+2]
+        col = int(eg[0])
+        start,end = S.indptr[col:col+2]
         rows = S.indices[start:end]
         W = S.data[S.indptr[eg,None]+np.arange(len(rows))].T @ (d[eg,None]*P)
         W *= d[rows,None]
@@ -557,8 +554,8 @@ def _factors(top,cap,dt,stack,cancel,budget):
     with METER.burst(budget,data.nbytes):
         data.fill(0.)
     if not top.n:
-        csr,d = _fill(top,cap,dt,data,cancel,None)
-        return _csc(csr,budget),d,None
+        S,d = _fill(top,cap,dt,data,cancel,None)
+        return S,d,None
     groups = [item[-1] for item in top.overlap]
     n,m = top.n,len(groups)
     size = 8*sum(len(g)**2 for g in groups)
@@ -573,14 +570,12 @@ def _factors(top,cap,dt,stack,cancel,budget):
             for j,(left,right,*_) in enumerate(top.overlap):
                 incident[left].append(j)
                 incident[right].append(j)
-            acc = NS(groups=groups,incident=incident,inverse=np.empty(n,np.int32),
+            acc = NS(groups=groups,incident=incident,inverse=np.empty(n,groups[0].dtype),
                      raw=[np.zeros((len(g),len(g)),order='F') for g in groups],
                      neumann=[np.zeros((len(g),len(g))) for g in groups])
-            csr,d = _fill(top,cap,dt,data,cancel,acc)
+            S,d = _fill(top,cap,dt,data,cancel,acc)
             packed = _pair_modes(acc,d,cancel)
             del acc
-        S = _csc(csr,budget)
-        del csr
         offsets = [0]
         neighbours = []
         for (left,right,*_),(_,_,_,P) in zip(top.overlap,packed,strict=True):
@@ -589,8 +584,8 @@ def _factors(top,cap,dt,stack,cancel,budget):
         nc = offsets[-1]
         heights = [sum(packed[q][3].shape[1] for q in links) for links in neighbours]
         nz = sum(height*block[3].shape[1] for height,block in zip(heights,packed,strict=True))
-        # Each pair has at most as many modes as fine unknowns. The coarse
-        # pattern is bounded by the fine one admitted in _topology.
+        if nc>_INDEX32_MAX or nz>_INDEX32_MAX:
+            raise Refused(('coarse SuperLU index range',nc,nz))
         amount = 96*nz+1024*nc
         stack.enter_context(budget.reserve(amount,category='heat-hho-twolevel-coarse'))
         with _workspace(budget,32*nz,'heat-hho-coarse-work'), METER.burst(budget,amount+32*nz):
@@ -616,7 +611,7 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None):
     """boundary_kinds maps exposed face IDs to temperature or power."""
     _check(cancel)
     a = assembled
-    nc,nf = len(a.cells),len(a.first)
+    nc,nf = len(a.cells),_face_count(a.first)
     dt = float(dt)
     if not math.isfinite(dt) or dt<=0:
         raise Refused('invalid duration')

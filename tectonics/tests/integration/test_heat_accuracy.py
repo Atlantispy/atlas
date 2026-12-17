@@ -380,7 +380,7 @@ class HeatAccuracyTests(unittest.TestCase):
         # Two dense blocks per pair plus pivots, basis, work vectors and overhead.
         pairs = 2*12*6**2*8 + (4+8*12+16)*rows + 2*2048*12 + 65536 + (16 << 20)
         coarse = factor.call_args.args[0]
-        self.assertEqual(charges, [4*nnz, 8*nnz, pairs, 20*nnz+4*rows+4096,
+        self.assertEqual(charges, [4*nnz, 8*nnz, pairs,
                                    128*coarse.nnz+1024*coarse.shape[0], 384*8**2+65536*8])
         self.assertEqual(budget.reserved_bytes, entry)
         del fixture

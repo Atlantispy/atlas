@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev346 - 2026-12-16
+
+### Tectonics
+
+- Assemble the fine heat system directly in compressed sparse column format, avoiding a full conversion copy. Use 64-bit indices when the fine system needs them. Physical face identifiers and the coarse SuperLU system retain their signed 32-bit limits.
+
 ## 0.1.0.dev345 - 2026-12-16
 
 ### Tectonics

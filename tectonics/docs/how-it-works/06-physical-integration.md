@@ -1900,6 +1900,13 @@ keep the issued cell and face order.
    for the coarse system, keeping at least one per pair. A pair needing
    more than twelve modes stops the solve.
 
+   The fine matrix stores columns directly. Each column uses the sorted
+   union of the modes in its two incident cells. Contributions retain cell
+   order even when opposite entries differ. The fine matrix uses 64-bit
+   indices if its dimension or stored entry count exceeds the signed 32-bit
+   limit. Physical face counts and both the dimension and stored entry count
+   of the coarse system must still fit in signed 32 bits.
+
    Each GMRES iteration combines independent pair solves with a correction
    from the coarse system. SuperLU factors that system once per prepared
    operator. The iteration restarts every 40 steps. It checks the unscaled

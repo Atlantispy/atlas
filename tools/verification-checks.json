@@ -340,7 +340,7 @@
       "id": "atlas.heat.direct-step-meter",
       "module": "tectonics/tests/integration/test_heat_accuracy.py",
       "entry_point": "HeatAccuracyTests.test_direct_step_meters_high_and_inward_work",
-      "purpose": "Require six separate forward meter charges for index fill, zero fill, pair construction, CSC conversion, coarse factorisation and inward admission. Stop before numerical steering and check the caller balance and final release after unwind.",
+      "purpose": "Require five separate forward meter charges for index fill, zero fill, pair construction, coarse factorisation and inward admission. Stop before numerical steering and check the caller balance and final release after unwind.",
       "process": "Composed heat unit tests",
       "owner": "Atlas tectonics",
       "consumers": ["Composed heat", "Heat resource qualification"],
