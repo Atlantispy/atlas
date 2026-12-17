@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev366 - 2026-12-17
+
+### Tectonics
+
+- Count distinct columns before allocating sparse products in the heat
+  coarse hierarchy. Reuse that count for numeric multiplication and
+  reserve the output once, including retained storage after cancellation.
+
 ## 0.1.0.dev365 - 2026-12-17
 
 ### Tectonics

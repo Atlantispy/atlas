@@ -7,6 +7,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 from scipy import sparse
 from scipy.linalg import cho_factor, cho_solve, eigh, lu_factor, lu_solve
+from scipy.sparse import _sparsetools
 from scipy.sparse.linalg import splu
 
 from atlas_shared.execution import process_meter as METER
@@ -15,6 +16,8 @@ from .hho_k2_closure import Refused
 from .low_geometry_kernel import _check
 
 _LIMIT = int(np.iinfo(np.int32).max)
+_INDEX_LIMIT = _LIMIT
+_REACH_CHUNK = 4096
 _WORK = 'heat-hho-coarse-work'
 _LEAF_CAP = 1024
 _AUTO_MULTI_INNER = 4
@@ -140,44 +143,68 @@ def _combine(a, b, symmetric, budget, cancel, keep):
         return out
 
 
-def _reach(a, b, budget, cancel):
-    cols = b.shape[1]
-    total = 0
-    for i in range(a.shape[0]):
-        if i % 256 == 0:
-            _check(cancel)
-        ids = a.indices[a.indptr[i]:a.indptr[i+1]]
-        total += min(cols, sum(int(b.indptr[int(j)+1])-int(b.indptr[j]) for j in ids))
-        if total > _LIMIT:
-            break
-    else:
-        return total
-    with _workspace(budget, 4*cols, _WORK):
-        marks = np.full(cols, -1, np.int32)
+def _reach(rows, cols, ap, ai, bp, bi, budget, cancel):
+    """Count distinct structural columns once, before allocating the numeric result."""
+    if not rows or not cols or not ap[-1] or not bp[-1]:
+        return 0
+    step = min(rows, _REACH_CHUNK)
+    # One int32 mask per output column and a rebased row pointer per chunk.
+    with _workspace(budget, 4 * (cols + step + 1), _WORK):
+        ptr = np.empty(step + 1, np.int32)
         total = 0
-        for i in range(a.shape[0]):
+        for start in range(0, rows, step):
             _check(cancel)
-            for j in a.indices[a.indptr[i]:a.indptr[i+1]]:
-                for col in b.indices[b.indptr[j]:b.indptr[int(j)+1]]:
-                    if marks[col] != i:
-                        marks[col] = i
-                        total += 1
+            stop = min(rows, start + step)
+            first, last = int(ap[start]), int(ap[stop])
+            if first == last:
+                continue
+            sub = ptr[:stop - start + 1]
+            np.subtract(ap[start:stop + 1], ap[start], out=sub)
+            total += int(_sparsetools.csr_matmat_maxnnz(
+                stop - start, cols, sub, ai[first:last], bp, bi))
             if total > _LIMIT:
                 raise Refused(('coarse hierarchy index range', total))
+        _check(cancel)
         return total
 
 
 def _product(a, b, budget, cancel, lease):
-    rows = a.shape[0]
-    bound = _reach(a, b, budget, cancel)
+    _check(cancel)
+    rows, inner = a.shape
+    cols = b.shape[1]
+    if inner != b.shape[0]:
+        raise ValueError('incompatible coarse product shapes')
+    if max(rows, inner, cols, a.nnz, b.nnz) > _INDEX_LIMIT:
+        raise Refused(('coarse product index range', a.shape, b.shape, a.nnz, b.nnz))
+
+    # Both kernels consume the same int32 structure. Internal CSR inputs
+    # normally need no copies. Keep any conversions funded through fill.
+    specs = ((a.indptr, np.int32), (a.indices, np.int32),
+             (b.indptr, np.int32), (b.indices, np.int32),
+             (a.data, np.float64), (b.data, np.float64))
+    copies = sum(x.size * np.dtype(dt).itemsize for x, dt in specs
+                 if x.dtype != dt or not x.flags.c_contiguous)
     before = lease.count
-    lease.resize(before + _bytes(rows, bound))
-    scratch = 4*(rows+1)+16*b.shape[1]+_bytes(rows, bound)
-    with _workspace(budget, scratch, _WORK), METER.burst(budget, scratch+_bytes(rows, bound)):
-        out = a @ b
-        if out.indices.dtype != np.int32:
-            raise Refused('wide coarse product')
-        out.sort_indices()
+    with _workspace(budget, copies, _WORK):
+        ap, ai, bp, bi, ad, bd = (np.ascontiguousarray(x, dtype=dt) for x, dt in specs)
+        bound = _reach(rows, cols, ap, ai, bp, bi, budget, cancel)
+        amount = _bytes(rows, bound)
+        lease.resize(before + amount)
+        scratch = 4 * (rows + 1) + (16 * cols if bound else 0)
+        with _workspace(budget, scratch, _WORK), METER.burst(budget, scratch + amount):
+            ptr = np.empty(rows + 1, np.int32)
+            indices = np.empty(bound, np.int32)
+            data = np.empty(bound)
+            if bound:
+                _check(cancel)
+                _sparsetools.csr_matmat(rows, cols, ap, ai, ad, bp, bi, bd, ptr, indices, data)
+            else:
+                ptr.fill(0)
+            # Exact cancellation can shorten both views without freeing their bases.
+            nnz = int(ptr[-1])
+            out = sparse.csr_matrix((data[:nnz], indices[:nnz], ptr), shape=(rows, cols))
+            out.sort_indices()
+        del ap, ai, bp, bi, ad, bd
     lease.resize(before + _storage(out))
     return out
 

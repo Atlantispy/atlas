@@ -270,18 +270,80 @@ class DirectHeat(unittest.TestCase):
                         got = l2._combine(left, right, symmetric, budget, None, keep)
                     for field in ('indptr', 'indices', 'data'):
                         self.assertEqual(getattr(got, field).tobytes(), getattr(expected, field).tobytes())
-            with patch.object(l2, '_LIMIT', 9):
-                self.assertEqual(l2._reach(a, b, budget, None), 9)
             with patch.object(l2, '_LIMIT', 6):
                 with self.assertRaises(core.Refused):
                     l2._combine(a, b, True, budget, None, keep)
-                try:
-                    l2._reach(a, b, budget, None)
-                except core.Refused as error:
-                    _drop_preserved_workspaces(error)
-                else:
-                    self.fail('wide product accepted')
         self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_coarse_product(self):
+        l2 = core.L2
+        csr = core.sparse.csr_matrix
+
+        def product(a, b, cancel=None, limit=1 << 20):
+            budget = WorkBudget(limit)
+            try:
+                with core._ResizableLease(budget, category='test') as lease:
+                    out = l2._product(a, b, budget, cancel, lease)
+                    self.assertEqual(lease.count, l2._storage(out))
+            except (core.Refused, CancelledError, MemoryLimitError) as exc:
+                _drop_preserved_workspaces(exc)
+                raise
+            finally:
+                self.assertEqual(budget.reserved_bytes, 0)
+            expected = a.astype(float) @ b.astype(float)
+            expected.sort_indices()
+            self.assertEqual(out.shape, expected.shape)
+            for field in ('indptr', 'indices', 'data'):
+                self.assertEqual(getattr(out, field).tobytes(), getattr(expected, field).tobytes())
+            return out
+
+        # Two paths to the same column per row. The second chunk starts at offset two.
+        a = csr([[1., 1.], [1., 2.]])
+        b = csr([[1., 0.], [2., 0.]])
+        self.assertEqual(l2._reach(2, 2, a.indptr, a.indices, b.indptr, b.indices,
+                                   WorkBudget(1 << 20), None), 2)
+        with patch.object(l2, '_REACH_CHUNK', 1):
+            with patch.object(l2, '_LIMIT', 2):
+                product(a, b)
+            with patch.object(l2, '_LIMIT', 1):
+                with self.assertRaises(core.Refused):
+                    product(a, b)
+            for after in (1, 2):
+                calls = []
+                count = l2._sparsetools.csr_matmat_maxnnz
+
+                def counted(*args):
+                    calls.append(None)
+                    return count(*args)
+
+                with patch.object(l2._sparsetools, 'csr_matmat_maxnnz', counted):
+                    with self.assertRaises(CancelledError):
+                        product(a, b, lambda: len(calls) >= after)
+                self.assertEqual(len(calls), after)
+
+        out = product(a, csr([[1., 3.], [-1., 4.]]))
+        self.assertEqual(out.nnz, 3)
+        self.assertEqual(l2._storage(out), l2._bytes(2, 4))
+        product(csr((0, 2)), b)
+        product(a, csr((2, 0)))
+        product(csr((2, 2)), b)
+        product(csr([[0., 1.]]), csr([[1.], [0.]]))
+        with self.assertRaises(ValueError):
+            product(a, csr((3, 2)))
+        left = csr([[1., 0., 0.]])
+        with patch.object(l2, '_INDEX_LIMIT', 2):
+            with self.assertRaises(core.Refused):
+                product(left, left.T.tocsr())
+
+        # Widen indices and use a non-contiguous float32 view. Conversion
+        # alone must exceed the cap even when the product is a single scalar.
+        left = csr(np.ones((1, 128)))
+        right = left.T.tocsr()
+        left.indices = left.indices.astype(np.int64)
+        right.data = np.ones(256, np.float32)[::2]
+        with self.assertRaises(MemoryLimitError):
+            product(left, right, limit=1535)
+        product(left, right)
 
     def test_coarse_aggregation(self):
         dense = np.full((16, 16), -.03)
