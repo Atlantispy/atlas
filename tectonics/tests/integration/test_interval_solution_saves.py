@@ -127,10 +127,10 @@ class SavedSolution(unittest.TestCase):
         # can change the proposal on this same parent. Fresh plans prevent in-process reuse.
         datum = RadialDatum(100., 1., 1., 70., 1.1, 0., 'zero surface load, radial support')
         geometry = NS(geometry_id='current', interval_id='next', partition_id='fixed')
-        trace = NS(_endpoint='current', _interval=geometry,
+        trace = NS(_endpoint='current', _interval=geometry, trace_id='a'*64,
                    descriptor=lambda: {'component_partition': {'partition_id': 'fixed'}})
         force = NS(result_id='fixed', array=lambda name: [(0., 0., 0.)]*3)
-        driver = NS(_lift=NS(_trace=trace), driving_id='gravity', coupling=lambda: None,
+        driver = NS(_lift=NS(_trace=trace), driving_id=T.json_sha256(dict(trace_id=trace.trace_id)), coupling=lambda: None,
                     reconstruct=lambda *a, **kw: NS(exchange=force))
         pressure = NS(descriptor=lambda: {'reservoir_native_side': 'z0'}, array=lambda name: 0.)
 
@@ -170,6 +170,22 @@ class SavedSolution(unittest.TestCase):
         saves = self._saves()
         self._run(saves)
         self.assertEqual((self.calls, saves.solution['status']), (2, 'saved'))
+
+        # A new trace digest feeds the lift and hence the driving identity.
+        # Change only that upstream input on the same parent and decoder.
+        trace.trace_id = 'c'*64
+        driver.driving_id = T.json_sha256(dict(trace_id=trace.trace_id))
+        self.proposal, changed = propose(Fraction)
+        self.assertNotEqual(after[-1], changed[-1])
+        saves = self._saves()
+
+        def recompute():
+            self.assertEqual(saves.solution['status'], 'miss')
+            return self._certify()
+
+        DC.PreparedDifferentialIteration.saved_certify(
+            self.iteration, saves, self.proposal, self.bounds, SETTINGS, recompute)
+        self.assertEqual((self.calls, saves.solution['status']), (3, 'saved'))
 
     def test_no_store_certifies(self):
         self._run(None)

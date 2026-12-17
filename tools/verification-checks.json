@@ -5,6 +5,34 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.geometry.trace-direction-blocks",
+      "purpose": "Keep the cross-direction condition gate, exact reaction bound and recomputation of solutions after a driving identity change.",
+      "module": "tectonics/src/atlas_tectonics/integration/geometry/differential_trace.py",
+      "process": "Physical Q2 trace qualification",
+      "entry_point": "python -B -m unittest tests.integration.test_post_ale_tree_sum.ErrorAndWorkTests tests.integration.test_interval_solution_saves",
+      "owner": "Tectonics geometry",
+      "consumers": ["PreparedDifferentialTrace", "PreparedDifferentialIteration.saved_certify"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline numerical and restart controls.",
+      "classification_refs": ["docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"],
+      "execution": {
+        "stages": ["development"],
+        "trigger": "Changes to trace projection, reaction bounds or solution keys",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "unittest discovery with PYTHONHASHSEED=0"
+      },
+      "on_failure": "Reject changes that lose a direction, accept a globally ill-conditioned solve or reuse an incompatible solution.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/integration/geometry/differential_trace.py",
+        "tectonics/src/atlas_tectonics/integration/coupling/driving.py",
+        "tectonics/src/atlas_tectonics/integration/geometry/differential_coupling.py"
+      ],
+      "evidence": ["tectonics/tests/integration/test_post_ale_tree_sum.py#ErrorAndWorkTests", "tectonics/tests/integration/test_interval_solution_saves.py#SavedSolution"],
+      "cost_note": "Small directional matrices and one additional seeded proposal."
+    },
+    {
       "id": "atlas.geometry.root-cone-reuse",
       "purpose": "Preserve proof order, endpoint identity and bounds while charging only work performed and releasing retained data before clipping.",
       "module": "tectonics/src/atlas_tectonics/integration/geometry/cone_zero.py",

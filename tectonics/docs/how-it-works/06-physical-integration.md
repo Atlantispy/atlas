@@ -2715,6 +2715,15 @@ endpoint quantities differ from interval integrals in m⁴/s and J.
 The estimates do not certify continuum traction or justify changing the
 stored trace limits.
 
+The physical projector selects independent constraints in the original
+degree-of-freedom order. Each face normal concerns one velocity component,
+so each component needs only its own dense solve. The largest and smallest
+singular values across all blocks still set the overall condition number.
+Equal boundary masks share a scalar mass matrix for the three reaction
+components. The exact work audit includes every active component. A change
+in rounding can change the trace digest and invalidate dependent solution
+saves while leaving the underlying face moments reusable.
+
 **Hydrostatic balance.** In the seeded 100 m radius example the earlier
 lift read the decimal origin coordinate 80 as hexadecimal 128 m. The
 pressure error reached 52.80 Pa. At 2 and 4 cells per axis the lifted

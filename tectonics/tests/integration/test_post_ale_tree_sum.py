@@ -138,21 +138,46 @@ class SpatialTransportTests(unittest.TestCase):
 
 
 class ErrorAndWorkTests(unittest.TestCase):
+    def test_trace_direction_scale_mismatch(self):
+        idx = tuple(np.array([i]) for i in range(3))
+        masses = tuple(np.array([[value]]) for value in (1., 1., 1e-13))
+        load = np.zeros((3, 6))
+        budget = WorkBudget(1 << 20)
+        with self.assertRaises(TRACE.D.D.DrivingRefused) as caught:
+            TRACE._project_blocks(idx, masses, ([], [], []), load, load, 0, False, budget)
+        self.assertEqual(caught.exception.code, TRACE.D.D.NULLSPACE)
+        self.assertEqual(budget.reserved_bytes, 0)
+        with self.assertRaises(TRACE.D.D.DrivingRefused):
+            TRACE._dual_solve(idx, None, masses, load[:, 0])
+
+    def test_trace_reaction_in_last_direction(self):
+        indices = tuple(np.arange(c, 6, 3) for c in range(3))
+        mass = {(0, 0): Q(2), (1, 1): Q(2), (0, 1): Q(1), (1, 0): Q(1)}
+        matrix = np.array([[2., 1.], [1., 2.]])
+        r = np.array([0., 0., 1., 0., 0., 0.])
+        dual = TRACE._dual_solve(indices, matrix, (), r)
+        upper = TRACE._dual_bound(mass, dict(enumerate(range(6))), r, dual, Q(1))
+        # The z block has eigenvalues 1 and 3 and inverse diagonal 2/3.
+        self.assertGreaterEqual(upper, Q(2, 3))
+        self.assertLess(upper-Q(2, 3), Q(1, 10**28))
+
     def test_streamed_load_and_energy_terms_equal_the_running_sum(self):
         n = 12
         d = np.array([0.5+k/8 for k in range(n)])
         rates = np.array([0.25, -0.5, 0.75, 1.0, -1.25, 0.125])
-        mass = {(i, j): Q(1, 3600*(1+i+j)) for i in range(n) for j in range(n) if abs(i-j) <= 1}
+        mass = {(i, j): Q(1, 3600*(1+i+j)) for i in range(4) for j in range(4) if abs(i-j) <= 1}
         load = {(i, m): (Q(-k-1, PRIMES[k % 12]), Q(k+2, PRIMES[(k+5) % 12]))
                 for k, (i, m) in enumerate((i, m) for i in range(n) for m in range(6))}
         energy = {(a, b): (Q(1, PRIMES[a]*PRIMES[b]), Q(2, PRIMES[a]*PRIMES[b])) for a in range(6) for b in range(6)}
-        trace = SimpleNamespace(_exact_mass=mass, _exact_load=load, _exact_energy=energy, _fixed=np.arange(n),
-                                velocity=lambda r: d.copy(), _full=np.zeros((6, n)), _mass=None, _lower_eigenvalue=Q(1),
+        trace = SimpleNamespace(_exact_scalar_mass=mass, _exact_load=load, _exact_energy=energy, _fixed=np.arange(n),
+                                velocity=lambda r: d.copy(), _full=np.zeros((6, n)), _lower_eigenvalue=Q(1),
+                                _index=dict(enumerate(range(n))), _indices=tuple(np.arange(c, n, 3) for c in range(3)),
+                                _mass_s=None, _masses=(None,)*3,
                                 _duration=Q(1), _exact_constraints=(), _constraint_bounds=(), _exact_flux=(), trace_id='t')
-        with mock.patch.object(TRACE, '_linear_solve', lambda m, r: r), mock.patch.object(TRACE, '_dual_bound', lambda *a: Q(0)):
+        with mock.patch.object(TRACE, '_dual_solve', lambda *a: a[-1]), mock.patch.object(TRACE, '_dual_bound', lambda *a: Q(0)):
             got = TRACE.PreparedDifferentialTrace._error_and_work(trace, rates, np.zeros(n), Q(10**30), Q(10**30))
         dq, om = [Q(float(v)) for v in d], [Q(float(v)) for v in rates]
-        lo = hi = sum((v*dq[i]*dq[j] for (i, j), v in mass.items()), Q(0))
+        lo = hi = sum((v*dq[3*i+c]*dq[3*j+c] for (i, j), v in mass.items() for c in range(3)), Q(0))
         for values, coefficient in ((load, lambda i, j: -2*dq[i]*om[j]), (energy, lambda i, j: om[i]*om[j])):
             for (i, j), (a, b) in values.items():
                 c = coefficient(i, j)

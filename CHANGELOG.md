@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev356 - 2026-12-17
+
+### Tectonics
+
+- Solve the physical Q2 boundary projection one velocity component at a time.
+  Share the scalar face mass across matching masks and retain the global
+  conditioning limit. Rounding can change trace identities and cause dependent
+  solutions to be recomputed.
+
 ## 0.1.0.dev355 - 2026-12-17
 
 ### Tectonics

@@ -26,6 +26,7 @@ from atlas_tectonics._validation import shaped_finite_array
 from atlas_tectonics.regional.execution3d import SIDES, _digest_array
 from atlas_tectonics.integration.resources import _retain_failure, json_sha256
 from atlas_shared.exact.exact_arithmetic import CarrySum
+from atlas_shared.execution.budgets import _workspace
 
 
 def _add_pair(left, right):
@@ -158,16 +159,91 @@ def _point_modes(cell, axis, end):
     return tuple(vectors)
 
 
+def _mass_blocks(nodes, exact_scalar_mass, symmetric):
+    blocks = []
+    for active in nodes[:1] if symmetric else nodes:
+        pos = {int(node): i for i, node in enumerate(active)}
+        mass = np.zeros((len(pos), len(pos)))
+        for (a, b), value in exact_scalar_mass.items():
+            if a in pos and b in pos:
+                mass[pos[a], pos[b]] = float(value)
+        mass.flags.writeable = False
+        blocks.append(mass)
+    return tuple(blocks)*3 if symmetric else tuple(blocks)
+
+
+def _project_blocks(indices, masses, rows, load_lo, load_hi, physical_rows, partitioned, budget):
+    projected = np.empty_like(load_lo)
+    largest, smallest = 0., math.inf
+    for axis, (idx, mass, equations) in enumerate(zip(indices, masses, rows, strict=True)):
+        n = len(idx)
+        if not n:
+            continue
+        size = n+len(equations)
+        with _workspace(budget, 65536+64*size**2, 'differential-q2-trace-dense-kkt'):
+            block = np.zeros((size, size))
+            block[:n, :n] = mass
+            rhs = np.empty((size, 6))
+            rhs[:n] = (load_lo[idx]+load_hi[idx])/2
+            pos = {int(col): j for j, col in enumerate(idx)}
+            for k, (row, targets) in enumerate(equations, n):
+                for col, value in row.items():
+                    block[k, pos[col]] = float(value)
+                # Raw face targets round each endpoint before averaging.
+                rhs[k] = ([float((a+b)/2) for a, b in targets] if partitioned else
+                          [(float(a)+float(b))/2 for a, b in targets])
+            block[:n, n:] = block[n:, :n].T
+            try:
+                solution, high, low = D.D._solve_conditioned_block(block, rhs)
+            except TectonicsError as exc:
+                info = dict(axis=axis, boundary_dofs=n, physical_rows=physical_rows,
+                            exact_independent_rows=len(equations), block_condition=float(np.linalg.cond(block)))
+                if equations:
+                    reduced = block[n:, :n]
+                    magnitudes = np.max(np.abs(reduced), axis=1)
+                    info.update(constraint_max_abs_range=(float(min(magnitudes)), float(max(magnitudes))),
+                                constraint_condition=float(np.linalg.cond(reduced)))
+                exc.add_note('physical trace KKT: '+repr(info))
+                raise
+            projected[idx] = solution[:n]
+            largest, smallest = max(largest, high), min(smallest, low)
+            del block, rhs, solution
+    # Independent well-conditioned directions can still disagree in scale.
+    D.D._check_condition(largest, smallest)
+    return projected
+
+
+def _dual_solve(indices, mass_s, masses, reaction):
+    dual = np.empty_like(reaction)
+    if mass_s is not None:
+        values = _linear_solve(mass_s, np.column_stack([reaction[idx] for idx in indices]))
+        for axis, idx in enumerate(indices):
+            dual[idx] = values[:, axis]
+    else:
+        largest, smallest = 0., math.inf
+        for idx, mass in zip(indices, masses, strict=True):
+            if len(idx):
+                dual[idx], high, low = D.D._solve_conditioned_block(mass, reaction[idx])
+                largest, smallest = max(largest, high), min(smallest, low)
+        D.D._check_condition(largest, smallest)
+    return dual
+
+
+def _mass_entries(exact_scalar_mass, index):
+    for (a, b), value in exact_scalar_mass.items():
+        for axis in range(3):
+            i, j = index.get(3*a+axis), index.get(3*b+axis)
+            if i is not None and j is not None:
+                yield i, j, value
+
+
 def _linear_solve(matrix, rhs):
-    # Use the actual retained D1 policy for a general matrix: conditioning
-    # <=1e12 and normwise residual <=1e-11. A new componentwise check would
-    # divide cancellation at analytically zero entries by its own round-off.
     # Exact physical trace/flux and dual-norm enclosures are checked separately.
     result, _ = D.D._general_solve(matrix, rhs)
     return result
 
 
-def _dual_bound(exact_mass, reaction, dual, lower_eigenvalue):
+def _dual_bound(exact_scalar_mass, index, reaction, dual, lower_eigenvalue):
     """Certify r'M^-1r using exact residuals, not a fitted solver allowance.
 
     For any computed t, r'M^-1r = 2r't-t'Mt + e'M^-1e, e=r-Mt.
@@ -178,7 +254,7 @@ def _dual_bound(exact_mass, reaction, dual, lower_eigenvalue):
     r, t = tuple(Q(float(v)) for v in reaction), tuple(Q(float(v)) for v in dual)
     residual = list(r)
     energy = Q(0)
-    for (i, j), value in exact_mass.items():
+    for i, j, value in _mass_entries(exact_scalar_mass, index):
         residual[i] -= value*t[j]
         energy += value*t[i]*t[j]
     upper = 2*sum((a*b for a, b in zip(r, t)), Q(0))-energy
@@ -541,8 +617,13 @@ class PreparedDifferentialTrace:
             else:
                 supports = {support.support_id: _retain_support(support)
                             for support in component_partition.supports if support.support_id in contact_counts}
-        size = 65536+64*(len(fixed)+nc)**2+4096*(nv+nc)+16*len(volume_map._record)
-        self._guard = budget.reserve(size, category='differential-q2-trace-dense-kkt')
+        components = fixed % 3
+        indices = tuple(np.flatnonzero(components == axis) for axis in range(3))
+        active = tuple(fixed[idx]//3 for idx in indices)
+        symmetric = all(np.array_equal(active[0], nodes) for nodes in active[1:])
+        entries = len(active[0])**2 if symmetric else sum(len(nodes)**2 for nodes in active)
+        size = 65536+8*entries+4096*(nv+nc)+16*len(volume_map._record)
+        self._guard = budget.reserve(size, category='differential-q2-trace')
         self._guard.__enter__()
         try:
             self._budget, self._native, self._interval = budget, native, interval
@@ -550,9 +631,9 @@ class PreparedDifferentialTrace:
             self._interval_predictor = interval_predictor
             duration = Q(1) if endpoint is not None else W._decode(data['duration_s'])
             nd = len(fixed); index = {int(d): i for i, d in enumerate(fixed)}
-            mass = np.zeros((nd, nd)); load_lo = np.zeros((nd, 6)); load_hi = np.zeros_like(load_lo)
-            constraints, flux_lo, flux_hi, energy_lo, energy_hi, receipts = [], [], [], np.zeros((6, 6)), np.zeros((6, 6)), []
-            exact_mass, exact_load, exact_energy = {}, {}, {}
+            load_lo = np.zeros((nd, 6)); load_hi = np.zeros_like(load_lo)
+            axes, receipts = [], []
+            exact_scalar_mass, exact_load, exact_energy = {}, {}, {}
             # Exact outputs live beside the binary64 KKT system. Charge
             # retained rational fields by their actual integer widths; the
             # following lifetime stack also bounds cumulative assembly work.
@@ -593,19 +674,16 @@ class PreparedDifferentialTrace:
                         for j in range(3):
                             at = [2*v for v in ijk]; at[axis] += 2*end; at[other[0]] += i; at[other[1]] += j
                             nodes.append(int(np.ravel_multi_index(tuple(at), shape)))
-                    normal = np.zeros(nd); exact_normal = {}
+                    exact_normal = {}
                     for a, node in enumerate(nodes):
                         entry = (2*end-1)*face_measure*cast(tuple, reference_single)[a]
-                        normal[index[3*node+axis]] = float(entry)
                         exact_normal[index[3*node+axis]] = entry
                         for component in range(3):
                             incident[index[3*node+component]] += face_measure
                         for b, second in enumerate(nodes):
                             m = face_measure*reference_mass[min(a, b), max(a, b)]
-                            for component in range(3):
-                                key = index[3*node+component], index[3*second+component]
-                                exact_mass[key] = exact_mass.get(key, Q(0))+m
-                    target_lo, target_hi = np.zeros(6), np.zeros(6)
+                            key = node, second
+                            exact_scalar_mass[key] = exact_scalar_mass.get(key, Q(0))+m
                     exact_target = [(Q(0), Q(0))]*6
                     coverage = [Q(0), Q(0)]
                     selected_polys_key = G._canonical_polys(queries) if endpoint_checkpoints is not None else None
@@ -682,7 +760,6 @@ class PreparedDifferentialTrace:
                             mode = 3*owner+k
                             target = _enclosed(_scale(modes[k][axis], 2*end-1), moments)
                             exact_target[mode] = target
-                            target_lo[mode], target_hi[mode] = map(float, target)
                             for a, node in enumerate(nodes):
                                 for component in range(3):
                                     key = index[3*node+component], mode
@@ -700,7 +777,7 @@ class PreparedDifferentialTrace:
                                 carry.add(value)
                     if not coverage[0] <= area*duration <= coverage[1]:
                         raise TectonicsError('owned physical faces do not enclose the complete prescribed face')
-                    constraints.append(normal); flux_lo.append(target_lo); flux_hi.append(target_hi)
+                    axes.append(axis)
                     exact_constraints.append(exact_normal); exact_flux.append(tuple(exact_target))
                     constraint_bounds.append({i: (q, q) for i, q in exact_normal.items()})
                     retain(tuple(exact_normal.values())+tuple(q for pair in exact_target for q in pair), len(exact_normal)+6)
@@ -814,12 +891,7 @@ class PreparedDifferentialTrace:
                                 targets = [(Q(0), Q(0))]*6
                                 for k in range(3):
                                     targets[3*owner+k] = _enclosed(_scale(modes[k][axis], 2*end-1), moments)
-                                normal = np.zeros(nd)
-                                for i, q in midpoint.items():
-                                    normal[i] = float(q)
-                                constraints.append(normal)
-                                flux_lo.append(np.asarray([float(lo) for lo, _ in targets]))
-                                flux_hi.append(np.asarray([float(hi) for _, hi in targets]))
+                                axes.append(axis)
                                 exact_constraints.append(midpoint); constraint_bounds.append(row_bounds)
                                 exact_flux.append(tuple(targets)); receipts.append(record)
                                 retain(tuple(q for pair in (*row_bounds.values(), *targets) for q in pair), len(row_bounds)+6)
@@ -836,13 +908,9 @@ class PreparedDifferentialTrace:
             if endpoint_checkpoints is not None:
                 endpoint_checkpoints.flush()    # #115: the held trace measures, once the sides are done
             exact_energy = {key: carry.total() for key, carry in exact_energy.items()}
-            for (i, j), value in exact_mass.items():
-                mass[i, j] = float(value)
             for (i, j), (lo, hi) in exact_load.items():
                 load_lo[i, j], load_hi[i, j] = float(lo), float(hi)
-            for (i, j), (lo, hi) in exact_energy.items():
-                energy_lo[i, j], energy_hi[i, j] = float(lo), float(hi)
-            c = np.asarray(constraints); flux = (np.asarray(flux_lo)+np.asarray(flux_hi))/2
+            rows = [[], [], []]
             enclosed, resolution = [], Q(0)
             if partition is not None:
                 if endpoint is None:
@@ -856,32 +924,20 @@ class PreparedDifferentialTrace:
                 selected, equations = _independent_constraints(exact_constraints, exact_flux, budget,
                     retained_basis=_construction_scratch, enclosed=enclosed, resolution=resolution,
                     radii=[{i: (hi-lo)/2 for i, (lo, hi) in bounds.items() if hi != lo} for bounds in constraint_bounds])
-                reduced = np.zeros((len(equations), nd))
-                right = np.zeros((len(equations), 6))
-                for j, (row, targets) in enumerate(equations):
-                    for i, q in row.items():
-                        reduced[j, i] = float(q)
-                    right[j] = [float((a+b)/2) for a, b in targets]
+                for row, targets in equations:
+                    rows[components[next(iter(row))]].append((row, targets))
             else:
-                selected = list(range(len(c)))
-                reduced, right = c[selected], flux[selected]
-            block = np.block([[mass, reduced.T], [reduced, np.zeros((len(reduced), len(reduced)))]])
-            rhs = np.vstack(((load_lo+load_hi)/2, right))
-            try:
-                projected = _linear_solve(block, rhs)[:nd]
-            except TectonicsError as exc:
-                magnitudes = np.max(np.abs(reduced), axis=1)
-                exc.add_note('physical trace KKT: '+repr(dict(boundary_dofs=nd,
-                    physical_rows=len(c), exact_independent_rows=len(selected),
-                    constraint_max_abs_range=(float(np.min(magnitudes)), float(np.max(magnitudes))),
-                    constraint_condition=float(np.linalg.cond(reduced)),
-                    block_condition=float(np.linalg.cond(block)))))
-                raise
+                for axis, row, targets in zip(axes, exact_constraints, exact_flux, strict=True):
+                    rows[axis].append((row, targets))
+            masses = _mass_blocks(active, exact_scalar_mass, symmetric)
+            projected = _project_blocks(indices, masses, rows, load_lo, load_hi, len(exact_constraints),
+                                        partition is not None, budget)
             full = np.zeros((6, nv, 3)); full.reshape(6, -1)[:, fixed] = projected.T
-            self._full, self._mass, self._constraints = frozen(full), frozen(mass), frozen(c)
-            self._projected, self._flux = frozen(projected), frozen(flux)
-            self._exact_mass, self._exact_load, self._exact_energy = exact_mass, exact_load, exact_energy
-            values = tuple(exact_mass.values())+tuple(q for table in (exact_load, exact_energy)
+            self._full = frozen(full)
+            self._index, self._indices = index, indices
+            self._mass_s, self._masses = (masses[0], ()) if symmetric else (None, masses)
+            self._exact_scalar_mass, self._exact_load, self._exact_energy = exact_scalar_mass, exact_load, exact_energy
+            values = tuple(exact_scalar_mass.values())+tuple(q for table in (exact_load, exact_energy)
                 for pair in table.values() for q in pair)
             bits_total = rounded_total = 0
             for value in values:
@@ -889,7 +945,7 @@ class PreparedDifferentialTrace:
                 bits_total += bits
                 rounded_total += (bits+7)//8
             self._exact_value_count, self._exact_value_bits = len(values), bits_total
-            objects = len(exact_mass)+len(exact_load)+len(exact_energy)
+            objects = len(exact_scalar_mass)+len(exact_load)+len(exact_energy)
             self._retained.enter_context(budget.reserve(
                 4096+256*objects+128*len(values)+8*rounded_total,
                 category='differential-trace-exact-assembly'))
@@ -965,6 +1021,7 @@ class PreparedDifferentialTrace:
         # The exact residual/energy sums need new numerators and denominators;
         # admission includes the binary64 inputs before their conversion.
         amount = 65536+512*self._exact_value_count+16*(self._exact_value_bits+2150*(2*len(self._fixed)+6))
+        amount += 64*max(map(len, self._indices))**2
         with self._budget.reserve(amount, category='differential-trace-error-work'):
             return self._error_and_work(rates, reaction, max_l2_error_squared, max_work_error,
                                        actual_velocity_m_s)
@@ -980,7 +1037,8 @@ class PreparedDifferentialTrace:
         omega = tuple(Q(float(v)) for v in np.asarray(rates).ravel())
         d = tuple(Q(float(v)) for v in velocity)
         # The mass terms share the fixed grid's denominator; the load and energy terms do not (#114).
-        lo = hi = sum((value*d[i]*d[j] for (i, j), value in self._exact_mass.items()), Q(0))
+        entries = _mass_entries(self._exact_scalar_mass, self._index)
+        lo = hi = sum((value*d[i]*d[j] for i, j, value in entries), Q(0))
         terms = CarrySum((Q(0), Q(0)), combine=_add_pair)
         for values, coefficients in ((self._exact_load, lambda i, j: -2*d[i]*omega[j]),
                                      (self._exact_energy, lambda i, j: omega[i]*omega[j])):
@@ -990,8 +1048,8 @@ class PreparedDifferentialTrace:
         extra_lo, extra_hi = terms.total()
         lo, hi = lo+extra_lo, hi+extra_hi
         r = shaped_finite_array(reaction, self._full.shape[1:], 'actual native reaction', '', ' has an incompatible shape or nonfinite value').ravel()[self._fixed]
-        dual = _linear_solve(self._mass, r)
-        norm2 = _dual_bound(self._exact_mass, r, dual, self._lower_eigenvalue)*self._duration**2
+        dual = _dual_solve(self._indices, self._mass_s, self._masses, r)
+        norm2 = _dual_bound(self._exact_scalar_mass, self._index, r, dual, self._lower_eigenvalue)*self._duration**2
         work2 = hi*norm2
         limit, work_limit = W._q(max_l2_error_squared), W._q(max_work_error)
         if min(limit, work_limit) < 0 or hi > limit or work2 > work_limit**2:

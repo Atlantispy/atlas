@@ -1018,14 +1018,21 @@ def _power(prepared, terms, omega, forcing, *, belt_dissipation=None, belt_colum
 
 
 def _general_solve(matrix, rhs):
-    """A general (non-symmetric) solve with the retained conditioning gate (condition number at most MAX_CONDITION)
-    and relative residual algebra_relative."""
+    """General solve with the retained conditioning gate."""
+    step, largest, smallest = _solve_conditioned_block(matrix, rhs)
+    return step, largest/smallest
+
+
+def _check_condition(largest, smallest):
+    if smallest <= 0 or largest/smallest > MAX_CONDITION:
+        raise DrivingRefused('the belt tangent is singular or ill-conditioned', NULLSPACE)
+
+
+def _solve_conditioned_block(matrix, rhs):
     matrix, rhs = finite_array(np.asarray(matrix, dtype=float), 'tangent', _nonfinite_driving_input, ' must be finite'), finite_array(np.asarray(rhs, dtype=float), 'residual', _nonfinite_driving_input, ' must be finite')
     singular = np.linalg.svd(matrix, compute_uv=False)
-    if singular[-1] <= 0 or singular[0]/singular[-1] > MAX_CONDITION:
-        raise DrivingRefused('the belt tangent is singular or ill-conditioned', NULLSPACE)
-    step = np.linalg.solve(matrix, rhs)
-    return step, float(singular[0]/singular[-1])
+    _check_condition(singular[0], singular[-1])
+    return np.linalg.solve(matrix, rhs), float(singular[0]), float(singular[-1])
 
 
 def _belt_newton(matrix, known, belt_term, n, omega_start=None, *, with_operator=False, rows=None, back=None):
