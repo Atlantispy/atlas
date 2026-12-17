@@ -1124,6 +1124,7 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
         wall=lambda support, key, axis, end: retain(_compact_exterior_wall(support, key, axis, end,
             max_width_m3=stream_width, max_leaves=max_leaves, budget=budget,
             _funded=getattr(getattr(_observer, 'wall_batches', None), 'claim', None),
+            _screened=getattr(getattr(_observer, 'wall_batches', None), 'screen_consumer', None),
             _box_owner=box_owner)),
         interface=lambda support, key, name, **pair: retain(_compact_interface(support, key, name,
             max_width_m3=stream_width, max_leaves=max_leaves, budget=budget,

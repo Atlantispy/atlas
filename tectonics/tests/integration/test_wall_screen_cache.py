@@ -174,6 +174,18 @@ class WallScreenCacheTests(unittest.TestCase):
         self.budget = R.WorkBudget(128 << 20, max_predicate_work_units=1 << 30)
         self.scope = create_retained_scope(self.budget, process_epoch="wall-screen-cache-test")
         self.body, self.supports = _make_partition_data(self.budget, count=3)
+        # Two further exact-zero cases. The rotating cone stays wholly on the
+        # positive side of x=0, but its independent outer planes leave a gap.
+        outer, cone = self.supports[1:]
+        outer["components"][0]["constraints"] = [["plane_z", -1]]
+        cone["voxel"] = V.CartesianCell((0, -1, -1), (1, 1, 1), budget=self.budget).record()
+        motion = cone["material_angular_velocity_rad_s"] = [_q(0), _q(0), _q(Q(1, 64))]
+        rays = [dict(direction=list(map(_q, vector)), angular_velocity_rad_s=motion, prior_rotations=[])
+                for vector in ((1, 1, 1), (1, 2, 1), (1, 1, 2))]
+        cone["constraints"] = {str(j): dict(kind="moving-ray-edge", rays=[ray, rays[(j+1) % 3]])
+                               for j, ray in enumerate(rays)}
+        cone["components"][0]["constraints"] = [[name, 1] for name in cone["constraints"]]
+        self.body["support_ids"] = list(map(G._record_hash, self.supports))
         self.view = PA.pack_partition_v2(
             self.body, iter(self.supports),
             expected_partition_id=G._record_hash(self.body),
@@ -205,6 +217,107 @@ class WallScreenCacheTests(unittest.TestCase):
         label = rolling._label(key, axis, end)
         rolling.rows[label] = [0, 5, deque([mean_s] * 5, maxlen=PF.MAX_SAMPLES)]
         return label
+
+    def test_decided_carry_matches_issued_wall_and_progress(self):
+        rolling, parent, components, boxes = _make_rolling_walls(self.budget)
+        owner = G._WallBoxOwner(self.budget)
+        screen = rolling.report["screen"]
+        options = dict(max_width_m3=G.W._decode(parent.width_text), max_leaves=parent.leaves,
+                       budget=self.budget, _box_owner=owner)
+        try:
+            for i, method in enumerate((None, "whole-interval-outer-face-zero-area",
+                                        "whole-interval-ray-cone-zero-area")):
+                axis = 2 if i == 0 else 0
+                row = self.supports[i]
+                part = row["components"][0]
+                key = part["logical_cell_id"]
+                label = self._seed_class(rolling, components, boxes, key, row, part, axis, 0)
+                for support in (self.natives[i], self.handles[i]):
+                    for warm in (False, True):
+                        if not warm:
+                            owner._reset()
+                            rolling._clear_screen()
+                        args = support, key, axis, 0
+                        job = support, key, axis, dict(end=0)
+                        self.assertEqual(rolling._screen(rolling.schedule, job, label), "decided")
+                        self.assertEqual(screen["outstanding"], 1)
+                        before = screen["consumed"]
+                        with mock.patch.object(G, "_GEOMETRY_PROGRESS") as progress:
+                            actual = RP.exterior_wall(*args, _screened=rolling.screen_consumer, **options)
+                            calls = list(progress.mock_calls)
+                            progress.reset_mock()
+                            with mock.patch.object(G, "_wall_verdict_key", side_effect=AssertionError):
+                                expected = RP.exterior_wall(*args, _screened=rolling.screen_consumer, **options)
+                            self.assertEqual(calls, progress.mock_calls)
+                        self.assertEqual(screen["consumed"], before+1)
+                        self.assertEqual(actual._json, expected._json)
+                        self.assertEqual(actual.measure_id, expected.measure_id)
+                        record = actual.record()
+                        if method is None:
+                            self.assertIn("exact_zero_normal_flux", record)
+                        else:
+                            self.assertEqual(record["exact_zero_wall_measure"]["method"], method)
+            self.assertIsNone(rolling.screen_consumer)
+            self.assertEqual(screen["stored"], screen["consumed"])
+        finally:
+            rolling.close()
+            owner.close()
+
+    def test_screen_key_and_non_decisions(self):
+        row = self.supports[0]
+        huge = Q(1 << 9999, 3)
+        args = ("ab", row, "c", 0, 1, huge, 8, (-huge, Q(0), Q(1)), huge)
+        key = G._wall_verdict_key(*args)
+        self.assertEqual(len(key), 32)
+        self.assertNotEqual(key, G._wall_verdict_key("a", row, "bc", *args[3:]))
+        with mock.patch.object(G, "canonical_json", side_effect=ValueError):
+            self.assertIsNone(G._wall_verdict_key(*args))
+        logical = row["components"][0]["logical_cell_id"]
+        carry = []
+        request = D._wall_request(self.handles[0], logical, 0, dict(end=0), Q(1), 8)
+        self.assertEqual(D.WallParallelSession._screen(
+            None, self.handles[0], None, request, scratch_bytes=8 << 20,
+            scratch_units=65536, _carry_out=carry), "integrator")
+        self.assertEqual(carry, [])
+        with mock.patch.object(G, "_wall_verdict_key", return_value=None):
+            result = G.enclose_component_wall(self.natives[0], logical, 2, 0,
+                budget=self.budget, max_width_m3=1, max_leaves=8, _screened=self.fail)
+            self.assertIn("exact_zero_normal_flux", result.record())
+        G.enclose_component_wall(self.natives[0], logical, 2, 0, normal_polynomial={},
+            budget=self.budget, max_width_m3=1, max_leaves=8, _screened=self.fail)
+
+    def test_carry_lease_and_consumption_credit(self):
+        rolling, _, _, _ = _make_rolling_walls(self.budget)
+        report = rolling.report["screen"]
+        stats = rolling._class_screen["x"] = [1, 0.0]
+        store = rolling._screen_verdicts
+        key = b"x"*32
+        payload = b'{"method":"test"}'
+        args = self.budget, "x", key, False, payload, 12, 1024, 0.125
+        start = self.budget.reserved_bytes
+        try:
+            store.store(*args)
+            store.store(*args)
+            self.assertEqual(self.budget.reserved_bytes-start, 512+len(payload))
+            self.assertIsNone(rolling.take_screened(b"other"))
+            for size, units in ((1023, 12), (1024, 11), (1024, 12)):
+                with G.B._Arena(R.WorkBudget(size, max_predicate_work_units=units)) as arena:
+                    self.assertEqual(stats[1], 0.0)
+                    replay = G._replay_wall_prefix(arena, rolling.take_screened(key))
+                    self.assertEqual(arena.work_units, 0 if replay is None else 12)
+                self.assertEqual(arena.resource.reserved_bytes, 0)
+                store.store(*args)
+            self.assertEqual(stats[1], 0.125)
+            with mock.patch.object(SEL, "MAX_SCREEN_VERDICT_BYTES", 512):
+                store.store(self.budget, "x", b"y"*32, *args[3:])
+            self.assertEqual(report["outstanding"], 1)
+        finally:
+            rolling.close()
+        self.assertEqual(self.budget.reserved_bytes, start)
+        self.assertEqual(stats[1], 0.125)
+        self.assertEqual([report[k] for k in ("stored", "consumed", "headroom_fallback", "overwritten",
+                                             "cleared_unused", "cap_declined", "outstanding")],
+                         [5, 1, 2, 1, 1, 1, 0])
 
     def test_decoded_capacity_none_miss_refused_cached_vs_parent_kept_hit(self):
         rolling, parent, components, boxes = _make_rolling_walls(self.budget)

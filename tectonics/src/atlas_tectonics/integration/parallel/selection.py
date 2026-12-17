@@ -25,6 +25,7 @@ dispatch also uses the shared cost model.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from collections import deque
+from contextlib import ExitStack
 from dataclasses import dataclass, fields, replace
 from itertools import islice
 import json
@@ -1806,6 +1807,51 @@ class _Rolling:
             decision.update(route='parallel', reason=label, detail=detail)
 
 
+MAX_SCREEN_VERDICT_BYTES = 8 << 20
+
+
+class _ScreenVerdicts:
+    """One rolling pass owns the leases until lookup, replacement or shutdown."""
+
+    def __init__(self, report):
+        self.entries = {}
+        self.used = 0
+        self.report = report
+        report.update(stored=0, consumed=0, headroom_fallback=0, cap_declined=0,
+                      cleared_unused=0, overwritten=0, outstanding=0)
+
+    def pop(self, key):
+        entry = self.entries.pop(key, None)
+        if entry is not None:
+            size, lease, value = entry
+            lease.close()
+            self.used -= size
+            self.report['outstanding'] -= 1
+            return value
+
+    def store(self, budget, label, key, zero_flux, payload, work, peak, seconds):
+        if self.pop(key) is not None:
+            self.report['overwritten'] += 1
+        size = 512 + (len(payload) if payload is not None else 0)
+        if len(self.entries) < KEPT_WALL_HORIZON and self.used+size <= MAX_SCREEN_VERDICT_BYTES:
+            with ExitStack() as lease:
+                if lease.enter_context(budget.try_reserve(size, category='wall-screen-verdicts')):
+                    value = label, zero_flux, payload, work, peak, seconds
+                    self.entries[key] = size, lease.pop_all(), value
+                    self.used += size
+                    self.report['stored'] += 1
+                    self.report['outstanding'] += 1
+                    return
+        self.report['cap_declined'] += 1
+
+    def clear(self):
+        self.report['cleared_unused'] += len(self.entries)
+        for _, lease, _ in self.entries.values():
+            lease.close()
+        self.entries.clear()
+        self.used = self.report['outstanding'] = 0
+
+
 class _RollingWalls(_Rolling):
     """The wall pass. One observer per router window keeps the clean-timing rules of the store."""
     family = 'wall'
@@ -1828,6 +1874,7 @@ class _RollingWalls(_Rolling):
         self.width = None    # the decoded width, once a pass
         self._screen_cache = [None]     # the last screened support's decode: a support's walls come together
         self._class_screen = {}
+        self._screen_verdicts = _ScreenVerdicts(self.report['screen'])
         self._pull = None
 
     def _fill(self):
@@ -1893,11 +1940,39 @@ class _RollingWalls(_Rolling):
         except Exception as error:
             schedule._stop('schedule error', _text(error))
         if schedule.stopped is not None:
-            D.WallParallelSession.clear_screen(self._screen_cache)
+            self._clear_screen()
+
+    def _clear_screen(self):
+        self._screen_verdicts.clear()
+        D.WallParallelSession.clear_screen(self._screen_cache)
+
+    @property
+    def screen_consumer(self):
+        return self.take_screened if self._screen_verdicts.entries else None
+
+    def take_screened(self, key):
+        entry = self._screen_verdicts.pop(key)
+        if entry is None:
+            return None
+        label, zero_flux, payload, work, peak, seconds = entry
+        screen = self.report['screen']
+
+        def settle(consumed):
+            if consumed:
+                screen['consumed'] += 1
+                stats = self._class_screen[label]
+                stats[1] += seconds
+                if stats[0] < 512 or stats[1] > 0:
+                    screen['off'] = False
+            else:
+                screen['headroom_fallback'] += 1
+
+        return zero_flux, payload, work, peak, settle
+
     def _screen(self, schedule, job, label):
         """Screen only classes for which the lookahead proof pays.
 
-        The parent proves it again at the wall's place, so an undecided wall pays the screen twice.
+        Only exact zero proofs can displace the parent's prefix. Unresolved walls still pay twice.
         """
         screen = self.report['screen']
         found = schedule._estimate(label)
@@ -1917,8 +1992,12 @@ class _RollingWalls(_Rolling):
         # support serves its consecutive walls: issuing the handle for each was most of a screen's cost.
         cache = self._screen_cache
         same = cache[0] is not None and cache[0][0] is job[0]       # a boolean: no entry is held across the call
+        carry = []
         outcome = D.WallParallelSession._screen(None, job[0], None, request,
-            scratch_bytes=policy.screen_bytes, scratch_units=policy.screen_units, _cache=cache, _width=self.width)
+            scratch_bytes=policy.screen_bytes, scratch_units=policy.screen_units, _cache=cache, _width=self.width,
+            _carry_out=carry)
+        if carry and outcome == 'decided':
+            self._screen_verdicts.store(parent.budget, label, *carry[0])
         # A support counts when its entry is made, not at each retry of one that could not be read yet.
         screen['supports'] += not same and cache[0] is not None and cache[0][0] is job[0]
         elapsed = perf_counter()-begun
@@ -1986,7 +2065,7 @@ class _RollingWalls(_Rolling):
                            or 'exact_zero_wall_measure' in measured), seconds)
             except Exception as error:
                 self.schedule._stop('schedule error', _text(error))
-                D.WallParallelSession.clear_screen(self._screen_cache)
+                self._clear_screen()
 
     def close_batch(self):
         """The router leaves a window: fold its clean observations. Workers keep running."""
@@ -2009,7 +2088,7 @@ class _RollingWalls(_Rolling):
 
     def close(self):
         self._pull = None
-        D.WallParallelSession.clear_screen(self._screen_cache)
+        self._clear_screen()
         self.close_batch()
         super().close()
 

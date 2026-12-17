@@ -32,6 +32,7 @@ import math
 import sys
 import threading
 import weakref
+from time import perf_counter
 from typing import Any, cast
 from atlas_tectonics._exact_runtime import selected as _exact_backend
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
@@ -50,7 +51,7 @@ from . import sphere_quadrature as SQ
 from atlas_tectonics.integration.geometry.cone_intervals import _cone_cross_bounds, _cone_dot_bounds
 from . import wall_measures as W
 from atlas_tectonics.planet.geometry import _limits
-from atlas_shared.execution.budgets import MemoryLimitError
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.integration.resources import canonical_json
 from atlas_tectonics._validation import effort_paths as _paths, without_effort as _without
 from atlas_tectonics.integration.reuse import content_record
@@ -4789,12 +4790,49 @@ def _wall_outer_zero_measure(record, component, layer, face, duration, arena, *,
                     angular_literals_examined=examined, radial_outer_halfplanes=len(radial),
                     scope='zero fixed-face area throughout the complete time interval')
 
+def _wall_verdict_key(support_id, record, logical_cell_id, axis, end, width, max_leaves, omega, duration):
+    """One framed identity header followed by exact signed, length-prefixed rational limbs."""
+    try:
+        header = canonical_json([support_id, record['interval_id'], logical_cell_id, axis, end,
+                                 record['start_time_s'], record['end_time_s'], max_leaves])
+        digest = hashlib.sha256(len(header).to_bytes(8, 'big')+header)
+        for value in (width, *omega, duration):
+            for limb in (value.numerator, value.denominator):
+                size = limb.bit_length()//8+1
+                digest.update(size.to_bytes(8, 'big'))
+                digest.update(int(limb).to_bytes(size, 'big', signed=True))
+        return digest.digest()
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _replay_wall_prefix(arena, entry):
+    zero_flux, payload, work, peak, settle = entry
+    budget = arena.resource
+    # Legacy work consumes bytes on the issuing budget even when the screen used separate units.
+    standard = (type(budget) is WorkBudget and budget._scope is None and 'reserve' not in budget.__dict__
+                and 'reserve_predicate_work' not in budget.__dict__)
+    if standard and budget.max_predicate_work_units is None:
+        fits = budget.available_bytes >= max(peak, 32*work)
+    else:
+        fits = standard and budget.available_bytes >= peak and budget._predicate_work.available_bytes >= work
+    if not fits:
+        settle(False)
+        return None
+    if peak:
+        with budget.reserve(peak, category='i03-physical-volume'):
+            pass
+    if work:
+        arena.work(work)
+    settle(True)
+    return zero_flux, None if payload is None else json.loads(payload)
+
 
 def _enclose_component_wall_resolved(support_id, record, component, layer, cell, logical_cell_id, axis, end, *,
                                    max_width_m3, max_leaves, budget, moment_polynomials=(),
                                    max_moment_widths=(), endpoint=None, normal_polynomial=None,
                                    moments_only=False, _funded=None, _screen_only=False, _box_owner=None,
-                                   _motion=None):
+                                   _motion=None, _carry_out=None, _screened=None):
     static = 'current_geometry_id' in record
     if _GEOMETRY_PROGRESS is not None:
         _GEOMETRY_PROGRESS.start('wall', support_id, logical_cell_id, (axis, end))
@@ -4811,33 +4849,56 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
         raise V.VolumeError('component moment endpoint must be start or end')
     if moments_only and (endpoint is None or not polynomials or normal is not None):
         raise V.VolumeError('moments-only query requires an endpoint and explicit moments, and takes no normal')
-    with B._Arena(budget) as arena:
-        # A mask cannot change an identically zero physical normal field.
-        # Prove this in the actual world-space face frame, before constructing
-        # thousands of moving polygons for walls parallel to rigid motion.
-        # Requested scalar moments still require their real masked geometry.
-        with V._work((*omega, *(q for point in face[:4] for q in point)), budget,
-                     convert_values=False):
-            if normal is None:
-                velocity = tuple(O._dot(face[3], O._cross(omega, p))
-                                 for p in (face[1], face[2], face[0]))
-            zero_flux = not polynomials and not (any(velocity) if normal is None else normal)
-        zero_wall = None
-        wall_cache = [None]
-        if not zero_flux and endpoint is None and normal is None and not polynomials:
-            # The full-time OUTER face contains every instantaneous material
-            # face. Exact zero area of that superset proves zero flux without
-            # constructing a time history of polygons. An undecided proof
-            # leaves the existing numerical integrators and limits unchanged.
-            zero_wall = _wall_outer_zero_measure(
-                record, component, layer, face, duration, arena,
-                _box_owner=_box_owner, wall_cache=wall_cache,
-                support_id=support_id, logical_cell_id=logical_cell_id)
-        eligible = endpoint is None and normal is None and not polynomials and not moments_only
+    eligible = endpoint is None and normal is None and not polynomials and not moments_only
+    capture = _screen_only and eligible and _carry_out is not None
+    resource = WorkBudget(budget.max_bytes, parent=budget) if capture else budget
+    with B._Arena(resource) as arena:
+        replay = None
+        if eligible and not _screen_only and _screened is not None:
+            key = _wall_verdict_key(support_id, record, logical_cell_id, axis, end, widths[0], max_leaves, omega, duration)
+            entry = None if key is None else _screened(key)
+            if entry is not None:
+                replay = _replay_wall_prefix(arena, entry)
+        if replay is not None:
+            zero_flux, zero_wall = replay
+        else:
+            if capture:
+                started = perf_counter()
+            # A mask cannot change an identically zero physical normal field.
+            # Prove this in the actual world-space face frame, before constructing
+            # thousands of moving polygons for walls parallel to rigid motion.
+            # Requested scalar moments still require their real masked geometry.
+            with V._work((*omega, *(q for point in face[:4] for q in point)), arena.resource,
+                         convert_values=False):
+                if normal is None:
+                    velocity = tuple(O._dot(face[3], O._cross(omega, p))
+                                     for p in (face[1], face[2], face[0]))
+                zero_flux = not polynomials and not (any(velocity) if normal is None else normal)
+            zero_wall = None
+            wall_cache = [None]
+            if not zero_flux and endpoint is None and normal is None and not polynomials:
+                # The full-time OUTER face contains every instantaneous material
+                # face. Exact zero area of that superset proves zero flux without
+                # constructing a time history of polygons. An undecided proof
+                # leaves the existing numerical integrators and limits unchanged.
+                zero_wall = _wall_outer_zero_measure(
+                    record, component, layer, face, duration, arena,
+                    _box_owner=_box_owner, wall_cache=wall_cache,
+                    support_id=support_id, logical_cell_id=logical_cell_id)
         if _screen_only and (not eligible or not zero_flux and zero_wall is None):
             # A scheduling screen never substitutes an approximate answer or
             # enters an expensive integrator. Other query types stay serial.
             return None
+        if capture:
+            elapsed = perf_counter()-started
+            key = _wall_verdict_key(support_id, record, logical_cell_id, axis, end, widths[0], max_leaves, omega, duration)
+            if key is not None:
+                try:
+                    payload = None if zero_wall is None else canonical_json(zero_wall)
+                except (TypeError, ValueError, OverflowError):
+                    pass
+                else:
+                    _carry_out.append((key, zero_flux, payload, arena.work_units, resource.peak_reserved_bytes, elapsed))
         if eligible and not zero_flux and zero_wall is None and _funded is not None:
             # Original input checks and the exact zero proofs stay in parent
             # order. Only the unchanged unresolved body may come from a live,
@@ -4851,107 +4912,108 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
             if funded is not None:
                 from atlas_tectonics.integration.parallel.results import adopt
                 return adopt(DifferentialMeasure, funded, budget)
-        pose_cache, pose = None, [False]
-        def _chain_leaf(bounds, a, b, level, chain):
-            weight = b-a
-            if endpoint is not None:
-                a = b = Q(0) if endpoint == 'start' else duration
-                weight = Q(1)
-            original = W._rectangle(bounds)
-            posed = {name: (_constraint_boxes(record['constraints'][name], a, b, level, arena)
-                           if pose_cache is None else pose_cache.boxes(record['constraints'][name], a, b, level, arena))
-                      for name, _ in component['constraints']}
-            if endpoint is not None:
-                pose[0] = any(lo != hi for box, _ in posed.values() for lo, hi in box)
-            fast = (W._radial_planes, _boxed_constraint_line, W._line) == (
-                _ORIGINAL_RADIAL_PLANES, _ORIGINAL_BOXED_CONSTRAINT_LINE, W._CHAIN_REFERENCE[1])
-            if fast:
-                extrema = _face_coordinate_extrema(face, bounds)
-                radial_pair = None
-                outer_lines = []
-            shapes = []
-            for inner in (True, False):
-                poly = original
-                for i, (name, sign) in enumerate(component['constraints']):
-                    if not fast:
-                        normal_box, offset = posed[name]
-                        line = _boxed_constraint_line(face, bounds, normal_box, offset, sign, inner)
-                    elif inner:
-                        normal_box, offset = posed[name]
-                        line, out_line = _boxed_constraint_lines(face, extrema, normal_box, offset, sign)
-                        outer_lines.append(out_line)
-                    elif i < len(outer_lines):
-                        line = outer_lines[i]
-                    else:
-                        normal_box, offset = posed[name]
-                        line = _boxed_constraint_lines(face, extrema, normal_box, offset, sign, False)
-                    poly = chain.clip(poly, line)
-                    if not poly:
-                        break
+        if not zero_flux and zero_wall is None:
+            pose_cache, pose = None, [False]
+            def _chain_leaf(bounds, a, b, level, chain):
+                weight = b-a
+                if endpoint is not None:
+                    a = b = Q(0) if endpoint == 'start' else duration
+                    weight = Q(1)
+                original = W._rectangle(bounds)
+                posed = {name: (_constraint_boxes(record['constraints'][name], a, b, level, arena)
+                               if pose_cache is None else pose_cache.boxes(record['constraints'][name], a, b, level, arena))
+                          for name, _ in component['constraints']}
+                if endpoint is not None:
+                    pose[0] = any(lo != hi for box, _ in posed.values() for lo, hi in box)
+                fast = (W._radial_planes, _boxed_constraint_line, W._line) == (
+                    _ORIGINAL_RADIAL_PLANES, _ORIGINAL_BOXED_CONSTRAINT_LINE, W._CHAIN_REFERENCE[1])
                 if fast:
-                    if radial_pair is None:
-                        cached = wall_cache[0]
-                        if cached is None:
-                            dots = W._face_dots(face)
-                            squares = (layer.bottom_radius_m**2, layer.top_radius_m**2)
-                            cached = (dots, squares)
-                            if _optional_keep(arena, V._keep_bytes((*dots, *squares), 3),
-                                              'differential-wall-radial-cache'):
-                                wall_cache[0] = cached
-                        dots, squares = cached
-                        radial_pair = W._radial_planes_pair(face, bounds, layer, dots, squares)
-                    radial = radial_pair[0 if inner else 1]
-                else:
-                    radial = W._radial_planes(face, bounds, layer, inner)
-                for line in radial:
-                    poly = chain.clip(poly, line)
-                shapes.append(poly)
-            result = []
-            for flow_sign in (-1, 1):
-                if normal is None:
-                    linear = tuple(flow_sign*q for q in velocity)
-                    result.append(tuple(chain.integral(chain.clip(poly, linear), linear)*weight for poly in shapes))
-                else:
-                    # A general native Q2 trace may change sign inside a leaf.
-                    # The lower Jensen bound and interval upper bound enclose
-                    # its actual positive part; subdivision resolves the zero
-                    # curve without pretending the nine Gauss signs are exact.
-                    if flow_sign < 0:
-                        polynomial = {key: -q for key, q in normal.items()}
-                        low, high = _polynomial_range(polynomial, bounds)
-                        # The hull tightens the termwise enclosure at the zero curve.
-                        hull = _bernstein_hull(polynomial, bounds)
-                        low, high = max(low, hull[0]), min(high, hull[1])
+                    extrema = _face_coordinate_extrema(face, bounds)
+                    radial_pair = None
+                    outer_lines = []
+                shapes = []
+                for inner in (True, False):
+                    poly = original
+                    for i, (name, sign) in enumerate(component['constraints']):
+                        if not fast:
+                            normal_box, offset = posed[name]
+                            line = _boxed_constraint_line(face, bounds, normal_box, offset, sign, inner)
+                        elif inner:
+                            normal_box, offset = posed[name]
+                            line, out_line = _boxed_constraint_lines(face, extrema, normal_box, offset, sign)
+                            outer_lines.append(out_line)
+                        elif i < len(outer_lines):
+                            line = outer_lines[i]
+                        else:
+                            normal_box, offset = posed[name]
+                            line = _boxed_constraint_lines(face, extrema, normal_box, offset, sign, False)
+                        poly = chain.clip(poly, line)
+                        if not poly:
+                            break
+                    if fast:
+                        if radial_pair is None:
+                            cached = wall_cache[0]
+                            if cached is None:
+                                dots = W._face_dots(face)
+                                squares = (layer.bottom_radius_m**2, layer.top_radius_m**2)
+                                cached = (dots, squares)
+                                if _optional_keep(arena, V._keep_bytes((*dots, *squares), 3),
+                                                  'differential-wall-radial-cache'):
+                                    wall_cache[0] = cached
+                            dots, squares = cached
+                            radial_pair = W._radial_planes_pair(face, bounds, layer, dots, squares)
+                        radial = radial_pair[0 if inner else 1]
                     else:
-                        # Both exact range constructions commute with sign reversal.
-                        polynomial = normal
-                        low, high = -high, -low
-                    arena.work(32*len(polynomial))
-                    if high <= 0:
-                        pair = (Q(0), Q(0))
-                    elif low >= 0:
-                        pair = tuple(_polynomial_integral(chain.exact(poly), polynomial, arena) for poly in shapes)
+                        radial = W._radial_planes(face, bounds, layer, inner)
+                    for line in radial:
+                        poly = chain.clip(poly, line)
+                    shapes.append(poly)
+                result = []
+                for flow_sign in (-1, 1):
+                    if normal is None:
+                        linear = tuple(flow_sign*q for q in velocity)
+                        result.append(tuple(chain.integral(chain.clip(poly, linear), linear)*weight for poly in shapes))
                     else:
-                        pair = (max(Q(0), _polynomial_integral(chain.exact(shapes[0]), polynomial, arena)),
-                                high*chain.integral(shapes[1], (0, 0, 1)))
-                    result.append(tuple(q*weight for q in pair))
-            inner_area, outer_area = (chain.integral(poly, (0, 0, 1)) for poly in shapes)
-            if inner_area > outer_area:
-                raise V.VolumeError('physical component enclosure lost containment')
-            unknown = None
-            for polynomial in polynomials:
-                known = _polynomial_integral(chain.exact(shapes[0]), polynomial, arena)
-                low, high = _polynomial_range(polynomial, bounds)
-                if unknown is None:
-                    unknown = outer_area-inner_area
-                result.append(((known+min(Q(0), low)*unknown)*weight,
-                               (known+max(Q(0), high)*unknown)*weight))
-            arena.work(128+64*len(posed))
-            return tuple(result)
-        def leaf(bounds, a, b, level):
-            # One clip chain per leaf, chosen at its entry (opt-prep-gmp-chain-r1 s3-s4).
-            with W._chain(arena) as chain:
-                return _chain_leaf(bounds, a, b, level, chain)
+                        # A general native Q2 trace may change sign inside a leaf.
+                        # The lower Jensen bound and interval upper bound enclose
+                        # its actual positive part; subdivision resolves the zero
+                        # curve without pretending the nine Gauss signs are exact.
+                        if flow_sign < 0:
+                            polynomial = {key: -q for key, q in normal.items()}
+                            low, high = _polynomial_range(polynomial, bounds)
+                            # The hull tightens the termwise enclosure at the zero curve.
+                            hull = _bernstein_hull(polynomial, bounds)
+                            low, high = max(low, hull[0]), min(high, hull[1])
+                        else:
+                            # Both exact range constructions commute with sign reversal.
+                            polynomial = normal
+                            low, high = -high, -low
+                        arena.work(32*len(polynomial))
+                        if high <= 0:
+                            pair = (Q(0), Q(0))
+                        elif low >= 0:
+                            pair = tuple(_polynomial_integral(chain.exact(poly), polynomial, arena) for poly in shapes)
+                        else:
+                            pair = (max(Q(0), _polynomial_integral(chain.exact(shapes[0]), polynomial, arena)),
+                                    high*chain.integral(shapes[1], (0, 0, 1)))
+                        result.append(tuple(q*weight for q in pair))
+                inner_area, outer_area = (chain.integral(poly, (0, 0, 1)) for poly in shapes)
+                if inner_area > outer_area:
+                    raise V.VolumeError('physical component enclosure lost containment')
+                unknown = None
+                for polynomial in polynomials:
+                    known = _polynomial_integral(chain.exact(shapes[0]), polynomial, arena)
+                    low, high = _polynomial_range(polynomial, bounds)
+                    if unknown is None:
+                        unknown = outer_area-inner_area
+                    result.append(((known+min(Q(0), low)*unknown)*weight,
+                                   (known+max(Q(0), high)*unknown)*weight))
+                arena.work(128+64*len(posed))
+                return tuple(result)
+            def leaf(bounds, a, b, level):
+                # One clip chain per leaf, chosen at its entry (opt-prep-gmp-chain-r1 s3-s4).
+                with W._chain(arena) as chain:
+                    return _chain_leaf(bounds, a, b, level, chain)
         temporal, native_integral = None, None
         native_method, native_certificate = None, None
         try:
@@ -5082,7 +5144,7 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
 def enclose_component_wall(support, logical_cell_id, axis, end, *, max_width_m3, max_leaves, budget,
                            moment_polynomials=(), max_moment_widths=(), endpoint=None,
                            normal_polynomial=None, moments_only=False, _funded=None, _screen_only=False,
-                           _box_owner=None):
+                           _box_owner=None, _screened=None):
     """True component-masked Cartesian flux and separately bounded moments.
 
     The chart is identical to the whole-owner face API. With ``endpoint`` the
@@ -5100,13 +5162,13 @@ def enclose_component_wall(support, logical_cell_id, axis, end, *, max_width_m3,
         max_width_m3=max_width_m3, max_leaves=max_leaves, budget=budget,
         moment_polynomials=moment_polynomials, max_moment_widths=max_moment_widths,
         endpoint=endpoint, normal_polynomial=normal_polynomial,
-        moments_only=moments_only, _funded=_funded, _screen_only=_screen_only, _box_owner=_box_owner)
+        moments_only=moments_only, _funded=_funded, _screen_only=_screen_only, _box_owner=_box_owner, _screened=_screened)
 
 
 def _enclose_v2_kept_wall(support, v2_key, admit, logical_cell_id, axis, end, *, max_width_m3, max_leaves, budget,
                           moment_polynomials=(), max_moment_widths=(), endpoint=None,
                           normal_polynomial=None, moments_only=False, _funded=None, _screen_only=False,
-                          _box_owner=None):
+                          _box_owner=None, _screened=None):
     """Bypass stream materialisation for a proven in-memory PartitionV2 handle whose decode is held."""
     kept = _kept_support_by_key(v2_key)
     if kept is None:
@@ -5118,7 +5180,7 @@ def _enclose_v2_kept_wall(support, v2_key, admit, logical_cell_id, axis, end, *,
             max_width_m3=max_width_m3, max_leaves=max_leaves, budget=budget,
             moment_polynomials=moment_polynomials, max_moment_widths=max_moment_widths,
             endpoint=endpoint, normal_polynomial=normal_polynomial,
-            moments_only=moments_only, _funded=_funded, _screen_only=_screen_only, _box_owner=_box_owner)
+            moments_only=moments_only, _funded=_funded, _screen_only=_screen_only, _box_owner=_box_owner, _screened=_screened)
 
 
 def _moving_interface_leaf(layer, voxel, first, second, outward_sign, omega, constraints,

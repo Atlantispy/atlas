@@ -1510,7 +1510,8 @@ class WallParallelSession(InterfaceParallelSession):
         if held is not None and held[4] is not None:
             held[4].owner.close()
 
-    def _screen(self, support, other, request, *, scratch_bytes, scratch_units, _cache=None, _width=None):
+    def _screen(self, support, other, request, *, scratch_bytes, scratch_units, _cache=None, _width=None,
+                _carry_out=None):
         """The wall screen on the scratch budget alone: 'integrator', 'decided' or 'refused'.
 
         The lookahead screens a support's walls one after another. The inherited screen issued the parent's
@@ -1558,7 +1559,7 @@ class WallParallelSession(InterfaceParallelSession):
                         request['axis'], request['end'],
                         max_width_m3=G.W._decode(request['max_width_m3']) if _width is None else _width,
                         max_leaves=request['max_leaves'], budget=scratch, _screen_only=True, _box_owner=owner,
-                        _motion=motion)
+                        _motion=motion, _carry_out=_carry_out)
                     if prepared is None:
                         if _cache is None:
                             owner.close()

@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev361 - 2026-12-17
+
+### Tectonics
+
+- Reuse an exact zero flux or zero area proof from rolling wall screening
+  when the issuing query matches and its budget admits the work. Pending
+  proofs reserve up to 8 MiB on the pass ledger. Near the memory limit,
+  temporary reservations and changes in cache use can affect admission.
+  Unresolved walls still run the original proof and integration path.
+
 ## 0.1.0.dev360 - 2026-12-17
 
 ### Documentation
