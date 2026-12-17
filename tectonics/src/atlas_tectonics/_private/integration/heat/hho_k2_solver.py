@@ -323,27 +323,81 @@ def _compile_action():
     return _apply
 
 
-try:
-    _compiled_action = _compile_action()
-except (CancelledError, MemoryLimitError, MemoryError, Refused):
-    raise
-except Exception as error:
-    _compiled_action = None
-    _ACTION_ROUTE = 'reference:' + type(error).__name__
-else:
-    _ACTION_ROUTE = 'compiled:numba' if _compiled_action is not None else 'reference:disabled'
+def _compile_route(build):
+    try:
+        kernel = build()
+    except (CancelledError, MemoryLimitError, MemoryError, Refused):
+        raise
+    except Exception as error:
+        return None, 'reference:' + type(error).__name__
+    return kernel, 'compiled:numba' if kernel is not None else 'reference:disabled'
+
+
+def _compile_schur_acc():
+    import numba
+    from numba import njit, types
+
+    if numba.config.DISABLE_JIT:
+        return None
+
+    @njit(nogil=True, fastmath=False, cache=False)
+    def _accum_abs_chunked(indptr, indices, data, ax, den):
+        # Match the reference's two additions: sum a row within 512 columns,
+        # then add that subtotal to den. Empty chunks contribute only +0.
+        n = len(ax)
+        partial = np.empty(n, np.float64)
+        stamp = np.full(n, -1, np.int32)
+        for j in range(n):
+            chunk = np.int32(j >> 9)
+            xj = ax[j]
+            for p in range(indptr[j], indptr[j + 1]):
+                i = indices[p]
+                term = math.fabs(data[p]) * xj
+                if not math.isfinite(term):
+                    return 1
+                if stamp[i] == chunk:
+                    term = partial[i] + term
+                    if not math.isfinite(term):
+                        return 1
+                else:
+                    if stamp[i] >= 0:
+                        total = den[i] + partial[i]
+                        if not math.isfinite(total):
+                            return 1
+                        den[i] = total
+                    stamp[i] = chunk
+                partial[i] = term
+        for i in range(n):
+            if stamp[i] >= 0:
+                total = den[i] + partial[i]
+                if not math.isfinite(total):
+                    return 1
+                den[i] = total
+        return 0
+
+    values = types.Array(types.float64, 1, 'C', readonly=True)
+    for width in (types.int32, types.int64):
+        offsets = types.Array(width, 1, 'C', readonly=True)
+        _accum_abs_chunked.compile((offsets, offsets, values, values, types.float64[::1]))
+    _accum_abs_chunked.disable_compile()
+    return _accum_abs_chunked
+
+
+_compiled_action, _ACTION_ROUTE = _compile_route(_compile_action)
+_compiled_schur_acc, _SCHUR_ROUTE = _compile_route(_compile_schur_acc)
 
 
 def action_build_info():
     """Inspect the selected implementation only on diagnostic request."""
     if _compiled_action is None:
-        return dict(route=_ACTION_ROUTE)
+        return dict(route=_ACTION_ROUTE, schur_route=_SCHUR_ROUTE)
     import hashlib
     import llvmlite
     import numba
     sig, = _compiled_action.signatures
     asm = _compiled_action.inspect_asm(sig)
-    return dict(route=_ACTION_ROUTE, numba=numba.__version__, llvmlite=llvmlite.__version__,
+    return dict(route=_ACTION_ROUTE, schur_route=_SCHUR_ROUTE,
+                numba=numba.__version__, llvmlite=llvmlite.__version__,
                 fastmath=False, nogil=True, disk_jit_cache=False, signature=str(sig),
                 compiled_assembly_sha256=hashlib.sha256(asm.encode()).hexdigest())
 
@@ -353,12 +407,16 @@ def _action_operand(a):
             a.dtype == np.float64 and a.flags.c_contiguous and a.flags.aligned)
 
 
+def _compiled_errstate_ok():
+    err = np.geterr()
+    modes = ('ignore', 'warn', 'raise')
+    return err['under'] == 'ignore' and err['over'] in modes and err['invalid'] in modes
+
+
 def action(K, u, *extra, _counts=None):
     if (_compiled_action is not None and not extra and _action_operand(K) and
             _action_operand(u) and u.shape == (K.shape[1], 2)):
-        err = np.geterr()
-        modes = ('ignore', 'warn', 'raise')
-        if err['under'] == 'ignore' and err['over'] in modes and err['invalid'] in modes:
+        if _compiled_errstate_ok():
             out = np.empty((len(K), 2))
             if _compiled_action(K, u, out) == 0:
                 if _counts is not None:
@@ -400,12 +458,40 @@ def anchor(means):
     return dd_rows(-means.reshape(1,-1))[0]
 
 
+def _schur_operand(a):
+    return (type(a) in (np.ndarray, np.memmap) and a.ndim == 1 and
+            a.flags.c_contiguous and a.flags.aligned)
+
+
+def _schur_acc_supported(S, x, b, ax, den):
+    n = len(x)
+    # The producer supplies canonical CSC. With duplicates SciPy combines
+    # entries before taking their absolute values, so use the reference.
+    return (type(S) in (sparse.csc_matrix, sparse.csc_array) and
+            S.shape == (n, n) and 0 < n and (n - 1) >> 9 <= _INDEX32_MAX and
+            np.ndim(x) == np.ndim(b) == 1 and len(b) == n and
+            _schur_operand(ax) and _schur_operand(den) and den.flags.writeable and
+            ax.shape == den.shape == (n,) and _schur_operand(S.data) and
+            S.data.dtype == ax.dtype == den.dtype == np.float64 and
+            _schur_operand(S.indptr) and _schur_operand(S.indices) and
+            S.indptr.dtype == S.indices.dtype and S.indices.dtype in (np.int32, np.int64) and
+            S.indptr.shape == (n + 1,) and S.indices.shape == S.data.shape and
+            S.has_canonical_format and _compiled_errstate_ok())
+
+
 def schur_back(S,x,b):
     den = abs(b)
     ax = abs(x)
-    for j in range(0,len(x),512):
-        sl = slice(j,j+512)
-        den += abs(S[:,sl])@ax[sl]
+    compiled = _compiled_schur_acc is not None and _schur_acc_supported(S, x, b, ax, den)
+    if compiled and _compiled_schur_acc(S.indptr, S.indices, S.data, ax, den):
+        # A prior chunk may already have flushed. Replay from the original
+        # denominator to retain NumPy's warning and exception behaviour.
+        den = abs(b)
+        compiled = False
+    if not compiled:
+        for j in range(0,len(x),512):
+            sl = slice(j,j+512)
+            den += abs(S[:,sl])@ax[sl]
     residual = b-S@x
     return float(quotient(abs(residual).max(),den.max())),residual
 
@@ -901,7 +987,7 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
         _check(cancel)
         F = _transfer(p,state.actions)
         result = NS(F=F,linear_T=state.linear_T,k_used=k,routes=job.routes,
-                    _action_route=_ACTION_ROUTE,_action_counts=job._action_counts,
+                    _action_route=_ACTION_ROUTE,schur_route=_SCHUR_ROUTE,_action_counts=job._action_counts,
                     local_dd_bw=state.local_dd_bw,max_pair_J=state.max_pair_J,
                     g2_bw=state.g2_bw,schur_back=bw,original_bw=original)
         try:

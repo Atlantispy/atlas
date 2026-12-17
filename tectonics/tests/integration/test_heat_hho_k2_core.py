@@ -133,6 +133,86 @@ class DirectHeat(unittest.TestCase):
                         self.assertEqual(counts['fallback_calls'], 1)
                         self.assertEqual(counts['status_fallbacks'], int(under == 'ignore'))
 
+    def test_schur_back_chunks(self):
+        from contextlib import ExitStack
+        from scipy import sparse
+
+        rng = np.random.default_rng(7)
+        n = 1536
+        # Revisit rows across an empty middle chunk and leave rows 3..n untouched.
+        cols = np.r_[0:512, 1024:n]
+        matrix = sparse.csc_matrix((rng.normal(size=len(cols)), (cols % 3, cols)), shape=(n,n))
+        matrix.data[1] = -0.
+        x = rng.normal(size=n)*np.exp(rng.uniform(-30,30,n))
+        b = rng.normal(size=n)
+        b[5:7] = (0., -0.)
+        den = abs(b)
+        for j in range(0,n,512):
+            den += abs(matrix[:,j:j+512]) @ abs(x[j:j+512])
+        with patch.object(core, '_compiled_schur_acc', None):
+            bw, residual = core.schur_back(matrix,x,b)
+        kernel = core._compiled_schur_acc
+        if kernel is None:
+            self.assertEqual(core.schur_back(matrix,x,b)[0], bw)
+            return
+
+        for index in (np.int32,np.int64):
+            for mapped in (False,True):
+                with self.subTest(index=index, mapped=mapped), ExitStack() as stack:
+                    S = matrix.copy()
+                    # Assign after construction so SciPy cannot downcast the int64 fixture.
+                    with patch.object(core, '_MAP_BYTES', 1 if mapped else 1 << 24):
+                        for name in ('data','indices','indptr'):
+                            src = getattr(matrix,name)
+                            dest = core._array(stack, len(src), np.float64 if name == 'data' else index)
+                            dest[:] = src
+                            setattr(S,name,dest)
+                            self.assertEqual(isinstance(dest,np.memmap),mapped)
+                            self.assertTrue(dest.flags.writeable)
+                    self.assertEqual(S.indptr.dtype,index)
+                    self.assertEqual(S.indices.dtype,index)
+                    def capture(*args):
+                        status = kernel(*args)
+                        self.assertEqual(status,0)
+                        np.testing.assert_array_equal(args[-1].view(np.uint64),den.view(np.uint64))
+                        return status
+                    with patch.object(core,'_compiled_schur_acc',side_effect=capture) as call, \
+                            patch.object(type(S),'__abs__',side_effect=AssertionError):
+                        got, vector = core.schur_back(S,x,b)
+                        call.assert_called_once()
+                    self.assertEqual(got.hex(),bw.hex())
+                    np.testing.assert_array_equal(vector.view(np.uint64),residual.view(np.uint64))
+                    del S, dest, call
+
+    def test_schur_back_reference_replay(self):
+        import warnings
+        from scipy import sparse
+
+        duplicate = sparse.csc_matrix(([1.,-1.,2.],[0,0,1],[0,2,3]),shape=(2,2))
+        x, b = np.array([3.,1.]), np.ones(2)
+        with patch.object(core,'_compiled_schur_acc',side_effect=AssertionError):
+            self.assertEqual(core.schur_back(duplicate,x,b)[0],1/3)
+            core.schur_back(duplicate.tocsr(),x,b)
+            eye = sparse.eye(2,format='csc')
+            core.schur_back(eye,x[:,None],b[:,None])
+            with np.errstate(under='raise'):
+                core.schur_back(eye,x,b)
+
+        # Row 1 has already flushed when column 700 fails.
+        S = sparse.csc_matrix(([1.,1.,1.,1.e308],([0,1,1,0],[0,1,600,700])),shape=(1024,1024))
+        x, b = np.ones(1024), np.ones(1024)
+        def outcome(kernel):
+            with warnings.catch_warnings(record=True) as seen, patch.object(core,'_compiled_schur_acc',kernel):
+                warnings.simplefilter('always')
+                with self.assertRaises((core.Refused,FloatingPointError)) as caught:
+                    core.schur_back(S,x,b)
+                return type(caught.exception),caught.exception.args,[(w.category,str(w.message)) for w in seen]
+        for value, factor in ((1.e308,10.), (0.,np.inf)):
+            S.data[-1], x[700] = value, factor
+            for mode in ('raise','warn','ignore'):
+                with self.subTest(value=value,mode=mode), np.errstate(over=mode,invalid=mode,under='ignore'):
+                    self.assertEqual(outcome(core._compiled_schur_acc),outcome(None))
+
     def check_result(self,r,geo,old,cap,source,dt):
         self.assertLessEqual(r.local_dd_bw,1e-30)
         self.assertLessEqual(r.max_pair_J,1e-14)

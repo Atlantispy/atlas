@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev352 - 2026-12-17
+
+### Tectonics
+
+- Accumulate the Schur backward-error denominator in one traversal of canonical sparse columns, retaining the 512-column grouping. The compiled path uses 12 bytes of scratch per row. Unsupported inputs and non-finite arithmetic use the existing SciPy calculation.
+
 ## 0.1.0.dev351 - 2026-12-17
 
 ### Tectonics
