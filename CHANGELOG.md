@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev350 - 2026-12-17
+
+### Tectonics
+
+- Reuse exact face planes when identifying thermal mesh boundaries and compute face normals alongside cell volumes. Release the matching tables before packaging the mesh.
+
 ## 0.1.0.dev349 - 2026-12-17
 
 ### Tectonics

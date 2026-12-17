@@ -16,7 +16,6 @@ import weakref
 from typing import Any
 
 from atlas_shared.exact.exact_arithmetic import CarrySum, reduced_fraction
-from atlas_tectonics._exact_runtime import selected
 
 from . import volume as V
 from . import volume_bounds as B
@@ -38,6 +37,79 @@ from atlas_tectonics.integration.coupling.exterior_mesh import _round_stored_dev
 # Pose width (c): the stored deviation sum is an outward bound with a short dyadic
 # denominator, at most 2**-DEVIATION_STORED_BITS above the exact sum relative.
 DEVIATION_STORED_BITS = 64
+
+
+# One owner entry and its set. Plane payloads are charged separately.
+_RADIAL_ENTRY_BYTES = V._accounting.keep_bytes_from_payload(0, 0, objects=3, base=0)
+
+
+def _classify_faces(faces, face_planes, boxes, radials, by_cell, scratch):
+    # _ring3 removes collinear vertices, so the supporting plane is unique.
+    box_planes, radial_planes = {}, {}
+    required_thermal = []
+    for face in faces:
+        plane = face_planes.get(face['face_id'])
+        points = None
+        if plane is None or not any(plane[:3]):
+            points = [tuple(map(W._decode, v)) for v in face['vertices_m'][:3]]
+        cartesian = []
+        for key in face['owners']:
+            box = boxes[key]
+            if key not in box_planes:
+                index = {}
+                oriented = O._box_planes(box)
+                for j in range(3):
+                    for e in (0, 1):
+                        canonical, _ = E._normalise_plane_sign(oriented[2*j+1-e])
+                        index.setdefault(canonical, []).append((j, e))
+                scratch.keep(tuple(q for pl in index for q in pl), 3 + 3*len(index) + 6)
+                box_planes[key] = index
+            index = box_planes[key]
+            if points is None:
+                matches = index.get(plane, ())
+            else:
+                matches = sorted(pair for pl, pairs in index.items()
+                                 if all(O._dot(pl[:3], p) == pl[3] for p in points) for pair in pairs)
+            for j, e in matches:
+                coordinate = (box.lower_m if e == 0 else box.upper_m)[j]
+                cartesian.append(dict(cell_id=key, physical_voxel_id=box.cell_id,
+                    axis=j, end=e, local_coordinate_m=E._enc(coordinate)))
+        radial_hit = False
+        if not cartesian:
+            for key in face['owners']:
+                if key not in radials:
+                    continue
+                if key not in radial_planes:
+                    planes = set()
+                    scratch._retain(_RADIAL_ENTRY_BYTES)
+                    for pl in radials[key]:
+                        if not any(pl[:3]):
+                            if not pl[3]:
+                                planes.add(None)
+                            continue
+                        canonical, _ = E._normalise_plane_sign(O._plane(pl[:3], pl[3]))
+                        if canonical not in planes:
+                            scratch.keep(canonical, 1)
+                            planes.add(canonical)
+                    radial_planes[key] = planes
+                planes = radial_planes[key]
+                if None in planes or (plane in planes if points is None else any(
+                        all(O._dot(pl[:3], p) == pl[3] for p in points) for pl in planes)):
+                    radial_hit = True
+                    break
+        if cartesian:
+            face.update(geometry_kind='cartesian', cartesian_support=cartesian,
+                relative_advection='actual native flow or issued component face-time measure')
+        elif radial_hit:
+            face.update(geometry_kind='radial-facet',
+                relative_advection='zero on actual spherical radial interface, not surrogate facet')
+        else:
+            face.update(geometry_kind='differential-component-interface',
+                relative_advection='issued physical moving-interface measure, never assumed comoving')
+        if len(face['owners']) == 1 and by_cell[face['owners'][0]]['kind'] == 'collar':
+            face['boundary_role'] = 'finite-basal-reservoir'
+            required_thermal.append(face['face_id'])
+    return required_thermal
 
 
 def _reservoir_thermal_boundaries(faces, cells, native_boxes, basal, budget, arena):
@@ -934,54 +1006,18 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
         if total_error > width:
             raise V.VolumeError('differential thermal surrogate exceeds declared physical geometry error')
         total_error = _round_stored_deviation(total_error, width)
-        cells, faces = E._assemble(_LIVE_MESH.drain(candidates) if _LIVE_MESH is not None else candidates, arena)
-        del candidates
-        if aggregate:
-            cells, faces = _aggregate_cells(cells, faces, groups, boxes, arena)
-        by_cell = {c['cell_id']: c for c in cells}
+        with B._ChildArena(arena) as match_scratch:
+            face_planes = {}
+            cells, faces = E._assemble(_LIVE_MESH.drain(candidates) if _LIVE_MESH is not None else candidates,
+                                       arena, _face_planes=face_planes, _plane_arena=match_scratch)
+            del candidates
+            if aggregate:
+                cells, faces = _aggregate_cells(cells, faces, groups, boxes, arena)
+            by_cell = {c['cell_id']: c for c in cells}
+            required_thermal = _classify_faces(faces, face_planes, boxes, radials, by_cell, match_scratch)
+            del face_planes
         basal = f.get('basal_inventory')
         native_boxes = [boxes[k] for k in by_cell if by_cell[k]['kind'] == 'collar']
-        required_thermal = []
-        lib = selected.library()
-        mpq = None if (lib is None or B._resident() is B) else lib.mpq
-        fdec = W._decode if mpq is None else (lambda pair: W._decode_mpq(pair, mpq))
-        for face in faces:
-            v0, v1, v2 = face['vertices_m'][:3]
-            p0 = (fdec(v0[0]), fdec(v0[1]), fdec(v0[2]))
-            p1 = (fdec(v1[0]), fdec(v1[1]), fdec(v1[2]))
-            p2 = (fdec(v2[0]), fdec(v2[1]), fdec(v2[2]))
-            cartesian = []
-            for key in face['owners']:
-                box = boxes[key]
-                ox, oy, oz = box.origin_m
-                b0, b1, b2 = box.basis
-                dx0, dy0, dz0 = p0[0]-ox, p0[1]-oy, p0[2]-oz
-                dx1, dy1, dz1 = p1[0]-ox, p1[1]-oy, p1[2]-oz
-                dx2, dy2, dz2 = p2[0]-ox, p2[1]-oy, p2[2]-oz
-                for j in range(3):
-                    b0j, b1j, b2j = b0[j], b1[j], b2[j]
-                    l0 = b0j*dx0+b1j*dy0+b2j*dz0
-                    l1 = b0j*dx1+b1j*dy1+b2j*dz1
-                    l2 = b0j*dx2+b1j*dy2+b2j*dz2
-                    for e, coordinate in enumerate((box.lower_m[j], box.upper_m[j])):
-                        if l0 == coordinate and l1 == coordinate and l2 == coordinate:
-                            cartesian.append(dict(cell_id=key, physical_voxel_id=box.cell_id,
-                                axis=j, end=e, local_coordinate_m=E._enc(coordinate)))
-            if cartesian:
-                face.update(geometry_kind='cartesian', cartesian_support=cartesian,
-                    relative_advection='actual native flow or issued component face-time measure')
-            elif any((pl[0]*p0[0]+pl[1]*p0[1]+pl[2]*p0[2] == pl[3] and
-                      pl[0]*p1[0]+pl[1]*p1[1]+pl[2]*p1[2] == pl[3] and
-                      pl[0]*p2[0]+pl[1]*p2[1]+pl[2]*p2[2] == pl[3])
-                     for key in face['owners'] for pl in radials.get(key, ())):
-                face.update(geometry_kind='radial-facet',
-                    relative_advection='zero on actual spherical radial interface, not surrogate facet')
-            else:
-                face.update(geometry_kind='differential-component-interface',
-                    relative_advection='issued physical moving-interface measure, never assumed comoving')
-            if len(face['owners']) == 1 and by_cell[face['owners'][0]]['kind'] == 'collar':
-                face['boundary_role'] = 'finite-basal-reservoir'
-                required_thermal.append(face['face_id'])
         if basal:
             required_thermal.extend(_reservoir_thermal_boundaries(faces, by_cell, native_boxes,
                 dict(basal, excluded_cells=f['excluded_static_cells']), budget, arena))

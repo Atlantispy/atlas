@@ -2031,6 +2031,13 @@ limits remain. The isolated measurement handoff is accepted. Mixed-interface
 accuracy, composed-pool/reference/recovery and scientific acceptance remain open;
 the overlapped chain is not an isolated speed benchmark.
 
+During thermal mesh assembly the same triangle cross products give the
+directed face area and the cell volume contributions. Each face keeps its
+exact plane through aggregation. The builder compares planes without regard
+to sign when identifying boundaries, giving Cartesian faces priority over
+radial facets. Clipping still uses oriented planes. The matching tables
+count against the memory budget until classification finishes.
+
 The END thermal mesh uses flat facets. A smaller `max_thermal_span_m` can refine
 the witness grid without adding thermal cells. On a stored 934-cell
 Interval 1 mesh, skew between centre lines and face normals gave LOW median

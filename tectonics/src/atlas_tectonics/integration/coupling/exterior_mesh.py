@@ -7,6 +7,7 @@ geometry error is certified against the curved/rotating physical support.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from dataclasses import dataclass, field
+from contextlib import nullcontext
 from contextvars import ContextVar
 from fractions import Fraction as Q
 import hashlib
@@ -170,9 +171,11 @@ def _face_metrics(ring, plane=None):
     return normal, (mx/denominator, my/denominator, mz/denominator)
 
 
-def _cell_metrics(poly, arena, kernel=None):
+def _cell_metrics(poly, arena, kernel=None, *, normals=None, normal_owner=None):
     points = B._points(poly)
     if not points:
+        if normals is not None:
+            normals.extend(None for _ in poly)
         return (_MPQ_ZERO if (_MPQ is not None and kernel is not None and kernel is not B) else _Q_ZERO), None
     with (kernel or B)._arithmetic([q for p in points for q in p], arena.resource):
         ox, oy, oz = points[0]
@@ -181,59 +184,71 @@ def _cell_metrics(poly, arena, kernel=None):
         mx = my = mz = volume6 = zero
         for ring in poly:
             if len(ring) < 3:
+                if normals is not None:
+                    normals.append(None)
                 continue
             ax, ay, az = ring[0]
-            if ax == ox and ay == oy and az == oz:
+            anchored = ax == ox and ay == oy and az == oz
+            if anchored and normals is None:
                 continue
+            nx = ny = nz = _MPQ_ZERO if _MPQ is not None and type(ax) is _MPQ else 0
             dax, day, daz = ax-ox, ay-oy, az-oz
             bx, by, bz = ring[1]
-            dbx, dby, dbz = bx-ox, by-oy, bz-oz
+            dbx, dby, dbz = bx-ax, by-ay, bz-az
             oxax, oyay, ozaz = ox+ax, oy+ay, oz+az
             for cx, cy, cz in ring[2:]:
-                dcx, dcy, dcz = cx-ox, cy-oy, cz-oz
-                part6 = dax*(dby*dcz-dbz*dcy)+day*(dbz*dcx-dbx*dcz)+daz*(dbx*dcy-dby*dcx)
+                # Shifting both edges to a preserves the determinant against a-o.
+                dcx, dcy, dcz = cx-ax, cy-ay, cz-az
+                x, y, z = dby*dcz-dbz*dcy, dbz*dcx-dbx*dcz, dbx*dcy-dby*dcx
+                if normals is not None:
+                    nx += x
+                    ny += y
+                    nz += z
+                part6 = 0 if anchored else dax*x+day*y+daz*z
                 if part6:
                     volume6 += part6
                     mx += part6*(oxax+bx+cx); my += part6*(oyay+by+cy); mz += part6*(ozaz+bz+cz)
                 bx, by, bz = cx, cy, cz
                 dbx, dby, dbz = dcx, dcy, dcz
+            if normals is not None:
+                normal = (nx/2, ny/2, nz/2)
+                if normal_owner is not None:
+                    if kernel is None:
+                        normal_owner.keep(normal, 1)
+                    else:
+                        normal = normal_owner.retain_values(normal, 1)
+                normals.append(normal)
         if not volume6:
             return volume6/6, None
         denominator = 4*volume6
         return volume6/6, (mx/denominator, my/denominator, mz/denominator)
 
 
-def _normalised_face(ring, gmp=None):
-    # Only the normal is used here. In exact arithmetic the fan weight of
-    # _face_metrics equals the largest normal component of any closed ring, so
-    # the centroid it would also compute cannot fail where this normal is nonzero.
-    normal = _face_normal(ring)
+def _normalise_plane_sign(plane):
+    p0, p1, p2, p3 = plane
+    if (p0 or p1 or p2) < 0:
+        return (-p0, -p1, -p2, -p3), -1
+    return plane, 1
+
+
+def _normalised_face(ring, gmp=None, *, normal=None):
+    if normal is None:
+        normal = _face_normal(ring)
     n0, n1, n2 = normal
     if not (n0 or n1 or n2):
         return None
     r0 = ring[0]
-    plane = O._plane(normal, n0*r0[0]+n1*r0[1]+n2*r0[2], gmp=gmp)
-    p0, p1, p2, p3 = plane
-    lead = p0 if p0 else (p1 if p1 else p2)
-    orientation = 1 if lead > 0 else -1
-    if orientation < 0:
-        p0, p1, p2, p3 = -p0, -p1, -p2, -p3
-        plane = (p0, p1, p2, p3)
-    ap0, ap1, ap2 = abs(p0), abs(p1), abs(p2)
+    plane, orientation = _normalise_plane_sign(
+        O._plane(normal, n0*r0[0]+n1*r0[1]+n2*r0[2], gmp=gmp))
+    # The directed area already gives each projected winding (xz reverses y).
+    ap0, ap1, ap2 = abs(plane[0]), abs(plane[1]), abs(plane[2])
     if ap0 >= ap1 and ap0 >= ap2:
-        u, v = 1, 2
+        u, v, signed = 1, 2, n0
     elif ap1 >= ap2:
-        u, v = 0, 2
+        u, v, signed = 0, 2, -n1
     else:
-        u, v = 0, 1
+        u, v, signed = 0, 1, n2
     poly = tuple([(p[u], p[v]) for p in ring])
-    ax, ay = poly[0]
-    signed = _MPQ_ZERO if (_MPQ is not None and type(ax) is _MPQ) else 0
-    px, py = ax, ay
-    for bx, by in poly[1:]:
-        signed += px*by-py*bx
-        px, py = bx, by
-    signed += px*ay-py*ax
     if signed < 0:
         poly = poly[::-1]
     # Geometric order: start at the least rotation, so a hole's cut follows its geometry, not the names upstream.
@@ -526,7 +541,11 @@ def _native_poly(poly, native):
     return tuple([tuple([point(p) for p in ring]) for ring in poly])
 
 
-def _assemble(candidates, arena):
+# The issued ID and the group's plane already exist. Only the dict entry is new.
+_FACE_PLANE_ENTRY_BYTES = V._accounting.keep_bytes_from_payload(0, 0, objects=1, base=0)
+
+
+def _assemble(candidates, arena, *, _face_planes=None, _plane_arena=None):
     """Exact face overlay, including one full collar face vs many subfaces.
 
     On the GMP route the overlay runs on native rationals held only by
@@ -534,12 +553,12 @@ def _assemble(candidates, arena):
     """
     kernel = B._resident()
     if kernel is B:
-        return _assembled(candidates, arena, None, None)
+        return _assembled(candidates, arena, None, None, _face_planes, _plane_arena)
     with kernel._NativeRetained(arena) as native:
-        return _assembled(candidates, arena, kernel, native)
+        return _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena)
 
 
-def _assembled(candidates, arena, kernel, native):
+def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena):
     groups, cells, shapes = {}, {}, {}
     capture = _OVERLAP_OWNER.get() is not None
     gmp = None if kernel is None else kernel._library
@@ -547,20 +566,29 @@ def _assembled(candidates, arena, kernel, native):
     for key, poly, metadata in candidates:
         if native is not None:
             poly = _native_poly(poly, native)
-        volume, centre = _cell_metrics(poly, arena, kernel)
-        cells[key] = dict(metadata, cell_id=key, volume_m3=enc(volume), centroid_m=point(centre), faces=[])
-        if native is not None:
-            settled = native.settle_retained((volume,) if centre is None else (volume, *centre))
-            volume, centre = settled[0], None if centre is None else settled[1:]
-        shapes[key] = volume, centre
-        for ring in poly:
-            item = _normalised_face(ring, gmp)
-            if item is not None:
-                plane, sign, flat = item
-                # The cell record is already owned by this assembly. Keeping its
-                # reference identifies the exact candidate even for duplicate keys.
+        with B._ChildArena(arena) as scratch, (
+            kernel._NativeRetained(scratch) if native is not None else nullcontext()
+        ) as owned:
+            normals = []
+            try:
+                volume, centre = _cell_metrics(poly, arena, kernel, normals=normals,
+                                               normal_owner=scratch if owned is None else owned)
+                cells[key] = dict(metadata, cell_id=key, volume_m3=enc(volume), centroid_m=point(centre), faces=[])
+                if native is not None:
+                    settled = native.settle_retained((volume,) if centre is None else (volume, *centre))
+                    volume, centre = settled[0], None if centre is None else settled[1:]
+                shapes[key] = volume, centre
                 handle = cells[key] if capture else key
-                groups.setdefault(plane, []).append((handle, sign, flat))
+                for ring, normal in zip(poly, normals, strict=True):
+                    if normal is None:
+                        continue
+                    item = _normalised_face(ring, gmp, normal=normal)
+                    if item is not None:
+                        plane, sign, flat = item
+                        groups.setdefault(plane, []).append((handle, sign, flat))
+            finally:
+                normals.clear()
+                normal = item = None
     faces, face_keys = [], {}
     def issue(plane, poly, owners, encoded_plane):
         ring = _ring3(plane, poly)
@@ -578,10 +606,16 @@ def _assembled(candidates, arena, kernel, native):
             settled = native.retain_values(centre + normal, 1)
             centre, normal = settled[:3], settled[3:]
         face_keys[key] = centre, normal
+        if _face_planes is not None:
+            _plane_arena._retain(_FACE_PLANE_ENTRY_BYTES)
+            _face_planes[key] = plane
         faces.append(record)
         for c, sign in owners:
             cells[c]['faces'].append([key, sign])
     for plane, entries in sorted(groups.items()):
+        if _face_planes is not None:
+            # The overlay group already interns one tuple for all its fragments.
+            _plane_arena.keep(plane, 1)
         encoded_plane = [_enc(q) for q in plane]
         opposite = {i: [] for i in range(len(entries))}
         matched_areas = {i: [] for i in range(len(entries))}
