@@ -2873,6 +2873,15 @@ each interval.
 
 ### Order moving-face and interface proofs by their geometry
 
+After certifying a finite chart, the interface query reuses both whole-interval
+ray boxes. It bounds each wall projection over the arc between unit rays,
+including a possible interior minimum, then over the shell radii. A lower
+bound strictly above the wall limit proves zero in both directions, even
+with additional cuts. This includes origin walls when the inner radius is
+positive. Tangency or an uncertain bound leaves the usual integrator in
+place. The query charges work for each wall it examines. Interface save
+contract v2 retires v1 results from live reuse.
+
 The later [moving-moment prototype](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#order-moving-moment-and-zero-proofs-by-their-exact-geometry)
 orders active edges, clipping planes and cone-proof candidates by their exact
 constraint numbers and signs. Fixed planes, rotating normals, snapshot rotations

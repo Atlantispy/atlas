@@ -5418,11 +5418,12 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
         # centre are homogeneous halfspaces of the same positive ray cone.
         exclusion = None
         if not material_plane and not rigid_fan:
+            planes = O._box_planes(cell)
             walls = tuple(('fixed-voxel-wall:%d:%d' % (index//2, 1-index % 2), tuple(Q(-q) for q in plane[:3]))
-                          for index, plane in enumerate(O._box_planes(cell)) if not plane[3])
+                          for index, plane in enumerate(planes) if not plane[3])
             exclusion = IE.zero_area(constraint, constraints, literals, duration, arena, fixed=walls)
         if exclusion is None and not material_plane and not rigid_fan:
-            exclusion = IE.radial_cap_zero_area(constraint, layer, cell, duration, arena)
+            exclusion = IE.radial_cap_zero_area(constraint, layer, cell, duration, arena, planes=planes)
         if exclusion is not None:
             values, leaves, met = ((Q(0), Q(0)), (Q(0), Q(0))), 1, True
             rule = ('exact-zero-area-from-actual-voxel-radial-cap'
@@ -5444,10 +5445,12 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
                     # not decide this contact. No approximation is returned.
                     return None
                 root_ray_charges = W._Charges(arena)
-                a_full, b_full = tuple(_ray_box(_load_vec(ray['direction']),
+                directions = tuple(_load_vec(ray['direction']) for ray in (first, second))
+                a_full, b_full = tuple(_ray_box(direction,
                     _load_vec(ray['angular_velocity_rad_s']), Q(0), duration, 0, root_ray_charges,
-                    _history(ray.get('prior_rotations', ()))) for ray in (first, second))
-                (a, ea, _), (b, eb, _) = a_full, b_full
+                    _history(ray.get('prior_rotations', ())))
+                    for ray, direction in zip((first, second), directions, strict=True))
+                (a, ea, ia), (b, eb, ib) = a_full, b_full
                 root_posed_rays = (a_full, b_full)
                 root_ray_counts = tuple(root_ray_charges.counts)
                 normal = O._cross(a, b)
@@ -5455,64 +5458,69 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
                 lower = max((abs(q)-error for q in normal), default=Q(0))
                 if lower <= 0:
                     raise V.VolumeError('moving face needs a finer time bracket to certify a finite radial parameter chart')
-                # Euclidean norm is preserved for each exact ray. Its L1 norm
-                # is bounded by 3 times the original L1 norm, without sqrt.
-                bounds = ((Q(0), 3*layer.top_radius_m*sum(map(abs, _load_vec(second['direction'])))/lower),
-                          (Q(0), 3*layer.top_radius_m*sum(map(abs, _load_vec(first['direction'])))/lower))
-                from . import moving_interface_moments as IM
-                root_key = (bounds, Q(0), duration, 0)
-                root_leaf_memo = None
-                def physical_leaf(box, t0, t1, level):
-                    nonlocal root_leaf_memo
-                    is_root = (box, t0, t1, level) == root_key
-                    if is_root and root_leaf_memo is not None:
-                        result, charges = root_leaf_memo
-                        _replay(arena, charges)
-                        return result
-                    target_arena = W._Charges(arena) if is_root else arena
-                    result = _moving_interface_leaf(
-                        layer, cell, first, second, -sign, omega, constraints, literals,
-                        box, t0, t1, level, target_arena,
-                        root_posed_rays=root_posed_rays if is_root else None,
-                        root_ray_charges=root_ray_counts if is_root else ())
-                    if is_root:
-                        root_leaf_memo = (result, tuple(target_arena.counts))
-                    return result
-                # The Taylor route encloses the SAME physical face. An
-                # unresolved result does not replace the original adaptive
-                # geometric integrator or borrow any of its width allowance.
-                certificate = None
-                cp_state = [0, False]
-                try:
-                    attempt = IM.integrate(layer=layer, cell=cell, first=first, second=second,
-                        outward_sign=-sign, omega=omega, constraints=constraints, literals=literals,
-                        duration=duration, widths=widths, max_leaves=max_leaves,
-                        fallback=_cp_gate(lambda t0,t1,level: physical_leaf(bounds,t0,t1,level),
-                                          constraint, constraints, literals, duration, arena,
-                                          state=cp_state), arena=arena)
-                    if attempt[2]:
-                        values, leaves, met = attempt
-                    else:
-                        values, leaves, met = _refine(
-                            _cp_gate(physical_leaf, constraint, constraints, literals, duration, arena,
-                                     state=cp_state),
-                            bounds, duration, widths, max_leaves, arena)
-                except _ComplementaryCut as proved:
-                    certificate = proved.certificate
-                if certificate is not None:
-                    # Charged after the except block, so the aborted attempt's frames are released.
-                    exclusion = certificate
-                    with V._work((duration, *(W._decode(q) for q in certificate['cut_ray_parallel_test'])),
-                                 arena.resource, convert_values=False):
-                        arena.work(256)
+                exclusion = IE.offset_wall_zero_area(*directions, layer, cell, ia, ib, duration, arena, planes)
+                if exclusion is not None:
                     values, leaves, met = ((Q(0), Q(0)), (Q(0), Q(0))), 1, True
-                    rule = 'exact-zero-area-from-complementary-moving-cuts'
+                    rule = 'exact-zero-area-from-actual-offset-voxel-wall'
                 else:
-                    interface_moments = dict(order=IM.ORDER,
-                        method='moving-orthonormal-chart-annular-first-moments-certified-time-Taylor',
-                        attempt_leaves=attempt[1], attempt_met=attempt[2],
-                        unresolved='original physical geometric kernel and original limits')
-                    rule = 'material-velocity-minus-actual-two-ray-face-velocity'
+                    # Euclidean norm is preserved for each exact ray. Its L1 norm
+                    # is bounded by 3 times the original L1 norm, without sqrt.
+                    bounds = ((Q(0), 3*layer.top_radius_m*sum(map(abs, directions[1]))/lower),
+                              (Q(0), 3*layer.top_radius_m*sum(map(abs, directions[0]))/lower))
+                    from . import moving_interface_moments as IM
+                    root_key = (bounds, Q(0), duration, 0)
+                    root_leaf_memo = None
+                    def physical_leaf(box, t0, t1, level):
+                        nonlocal root_leaf_memo
+                        is_root = (box, t0, t1, level) == root_key
+                        if is_root and root_leaf_memo is not None:
+                            result, charges = root_leaf_memo
+                            _replay(arena, charges)
+                            return result
+                        target_arena = W._Charges(arena) if is_root else arena
+                        result = _moving_interface_leaf(
+                            layer, cell, first, second, -sign, omega, constraints, literals,
+                            box, t0, t1, level, target_arena,
+                            root_posed_rays=root_posed_rays if is_root else None,
+                            root_ray_charges=root_ray_counts if is_root else ())
+                        if is_root:
+                            root_leaf_memo = (result, tuple(target_arena.counts))
+                        return result
+                    # The Taylor route encloses the SAME physical face. An
+                    # unresolved result does not replace the original adaptive
+                    # geometric integrator or borrow any of its width allowance.
+                    certificate = None
+                    cp_state = [0, False]
+                    try:
+                        attempt = IM.integrate(layer=layer, cell=cell, first=first, second=second,
+                            outward_sign=-sign, omega=omega, constraints=constraints, literals=literals,
+                            duration=duration, widths=widths, max_leaves=max_leaves,
+                            fallback=_cp_gate(lambda t0,t1,level: physical_leaf(bounds,t0,t1,level),
+                                              constraint, constraints, literals, duration, arena,
+                                              state=cp_state), arena=arena)
+                        if attempt[2]:
+                            values, leaves, met = attempt
+                        else:
+                            values, leaves, met = _refine(
+                                _cp_gate(physical_leaf, constraint, constraints, literals, duration, arena,
+                                         state=cp_state),
+                                bounds, duration, widths, max_leaves, arena)
+                    except _ComplementaryCut as proved:
+                        certificate = proved.certificate
+                    if certificate is not None:
+                        # Charged after the except block, so the aborted attempt's frames are released.
+                        exclusion = certificate
+                        with V._work((duration, *(W._decode(q) for q in certificate['cut_ray_parallel_test'])),
+                                     arena.resource, convert_values=False):
+                            arena.work(256)
+                        values, leaves, met = ((Q(0), Q(0)), (Q(0), Q(0))), 1, True
+                        rule = 'exact-zero-area-from-complementary-moving-cuts'
+                    else:
+                        interface_moments = dict(order=IM.ORDER,
+                            method='moving-orthonormal-chart-annular-first-moments-certified-time-Taylor',
+                            attempt_leaves=attempt[1], attempt_met=attempt[2],
+                            unresolved='original physical geometric kernel and original limits')
+                        rule = 'material-velocity-minus-actual-two-ray-face-velocity'
         else:
             raise V.VolumeError('fixed reservoir/native box interface needs its actual supplied FV flow, not rigid continuation')
         result = dict(schema=MEASURE_SCHEMA, kind='component-moving-radial-interface', support_id=support.support_id,

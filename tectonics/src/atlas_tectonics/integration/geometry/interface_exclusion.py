@@ -6,7 +6,7 @@ one strict throughout 0<t<=T, its admitted face is at most a line. This proves
 zero area, not zero material velocity, approximate incidence or a small sliver.
 Two identically zero generator values do not prove exclusion.
 
-Only exact coaxial rigid normal/ray paths are used. Common prior rotations
+For the homogeneous proofs only exact coaxial rigid normal/ray paths are used. Common prior rotations
 cancel; unequal prior phases and noncommuting histories decline unless the
 normal or ray is exactly axial. Unsupported cases retain ordinary enclosure.
 
@@ -260,7 +260,87 @@ def _opposite_exclusion(halfspaces, paths, duration, arena):
     return None
 
 
-def radial_cap_zero_area(constraint, layer, cell, duration, arena):
+def _ratio(x, positive):
+    """Outward interval division for a strictly positive denominator."""
+    return (x[0] / (positive[0] if x[0] < 0 else positive[1]),
+            x[1] / (positive[1] if x[1] < 0 else positive[0]))
+
+
+def annular_sector_plane_bounds(h, ha, hb, la, lb, c, Ri, Ro):
+    """Bound h.x over a positive two-ray cone clipped to radii Ri..Ro.
+
+    ha and hb bound wall projections, la and lb bound invariant ray lengths
+    and c bounds the cosine between the generators over the full interval.
+    """
+    from atlas_tectonics.mechanics.pressure_midpoint_values import _sqrt
+    from . import differential_geometry as G
+
+    if c[0] <= -1 or min(la[0], lb[0]) <= 0 or not 0 <= Ri <= Ro or Ro <= 0:
+        return None
+    ya, yb = _ratio(ha, la), _ratio(hb, lb)
+
+    def minimum(a, b):
+        low = min(a[0], b[0])
+        # An interior negative minimum requires both coefficients of
+        # the projected normal in the generator basis to be negative.
+        if (low >= 0 or G._minus(a, G._product(c, b))[0] >= 0
+                or G._minus(b, G._product(c, a))[0] >= 0):
+            return low
+        # Normalising the chord divides by at least sqrt((1+cos)/2).
+        chord = _sqrt((1 + c[0]) / 2)[0]
+        return max(-_sqrt(O._dot(h, h))[1], low / chord)
+
+    lo = minimum(ya, yb)
+    hi = -minimum((-ya[1], -ya[0]), (-yb[1], -yb[0]))
+    return (Ri if lo >= 0 else Ro) * lo, (Ro if hi >= 0 else Ri) * hi
+
+
+def offset_wall_zero_area(a0, b0, layer, cell, ia, ib, duration, arena, planes):
+    """One actual voxel wall can exclude the whole sector, even with further cuts."""
+    from atlas_tectonics.integration.coupling.regional_inventory import _width
+    from atlas_tectonics.mechanics.pressure_midpoint_values import _sqrt
+    from . import differential_geometry as G
+
+    geometry = (*layer._geometry(), *cell._geometry())
+    rays = (a0, b0, ia, ib)
+    with arena.resource.reserve(4096 + 32 * (_width(geometry) + _width(rays)),
+                                category='interface-offset-wall-paths'):
+        operands = (*geometry, *a0, *b0, *(q for box in (ia, ib) for pair in box for q in pair))
+        with V._work(operands, arena.resource, pairs=16, convert_values=False):
+            arena.work(128)
+            inner, outer = layer.bottom_radius_m, layer.top_radius_m
+            outer2 = outer * outer
+            c = None
+            for index, plane in enumerate(planes):
+                h, d = plane[:3], plane[3]
+                if d >= 0 and d*d >= outer2 * O._dot(h, h):
+                    continue
+                if c is None:
+                    arena.work(128)
+                    la, lb = _sqrt(O._dot(a0, a0)), _sqrt(O._dot(b0, b0))
+                    if not la[0] or not lb[0]:
+                        return None
+                    ab = _ratio(G._dot_bounds(ia, ib), (la[0]*lb[0], la[1]*lb[1]))
+                    c = max(Q(-1), ab[0]), min(Q(1), ab[1])
+                    if c[0] <= -1:
+                        return None
+                arena.work(128)
+                wall = tuple((q, q) for q in h)
+                ha, hb = G._dot_bounds(wall, ia), G._dot_bounds(wall, ib)
+                sector = annular_sector_plane_bounds(h, ha, hb, la, lb, c, inner, outer)
+                if sector is not None and sector[0] > d:
+                    arena.keep((*h, d, sector[0], *ha, *hb, inner, outer, duration), 48)
+                    return dict(method='exact-offset-voxel-wall-annular-exclusion',
+                        voxel_plane_index=index, outward_normal=list(map(V._encoded, h)),
+                        wall_limit=V._encoded(d), fast_path=False, sector_lower_bound=V._encoded(sector[0]),
+                        ray_dot_bounds=[list(map(V._encoded, pair)) for pair in (ha, hb)],
+                        inner_radius_m=V._encoded(inner), top_radius_m=V._encoded(outer),
+                        duration_s=V._encoded(duration), open_interval='0 <= t <= duration',
+                        area_rule='entire annular sector strictly outside an actual voxel wall')
+    return None
+
+
+def radial_cap_zero_area(constraint, layer, cell, duration, arena, *, planes=None):
     """Prove a voxel-capped positive ray cone lies inside the hollow core.
 
     For an ACTUAL wall h.x<=d, d>=0, require closed positive lower bounds
@@ -292,7 +372,8 @@ def radial_cap_zero_area(constraint, layer, cell, duration, arena):
             if inner <= 0:
                 return None
             inner_squared = inner*inner
-            planes = O._box_planes(cell)
+            if planes is None:
+                planes = O._box_planes(cell)
         radcap_key = None
         if type(duration) is Q and all(type(q) is Q for q in geometry):
             radcap_key = ((G._ray_key(rays[0]), G._ray_key(rays[1])), layer_geom, cell_geom, duration)

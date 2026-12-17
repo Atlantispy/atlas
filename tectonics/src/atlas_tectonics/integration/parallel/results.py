@@ -192,6 +192,7 @@ _INTERFACE_FIELDS = REQUEST_FIELDS | RESULT_FIELDS
 # (G 3027-3084). Zero rules always carry leaves == 1 and met is True.
 CERTIFICATE = {
     'exact-zero-area-from-actual-voxel-radial-cap': ZERO_AREA,
+    'exact-zero-area-from-actual-offset-voxel-wall': ZERO_AREA,
     'exact-zero-area-from-actual-halfspace-pair': ZERO_AREA,
     'exact-zero-area-from-actual-fixed-voxel-wall': ZERO_AREA,
     'exact-zero-area-from-actual-moving-halfspace': ZERO_AREA,

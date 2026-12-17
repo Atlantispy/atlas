@@ -259,6 +259,88 @@ def measurements(budget):
         previous = row
 
 
+class OffsetWall(unittest.TestCase):
+    def test_sector(self):
+        from atlas_tectonics.integration.geometry.interface_exclusion import annular_sector_plane_bounds
+
+        # Quarter circle. The valley at 45 degrees reaches -sqrt(2).
+        unit, zero = (Q(1),)*2, (Q(0),)*2
+        negative = (Q(-1),)*2
+        lo, hi = annular_sector_plane_bounds((-1, -1, 0), negative, negative, unit, unit, zero, 2, 3)
+        self.assertGreaterEqual(lo*lo, 18)
+        self.assertGreater(lo, Q(-425, 100))
+        self.assertEqual(hi, -2)
+        self.assertIsNone(annular_sector_plane_bounds((1, 0, 0), unit, negative, unit, unit, negative, 2, 3))
+
+    def test_strict_wall(self):
+        from atlas_tectonics.integration.geometry import interface_exclusion as IE
+
+        budget = WorkBudget(16 << 20)
+        a, b = (3, 4, 0), (3, 0, 4)
+        def screen(d, inner, second=b):
+            layer = V.RadialLayer(10, 0, 10-inner, budget=budget)
+            cell = V.CartesianCell((-11,)*3, (d, 11, 11), budget=budget)
+            ia, ib = (tuple((Q(v), Q(v)) for v in ray) for ray in (a, second))
+            with D.B._Arena(budget) as arena:
+                return IE.offset_wall_zero_area(a, second, layer, cell, ia, ib, Q(1), arena,
+                                                D.O._box_planes(cell))
+        for d in (-1, 0, 2):
+            self.assertIsNotNone(screen(d, 5))
+        for d in (3, 3+Q(1, 10**12)):
+            self.assertIsNone(screen(d, 5))
+        self.assertIsNone(screen(0, 0))
+        self.assertIsNone(screen(-1, 5, (0, 0, 0)))
+        self.assertIsNone(screen(-1, 5, (-3, -4, 0)))
+        self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_query(self):
+        from concurrent.futures import CancelledError
+        from unittest.mock import patch
+        from atlas_shared.execution.budgets import MemoryLimitError, PredicateWorkLimitError
+        from atlas_tectonics.integration import endpoint_checkpoints as EC
+        from atlas_tectonics.integration.geometry import interface_exclusion as IE
+        from atlas_tectonics.integration.parallel import results, selection
+
+        budget = WorkBudget(256 << 20, max_predicate_work_units=1 << 40)
+        layer = V.RadialLayer(10, 0, 5, budget=budget)
+        def query(left=9, second=(3, 4, 0), resource=budget, screen=False):
+            box = V.CartesianCell((left, -11, -11), (11,)*3, budget=budget)
+            rays = [dict(direction=D._store_vec(direction), angular_velocity_rad_s=D._store_vec(velocity))
+                    for direction, velocity in (((0, 4, 3), (0, 0, Q(1, 1000))),
+                                                (second, (Q(1, 1000), 0, 0)))]
+            cuts = dict(edge=dict(kind='moving-ray-edge', rays=rays), clip=_plane((0, 1, 0)))
+            support, key = _support(box, layer, cuts, (1, 1), budget, duration=Q(1, 10))
+            answer = D.enclose_component_interface(support, key, 'edge', max_width_m3=100,
+                max_leaves=1, budget=resource, _screen_only=screen)
+            return None if answer is None else answer.record()
+
+        self.assertIsNone(query(screen=True))
+        hit = query()
+        self.assertEqual(hit['rule'], 'exact-zero-area-from-actual-offset-voxel-wall')
+        for name in ('inward', 'outward'):
+            self.assertEqual(list(map(W._decode, hit[name+'_volume_bounds_m3'])), [0, 0])
+        facts = results._interface_facts(hit)
+        self.assertEqual(facts, (hit['work_units'], results.ZERO_AREA))
+        self.assertFalse(selection._Observer._integrator(None, hit))
+        self.assertEqual(EC.INTERFACE_QUERY_CONTRACT, 'atlas.moving-interface-save.v2')
+        for second in ((0, 4, 3), (0, -4, -3)):
+            with self.assertRaisesRegex(V.VolumeError, 'finite radial parameter chart'):
+                query(second=second)
+        with patch.object(IE, 'offset_wall_zero_area', return_value=None):
+            base = query(-1)
+        miss = query(-1)
+        self.assertEqual(miss.pop('work_units') - base.pop('work_units'), 384)
+        self.assertEqual(miss, base)
+        for limited, error in ((WorkBudget(256 << 20, max_predicate_work_units=facts[0]-1), PredicateWorkLimitError),
+                               (WorkBudget(256), MemoryLimitError)):
+            with self.assertRaises(error):
+                query(resource=limited)
+            self.assertEqual(limited.reserved_bytes, 0)
+        with patch.object(IE, 'annular_sector_plane_bounds', side_effect=CancelledError), self.assertRaises(CancelledError):
+            query()
+        self.assertEqual(budget.reserved_bytes, 0)
+
+
 class KnownAnswers(unittest.TestCase):
     def test_signed_wall_and_moving_edge(self):
         budget = WorkBudget(256 << 20)

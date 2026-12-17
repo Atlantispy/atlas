@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev354 - 2026-12-17
+
+### Tectonics
+
+- Skip moving-interface integration when one voxel wall strictly excludes
+  the entire two-ray sector throughout the interval. The proof includes
+  walls through the origin for shells with a positive inner radius.
+  Interface checkpoints now use v2. Earlier interface logs remain available
+  for offline analysis.
+
 ## 0.1.0.dev353 - 2026-12-17
 
 ### Tectonics
