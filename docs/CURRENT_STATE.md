@@ -8,6 +8,8 @@ The three-plate seeded regional case reached IV2 on a diagnostic restart across 
 
 ## Branch documentation
 
+For an introduction without the project codes, start with [Atlas from the ground up](ATLAS_GUIDE.md). For the equations, implementation and limits of each handoff, use the [systems reference](SYSTEMS_REFERENCE.md). The status below applies to the source baseline above. Measurements retain the version and workload on which they were obtained.
+
 | Looking for | Where to read |
 | --- | --- |
 | Resume an interrupted calculation or extend a completed one | [Restart, continuation and saved work](DIAGNOSTIC_RESTART.md), [moving a save](DEVELOPMENT_TOOLS.md#moving-a-diagnostic-chain-save-what-the-recipient-must-supply) and [launch settings](DEVELOPMENT_TOOLS.md#one-settings-file-per-run-atlasrun-settingsv1). |
@@ -28,10 +30,11 @@ and its [transport/heat limitations](../tectonics/docs/how-it-works/06-physical-
 
 Fresh composed heat steps with insulated or prescribed-temperature faces now use
 [direct degree-two heat reconstruction](../tectonics/docs/how-it-works/06-physical-integration.md#solve-the-composed-heat-step).
-The large insulated reference has 1,230 cells and 28,214 faces. Its separate
+The earlier large insulated reference has 1,230 cells and 28,214 faces. Its separate
 assembly process took about 19 minutes including input restoration, with about
 1,039 seconds in assembly itself. Each fresh step builds its operator again.
-Reducing this cost remains follow-up work. The [existing low-order ledger
+Later changes include directed rounding and reuse of matching local matrices.
+The earlier timing cannot predict current whole-step cost. The [existing low-order ledger
 limit on the manufactured temperature walls](https://github.com/Atlantispy/atlas/issues/123)
 remains open. The insulated cases establish neither wall qualification nor a
 whole-interval memory or accuracy guarantee.

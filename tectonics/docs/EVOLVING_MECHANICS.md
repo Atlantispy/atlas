@@ -180,7 +180,7 @@ material/thermal/mechanical producers, not an implicit law in this interface.
 **Repair note (R7, 1 October 2026 candidate).** The counts and times above are
 the 23 September record and are not rewritten. The interrupted-viscosity-change
 repair adds eight regional-input methods in their own class of
-[the same module](../tests/test_evolving_mechanics.py): cancellation at every
+[the same module](../tests/mechanics/test_evolving_mechanics.py): cancellation at every
 cancellation check of a coefficient change, with the previous and the new
 material then solved exactly and with the identifiers an uninterrupted plan
 publishes; a cancellation, a factorisation failure and an interruption that is
@@ -190,7 +190,7 @@ accepted change; a cancellation before the refill and a budget-refused change,
 which both keep the operator and still serve the unchanged material; byte parity
 between a replacement operator and an uninterrupted change; and two checks that
 a replacement is refused under another execution identity. One added
-[tectonic-history method](../tests/test_tectonic_history.py) resumes a stored
+[tectonic-history method](../tests/history/test_tectonic_history.py) resumes a stored
 regional history after a cancellation inside a coefficient refill, with outputs
 equal to an uninterrupted run. Cancellations and failures are injected through
 cancel tokens and through attributes of the one operator object; the changed

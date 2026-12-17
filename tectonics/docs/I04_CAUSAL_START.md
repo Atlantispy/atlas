@@ -29,17 +29,17 @@ This document covers
 ## 1. What this adds, in generation order
 
 1. **Declare the starting family**
-   ([`integration_family.py`](../src/atlas_tectonics/integration_family.py)). From a seed and a scenario (radius,
+   ([`integration_family.py`](../src/atlas_tectonics/integration/family.py)). From a seed and a scenario (radius,
    initial plate count, initial continental fraction, range), it builds:
    - continental and oceanic provinces as continuous spherical polygons;
    - columns, and geotherms applied once;
    - inherited weaknesses, initial slabs and unknown ocean-history masks;
    - a plate layout that consumes that structure;
    - one I03 network, its material at a chosen sampling level, and an initial I03 state.
-2. **Hand columns to the driving balance** ([`integration_ports.py`](../src/atlas_tectonics/integration_ports.py)).
+2. **Hand columns to the driving balance** ([`integration_ports.py`](../src/atlas_tectonics/integration/ports.py)).
    P1 columns are evaluated at the plate-boundary trace points. Those are the only columns the rigid-plate GPE torque
    needs.
-3. **Solve the plate torque balance** ([`integration_driving.py`](../src/atlas_tectonics/integration_driving.py)).
+3. **Solve the plate torque balance** ([`integration_driving.py`](../src/atlas_tectonics/integration/coupling/driving.py)).
    - One `3P` system combines each plate's basal resistance, its GPE torque, a declared slab pull or omission, a
      rigid mantle rotation, labelled authored torques, and an optional linear interface resistance.
    - Reported separately:
@@ -53,12 +53,12 @@ This document covers
    value, so their duration is its interval. I03 advances the network only within its supported kinematic
    classes.
 5. **Resist motion at declared belts (Part B, I04.3;
-   [`integration_strength.py`](../src/atlas_tectonics/integration_strength.py)).** A boundary declared to carry a
+   [`integration_strength.py`](../src/atlas_tectonics/integration/coupling/strength.py)).** A boundary declared to carry a
    reduced belt resists relative plate motion through the I01 weakening column (D2), evaluated on a line of belt cells
    normal to each trace edge from the P2 strength state. The belt adds its torques and their exact tangent to the D1
    balance, and returns raw-history increments (P6) and energies (P7) for I05 (R4-4).
 6. **Couple motion and properties at the endpoint (Part B, I04.4;
-   [`integration_feedback.py`](../src/atlas_tectonics/integration_feedback.py)).** One interval is solved implicitly
+   [`integration_feedback.py`](../src/atlas_tectonics/integration/feedback.py)).** One interval is solved implicitly
    at its endpoint: each iterate advances I03 and I05 with the current rotations and increments, re-evaluates P1/P2
    and D1 with the belts at the candidate endpoint, and repeats until both stop changing. The converged interval is an
    ordinary I02 commit whose `MovingAdvance` carries the D1/D2 provenance record, replayed on reopen (R4-7). P9
@@ -335,7 +335,7 @@ These are owner-level choices, decided by the coordinator for Part A.
 ### R4-4. D2 on the sphere
 
 **Part B (I04.3), route `atlas.nonlocal-weakening-candidate.v1` with the reduced belt `atlas.i04-reduced-belt.v1`**
-([`integration_strength.py`](../src/atlas_tectonics/integration_strength.py)). D2 is the I01 weakening method
+([`integration_strength.py`](../src/atlas_tectonics/integration/coupling/strength.py)). D2 is the I01 weakening method
 ([I01_WEAKENING.md](I01_WEAKENING.md)): plane-strain Drucker–Prager plasticity with a plastic viscosity, the layered
 creep laws, and strain weakening from a nonlocal history `kappa_bar`. Here it is evaluated on the I03 sphere for each
 boundary that a `Declaration` names, and it returns forces to D1 and history increments to I05. The coordinator's
@@ -502,8 +502,8 @@ See section 3.
 Part A is an explicit start-of-interval evaluation (port record D-P3).
 
 **Part B (I04.4), route `d1d2_endpoint_fixed_point_v1`**
-([`integration_feedback.py`](../src/atlas_tectonics/integration_feedback.py), with the belt solve inside
-[`integration_driving.py`](../src/atlas_tectonics/integration_driving.py)); coordinator rulings C1–C3 and P1–P7.
+([`integration_feedback.py`](../src/atlas_tectonics/integration/feedback.py), with the belt solve inside
+[`integration_driving.py`](../src/atlas_tectonics/integration/coupling/driving.py)); coordinator rulings C1–C3 and P1–P7.
 
 **Inputs.** The accepted parent state `S0` and its moving state; the D1 `Forcing` (which names the belted boundaries,
 exclusively owned against interface `k` and regional reactions); the D2 `Declaration`; the shared datum; an I03

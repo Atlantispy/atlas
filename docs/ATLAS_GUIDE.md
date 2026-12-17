@@ -1,0 +1,144 @@
+# Atlas from the ground up
+
+**Why is there a sea between these mountains?** A map shows the water. A physical explanation needs a sequence of events. The crust might have stretched and thinned. Cooling could have lowered the sea floor. Sediment could have filled part of the depression, its weight bending the rock underneath. Water could have overtopped a sill and escaped.
+
+Atlas has calculations for pieces of that story. Their inputs decide which questions they can answer. This guide follows a hypothetical coast from an initial map to a saved result. The examples are illustrations. No particular run is assumed to have produced this coast.
+
+[Technical companion](SYSTEMS_REFERENCE.md) · [Evidence and open questions](CURRENT_STATE.md) · [Detailed science chapters](../tectonics/docs/HOW_TECTONICS_IS_MADE.md) · [Read a result](INTERVAL_RESULTS.md)
+
+## Pick the question first
+
+| Your question | Start here | What you can learn |
+| --- | --- | --- |
+| What did we put into the world? | [Starting conditions](#where-the-world-comes-from) | Which features were prescribed, drawn or calculated |
+| Why is the ground moving? | [Forces](#why-plates-move) | The difference between imposing motion and solving for it |
+| Where did the rock and heat go? | [Material](#following-the-rock), [heat](#following-the-heat) | How transfers affect neighbouring regions |
+| How can a sea open, close or fill? | [Boundaries](#three-futures-for-a-coast), [surface](#from-bedrock-to-water) | Which local processes can change a landscape |
+| What keeps a simulation honest? | [Numerics](#when-a-computer-has-to-decide), [results](#what-a-pass-means) | The difference between a balanced calculation and an accurate one |
+| Can I stop, share or continue a run? | [Saved work](#what-is-saved) | Which artefact to keep |
+| How does it run on a home computer? | [Resources](#how-the-machine-shares-the-work) | What can run together and why work sometimes stays serial |
+
+## Where the world comes from
+
+A **plate** is a moving region. A **cell** is a small volume used for calculation. A **column** is a vertical stack of material. A plate may cover many columns and cut through many cells. A grid line on a map need not be a geological boundary.
+
+Atlas has several ways in. A researcher can supply motion to study its consequences. A generated starting world can draw a pattern of plates and crust from a seed and settings. The starting temperature is an assumption wherever there is no earlier thermal history. An experiment can also start with a physical state and ask what motion the forces support.
+
+Imagine drawing a line down the middle of a continent. Naming the two halves creates two labels. A physical split needs a reason for the connection to fail and an account of what happened to the connecting rock. This is why Atlas distinguishes an initial arrangement, an imposed change and a predicted event.
+
+**Look deeper** · [World construction](../tectonics/docs/how-it-works/04-new-worlds.md) · [Initial physical state](../tectonics/docs/I04_CAUSAL_START.md) · [Spherical networks](../tectonics/docs/I03_SPHERICAL_NETWORK.md)
+
+## Why plates move
+
+Consider neighbouring columns, one high and thick, the other low and thin. Their material has different weight and sits at different heights. Gravity can drive spreading. The rock's strength resists deformation. Temperature, composition and earlier damage can change that resistance.
+
+Atlas can represent a plate's motion as rotation about an axis through the planet. The same rotation moves points near that axis much less than points far from it. Along a curved boundary, sections can close, open or slide at different rates. Looking at a single arrow for each plate hides that distinction.
+
+For a detailed region, the model can divide the rock into small volumes and calculate slow flow and pressure together. Think of a very viscous substance pushed through a confined space. Where it can go depends on the surrounding material and the conditions at the edges. A regional solution only describes that experiment. For two-way coupling, its reaction must also influence the enclosing calculation.
+
+**Look deeper** · [Gravity](../tectonics/docs/I01_GPE.md) · [Rock strength](../tectonics/docs/I01_STRENGTH.md) · [Flow and deformation](../tectonics/docs/how-it-works/05-experimental-dynamics.md) · [Forces and motion](../tectonics/docs/I01_MOTION_COUPLING.md)
+
+## Following the rock
+
+Paint a stripe through a buried rock layer. After a plate moves, the stripe can pass through several grid cells. The rock carries its age, composition and thermal history. A new cell address alone tells you none of these.
+
+A **cohort** groups material with a shared history. A **support** describes where a piece can physically exist. The portion of a cell occupied by a support can change even when the rock itself remains intact. Atlas must distinguish motion, a change of representation and an actual addition or loss of material.
+
+Suppose 12 cubic metres cross a boundary eastwards and 10 cross westwards. The net flow is 2 cubic metres eastwards. If the two streams carry different rocks, moving only 2 cubic metres would give the wrong mixture. Even the mass transferred depends on the density of each stream. This is why some calculations retain both directions.
+
+A contact can appear halfway through a step and disappear before the end. Atlas has methods that bound what happened between the two views. Where the answer is uncertain, they can divide that part of the time span and try again within the available work limit.
+
+**Look deeper** · [Transport and regridding](../tectonics/docs/how-it-works/01-foundations.md#w02-preserve-material-while-changing-its-location-and-representation) · [Moving state](../tectonics/docs/I05_MOVING_STATE.md) · [Directional transfers](SYSTEMS_REFERENCE.md#motion-and-transfer)
+
+## Following the heat
+
+A cup and a bath can have the same temperature while holding very different amounts of thermal energy. In Atlas, rock carries energy as it moves. Heat can also pass through a shared surface while the rock stays in place. Melting consumes energy and changes the material. Each process needs its own account.
+
+For a simple insulated pair of cells, suppose the left cell gives the right one 6 joules. With heat capacities of 2 and 3 joules per kelvin, the left cools by 3 kelvin and the right warms by 2. Their temperature changes differ. The energy exchanged is identical.
+
+The detailed heat calculation estimates how temperature varies inside irregular cells and along their shared surfaces. Neighbours agree on one energy transfer per internal surface. If rounding makes the stored result physically inadmissible, the solver can adjust several transfers together. A change that helps one cell has consequences for its neighbours. Sometimes the solver must refuse the step.
+
+An insulated wall lets no heat pass. A wall held at a fixed temperature can supply or absorb heat. A specified power tells the solver how fast energy crosses. These choices affect both the physical experiment and which calculation Atlas uses.
+
+**Look deeper** · [Heat and phase changes](../tectonics/docs/I01_PHASE_ENERGY.md) · [Heat through columns](../tectonics/docs/W03_THERMAL_COLUMNS.md) · [Heat solver and rounding](SYSTEMS_REFERENCE.md#heat-from-equations-to-stored-values)
+
+## Three futures for a coast
+
+### The sides pull apart
+
+Fault movement and stretching can thin the continent. A weak connection can still contain rock. Atlas treats loss of mechanical influence, material separation and the creation of oceanic crust as different events. Each needs its own evidence. In the spreading models, newly formed rock starts hot. Its cooling age begins when it forms. Cooling changes its density and the support it gives the surface.
+
+[Extension](../tectonics/docs/W05_REGIONAL_EXTENSION.md) · [Breakup](../tectonics/docs/I01_BREAKUP_CLOSURE.md) · [Sea-floor spreading](../tectonics/docs/W06_SPREADING.md) · [Ocean cooling](../tectonics/docs/W06_COOLING.md)
+
+### The sides converge
+
+Rock may thicken, be displaced along faults or be carried beneath another plate. A model must say where the displaced material goes. Melt production, separation from the parent rock, transport and eventual arrival are distinct calculations. A location above a descending plate cannot receive unlimited magma.
+
+[Shortening](../tectonics/docs/W08_SHORTENING.md) · [Subduction](../tectonics/docs/W08_SUBDUCTION.md) · [Melting](../tectonics/docs/I01_MELTING.md) · [Delivery](../tectonics/docs/I01_DELIVERY.md)
+
+### The sides slide past each other
+
+A straight sliding boundary may have little closing motion. A bend can concentrate compression on one side and opening on the other. Where three boundaries meet, moving one can change how the others connect. The available experiments distinguish specified changes to a network from events the model can initiate itself.
+
+[Boundary regimes](../tectonics/docs/W08_REGIMES.md) · [Junctions](../tectonics/docs/I01_JUNCTION_EVENTS.md) · [Transitions](../tectonics/docs/I01_TRANSITIONS.md)
+
+## From bedrock to water
+
+The surface reflects several effects. Thick or hot material can support high ground. A load can bend the supporting layer over a broad area. Sediment adds thickness and weight, and can compact as pore space closes. A metre of deposition need not raise the final surface by a metre.
+
+Now pour water into a hollow. How much is available? Where is the lowest way out? Is the hollow connected to the ocean below the water level? A depression can hold a real lake. A drainage calculation that finds a route to a spill point does not supply the water needed to reach it. Erosion moves material into transport, storage or export. The next calculation must start with the resulting stocks if these components are coupled.
+
+[Surface loading](../tectonics/docs/W04_COLUMN_LOADS.md) · [Compaction](../tectonics/docs/W03_COMPACTION.md) · [Drainage and sediment](../tectonics/docs/W09_SURFACE_PROCESSES.md) · [Water](../tectonics/docs/W09_WATER.md)
+
+## What happens in one interval
+
+An interval is a span of simulated time. A real computer might spend minutes on a calculation that represents a very long geological change. In the diagnostic chain, Root is the starting point. IV1 is the first advance and IV2 is the second.
+
+| Stage | Question it answers | What can go wrong |
+| --- | --- | --- |
+| Start or reopen | Which material, motion and history do we have? | A required part of the earlier state is missing. |
+| Propose | Which motion and time span are being tried? | Forces, geometry or numerical limits rule out the proposal. |
+| Move and exchange | Which pieces touch, and what crosses each boundary? | A small contact cannot be resolved to the required precision. |
+| Update | What now occupies each region, and how much heat does it hold? | Transfers disagree with available material or allowed temperatures. |
+| Store and read back | Can another reader reconstruct the required result? | A candidate is incomplete or its accounts disagree. |
+| Adopt | Which state is allowed to become the next starting point? | An unfinished candidate still exists, but the earlier adopted state remains the reference. |
+
+This is the order of dependencies. Calculations can feed back into one another within a step. The regional demonstration, the assembled component workflow and the long-term goal of evolving a whole planet have different scopes. [Check which combinations have actually run](CURRENT_STATE.md#current-delivery-and-acceptance).
+
+## When a computer has to decide
+
+Suppose a point lies very close to a plate boundary. A tiny numerical error can put it on the wrong side. When fast arithmetic establishes the side unambiguously, that answer can be used. Otherwise a more exact calculation may be needed. An exact tie can have its own physical ownership rule.
+
+There are three separate questions. Did the program solve the chosen equations closely enough? Do those equations approximate the intended physics well enough at this resolution? Do the results agree with independent observations or trusted reference problems? A yes to the first leaves the other two open.
+
+[Exact arithmetic](../shared/docs/exact.md) · [Validation](../tectonics/docs/W10_VALIDATION.md) · [Technical interpretation](SYSTEMS_REFERENCE.md#what-the-evidence-measures)
+
+## How the machine shares the work
+
+The main process can look ahead and give a group of upcoming calculations to a worker. While the worker is busy, the main process handles earlier requests. Sending tiny jobs can take longer than doing them locally. Sending too much at once can leave the main process waiting for one slow job or use too much memory. The scheduler uses time and size estimates and responds to the results it sees.
+
+A memory reservation is space the program sets aside in its budget. The operating system measures memory differently. Idle workers, result buffers and the main calculation can all need space at once. This helps explain why eight processor cores need not mean eight workers.
+
+[Execution and resources](SYSTEMS_REFERENCE.md#execution-and-resources) · [Machine limits](../shared/docs/machine.md)
+
+## What is saved
+
+| If you want to… | Keep or use… |
+| --- | --- |
+| Show someone what happened | The [interval summary](INTERVAL_RESULTS.md), together with the experiment settings and limitations |
+| Inspect a saved region visually | A compatible [desktop project](../desktop/README.md#inspect-a-saved-region) |
+| Recover interrupted work | The original [chain save and its dependencies](DIAGNOSTIC_RESTART.md), including the required earlier stores |
+| Run another interval | A completed, adopted chain and a compatible continuation configuration |
+| Reproduce a numerical claim | The exact method, inputs, version, runtime, reference, units and comparison conditions |
+
+A checkpoint is a place from which some work can be recovered. A summary is a report. Sharing a summary does not give its recipient the data needed to resume a simulation.
+
+## What a pass means
+
+A run can successfully produce and reopen a result while the scientific model still needs testing. A heat balance can close even if the wrong amount crossed two faces and the errors cancelled. Read the [result guide](INTERVAL_RESULTS.md) before using a total as evidence of accuracy.
+
+For each claim, ask which world or test case was used, which quantities were measured and what the run never exercised. The [current state](CURRENT_STATE.md) records those limits. The [technical companion](SYSTEMS_REFERENCE.md) connects the calculations to their equations, source and specialist references.
+
+## What else belongs to Atlas?
+
+The [module plan](MODULE_SCOPES.md) describes how geology, terrain, hydrology, climate, precipitation, oceans, soils, erosion, biomes and species ranges could connect to resources, hazards, populations, settlements, borders, land use and infrastructure. For example, a mountain range can affect winds and rainfall, which can influence rivers and erosion. A tectonic height map alone cannot predict any of those outcomes. See the [roadmap](ATLAS_ROADMAP.md) for the intended sequence and the [product contract](PRODUCT_AND_SCALE_CONTRACT.md) for what changes with resolution.

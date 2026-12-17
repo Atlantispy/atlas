@@ -45,6 +45,12 @@ A changed package on this route requires a diagnostic source profile, a reviewed
 | Pressure, trace, partition support and transport | Committed units allow the producer to resume within the calculation. Trace and partition support can commit in groups. An unfinished group can require further work. |
 | Enclosure and solution | A saved final trace and exact closure can supply the solution and closed graph. Their reuse follows the enclosure choice. |
 | Thermal mesh | Builds without an endpoint provider can restore the complete mesh. A compact restore counts when the mesh is usable. The qualification END provider has its own route. |
-| Heat | The [heat worker](../tectonics/src/atlas_tectonics/_private/integration/heat/forward_kernel.py#L299) tries a finished issue, then the LOW and HIGH pair, then the LOW-only or cold route. FINISH can reuse correction and, for a closed domain, the guard. A width of one is valid for fully restored heat when every advance has a pair or issue and no pool call ran. |
+| Heat | The [heat worker](../tectonics/src/atlas_tectonics/_private/integration/heat/forward_kernel.py#L341) tries a finished issue, then the LOW and HIGH predictor pair, then LOW alone. With none available, insulated and fixed-temperature cases use the [degree-two solver](SYSTEMS_REFERENCE.md#composed-spatial-solve). Nonzero prescribed outward power and restored predictors use the earlier calculation. On that route FINISH can reuse correction and, for a closed domain, the guard. |
+
+On a fresh degree-two solve the heat checkpoint is the first durable heat result.
+Stopping before it can mean repeating the solve even when preceding geometry is reusable.
+The direct route uses one worker. A fully restored predictor route can also report
+a width of one when every advance had a pair or issue and no pool call ran.
+Use the recorded route and restore counts to distinguish the two.
 
 Without a package change, `keep_query_leftovers` covers both queries and completed heat and defaults to true. A changed resume key or torn output can prevent reuse. Across a package change, [family choices](../tools/runs/chain_restart.py#L82) govern retention. Omitted completed-work families default to keep. Receipt fields in `run.json` distinguish write costs, available saves and successful restores. Check the [recorded recovery trials and open comparisons](CURRENT_STATE.md#current-delivery-and-acceptance) before attributing a timing or scientific result to a restart.

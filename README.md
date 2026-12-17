@@ -1,5 +1,7 @@
 # Atlas
 
+**Start reading** · [Atlas from the ground up](docs/ATLAS_GUIDE.md) follows one coast through the science in everyday language. The [systems reference](docs/SYSTEMS_REFERENCE.md) connects equations, algorithms, source and evidence.
+
 **A vibe-coded world generator for physically informed, internally consistent worldbuilding.**
 
 Atlas is intended to become a **world-agnostic generator**, developed primarily for the fictional world of the **Diadem**. The Diadem is its first major use case, not a required setting or a maximum extent: eventual scope may include **whole planets**. Its aim is to connect physical landscapes with their ecological and human systems, at resolutions selected for coverage, purpose and available resources. Current code still contains Diadem-specific dependencies; generalised or planetary generation is not claimed as implemented.

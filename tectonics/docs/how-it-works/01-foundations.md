@@ -49,10 +49,10 @@ time is published as it is. Recomputing `start+(end−start)` can miss the end b
 one rounding unit, which previously made W07, W08 and W09 refuse their own
 results for ordinary computed event times.
 
-[Coordinate](../../src/atlas_tectonics/coordinates.py),
+[Coordinate](../../src/atlas_tectonics/planet/coordinates.py),
 [rotation](../../src/atlas_tectonics/kinematics.py) and
-[time](../../src/atlas_tectonics/timebase.py) code produces transformed positions,
-velocities and timestamps. [Tests](../../tests/test_w01_coordinates.py) check
+[time](../../src/atlas_tectonics/planet/timebase.py) code produces transformed positions,
+velocities and timestamps. [Tests](../../tests/planet/test_w01_coordinates.py) check
 independent scalar formulae, poles, longitude seams, inverse transforms and moving
 frames. These establish conventions, not the accuracy of a planet's supplied data.
 The sphere is not an ellipsoid, and flattening local coordinates loses information.
@@ -159,16 +159,16 @@ affected. Routes that explicitly require a pure area or line cannot encounter
 this mixed-collection case. The general spherical overlay method can rechart
 mixed operands internally, however, so it can encounter the same refusal even
 without a separate caller request to move the collection.
-[These regression tests](../../tests/test_w01_geometry_corrections.py) check each
+[These regression tests](../../tests/planet/test_w01_geometry_corrections.py) check each
 refusal and that admitted collections keep their measures.
 
-[Geometry](../../src/atlas_tectonics/geometry.py),
-[spherical geometry](../../src/atlas_tectonics/spherical_geometry.py),
-[boundaries](../../src/atlas_tectonics/boundaries.py) and
-[atlas](../../src/atlas_tectonics/spherical_atlas.py) code supply ownership and
-adjacency queries. [Geometry tests](../../tests/test_w01_geometry.py),
-[boundary tests](../../tests/test_w01_boundaries.py) and
-[sphere tests](../../tests/test_w01_spherical_atlas.py) compare rational areas,
+[Geometry](../../src/atlas_tectonics/planet/geometry.py),
+[spherical geometry](../../src/atlas_tectonics/planet/spherical_geometry.py),
+[boundaries](../../src/atlas_tectonics/plates/boundaries.py) and
+[atlas](../../src/atlas_tectonics/planet/spherical_atlas.py) code supply ownership and
+adjacency queries. [Geometry tests](../../tests/planet/test_w01_geometry.py),
+[boundary tests](../../tests/plates/test_w01_boundaries.py) and
+[sphere tests](../../tests/planet/test_w01_spherical_atlas.py) compare rational areas,
 octants, known arc lengths, rotated copies and invalid joins. Ambiguous or
 ill-conditioned geometry can be refused. Fast point queries use GEOS's prepared
 search structures, which GEOS builds lazily and not thread-safely; Atlas keeps
@@ -237,13 +237,13 @@ is built, rather than accepted there and refused one step later, when the descri
 is completed into the initial state that sampling reads; temperatures are never
 extrapolated.
 
-See [partition code](../../src/atlas_tectonics/planetary_generation.py),
-[geological cases](../../src/atlas_tectonics/geological_case.py),
-[material library](../../src/atlas_tectonics/material_library.py) and its
-[property-level source register](../../src/atlas_tectonics/earth_material_data.py).
-[Partition](../../tests/test_w01_planetary_generation.py),
-[description](../../tests/test_w01_geological_description.py) and
-[material tests](../../tests/test_w01_material_library.py) check ownership,
+See [partition code](../../src/atlas_tectonics/planet/planetary_generation.py),
+[geological cases](../../src/atlas_tectonics/history/geological_case.py),
+[material library](../../src/atlas_tectonics/materials/material_library.py) and its
+[property-level source register](../../src/atlas_tectonics/materials/earth_material_data.py).
+[Partition](../../tests/planet/test_w01_planetary_generation.py),
+[description](../../tests/planet/test_w01_geological_description.py) and
+[material tests](../../tests/materials/test_w01_material_library.py) check ownership,
 layer/fraction consistency and units, rather than geological plausibility.
 [SciPy's spherical Voronoi explanation](https://docs.scipy.org/doc/scipy/reference/generated/scipy.spatial.SphericalVoronoi.html)
 provides algorithm context; [BurnMan's composite documentation](https://burnman.readthedocs.io/en/latest/materials_05_composite.html)
@@ -264,9 +264,9 @@ tables are integrated across their segments without extrapolation, and validity
 checks cover a fragment's temperature range rather than just a plausible average.
 Unknowns remain identified or cause a requested calculation to refuse.
 
-[Sampling code](../../src/atlas_tectonics/precursor_sampling.py), the
+[Sampling code](../../src/atlas_tectonics/crust/precursor_sampling.py), the
 [method](../W01_REGIONAL_WORKFLOW.md#initial-condition-sampling) and
-[tests](../../tests/test_w01_initial_sampling.py) cover analytical intersections,
+[tests](../../tests/planet/test_w01_initial_sampling.py) cover analytical intersections,
 refinement, mixed cells and preserved source descriptions. Constant-depth layers
 and declared body bands are supported; arbitrary three-dimensional interfaces are
 not. The shared conceptual basis for description and sampling is
@@ -283,14 +283,14 @@ translation along the section; supported spherical input requires relative rotat
 about its great-circle pole. Sideways or vertical flow cannot simply disappear
 because a two-dimensional drawing omits it.
 
-The [forcing adapter](../../src/atlas_tectonics/regional_forcing.py) checks the
+The [forcing adapter](../../src/atlas_tectonics/regional/forcing.py) checks the
 whole section for ownership and discontinuities, including narrow regions between
 grid faces. Distinct velocities meeting internally require a contact/flux law and
 are refused here. Motion is explicitly frozen at the starting instant for the
 submitted interval; this is not exact finite-time rotation of evolving boundaries.
 Inflow needs a supplied exterior composition.
 
-[Forcing tests](../../tests/test_w01_regional_forcing.py) exercise common motion,
+[Forcing tests](../../tests/regional/test_w01_regional_forcing.py) exercise common motion,
 rotated frames, hidden interfaces and incompatible flow. They establish faithful
 conversion of a supported prescription, not the discovery of plate speeds.
 [Method details](../W01_REGIONAL_WORKFLOW.md#prescribed-motion-to-regional-forcing) retain the units and restrictions; the
@@ -298,7 +298,7 @@ rotation basis is the pyGPlates reference above.
 
 ### Initialising and checking the connected regional workflow
 
-[The workflow](../../src/atlas_tectonics/regional_workflow.py) connects sampling,
+[The workflow](../../src/atlas_tectonics/regional/workflow.py) connects sampling,
 forcing and W02 transport. It divides each actual phase volume by the declared
 reference width and cell length to obtain an equivalent thickness in metres.
 Multiplying back recovers volume. On a sphere this quantity is not raw radial
@@ -307,8 +307,8 @@ layer thickness; only the documented hemisphere-wedge support is implemented.
 Initial thermal descriptions, material origins and dates survive transport, but
 they remain initial data until a thermal model evolves them. Restoring a saved
 workflow checks those bindings and the original forcing interval rather than
-inventing further motion. [Workflow tests](../../tests/test_w01_workflow.py) and
-[combined acceptance tests](../../tests/test_w01_acceptance.py) cover inventory
+inventing further motion. [Workflow tests](../../tests/integration/test_w01_workflow.py) and
+[combined acceptance tests](../../tests/integration/test_w01_acceptance.py) cover inventory
 closure, seam-crossing axial motion, refusal, reuse and restoration. The
 [recorded W01 assessment](../W01_REGIONAL_WORKFLOW.md#obtained-stage-7-and-8-evidence-22-september-2026) separates a
 supported technical workflow from incomplete whole-W01 geological realism.
@@ -326,7 +326,7 @@ evaluation time minus known formation time, in the named epoch; it is not an
 averaged field transported across mixed cells.
 
 Given nonnegative partial thicknesses, cell widths, face velocities and an interval,
-[material transport](../../src/atlas_tectonics/materials.py) records what crosses
+[material transport](../../src/atlas_tectonics/materials/materials.py) records what crosses
 each face. Neighbours use the same transfer with opposite signs. The default MUSCL
 method reconstructs limited linear profiles inside cells; its two-stage time update
 reduces smearing while preserving nonnegative amounts under the timestep restriction.
@@ -350,7 +350,7 @@ volume, plus reported rounding residual. Inventories are m² per unit transverse
 width, becoming m³ after multiplication by the declared width; this is not a
 variable-density mass solver.
 
-[Transport tests](../../tests/test_material_transport.py) use rational fluxes,
+[Transport tests](../../tests/integration/test_material_transport.py) use rational fluxes,
 translated pulses, sharp fronts and refinement. [Clawpack's conservation derivation](https://www.clawpack.org/riemann_book/html/Advection.html)
 and [Plewa and Müller's consistency requirement](https://arxiv.org/abs/astro-ph/9807241)
 provide method context. Atlas constrains reconstruction; it does not copy that
@@ -358,7 +358,7 @@ paper's scheme or renormalise completed inventories to conceal error.
 
 ### Regridding and moving cells
 
-Regridding changes how the same instant is represented. [Conservative remapping](../../src/atlas_tectonics/remapping.py)
+Regridding changes how the same instant is represented. [Conservative remapping](../../src/atlas_tectonics/planet/remapping.py)
 integrates each old reconstructed profile over its overlap with each new cell.
 The frame and physical domain must match: cropping away material is not a remap.
 Coarsening preserves amounts but can lose detail irreversibly.
@@ -369,7 +369,7 @@ the material, a stretching cell becomes thinner while retaining its volume.
 Moving a grid through stationary uniform material must not manufacture variation.
 Face crossings, unresolved motion and intervals containing unsplit events refuse.
 
-[Remap and moving-volume tests](../../tests/test_w02_completion.py) check affine
+[Remap and moving-volume tests](../../tests/integration/test_w02_completion.py) check affine
 profiles, constant totals across mixed cohorts, geometry conservation, relative
 inflow and reference/native agreement. The [W02 completion record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w02-completion-measurements.json)
 belongs to its recorded snapshot. [Fazio and LeVeque's moving-mesh work](https://www.math.ntnu.no/conservation/1998/020.html)
@@ -382,10 +382,10 @@ records a named source or destination. Removal cannot overdraw. Birth requires a
 formation time equal to the event time; transfer of existing rock retains its age.
 A “ridge” or “subduction” label alone creates neither a rate nor a reservoir.
 
-[Topology operations](../../src/atlas_tectonics/topology.py) split, merge or
+[Topology operations](../../src/atlas_tectonics/planet/topology.py) split, merge or
 reclassify plate/block ownership without changing material origin. Reclassifying
 a boundary records the inventory changing owner; physically moving it uses the
-moving-volume method. [Markers](../../src/atlas_tectonics/markers.py) retain labels
+moving-volume method. [Markers](../../src/atlas_tectonics/planet/markers.py) retain labels
 and accumulated stretch under a declared material map, but carry no mass and do
 not infer trajectories from arbitrary grid motion.
 
@@ -396,7 +396,7 @@ block from whose cells nothing left reports zero for that fraction, not the valu
 of a busier block; the largest block value is exactly the fraction the transport
 step was admitted under.
 
-The [integrated tests](../../tests/test_w02_completion.py) combine regrid, motion,
+The [integrated tests](../../tests/integration/test_w02_completion.py) combine regrid, motion,
 birth, split, merge and restoration, checking per-cohort balances and replay
 refusal. Their conservation basis is shared with the preceding W02 methods.
 General spherical transport, force-derived topology changes and complete burial
@@ -410,8 +410,8 @@ between moving cells on the sphere under supplied rotations is described in the
 
 Inputs supply cooling onset, plate thickness in metres, surface/base temperatures
 in K, diffusivity in m²/s and conductivity in W/(m K). The
-[half-space helper](../../src/atlas_tectonics/thermal.py) represents cooling into
-an unbounded hot interior. [Finite-plate cooling](../../src/atlas_tectonics/plate_cooling.py)
+[half-space helper](../../src/atlas_tectonics/thermal/thermal.py) represents cooling into
+an unbounded hot interior. [Finite-plate cooling](../../src/atlas_tectonics/plates/cooling.py)
 instead retains a prescribed hot base: young behaviour approaches the half-space
 limit; old behaviour approaches a steady profile.
 
@@ -422,7 +422,7 @@ at the surface and base in J/m². Basal heat may be negative because the hot
 reservoir supplies energy. No finite instantaneous surface flux is invented at
 the discontinuous age-zero state.
 
-[Cooling tests](../../tests/test_w03_plate_cooling.py) compare independent series,
+[Cooling tests](../../tests/plates/test_w03_plate_cooling.py) compare independent series,
 quadrature, finite-volume conduction and heat balance. [Recorded evidence](../W03_THERMAL_COLUMNS.md#obtained-evidence-22-september-2026)
 supports the stated implementation snapshot. [Parsons and Sclater (1977)](https://topex.ucsd.edu/geodynamics/parsons_sclater77.pdf)
 is the primary cooling-model basis. The present column model excludes variable
@@ -432,7 +432,7 @@ its supplied parameters are not automatically Earth calibration.
 ### Turning cooling into a support diagnostic
 
 Cooling increases density under the selected linear thermal-expansion law. The
-[support helper](../../src/atlas_tectonics/thermal_support.py) integrates the
+[support helper](../../src/atlas_tectonics/thermal/thermal_support.py) integrates the
 current/reference density difference through a column, giving a buoyancy-sheet
 anomaly in kg/m². Multiplication by gravity gives downward pressure in Pa;
 division by the compensation-minus-fill density gives local downward displacement
@@ -443,7 +443,7 @@ fixed. It is not newly created mass. Displacement is total from the named refere
 not another increment to add on every call. An ownership policy prevents this
 managed route from applying thermal support both locally and through flexure.
 
-[Tests](../../tests/test_w03_thermal_support.py) check signs, dimensions, unchanged
+[Tests](../../tests/thermal/test_w03_thermal_support.py) check signs, dimensions, unchanged
 fields, gravity cancellation in local support and independent thermal integrals.
 [Evidence](../W03_THERMAL_SUPPORT.md#obtained-evidence-22-september-2026) retains its snapshot scope.
 The basis combines Parsons and Sclater with [ASPECT's Boussinesq explanation](https://aspect-documentation.readthedocs.io/en/v3.0.0/user/methods/approximate-equations/ba.html).
@@ -458,15 +458,15 @@ in Pa and maximum previous loading. Atlas uses a supplied shifted-log stress law
 with separate compression and rebound slopes. Unloading retains the maximum-load
 memory, so it need not restore the original pore space.
 
-[Compaction](../../src/atlas_tectonics/compaction.py) and
-[column geometry](../../src/atlas_tectonics/compaction_columns.py) return thickness,
+[Compaction](../../src/atlas_tectonics/mechanics/compaction.py) and
+[column geometry](../../src/atlas_tectonics/mechanics/compaction_columns.py) return thickness,
 porosity and fluid exchanges. Changing area changes thickness and self-weight
 stress without changing grain volume. Expelled fluid enters a named reservoir;
 rebound needs sufficient pooled fluid supply. One midpoint stress represents each
 parcel, so thick parcels require refinement.
 
-[Law tests](../../tests/test_w03_compaction_law.py) and
-[column tests](../../tests/test_w03_compaction_columns.py) check load–unload cycles,
+[Law tests](../../tests/mechanics/test_w03_compaction_law.py) and
+[column tests](../../tests/mechanics/test_w03_compaction_columns.py) check load–unload cycles,
 grain conservation, area changes, finite water stock and convergence towards an
 independent continuous solution. [Recorded evidence](../W03_COMPACTION.md#obtained-evidence-22-september-2026)
 is snapshot-specific. [Fowler and Yang (2002)](https://people.maths.ox.ac.uk/fowler/papers/2002.1.pdf)
@@ -476,7 +476,7 @@ neither drainage time nor trapped excess pressure.
 
 ### Assembling thermal and material histories
 
-[The W03 workflow](../../src/atlas_tectonics/w03_workflow.py) accepts a genuine
+[The W03 workflow](../../src/atlas_tectonics/integration/workflows/drained_column_workflow.py) accepts a genuine
 W01/W02 root with stationary planar support and an explicitly ordered sediment
 column. It verifies each cell's grain/pore inventory and reconciles the initial
 thermal description with the chosen cooling model on the declared depth cells.
@@ -507,7 +507,7 @@ with all 29 physical-input comparisons unchanged and no other or signature
 failure. This is selected local qualification, not general workflow or
 scientific acceptance.
 
-[Workflow checks](../../tests/test_w03_workflow.py) challenge independent accounts,
+[Workflow checks](../../tests/integration/test_w03_workflow.py) challenge independent accounts,
 incompatible thermal/source inputs, insufficient water, unloading history and
 restored continuation. The [recorded assessment](../W03_WORKFLOW.md#obtained-evidence-22-september-2026)
 applies to stationary columns, not a general evolving basin. Its research basis
@@ -518,7 +518,7 @@ new constitutive law.
 
 ### Inventory, replacement and thermal loads
 
-The [load kernel](../../src/atlas_tectonics/column_loads.py) compares current and
+The [load kernel](../../src/atlas_tectonics/mechanics/column_loads.py) compares current and
 reference volumes on the same finite support. Each disjoint rock, grain, pore-water
 or reservoir-water phase has an explicit density. Unoccupied volume contains the
 declared replacement material. The mass difference per area, multiplied by gravity,
@@ -532,7 +532,7 @@ current-minus-reference subtraction. This keeps the reference and current thickn
 If expelled pore water is replaced by identical water, their weight changes cancel.
 Replacement by air unloads the column. Optional thermal pressure uses fixed coverage
 and actual volume-mean temperatures; the buoyancy anomaly remains separate from
-conserved mass. [Load tests](../../tests/test_w04_column_loads.py) check these
+conserved mass. [Load tests](../../tests/mechanics/test_w04_column_loads.py) check these
 cancellations, density changes, units and overfill refusals; [evidence](../W04_COLUMN_LOADS.md#obtained-evidence-22-september-2026)
 records the snapshot. The shared research basis for all W04 subsections is
 [Wickert's gFlex paper](https://gmd.copernicus.org/articles/9/997/2016/), especially
@@ -546,21 +546,21 @@ effective elastic thickness in metres and Poisson's ratio. Together the elastic
 inputs determine rigidity in N m. Greater elastic thickness strongly increases
 bending resistance; it is not interchangeable with crustal or thermal thickness.
 
-[Periodic flexure](../../src/atlas_tectonics/flexure.py) solves bending plus local
+[Periodic flexure](../../src/atlas_tectonics/mechanics/flexure.py) solves bending plus local
 restoring support on a repeating one-dimensional domain. An FFT separates the
 discrete equation into independently solvable wave components. It solves the
 centred-difference biharmonic operator, not the continuous spectral equation.
 The whole coupled domain is required; separate spatial tiles would change the
 answer. Output is downward displacement in metres.
 
-[Periodic workflow tests](../../tests/test_w04_workflow.py) check independently
+[Periodic workflow tests](../../tests/integration/test_w04_workflow.py) check independently
 constructed discrete operators, sinusoidal loads, refinement and superposition.
 [Recorded workflow evidence](../W04_COLUMN_LOADS.md#obtained-workflow-and-combined-evidence-22-september-2026) does not make a
 regional crop physically periodic. Repetition must be an explicit assumption.
 
 ### Continuing plates and physical ends
 
-An output-window edge need not be a plate edge. [Finite-region flexure](../../src/atlas_tectonics/finite_flexure.py)
+An output-window edge need not be a plate edge. [Finite-region flexure](../../src/atlas_tectonics/mechanics/finite_flexure.py)
 offers a continuing uniform plate with explicit surrounding loads, or actual
 free/clamped ends. A clamp fixes displacement and slope; a free end carries no
 end moment or shear. A coastline alone supplies neither condition.
@@ -571,7 +571,7 @@ constant far-field loads are supplied explicitly. Bounds on omitted exterior
 pressure produce conditional uncertainty bounds on displacement and derivatives.
 Physical ends instead add a homogeneous correction satisfying the endpoint rules.
 
-[Tests](../../tests/test_w04_finite_region.py) compare independent quadrature,
+[Tests](../../tests/mechanics/test_w04_finite_region.py) compare independent quadrature,
 analytical controls, source subdivision, endpoint conditions and exterior changes.
 [Evidence](../W04_COLUMN_LOADS.md#finite-region-evidence) is tied to the recorded method.
 Uniform-route validity samples centres and faces; it does not certify every
@@ -580,7 +580,7 @@ the transverse direction, not a finite-width two-dimensional plate.
 
 ### Spatially variable and time-changing rigidity
 
-[Variable flexure](../../src/atlas_tectonics/variable_flexure.py) solves
+[Variable flexure](../../src/atlas_tectonics/mechanics/variable_flexure.py) solves
 `(D(x) w''(x))'' + K w = q`. Differentiating bending moment is essential at a
 stiffness jump; multiplying a uniform stencil by local rigidity gives a different
 equation. Cubic Hermite finite elements join displacement and slope continuously
@@ -598,20 +598,20 @@ solution. Continuing variable-rigidity cases
 currently require exact declared exterior loads; the uniform uncertainty bound
 cannot be borrowed.
 
-The separate [evolving adapter](../../src/atlas_tectonics/evolving_flexure.py)
+The separate [evolving adapter](../../src/atlas_tectonics/mechanics/evolving_flexure.py)
 also accepts prescribed rigidity at different times. It requires an absolute
 reference load and subtracts two equilibria: current load/current rigidity minus
 reference load/reference rigidity. Unchanged load can therefore produce movement
 when stiffness changes. It does not derive stiffness evolution or viscoelasticity.
-[Variable](../../tests/test_w04_variable_flexure.py) and
-[evolving tests](../../tests/test_evolving_flexure.py) check two-material analytical
+[Variable](../../tests/mechanics/test_w04_variable_flexure.py) and
+[evolving tests](../../tests/mechanics/test_evolving_flexure.py) check two-material analytical
 solutions, refinement and unchanged-load/changing-rigidity controls. See the
 [variable evidence](../W04_COLUMN_LOADS.md#variable-rigidity-evidence) and
 [evolving method/check record](../EVOLVING_MECHANICS.md).
 
 ### Connected support, outputs and acceptance limits
 
-[W04 assembly](../../src/atlas_tectonics/w04_workflow.py) obtains actual W03 grain,
+[W04 assembly](../../src/atlas_tectonics/integration/workflows/prescribed_support_workflow.py) obtains actual W03 grain,
 pore and thermal state, plus explicit placement of its finite reservoir water and
 additional pressure. Reservoir placement must account for the full stock; it is
 not inferred from where water left the sediment. Effective compaction stress and
@@ -623,7 +623,7 @@ deflection, and upward-positive sediment/water-top changes. A water-top change i
 unknown when either compared cell is dry. None of these alone supplies absolute
 elevation, sea level or shoreline feedback.
 
-[Combined tests](../../tests/test_w04_acceptance.py) exercise uniform/variable
+[Combined tests](../../tests/integration/test_w04_acceptance.py) exercise uniform/variable
 rigidity with periodic, continuing and free/clamped boundaries, independent load
 accounts, reference shifts, restored continuation and reuse. The
 [recorded W04 acceptance](../W04_COLUMN_LOADS.md#obtained-workflow-and-combined-evidence-22-september-2026) is explicitly for the

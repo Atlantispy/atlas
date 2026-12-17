@@ -394,7 +394,7 @@ files, 15 files (19,382,272 bytes) per SciPy context and 18 files
 The cache is now unbounded. Its keys are the fixed paths of the runtime record
 (about 20), so it does not grow with use, and a repeated record or a second
 context of the same backend hashes no file
-([`LoadedBinaryReuseTests`](../tests/test_runtime_portability.py)). The record's
+([`LoadedBinaryReuseTests`](https://github.com/Atlantispy/atlas/blob/434ef6c7cae9aae86ed2d1a47fffe8d09a800f0c/tectonics/tests/test_runtime_portability.py#L129)). The record's
 content is unchanged; only the repeated reading is removed. One behaviour changes
 with it: a binary replaced on disk while the process runs is no longer noticed by
 a later SciPy or Numba context, as the assumption above already said. Before the

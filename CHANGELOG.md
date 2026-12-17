@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev348 - 2026-12-17
+
+### Documentation
+
+- Add a plain English guide that follows a hypothetical coast from an initial map to a saved result.
+- Add a systems reference linking physical quantities and equations to the calculations that use them.
+- Clarify the tectonics chapters, diagnostic restart instructions and interpretation of interval results.
+
 ## 0.1.0.dev347 - 2026-12-17
 
 ### Tectonics

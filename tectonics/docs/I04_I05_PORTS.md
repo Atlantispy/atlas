@@ -21,7 +21,7 @@ coupled checks together rather than repeatedly designing adapters". This page is
 ## 1. Rules common to every port value
 
 **One header.** Every value carries a `Header`
-([`integration_ports.py`](../src/atlas_tectonics/integration_ports.py)) with these fields:
+([`integration_ports.py`](../src/atlas_tectonics/integration/ports.py)) with these fields:
 
 | Field | Meaning |
 | --- | --- |

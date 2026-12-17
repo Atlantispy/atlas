@@ -407,9 +407,9 @@ equations and numerical policy. Give each physical quantity and account exactly
 one producer/owner. Preserve identified native payloads rather than flattening
 material, thermal and mechanical history into untyped arrays.
 
-Reuse [material histories](../src/atlas_tectonics/materials.py),
-[dated histories](../src/atlas_tectonics/tectonic_history.py) and compatible finite
-[inventory accounts](../src/atlas_tectonics/w08_inventory.py). Declare reference
+Reuse [material histories](../src/atlas_tectonics/materials/materials.py),
+[dated histories](../src/atlas_tectonics/history/tectonic_history.py) and compatible finite
+[inventory accounts](../src/atlas_tectonics/history/finite_stock_inventory.py). Declare reference
 mass versus current volume, thermal reference and signed enthalpy explicitly.
 The initial adapter must name its supported fields; absent elasticity, melt,
 global geometry or other state stays unsupported/unknown, never fabricated zero.
@@ -420,7 +420,7 @@ inputs/history; wrong time, units, support, reference or ownership is rejected.
 
 #### I02.2 — Turn the existing coupled solver into a continuable core
 
-Refactor [finite-strain evolution](../tools/check_i01_finite_strain.py) into
+Refactor [finite-strain evolution](../tools/check/check_i01_finite_strain.py) into
 initialisation, incremental advancement and result construction, retaining its
 existing `evolve` entry point as a compatibility wrapper over the same equations.
 Give the reusable kernel a package-owned implementation; do not make production
@@ -439,7 +439,7 @@ including histories and accounts, not only the final displayed temperature.
 
 #### I02.3 — Commit physical state and exchanges together
 
-Reuse the native [ArrayStore](../src/atlas_tectonics/storage.py), its immutable
+Reuse the native [ArrayStore](../src/atlas_tectonics/codecs/storage.py), its immutable
 chunks, references, incremental writes and transactional publication. Add only
 the missing accepted-state/transfer coordination. Each proposal names its parent,
 interval, producer, transfer identity, donor, receiver, quantities and basis.
@@ -494,7 +494,7 @@ incompatibility refuses continuation without silently rebinding an old result.
 
 Rebuild disposable prepared operators/factors from pinned inputs rather than
 serialising opaque solver objects or replaying from time zero. Provide an
-engine-owned restoration path for [finite admission](../tools/check_i01_finite_admission.py)
+engine-owned restoration path for [finite admission](../tools/check/check_i01_finite_admission.py)
 that validates restored state and issues its corresponding admission context;
 caller-supplied fingerprints alone must not authorise continuation. Scientific
 counters survive reopening; operational timing records remain separate from
@@ -514,7 +514,7 @@ partial, cancelled and refused outcomes. Inspecting a checkpoint must not restar
 physics or require loading every historical array.
 
 Reuse compatible lifecycle and publication seams from existing project/job
-tools and [W12 assembly](../src/atlas_tectonics/assembly.py); do not retarget an old
+tools and [W12 assembly](../src/atlas_tectonics/mechanics/assembly.py); do not retarget an old
 scientific producer or pretend this case is a generated planet. Keep UI work
 with its owner. I10 still owns the full world-project/UI/downstream delivery path.
 
@@ -629,7 +629,7 @@ immutable history. No copied full history per cell, cosmetic fault fairing,
 area/mass repair, invented event law or discarded sideways motion. The original
 finish gate below still applies to the joined geometry route.
 
-**Depends on:** I02. **Reuse:** [spherical atlas](../src/atlas_tectonics/spherical_atlas.py),
+**Depends on:** I02. **Reuse:** [spherical atlas](../src/atlas_tectonics/planet/spherical_atlas.py),
 rotation primitives, W01 sampling and W02 conservative principles. Add moving
 shared boundaries/junctions, material ownership and finite rotations; define and
 implement the necessary spherical transfers rather than renaming `PlateTopology1D`.
@@ -926,7 +926,7 @@ heterogeneous W06→W07 transfer and connect W08 to actual global boundary segme
 Reuse separate heterogeneous thermal/strength/surface solvers where compatible;
 the constant-viscosity homogeneous demonstration is not the universal backend.
 
-Build on the explicit contexts in [evolving_mechanics.py](../src/atlas_tectonics/evolving_mechanics.py):
+Build on the explicit contexts in [evolving_mechanics.py](../src/atlas_tectonics/mechanics/evolving_mechanics.py):
 current layer/parcel geometry and material amounts, heat and property reconstruction,
 viscosity at centre/shear sites, forces on staggered faces, all velocity/traction
 boundary components and a physical pressure reference. Moving surfaces also need
@@ -1133,9 +1133,9 @@ that route and its isolation rather than assuming an unrelated packager is in us
    view changes. No whole-I10 completion before the real UI/consumer joins pass.
 
 **Depends on:** I02 interface contracts and I09 for full scientific delivery.
-Reuse [assembly.py](../src/atlas_tectonics/assembly.py),
-[workflow_ports.py](../src/atlas_tectonics/workflow_ports.py),
-[w12_graph.py](../tools/w12_graph.py), New World session/project/job/bundle tools
+Reuse [assembly.py](../src/atlas_tectonics/mechanics/assembly.py),
+[workflow_ports.py](../src/atlas_tectonics/integration/workflows/workflow_ports.py),
+[w12_graph.py](../tools/run/w12_graph.py), New World session/project/job/bundle tools
 and the native readers. Register a new versioned physical producer; do not silently
 retarget an old R31 operation or insert a fixed W12 fixture as the generated world.
 

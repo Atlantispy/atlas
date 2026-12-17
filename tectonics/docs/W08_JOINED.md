@@ -299,7 +299,7 @@ refuse it at every temperature. The paid conversion `melt_source_fraction`
 requires a source the inversion calls solid and a product it calls liquid; with
 no latent cost to pay, the inversion calls such a node neither (`single_phase`).
 The I01 delivery separation (`extract_liquid` in
-[`check_i01_delivery.py`](../tools/check_i01_delivery.py), method in
+[`check_i01_delivery.py`](../tools/check/check_i01_delivery.py), method in
 [I01_DELIVERY.md](I01_DELIVERY.md)) refuses it on the ground that a zero-latent
 law does not establish liquid availability. Under a zero-latent law a melt
 source can therefore be declared and transferred, but it can be neither produced

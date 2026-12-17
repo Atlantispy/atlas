@@ -12,7 +12,7 @@ connected world. [Current state](../../docs/CURRENT_STATE.md) owns progress.
 
 ## 1. What this step provides
 
-[`integration_state.py`](../src/atlas_tectonics/integration_state.py) holds one
+[`integration_state.py`](../src/atlas_tectonics/integration/state.py) holds one
 immutable, bounded, versioned **common-state envelope** for the declared initial
 state of the first I02 route: the layered constant-drive
 [finite-strain column](I01_FINITE_STRAIN.md). In that closed strip, temperature
@@ -46,7 +46,7 @@ status and whether this instance carries it.
 | Thermal reference | Pinned thermal inputs and fingerprint, steady geotherm, capacity `C0`, radiogenic source, thermal density, boundary temperatures, departure basis | Thermal preparation |
 | Closure, parameters, policy | The six representation texts, production solver configuration, weakening law, drive, heat fractions, the numerical policy verbatim, stretch/temperature window and 5 K step guard | `ColumnSettings` |
 | Column history | Stretch, thermal clock, displacement, log-strain path and quadrature, initial and current departure `theta`, initial and current raw plastic history `kappa`, 14 accounts, counters, extrema, per-point yield counts | `ColumnState` |
-| Native payloads | W02 [`MaterialState`](../src/atlas_tectonics/materials.py) cohorts (required); W08 [`W08Inventory`](../src/atlas_tectonics/w08_inventory.py) exterior stocks (optional) | Their native owners |
+| Native payloads | W02 [`MaterialState`](../src/atlas_tectonics/materials/materials.py) cohorts (required); W08 [`W08Inventory`](../src/atlas_tectonics/history/finite_stock_inventory.py) exterior stocks (optional) | Their native owners |
 | Unknown here | Elastic stress, melt fraction, absolute elevation, global position, lateral structure, external loads | Later stages named in the catalogue |
 
 Scientific identity covers only these contents. Wall-clock time, host names and
@@ -125,7 +125,7 @@ support is not empirical truth.
 ## 5. Ownership, units and bases
 
 Units follow the spelling of the existing export ports in
-[`workflow_ports.py`](../src/atlas_tectonics/workflow_ports.py). Strip extensive
+[`workflow_ports.py`](../src/atlas_tectonics/integration/workflows/workflow_ports.py). Strip extensive
 quantities are per metre of strike: accounts in J/m, reference mass in kg/m and
 volume in m². W08 stocks are whole kilograms and joules, so they cannot be added to
 strip quantities without a declared strike length.
@@ -215,12 +215,12 @@ tolerance, type, refusal or deadline check. In dependency order:
 
 | Package module | Owns |
 | --- | --- |
-| [`_integration_column`](../src/atlas_tectonics/_integration_column.py) | Creep laws, regularised friction, the scalar local solve and the prepared depth quadrature |
-| [`_integration_weakening`](../src/atlas_tectonics/_integration_weakening.py) | The fingerprinted column preparation, the weakening law on raw plastic history and the vectorised stress/force response |
-| [`_integration_heat`](../src/atlas_tectonics/_integration_heat.py) | The thermal support on the Gauss control volumes, exact modal (ETD2) conduction, the Arrhenius rebuild and once-only heat deposition |
-| [`_integration_motion`](../src/atlas_tectonics/_integration_motion.py) | The drive and the force balance against disjoint drag and column resistance |
-| [`_integration_thermomechanical`](../src/atlas_tectonics/_integration_thermomechanical.py) | One force-balanced stage with its heat taken from that same solved state |
-| [`integration_evolution`](../src/atlas_tectonics/integration_evolution.py) | The finite-strain core and its `evolve` wrapper (split in I02.2b, below): current geometry from the original reference, the thermal clock and its single reused eigensystem, stage weights, refusals and the endpoint re-solved before commit |
+| [`_integration_column`](../src/atlas_tectonics/integration/_column.py) | Creep laws, regularised friction, the scalar local solve and the prepared depth quadrature |
+| [`_integration_weakening`](../src/atlas_tectonics/integration/_weakening.py) | The fingerprinted column preparation, the weakening law on raw plastic history and the vectorised stress/force response |
+| [`_integration_heat`](../src/atlas_tectonics/integration/heat/_heat.py) | The thermal support on the Gauss control volumes, exact modal (ETD2) conduction, the Arrhenius rebuild and once-only heat deposition |
+| [`_integration_motion`](../src/atlas_tectonics/integration/_motion.py) | The drive and the force balance against disjoint drag and column resistance |
+| [`_integration_thermomechanical`](../src/atlas_tectonics/integration/_thermomechanical.py) | One force-balanced stage with its heat taken from that same solved state |
+| [`integration_evolution`](../src/atlas_tectonics/integration/evolution.py) | The finite-strain core and its `evolve` wrapper (split in I02.2b, below): current geometry from the original reference, the thermal clock and its single reused eigensystem, stage weights, refusals and the endpoint re-solved before commit |
 
 The package modules import only the standard library, NumPy, SciPy and each other:
 no campaign tool, `sys.path` edit, dynamic loading or copied code. The I01 tools
@@ -238,7 +238,7 @@ recorded tool bytes no longer match, so their drift checks now report them as st
 rather than current. Adding six package modules again changes the package source
 membership and execution identity. New evidence, if needed, follows review.
 
-Focused checks in [`test_i02_evolution.py`](../tests/test_i02_evolution.py) cover a
+Focused checks in [`test_i02_evolution.py`](../tests/integration/test_i02_evolution.py) cover a
 package-only process that prepares and evolves the real layered column with no tool
 importable, exact object identity between tools and package, the absence of a second
 implementation in the tools, strict type checks, extension, compression and rest,
@@ -257,8 +257,8 @@ not completion of the continuable workflow or a new speedup.
 **I02.2b: one continuable core, connected to this envelope (reviewed, including the
 prepared-runner ownership correction).** The same implementation is now split around one
 immutable prepared `Runner` in
-[`integration_evolution`](../src/atlas_tectonics/integration_evolution.py), and
-`Continuation` in [`integration_state`](../src/atlas_tectonics/integration_state.py)
+[`integration_evolution`](../src/atlas_tectonics/integration/evolution.py), and
+`Continuation` in [`integration_state`](../src/atlas_tectonics/integration/state.py)
 connects it to this envelope. In execution order:
 
 1. **Prepare once.** `Continuation(state)` verifies the state (below), rebuilds the
@@ -443,7 +443,7 @@ campaign, timing or speedup is claimed.
 
 ## 10. Checks and remaining work
 
-Focused checks, [`test_i02_common_state.py`](../tests/test_i02_common_state.py), use
+Focused checks, [`test_i02_common_state.py`](../tests/integration/test_i02_common_state.py), use
 order-8 layered and order-4 homogeneous fixtures and run no evolution:
 
 ```text

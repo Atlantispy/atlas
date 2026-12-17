@@ -8,7 +8,7 @@ reorganisation acceptance.
 
 ## Producer and declared case
 
-The [control](../tools/check_i01_junction_feasibility.py) calls the actual
+The [control](../tools/check/check_i01_junction_feasibility.py) calls the actual
 `PreparedRegionalStokes3D` and `PreparedPlateBoundary3D` implementations. The
 [fixed synthetic case](../cases/i01_junction_feasibility_v1.json) is a 2 m cube
 with 2 by 2 by 2 Q2/Q1 elements. Two plates own its lower and upper velocity

@@ -32,6 +32,8 @@ A physical residual can coexist with a zero accounted residual because the accou
 
 ### Why a closed balance can still hide a flux error
 
+Suppose the correct outward transfers through two faces are 10 J and 4 J. A calculation that gives 12 J and 2 J loses the same 14 J from the cell. Each neighbour receives an error of 2 J in opposite directions. The total alone cannot distinguish those solutions.
+
 If two opposite faces carry equal and opposite errors, the cell can finish at the right temperature while both transfers are wrong. In the unfitted sheared-cube case at 1/64 second, the root mean square flux error stayed at 0.14144 W/m² on both the 8-cell and 64-cell grids. At the interval solver’s residual target, every stored cell temperature matched the affine reference on both grids. Compare temperature and face flux separately.
 
-Seven of the nine [manufactured cases](../tectonics/docs/how-it-works/06-physical-integration.md#measure-delivered-heat-on-small-grids) missed at least one target. The independent comparison for real intervals remains open.
+These results belong to the earlier operator. Seven of its nine [manufactured cases](../tectonics/docs/how-it-works/06-physical-integration.md#measure-delivered-heat-on-small-grids) missed at least one target. For the [degree-two HHO route](SYSTEMS_REFERENCE.md#composed-spatial-solve), distinguish the raw solve from the corrected transfers and temperatures actually issued. The old failure count cannot score this route. The independent comparison for real intervals remains open.

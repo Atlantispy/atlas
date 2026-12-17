@@ -17,7 +17,7 @@ heterogeneous and thermal mechanics; moving-surface work remains separate.
 
 ## Equations and boundary implementation
 
-The [numerical core](../src/atlas_tectonics/regional_stokes.py) uses constant
+The [numerical core](../src/atlas_tectonics/regional/stokes.py) uses constant
 positive Newtonian viscosity in a two-dimensional rectangular, incompressible,
 plane-strain Stokes model. Coordinates are x-right and z-up from the box bottom;
 positive pressure is compressive. It keeps the full symmetric-stress weak form,
@@ -78,7 +78,7 @@ continuum traction distribution.
 
 ## Public SI interface and source binding
 
-The public [execution wrapper](../src/atlas_tectonics/regional_execution.py)
+The public [execution wrapper](../src/atlas_tectonics/regional/execution.py)
 exports `PreparedRegionalStokes2D`, `RegionalMechanicsScales`,
 `RegionalReferencePressure` and `RegionalMechanicalSnapshot`.
 
@@ -173,7 +173,7 @@ not a concealed production path. Old closed-wall Stokes solvers remain untouched
 
 ## Independent reference and acceptance
 
-The [Q2/P1-discontinuous reference](../tools/w07_fe_reference.py) is an independent
+The [Q2/P1-discontinuous reference](../tools/check/w07_fe_reference.py) is an independent
 small finite-element implementation, not an Atlas production backend. Its
 quadrature, full strain energy, pressure space, lifts and traction loads do not
 use the MAC matrix. It reports full fields at arbitrary independent quadrature
@@ -182,7 +182,7 @@ approximation error remain distinct. It refuses unresolved rigid modes and
 oversized direct systems. Its 8×8-element reference allowance is 41,792,064 bytes;
 16×16 is refused under the 128 MiB limit.
 
-The [bounded runner](../tools/check_w07_mechanics.py) compares MAC 4/8/16 with
+The [bounded runner](../tools/check/check_w07_mechanics.py) compares MAC 4/8/16 with
 FE 2/4/8 on common physical quadrature and records error, unknown counts and elapsed
 time. Different raw grid sizes alone are not a speedup comparison. The independent
 analytic oracle defines the loads; neither discrete solver manufactures its own

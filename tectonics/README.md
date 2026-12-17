@@ -1,5 +1,7 @@
 # Atlas tectonics package
 
+[A coast through time](../docs/ATLAS_GUIDE.md) introduces the science. The [systems reference](../docs/SYSTEMS_REFERENCE.md) follows the numerical methods and execution routes.
+
 This isolated package supplies scientific components,
 explicitly bounded connected workflows, command tools and source-bound evidence.
 The former shared generator is [archived](../docs/RETIRED.md). Static spherical geometry, regional evolution and a physically

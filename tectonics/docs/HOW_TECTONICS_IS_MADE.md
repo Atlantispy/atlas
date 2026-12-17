@@ -1,5 +1,7 @@
 # How Atlas tectonics is made
 
+New to geology? Start with [one coast and three possible futures](../../docs/ATLAS_GUIDE.md#three-futures-for-a-coast). For units, solver choices, data ownership and failure cases, use the [systems reference](../../docs/SYSTEMS_REFERENCE.md).
+
 This is the reader's guide to the implemented tectonics machinery: what each
 process does, what it consumes and produces, which research supports it, and how
 we check the result. It assumes curiosity, not specialist geophysics training.

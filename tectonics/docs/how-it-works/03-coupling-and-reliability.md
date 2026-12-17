@@ -20,7 +20,7 @@ implementation documents' “next step” or “current” labels.
 
 Water needs connected routes, physical storage and explicit supply. Given bed
 heights, cell areas, connections, distances and outlets,
-[drainage preparation](../../src/atlas_tectonics/w09_drainage.py) selects each
+[drainage preparation](../../src/atlas_tectonics/surface/drainage.py) selects each
 cell's steepest downhill receiver. Flat ground receives a deterministic, acyclic
 route. Depressions retain their pits, connecting saddles and possible escape
 levels. A routing calculation must not turn a real basin into solid ground or
@@ -36,7 +36,7 @@ third-party simulators executed underneath Atlas.
 Outputs include receivers and basin/saddle geometry. Supplied effective runoff
 then accumulates downstream as discharge, stopping at pits and declared outlets.
 This instantaneous network calculation does not model channel storage or a flood
-wave. [Drainage tests](../../tests/test_w09_drainage.py) check flats, closed pits,
+wave. [Drainage tests](../../tests/surface/test_w09_drainage.py) check flats, closed pits,
 alternative saddles, invalid geometry and changed beds; the
 [water receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w09-water.json) records the frozen water controls.
 Those establish routing and accounting on the selected supports, not a calibrated
@@ -44,7 +44,7 @@ catchment or a rainfall model.
 
 ### Fill, spill, merge and drain real lakes
 
-[PreparedWater](../../src/atlas_tectonics/w09_water.py) takes that geometry,
+[PreparedWater](../../src/atlas_tectonics/surface/water.py) takes that geometry,
 initial water, duration and supplied runoff, precipitation, evaporation and
 infiltration. A lake stores cubic metres. Its level is the height at which the
 sum of each submerged cell's area times water depth equals that volume. More
@@ -61,7 +61,7 @@ water immediately: it is a reduced outlet law, not calibrated weir hydraulics.
 Outputs retain surface and subsurface water, supplied volume and atmospheric and
 boundary exports. Bed changes can relocate water conservatively on unchanged
 indexed cells and areas; arbitrary moving-grid overlap is still unsupported.
-[Water tests](../../tests/test_w09_water.py) include two simultaneous shoreline
+[Water tests](../../tests/surface/test_w09_water.py) include two simultaneous shoreline
 contacts, nested splitting, finite losses and exact checkpoint continuation.
 The recorded four controls contain 41 numerical/account observations. Matching
 totals alone was insufficient: the simultaneous-contact regression also checks
@@ -70,7 +70,7 @@ states the 256-node, 2,048-connector and 256-cumulative-subinterval limits.
 
 ### Incise finite rock beneath protective sediment
 
-[PreparedErosion](../../src/atlas_tectonics/w09_erosion.py) consumes a fixed
+[PreparedErosion](../../src/atlas_tectonics/surface/erosion.py) consumes a fixed
 single-receiver network, physical slopes, supplied discharge, an inundation mask,
 finite rock layers and mobile alluvium. Its
 [SPACE-family basis](https://gmd.copernicus.org/articles/10/4577/2017/) separates
@@ -91,7 +91,7 @@ Dry or inundated cells do not incise through this operator.
 The outputs are changed finite stocks and tagged releases carrying density,
 origin, formation time and signed enthalpy relative to its declared reference.
 A release has not yet travelled to the sea. The
-[river tests](../../tests/test_w09_erosion.py) check changing cover, updated
+[river tests](../../tests/surface/test_w09_erosion.py) check changing cover, updated
 receiver heights, material interfaces, tiny releases and restart without paying
 the same transfer twice. [Recorded controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w09-erosion.json)
 compare the discrete implicit answer and temporal refinement against independent
@@ -100,7 +100,7 @@ is a method/interface reference, not an Atlas dependency or executed comparator.
 
 ### Move available soil down a hillslope
 
-[PreparedHillslope](../../src/atlas_tectonics/w09_hillslope.py) takes explicit
+[PreparedHillslope](../../src/atlas_tectonics/surface/hillslope.py) takes explicit
 cell areas, distances, widths, mobile soil stocks, porosity, density and transport
 parameters. It uses the
 [Roering–Kirchner–Dietrich nonlinear law](https://seismo.berkeley.edu/~kirchner/reprints/1999_29_Roering_nonlinear.pdf):
@@ -116,7 +116,7 @@ No soil is created to keep the equation running. A completed advance, and a
 prescribed river release that crosses layers, ends exactly at its requested time
 under the shared interval rule.
 
-[Hillslope tests](../../tests/test_w09_hillslope.py) compare exact face flux,
+[Hillslope tests](../../tests/surface/test_w09_hillslope.py) compare exact face flux,
 finite depletion and a low-slope sinusoidal profile. The recorded spatial errors
 fall from 0.0012812 to 0.00009824 over 8/16/32 cells; separate time refinement avoids
 confusing the two errors. These support the discretisation, not landslide prediction
@@ -167,7 +167,7 @@ The retained comprehensive baseline ran 3,565 tests and recorded failures, error
 and skips. It is not a passing full-suite result. A
 [137-check targeted successor](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/remap-v2-integration-r1.json)
 addresses joint-material remapping and missing integration controls.
-[Validation-gap tests](../../tests/test_validation_gaps.py) include independent
+[Validation-gap tests](../../tests/integration/test_validation_gaps.py) include independent
 changed-rigidity flexure and interruption after a committed snapshot but before
 its adoption. Focused successors resolve their named failures, not every possible
 claim attached to the baseline.
@@ -188,7 +188,7 @@ The result supports limited consistency with observed dispersion while retaining
 systematic underprediction. The threshold is a screening choice, not statistical
 significance, and dispersion is not a confidence interval.
 
-[Ocean-screen tests](../../tests/test_w10_ocean.py) independently check the
+[Ocean-screen tests](../../tests/integration/test_w10_ocean.py) independently check the
 surface derivative and statistic. Fixed parameter variations are sensitivity
 cases, not calibrated uncertainty. Natural deformation, forcing, rheology,
 effective rigidity, newborn-ocean cooling and independent age–depth behaviour
@@ -326,9 +326,9 @@ explains why fast-math can change numerical behaviour: Atlas's exact transport
 path disables reassociation and uses an independently tested accurate accumulator.
 Missing required backends refuse rather than silently change the method.
 
-See [precursor execution](../../src/atlas_tectonics/precursor_execution.py),
-[copy/ownership tests](../../tests/test_copy_reuse.py) and
-[kernel tests](../../tests/test_kernel_batches.py). Their parity and mutation
+See [precursor execution](../../src/atlas_tectonics/crust/precursor_execution.py),
+[copy/ownership tests](../../tests/integration/test_copy_reuse.py) and
+[kernel tests](../../tests/integration/test_kernel_batches.py). Their parity and mutation
 guards check implementation equivalence, not geological quality.
 
 ### Reuse matrix work without solving stale equations
@@ -349,16 +349,16 @@ constitutive checks still use the current state. Optional adaptive intermediate
 accuracy ends with strict final certification. Seeds and policies are identified
 in continuation records.
 
-[Regional execution](../../src/atlas_tectonics/regional_execution.py),
-[preconditioner tests](../../tests/test_preconditioner_reuse_r4_4.py),
-[multigrid tests](../../tests/test_velocity_multigrid_r4_4.py) and
-[adaptive-inner tests](../../tests/test_adaptive_inner_r4_4.py) define these
+[Regional execution](../../src/atlas_tectonics/regional/execution.py),
+[preconditioner tests](../../tests/integration/test_preconditioner_reuse_r4_4.py),
+[multigrid tests](../../tests/integration/test_velocity_multigrid_r4_4.py) and
+[adaptive-inner tests](../../tests/mechanics/test_adaptive_inner_r4_4.py) define these
 different boundaries. Fewer iterations or factor builds are not themselves a
 measured end-to-end improvement.
 
 ### Cache an identified request, not a plausible-looking file
 
-[Reuse services](../../src/atlas_tectonics/reuse.py) bind inputs, parameters,
+[Reuse services](../../src/atlas_tectonics/integration/reuse.py) bind inputs, parameters,
 backend, the selected runtime and the package version. The execution identity is
 the digest of the backend, the runtime record (interpreter, numerical library
 versions and mapped native files) and the package version; our own source files
@@ -426,7 +426,7 @@ several processes each compute, and publication stays idempotent. Several prepar
 retain only their latest complete result, limiting growth. Changed physics
 computes a new answer even when unchanged geometry remains reusable.
 
-[Execution-reuse tests](../../tests/test_execution_reuse.py) cover invalidation,
+[Execution-reuse tests](../../tests/integration/test_execution_reuse.py) cover invalidation,
 same-request coordination and failure paths. Hashes support identity and
 corruption detection; they are not signatures against an attacker who controls
 both code and stored records. Loaded binary identity also assumes those binaries
@@ -467,7 +467,7 @@ unrecognised schema forces the original full scan. The store and SQLite page
 limits still apply; direct file tampering outside SQLite is outside this existing
 local-store trust model. No approximate size estimate replaces the safety gate.
 
-[ArrayStore](../../src/atlas_tectonics/storage.py) keeps typed arrays in SQLite
+[ArrayStore](../../src/atlas_tectonics/codecs/storage.py) keeps typed arrays in SQLite
 as independently identified chunks. Exact uniform values, packed categorical
 indices, run-length records and Blosc2/Zstd compression reduce repetition without
 quantising floating values. Signed zero and unknown-value masks keep their
@@ -509,7 +509,7 @@ adequate fresh-session budget ([dated histories](../EVOLVING_MECHANICS.md#recove
 Reusing the latest output in memory also checks the store's change token. If
 another writer has changed the database, the saved output is verified again;
 matching output names alone cannot hide damaged data or justify continuing it.
-[Storage-profile tests](../../tests/test_storage_profiles.py) exercise malformed
+[Storage-profile tests](../../tests/codecs/test_storage_profiles.py) exercise malformed
 encodings, changed dependencies, staging, rollback and restoration. The
 [recorded comparisons](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/storage-comparisons.json) include a slower
 first-write path alongside faster repeated reads: compression and staging do
@@ -779,7 +779,7 @@ writes its own file. The journal, child streams and durable recovery records
 remain the sources for resumption and investigation. A sidecar failure leaves
 the reported journal and original exit available.
 
-[KernelExecutor](../../src/atlas_tectonics/execution.py) parallelises eligible
+[KernelExecutor](../../src/atlas_tectonics/integration/parallel/execution.py) parallelises eligible
 independent batches, preserving returned order. Small requests stay serial;
 automatic execution normally uses at most two workers, four in-flight tasks and
 one inner native thread. Process execution is explicit. Precursor point sampling
@@ -795,7 +795,7 @@ request made while another live thread holds that limit is refused and leaves th
 usable. The [execution contract](../OPTIMISATION_REFERENCE.md#3cr2-scaling-execution)
 records this 1 October 2026 repair and its cost: the pool is rebuilt for each
 threaded request. The prepared local-law evaluator
-([PreparedRheology](../../src/atlas_tectonics/constitutive_execution.py)) follows
+([PreparedRheology](../../src/atlas_tectonics/materials/constitutive_execution.py)) follows
 the same rule when a caller selects threads; its normal route is serial. It differs
 in one respect: an evaluation that overlaps another on the same plan is refused
 instead of waiting its turn
@@ -809,12 +809,12 @@ same repair every other thread stayed refused for the rest of the process
 ([executor contract](../OPTIMISATION_REFERENCE.md#execution-reuse-delivery)).
 Dependent physical timesteps are not independent jobs.
 
-[WorkBudget](../../src/atlas_tectonics/resources.py) admits estimated simultaneous
+[WorkBudget](../../src/atlas_tectonics/integration/resources.py) admits estimated simultaneous
 allocations before work and shares reservations between related owners.
 Queue bounds, worker allowances, native-thread controls, cancellation and owner
 closure prevent accidental unbounded execution. Accounted memory is not process
 RSS: interpreters, libraries and caller-retained results require additional room.
-[Combined-resource tests](../../tests/test_combined_resources.py) and the
+[Combined-resource tests](../../tests/integration/test_combined_resources.py) and the
 [recorded drill](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/comprehensive-resource-r1.json) distinguish the two.
 
 The [module-wide W11 measurements](../OPTIMISATION_REFERENCE.md#w11-module-wide-linked-workflow-pass--24-september-2026)
@@ -832,14 +832,14 @@ unestablished or deferred.
 
 ### A real column workflow through Atlas's graph
 
-[PreparedColumnAssembly](../../src/atlas_tectonics/assembly.py) connects a
+[PreparedColumnAssembly](../../src/atlas_tectonics/mechanics/assembly.py) connects a
 W01/W02-backed material state to W03 cooling/compaction and W04 elastic support.
 Its inputs include the schedule, fixed reference, finite reservoir, allocation
 and pressure policies, physical context and resource limits. Each interval uses
 the current reservoir; support is the total response from the initial reference.
 Initial surfaces inconsistent with the declared policies refuse.
 
-[The W12 graph adapter](../../tools/w12_graph.py) registers this producer and a
+[The W12 graph adapter](../../tools/run/w12_graph.py) registers this producer and a
 read-only field consumer through the retained R11 contract, R24 executor and R12
 cache. The consumer inspects actual arrays; it adds no downstream physics. W12
 does not silently retarget R31's historical tectonics operation.
@@ -853,8 +853,8 @@ the normal tractions were exported as ordinary known values.)
 The native checkpoint is saved first, consumer arrays next, completion marker
 last. Resume validates the committed prefix and computes missing outputs only;
 gaps or missing dependencies refuse, including on graph-cache hits.
-[Assembly](../../tests/test_w12_assembly.py) and
-[graph tests](../../tests/test_w12_graph.py) compare complete direct, assembled,
+[Assembly](../../tests/integration/test_w12_assembly.py) and
+[graph tests](../../tests/integration/test_w12_graph.py) compare complete direct, assembled,
 clean and resumed results. The [assembly receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w12-assembly-r1.json)
 records that historical integration evidence. The
 [subsequent repair record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#historical-repair-qualification) separately covers
@@ -862,7 +862,7 @@ signed-zero export, initial-surface policy and ownership corrections.
 
 ### Export compatible fields without inventing a physical bridge
 
-[Workflow ports](../../src/atlas_tectonics/workflow_ports.py) describe 17 supported
+[Workflow ports](../../src/atlas_tectonics/integration/workflows/workflow_ports.py) describe 17 supported
 output forms: regional material, columns, support, extension, three ocean/margin
 forms, three W07 forms, joined W08, and three direct plus three dated-history
 forms. Exports preserve arrays, units, support, owners, masks and provenance.
@@ -878,10 +878,10 @@ in a separate list, so a reader written for the support tables failed on them.
 Their values did not change, but the published format did, so those two routes
 are now named `w06-constant.v2` and `w06-history.v2`; a reader that selects by
 route name must ask for the new names. The
-[port tests](../../tests/test_w12_ports.py) describe all 17 output forms and
+[port tests](../../tests/integration/test_w12_ports.py) describe all 17 output forms and
 check the row form wherever such a list appears.
 
-[Publishing tests](../../tests/test_w12_publishing.py) check full fields, native
+[Publishing tests](../../tests/integration/test_w12_publishing.py) check full fields, native
 bindings, frame refusal and value bits. A consumer export supports inspection and
 exchange; native restart also requires original inputs, policies, schedule,
 producer and checkpoint dependencies. The
@@ -890,7 +890,7 @@ the missing heterogeneous W06→W07 connection or W09 feedback.
 
 ### Manage jobs and view only saved physical states
 
-[Managed jobs](../../tools/tectonics_job.py) wrap the same bounded column case
+[Managed jobs](../../tools/run/tectonics_job.py) wrap the same bounded column case
 with immutable requests, process locks, cooperative cancellation and verified
 resume. Repeating an ID cannot start duplicate work; altered inputs refuse.
 A new job appears all at once: its request and first status are written into a
@@ -906,18 +906,18 @@ exceed the 64 KiB their own reader accepts
 ([managed-run rules](../W12_ASSEMBLY.md#managed-local-run-cancel-and-resume)).
 A cancellation request is distinct from an acknowledged stop, and late
 cancellation can arrive after verified completion. Committed outputs survive
-interruption. [Worker tests](../../tests/test_w12_job_worker.py) exercise these
+interruption. [Worker tests](../../tests/integration/test_w12_job_worker.py) exercise these
 boundaries; the [operational record](../W12_ASSEMBLY.md#managed-local-run-cancel-and-resume)
 also preserves an actual Windows cancel/resume comparison. Its 5–64 columns,
 three dates and finite budgets describe this example, not production capacity.
 
-[Saved-result reading](../../tools/read_tectonics.py) and
-[section viewing](../../tools/view_tectonics.py) use a temporary consistent store
+[Saved-result reading](../../tools/report/read_tectonics.py) and
+[section viewing](../../tools/report/view_tectonics.py) use a temporary consistent store
 snapshot without evolving the model. The catalogue reports saved/missing times;
 selecting a time invokes full native verification. Ordered parcel grain volume
 and void ratio reconstruct thickness and depth below the current sediment surface.
 Signed support curves and their masks remain separate. This is neither absolute
-topography nor interpolated history. [Section tests](../../tests/test_w12_section_geometry.py)
+topography nor interpolated history. [Section tests](../../tests/integration/test_w12_section_geometry.py)
 check native ordering, reconstructed volume, units, slicing and unknowns. The
 software basis is native checkpoint restoration and
 [Python's SQLite backup interface](https://docs.python.org/3/library/sqlite3.html#sqlite3.Connection.backup),

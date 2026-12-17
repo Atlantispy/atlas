@@ -13,11 +13,11 @@ owns delivery status.
 
 | Stage | What happens | Owner |
 | --- | --- | --- |
-| Initial state | The declared layered column (I02.1) becomes the **root commit** of a ledger in the native store | [`integration_ledger`](../src/atlas_tectonics/integration_ledger.py) |
-| Coupled step | One whole step of the original schedule by the package-owned core (I02.2), on the accepted head's state | [`integration_state.Continuation`](../src/atlas_tectonics/integration_state.py) |
-| Checks and commit | The core's retained refusals, then one store transaction holding the new state, every account, the attached stocks, the transfers and the head change | [`integration_clock`](../src/atlas_tectonics/integration_clock.py), `integration_ledger` |
+| Initial state | The declared layered column (I02.1) becomes the **root commit** of a ledger in the native store | [`integration_ledger`](../src/atlas_tectonics/integration/ledger.py) |
+| Coupled step | One whole step of the original schedule by the package-owned core (I02.2), on the accepted head's state | [`integration_state.Continuation`](../src/atlas_tectonics/integration/state.py) |
+| Checks and commit | The core's retained refusals, then one store transaction holding the new state, every account, the attached stocks, the transfers and the head change | [`integration_clock`](../src/atlas_tectonics/integration/clock.py), `integration_ledger` |
 | Checkpoint and continuation | Every commit is a checkpoint; reopening rebuilds and checks it, and a fresh process continues from it | `integration_ledger`, `integration_state.restore` |
-| Inspected outputs | Metadata and single physical fields with units, support, time and identity; a small command workflow | `Ledger.describe/field`, [`tools/i02_column_workflow.py`](../tools/i02_column_workflow.py) |
+| Inspected outputs | Metadata and single physical fields with units, support, time and identity; a small command workflow | `Ledger.describe/field`, [`tools/i02_column_workflow.py`](../tools/run/i02_column_workflow.py) |
 
 The supported case is [`cases/i02_column_workflow_v1.json`](../cases/i02_column_workflow_v1.json):
 the reviewed layered order-8 column (32 material points) under its extension drive,
@@ -31,7 +31,7 @@ bounds are the I01 ones, unchanged. It is a bounded control, not a generated wor
 every transfer record must change in one transaction; a check made before taking
 the write lock is not enough, and a head pointer in another file is not covered.
 
-**What the native store does.** [`ArrayStore`](../src/atlas_tectonics/storage.py)
+**What the native store does.** [`ArrayStore`](../src/atlas_tectonics/codecs/storage.py)
 keeps one SQLite file with the tables `settings`, `chunks` and `snapshots` and
 refuses any other table set. It runs `journal_mode=DELETE` with
 `synchronous=FULL`: a rollback journal, not WAL. `put()` prepares encoded chunks
@@ -237,7 +237,7 @@ parent's state identity cannot be known before the interval is computed; the com
 binds it through the ledger's hash chain, since the transfer record names the parent
 key and the commit record carries the SHA-256 of the parent's stored record.
 
-Finite stocks are the native [W08 inventory](../src/atlas_tectonics/w08_inventory.py)
+Finite stocks are the native [W08 inventory](../src/atlas_tectonics/history/finite_stock_inventory.py)
 attached to the root envelope. The envelope keeps them as its initial payload, as it
 keeps the initial temperature departure; the ledger's exchange accounts own the
 current stocks (a copy rebuilt and identity-checked by the ledger), dated at each
@@ -475,7 +475,7 @@ a failed checkpoint write. Unsupported constitutive states still refuse; a valid
 saved state does not promise that every later physical step is supported.
 
 **Finite admission.** The finite-admission tool now has an engine-owned restoration
-path, [`restored(evolution, ledger, commit)`](../tools/check_i01_finite_admission.py):
+path, [`restored(evolution, ledger, commit)`](../tools/check/check_i01_finite_admission.py):
 the ledger re-reads the commit on its chain and restores its state as above, and the
 tool issues a `State` only when that state is exactly the evolution's history
 (reference and thermal fingerprints, law, drive, fractions, step, window, guard,
@@ -498,7 +498,7 @@ restores every commit from the root to the head in one pass.
 `tools/i02_column_workflow.py` exposes `create`, `advance`, `status`, `inspect`,
 `cancel`, `save` and `load` for the supported case, one JSON line per command,
 including argument errors. It reuses the managed-job seams of
-[`tectonics_job.py`](../tools/tectonics_job.py): the one-byte process lock, atomic JSON
+[`tectonics_job.py`](../tools/run/tectonics_job.py): the one-byte process lock, atomic JSON
 files and error codes. Run outcomes are `completed`, `partial` (time budget
 exhausted), `cancelled`, `refused`, `failed` or `interrupted`; the history is
 `initial`, `partial` or `complete`.
@@ -588,7 +588,7 @@ lease is often returned by a garbage-collection finalizer, which runs in whateve
 thread triggered the collection, possibly while that thread holds the same budget's
 lock inside another reservation; the return then waited for that lock forever. Ledger
 commits create and drop several W08 inventories, which made this permanent hang
-reachable. [`resources.py`](../src/atlas_tectonics/resources.py) now never waits in a
+reachable. [`resources.py`](../src/atlas_tectonics/integration/resources.py) now never waits in a
 return: it queues it and applies it at once when the lock is free, otherwise the lock's
 next holder applies it before using the account; admission stays atomic. And the
 store's link check read a rollback journal caught mid-deletion (no remaining link) as a
@@ -600,8 +600,8 @@ recovery only on `SQLITE_READONLY_ROLLBACK`; every other error propagates.
 
 **Why these seams.** The command workflow reuses `tectonics_job.py`'s lock, atomic JSON
 files and error codes rather than the W12 assembly and publication route because that
-route cannot carry this state: [`assembly.publish_workflow_output`](../src/atlas_tectonics/assembly.py)
-describes its input through [`workflow_ports.describe_workflow_output`](../src/atlas_tectonics/workflow_ports.py),
+route cannot carry this state: [`assembly.publish_workflow_output`](../src/atlas_tectonics/mechanics/assembly.py)
+describes its input through [`workflow_ports.describe_workflow_output`](../src/atlas_tectonics/integration/workflows/workflow_ports.py),
 which accepts only the typed W01–W08 and tectonic-history outputs and refuses any other
 type. A ledger commit is none of them, and adding a port for it belongs to the I10
 project route, not here. The job seams are process-level and type-free, so they fit.

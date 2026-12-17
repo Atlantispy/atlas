@@ -60,7 +60,7 @@ operator storage prevents a supported solve fitting the existing budget. No fine
 coupled campaign, mesh substitution or factor-ceiling increase was needed.
 [Raw source-bound evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-transport-lifetime.json) includes every
 trial, numerical hashes, direct-byte parity, resource categories and final release.
-The [reproduction tool](../tools/check_w08_transport_lifetime.py) runs with
+The [reproduction tool](../tools/check/check_w08_transport_lifetime.py) runs with
 `--repo <atlas-root> --report <new-report.json>`; the comparison CLI exposes the
 same option through `--transport-lifetime phase-local`. Python 3.12.14,
 NumPy 2.4.6 and SciPy 1.17.1 were used; the report is authoritative for environment.

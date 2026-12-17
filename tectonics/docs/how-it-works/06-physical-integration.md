@@ -242,12 +242,12 @@ the newly rotated network a different identity. Stored networks retain exact
 recovery from their saved records. The existing physical tolerances and
 topology checks apply.
 
-[These checks](../../tests/test_i03_network.py) build small declared worlds of six
+[These checks](../../tests/history/test_i03_network.py) build small declared worlds of six
 or eight pole-to-pole sectors, confirm their coverage and boundaries, and
 deliberately try each kind of invalid declaration. They repeat the world about a
 tilted axis, so that nothing depends on where the coordinate poles are, and confirm
 that expressing it in rotated axes changes no area, neighbour or junction. Further
-[checks through the saved history](../../tests/test_i03_ledger.py) reopen it in a
+[checks through the saved history](../../tests/history/test_i03_ledger.py) reopen it in a
 new process. They establish that the bookkeeping and geometry are consistent. They
 do not show that any such plate layout is geologically plausible.
 
@@ -343,7 +343,7 @@ The [weakening adapter](../I01_WEAKENING.md) carries accumulated plastic deforma
 ### Belts that resist plate motion on the shared network (I04.3)
 
 [I04's reduced belt](../I04_CAUSAL_START.md#r4-4-d2-on-the-sphere)
-([`integration_strength.py`](../../src/atlas_tectonics/integration_strength.py))
+([`integration_strength.py`](../../src/atlas_tectonics/integration/coupling/strength.py))
 lets a declared plate boundary resist the plates' relative motion with the
 strength of the rock it crosses.
 
@@ -403,13 +403,13 @@ It is closed with the plate balance of section 4 and the history carried in
 section 5.
 
 **What happens.** One interval is solved implicitly at its end
-([`integration_feedback.py`](../../src/atlas_tectonics/integration_feedback.py), route
+([`integration_feedback.py`](../../src/atlas_tectonics/integration/feedback.py), route
 `d1d2_endpoint_fixed_point_v1`). A first guess of the plate rotations comes from the
 balance with the belts at the start state. Each iteration moves the network and
 the rock's strain history with the current rotations, evaluates the belt
 resistance at the resulting end state, and solves the balance there again by
 Newton's method with the exact tangent
-([`integration_driving.py`](../../src/atlas_tectonics/integration_driving.py)). The
+([`integration_driving.py`](../../src/atlas_tectonics/integration/coupling/driving.py)). The
 interval is accepted when the rotations and strain increments stop changing (relative
 change `1e-8`, at most 40 iterations); it refuses if the change grows twice in a row.
 Nothing is committed on refusal.
@@ -449,7 +449,7 @@ rotation rule can give misleading results under large shear. Atlas selects the
 logarithmic-objective direction, but first implements an exact control restricted
 to stretching along common axes plus rigid rotation. General shear is refused.
 Independent high-precision integrals, stress relaxation, rotation, subdivision
-and heat/work checks test this [local update](../../tools/check_i01_elastic_memory.py).
+and heat/work checks test this [local update](../../tools/check/check_i01_elastic_memory.py).
 Prepared coefficients are reusable without dropping the initial stress.
 The [receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-elastic-memory-r1.json) is for that control, not
 elasticity already coupled into the existing motion/heat columns below. Their
@@ -464,7 +464,7 @@ At each stage, driving work must equal drag dissipation plus column work. Exact 
 
 [I04's D1 balance](../I04_CAUSAL_START.md#r4-1-d1-on-changing-spherical-geometry)
 solves for every plate's rotation at once
-([`integration_driving.py`](../../src/atlas_tectonics/integration_driving.py)).
+([`integration_driving.py`](../../src/atlas_tectonics/integration/coupling/driving.py)).
 
 **Inputs.** Each plate's resistance comes from basal drag over its cells, evaluated
 exactly for curved spherical cells with no sampling rule. The other inputs are:
@@ -539,7 +539,7 @@ belt has no supported finite derivative, the sensitivity is marked unavailable,
 rather than treating its resistance as absent.
 
 **Over one interval (I04.4;
-[`integration_feedback.py`](../../src/atlas_tectonics/integration_feedback.py)).**
+[`integration_feedback.py`](../../src/atlas_tectonics/integration/feedback.py)).**
 Following the [method](../I04_CAUSAL_START.md#r4-7-first-feedback-coupling):
 1. Guess the motion from the start of the interval.
 2. Move the plates and carry the rock with that motion, adding the weakening it
@@ -869,15 +869,15 @@ on. A ceiling of three therefore allows at most two segments. Exact great-circle
 ends stay sparse, but still split if one nearly antipodal segment would violate the
 existing chart limits. The declared memory ceiling remains charged until geometry
 and material transfer finish. The
-[path-contract controls](../../tests/test_i03_path_contract.py) exercise these rules;
-[moving-history controls](../../tests/test_i03_junction_paths.py) cover rotated
+[path-contract controls](../../tests/history/test_i03_path_contract.py) exercise these rules;
+[moving-history controls](../../tests/history/test_i03_junction_paths.py) cover rotated
 coordinates, refinement, saving and nonzero continuation.
 
 Ordinary sampling vertices can also be passed without treating them as physical
 collisions: along a carried transform line, by a carried ridge ending on that line,
 and by a ridge ending on a trench line. A strict pass, an exact landing and several
 passed vertices must leave the new strip and trench accounts on the updated chains.
-These are the [vertex-traversal controls](../../tests/test_i03_vertex_traversal.py).
+These are the [vertex-traversal controls](../../tests/history/test_i03_vertex_traversal.py).
 Passing a sampling vertex is not built where the vertex would subdivide a
 same-interval ridge-to-trench triangle at the junction. Such a step is refused,
 and the refusal says so rather than blaming the geometry; a pass outside the
@@ -940,7 +940,7 @@ overlaps saves calculation, but does not remove the memory needed to reconstruct
 the state. Focused checks deliberately exhaust that budget and confirm that Atlas
 refuses without publishing a partial result or leaking temporary reservations.
 
-[The checks](../../tests/test_i03_transfer.py) use exact geometry: the area between
+[The checks](../../tests/history/test_i03_transfer.py) use exact geometry: the area between
 two meridians a known angle apart. A state that does not move, and a whole sphere
 turned as one piece, transfer nothing and change no rock record. One plate turning
 between fixed neighbours gains and loses exactly the predicted areas, and its
@@ -1252,7 +1252,7 @@ two equally full cells in different places are not interchangeable. A rigid ride
 with the plate is allowed; a mesh change that relocates the cell is not. These
 checks also run when the saved history is reopened, or the interval is refused.
 
-[The checks](../../tests/test_i03_bridges.py):
+[The checks](../../tests/history/test_i03_bridges.py):
 - return a region unchanged and get back the very same state;
 - move rock between two cells of different plates with every account exact;
 - compare the velocities across four orientations of the frame;
@@ -1331,7 +1331,7 @@ on its own.
 - If the interval's demands on a finite store exceed it, the whole interval is
   refused, change included, rather than serving whichever came first.
 
-[The checks](../../tests/test_i03_events.py):
+[The checks](../../tests/history/test_i03_events.py):
 - commit each kind of change, save it and reopen it in a new process;
 - run a closed sphere through a ridge jump, with every source, sink and heat account
   matching exact geometry;
@@ -1480,12 +1480,12 @@ The coupled column also compares actual reference densities, not just matching i
 
 The [thermomechanical motion connection](../I01_THERMOMECHANICAL_MOTION.md) solves force, temperature and weakening at shared integration stages, including the final accepted state. External drag dissipation is recorded separately from column heating. Feedback-on/off comparisons and independent high-accuracy solutions distinguish physical response from integration error; the [historical thermomechanical controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-thermomechanical-motion-r5.json) exercised those checks with the corrected thermal admission at their recorded source bindings.
 
-The [finite-strain control](../I01_FINITE_STRAIN.md) also lets a closed strip widen and thin while material carries its temperature and history. Thickness changes pressure, resistance and conduction; total rock mass and whole-strip heat capacity stay fixed. [ASPECT's finite-strain formulation](https://aspect-documentation.readthedocs.io/en/latest/user/cookbooks/cookbooks/finite_strain/doc/finite_strain.html) helps distinguish changing geometry from accumulated plastic memory. Its [tests](../../tests/test_i01_finite_strain.py) check material transport, geometry scaling, independent solutions and refusal of unsupported steps. The [historical finite-strain controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-finite-strain-r6.json) record those checks at their original source bindings. The strip has no lateral necking, mantle inflow or rupture.
+The [finite-strain control](../I01_FINITE_STRAIN.md) also lets a closed strip widen and thin while material carries its temperature and history. Thickness changes pressure, resistance and conduction; total rock mass and whole-strip heat capacity stay fixed. [ASPECT's finite-strain formulation](https://aspect-documentation.readthedocs.io/en/latest/user/cookbooks/cookbooks/finite_strain/doc/finite_strain.html) helps distinguish changing geometry from accumulated plastic memory. Its [tests](../../tests/integration/test_i01_finite_strain.py) check material transport, geometry scaling, independent solutions and refusal of unsupported steps. The [historical finite-strain controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-finite-strain-r6.json) record those checks at their original source bindings. The strip has no lateral necking, mantle inflow or rupture.
 
 These equations now have one owner. The finite-strain calculation and everything it
 runs—rock-strength laws, weakening response, heat conduction and deposition, the
 force balance and one combined step—moved unchanged into a reusable
-[package solver](../../src/atlas_tectonics/integration_evolution.py) and its
+[package solver](../../src/atlas_tectonics/integration/evolution.py) and its
 supporting package modules. The earlier control tools call that same code rather than
 keeping their own copies, so every existing check now exercises the one
 implementation that later I02 steps will extend. Case files, campaigns, reports and
@@ -1686,7 +1686,7 @@ optional independent comparison once its missing source definitions are resolved
 The [initiation method](../I01_INITIATION_DECISION.md#4-predeclared-comparison-without-claiming-missing-data)
 owns the archival comparison: reproducible graph-reading bands for Gurnis et al.
 (2004), and a separately reconstructed numerical row from Li and Gurnis (2023).
-The [comparison tool](../../tools/check_i01_initiation_inputs.py) checks sourced
+The [comparison tool](../../tools/check/check_i01_initiation_inputs.py) checks sourced
 definitions, units, predeclared allowances and complete curves before comparing
 forces and work. Those tool checks are not subduction validation. Missing input
 files, source-case mapping, constitutive conventions and uncertainty remain
@@ -1839,7 +1839,7 @@ rebuild the outlines, checks the stored overlaps against them, applies them to t
 previous entry's rock again and requires every stored value and identity to match.
 The stored overlaps are tested against conditions they must satisfy; they are not
 measured a second time, which the method document records as a limit.
-[These checks](../../tests/test_i03_clock.py) save a history after three intervals,
+[These checks](../../tests/history/test_i03_clock.py) save a history after three intervals,
 continue it in a new process and reach exactly the state of an uninterrupted run;
 they also edit stored values, including in the latest entry, and confirm each edit
 is refused.
@@ -1873,6 +1873,11 @@ sets those gates and the measured time/RAM trade-off. A producer-only smoke or
 preparation overlap does not establish full-interval performance or physical acceptance.
 
 ### Solve the composed heat step
+
+For a worked example of why equal heat transfers produce unequal changes in
+temperature, see [Following the heat](../../../docs/ATLAS_GUIDE.md#following-the-heat).
+For the equations and the discrete rounding choices after the solve, see
+[Heat from equations to stored values](../../../docs/SYSTEMS_REFERENCE.md#heat-from-equations-to-stored-values).
 
 The [forward kernel](../../src/atlas_tectonics/_private/integration/heat/forward_kernel.py)
 first looks for a complete issue, then a predictor pair, then a low-order

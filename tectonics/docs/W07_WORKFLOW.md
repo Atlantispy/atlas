@@ -223,7 +223,7 @@ case, so no budget can publish a checkpoint that it cannot restore. Wall-clock
 restore and storage time were not measured for this candidate.
 
 Ten methods in their own class of the
-[workflow tests](../tests/test_w07_workflow.py) hold this, nine on a flow case
+[workflow tests](../tests/integration/test_w07_workflow.py) hold this, nine on a flow case
 and one on a case without gravity, where nothing moves and the correction is
 exactly zero. Receipts are rewritten with consistent hashes at the first and at
 a later interval: the input identity (a made-up one, and the record's own
@@ -294,7 +294,7 @@ What this costs and changes:
   an uninterrupted workflow.
 
 Ten methods in their own class of the
-[workflow tests](../tests/test_w07_workflow.py) hold this. They interrupt a run
+[workflow tests](../tests/integration/test_w07_workflow.py) hold this. They interrupt a run
 by a cancellation inside the factorisation, a cancellation after the solver core
 took the new coefficients, a factorisation failure and an interruption that is
 not an ordinary exception, and then compare the same workflow's retried, stored

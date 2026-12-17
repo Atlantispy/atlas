@@ -148,17 +148,17 @@ unintegrated. B1 measurements remain descriptive controls.
 
 | Observation | Generating cause traced in the current code | Consequence for the repair |
 | --- | --- | --- |
-| Grid-shaped, rapidly turning plate boundaries | `generate_layout_candidate` in [new_world_layout.py](../tools/new_world_layout.py) assigns owners to existing support patches using `_graph`/`_assign` in [plate_layout.py](../src/atlas_tectonics/plate_layout.py). Graph costs use geometric distance, not stress, strength or geological inheritance. Physical boundaries inherit support edges. | Increasing support resolution or fairing those edges does not add a physical boundary-formation mechanism. Separate physical interfaces from numerical sampling, and supply a declared mechanism for their creation and evolution. |
-| Similar, rounded continental arrangements | `_footprints` in [new_world_structure.py](../tools/new_world_structure.py) explicitly constructs three nearly equal minority-crust provinces, spaced 120 degrees apart, with small radial perturbations. | This is the starting recipe, not a failed collision or rifting calculation. Broader starting conditions help diversity, but evolving breakup and assembly must actually act on their material. |
-| A nearly uniform ocean-age field | `generate_structure` supplies one cooling age per geological column. An ocean-majority world has one oceanic background column; [new_world_thermal.py](../tools/new_world_thermal.py) evaluates its cooling profile correctly for that supplied age. | Repair the age/history producer, not the cooling law. Track crust birth, transport and consumption, keeping inherited ages distinct. |
+| Grid-shaped, rapidly turning plate boundaries | `generate_layout_candidate` in [new_world_layout.py](../tools/run/new_world_layout.py) assigns owners to existing support patches using `_graph`/`_assign` in [plate_layout.py](../src/atlas_tectonics/plates/layout.py). Graph costs use geometric distance, not stress, strength or geological inheritance. Physical boundaries inherit support edges. | Increasing support resolution or fairing those edges does not add a physical boundary-formation mechanism. Separate physical interfaces from numerical sampling, and supply a declared mechanism for their creation and evolution. |
+| Similar, rounded continental arrangements | `_footprints` in [new_world_structure.py](../tools/run/new_world_structure.py) explicitly constructs three nearly equal minority-crust provinces, spaced 120 degrees apart, with small radial perturbations. | This is the starting recipe, not a failed collision or rifting calculation. Broader starting conditions help diversity, but evolving breakup and assembly must actually act on their material. |
+| A nearly uniform ocean-age field | `generate_structure` supplies one cooling age per geological column. An ocean-majority world has one oceanic background column; [new_world_thermal.py](../tools/run/new_world_thermal.py) evaluates its cooling profile correctly for that supplied age. | Repair the age/history producer, not the cooling law. Track crust birth, transport and consumption, keeping inherited ages distinct. |
 
-The entry point [new_world_session.response](../tools/new_world_session.py)
+The entry point [new_world_session.response](../tools/run/new_world_session.py)
 constructs structure, then layout, then motion and saves them. **It does not run
 tectonic evolution before publishing the initial world.** Structure is available
 before layout but is not an input to the layout function. The subsequent motion
 fit changes Euler vectors, not the boundary geometry or continental template.
 
-`_reconcile` in [new_world_motion.py](../tools/new_world_motion.py) fits seeded
+`_reconcile` in [new_world_motion.py](../tools/run/new_world_motion.py) fits seeded
 Euler proposals under junction constraints and a continental-affinity preference,
 then scales relative speed to a seeded target. This is a kinematic initialisation,
 not a force balance predicting plate motions. Jagged boundary normals can change
@@ -180,12 +180,12 @@ fraction in a copied request before resolving it and calling the real producer.
 - Native spherical geometry, geological sampling, material inventories,
   rotation/velocity calculations, thermal laws and save/restart machinery are
   reusable building blocks. Their existing validity limits remain in force.
-- The saved-world [regional continuation](../tools/new_world_evolution.py) uses a
+- The saved-world [regional continuation](../tools/run/new_world_evolution.py) uses a
   prescribed affine deformation gradient and velocity over an admitted interval.
   It changes local parcel area/thickness and calculates local isostatic change;
   it does not feed those changes back into the global plate network. Running it
   longer is not the missing global generator.
-- [W06 spreading](../src/atlas_tectonics/spreading.py) tracks birth and age under
+- [W06 spreading](../src/atlas_tectonics/spreading/spreading.py) tracks birth and age under
   supplied regional ridge/plate histories. Reuse its accounting and thermal
   concepts, not an assumption that it already generates global ridges or breakup.
 - The [force-driven experiment](how-it-works/05-experimental-dynamics.md) has
