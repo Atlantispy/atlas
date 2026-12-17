@@ -748,7 +748,7 @@ class QueryStages:
         self._safely(step)
 
 
-CHECKPOINT_FAMILIES = ('walls', 'trace', 'psup')
+CHECKPOINT_FAMILIES = ('walls', 'trace', 'psup', 'end-carry')
 
 
 @contextmanager

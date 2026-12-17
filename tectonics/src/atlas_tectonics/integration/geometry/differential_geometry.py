@@ -4006,7 +4006,7 @@ def _growth_chart_empty(region, old_time, grid, arena, budget, *, _bounds_memo):
 
 
 @inclusive_timing('_growth_drop_empty_charts')
-def _growth_drop_empty_charts(regions, step, old_time, grid_lines, collar, budget):
+def _growth_drop_empty_charts(regions, step, old_time, grid_lines, collar, budget, *, carry=None):
     """Growth successor (b): the carried regions minus charts proved empty (exact)."""
     if not regions:
         return regions, []
@@ -4041,7 +4041,8 @@ def _growth_drop_empty_charts(regions, step, old_time, grid_lines, collar, budge
         ordered.sort(key=lambda item: item[0].value, reverse=True)
         while ordered:
             _key_owner, key, region = ordered.pop()
-            if _growth_chart_empty(region, old_time, grid, arena, budget, _bounds_memo=bounds_memo) is None:
+            if ((carry is not None and carry.chart(region, old_time)) or
+                    _growth_chart_empty(region, old_time, grid, arena, budget, _bounds_memo=bounds_memo) is None):
                 kept[key] = region
                 # Retain only the paid layer/class prefix; release the full key.
                 prefixes.append(_owned_order_key(region['radial_layer'],
@@ -4084,7 +4085,12 @@ def prepare_interval_partition(parent_partition, interval, funding, sphere, coll
                                           retained_rows, compact_scope)
     # Growth successor (b), new intervals only: a carried chart proved empty
     # at the parent end instant is empty for this whole interval; never seed it.
-    regions, carried_prefixes = _growth_drop_empty_charts(regions, step, old_time, old['grid_lines'], collar, budget)
+    carry = None
+    if not static and hasattr(endpoint_checkpoints, 'family_log'):
+        from atlas_tectonics.integration.endpoint_checkpoints import EndCarry
+        carry = EndCarry(endpoint_checkpoints, budget, parent_partition.partition_id, old['end_time_s'])
+    regions, carried_prefixes = _growth_drop_empty_charts(
+        regions, step, old_time, old['grid_lines'], collar, budget, carry=carry)
     # Actual finite birth declarations, not a fake old patch/source key. The
     # owner registry gives these their own component slots and physical fields.
     finite_record = finite_stock_state.record()

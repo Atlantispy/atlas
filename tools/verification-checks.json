@@ -5,6 +5,37 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.geometry.endpoint-carry",
+      "purpose": "Preserve signed chart containment, endpoint receipts and router order on restart.",
+      "module": "tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py",
+      "process": "Differential partition and ALE endpoint queries",
+      "entry_point": "python -B -m unittest tests.integration.test_endpoint_carry",
+      "owner": "Tectonics geometry",
+      "consumers": ["prepare_interval_partition", "differential_ale._enclose", "AutomaticEndpoints", "completed_queries"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Synthetic shared-instant restart controls.",
+      "classification_refs": ["docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"],
+      "execution": {
+        "stages": ["development"],
+        "trigger": "Changes to checkpoint compatibility, chart containment or endpoint scheduling",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "unittest discovery with PYTHONHASHSEED=0"
+      },
+      "on_failure": "Reject unsafe reuse or changed numerical evidence.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py",
+        "tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py",
+        "tectonics/src/atlas_tectonics/integration/geometry/differential_ale.py",
+        "tectonics/src/atlas_tectonics/integration/geometry/component_volume_auto.py",
+        "tectonics/src/atlas_tectonics/integration/geometry/component_volume_parallel.py",
+        "tectonics/src/atlas_tectonics/_private/integration/run_prepared_restart.py"
+      ],
+      "evidence": ["tectonics/tests/integration/test_endpoint_carry.py"],
+      "cost_note": "Small seeded octant fixture and temporary local log."
+    },
+    {
       "id": "atlas.geometry.trace-direction-blocks",
       "purpose": "Keep the cross-direction condition gate, exact reaction bound and recomputation of solutions after a driving identity change.",
       "module": "tectonics/src/atlas_tectonics/integration/geometry/differential_trace.py",

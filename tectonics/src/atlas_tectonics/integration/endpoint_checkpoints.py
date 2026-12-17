@@ -17,6 +17,7 @@ import struct
 from time import perf_counter
 from typing import cast
 
+from atlas_tectonics.integration.resources import canonical_json, json_sha256
 from atlas_shared.errors import AtlasError
 from atlas_shared.execution import save_points as SP
 from atlas_tectonics.integration.geometry import differential_geometry as G
@@ -201,6 +202,203 @@ def restore_mechanical_snapshot(metadata, raw_fields, budget, *, category, inval
             raise CheckpointRefused(invalid_message) from error
 
 
+END_CARRY_SCHEMA = 'private.completed-end-carry.v1'
+END_CARRY_CONTRACT = ENDPOINT_QUERY_CONTRACT + '+end-carry.v1'
+
+
+def _encode_exact(value):
+    if isinstance(value, G.Q):
+        return G._qtext(value)
+    if isinstance(value, (tuple, list)):
+        return [_encode_exact(v) for v in value]
+    if type(value) in (int, str, bool, type(None)):
+        return value
+    raise TypeError('unexpected endpoint key operand')
+
+
+def _canonical_key_text(value):
+    return canonical_json(_encode_exact(value)).decode('ascii')
+
+
+def _evaluated_path(path, instant):
+    if path is None:
+        return None
+    normal, initial, rate = path
+    angle = tuple(a+instant*b for a, b in zip(initial, rate, strict=True))
+    return normal, angle if any(G.O._cross(normal, angle)) else (G.Q(0),)*3
+
+
+def _start_carry_eligibility(row, part, duration, *, start):
+    """Compare the ordered inner problem and the actual poses used at the shared instant."""
+    tokens, poses, axes = [], [], []
+    rates, groups = [], {}
+    for name, sign in part['constraints']:
+        literal = row['constraints'][name]
+        inner = literal
+        if start:
+            if (literal['kind'] != 'snapshot-rotated' or
+                    G.W._decode(literal['snapshot_offset_s']) != duration):
+                return None, 'non_snapshot_or_offset_mismatch'
+            inner = literal['constraint']
+        key = G._constraint_key(inner)
+        tokens.append(_canonical_key_text((key, sign)))
+        path = G._rigid_plane_path(inner, decoded_key=key)
+        pose = _evaluated_path(path, duration)
+        shape = G._wp20_rotations(inner)
+        axes.append(shape)
+        poses.append(pose)
+        if start:
+            wrapped = G._rigid_plane_path(literal)
+            if _evaluated_path(wrapped, G.Q(0)) != pose:
+                return None, 'rotation_or_proof_mismatch'
+            rate = G._load_vec(literal['angular_velocity_rad_s'])
+            rates.append(rate)
+            if path is not None:
+                group = pose[1], path[2]
+                if groups.setdefault(group, rate) != rate:
+                    return None, 'rotation_or_proof_mismatch'
+    if any(map(any, rates)):
+        if None in poses:
+            return None, 'rotation_or_proof_mismatch'
+        for rate, shape in zip(rates, axes, strict=True):
+            if not any(rate):
+                continue
+            if shape is None or not any(map(any, shape[2])) or any(
+                    any(G.O._cross(rate, w)) for w in shape[2]):
+                return None, 'rotation_or_proof_mismatch'
+    box = row['voxel']
+    return (tokens, _canonical_key_text(G._layer_order_key(row['radial_layer'])),
+            json_sha256([row['grid_id'], *(box[k] for k in ('lower_m', 'upper_m', 'origin_m', 'basis'))]),
+            json_sha256(_encode_exact((poses, axes)))), None
+
+
+class EndCarry:
+    """One optional family for a parent chart proof and its stricter START query."""
+
+    def __init__(self, store, budget, parent, instant, width=None, leaves=None):
+        self.log = store.family_log('end-carry', END_CARRY_SCHEMA, END_CARRY_CONTRACT,
+                                    hold_entries=HOLD_ENTRIES)
+        self.budget, self.parent, self.instant = budget, parent, instant
+        self.limits = [None if width is None else G._qtext(width), leaves, True, None, _ledger_limits(budget)]
+        self.pending = {}
+        self.capacity = _ResizableLease(budget, category='end-carry-lookahead')
+
+    def _note(self, phase, reason):
+        stats = self.log.reason_stats.setdefault(phase, dict(hits=0, misses_by_reason={}))
+        if reason is None:
+            stats['hits'] += 1
+        else:
+            misses = stats['misses_by_reason']
+            misses[reason] = misses.get(reason, 0)+1
+
+    def save(self, partition_id, row, part, measure):
+        try:
+            with G._workspace(self.budget, G._restore_scratch(row['constraints'], measure, part),
+                              'end-carry-encode'):
+                fields, _ = _start_carry_eligibility(row, part, G.W._decode(row['duration_s']), start=False)
+                tokens, layer, box, proof = fields
+                payload = canonical_json(dict(measure=measure, duration_s=row['duration_s'],
+                    source_key=row['source_key'], radial_layer_token=layer, cell_literal_tokens=tokens,
+                    box=box, limits=self.limits, eligibility_digest=json_sha256([END_CARRY_SCHEMA, fields, self.limits])))
+                self.log.put((partition_id, part['logical_cell_id'], row['end_time_s']), payload, budget=self.budget)
+        except MemoryLimitError:
+            if not _allow_optional_budget_skip(self.budget, self.log._parent.budget):
+                raise
+
+    def _read(self, cell, consume):
+        def restore(raw):
+            with G._workspace(self.budget, validation_capacity(raw), 'end-carry-decode'):
+                data = json.loads(raw)
+                measured = data['measure']
+                if measured['met'] is not True or measured['endpoint'] != 'end' or measured['logical_cell_id'] != cell:
+                    return None, 'stale_or_unmet'
+                if measured['time_s'] != self.instant:
+                    return None, 'instant_mismatch'
+                return consume(data, measured)
+        return self.log.get((self.parent, cell, self.instant), self.budget, restore=restore) or (None, 'missing_frame')
+
+    def chart(self, region, old_time):
+        chart = region.get('source_constraint_chart')
+        if region.get('kind') != 'inherited' or chart is None:
+            return False
+        with G._workspace(self.budget, G._restore_scratch(chart, region['parent_cells']), 'chart-carry'):
+            tokens = set()
+            for name, sign in chart['literals']:
+                wrapped = chart['constraints'][name]
+                if (wrapped['kind'] != 'snapshot-rotated' or
+                        G.W._decode(wrapped['snapshot_offset_s']) != old_time):
+                    self._note('chart_carry', 'instant_mismatch')
+                    return False
+                tokens.add(_canonical_key_text((G._constraint_key(wrapped['constraint']), sign)))
+            layer = _canonical_key_text(G._layer_order_key(region['radial_layer']))
+
+            def contains(data, measure):
+                if G.W._decode(measure['lower_m3']) <= 0:
+                    return False, 'stale_or_unmet'
+                if G.W._decode(data['duration_s']) != old_time:
+                    return False, 'instant_mismatch'
+                if (data['source_key'] != region['source_key'] or layer != data['radial_layer_token']
+                        or not tokens.issubset(data['cell_literal_tokens'])):
+                    return False, 'chart_containment_mismatch'
+                return True, None
+
+            reason = 'missing_frame'
+            for cell in sorted(region['parent_cells'].values()):
+                found, reason = self._read(cell, contains)
+                if found:
+                    break
+            self._note('chart_carry', reason)
+            return reason is None
+
+    @staticmethod
+    def support_fields(support):
+        from atlas_tectonics._private.integration.geometry.partition_routing_patch import support_fields
+        return support_fields(support, ('grid_id', 'voxel', 'radial_layer', 'constraints'))
+
+    def _lookup(self, support, part, row):
+        def compare(data, measure):
+            if data['limits'] != self.limits:
+                return None, 'limits_or_ledger_mismatch'
+            # Wrapping a plane or ray changes which zero certificates can fire.
+            if G.W._decode(measure['lower_m3']) <= 0:
+                return None, 'zero_proof_required'
+            if row is None:
+                owner = self.support_fields(support)
+                current = owner.value
+            else:
+                current = row() if callable(row) else row
+            with G._workspace(self.budget, G._restore_scratch(current['constraints'], part), 'end-carry-key'):
+                fields, reason = _start_carry_eligibility(current, part, G.W._decode(data['duration_s']), start=True)
+                if reason:
+                    return None, reason
+                tokens, layer, box, _ = fields
+                if box != data['box'] or layer != data['radial_layer_token']:
+                    return None, 'grid_or_box_mismatch'
+                if tokens != data['cell_literal_tokens']:
+                    return None, 'literal_order_or_added_mismatch'
+                if json_sha256([END_CARRY_SCHEMA, fields, self.limits]) != data['eligibility_digest']:
+                    return None, 'rotation_or_proof_mismatch'
+                rebound = dict(measure, support_id=support.support_id, logical_cell_id=part['logical_cell_id'],
+                               endpoint='start', time_s=self.instant, work_units=0)
+                return G._issue(G.DifferentialMeasure, rebound, self.budget), None
+        return self._read(part['parent_cell_id'], compare)
+
+    def skip_start(self, support, part, row=None):
+        # Only ahead of the router. Keep the already funded result until serial adoption.
+        key = support.support_id, part['logical_cell_id']
+        need = 1024*(len(self.pending)+1)
+        if need > self.capacity.count:
+            self.capacity.resize(need)
+        self.pending[key] = self._lookup(support, part, row)
+        return self.pending[key][0] is not None
+
+    def take(self, support, part, row=None):
+        result = self.pending.pop((support.support_id, part['logical_cell_id']), None)
+        measure, reason = self._lookup(support, part, row) if result is None else result
+        self._note('start_carry', reason)
+        return measure
+
+
 class _FamilyLog:
     """Segmented append-only chunk log for one checkpoint family."""
 
@@ -218,6 +416,7 @@ class _FamilyLog:
         self._log = None
         self._truncated_tail_bytes = 0
         self.entries_at_open = 0
+        self.reason_stats = {}
         self.hits = self.misses = self.written = 0
         self.cost = SP.WriteCost()
         self._read_category = f'{family}-checkpoint-read'
@@ -371,6 +570,7 @@ class _FamilyLog:
     def stats(self):
         return dict(
             hits=self.hits, misses=self.misses, written=self.written,
+            **(dict(reason_stats=self.reason_stats) if self.reason_stats else {}),
             **self.cost.record(), unflushed=self.unflushed,
             entries_at_open=self.entries_at_open, compat_key=self.compat_key,
             log_bytes=0 if self._log is None else self._log.file_bytes,

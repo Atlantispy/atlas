@@ -983,8 +983,17 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
     # Endpoint volumes are physical, not the thermal surrogate. Identity
     # siblings/births have exactly zero true start support by the issued chart
     # partition, while every carried positive parent keeps its own field.
+    carry = None
+    if hasattr(_endpoint_checkpoints, 'family_log'):
+        from atlas_tectonics.integration.endpoint_checkpoints import EndCarry
+        carry = EndCarry(_endpoint_checkpoints, budget, p['parent_partition_id'], p['start_time_s'], width, max_leaves)
     if _component_parallel is not None:
-        _component_parallel.prepare(partition.supports)
+        if carry is None:
+            _component_parallel.prepare(partition.supports)
+        else:
+            arena.stack.enter_context(carry.capacity)
+            arena.stack.callback(carry.pending.clear)
+            _component_parallel.prepare(partition.supports, skip_start=carry.skip_start)
     for support in support_rows.operands(partition.supports):
         row = support_rows.project(support)
         shape_owners = {}
@@ -998,12 +1007,18 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
                     if endpoint == 'start' and part['parent_cell_id'] is None:
                         endpoints[endpoint] = [D._qtext(Q(0))]*2
                         continue
-                    ident, measured = retain(E.measure_endpoint(volumes, _component_parallel, key, endpoint=endpoint,
-                        max_width_m3=width, max_leaves=max_leaves, positive_witness=True, _funded=(None if _component_parallel is None
-                            else _component_parallel.claim),
-                        _checkpoint=_endpoint_checkpoints, _component_index=None if key in components else index))
+                    measure = carry.take(support, part, volumes._record) if carry is not None and endpoint == 'start' else None
+                    if measure is None:
+                        measure = E.measure_endpoint(volumes, _component_parallel, key, endpoint=endpoint,
+                            max_width_m3=width, max_leaves=max_leaves, positive_witness=True,
+                            _funded=None if _component_parallel is None else _component_parallel.claim,
+                            _checkpoint=_endpoint_checkpoints, _component_index=None if key in components else index)
+                    ident, measured = retain(measure)
+                    del measure
                     endpoints[endpoint] = [measured['lower_m3'], measured['upper_m3']]
                     if endpoint == 'end':
+                        if carry is not None:
+                            carry.save(partition.partition_id, volumes._record, part, measured)
                         witness = {k: measured[k] for k in ('positive_witness_m3', 'positive_witness_point_m',
                                    'positive_witness_point_rule') if k in measured}
                 shape_keys = row.get('_shape_keys')

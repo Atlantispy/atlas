@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev359 - 2026-12-17
+
+### Tectonics
+
+- Reuse completed endpoint volume proofs at a shared interval boundary.
+  A certified positive parent cell can keep its inherited chart and supply a
+  matching START receipt before worker dispatch. Zero lower bounds and
+  incompatible evidence leave the ordinary calculation in place. Carried
+  STARTs appear in end-carry statistics instead of the query log.
+
 ## 0.1.0.dev358 - 2026-12-17
 
 ### Tectonics

@@ -48,7 +48,8 @@ class AutomaticEndpoints(S._Rolling):
         # only actual endpoint bodies of this source/settings/pass.
         self.exact = False
 
-    def prepare(self, supports):
+    def prepare(self, supports, *, skip_start=None):
+        self.skip_start = skip_start
         self.prepared = True
         # Read ahead by index, one support at a time, never all at once.
         self.supports = supports
@@ -81,7 +82,7 @@ class AutomaticEndpoints(S._Rolling):
                     # Offer the small retained handle, not the temporary native support.
                     from atlas_tectonics._private.integration.geometry.partition_routing_patch import retain_support
                     support = retain_support(support)
-                self._begin_support(index, support, _summary(row['components'], self.keep))
+                self._begin_support(index, support, _summary(row['components'], self.keep, self.skip_start, support))
                 if compact:
                     self._retained(index, support)
             self._fill()
@@ -145,7 +146,7 @@ class AutomaticEndpoints(S._Rolling):
             del support
             owned = support_fields(held, ('components',))
             try:
-                summary = _summary(owned.value['components'], self.keep)
+                summary = _summary(owned.value['components'], self.keep, self.skip_start, held)
             finally:
                 del owned
             ident = held.support_id
@@ -153,7 +154,9 @@ class AutomaticEndpoints(S._Rolling):
             # One decode within the existing prepaid routing decode envelope, sequential
             # with its other users; the graph dies before this returns.
             held, ident = support, support.support_id
-            summary = _summary(support.record()['components'], self.keep)
+            row = support.record()
+            summary = _summary(row['components'], self.keep, self.skip_start, held, row)
+            del row
         self.unbound.append((index, ident))
         self.peak[0] = max(self.peak[0], len(self.unbound))
         self._begin_support(index, held, summary)
@@ -285,7 +288,7 @@ class AutomaticEndpoints(S._Rolling):
         self.order.clear()
         self.unbound.clear()
         self.handles.clear()
-        self.supports = None
+        self.supports = self.skip_start = None
         super().close()
         try:
             report = self.summary()
@@ -305,9 +308,21 @@ class AutomaticEndpoints(S._Rolling):
         self.finished = True
 
 
-def _summary(parts, keep=None):
+def _summary(parts, keep=None, skip_start=None, support=None, row=None):
     """(logical id, has parent, constraint count, partition path length) per kept component, in order."""
-    return tuple((part['logical_cell_id'], part['parent_cell_id'] is not None,
+    if row is None and skip_start is not None:
+        from atlas_tectonics.integration.endpoint_checkpoints import EndCarry
+        owner = None
+
+        def fields():
+            nonlocal owner
+            if owner is None:
+                owner = EndCarry.support_fields(support)
+            return owner.value
+
+        row = fields
+    return tuple((part['logical_cell_id'], part['parent_cell_id'] is not None and
+                  (skip_start is None or not skip_start(support, part, row)),
                   len(part['constraints']), len(part['partition_path'])) for part in parts
                  if keep is None or keep(part['logical_cell_id']))
 

@@ -137,7 +137,7 @@ class EndpointBatchPass:
         self.batch_jobs, self.jobs = batch_jobs, None
         self.prepared = self.closed = False
 
-    def prepare(self, supports):
+    def prepare(self, supports, *, skip_start=None):
         self.prepared = True
         if not self.session.open(self.context):
             return
@@ -152,7 +152,8 @@ class EndpointBatchPass:
                 row = support.record()
                 for part in row['components']:
                     for endpoint in ('start', 'end'):
-                        if endpoint != 'start' or part['parent_cell_id'] is not None:
+                        if endpoint != 'start' or (part['parent_cell_id'] is not None and
+                                (skip_start is None or not skip_start(support, part, row))):
                             yield support, part['logical_cell_id'], endpoint, {}
         self.jobs = jobs()
         self.session._read_ahead = self.jobs
