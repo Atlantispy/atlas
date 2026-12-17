@@ -204,6 +204,39 @@ class DirectHeat(unittest.TestCase):
                     np.testing.assert_array_equal(vector.view(np.uint64),residual.view(np.uint64))
                     del S, dest, call
 
+    def test_windowed_schur(self):
+        from contextlib import ExitStack
+        from scipy import sparse
+
+        rng = np.random.default_rng(37)
+        n = 1031
+        cols = np.repeat(np.arange(n),3)
+        rows = (cols+np.tile([0,3,11],n))%n
+        # The first column spans three physical windows.
+        cols = np.r_[cols,np.zeros(n,dtype=int)]
+        rows = np.r_[rows,np.arange(n)]
+        S = sparse.csc_matrix((rng.normal(size=len(rows)),(rows,cols)),shape=(n,n))
+        x,b = rng.normal(size=(2,n))
+        with patch.object(core,'_compiled_schur_acc',None):
+            bw,residual = core.schur_back(S,x,b)
+        for index in (np.int32,np.int64):
+            for ram in ('rows','values','neither'):
+                with self.subTest(index=index,ram=ram), ExitStack() as stack:
+                    def store(array,name):
+                        owner = core.BoundedMappedArray(stack,len(array),array.dtype,window_bytes=4096,
+                                                        threshold_bytes=array.nbytes if name==ram else 1)
+                        owner.write_slice(0,array)
+                        return owner
+                    T = core._WindowedCSC(S.indptr.astype(index),store(S.indices.astype(index),'rows'),
+                                          store(S.data,'values'))
+                    self.assertEqual((T@x).tobytes(),(S@x).tobytes())
+                    for kernel in (None,core._compiled_schur_acc):
+                        with patch.object(core,'_compiled_schur_acc',kernel):
+                            got,vector = core.schur_back(T,x,b)
+                        self.assertEqual((got.hex(),vector.tobytes()),(bw.hex(),residual.tobytes()))
+                    self.assertIsNone(T.idx._active)
+                    self.assertIsNone(T.values._active)
+
     def test_schur_back_reference_replay(self):
         import warnings
         from scipy import sparse
@@ -221,17 +254,27 @@ class DirectHeat(unittest.TestCase):
         # Row 1 has already flushed when column 700 fails.
         S = sparse.csc_matrix(([1.,1.,1.,1.e308],([0,1,1,0],[0,1,600,700])),shape=(1024,1024))
         x, b = np.ones(1024), np.ones(1024)
-        def outcome(kernel):
+        def outcome(kernel,matrix):
             with warnings.catch_warnings(record=True) as seen, patch.object(core,'_compiled_schur_acc',kernel):
                 warnings.simplefilter('always')
                 with self.assertRaises((core.Refused,FloatingPointError)) as caught:
-                    core.schur_back(S,x,b)
+                    core.schur_back(matrix,x,b)
                 return type(caught.exception),caught.exception.args,[(w.category,str(w.message)) for w in seen]
         for value, factor in ((1.e308,10.), (0.,np.inf)):
             S.data[-1], x[700] = value, factor
             for mode in ('raise','warn','ignore'):
                 with self.subTest(value=value,mode=mode), np.errstate(over=mode,invalid=mode,under='ignore'):
-                    self.assertEqual(outcome(core._compiled_schur_acc),outcome(None))
+                    from contextlib import ExitStack
+                    expected = outcome(None,S)
+                    self.assertEqual(outcome(core._compiled_schur_acc,S),expected)
+                    with ExitStack() as stack:
+                        idx = core.BoundedMappedArray(stack,S.nnz,S.indices.dtype,threshold_bytes=1,window_bytes=16)
+                        data = core.BoundedMappedArray(stack,S.nnz,threshold_bytes=1,window_bytes=16)
+                        idx.write_slice(0,S.indices)
+                        data.write_slice(0,S.data)
+                        T = core._WindowedCSC(S.indptr,idx,data)
+                        self.assertEqual(outcome(core._compiled_schur_acc,T),expected)
+                        self.assertEqual(outcome(None,T),expected)
 
     def check_result(self,r,geo,old,cap,source,dt):
         self.assertLessEqual(r.local_dd_bw,1e-30)
@@ -454,26 +497,51 @@ class DirectHeat(unittest.TestCase):
     def test_split_stiffness_blocks(self):
         _,geo,cap,_,budget = uniform._fixture(2,Q(1,4))
         entry = budget.reserved_bytes
-        def solve(limit,window):
-            with patch.object(core,'_K_THRESHOLD',limit), patch.object(core,'_K_WINDOW',window):
-                with core.assemble(geo,1.,budget=budget) as a:
-                    self.assertEqual(a.K_store.is_ram, limit>1)
-                    with patch.object(a.K_store,'copy_into',wraps=a.K_store.copy_into) as gather:
-                        with core.prepare(a,cap,DT,{}) as p:
-                            if window == 4096:
-                                self.assertEqual(gather.call_count,len(cap))
-                            gather.reset_mock()
-                            old = np.arange(len(cap),dtype=float)
-                            with core.solve(p,old,np.zeros_like(old),{}) as result:
-                                if window == 4096:
-                                    # RHS, original, each sweep and two indexed blocks per pair.
-                                    self.assertEqual(gather.call_count,
-                                        (3+result.k_used)*len(cap)+2*len(p.top.overlap))
-                                return (p.S.data.tobytes(),p.d.tobytes(),result.F.tobytes(),
-                                        result.linear_T.tobytes(),result.k_used)
+        def solve(limit,window,stage=512):
+            from contextlib import ExitStack
+            with ExitStack() as stack:
+                for key,value in (('_K_THRESHOLD',limit),('_MAP_BYTES',limit),('_K_WINDOW',window),
+                                  ('_S_WINDOW',window),('_FILL_STAGE_BYTES',stage)):
+                    stack.enter_context(patch.object(core,key,value))
+                a = stack.enter_context(core.assemble(geo,1.,budget=budget))
+                self.assertEqual(a.K_store.is_ram,limit>1)
+                cells = [cell.K.tobytes() for cell in a.cells]
+                gather = stack.enter_context(patch.object(a.K_store,'copy_into',wraps=a.K_store.copy_into))
+                factor = stack.enter_context(patch.object(core,'splu',wraps=core.splu))
+                p = stack.enter_context(core.prepare(a,cap,DT,{}))
+                self.assertIsNone(a.K_store._active)
+                if window == 4096:
+                    self.assertEqual(gather.call_count,len(cap))
+                gather.reset_mock()
+                if limit == 1:
+                    self.assertIsInstance(p.S,core._WindowedCSC)
+                    data = p.S.values.read_slice(0,p.S.nnz,max_copy_bytes=8*p.S.nnz)
+                else:
+                    data = p.S.data
+                C = factor.call_args.args[0]
+                old = np.arange(len(cap),dtype=float)
+                with core.solve(p,old,np.zeros_like(old),{}) as result:
+                    self.assertIsNone(a.K_store._active)
+                    if limit == 1:
+                        self.assertIsNone(p.S.idx._active)
+                        self.assertIsNone(p.S.values._active)
+                    if window == 4096:
+                        # The overlap correction reuses the preparation pass.
+                        self.assertEqual(gather.call_count,(3+result.k_used)*len(cap))
+                    return (cells,data.tobytes(),p.d.tobytes(),C.data.tobytes(),C.indices.tobytes(),
+                            C.indptr.tobytes(),result.F.tobytes(),result.linear_T.tobytes(),result.k_used)
         baseline = solve(1<<25,1<<20)
         for window in (4096, 1<<16):
             self.assertEqual(solve(1,window),baseline)
+        for key in ('_FILL_STAGE_BYTES','_COARSE_STAGE_BYTES'):
+            with patch.object(core,key,1):
+                try:
+                    solve(1,4096,1 if key == '_FILL_STAGE_BYTES' else 512)
+                except core.Refused as error:
+                    self.assertIn('staging',str(error))
+                    _drop_preserved_workspaces(error)
+                else:
+                    self.fail('oversize stage accepted')
         self.assertEqual(budget.reserved_bytes,entry)
 
     def test_leases_masks_and_refusals(self):

@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev358 - 2026-12-17
+
+### Tectonics
+
+- Bound the direct heat solver's sparse row and Schur value mappings.
+  Keep column order and the 512-column error calculation independent of
+  window boundaries. Reuse shared-face cancellation terms across loads.
+  Coarse projection refuses mapped panels above the 16 MiB staging limit.
+
 ## 0.1.0.dev357 - 2026-12-17
 
 ### Shared 0.1.46 and tectonics

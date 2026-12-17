@@ -19,7 +19,7 @@ from scipy.sparse.linalg import LinearOperator, gmres, splu
 
 from atlas_shared.execution import process_meter as METER
 from atlas_shared.execution.budgets import MemoryLimitError, _ResizableLease, _workspace
-from atlas_shared.execution.temp_arrays import BoundedMappedArray, effective_threshold, temp_array
+from atlas_shared.execution.temp_arrays import BoundedMappedArray, effective_threshold
 from . import geometry_inventory, hho_k2_closure as closure
 from .hho_k2_closure import Refused
 from .hho_k2_order import region_order
@@ -29,7 +29,9 @@ TOL = 1e-11
 _TAU = .20
 _K_MAX = 12
 SPLIT = 134217729.
-_MAP_BYTES = 1 << 24
+_MAP_BYTES = None
+_S_WINDOW = 64 << 20
+_FILL_STAGE_BYTES = _COARSE_STAGE_BYTES = 16 << 20
 _K_THRESHOLD = None
 _K_WINDOW = 64 << 20
 _INDEX32_MAX = np.iinfo(np.int32).max
@@ -158,6 +160,110 @@ def assemble(geometry,conductivity,*,budget,cancel=None):
 def modes(ids):
     return (6*ids[:,None]+np.arange(6,dtype=ids.dtype)).ravel()
 
+def _sparse_store(stack, count, dtype, budget):
+    limit = effective_threshold(budget, threshold_bytes=_MAP_BYTES)
+    size = int(count)*np.dtype(dtype).itemsize
+    return BoundedMappedArray(stack, int(count), dtype, budget=budget,
+                              category='heat-hho-mapped-window', threshold_bytes=limit,
+                              window_bytes=max(np.dtype(dtype).itemsize,size) if size <= limit else _S_WINDOW)
+
+
+class _SparseCursor:
+    """Keep a single physical window for nearby rows. Only owned copies escape."""
+
+    def __init__(self, stack, store, write=False):
+        self.store = store
+        self.write = write
+        self.step = store.window_bytes//store.dtype.itemsize
+        self.window = None
+        self.start = self.stop = 0
+        stack.callback(self.close)
+
+    def close(self):
+        if self.window is not None:
+            self.window.close()
+            self.window = None
+
+    def seek(self, pos):
+        if not self.start <= pos < self.stop:
+            self.close()
+            self.start = pos-pos%self.step
+            self.stop = min(self.start+self.step,self.store.shape[0])
+            self.window = self.store.open_window(self.start,self.stop,write=self.write)
+
+    def transfer(self, pos, array):
+        offset = 0
+        while offset < len(array):
+            self.seek(pos)
+            size = min(self.stop-pos,len(array)-offset)
+            sl = slice(pos-self.start,pos-self.start+size)
+            if self.write:
+                self.window.array[sl] = array[offset:offset+size]
+            else:
+                array[offset:offset+size] = self.window.array[sl]
+            offset += size
+            pos += size
+
+
+class _IndexSlices:
+    def __init__(self, store):
+        self.store = store
+
+    def __getitem__(self, key):
+        return self.store.read_slice(key.start,key.stop,max_copy_bytes=max(_COARSE_STAGE_BYTES,self.store.window_bytes))
+
+
+class _WindowedCSC:
+    """Canonical square CSC with independently resident row and value stores."""
+
+    def __init__(self, ptr, idx, values):
+        self.indptr = ptr
+        self.shape = (len(ptr)-1,)*2
+        self.nnz = int(ptr[-1])
+        self.idx = idx
+        self.indices = _IndexSlices(idx)
+        self.values = values
+        self.step = max(1,min(_S_WINDOW//8,idx.window_bytes//idx.dtype.itemsize,values.window_bytes//8))
+
+    def visit(self, first, last, consume):
+        ptr = self.indptr
+        end = int(ptr[last])
+        for start in range(int(ptr[first]),end,self.step):
+            stop = min(start+self.step,end)
+            lo = int(ptr.searchsorted(start,side='right'))-1
+            hi = int(ptr.searchsorted(stop,side='left'))
+            # Rebase only this fragment. Both ends can cut the same column.
+            local = ptr[lo:hi+1]-start
+            local[0],local[-1] = 0,stop-start
+            with self.idx.open_window(start,stop) as rows, self.values.open_window(start,stop) as data:
+                if consume(lo,local,rows.array,data.array):
+                    return 1
+        return 0
+
+    def multiply(self, x, y, first, last, absolute=False):
+        from scipy.sparse import _sparsetools
+
+        def product(lo, ptr, rows, data):
+            width = len(ptr)-1
+            # Same SciPy kernel and ascending additions as CSC @ x. Its
+            # seven-argument interface is exercised by the split-column test.
+            _sparsetools.csc_matvec(len(y),width,ptr,rows,abs(data) if absolute else data,
+                                    x[lo:lo+width],y)
+        self.visit(first,last,product)
+
+    def __matmul__(self, x):
+        y = np.zeros(self.shape[0])
+        self.multiply(x,y,0,len(y))
+        return y
+
+    def absolute_sum(self, ax, den):
+        subtotal = np.empty_like(den)
+        for start in range(0,len(ax),512):
+            subtotal.fill(0.)
+            self.multiply(ax,subtotal,start,min(start+512,len(ax)),True)
+            den += subtotal
+
+
 def _topology(a,mask,stack,cancel):
     ef = np.flatnonzero(a.first!=a.last)
     size = 6*len(ef)
@@ -191,30 +297,39 @@ def _topology(a,mask,stack,cancel):
         _check(cancel)
         shared[a.first[j],a.last[j]].append(index[j])
     overlap = []
+    ptr = np.zeros(size+1,np.int64)
     for (i,k),faces in shared.items():
         _check(cancel)
-        rows = []
-        for cell in (i,k):
-            b = blocks[cell]
-            pos = {j:n for n,j in enumerate(b.faces)}
-            rows.append(b.E[modes(np.array([pos[j] for j in faces]))])
-        overlap.append((i,k,*rows,modes(np.asarray(faces,dtype=index.dtype))))
-    # Symmetric support only. Numeric entries may be unsymmetric.
-    columns = []
-    for parts in neighbours:
-        _check(cancel)
-        columns.append(modes(np.unique(np.concatenate(parts))))
-    ptr = np.zeros(size+1,np.int64)
-    np.cumsum(np.repeat([len(ids) for ids in columns],6),out=ptr[1:])
+        eg = modes(np.asarray(faces,dtype=index.dtype))
+        overlap.append((i,k,eg))
+        # Parallel faces may name opposite first owners. Size the union
+        # without retaining a second copy of every column.
+        common = len(eg)+6*len(shared.get((k,i),()))
+        ptr[eg+1] = len(blocks[i].eg)+len(blocks[k].eg)-common
+    np.cumsum(ptr,out=ptr)
     if size<=_INDEX32_MAX and ptr[-1]<=_INDEX32_MAX:
         ptr = ptr.astype(np.int32)
-    idx = temp_array(stack, int(ptr[-1]), ptr.dtype, threshold_bytes=_MAP_BYTES)
-    # First writes bring mapped pages into the metered working set.
-    with METER.burst(a.budget,idx.nbytes):
-        for j,ids in enumerate(columns):
-            _check(cancel)
-            idx[ptr[6*j]:ptr[6*j+6]].reshape(6,-1)[:] = ids
-    return NS(ptr=ptr,cursor=cursor,idx=idx,n=size,overlap=overlap,blocks=blocks,ef=ef)
+    idx = _sparse_store(stack,ptr[-1],ptr.dtype,a.budget)
+    diagonal = np.empty(size,ptr.dtype)
+    with ExitStack() as writing:
+        target = _SparseCursor(writing,idx,True)
+        with METER.burst(a.budget,idx.nbytes if idx.is_ram else 0):
+            for j,parts in enumerate(neighbours):
+                _check(cancel)
+                ids = modes(np.unique(np.concatenate(parts))).astype(ptr.dtype,copy=False)
+                col = 6*j
+                diagonal[col:col+6] = ptr[col:col+6]+np.searchsorted(ids,col)+np.arange(6)
+                start,stop = int(ptr[col]),int(ptr[col+6])
+                if stop-start != 6*len(ids):
+                    raise Refused(('row union size',j))
+                target.seek(start)
+                if stop <= target.stop:
+                    target.window.array[start-target.start:stop-target.start].reshape(6,-1)[:] = ids
+                else:
+                    for pos in ptr[col:col+6]:
+                        target.transfer(int(pos),ids)
+    return NS(ptr=ptr,cursor=cursor,idx=idx,n=size,overlap=overlap,blocks=blocks,ef=ef,
+              diagonal=diagonal,correction=[None]*len(overlap))
 
 
 def ratio(num,den):
@@ -390,15 +505,11 @@ def _compile_schur_acc():
         return None
 
     @njit(nogil=True, fastmath=False, cache=False)
-    def _accum_abs_chunked(indptr, indices, data, ax, den):
-        # Match the reference's two additions: sum a row within 512 columns,
-        # then add that subtotal to den. Empty chunks contribute only +0.
-        n = len(ax)
-        partial = np.empty(n, np.float64)
-        stamp = np.full(n, -1, np.int32)
-        for j in range(n):
-            chunk = np.int32(j >> 9)
-            xj = ax[j]
+    def fragment(lo, indptr, indices, data, ax, den, partial, stamp):
+        # Logical 512-column sums survive arbitrary physical window cuts.
+        for j in range(len(indptr)-1):
+            chunk = np.int32((lo+j) >> 9)
+            xj = ax[lo+j]
             for p in range(indptr[j], indptr[j + 1]):
                 i = indices[p]
                 term = math.fabs(data[p]) * xj
@@ -416,7 +527,11 @@ def _compile_schur_acc():
                         den[i] = total
                     stamp[i] = chunk
                 partial[i] = term
-        for i in range(n):
+        return 0
+
+    @njit(nogil=True, fastmath=False, cache=False)
+    def finalize(den,partial,stamp):
+        for i in range(len(den)):
             if stamp[i] >= 0:
                 total = den[i] + partial[i]
                 if not math.isfinite(total):
@@ -427,9 +542,25 @@ def _compile_schur_acc():
     values = types.Array(types.float64, 1, 'C', readonly=True)
     for width in (types.int32, types.int64):
         offsets = types.Array(width, 1, 'C', readonly=True)
-        _accum_abs_chunked.compile((offsets, offsets, values, values, types.float64[::1]))
-    _accum_abs_chunked.disable_compile()
-    return _accum_abs_chunked
+        fragment.compile((types.int64, offsets, offsets, values, values, types.float64[::1],
+                          types.float64[::1], types.int32[::1]))
+    fragment.disable_compile()
+    finalize.compile((types.float64[::1],types.float64[::1],types.int32[::1]))
+    finalize.disable_compile()
+
+    def accumulate(S, ax, den):
+        partial = np.empty(len(ax),np.float64)
+        stamp = np.full(len(ax),-1,np.int32)
+
+        def apply(lo,ptr,rows,data):
+            return fragment(lo,ptr,rows,data,ax,den,partial,stamp)
+
+        if isinstance(S,_WindowedCSC):
+            status = S.visit(0,len(ax),apply)
+        else:
+            status = apply(0,S.indptr,S.indices,S.data)
+        return status or finalize(den,partial,stamp)
+    return accumulate
 
 
 _compiled_action, _ACTION_ROUTE = _compile_route(_compile_action)
@@ -514,6 +645,13 @@ def _schur_operand(a):
 
 def _schur_acc_supported(S, x, b, ax, den):
     n = len(x)
+    if isinstance(S,_WindowedCSC):
+        return (S.shape == (n,n) and 0 < n and (n-1) >> 9 <= _INDEX32_MAX and
+                S.step > 0 and _schur_operand(S.indptr) and S.indptr.shape == (n+1,) and
+                S.indptr.dtype == S.idx.dtype and S.idx.dtype in (np.int32,np.int64) and
+                S.values.dtype == np.float64 and den.flags.writeable and
+                ax.shape == den.shape == (n,) and ax.dtype == den.dtype == np.float64 and
+                _schur_operand(ax) and _schur_operand(den) and _compiled_errstate_ok())
     # The producer supplies canonical CSC. With duplicates SciPy combines
     # entries before taking their absolute values, so use the reference.
     return (type(S) in (sparse.csc_matrix, sparse.csc_array) and
@@ -532,12 +670,14 @@ def schur_back(S,x,b):
     den = abs(b)
     ax = abs(x)
     compiled = _compiled_schur_acc is not None and _schur_acc_supported(S, x, b, ax, den)
-    if compiled and _compiled_schur_acc(S.indptr, S.indices, S.data, ax, den):
+    if compiled and _compiled_schur_acc(S, ax, den):
         # A prior chunk may already have flushed. Replay from the original
         # denominator to retain NumPy's warning and exception behaviour.
         den = abs(b)
         compiled = False
-    if not compiled:
+    if not compiled and isinstance(S,_WindowedCSC):
+        S.absolute_sum(ax,den)
+    elif not compiled:
         for j in range(0,len(x),512):
             sl = slice(j,j+512)
             den += abs(S[:,sl])@ax[sl]
@@ -558,7 +698,89 @@ def _operator(b,K):
     return A
 
 
-def _fill(top,cap,dt,data,cancel,acc):
+class _Scatter:
+    """Stable offset sort within a batch, chronological flushes across batches."""
+
+    def __init__(self, store):
+        if _FILL_STAGE_BYTES < 64:
+            raise Refused('Schur scatter staging')
+        self.store = store
+        # Include argsort, stable-sort workspace, ordered copies and rebasing.
+        n = min(store.shape[0],_FILL_STAGE_BYTES//64)
+        self.pos = np.empty(n,np.int64)
+        self.val = np.empty(n)
+        self.used = 0
+
+    def add(self, start, offsets, values):
+        i = 0
+        while i < len(offsets):
+            if self.used == len(self.pos):
+                self.flush()
+            count = min(len(offsets)-i,len(self.pos)-self.used)
+            sl = slice(self.used,self.used+count)
+            np.add(offsets[i:i+count],start,out=self.pos[sl])
+            self.val[sl] = values[i:i+count]
+            i += count
+            self.used += count
+
+    def flush(self):
+        order = np.argsort(self.pos[:self.used],kind='stable')
+        pos, val = self.pos[order],self.val[order]
+        i = 0
+        step = self.store.window_bytes//8
+        while i < self.used:
+            start = int(pos[i])
+            j = int(pos.searchsorted(start+step))
+            with self.store.open_window(start,int(pos[j-1])+1,write=True) as win:
+                np.add.at(win.array,pos[i:j]-start,val[i:j])
+            i = j
+        self.used = 0
+
+
+def _fill(top,cap,dt,values,cancel,acc):
+    idx = top.idx
+    rows_ram = idx.ram_view(0,idx.shape[0]) if idx.is_ram else None
+    with ExitStack() as writing:
+        reader = None if idx.is_ram else _SparseCursor(writing,idx)
+        if values.is_ram:
+            data = writing.enter_context(values.open_window(0,values.shape[0],write=True)).array
+            scatter = None
+        else:
+            data = None
+            for start in range(0,values.shape[0],values.window_bytes//8):
+                _check(cancel)
+                with values.open_window(start,min(start+values.window_bytes//8,values.shape[0]),write=True) as win:
+                    win.array.fill(0.)
+            scatter = _Scatter(values)
+        _fill_cells(top,cap,dt,data,scatter,rows_ram,reader,cancel,acc)
+        if scatter is not None:
+            scatter.flush()
+    if top.cursor is not None:
+        top.cursor.close()
+    if values.is_ram and idx.is_ram:
+        S = sparse.csc_matrix((data,rows_ram,top.ptr),shape=(top.n,top.n))
+        S.has_sorted_indices = S.has_canonical_format = True
+        diag = S.diagonal()
+        finite = all(np.isfinite(data[j:j+(_S_WINDOW//8)]).all()
+                     for j in range(0,len(data),_S_WINDOW//8))
+    else:
+        S = _WindowedCSC(top.ptr,idx,values)
+        diag = np.empty(top.n)
+        finite = True
+        for start in range(0,S.nnz,S.step):
+            _check(cancel)
+            stop = min(start+S.step,S.nnz)
+            lo,hi = top.diagonal.searchsorted([start,stop])
+            with values.open_window(start,stop) as win:
+                finite &= np.isfinite(win.array).all()
+                diag[lo:hi] = win.array[top.diagonal[lo:hi]-start]
+    del top.diagonal
+    if not (np.all(diag>0) and finite):
+        raise Refused('Schur diagonal or entries')
+    return S,1/np.sqrt(diag)
+
+
+def _fill_cells(top,cap,dt,data,scatter,rows_ram,reader,cancel,acc):
     for i,b in enumerate(top.blocks):
         _check(cancel)
         b.cd = cap[i]/dt
@@ -581,24 +803,26 @@ def _fill(top,cap,dt,data,cancel,acc):
         if err.max()>TOL:
             raise Refused(('unscaled local elimination',i,err.max()))
         S = A[l:,l:]-A[l:,:l]@X
-        _accumulate_pairs(acc,i,b,S,cancel)
+        _accumulate_pairs(acc,i,b,S,A[l:,l:],cancel)
         # Scatter columns in cell order. Only the support is symmetric.
         for pos,j in enumerate(b.faces):
             col = 6*int(j)
-            rows = top.idx[top.ptr[col]:top.ptr[col+1]]
-            dst = data[top.ptr[col]:top.ptr[col+6]].reshape(6,-1)
-            dst[:,np.searchsorted(rows,b.eg)] += S[:,6*pos:6*pos+6].T
-    if top.cursor is not None:
-        top.cursor.close()
-    S = sparse.csc_matrix((data,top.idx,top.ptr),shape=(top.n,top.n))
-    S.has_sorted_indices = S.has_canonical_format = True
-    diag = S.diagonal()
-    if not (np.all(diag>0) and np.isfinite(data).all()):
-        raise Refused('Schur diagonal or entries')
-    return S,1/np.sqrt(diag)
+            start,stop = int(top.ptr[col]),int(top.ptr[col+1])
+            if reader is None:
+                rows = rows_ram[start:stop]
+            else:
+                rows = np.empty(stop-start,top.ptr.dtype)
+                reader.transfer(start,rows)
+            offsets = np.searchsorted(rows,b.eg)
+            if scatter is None:
+                dst = data[start:top.ptr[col+6]].reshape(6,-1)
+                dst[:,offsets] += S[:,6*pos:6*pos+6].T
+            else:
+                for mode in range(6):
+                    scatter.add(int(top.ptr[col+mode]),offsets,S[:,6*pos+mode])
 
 
-def _accumulate_pairs(acc, i, b, S, cancel):
+def _accumulate_pairs(acc, i, b, S, face_block, cancel):
     # Free the other incident faces before estimating soft modes on this pair.
     sym = .5*(S+S.T)
     inverse = acc.inverse
@@ -609,6 +833,15 @@ def _accumulate_pairs(acc, i, b, S, cancel):
         other = np.ones(len(b.eg), bool)
         other[p] = False
         pp = np.ix_(p,p)
+        # The face-face submatrix is unchanged by the border and mass updates.
+        # Keep physical first/last order even if traversal reached last first.
+        block = face_block[pp]
+        prior = acc.top.correction[j]
+        if prior is None:
+            acc.top.correction[j] = block
+        else:
+            left,right = (block,prior) if i == acc.top.overlap[j][0] else (prior,block)
+            acc.top.correction[j] = abs(left+right)-abs(left)-abs(right)
         acc.raw[j] += S[pp]
         N = sym[pp]
         if other.any():
@@ -663,42 +896,68 @@ def _coarse_matrix(S,d,packed,neighbours,offset,heights,nz,cancel):
     data = np.empty(nz)
     idx = np.empty(nz,np.int32)
     ptr = np.zeros(offset[-1]+1,np.int32)
-    cursor = 0
-    for j,(eg,_,_,P) in enumerate(packed):
-        _check(cancel)
-        col = int(eg[0])
-        start,end = S.indptr[col:col+2]
-        rows = S.indices[start:end]
-        W = S.data[S.indptr[eg,None]+np.arange(len(rows))].T @ (d[eg,None]*P)
-        W *= d[rows,None]
-        height = heights[j]
-        k = P.shape[1]
-        stop = cursor+height*k
-        slab = data[cursor:stop].reshape(k,height).T
-        ids = idx[cursor:stop].reshape(k,height)
-        pos = 0
-        for q in neighbours[j]:
-            other,_,_,Q = packed[q]
-            sub = slice(pos,pos+Q.shape[1])
-            slab[sub] = Q.T @ W[np.searchsorted(rows,other)]
-            ids[:,sub] = np.arange(offset[q],offset[q+1])
-            pos += Q.shape[1]
-        ptr[offset[j]+1:offset[j+1]+1] = cursor+height*np.arange(1,k+1)
-        cursor = stop
+    widths = np.diff(np.asarray(offset,dtype=np.int64))
+    prefix = np.cumsum(np.asarray(heights,dtype=np.int64)*widths)
+    windowed = isinstance(S,_WindowedCSC)
+    order = range(len(packed))
+    if windowed:
+        order = sorted(order,key=lambda j: int(packed[j][0][0]))
+    with ExitStack() as reading:
+        if windowed:
+            indices = _SparseCursor(reading,S.idx)
+            values = _SparseCursor(reading,S.values)
+        for j in order:
+            eg,_,_,P = packed[j]
+            _check(cancel)
+            col = int(eg[0])
+            start,end = map(int,S.indptr[col:col+2])
+            if windowed:
+                n = end-start
+                amount = n*(S.indptr.itemsize+8*len(eg))
+                if amount > _COARSE_STAGE_BYTES:
+                    raise Refused(('coarse gather exceeds staging',j,amount))
+                rows = np.empty(n,S.indptr.dtype)
+                indices.transfer(start,rows)
+                # Gather the complete C-order advanced-indexing operand.
+                # Stripping its transpose could change BLAS rounding.
+                panel = np.empty((len(eg),n))
+                for row,c in zip(panel,eg,strict=True):
+                    values.transfer(int(S.indptr[c]),row)
+                W = panel.T @ (d[eg,None]*P)
+                del panel,row
+            else:
+                rows = S.indices[start:end]
+                W = S.data[S.indptr[eg,None]+np.arange(len(rows))].T @ (d[eg,None]*P)
+            W *= d[rows,None]
+            height = heights[j]
+            k = P.shape[1]
+            stop = int(prefix[j])
+            cursor = stop-height*k
+            slab = data[cursor:stop].reshape(k,height).T
+            ids = idx[cursor:stop].reshape(k,height)
+            pos = 0
+            for q in neighbours[j]:
+                other,_,_,Q = packed[q]
+                sub = slice(pos,pos+Q.shape[1])
+                slab[sub] = Q.T @ W[np.searchsorted(rows,other)]
+                ids[:,sub] = np.arange(offset[q],offset[q+1])
+                pos += Q.shape[1]
+            ptr[offset[j]+1:offset[j+1]+1] = cursor+height*np.arange(1,k+1)
     return sparse.csc_matrix((data,idx,ptr),shape=(len(ptr)-1,)*2)
 
 
 def _factors(top,cap,dt,stack,cancel,budget):
-    data = temp_array(stack, len(top.idx), threshold_bytes=_MAP_BYTES)
-    with METER.burst(budget,data.nbytes):
-        data.fill(0.)
+    data = _sparse_store(stack,top.ptr[-1],np.float64,budget)
+    if data.is_ram:
+        with METER.burst(budget,data.nbytes), data.open_window(0,data.shape[0],write=True) as win:
+            win.array.fill(0.)
     if not top.n:
         S,d = _fill(top,cap,dt,data,cancel,None)
         return S,d,None
     groups = [item[-1] for item in top.overlap]
     n,m = top.n,len(groups)
     size = 8*sum(len(g)**2 for g in groups)
-    retained = size+4*n+8*n*_K_MAX+2048*m+65536
+    retained = 2*size+4*n+8*n*_K_MAX+2048*m+65536
     stack.enter_context(budget.reserve(retained,category='heat-hho-twolevel-pairs'))
     # Neumann blocks and the largest local complement or eigensolve.
     width = max(len(b.eg) for b in top.blocks)
@@ -709,7 +968,7 @@ def _factors(top,cap,dt,stack,cancel,budget):
             for j,(left,right,*_) in enumerate(top.overlap):
                 incident[left].append(j)
                 incident[right].append(j)
-            acc = NS(groups=groups,incident=incident,inverse=np.empty(n,groups[0].dtype),
+            acc = NS(top=top,groups=groups,incident=incident,inverse=np.empty(n,groups[0].dtype),
                      raw=[np.zeros((len(g),len(g)),order='F') for g in groups],
                      neumann=[np.zeros((len(g),len(g))) for g in groups])
             S,d = _fill(top,cap,dt,data,cancel,acc)
@@ -754,16 +1013,13 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None):
     dt = float(dt)
     if not math.isfinite(dt) or dt<=0:
         raise Refused('invalid duration')
-    # Account sparse support before building it. Sum of local squares
-    # bounds its union. Parallel faces share entries in the actual matrix.
-    entries = local = slab = width = 0
+    local = slab = width = 0
     for b in a.cells:
-        entries += (6*int(np.count_nonzero(a.first[b.ids]!=a.last[b.ids])))**2
         n = 10+6*len(b.ids)
         width = max(width,n)
         local += 8*n*n + 16*n + 256  # Local factors and two projected borders.
         slab = max(slab,8*len(b.ids)*n)
-    retained = 4096*(nf+nc) + 20*entries + local
+    retained = 4096*(nf+nc) + 8*(6*nf+1) + local
     with _workspace(a.budget,retained,'heat-hho-operator') as stack:
         cap = _positive(capacity,nc)
         kinds = {a.face_ids[j]:boundary_kinds.get(a.face_ids[j],'power') for j in a.walls}
@@ -773,7 +1029,11 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None):
         for j in a.walls:
             mask[j] = kinds[a.face_ids[j]]=='temperature'
         local_stage = 0 if not hasattr(a, 'K_store') or a.K_store.is_ram else 8*width**2
-        with _workspace(a.budget,16*entries+32768*nf+slab+local_stage,'heat-hho-condense') as work:
+        # Row unions are streamed, resident arrays and live mappings pay
+        # their own leases. Scatter and projection staging do not overlap.
+        stage = max(_FILL_STAGE_BYTES,_COARSE_STAGE_BYTES,_S_WINDOW//8)
+        scratch = 32768*nf+slab+local_stage+stage+64*width**2
+        with _workspace(a.budget,scratch,'heat-hho-condense') as work:
             top = _topology(a,mask,stack,cancel)
             if top.cursor is not None:
                 work.callback(top.cursor.close)
@@ -841,7 +1101,10 @@ def _solve_schur(p,rhs,cancel):
     if not np.any(rhs):
         return np.zeros_like(rhs),0.
     # Restart basis plus vectors held by GMRES, preconditioning and residual checks.
-    with _workspace(p.assembly.budget,8*(41+40)*len(rhs)+1048576,'heat-hho-krylov'):
+    # Residual, denominator, absolute inputs, subtotal/stamps, rebased
+    # pointers and a single absolute data window during reference replay.
+    extra = 64*len(rhs)+8*p.S.step if isinstance(p.S,_WindowedCSC) else 0
+    with _workspace(p.assembly.budget,8*(41+40)*len(rhs)+1048576+extra,'heat-hho-krylov'):
         return _krylov(p,rhs,cancel)
 
 
@@ -920,11 +1183,8 @@ def _original(top,x,loads,cancel):
         residual[b.eg] += ax[l:]
         rhs[b.eg] += r[l:]
         denom[b.eg] += w[l:]
-    for i,j,pi,pj,eg in top.overlap:
-        a,b = top.blocks[i],top.blocks[j]
-        left = (a.K if top.cursor is None else top.cursor.block(a))[np.ix_(pi,pi)]
-        right = (b.K if top.cursor is None else top.cursor.block(b))[np.ix_(pj,pj)]
-        denom[eg] += (abs(left+right)-abs(left)-abs(right))@abs(x[eg])
+    for (_,_,eg),correction in zip(top.overlap,top.correction,strict=True):
+        denom[eg] += correction@abs(x[eg])
     bw = float(quotient(max(num,abs(residual-rhs).max(initial=0.)),
                         max(den,(denom+abs(rhs)).max(initial=0.))))
     if not bw<=TOL:
