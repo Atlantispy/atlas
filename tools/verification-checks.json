@@ -139,7 +139,7 @@
       "id": "atlas.shared.temp-arrays",
       "module": "tests/test_shared_temp_arrays.py",
       "entry_point": "TempArrays",
-      "purpose": "Verify scratch spill boundaries, object refusal, exact byte arithmetic and unmap before file close on success or failure.",
+      "purpose": "Verify scratch spill boundaries, object refusal, exact byte arithmetic stream promotion under a live budget, bounded aligned windows, retained exports, owned cross-window copies and unmap before file close on success or failure.",
       "process": "Shared helper qualification",
       "owner": "Atlas shared",
       "consumers": ["Tectonics heat solver"],
@@ -148,7 +148,7 @@
       "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
       "execution": {"stages":["unit tests"],"trigger":"Explicit unittest or test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"tests.test_shared_temp_arrays"},
       "on_failure": "Fail the helper test.",
-      "affected_by": ["temp_array, NumPy dtype and memmap semantics, ExitStack lifetime"],
+      "affected_by": ["temp_array, BoundedMappedArray, NumPy dtype and memmap semantics, ExitStack lifetime"],
       "evidence": ["tests/test_shared_temp_arrays.py","shared/docs/execution.md"]
     },
     {
@@ -411,7 +411,7 @@
       "id": "atlas.heat.direct-operator",
       "module": "tectonics/tests/integration/test_heat_hho_k2_core.py",
       "entry_point": "DirectHeat",
-      "purpose": "Exercise degree-two local and global solves, signed-zero panel keys, exact recovery on a final owner at a different precision, dyadic box bypass and forced recovery parity, read-only block sharing across translated interior cells, mapped cancellation with distinct conductivities, exactly one pair per interior mode, shared sorted row support within each pair, one coarse factor per nonempty preparation, Schur chunk parity and arithmetic replay, cancellation within a repeated pair, deterministic interior face permutations across disconnected components and parallel faces, both words of a rounded matrix action, ordered overflow and NumPy exceptions, boundary recovery, signed first-owner transfers, masks and operator lifetime.",
+      "purpose": "Exercise degree-two local and global solves, signed-zero panel keys, exact recovery on a final owner at a different precision, dyadic box bypass and forced recovery parity, read-only block sharing across translated interior cells, spill and mapped cancellation, split stiffness parity and gathers per pass, exactly one pair per interior mode, shared sorted row support within each pair, one coarse factor per nonempty preparation, Schur chunk parity and arithmetic replay, cancellation within a repeated pair, deterministic interior face permutations across disconnected components and parallel faces, both words of a rounded matrix action, ordered overflow and NumPy exceptions, boundary recovery, signed first-owner transfers, masks and operator lifetime.",
       "process": "Heat operator unit tests",
       "owner": "Atlas tectonics",
       "consumers": ["Composed heat", "Heat accuracy reviewers"],
@@ -420,7 +420,7 @@
       "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
       "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
       "on_failure": "Fail the operator test.",
-      "affected_by": ["hho_k2_closure", "directed MPFR casts, rational polygon moments and panel ownership", "hho_k2_solver", "hho_k2_order", "mpfr_key", "temp_array", "dissect_edge_order", "prepared binary64 borders and local recovery layout", "metric order and lifetime", "SciPy eigenvectors, GMRES and sparse factors", "NumPy error handling", "Numba and llvmlite code generation"],
+      "affected_by": ["hho_k2_closure", "directed MPFR casts, rational polygon moments and panel ownership", "hho_k2_solver", "hho_k2_order", "mpfr_key", "temp_array", "BoundedMappedArray", "dissect_edge_order", "prepared binary64 borders and local recovery layout", "metric order and lifetime", "SciPy eigenvectors, GMRES and sparse factors", "NumPy error handling", "Numba and llvmlite code generation"],
       "evidence": ["tectonics/tests/integration/test_heat_hho_k2_core.py"]
     },
     {

@@ -5,7 +5,7 @@ capacity vector and time step. A new load never changes its factors.
 """
 from collections import defaultdict
 from concurrent.futures import CancelledError
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from io import BytesIO
 import math
 from tempfile import TemporaryFile
@@ -19,7 +19,7 @@ from scipy.sparse.linalg import LinearOperator, gmres, splu
 
 from atlas_shared.execution import process_meter as METER
 from atlas_shared.execution.budgets import MemoryLimitError, _ResizableLease, _workspace
-from atlas_shared.execution.temp_arrays import temp_array
+from atlas_shared.execution.temp_arrays import BoundedMappedArray, effective_threshold, temp_array
 from . import geometry_inventory, hho_k2_closure as closure
 from .hho_k2_closure import Refused
 from .hho_k2_order import region_order
@@ -30,7 +30,47 @@ _TAU = .20
 _K_MAX = 12
 SPLIT = 134217729.
 _MAP_BYTES = 1 << 24
+_K_THRESHOLD = None
+_K_WINDOW = 64 << 20
 _INDEX32_MAX = np.iinfo(np.int32).max
+
+
+class _FileCell(NS):
+    @property
+    def K(self):
+        n = self._K_n
+        return self._K_store.read_slice(self._K_off, self._K_off+n*n,
+                                        max_copy_bytes=8*n*n).reshape(n,n)
+
+
+class _KCursor:
+    """One sequential mapping per pass. Gather split blocks in admitted scratch."""
+
+    def __init__(self, store):
+        self.store = store
+        self.window = None
+        self.start = self.stop = 0
+
+    def close(self):
+        if self.window is not None:
+            self.window.close()
+            self.window = None
+
+    def block(self, b):
+        n, start = b._K_n, b._K_off
+        stop = start+n*n
+        if self.window is None or not self.start <= start <= stop <= self.stop:
+            self.close()
+            count = self.store.window_bytes//8
+            if n*n > count:
+                return b.K
+            # Nearby pairs often revisit an earlier cell in the same window.
+            self.start = start - start%count
+            if stop > self.start+count:
+                return b.K
+            self.stop = min(self.start+count, self.store.shape[0])
+            self.window = self.store.open_window(self.start, self.stop)
+        return self.window.array[start-self.start:stop-self.start].reshape(n,n)
 
 
 def _face_count(faces):
@@ -58,16 +98,29 @@ def assemble(geometry,conductivity,*,budget,cancel=None):
     with _workspace(budget,retained,'heat-hho-blocks') as stack:
         k = _positive(conductivity,nc)
         blocks = stack.enter_context(_ResizableLease(budget,category='heat-hho-blocks'))
+        pending = stack.enter_context(ExitStack())
         stream = BytesIO()
+        limit = effective_threshold(budget, threshold_bytes=_K_THRESHOLD)
 
         def append(K):
             nonlocal stream
-            start = blocks.count
-            blocks.resize(start+K.nbytes)
-            if start < _MAP_BYTES <= blocks.count:
-                handle = stack.enter_context(TemporaryFile())
-                handle.write(stream.getbuffer())
-                stream = handle
+            start = stream.tell()
+            if isinstance(stream, BytesIO):
+                end = start+K.nbytes
+                if end <= limit and K.nbytes <= budget.available_bytes:
+                    blocks.resize(end)
+                else:
+                    handle = TemporaryFile()
+                    pending.callback(handle.close)
+                    step = min(_K_WINDOW, 16 << 20)
+                    with stream.getbuffer() as buf:
+                        for pos in range(0, start, step):
+                            _check(cancel)
+                            handle.write(buf[pos:pos+step])
+                    stream.close()
+                    stream = handle
+                    blocks.resize(0)
+                    _check(cancel)
             stream.write(K.ravel())
             return start//8
 
@@ -78,23 +131,23 @@ def assemble(geometry,conductivity,*,budget,cancel=None):
         with _workspace(budget,work,'heat-hho-quadrature') as scratch:
             keys = scratch.enter_context(_ResizableLease(budget,category='heat-hho-templates'))
             cells,walls,neighbours = closure.build(geometry,k,append,keys,budget,cancel)
-        if blocks.count < _MAP_BYTES:
-            storage = np.frombuffer(stream.getvalue(),dtype=float)
-            stream.close()
-            del stream
-        else:
-            stream.flush()
-            storage = np.memmap(stream,dtype=float,mode='r',shape=(blocks.count//8,))
-            stack.callback(storage._mmap.close)
-        # Offsets survive the switch from memory to disk. Bind only after
-        # the last append, with cancellation still inside the mapped lifetime.
-        for cell in cells:
+        store = BoundedMappedArray.from_stream(
+            stack, stream, stream.tell()//8, budget=budget, category='heat-hho-mapped-window',
+            threshold_bytes=limit, window_bytes=_K_WINDOW, readonly=True)
+        pending.pop_all()
+        blocks.resize(0)
+        for i,cell in enumerate(cells):
             _check(cancel)
             n = 10+6*len(cell.ids)
-            cell.K = storage[cell.K:cell.K+n*n].reshape(n,n)
+            start = cell.K
+            if store.is_ram:
+                cell.K = store.ram_view(start, start+n*n).reshape(n,n)
+            else:
+                del cell.K
+                cells[i] = _FileCell(**vars(cell), _K_store=store, _K_off=start, _K_n=n)
         first = np.array([linked[0][0] for linked in geometry._incidence])
         last = np.array([linked[-1][0] for linked in geometry._incidence])
-        owner = NS(cells=cells,walls=walls,neighbours=neighbours,first=first,last=last,
+        owner = NS(cells=cells,K_store=store,walls=walls,neighbours=neighbours,first=first,last=last,
                    face_ids=geometry._face_ids,budget=budget,conductivity=k)
         try:
             yield owner
@@ -114,11 +167,15 @@ def _topology(a,mask,stack,cancel):
     neighbours = [[] for _ in ef]
     shared = defaultdict(list)
     blocks = []
+    cursor = _KCursor(a.K_store) if hasattr(a, 'K_store') and not a.K_store.is_ram else None
     for i,cell in enumerate(a.cells):
         _check(cancel)
         ids = cell.ids
         interior = index[ids]>=0
-        b = NS(ids=ids,K=cell.K,m=cell.m,first=a.first[ids]==i,
+        block = NS if cursor is None else _FileCell
+        storage = (dict(K=cell.K) if cursor is None else
+                   dict(_K_store=a.K_store, _K_off=cell._K_off, _K_n=cell._K_n))
+        b = block(**storage, ids=ids,m=cell.m,first=a.first[ids]==i,
                W=10+modes(np.flatnonzero(mask[ids])),fixed=ids[mask[ids]],
                E=10+modes(np.flatnonzero(interior)),faces=index[ids[interior]])
         b.eg = modes(b.faces)
@@ -157,7 +214,7 @@ def _topology(a,mask,stack,cancel):
         for j,ids in enumerate(columns):
             _check(cancel)
             idx[ptr[6*j]:ptr[6*j+6]].reshape(6,-1)[:] = ids
-    return NS(ptr=ptr,idx=idx,n=size,overlap=overlap,blocks=blocks,ef=ef)
+    return NS(ptr=ptr,cursor=cursor,idx=idx,n=size,overlap=overlap,blocks=blocks,ef=ef)
 
 
 def ratio(num,den):
@@ -493,8 +550,8 @@ def _local(b,rhs):
     return d*lu_solve(b.ff,d*rhs)
 
 
-def _operator(b):
-    A = b.K[np.ix_(b.free,b.free)]
+def _operator(b,K):
+    A = K[np.ix_(b.free,b.free)]
     A[:,0] = b.c0[b.free]
     A[0] = b.r0[b.free]
     A[:10,:10] += b.cd*np.outer(b.m,b.m)
@@ -505,8 +562,10 @@ def _fill(top,cap,dt,data,cancel,acc):
     for i,b in enumerate(top.blocks):
         _check(cancel)
         b.cd = cap[i]/dt
-        b.c0,b.r0 = _border(b.K)
-        A = _operator(b)
+        K = b.K if top.cursor is None else top.cursor.block(b)
+        b.c0,b.r0 = _border(K)
+        A = _operator(b,K)
+        del K
         l = len(b.L)
         ll = A[:l,:l]
         diag = ll.diagonal()
@@ -529,6 +588,8 @@ def _fill(top,cap,dt,data,cancel,acc):
             rows = top.idx[top.ptr[col]:top.ptr[col+1]]
             dst = data[top.ptr[col]:top.ptr[col+6]].reshape(6,-1)
             dst[:,np.searchsorted(rows,b.eg)] += S[:,6*pos:6*pos+6].T
+    if top.cursor is not None:
+        top.cursor.close()
     S = sparse.csc_matrix((data,top.idx,top.ptr),shape=(top.n,top.n))
     S.has_sorted_indices = S.has_canonical_format = True
     diag = S.diagonal()
@@ -695,10 +756,11 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None):
         raise Refused('invalid duration')
     # Account sparse support before building it. Sum of local squares
     # bounds its union. Parallel faces share entries in the actual matrix.
-    entries = local = slab = 0
+    entries = local = slab = width = 0
     for b in a.cells:
         entries += (6*int(np.count_nonzero(a.first[b.ids]!=a.last[b.ids])))**2
-        n = len(b.K)
+        n = 10+6*len(b.ids)
+        width = max(width,n)
         local += 8*n*n + 16*n + 256  # Local factors and two projected borders.
         slab = max(slab,8*len(b.ids)*n)
     retained = 4096*(nf+nc) + 20*entries + local
@@ -710,8 +772,11 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None):
         mask = np.zeros(nf,bool)
         for j in a.walls:
             mask[j] = kinds[a.face_ids[j]]=='temperature'
-        with _workspace(a.budget,16*entries+32768*nf+slab,'heat-hho-condense'):
+        local_stage = 0 if not hasattr(a, 'K_store') or a.K_store.is_ram else 8*width**2
+        with _workspace(a.budget,16*entries+32768*nf+slab+local_stage,'heat-hho-condense') as work:
             top = _topology(a,mask,stack,cancel)
+            if top.cursor is not None:
+                work.callback(top.cursor.close)
             S,d,factors = _factors(top,cap,dt,stack,cancel,a.budget)
             stencils = closure.stencils(a,np.flatnonzero(mask),cancel)
         _check(cancel)
@@ -755,18 +820,20 @@ def _rhs(p,job,cancel):
     loads = []
     for i,b in enumerate(p.top.blocks):
         _check(cancel)
+        K = (b.K if p.top.cursor is None else p.top.cursor.block(b)) if len(b.W) or len(b.E) else None
         r = np.zeros(len(b.free))
         r[:10] = b.m*job.off[i]
         if len(b.W):
-            cols = b.K[np.ix_(b.free,b.W)]
-            cols[0] = -b.K[10::6][:,b.W].sum(axis=0)
+            cols = K[np.ix_(b.free,b.W)]
+            cols[0] = -K[10::6][:,b.W].sum(axis=0)
             r -= cols@job.wdd[b.fixed,:,0].ravel()
         loads.append(r)
         if len(b.E):
             l = len(b.L)
-            coupling = b.K[np.ix_(b.E,b.L)]
-            coupling[:,0] = -b.K[:,10::6][b.E].sum(axis=1)
+            coupling = K[np.ix_(b.E,b.L)]
+            coupling[:,0] = -K[:,10::6][b.E].sum(axis=1)
             rhs[b.eg] += r[l:]-coupling@_local(b,r[:l])
+        del K
     return rhs,loads
 
 
@@ -838,7 +905,7 @@ def _original(top,x,loads,cancel):
     num = den = 0.
     for i,(b,r) in enumerate(zip(top.blocks,loads,strict=True)):
         _check(cancel)
-        A = _operator(b)
+        A = _operator(b,b.K if top.cursor is None else top.cursor.block(b))
         l = len(b.L)
         ue = x[b.eg]
         base = r[:l]-A[:l,l:]@ue
@@ -854,8 +921,9 @@ def _original(top,x,loads,cancel):
         rhs[b.eg] += r[l:]
         denom[b.eg] += w[l:]
     for i,j,pi,pj,eg in top.overlap:
-        left = top.blocks[i].K[np.ix_(pi,pi)]
-        right = top.blocks[j].K[np.ix_(pj,pj)]
+        a,b = top.blocks[i],top.blocks[j]
+        left = (a.K if top.cursor is None else top.cursor.block(a))[np.ix_(pi,pi)]
+        right = (b.K if top.cursor is None else top.cursor.block(b))[np.ix_(pj,pj)]
         denom[eg] += (abs(left+right)-abs(left)-abs(right))@abs(x[eg])
     bw = float(quotient(max(num,abs(residual-rhs).max(initial=0.)),
                         max(den,(denom+abs(rhs)).max(initial=0.))))
@@ -864,8 +932,9 @@ def _original(top,x,loads,cancel):
     return bw
 
 
-def local_recover(b,xe,job,i,cancel):
-    K = b.K
+def local_recover(b,xe,job,i,cancel,K=None):
+    if K is None:
+        K = b.K
     L = b.L
     full = np.zeros((len(K),2))
     full[b.E] = xe
@@ -917,13 +986,15 @@ def _sweep(p,job,x,cancel):
     linear = np.empty(len(p.cap))
     local_bw = 0.
     for i,b in enumerate(p.top.blocks):
-        full,mean,bw,y = local_recover(b,x[b.eg],job,i,cancel)
+        K = b.K if p.top.cursor is None else p.top.cursor.block(b)
+        full,mean,bw,y = local_recover(b,x[b.eg],job,i,cancel,K)
         local_bw = max(local_bw,bw)
         linear[i] = math.fsum([job.ref,*mean])
         side = (~b.first).astype(int)
         pos = (b.E[::6]-10)//6
         sides[np.repeat(side[pos],6),b.eg] = -y[b.E]
-        E = b.K[b.E]
+        E = K[b.E]
+        del K
         E[:,0] = b.c0[b.E]
         np.abs(E,out=E)
         scale_e[b.eg] += E@abs(full[:,0]+full[:,1])
@@ -957,9 +1028,11 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
     """Borrow raw signed joules (out of first owner) and linear temperatures."""
     _check(cancel)
     p = prepared
-    width = max(len(b.K) for b in p.top.blocks)
+    width = max(10+6*len(b.ids) for b in p.top.blocks)
     work = 2048*len(p.mask)+128*width**2+128*p.top.n
-    with _workspace(p.assembly.budget,work,'heat-hho-solve'):
+    with _workspace(p.assembly.budget,work,'heat-hho-solve') as scratch:
+        if p.top.cursor is not None:
+            scratch.callback(p.top.cursor.close)
         job = _load(p,old_energy,source_power,wall_values,cancel)
         job._action_counts = {site: dict(compiled_calls=0, fallback_calls=0, status_fallbacks=0)
                               for site in ('inner','mean','outer')}
@@ -977,6 +1050,8 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
             bw = max(bw,err)
             x[:,0],x[:,1] = dd_add(x[:,0],x[:,1],dx)
         _check(cancel)
+        if p.top.cursor is not None:
+            p.top.cursor.close()
         F = _transfer(p,state.actions)
         result = NS(F=F,linear_T=state.linear_T,k_used=k,routes=job.routes,
                     _action_route=_ACTION_ROUTE,schur_route=_SCHUR_ROUTE,_action_counts=job._action_counts,

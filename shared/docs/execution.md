@@ -8,6 +8,23 @@ opt-in profiling. Nothing here imports a domain package.
 
 [`temp_arrays.py`](../src/atlas_shared/execution/temp_arrays.py) supplies `temp_array(stack, shape, dtype=float, *, threshold_bytes=1 << 24)`. Numeric scratch below the threshold stays in memory. Larger arrays and those exactly at the threshold use a temporary mapping. Release every view before the exit stack closes the mapping and file. The caller owns budget accounting.
 
+For bounded access, `BoundedMappedArray(stack, shape, dtype, budget=...)` reserves
+the resident allocation or maps a single axis-zero window at a time. The default
+RAM threshold is the larger of 16 MiB and a quarter of available bytes. An
+explicit threshold includes equality. File windows default to 64 MiB plus any
+alignment prefix. Each row must fit a window. Flatten larger records before
+storage. `from_stream` takes a complete temporary file or promotes a BytesIO
+buffer, spilling when the additional RAM reservation cannot fit. The caller
+keeps the source funded until transfer completes.
+
+Use `with a.open_window(start, stop) as win` and consume `win.array` within
+the scope. Request `write=True` for writes. A surviving file view prevents
+remapping. Release all aliases and retry close before reusing the budget.
+Use `map_window` for a callback, `ram_view` for a read-only RAM borrow or
+`read_slice` for an owned copy. Callers fund copy space including any larger
+explicit `max_copy_bytes`. Use `copy_into` and `write_slice` for transfers
+across windows. Closing a mapping provides no durability guarantee.
+
 [`run_settings.py`](../src/atlas_shared/execution/run_settings.py) supplies `load_settings`, `read_settings` (the values with the file's digest), `validate_settings` and `resolve_run_settings` to the runtime dispatcher, `settings_receipt` to the runtime for its record, and `settings_differences` to a reader for its final record. The dispatcher uses these only when given a settings file. The resolver prepares arguments and a child environment in memory. Heavy tickets retain their resource policy. See the [settings format](../../docs/DEVELOPMENT_TOOLS.md#one-settings-file-per-run-atlasrun-settingsv1).
 
 `SUPPORTED_VARIABLES` lists the environment switches recorded by `settings_receipt`, including the J3, width scan, record codec and heat support cache roots. The [IV chain driver](../../tools/runs/iv1_chain.py) reads this list from the selected package. Older settings modules without the list retain upper-case `ATLAS_*` support.
@@ -84,7 +101,7 @@ opt-in profiling. Nothing here imports a domain package.
 
 ## Callers
 
-- The heat solver uses `temp_array` for sparse indices and factor data. Assembly retains its own growing file.
+- The heat solver uses `temp_array` for sparse indices and factor data. Assembly passes its growing stiffness stream to `BoundedMappedArray` and reuses a window across adjacent blocks.
 - Tectonics admits all estimated work through `budgets`; `DEFAULT_BUDGET`, `select_budget` and the record
   helpers stay in [`resources.py`](../../tectonics/src/atlas_tectonics/integration/resources.py).
   [`dispatch.py`](../../tectonics/src/atlas_tectonics/integration/parallel/dispatch.py) owns optional work through `RevocableOwner`.

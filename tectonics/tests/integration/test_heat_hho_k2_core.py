@@ -423,29 +423,57 @@ class DirectHeat(unittest.TestCase):
                     self.assertEqual(r.routes[j],'mean')
 
     def test_mapped_assembly_escape(self):
-        budget = WorkBudget(1<<30)
-        geo = MH.MimeticGeometry(_sheared_grid(10,indexed=True),budget=budget)
+        _,geo,cap,_,budget = uniform._fixture(2,Q(1,4))
         entry = budget.reserved_bytes
-        files,maps = [],[]
-        temporary,memmap = core.TemporaryFile,np.memmap
+        files = []
+        temporary = core.TemporaryFile
         def opened():
             files.append(temporary())
             return files[-1]
-        def mapped(*args,**kw):
-            array = memmap(*args,**kw)
-            maps.append(array._mmap)
-            return array
-        with patch.object(core,'TemporaryFile',opened),patch.object(np,'memmap',mapped):
+        with patch.object(core,'TemporaryFile',opened), patch.object(core,'_K_THRESHOLD',1):
             try:
-                # Distinct coefficients keep the stored blocks above the mapping threshold.
-                k = 1.+1e-4*np.arange(len(geo._cells))
-                with core.assemble(geo,k,budget=budget,cancel=lambda:bool(maps)):
+                with core.assemble(geo,1.,budget=budget,cancel=lambda:bool(files)):
                     self.fail('cancelled assembly yielded')
             except CancelledError as error:
                 self.assertGreater(budget.reserved_bytes,entry)
-                self.assertFalse(files[0].closed or maps[0].closed)
+                self.assertFalse(files[0].closed)
                 _drop_preserved_workspaces(error)
-        self.assertTrue(files[0].closed and maps[0].closed)
+            self.assertTrue(files[0].closed)
+            try:
+                with core.assemble(geo,1.,budget=budget) as a:
+                    store = a.K_store
+                    with core.prepare(a,cap,DT,{},cancel=lambda:store._active is not None):
+                        self.fail('cancelled preparation yielded')
+            except CancelledError as error:
+                mm = store._active._mapping
+                self.assertFalse(files[1].closed or mm.closed)
+                _drop_preserved_workspaces(error)
+            self.assertTrue(files[1].closed and mm.closed)
+        self.assertEqual(budget.reserved_bytes,entry)
+
+    def test_split_stiffness_blocks(self):
+        _,geo,cap,_,budget = uniform._fixture(2,Q(1,4))
+        entry = budget.reserved_bytes
+        def solve(limit,window):
+            with patch.object(core,'_K_THRESHOLD',limit), patch.object(core,'_K_WINDOW',window):
+                with core.assemble(geo,1.,budget=budget) as a:
+                    self.assertEqual(a.K_store.is_ram, limit>1)
+                    with patch.object(a.K_store,'copy_into',wraps=a.K_store.copy_into) as gather:
+                        with core.prepare(a,cap,DT,{}) as p:
+                            if window == 4096:
+                                self.assertEqual(gather.call_count,len(cap))
+                            gather.reset_mock()
+                            old = np.arange(len(cap),dtype=float)
+                            with core.solve(p,old,np.zeros_like(old),{}) as result:
+                                if window == 4096:
+                                    # RHS, original, each sweep and two indexed blocks per pair.
+                                    self.assertEqual(gather.call_count,
+                                        (3+result.k_used)*len(cap)+2*len(p.top.overlap))
+                                return (p.S.data.tobytes(),p.d.tobytes(),result.F.tobytes(),
+                                        result.linear_T.tobytes(),result.k_used)
+        baseline = solve(1<<25,1<<20)
+        for window in (4096, 1<<16):
+            self.assertEqual(solve(1,window),baseline)
         self.assertEqual(budget.reserved_bytes,entry)
 
     def test_leases_masks_and_refusals(self):

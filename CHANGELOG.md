@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev357 - 2026-12-17
+
+### Shared 0.1.46 and tectonics
+
+- Add bounded scratch mappings with explicit window ownership and budgeted
+  promotion from a byte stream. Use them for the direct heat solver's local
+  stiffness matrices. Shared in-memory templates retain their original offsets.
+  Sparse indices and Schur data still use the existing whole-array allocator.
+
 ## 0.1.0.dev356 - 2026-12-17
 
 ### Tectonics
