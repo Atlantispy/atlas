@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev349 - 2026-12-17
+
+### Tectonics
+
+- Screen partition regions and moving ownership fans with conservative bounds along ordered grid axes. Keep the exact box tests for surviving candidates and fall back to the full candidate list when mask storage is unavailable.
+
 ## 0.1.0.dev348 - 2026-12-17
 
 ### Documentation

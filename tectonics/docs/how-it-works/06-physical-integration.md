@@ -215,6 +215,15 @@ The walk skips ordinary boxes outside all radial layers, including boxes
 that only touch a layer. A box crossing several layers is visited once.
 Irregular axes retain the full walk.
 
+On ordered grids the walk can reserve row masks for regions and ownership
+fans. It projects each plane onto the local axes and includes the origin
+once. While searching an axis it bounds the pose error over that whole
+axis, tightening the bound only after fixing an interval. This keeps the
+searched term monotone even across uneven negative coordinates. Surviving
+regions still pass the exact shell and vertex tests in their original order.
+If the optional reservation fails, the walk tests the full list. When
+admitted, masks share the live budget with subsequent support calculations.
+
 In a moving partition, the walk first checks the radial layer, carried
 constraints and any saved support. Only a request for fresh support tests
 that plate's ownership fans against the box. Later requests for the same

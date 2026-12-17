@@ -3165,6 +3165,175 @@ def _grid_translation(origin, basis):
     return tuple(sum(basis[k][j]*origin[k] for k in range(3)) for j in range(3))
 
 
+def _positive_axis_span(line, coefficient, remainder):
+    """Intervals whose largest signed endpoint plus the remainder is positive."""
+    count = len(line) - 1
+    if not coefficient:
+        return (0, count) if remainder > 0 else (0, 0)
+    threshold = -remainder / coefficient
+    if coefficient > 0:
+        return bisect_right(line, threshold, 1) - 1, count
+    return 0, bisect_left(line, threshold, 0, count)
+
+
+def _mask_indices(mask):
+    """Preserve the original region and fan order."""
+    while mask:
+        bit = mask & -mask
+        yield bit.bit_length()-1
+        mask ^= bit
+
+
+class _AxisPruner:
+    """Conservative halfspace spans in the unshifted local grid frame."""
+
+    def __init__(self, grid, arena):
+        self.grid = grid
+        self.arena = arena
+        self.columns = tuple(zip(*grid.basis, strict=True))
+        self.weights = tuple(sum(map(abs, column)) for column in self.columns)
+        self.extents = tuple(max(abs(line[0]), abs(line[-1])) for line in grid.lines)
+        self.origin_bound = sum(map(abs, grid.origin))
+        self.planes = {}
+        self.slice_index = self.row = None
+        self.slice_bounds = {}
+        self.row_spans = {}
+        self.fan_masks = {}
+
+    def _plane(self, sign, normal, error, offset):
+        key = sign, tuple(normal), error, offset
+        if key not in self.planes:
+            self.arena.work(80)
+            base = sign*(O._dot(normal, self.grid.origin)-offset)+error*self.origin_bound
+            axes = []
+            for column, weight, extent, line in zip(self.columns, self.weights, self.extents,
+                                                    self.grid.lines, strict=True):
+                coefficient = sign*O._dot(normal, column)
+                slope = error*weight
+                pad = slope*extent
+                upper = max(coefficient*line[0], coefficient*line[-1])+pad
+                axes.append((coefficient, slope, pad, upper))
+            self.planes[key] = base+sum(axis[3] for axis in axes), axes
+        return key
+
+    def _advance(self, key, axis, index, upper):
+        if upper is None:
+            return None
+        self.arena.work(16)
+        line = self.grid.lines[axis]
+        coefficient, slope, pad, maximum = self.planes[key][1][axis]
+        remainder = upper-maximum
+        # Only the signed endpoint term is monotone. Tighten the absolute
+        # error contribution once the interval has actually been fixed.
+        lo, hi = _positive_axis_span(line, coefficient, remainder+pad)
+        if not lo <= index < hi:
+            return None
+        left, right = line[index], line[index+1]
+        return remainder+coefficient*(right if coefficient > 0 else left)+slope*max(abs(left), abs(right))
+
+    def _span(self, key):
+        if key not in self.row_spans:
+            i, j = self.row
+            total, axes = self.planes[key]
+            if key not in self.slice_bounds:
+                self.slice_bounds[key] = self._advance(key, 0, i, total)
+            bound = self._advance(key, 1, j, self.slice_bounds[key])
+            if bound is None:
+                span = (0, 0)
+            else:
+                self.arena.work(16)
+                coefficient, _, pad, maximum = axes[2]
+                span = _positive_axis_span(self.grid.lines[2], coefficient, bound-maximum+pad)
+            self.row_spans[key] = span
+        return self.row_spans[key]
+
+    def _masks(self, groups):
+        count = self.grid.shape[2]
+        masks = [0]*count
+        for ordinal, keys in enumerate(groups):
+            lo, hi = 0, count
+            for key in keys:
+                start, stop = self._span(key)
+                lo, hi = max(lo, start), min(hi, stop)
+                if lo >= hi:
+                    break
+            bit = 1 << ordinal
+            for k in range(lo, hi):
+                masks[k] |= bit
+        return masks
+
+    def regions_at(self, at):
+        i, j, k = at
+        if self.row != (i, j):
+            if self.slice_index != i:
+                self.slice_index = i
+                self.slice_bounds.clear()
+            self.row = i, j
+            self.row_spans.clear()
+            self.fan_masks.clear()
+            self.region_masks = self._masks(self.regions)
+            if len(self.bands) > 1:
+                (x, xmax), (y, ymax), _ = self.grid.axes
+                radial = [0]*self.grid.shape[2]
+                for (bottom, top), bits in self.bands.items():
+                    for span in self.grid.shell_spans(bottom-(xmax[i]+ymax[j]), top-(x[i]+y[j])):
+                        for index in span:
+                            radial[index] |= bits
+                for index, bits in enumerate(radial):
+                    self.region_masks[index] &= bits
+        return self.region_masks[k]
+
+    def fans_at(self, plate, k):
+        if plate not in self.fan_masks:
+            self.fan_masks[plate] = self._masks(self.fans[plate])
+        return _mask_indices(self.fan_masks[plate][k])
+
+    @classmethod
+    def prepare(cls, grid, arena, regions, static, carried, owners):
+        if not grid.ordered or any(None in item[3] for item in regions):
+            return None
+
+        def required(item):
+            region, _, _, _, normals, _ = item
+            if static and normals is not None:
+                for normal in normals:
+                    yield 1, normal, 0, 0
+            yield from carried.get(region['source_chart_id'], ())
+
+        def planes():
+            for item in regions:
+                yield from required(item)
+            for groups in owners.values():
+                for group in groups:
+                    for normal, error, offset, _ in group:
+                        yield 1, normal, error, offset
+
+        # Price before materialising. Count duplicate planes at full width,
+        # including the simultaneous slice/row bounds and replacement masks.
+        width = sum(map(V._bits, grid.origin))+sum(V._bits(q) for row in grid.basis for q in row)
+        width += sum(max(map(V._bits, line)) for line in grid.lines)
+        row = grid.shape[2]
+        size = 16384+32*width+(3*row+len(regions)+1)*(128+len(regions)//4)
+        for groups in owners.values():
+            size += 512+128*len(groups)+row*(96+len(groups)//4)
+        for sign, normal, error, offset in planes():
+            if type(sign) is not int or error < 0:
+                return None
+            size += 4096+32*(width+sum(map(V._bits, normal))+V._bits(error)+V._bits(offset)+V._bits(sign))
+        if not _optional_keep(arena, size, 'partition-line-masks'):
+            return None
+        result = cls(grid, arena)
+        result.regions = [tuple(result._plane(*plane) for plane in required(item)) for item in regions]
+        result.bands = {}
+        for ordinal, item in enumerate(regions):
+            band = tuple(item[3])
+            result.bands[band] = result.bands.get(band, 0) | (1 << ordinal)
+        result.fans = {plate: [tuple(result._plane(1, normal, error, offset)
+                                     for normal, error, offset, _ in group) for group in groups]
+                       for plate, groups in owners.items()}
+        return result
+
+
 class _RadialGrid:
     """Separate CartesianCell._radial_bounds on a common orthonormal frame."""
     def __init__(self, lines, origin, basis, arena, translation=None):
@@ -3208,6 +3377,12 @@ class _RadialGrid:
         i, j, k = at
         return x[i]+y[j]+z[k], xmax[i]+ymax[j]+zmax[k]
 
+    def shell_spans(self, lower, upper):
+        for mins, maxes, start, reverse in self.segments:
+            a, b = bisect_right(maxes, lower), bisect_left(mins, upper)
+            if a < b:
+                yield range(start-b, start-a) if reverse else range(start+a, start+b)
+
     def rows(self, bands, bricks=()):
         """Ascending (i,j) rows. Shell ranges can overlap across distinct bands."""
         (x, xmax), (y, ymax), _ = self.axes
@@ -3225,11 +3400,7 @@ class _RadialGrid:
                 for lo, hi in possible:
                     if low >= hi or far <= lo:
                         continue
-                    lower, upper = lo-high, hi-low
-                    for mins, maxes, start, reverse in self.segments:
-                        a, b = bisect_right(maxes, lower), bisect_left(mins, upper)
-                        if a < b:
-                            spans.append(range(start-b, start-a) if reverse else range(start+a, start+b))
+                    spans.extend(self.shell_spans(lo-high, hi-low))
                 if fixed or spans:
                     yield i, j, spans, fixed, low, high
 
@@ -3267,7 +3438,7 @@ def _row_visits(spans, fixed, needed):
         left = right
 
 
-def _partition_walk(grid, native, excluded, regions, arena):
+def _partition_walk(grid, native, excluded, regions, arena, *, lazy_boxes=False):
     """Return the contact neighbourhood and a lazy stream in original product order."""
     shape = grid.shape
     def bricks(cells):
@@ -3335,7 +3506,8 @@ def _partition_walk(grid, native, excluded, regions, arena):
         for i, j, spans, occupied, low, high in grid.rows(merged, fixed):
             for k, owner in _row_visits(spans, occupied, by_row.get((i, j), ())):
                 at = i, j, k
-                box = grid.box(at) if owner is None or owner < 0 else None
+                need_box = not lazy_boxes if owner is None else owner < 0
+                box = grid.box(at) if need_box else None
                 yield at, owner, box, (low+z[k], high+z_max[k]) if owner is None else None
     return needed, ordered()
 
@@ -3510,7 +3682,7 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                 if type(geometry) is DifferentialInterval and plate in current['plate_angular_velocity_rad_s']:
                     plate_parts[plate] = (_load_vec(current['plate_angular_velocity_rad_s'][plate]),
                                           tuple(fans_by_plate[plate]))
-                owner_fans[plate] = posed_fans, sum(map(len, posed_fans))
+                owner_fans[plate] = posed_fans
         carried_planes = {}
         carried_whole = {}
         for region in regions:
@@ -3539,7 +3711,8 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                          if psup_log is not None else (None,) * len(prepared_regions))
         stream_counter = _counting.PairQueryCounter(contiguous=True)
         grid = _RadialGrid(lines, origin, basis, arena)
-        needed, walk = _partition_walk(grid, native, excluded, prepared_regions, arena)
+        needed, walk = _partition_walk(grid, native, excluded, prepared_regions, arena, lazy_boxes=True)
+        pruner = _AxisPruner.prepare(grid, arena, prepared_regions, static, carried_planes, owner_fans)
         for at, owner, box, radial in walk:
             if owner is not None:
                 if owner < 0:
@@ -3549,14 +3722,24 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                     arena._retain(320, 'partition-native-index')
                     native_voxels[at] = owner
                 continue
+            if pruner is None:
+                candidates = range(len(prepared_regions))
+            else:
+                mask = pruner.regions_at(at)
+                if not mask:
+                    continue
+                candidates = _mask_indices(mask)
+            if box is None:
+                box = grid.box(at)
             radial_min, radial_max = radial
             vertices = box._vertices()
             absolute = sum(max(abs(p[j]) for p in vertices) for j in range(3))
             points = _v2_points(vertices)
             fan_candidates = {}
             pending_supports = []
-            for (region, layer, cone, squares, normals, cone_cache), wholes, rhash in zip(
-                    prepared_regions, region_whole, region_hashes, strict=True):
+            for ordinal in candidates:
+                region, layer, cone, squares, normals, cone_cache = prepared_regions[ordinal]
+                wholes, rhash = region_whole[ordinal], region_hashes[ordinal]
                 bottom2, top2 = squares
                 if top2 is None:
                     top2 = _layer_square(layer, 1, arena, squares, category='differential-layer-squares')
@@ -3589,11 +3772,17 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                     plate = region['plate_id']
                     # Only a moving support miss needs the fan ordinals. An empty tuple rules out all fans.
                     if not static and plate not in fan_candidates:
-                        groups, plane_count = owner_fans[plate]
-                        arena.work((16+8*len(vertices))*plane_count)
-                        fan_candidates[plate] = tuple(i for i, planes in enumerate(groups) if not any(
-                            _v2_max(normal, whole, vertices, points, offset)+error*absolute <= 0
-                            for normal, error, offset, whole in planes))
+                        groups = owner_fans[plate]
+                        indices = range(len(groups)) if pruner is None else pruner.fans_at(plate, at[2])
+                        kept = []
+                        for index in indices:
+                            planes = groups[index]
+                            arena.work((16+8*len(vertices))*len(planes))
+                            if not any(
+                                    _v2_max(normal, whole, vertices, points, offset)+error*absolute <= 0
+                                    for normal, error, offset, whole in planes):
+                                kept.append(index)
+                        fan_candidates[plate] = tuple(kept)
                     support = partition_physical_support(geometry, plate, layer, box,
                         source_key=region['source_key'], source_cones=None if cone is None else (cone,),
                         kind=region.get('kind', 'inherited'), max_components=max_components, budget=budget,
