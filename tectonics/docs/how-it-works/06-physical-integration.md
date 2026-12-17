@@ -2898,6 +2898,14 @@ do not supply the outstanding stored-result sizing, lost/gained-proof counts,
 selected large-scale proof coverage, joined/restart or scientific acceptance.
 Per-call key cost and any runtime saving remain unmeasured.
 
+At the root of an endpoint volume query, the cone proof can pass the voxel
+vertices and the ordered rigid planes to the later plane proof. Each item
+needs its own temporary reservation. A failed booking leaves the original
+calculation in place. A successful booking can reduce headroom for other
+proofs until the root tests finish. The plane proof skips 128 work units
+for retained vertices and 64 per literal it would have visited for retained
+planes. Nothing carries into clipping, subdivision or another query.
+
 Several geometric steps remember work they would otherwise repeat, without
 changing any bound or work charge. A component volume query retains point poses
 for its own lifetime and replays the work a repeat would spend, in order,

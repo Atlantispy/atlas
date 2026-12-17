@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev355 - 2026-12-17
+
+### Tectonics
+
+- Reuse voxel corners and ordered rigid planes between two endpoint
+  volume proofs when the temporary storage fits. Reused calculations
+  no longer add work units. The proof order and bounds are unchanged.
+
 ## 0.1.0.dev354 - 2026-12-17
 
 ### Tectonics

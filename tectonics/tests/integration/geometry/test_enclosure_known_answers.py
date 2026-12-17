@@ -259,6 +259,87 @@ def measurements(budget):
         previous = row
 
 
+class RootConeReuse(unittest.TestCase):
+    @staticmethod
+    def fixture(case):
+        cell = V.CartesianCell((-2,)*3 if case == 'inside' else (2,)*3, (3,)*3)
+        layer = V.RadialLayer(10, 0, 9)
+        normals = {
+            'plane': [(-1, 0, 0), (0, 1, 0), (-1, 0, 0)],
+            'pair': [(1, 0, -1), (-1, 0, -1), (1, 0, -1)],
+            'inside': [(1, 0, 0), (0, 1, 0), (1, 0, 0)],
+            'clip': [(1, 0, 0), (0, 1, 0), (1, 0, 0)],
+        }[case]
+        constraints = {name: _plane(n, Q(1, 20) if case == 'pair' else 0)
+                       for name, n in zip('abc', normals, strict=True)}
+        return _support(cell, layer, constraints, (1, 1, 1), WorkBudget(1 << 28), duration=1)
+
+    def test_root_proof_order_and_release(self):
+        from contextlib import nullcontext
+        from unittest.mock import patch
+        from atlas_tectonics.integration.geometry import cone_zero as cone
+
+        for case, saving in [('plane', 192), ('inside', 128), ('clip', 320), ('pair', 0)]:
+            support, key = self.fixture(case)
+            held = []
+            original = cone._RootConeHandoff
+            pose = D._component_point_pose
+
+            def track(owner):
+                held.append(original(owner))
+                return held[-1]
+
+            def released():
+                self.assertTrue(held)
+                for item in held:
+                    self.assertEqual((item.owner, item.vertices, item.planes), (None, None, None))
+
+            def checked_pose(*args, **kwargs):
+                released()
+                return pose(*args, **kwargs)
+
+            def run(allow):
+                held.clear()
+                budget = WorkBudget(1 << 28)
+                reserve = budget.try_reserve
+
+                def optional(count, *, category='work'):
+                    if not allow and category == 'differential-cone-root-handoff':
+                        return nullcontext(False)
+                    return reserve(count, category=category)
+
+                details = []
+                prove = D._component_zero_proofs
+
+                def capture(*args):
+                    details.append(args[6])
+                    return prove(*args)
+
+                with patch.object(budget, 'try_reserve', optional), patch.object(
+                        cone, '_RootConeHandoff', track), patch.object(
+                        D, '_component_point_pose', checked_pose), patch.object(
+                        D, '_component_zero_proofs', capture):
+                    answer = D.component_volume_bounds(support, key, endpoint='end',
+                        max_width_m3=Q(1, 100), max_leaves=2, positive_witness=True, budget=budget)
+                    detail = details[0]
+                    record = json.loads(answer._json)
+                    identity = answer.measure_id
+                    del answer
+                released()
+                self.assertEqual(budget.reserved_bytes, 0)
+                return record.pop('work_units'), record, identity, detail
+
+            with self.subTest(case=case):
+                before = run(False)
+                after = run(True)
+                self.assertEqual(before[1:], after[1:])
+                self.assertEqual(before[0]-after[0], saving)
+                if case == 'plane':
+                    self.assertEqual(after[3]['plane_voxel_zero_volume']['literal'], ['a', 1])
+                if case == 'pair':
+                    self.assertIn('corotating_pair_zero_volume', after[3])
+
+
 class OffsetWall(unittest.TestCase):
     def test_sector(self):
         from atlas_tectonics.integration.geometry.interface_exclusion import annular_sector_plane_bounds

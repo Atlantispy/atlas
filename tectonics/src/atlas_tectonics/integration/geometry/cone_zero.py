@@ -84,6 +84,19 @@ def projection_bounds(u, theta, g, arena, *, order=8, carry=None):
             return A+bc[0]+ds[0], A+bc[1]+ds[1]
 
 
+class _RootConeHandoff:
+    """One endpoint root, from the cone attempt through the last plane proof."""
+    __slots__ = ('owner', 'vertices', 'planes')
+
+    def __init__(self, owner):
+        self.owner = owner
+        self.vertices = self.planes = None
+
+    def keep(self, values, objects):
+        return self.owner.stack.enter_context(self.owner.resource.try_reserve(
+            G.V._keep_bytes(values, objects), category='differential-cone-root-handoff'))
+
+
 class BoundsMemo:
     """projection_bounds pairs of one caller pass, by exact (u, theta, g, order).
 
@@ -204,7 +217,7 @@ def _prepare_literals(literals, constraints):
     return sorted(literals, key=lambda literal: (decoded[literal[0]][0], literal[1])), decoded
 
 
-def plane_certificate(cell, literals, constraints, time, arena, *, detail=None, bounds_memo=None):
+def plane_certificate(cell, literals, constraints, time, arena, *, detail=None, bounds_memo=None, root_handoff=None):
     """Prove true rigid halfspace/voxel contact has zero endpoint volume.
 
     The signed nonzero normal n requires n.x >= 0. If all exact world-space
@@ -218,6 +231,8 @@ def plane_certificate(cell, literals, constraints, time, arena, *, detail=None, 
     if any(type(sign) is not int or sign not in (-1, 1) for _, sign in literals):
         return None
     vertices = None if bounds_memo is None else bounds_memo.vertices(cell)
+    if bounds_memo is None and root_handoff is not None:
+        vertices = root_handoff.vertices
     if vertices is None:
         values = (*cell.origin_m, *cell.lower_m, *cell.upper_m,
                   *(q for row in cell.basis for q in row))
@@ -227,6 +242,8 @@ def plane_certificate(cell, literals, constraints, time, arena, *, detail=None, 
     chart = None if bounds_memo is None else bounds_memo.chart
     if chart is not None and chart[0] is literals and chart[1] is constraints and chart[2] == time:
         planes = chart[5]
+    elif bounds_memo is None and root_handoff is not None and root_handoff.planes is not None:
+        planes = root_handoff.planes
     else:
         planes = _plane_candidates(literals, constraints, time, arena)
     for name, sign, signed, endpoint in planes:
@@ -277,7 +294,7 @@ def _plane_candidates(literals, constraints, time, arena):
         yield name, sign, signed, endpoint
 
 
-def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds_memo=None):
+def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds_memo=None, root_handoff=None):
     """Prove endpoint cone intersect voxel has zero volume, or return None.
 
     For independent signed normal rows m_i, signed adjugate columns g_j obey
@@ -305,6 +322,9 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
                         axes.append((u, maximum))
         if bounds_memo is not None:
             bounds_memo.keep_axes(cell, axes, vertices)
+        elif root_handoff is not None and root_handoff.keep(
+                tuple(x for v in vertices for x in v), 1+len(vertices)):
+            root_handoff.vertices = vertices
     if not axes:
         return None
     if any(type(sign) is not int or sign not in (-1, 1) for _, sign in literals):
@@ -314,10 +334,13 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
         planes = []
         for name, sign, signed, endpoint in _plane_candidates(literals, constraints, time, arena):
             groups.setdefault(endpoint, []).append((name, sign, signed))
-            if bounds_memo is not None and any(signed):
+            if (bounds_memo is not None or root_handoff is not None) and any(signed):
                 planes.append((name, sign, signed, endpoint))
         if bounds_memo is not None:
             triples = bounds_memo.keep_groups(literals, constraints, time, groups, planes)
+        elif root_handoff is not None and root_handoff.keep(
+                tuple(x for _, _, normal, endpoint in planes for x in (*normal, *endpoint)), 1+3*len(planes)):
+            root_handoff.planes = tuple(planes)
     attempts = 0
     for theta, entries in groups.items():
         for triple in combinations(entries, 3):

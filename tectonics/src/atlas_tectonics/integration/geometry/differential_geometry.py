@@ -6437,33 +6437,26 @@ def _layer_square(layer, index, arena, layer_squares=None, *, category='componen
     return value
 
 
-def _component_volume_leaf(layer, cell, literals, constraints, time, level, arena, *, witness_point=False,
-                           detail=None, _clip_arena=None, _posed=None, _mask=0, _radial=None, _cone_query=None,
-                           _loose_witness=False, _bounds_memo=None, _layer_squares=None):
-    clipping = arena if _clip_arena is None else _clip_arena
-    minimum, maximum = cell._radial_bounds() if _radial is None else _radial
-    lower2 = _layer_square(layer, 0, arena, _layer_squares)
-    upper2 = _layer_square(layer, 1, arena, _layer_squares)
-    if minimum >= upper2 or maximum <= lower2:
-        return ((Q(0), Q(0)), None) if witness_point else (Q(0), Q(0))
+def _component_zero_proofs(cell, literals, constraints, time, level, arena, detail, _mask,
+                           _cone_query, _bounds_memo, handoff):
     # One sufficient proof at the endpoint root only. It does not certify
     # wall area/flux, change material accounts, or recur on every child.
     if detail is not None and level == 0:
         from atlas_tectonics.integration.geometry.cone_zero import certificate
         if certificate(cell, literals, constraints, time, arena, detail=detail,
-                       bounds_memo=_bounds_memo) is not None:
-            return ((Q(0), Q(0)), None) if witness_point else (Q(0), Q(0))
+                       bounds_memo=_bounds_memo, root_handoff=handoff) is not None:
+            return True
     contained = _mask == (1 << len(literals))-1
     zero_certificate = None if contained else _corotating_plane_pair_zero_volume(cell, literals, constraints, arena, _query=_cone_query)
     if zero_certificate is not None:
         if detail is not None:
             detail['corotating_pair_zero_volume'] = zero_certificate
-        return ((Q(0), Q(0)), None) if witness_point else (Q(0), Q(0))
+        return True
     zero_certificate = None if contained else _coaxial_edge_pair_zero_volume(cell, literals, constraints, time, time, level, arena, _query=_cone_query)
     if zero_certificate is not None:
         if detail is not None:
             detail['coaxial_pair_zero_volume'] = zero_certificate
-        return ((Q(0), Q(0)), None) if witness_point else (Q(0), Q(0))
+        return True
     cone_bit = 1 << level if _cone_query is not None and 0 <= level < 64 else 0
     zero_certificate = None
     if not contained and (not cone_bit or not (_cone_query.declined_cone_levels & cone_bit)):
@@ -6475,15 +6468,43 @@ def _component_volume_leaf(layer, cell, literals, constraints, time, level, aren
     if zero_certificate is not None:
         if detail is not None:
             detail['common_ray_cone_zero_volume'] = zero_certificate
-        return ((Q(0), Q(0)), None) if witness_point else (Q(0), Q(0))
+        return True
     # Keep all existing successful proofs first. This root-only test can also
     # recognise a single rotating plane touching the voxel on an edge/point.
     # A decline changes neither the padded geometry nor subsequent refinement.
     if detail is not None and level == 0 and not contained:
         from atlas_tectonics.integration.geometry.cone_zero import plane_certificate
         if plane_certificate(cell, literals, constraints, time, arena, detail=detail,
-                             bounds_memo=_bounds_memo) is not None:
-            return ((Q(0), Q(0)), None) if witness_point else (Q(0), Q(0))
+                             bounds_memo=_bounds_memo, root_handoff=handoff) is not None:
+            return True
+    return False
+
+
+def _component_volume_leaf(layer, cell, literals, constraints, time, level, arena, *, witness_point=False,
+                           detail=None, _clip_arena=None, _posed=None, _mask=0, _radial=None, _cone_query=None,
+                           _loose_witness=False, _bounds_memo=None, _layer_squares=None):
+    clipping = arena if _clip_arena is None else _clip_arena
+    minimum, maximum = cell._radial_bounds() if _radial is None else _radial
+    lower2 = _layer_square(layer, 0, arena, _layer_squares)
+    upper2 = _layer_square(layer, 1, arena, _layer_squares)
+    if minimum >= upper2 or maximum <= lower2:
+        return ((Q(0), Q(0)), None) if witness_point else (Q(0), Q(0))
+    root = detail is not None and level == 0 and _bounds_memo is None
+    if root:
+        from atlas_tectonics.integration.geometry.cone_zero import MAX_LITERALS, _RootConeHandoff
+    if root and 3 <= len(literals) <= MAX_LITERALS:
+        with B._ChildArena(arena) as owner:
+            handoff = _RootConeHandoff(owner)
+            try:
+                zero = _component_zero_proofs(cell, literals, constraints, time, level, arena,
+                                              detail, _mask, _cone_query, None, handoff)
+            finally:
+                handoff.vertices = handoff.planes = handoff.owner = None
+    else:
+        zero = _component_zero_proofs(cell, literals, constraints, time, level, arena,
+                                      detail, _mask, _cone_query, _bounds_memo, None)
+    if zero:
+        return ((Q(0), Q(0)), None) if witness_point else (Q(0), Q(0))
     posed = _posed if _posed is not None else {
         name: _component_point_pose(name, constraints[name], time, level, arena) for name, _ in literals}
     radial_partial = not (minimum >= lower2 and maximum <= upper2)

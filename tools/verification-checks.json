@@ -5,6 +5,34 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.geometry.root-cone-reuse",
+      "purpose": "Preserve proof order, endpoint identity and bounds while charging only work performed and releasing retained data before clipping.",
+      "module": "tectonics/src/atlas_tectonics/integration/geometry/cone_zero.py",
+      "process": "Endpoint volume qualification",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.geometry.test_enclosure_known_answers.RootConeReuse -v",
+      "owner": "Tectonics geometry",
+      "consumers": ["differential_geometry._component_volume_leaf"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline endpoint controls compare admitted and declined retention.",
+      "classification_refs": ["docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"],
+      "execution": {
+        "stages": ["development"],
+        "trigger": "Changes to endpoint proofs, work charging or scratch lifetimes",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "unittest discovery or the module entry point"
+      },
+      "on_failure": "Reject changed physical results, incorrect work charges or retained root data.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/integration/geometry/cone_zero.py",
+        "tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py",
+        "tectonics/src/atlas_tectonics/integration/geometry/volume_bounds.py"
+      ],
+      "evidence": ["tectonics/tests/integration/geometry/test_enclosure_known_answers.py#RootConeReuse"],
+      "cost_note": "Four synthetic endpoint geometries with at most two leaves per query."
+    },
+    {
       "id": "atlas.geometry.interface-offset-wall",
       "purpose": "Check strict annular exclusion, chart refusals, unchanged miss results, exact work charges, worker recognition and resource release.",
       "module": "tectonics/src/atlas_tectonics/integration/geometry/interface_exclusion.py",
