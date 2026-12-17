@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev362 - 2026-12-17
+
+### Tectonics
+
+- Add an algebraic hierarchy and flexible GMRES for direct heat steps
+  whose estimated coarse factor exceeds half the root memory budget.
+  New direct heat records include the solver route, changing result IDs
+  even when the default plan, call and numerical values stay the same.
+  Live restores reject a changed policy or route where recorded.
+
 ## 0.1.0.dev361 - 2026-12-17
 
 ### Tectonics

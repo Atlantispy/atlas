@@ -110,11 +110,11 @@ def verify_live(value, *, cancel=None):
     return value.header()
 
 
-def forward(owner, step, mesh, *, boundary, absolute_residual_target, execution, store, cancel=None):
+def forward(owner, step, mesh, *, boundary, absolute_residual_target, execution, store, cancel=None, coarse_policy=None):
     """Bind -> fixed producer -> authenticated CAS, once; no result injection."""
     HEAT_LEDGER.require_candidate(store, owner, cancel=cancel)
     call = I.bind_owner_call(owner, step, mesh, boundary=boundary,
-        absolute_residual_target=absolute_residual_target, execution=execution, cancel=cancel)
+        absolute_residual_target=absolute_residual_target, execution=execution, cancel=cancel, coarse_policy=coarse_policy)
     result = I.advance(call, cancel=cancel)
     receipt = CAS.save(store, result, call, cancel=cancel)
     with HEAT_COLD.ledger_access(result._snapshot, budget=call._budget, cancel=cancel, resources=R) as decoded:

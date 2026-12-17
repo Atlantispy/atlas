@@ -35,7 +35,269 @@ def _rms(v,w):
     return math.sqrt(np.average(np.square(v),weights=w))
 
 
+def _direct_fixture():
+    grid, _, cap, walls, budget = uniform._fixture(2, Q(1, 4))
+    geo = MH.MimeticGeometry(grid, budget=budget)
+    target = uniform.heat_interval_spec.TARGET
+    from atlas_tectonics._private.integration.heat import native_issuer as issuer
+    meta = dict(schema='atlas.private.composed-owner-call.r1', state_id='state-0',
+                duration_s=DT, cell_ids=[c['cell_id'] for c in grid['cells']],
+                source_policy='already-booked-transport; zero added heat source')
+    arrays = dict(enthalpy_j=300.*np.asarray(cap), capacity_j_k=np.asarray(cap),
+                  source_w=np.zeros(len(cap)))
+    plan = dict(schema='atlas.private.composed-heat-plan.r1', method_id=issuer.METHOD,
+                geometry_id=geo.geometry_id, conductivity_w_m_k=[1.]*len(cap),
+                absolute_residual_target=issuer._enc(Q(target)), absolute_residual_target_decimal=target,
+                original_target=issuer._target_provenance(target), boundary={key: list(v) for key, v in walls.items()},
+                endpoint_face_trace_status=issuer.N.A.TRACE_STATUS)
+    return geo, budget, target, meta, arrays, plan
+
+
 class DirectHeat(unittest.TestCase):
+    def test_coarse_policy_and_live_restore(self):
+        from atlas_tectonics._private.integration.heat import restored_binding_ram_context as restore
+        from types import SimpleNamespace
+        l2 = core.L2
+        forced = l2.direct_coarse_policy(force_l2=True)
+        self.assertIsNone(l2.direct_coarse_policy())
+        for knobs in (dict(force_l2=1), dict(leaf_cap=0), dict(inner_maxiter=-1),
+                      dict(inner_maxiter=9), dict(inner_maxiter=True)):
+            with self.assertRaises(ValueError):
+                l2.direct_coarse_policy(**knobs)
+        large = WorkBudget(1 << 24)
+        child = WorkBudget(1 << 20, parent=large)
+        saved = dict(nc=100, nz=1000, pred_nnz=50000, route='splu', policy=None)
+        l2.check_saved(saved, None, child)
+        l2.check_saved(None, None, large)
+        with self.assertRaises(ValueError):
+            l2.check_saved(None, forced, large)
+        with self.assertRaises(ValueError):
+            l2.check_saved(saved, None, WorkBudget(1 << 20))
+        with self.assertRaises(ValueError):
+            l2.check_saved(dict(saved, route='l2-sa-fgmres'), None, large)
+        for prior, current in ((forced, None), (None, forced)):
+            plan = dict(boundary={})
+            if prior:
+                plan['direct_coarse_policy'] = prior
+            def context(*args):
+                return None, None, None, plan, None, None, None
+            with patch.object(restore.STORE, 'restore') as lookup:
+                try:
+                    restore._restore(None, None, None, None, None, None, None, None, None, None,
+                                     None, SimpleNamespace(provenance={}), None, None, large, None,
+                                     context_for=context, binding_type=None, collar_value=None,
+                                     cold=True, coarse_policy=current)
+                except ValueError as error:
+                    self.assertIn('before lookup', str(error))
+                    _drop_preserved_workspaces(error)
+                else:
+                    self.fail('changed direct policy accepted')
+                lookup.assert_not_called()
+        self.assertFalse(uniform.forward_kernel._direct_boundary({'wall': ('power', 1.)}))
+
+    def test_direct_checkpoint_and_predictors(self):
+        from contextlib import closing
+        from types import SimpleNamespace
+        from atlas_tectonics._private.codecs.compact_contracts import proofs
+        from atlas_tectonics._private.codecs.heat_ledger_tables import CompactHeatSnapshot
+        from atlas_tectonics._private.codecs.interval_store_set import IntervalStoreSet
+        from atlas_tectonics._private.integration.heat import joined_consumer as joined
+        from atlas_tectonics._private.integration.heat import restored_binding as cold
+        from . import test_heat_finish_saves as saves
+
+        geo, budget, target, meta, arrays, plan = _direct_fixture()
+        issuer = joined.I
+        walls = plan['boundary']
+        with (saves._folder() as folder, saves.ExecutionContext('scipy') as execution, proofs(False),
+              closing(saves.create_retained_scope(budget, process_epoch='direct-heat-test')) as scope,
+              closing(IntervalStoreSet.create_migration(str(folder/'catalog.json'),
+                                                       workflow_id='1'*64, scope=scope)) as stores,
+              closing(stores.begin_interval(None, producer_identity='2'*64, runtime_identity='3'*64)) as store):
+            owner = SimpleNamespace(_budget=budget, _record_scope=scope)
+            transport = SimpleNamespace(result_id=meta['state_id'])
+            default_id = None
+            for policy, route in ((None, 'splu'), (dict(force_l2=True), 'l2-sa-fgmres')):
+                # Substitute only the spatial caller and its fixture status. Use the real issuer and store.
+                def bind(*args, coarse_policy, **kwargs):
+                    definition = dict(plan)
+                    if coarse_policy:
+                        definition['direct_coarse_policy'] = issuer._plan_policy(coarse_policy)
+                    return issuer._make_call(meta, arrays, geo, execution, definition, (),
+                                             fixture=True, record_scope=scope)
+                with patch.object(issuer, 'bind_owner_call', bind):
+                    live = joined.forward(owner, None, None, boundary=walls, absolute_residual_target=target,
+                                          execution=execution, store=store, coarse_policy=policy)
+                ref = live.reference()
+                if policy is None:
+                    default_id = ref['call_id']
+                else:
+                    self.assertNotEqual(default_id, ref['call_id'])
+                receipt = ref['checkpoint']
+                self.assertEqual(list(folder.glob('*.heat-*.json')), [])
+                self.assertIsInstance(live._result._snapshot, CompactHeatSnapshot)
+                with live._result._snapshot.field('direct_coarse_solver') as field:
+                    self.assertEqual(set(field.value), {'route', 'nc', 'nz', 'pred_nnz', 'policy'})
+                    self.assertEqual(field.value['route'], route)
+                    self.assertEqual(field.value['policy'], issuer._plan_policy(policy))
+                with patch.object(core.L2, 'check_saved', side_effect=AssertionError('live route on detached')):
+                    with joined.CAS.restore(store, receipt, live._call, expected_result_id=live.result_id) as detached:
+                        self.assertEqual(detached.value.result_id, live.result_id)
+                        for key in live.array_names:
+                            self.assertEqual(detached.value.array(key).tobytes(), live.array(key).tobytes())
+
+                def context(*args, live=live, ref=ref):
+                    return None, None, None, live.plan_descriptor(), ref, geo, DT
+
+                expected = cold.B7._expected_bindings
+                def fixture(*args, expected=expected, ref=ref):
+                    return dict(expected(*args), fixture_status=ref['fixture_status'])
+
+                with patch.object(cold.B7, '_expected_bindings', fixture), patch.object(
+                        core.L2, 'check_saved', wraps=core.L2.check_saved) as checked:
+                    with cold.B7._restore(store, receipt, owner, None, None, None, None, None,
+                                          transport, None, {}, execution, target, live.result_id, budget, None,
+                                          context_for=context, binding_type=cold.RestoredHeatBinding,
+                                          collar_value=None, cold=True, coarse_policy=policy) as opened:
+                        self.assertEqual(opened.value.result_id, live.result_id)
+                        checked.assert_called_once()
+                        self.assertIsInstance(checked.call_args.args[0], joined.HEAT_COLD._LedgerObject)
+                del checked, opened, detached, live, context
+            # A committed untagged LOW on the default call still enters the legacy geometry stage.
+            prior = saves.SAVES.open_saves(default_id)
+            prior.save('low', dict(low=saves.TPS._low()), budget=budget)
+            with (patch.object(issuer.F, '_direct', side_effect=AssertionError('ignored LOW')),
+                  patch.object(issuer.F.GEOMETRY, 'prepare', side_effect=CancelledError)):
+                try:
+                    issuer.F._run(geo, arrays['enthalpy_j'], arrays['capacity_j_k'], DT,
+                                  arrays['source_w'], walls, 1., target, budget, lambda: False,
+                                  lambda name: None, None, saves=prior)
+                except CancelledError as error:
+                    _drop_preserved_workspaces(error)
+                else:
+                    self.fail('legacy dispatch missed')
+            self.assertEqual(prior.taken, ['low'])
+
+    def test_coarse_union_and_reach(self):
+        from contextlib import ExitStack
+        l2 = core.L2
+        budget = WorkBudget(1 << 20)
+        a = core.sparse.csr_matrix([[2., -1., 0.], [-2., 4., -1.], [0., -1., 2.]])
+        b = a.T.tocsr()
+        with ExitStack() as stack:
+            keep = stack.enter_context(core._ResizableLease(budget, category='test'))
+            asymmetric = core.sparse.csr_matrix([[2., -1., 0.], [0., 4., -1.], [0., 0., 2.]])
+            for left, right in ((a, b), (asymmetric, asymmetric.T.tocsr())):
+                for symmetric in (True, False):
+                    expected = l2._combine(left, right, symmetric, budget, None, keep)
+                    with patch.object(l2, '_LIMIT', a.nnz):
+                        got = l2._combine(left, right, symmetric, budget, None, keep)
+                    for field in ('indptr', 'indices', 'data'):
+                        self.assertEqual(getattr(got, field).tobytes(), getattr(expected, field).tobytes())
+            with patch.object(l2, '_LIMIT', 9):
+                self.assertEqual(l2._reach(a, b, budget, None), 9)
+            with patch.object(l2, '_LIMIT', 6):
+                with self.assertRaises(core.Refused):
+                    l2._combine(a, b, True, budget, None, keep)
+                try:
+                    l2._reach(a, b, budget, None)
+                except core.Refused as error:
+                    _drop_preserved_workspaces(error)
+                else:
+                    self.fail('wide product accepted')
+        self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_coarse_aggregation(self):
+        dense = np.full((16, 16), -.03)
+        np.fill_diagonal(dense, 1.)
+        t, _ = core.L2._tentative(core.sparse.csr_matrix(dense), range(17), np.ones(16), None)
+        self.assertEqual(t.shape, (16, 1))
+
+        # Seeds 0 and 2 claim 1 and 3. Node 4 ties, then 5 must ignore 4.
+        graph = np.eye(7)
+        for i, j, weight in ((0, 1, .8), (2, 3, .8), (1, 4, .1), (2, 4, .1),
+                             (4, 5, .2), (3, 5, .1), (3, 6, 1e-12)):
+            graph[i, j] = graph[j, i] = -weight
+        c = core.sparse.csr_matrix(graph)
+        for reverse in (False, True):
+            if reverse:
+                row = slice(c.indptr[4], c.indptr[5])
+                c.indices[row] = c.indices[row][::-1]
+                c.data[row] = c.data[row][::-1]
+            t, norms = core.L2._tentative(c, range(8), np.ones(7), None)
+            np.testing.assert_array_equal(t.indices, [0, 0, 1, 1, 0, 1, 2])
+            np.testing.assert_allclose(t @ norms, np.ones(7), rtol=1e-14)
+
+    def test_coarse_hierarchy(self):
+        from contextlib import ExitStack
+        from weakref import ref
+        l2 = core.L2
+        budget = WorkBudget(1 << 24)
+        c = core.sparse.diags(([-1.]*7, [3.]*8, [-1.]*7), (-1, 0, 1), format='csc')
+        candidate = np.arange(1., 9.)
+        t, norms = l2._tentative(c.tocsr(), range(9), candidate, None)
+        np.testing.assert_allclose(t @ norms, candidate, rtol=1e-14)
+        for inner in (0, 8):
+            with ExitStack() as stack:
+                matrix = stack.enter_context(core._ResizableLease(budget, category='input'))
+                null = stack.enter_context(core._ResizableLease(budget, category='candidate'))
+                null.resize(candidate.nbytes)
+                policy = l2.direct_coarse_policy(force_l2=True, leaf_cap=2, inner_maxiter=inner)
+                h = l2.build([candidate, c], range(9), policy, budget, stack, None, matrix, null)
+                self.assertGreater(len(h.levels), 1)
+                x = l2.correction(h, candidate, None)
+                self.assertLess(np.linalg.norm(candidate-c@x), np.linalg.norm(candidate))
+                matrix_ref = ref(h.levels[0].c)
+                del h
+                self.assertIsNone(matrix_ref())
+        self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_coarse_refusals(self):
+        l2 = core.L2
+        budget = WorkBudget(1 << 24)
+        policy = l2.direct_coarse_policy(force_l2=True, leaf_cap=2)
+        for values, message in (([[0.]], 'diagonal'), ([[1., 1.], [1., 1.]], 'factor'),
+                                (np.eye(3), 'non-shrink')):
+            c = core.sparse.csc_matrix(values)
+            with self.assertRaisesRegex(core.Refused, message) as caught:
+                with core._workspace(budget, 0, 'test') as stack:
+                    matrix = stack.enter_context(core._ResizableLease(budget, category='input'))
+                    null = stack.enter_context(core._ResizableLease(budget, category='candidate'))
+                    l2.build([np.ones(c.shape[0]), c], range(c.shape[0]+1), policy, budget,
+                             stack, None, matrix, null)
+            _drop_preserved_workspaces(caught.exception)
+            self.assertEqual(budget.reserved_bytes, 0)
+        with self.assertRaisesRegex(core.Refused, 'nullspace'):
+            l2._tentative(core.sparse.csr_matrix([[2., -1.], [-1., 2.]]), range(3), np.zeros(2), None)
+
+    def test_direct_policy_finish(self):
+        _, geo, cap, walls, budget = uniform._fixture(2, Q(1, 4))
+        with uniform.forward_kernel.advance(
+                geo, [v*300. for v in cap], cap, DT, [0.]*len(cap), walls,
+                conductivity=1., absolute_residual_target=uniform.heat_interval_spec.TARGET,
+                budget=budget, coarse_policy=dict(force_l2=True)) as output:
+            _, diagnostics = output.value
+            self.assertEqual(diagnostics['direct_coarse_solver']['route'], 'l2-sa-fgmres')
+
+    def test_forced_flexible_heat(self):
+        _, geo, cap, _, budget = uniform._fixture(2, Q(1, 4))
+        entry = budget.reserved_bytes
+        old = np.arange(len(cap), dtype=float)
+        with patch.object(core, '_MAP_BYTES', 1), patch.object(core, '_K_THRESHOLD', 1):
+            with core.assemble(geo, 1., budget=budget) as a:
+                for inner in (0, 8):
+                    with core.prepare(a, cap, DT, {}, coarse_policy=dict(force_l2=True, inner_maxiter=inner)) as p:
+                        self.assertIsInstance(p.S, core._WindowedCSC)
+                        self.assertFalse(a.K_store.is_ram)
+                        with (np.errstate(under='ignore', invalid='raise', over='raise'),
+                              patch.object(core, '_compiled_schur_acc', return_value=1) as replay,
+                              core.solve(p, old, np.zeros_like(old), {}) as result):
+                            self.assertTrue(replay.called)
+                            replay.reset_mock()
+                            self.assertEqual(result.direct_coarse_solver['route'], 'l2-sa-fgmres')
+                            self.assertIsNone(result.actual_lu_nnz)
+                            self.assertLessEqual(result.schur_back, core.TOL)
+        self.assertEqual(budget.reserved_bytes, entry)
+
     def test_panel_target_identity(self):
         H = core.closure
         g = H.g
@@ -401,6 +663,7 @@ class DirectHeat(unittest.TestCase):
             with core.prepare(a,[1.],.5,{}) as p:
                 with core.solve(p,[300.],[2.],{}) as r:
                     self.check_result(r,geo,[300.],np.ones(1),[2.],.5)
+                    self.assertEqual(r.direct_coarse_solver['route'], 'empty')
                     self.assertTrue(np.all(r.F==0.))
                     self.assertAlmostEqual(r.linear_T[0],301.,places=12)
 

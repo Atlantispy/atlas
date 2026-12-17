@@ -341,7 +341,7 @@ def _ram_collar_value(array, index):
 
 def restore(store, receipt, *, owner, parent_spatial_state, parent_collar_state, spatial_state,
             collar_state, mesh, transport_snapshot, source_audit, exchange, execution,
-            absolute_residual_target, expected_heat_result_id, budget, cancel=None):
+            absolute_residual_target, expected_heat_result_id, budget, cancel=None, coarse_policy=None):
     """Authenticate stored I12 heat against separately restored committed state.
 
     The workflow reader must provide its committed parent/head and expected ID;
@@ -351,14 +351,14 @@ def restore(store, receipt, *, owner, parent_spatial_state, parent_collar_state,
     return _restore(store, receipt, owner, parent_spatial_state, parent_collar_state, spatial_state,
                     collar_state, mesh, transport_snapshot, source_audit, exchange, execution,
                     absolute_residual_target, expected_heat_result_id, budget, cancel,
-                    context_for=_context, binding_type=RestoredHeatBinding,
+                    context_for=_context, binding_type=RestoredHeatBinding, coarse_policy=coarse_policy,
                     collar_value=_ram_collar_value, finish_verify=_verify)
 
 
 def _restore(store, receipt, owner, parent_spatial_state, parent_collar_state, spatial_state,
              collar_state, mesh, transport_snapshot, source_audit, exchange, execution,
              absolute_residual_target, expected_heat_result_id, budget, cancel, *,
-             context_for, binding_type, collar_value, finish_verify=None, cold=False):
+             context_for, binding_type, collar_value, finish_verify=None, cold=False, coarse_policy=None):
     work = R.workspace(budget, 65536, cancel=cancel, category='private-cold-heat-binding')
     work.__enter__()
     try:
@@ -369,6 +369,11 @@ def _restore(store, receipt, owner, parent_spatial_state, parent_collar_state, s
         current, thermal, transported, plan, ref, geometry, dt = context_for(owner, parent_spatial_state,
             parent_collar_state, spatial_state, collar_state, mesh, transport_snapshot, source_audit,
             exchange, execution, absolute_residual_target, budget, cancel, views)
+        direct = I.F._direct_boundary(plan['boundary'])
+        if direct:
+            policy = I._plan_policy(coarse_policy)
+            if plan.get('direct_coarse_policy') != policy:
+                raise ValueError('Direct heat policy differs before lookup')
         with R.codec_for_value(execution.provenance,
                                budget=budget, cancel=cancel):
             bindings = _expected_bindings(ref, plan, geometry.geometry_id, transport_snapshot.result_id, execution, cancel)
@@ -384,6 +389,9 @@ def _restore(store, receipt, owner, parent_spatial_state, parent_collar_state, s
                 bindings=bindings, budget=budget, cancel=cancel))
             view = views.stack.enter_context(R.decoded(saved.value._metadata, budget=budget, cancel=cancel))
         meta = view.value
+        if direct:
+            from .hho_k2_coarse import check_saved
+            check_saved(meta.get('direct_coarse_solver'), policy, budget)
         origin = meta['caller_snapshot']
         if not cold or proving():
             cp = owner._collar._native._material.heat_capacity_j_kg_k

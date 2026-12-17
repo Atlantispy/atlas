@@ -260,7 +260,7 @@ def _direct_boundary(boundary):
 
 
 def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, check,
-            stage, work, sealed_output, counts):
+            stage, work, sealed_output, counts, coarse_policy):
     from . import hho_k2_solver as high, hho_k2_finish as inward
 
     keep = work.stack.enter_context
@@ -269,13 +269,15 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
         kinds = {fid: kind for fid, (kind, _) in boundary.items()}
         values = {fid: val for fid, (_, val) in boundary.items()}
         stage('heat-hho-prepare')
-        with high.prepare(assembly, capacity, dt, kinds, cancel=check) as operator:
+        with high.prepare(assembly, capacity, dt, kinds, cancel=check, coarse_policy=coarse_policy) as operator:
             stage('heat-hho-solve')
             with high.solve(operator, old, source, values, cancel=check) as solved:
                 # Only first-owner transfers survive the operator and its factor.
                 keep(budget.reserve(solved.F.nbytes + 256, category='heat-high-transfers'))
                 transfers = solved.F.copy()
                 iterations = solved.k_used
+                solver = dict(solved.direct_coarse_solver)
+                fill = solved.actual_lu_nnz
 
     stage('prepare-issued-metric-low')
     prepared = keep(GEOMETRY.prepare_low(geometry, k, boundary, budget=budget, cancel=check)).value
@@ -289,14 +291,15 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
                                 low_residual=low['residual_exact'], target=target, budget=budget,
                                 cancel=check, _sealed_output=sealed_output)
     result = keep(issue).value
-    info.update(route='direct_hho_k2', workers=1, k_used=iterations)
+    info.update(route='direct_hho_k2', workers=1, k_used=iterations, direct_coarse_solver=solver,
+                actual_lu_nnz=fill)
     if counts is not None:
-        counts.update(route=info['route'], workers=info['workers'])
+        counts.update(route=info['route'], workers=info['workers'], actual_lu_nnz=fill)
     return SPARSE.P.OwnedSolve((result, info), work)
 
 
 def _run(geometry, old, capacity, dt, source, boundary, k, target, budget, check, stage, observe, issued=False,
-         owned_guard=False, counts=None, sealed_output=None, saves=None):
+         owned_guard=False, counts=None, sealed_output=None, saves=None, coarse_policy=None):
     """Own all producer frames until success; return before final union transfer.
 
 The outer ``advance`` frame never borrows producer temporaries. On an escaping
@@ -355,7 +358,7 @@ frame disappears before the returned result graph replaces its entire stack.
             if taken is None and _direct_boundary(boundary):
                 with threadpool_limits(1):
                     return _direct(geometry, old, capacity, dt, source, boundary, k, target,
-                                   budget, check, stage, work, sealed_output, counts)
+                                   budget, check, stage, work, sealed_output, counts, coarse_policy)
             if taken is not None:
                 retain(budget.reserve(SAVES.held(taken), category='heat-saved-predictors'))
                 saves.taken.append('low')
@@ -621,7 +624,7 @@ A class whose module is not loaded cannot have made the hook, so nothing is impo
 
 def advance(geometry, old, capacity, dt, source, boundary, *, conductivity,
             absolute_residual_target, budget, cancelled=None, observe=None, _issued_inputs=None,
-            _sealed_output=None, _predictor_saves=None):
+            _sealed_output=None, _predictor_saves=None, coarse_policy=None):
     """Return a compact owner of (sealed result, diagnostics), with fixed physics.
 
 Caller inputs/native metric stay caller-owned and immutable. Both routes
@@ -671,7 +674,7 @@ work; no old-generation credit precedes independent output admission.
     try:
         raw = _run(geometry, old, capacity, dt, source, boundary, Q(value),
                    absolute_residual_target, budget, check, stage, observe, issued, owned_guard, counts,
-                   _sealed_output, saves)
+                   _sealed_output, saves, coarse_policy)
         try:
             # _run has gone: no omitted LOW/HIGH/prepared/proof temporaries survive
             # in a producer frame when its entire old stack closes atomically.

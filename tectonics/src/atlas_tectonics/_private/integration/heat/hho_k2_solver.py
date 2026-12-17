@@ -22,6 +22,7 @@ from atlas_shared.execution.budgets import MemoryLimitError, _ResizableLease, _w
 from atlas_shared.execution.temp_arrays import BoundedMappedArray, effective_threshold
 from . import geometry_inventory, hho_k2_closure as closure
 from .hho_k2_closure import Refused
+from . import hho_k2_coarse as L2
 from .hho_k2_order import region_order
 from .low_geometry_kernel import _check
 
@@ -861,7 +862,8 @@ def _accumulate_pairs(acc, i, b, S, face_block, cancel):
         acc.neumann[j] += N
 
 
-def _pair_modes(acc,d,cancel):
+def _pair_modes(acc,d,cancel,candidate=None):
+    start = 0
     packed = []
     for j,eg in enumerate(acc.groups):
         _check(cancel)
@@ -884,6 +886,11 @@ def _pair_modes(acc,d,cancel):
         P = V[:,:k].copy()
         if not np.isfinite(P).all():
             raise Refused(('basis',j))
+        if candidate is not None:
+            constant = np.zeros(len(eg))
+            constant[::6] = 1./scale[::6]
+            candidate[start:start+k] = P.T @ (.5*(B+B.T) @ constant)
+            start += k
         lu,piv = lu_factor(B,overwrite_a=True)
         if not np.isfinite(lu).all() or np.any(lu.diagonal()==0):
             raise Refused(('pair_block',j))
@@ -946,7 +953,7 @@ def _coarse_matrix(S,d,packed,neighbours,offset,heights,nz,cancel):
     return sparse.csc_matrix((data,idx,ptr),shape=(len(ptr)-1,)*2)
 
 
-def _factors(top,cap,dt,stack,cancel,budget):
+def _factors(top,cap,dt,stack,cancel,budget,policy):
     data = _sparse_store(stack,top.ptr[-1],np.float64,budget)
     if data.is_ram:
         with METER.burst(budget,data.nbytes), data.open_window(0,data.shape[0],write=True) as win:
@@ -962,7 +969,13 @@ def _factors(top,cap,dt,stack,cancel,budget):
     # Neumann blocks and the largest local complement or eigensolve.
     width = max(len(b.eg) for b in top.blocks)
     scratch = size+max(16<<20,64*width**2)+16*n+2048*m
-    with _workspace(budget,scratch,'heat-hho-pair-build'):
+    root = L2._root_max_bytes(budget)
+    with _workspace(budget,scratch,'heat-hho-pair-build') as pair_work:
+        null_lease = pair_work.enter_context(_ResizableLease(budget,category='heat-hho-coarse-bnull'))
+        candidate = None
+        if root is not None or (policy and policy['force_l2']):
+            null_lease.resize(8*min(n,m*_K_MAX))
+            candidate = np.empty(null_lease.count//8)
         with METER.burst(budget,retained+scratch):
             incident = [[] for b in top.blocks]
             for j,(left,right,*_) in enumerate(top.overlap):
@@ -972,7 +985,7 @@ def _factors(top,cap,dt,stack,cancel,budget):
                      raw=[np.zeros((len(g),len(g)),order='F') for g in groups],
                      neumann=[np.zeros((len(g),len(g))) for g in groups])
             S,d = _fill(top,cap,dt,data,cancel,acc)
-            packed = _pair_modes(acc,d,cancel)
+            packed = _pair_modes(acc,d,cancel,candidate)
             del acc
         offsets = [0]
         neighbours = []
@@ -984,30 +997,47 @@ def _factors(top,cap,dt,stack,cancel,budget):
         nz = sum(height*block[3].shape[1] for height,block in zip(heights,packed,strict=True))
         if nc>_INDEX32_MAX or nz>_INDEX32_MAX:
             raise Refused(('coarse SuperLU index range',nc,nz))
-        amount = 96*nz+1024*nc
-        stack.enter_context(budget.reserve(amount,category='heat-hho-twolevel-coarse'))
+        pred = max(4*nz,int(2.*1.58*nc**1.39))
+        route = L2.select_coarse_route(nc,nz,pred,root,policy)
+        direct = route == 'splu'
+        if direct:
+            del candidate
+            null_lease.resize(0)
+        else:
+            candidate.resize(nc,refcheck=False)
+            null_lease.resize(8*nc)
+        amount = 96*nz+1024*nc if direct else L2._bytes(nc,nz)
+        matrix_lease = stack.enter_context(_ResizableLease(budget,category='heat-hho-twolevel-coarse'))
+        matrix_lease.resize(amount)
         with _workspace(budget,32*nz,'heat-hho-coarse-work'), METER.burst(budget,amount+32*nz):
             C = _coarse_matrix(S,d,packed,neighbours,offsets,heights,nz,cancel)
             if not np.isfinite(C.data).all():
                 raise Refused('coarse product')
             _check(cancel)
-            try:
-                coarse = splu(C,permc_spec='MMD_AT_PLUS_A',diag_pivot_thresh=.001,
-                              options=dict(SymmetricMode=True))
-            except RuntimeError as err:
-                raise Refused('coarse factor') from err
-            # As in multigrid3d, the initial lease covers four entries per input.
-            extra = 24*(int(coarse.nnz)-4*nz)
-            if extra>0:
-                stack.enter_context(budget.reserve(extra,category='heat-hho-twolevel-coarse'))
-            del C
-    return S,d,NS(blocks=packed,offsets=offsets,coarse=coarse)
+            if direct:
+                try:
+                    coarse = splu(C,permc_spec='MMD_AT_PLUS_A',diag_pivot_thresh=.001,
+                                  options=dict(SymmetricMode=True))
+                except RuntimeError as err:
+                    raise Refused('coarse factor') from err
+                extra = 24*(int(coarse.nnz)-4*nz)
+                if extra>0:
+                    matrix_lease.resize(amount+extra)
+                del C
+        if not direct:
+            inputs = [candidate,C]
+            del candidate,C
+            coarse = L2.build(inputs,offsets,policy,budget,stack,cancel,matrix_lease,null_lease)
+    record = dict(route=route,nc=nc,nz=nz,pred_nnz=pred,policy=policy)
+    return S,d,NS(blocks=packed,offsets=offsets,coarse=coarse,record=record,
+                  actual_lu_nnz=int(coarse.nnz) if direct else None)
 
 
 @contextmanager
-def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None):
+def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None,coarse_policy=None):
     """boundary_kinds maps exposed face IDs to temperature or power."""
     _check(cancel)
+    policy = L2.direct_coarse_policy(**(coarse_policy if coarse_policy is not None else {}))
     a = assembled
     nc,nf = len(a.cells),_face_count(a.first)
     dt = float(dt)
@@ -1037,11 +1067,11 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None):
             top = _topology(a,mask,stack,cancel)
             if top.cursor is not None:
                 work.callback(top.cursor.close)
-            S,d,factors = _factors(top,cap,dt,stack,cancel,a.budget)
+            S,d,factors = _factors(top,cap,dt,stack,cancel,a.budget,policy)
             stencils = closure.stencils(a,np.flatnonzero(mask),cancel)
         _check(cancel)
         owner = NS(assembly=a,cap=cap,dt=dt,kinds=kinds,mask=mask,stencils=stencils,
-                   top=top,S=S,d=d,factors=factors)
+                   top=top,S=S,d=d,factors=factors,policy=policy)
         try:
             yield owner
         finally:
@@ -1104,11 +1134,20 @@ def _solve_schur(p,rhs,cancel):
     # Residual, denominator, absolute inputs, subtotal/stamps, rebased
     # pointers and a single absolute data window during reference replay.
     extra = 64*len(rhs)+8*p.S.step if isinstance(p.S,_WindowedCSC) else 0
+    if p.factors.record['route'] == 'l2-sa-fgmres':
+        h = p.factors.coarse
+        nc = p.factors.offsets[-1]
+        work = 8*(16*len(rhs)+4*h.total+8*nc+2*h.inner*nc)+1048576
+        if isinstance(p.S,_WindowedCSC):
+            work += 8*p.S.step
+        with _workspace(p.assembly.budget,8*81*len(rhs),'heat-hho-krylov-basis'):
+            with _workspace(p.assembly.budget,work,'heat-hho-krylov'):
+                return _krylov(p,rhs,cancel,flexible=True)
     with _workspace(p.assembly.budget,8*(41+40)*len(rhs)+1048576+extra,'heat-hho-krylov'):
         return _krylov(p,rhs,cancel)
 
 
-def _krylov(p,rhs,cancel):
+def _krylov(p,rhs,cancel,flexible=False):
     S,d,h = p.S,p.d,p.factors
     iterations = 0
 
@@ -1118,7 +1157,7 @@ def _krylov(p,rhs,cancel):
             if j%128==0:
                 _check(cancel)
             q[h.offsets[j]:h.offsets[j+1]] = P.T@v[eg]
-        c = h.coarse.solve(q)
+        c = L2.correction(h.coarse,q,cancel) if flexible else h.coarse.solve(q)
         z = np.empty_like(v)
         for j,(eg,lu,piv,P) in enumerate(h.blocks):
             if j%128==0:
@@ -1130,7 +1169,7 @@ def _krylov(p,rhs,cancel):
         return z
 
     def apply(v):
-        product = d*(S@(d*precondition(v)))
+        product = d*(S@(d*(v if flexible else precondition(v))))
         if not np.isfinite(product).all():
             raise Refused('nonfinite product')
         return product
@@ -1142,7 +1181,10 @@ def _krylov(p,rhs,cancel):
         if not np.isfinite(value) or iterations>300:
             raise Refused(('Krylov callback',iterations,float(value)))
 
-    operator = LinearOperator(S.shape,matvec=apply,dtype=np.float64)
+    if flexible:
+        from atlas_tectonics.regional.multigrid3d import fgmres_dr
+    else:
+        operator = LinearOperator(S.shape,matvec=apply,dtype=np.float64)
     x = np.zeros_like(rhs)
     residual = rhs
     # GMRES stops in scaled coordinates. Only the original equations decide acceptance.
@@ -1151,9 +1193,14 @@ def _krylov(p,rhs,cancel):
         scale = float(np.max(np.abs(b)))
         if not scale or not math.isfinite(scale):
             raise Refused('invalid scaled RHS')
-        y,info = gmres(operator,b/scale,restart=40,maxiter=300-iterations,rtol=1.e-8,atol=0.,
-                       callback=count,callback_type='legacy')
-        x += d*precondition(scale*y)
+        if flexible:
+            dx,info,_ = fgmres_dr(apply,precondition,b,rtol=1.e-8,restart=40,deflation=0,
+                                  maxiter=300-iterations,callback=count)
+            x += d*dx
+        else:
+            y,info = gmres(operator,b/scale,restart=40,maxiter=300-iterations,rtol=1.e-8,atol=0.,
+                           callback=count,callback_type='legacy')
+            x += d*precondition(scale*y)
         bw,residual = schur_back(S,x,rhs)
         if bw<=TOL:
             return x,bw
@@ -1313,7 +1360,10 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
         if p.top.cursor is not None:
             p.top.cursor.close()
         F = _transfer(p,state.actions)
+        record = (p.factors.record if p.top.n else
+                  dict(route='empty',nc=0,nz=0,pred_nnz=0,policy=p.policy))
         result = NS(F=F,linear_T=state.linear_T,k_used=k,routes=job.routes,
+                    direct_coarse_solver=record,actual_lu_nnz=p.factors.actual_lu_nnz if p.top.n else None,
                     _action_route=_ACTION_ROUTE,schur_route=_SCHUR_ROUTE,_action_counts=job._action_counts,
                     local_dd_bw=state.local_dd_bw,max_pair_J=state.max_pair_J,
                     g2_bw=state.g2_bw,schur_back=bw,original_bw=original)

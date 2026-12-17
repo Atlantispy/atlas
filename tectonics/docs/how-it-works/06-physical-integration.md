@@ -1930,8 +1930,20 @@ keep the issued cell and face order.
    of the coarse system must still fit in signed 32 bits.
 
    Each GMRES iteration combines independent pair solves with a correction
-   from the coarse system. SuperLU factors that system once per prepared
-   operator. The iteration restarts every 40 steps. It checks the unscaled
+   from the coarse system. Normally SuperLU factors that system once per
+   prepared operator. When predicted factor storage exceeds half the root
+   memory budget, or a direct call requests it, the [algebraic solver](../../src/atlas_tectonics/_private/integration/heat/hho_k2_coarse.py)
+   groups strongly coupled pairs, smooths their constant modes and factors
+   only the last level. Flexible GMRES then uses a V-cycle with one Jacobi
+   step on each side. The hierarchy must shrink below 85% at each step
+   and reach the leaf limit within 16 levels. The estimate selects a route
+   without guaranteeing admission or convergence.
+
+   Live restore compares explicit direct policies before lookup and the
+   saved solver route against the current root budget after lookup. Older
+   default records lack dimensions for that comparison. New solver metadata
+   changes the result identifier even for unchanged numerical outputs.
+   The iteration restarts every 40 steps. It checks the unscaled
    face equations after each pass and uses the remaining residual for the
    next pass. Failure to reach a backward error of at most `1e-11` within
    four passes and 300 iterations in total stops that face solve.

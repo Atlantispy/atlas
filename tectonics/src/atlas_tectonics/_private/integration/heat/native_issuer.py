@@ -211,8 +211,15 @@ def _make_call(metadata, arrays, geometry, execution, plan, origins, *, fixture=
     return out
 
 
+def _plan_policy(coarse_policy):
+    if coarse_policy is not None:
+        from .hho_k2_coarse import direct_coarse_policy
+        return direct_coarse_policy(**coarse_policy)
+    return None
+
+
 def bind_owner_call(owner, step, mesh, *, boundary, absolute_residual_target,
-                    execution, cancel=None):
+                    execution, cancel=None, coarse_policy=None):
     """Forward owner seam; does not reconstruct, solve or issue a heat result.
 
     Mirrors current owner heat checks and its EXACT binary capacity operation
@@ -241,7 +248,7 @@ def bind_owner_call(owner, step, mesh, *, boundary, absolute_residual_target,
         if mesh.is_compact:
             return _bind_indexed_owner_call(owner, step, mesh, g=g, t=t, origin=origin,
                 target=target, target_text=target_text, absolute_residual_target=absolute_residual_target,
-                boundary=boundary, execution=execution, cancel=cancel)
+                boundary=boundary, execution=execution, cancel=cancel, coarse_policy=coarse_policy)
         mv = scope.stack.enter_context(RESOURCES.decoded(mesh._json, budget=owner._budget, cancel=cancel))
         m = mv.value
         projection_bytes = RESOURCES.owner_projection_bytes(m, g, t, owner._component_count,
@@ -278,6 +285,9 @@ def bind_owner_call(owner, step, mesh, *, boundary, absolute_residual_target,
                     original_target=_target_provenance(absolute_residual_target),
                     boundary=boundary,
                     endpoint_face_trace_status=N.A.TRACE_STATUS)
+        policy = _plan_policy(coarse_policy) if coarse_policy is not None and F._direct_boundary(plan['boundary']) else None
+        if policy is not None:
+            plan['direct_coarse_policy'] = policy
         meta = dict(schema='atlas.private.composed-owner-call.r1', owner_id=owner.owner_id,
                     owner_definition_id=_hash(owner._definition), heat_capacity_j_kg_k=cp,
                     state_id=step.result.result_id, source_stage_id=step.source.result_id,
@@ -294,7 +304,7 @@ def bind_owner_call(owner, step, mesh, *, boundary, absolute_residual_target,
 
 
 def _bind_indexed_owner_call(owner, step, mesh, *, g, t, origin, target,
-        target_text, absolute_residual_target, boundary, execution, cancel):
+        target_text, absolute_residual_target, boundary, execution, cancel, coarse_policy):
     # Called only after bind_owner_call's actual type/origin/runtime gates and
     # its owned graph/transport extraction. This does not admit supplied data.
     prepared = INDEXED_INPUTS.prepare_indexed_inputs(mesh, g, t,
@@ -331,6 +341,9 @@ def _bind_indexed_owner_call(owner, step, mesh, *, g, t, origin, target,
         absolute_residual_target=_enc(target), absolute_residual_target_decimal=target_text,
         original_target=_target_provenance(absolute_residual_target), boundary=boundary_map,
         endpoint_face_trace_status=N.A.TRACE_STATUS)
+    policy = _plan_policy(coarse_policy) if coarse_policy is not None and F._direct_boundary(plan['boundary']) else None
+    if policy is not None:
+        plan['direct_coarse_policy'] = policy
     meta = dict(schema='atlas.private.composed-owner-call.r1', owner_id=owner.owner_id,
         owner_definition_id=_hash(owner._definition),
         heat_capacity_j_kg_k=cp_value,
@@ -448,6 +461,7 @@ def _advance_verified(call, meta, plan, cancel, metadata_binding):
             conductivity=conductivity[0],
             absolute_residual_target=plan['absolute_residual_target_decimal'],
             budget=call._budget, cancelled=cancel, _issued_inputs=issued_inputs,
+            coarse_policy=plan.get('direct_coarse_policy'),
             _sealed_output=sealed_output, _predictor_saves=PREDICTOR_SAVES.open_saves(call.call_id)) as numerical_owner:
         del issued_inputs
         try:
@@ -464,14 +478,14 @@ def _advance_verified(call, meta, plan, cancel, metadata_binding):
             from atlas_tectonics._private.integration.heat.finish_issue_owned import _clear_sealed_output
             _clear_sealed_output(sealed_output)
         del values
-        # The solve result and its unread diagnostics end here: projection
-        # verified and decoded its own independent copy (verified_private).
-        del produced, diagnostics
-        numerical_owner.close()
         with projection_owner:
             projected, private = projection_owner.value
             record = projected['metadata']
             record.pop('unverified_advance_context')
+            if 'direct_coarse_solver' in diagnostics:
+                record['direct_coarse_solver'] = dict(diagnostics['direct_coarse_solver'])
+            del produced, diagnostics
+            numerical_owner.close()
             record.update(public_bound_schema=record['schema'], schema=SCHEMA,
                 method_id=METHOD, private_correction_method_id=private['method_id'],
                 plan_id=meta['plan_id'], state_id=meta['state_id'], duration_s=meta['duration_s'],
