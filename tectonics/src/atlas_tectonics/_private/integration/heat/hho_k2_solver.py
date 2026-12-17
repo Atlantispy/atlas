@@ -1018,6 +1018,8 @@ def _factors(top,cap,dt,stack,cancel,budget,policy):
             del candidate,C
             coarse = L2.build(inputs,offsets,policy,budget,stack,cancel,matrix_lease,null_lease)
     record = dict(route=route,nc=nc,nz=nz,pred_nnz=pred,policy=policy)
+    if not direct:
+        record.update(n_pairs=coarse.n_pairs,is_multivec=coarse.is_multivec,effective_inner=coarse.inner)
     return S,d,NS(blocks=packed,offsets=offsets,coarse=coarse,record=record,
                   actual_lu_nnz=int(coarse.nnz) if direct else None)
 

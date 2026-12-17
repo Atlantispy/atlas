@@ -1,6 +1,6 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 17 December 2026, tectonics `0.1.0.dev363` and `atlas-shared` `0.1.46`.
+**Source baseline** — `remake` on 17 December 2026, tectonics `0.1.0.dev364` and `atlas-shared` `0.1.46`.
 
 The [seeded chain](../tectonics/docs/how-it-works/06-physical-integration.md#run-the-iv1--iv2-chain-on-a-seeded-world) now reports its experimental status even on a clean `PASS`. The [kernel checks](../shared/docs/exact.md#qualification) cover selected numerical operations. Both production and scientific acceptance remain false.
 
@@ -39,9 +39,10 @@ limit on the manufactured temperature walls](https://github.com/Atlantispy/atlas
 remains open. The insulated cases establish neither wall qualification nor a
 whole-interval memory or accuracy guarantee.
 
-The regional solver now uses a two-level iteration for the interior faces.
-Its coarse factor still grows with problem size. Whole-planet use needs a
-further level of coarsening and bounded storage for the fine vectors.
+The regional interior-face solver can coarsen again when the predicted
+factor exceeds its memory threshold. Multilevel solves with wider pairs
+automatically use up to four inner iterations. Whole-planet memory use
+and convergence remain unqualified.
 
 **Earlier integrated insulated reference.** At `7b7d09db`, one process restored the
 mesh once and ran two independent heat steps (1/3300 s and 1,000 s) on one

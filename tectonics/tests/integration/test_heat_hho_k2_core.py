@@ -95,7 +95,62 @@ class DirectHeat(unittest.TestCase):
                 lookup.assert_not_called()
         self.assertFalse(uniform.forward_kernel._direct_boundary({'wall': ('power', 1.)}))
 
+    def test_auto_coarse_policy(self):
+        l2 = core.L2
+        forced = l2.direct_coarse_policy(force_l2=True)
+        self.assertIsNone(l2.direct_coarse_policy(inner_maxiter=0))
+        for n, pairs, policy, expected in (
+                (1025, 500, None, (1024, True, 4)),
+                (1025, 1025, None, (1024, False, 0)),
+                (1024, 500, None, (1024, False, 0)),
+                (1025, 500, forced, (1024, True, 0)),
+                (1025, 500, l2.direct_coarse_policy(leaf_cap=256), (256, True, 0)),
+                (1025, 1025, l2.direct_coarse_policy(inner_maxiter=3), (1024, False, 3))):
+            self.assertEqual(l2.effective_coarse_inner(n, pairs, policy), expected)
+        tight = WorkBudget(1 << 20)
+        large = WorkBudget(1 << 26)
+        l2.check_saved(dict(route='empty', nc=0, nz=0, pred_nnz=0, policy=None), None, tight)
+        for policy, inner in ((None, 4), (forced, 0)):
+            old = dict(route='l2-sa-fgmres', nc=1025, nz=4096, pred_nnz=50000, policy=policy)
+            with self.assertRaises(ValueError):
+                l2.check_saved(old, policy, tight)
+            saved = dict(old, n_pairs=500, is_multivec=True, effective_inner=inner)
+            l2.check_saved(saved, policy, tight)
+            for change in (dict(n_pairs=True), dict(n_pairs=0), dict(n_pairs=1026),
+                           dict(n_pairs=1025), dict(is_multivec=1), dict(is_multivec=False),
+                           dict(effective_inner=False), dict(effective_inner=3)):
+                with self.assertRaises(ValueError):
+                    l2.check_saved(dict(saved, **change), policy, tight)
+        with self.assertRaises(ValueError):
+            l2.check_saved(saved, None, tight)
+        with self.assertRaises(ValueError):
+            l2.check_saved(dict(saved, policy=None, effective_inner=4), None, large)
+
+    def test_auto_multivector_correction(self):
+        budget = WorkBudget(1 << 26)
+        n = 1025
+        c = core.sparse.diags([-.25, 3., -.25], [-1, 0, 1], shape=(n, n), format='csc')
+        v = np.ones(n)
+        with core._workspace(budget, 0, 'test') as stack:
+            matrix = stack.enter_context(core._ResizableLease(budget, category='input'))
+            null = stack.enter_context(core._ResizableLease(budget, category='candidate'))
+            h = core.L2.build([v, c], [0, *range(2, n+1)], None, budget, stack, None, matrix, null)
+            self.assertEqual((h.n_pairs, h.is_multivec, h.inner), (1024, True, 4))
+            x = core.L2.correction(h, v, None)
+            self.assertLess(np.linalg.norm(v-c@x), np.linalg.norm(v))
+        self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_auto_checkpoint(self):
+        with patch.object(core.L2, '_root_max_bytes', return_value=1):
+            self._checkpoint(False)
+            # Retain all six modes per interior face on this tiny grid.
+            with patch.object(core, '_TAU', math.inf), patch.object(core.L2, '_LEAF_CAP', 60):
+                self._checkpoint(True)
+
     def test_direct_checkpoint_and_predictors(self):
+        self._checkpoint(None)
+
+    def _checkpoint(self, auto_multi):
         from contextlib import closing
         from types import SimpleNamespace
         from atlas_tectonics._private.codecs.compact_contracts import proofs
@@ -116,7 +171,10 @@ class DirectHeat(unittest.TestCase):
             owner = SimpleNamespace(_budget=budget, _record_scope=scope)
             transport = SimpleNamespace(result_id=meta['state_id'])
             default_id = None
-            for policy, route in ((None, 'splu'), (dict(force_l2=True), 'l2-sa-fgmres')):
+            cases = ((None, 'splu'), (dict(force_l2=True), 'l2-sa-fgmres'))
+            if auto_multi is not None:
+                cases = ((None, 'l2-sa-fgmres'),)
+            for policy, route in cases:
                 # Substitute only the spatial caller and its fixture status. Use the real issuer and store.
                 def bind(*args, coarse_policy, **kwargs):
                     definition = dict(plan)
@@ -136,7 +194,14 @@ class DirectHeat(unittest.TestCase):
                 self.assertEqual(list(folder.glob('*.heat-*.json')), [])
                 self.assertIsInstance(live._result._snapshot, CompactHeatSnapshot)
                 with live._result._snapshot.field('direct_coarse_solver') as field:
-                    self.assertEqual(set(field.value), {'route', 'nc', 'nz', 'pred_nnz', 'policy'})
+                    keys = {'route', 'nc', 'nz', 'pred_nnz', 'policy'}
+                    if route == 'l2-sa-fgmres':
+                        keys.update(('n_pairs', 'is_multivec', 'effective_inner'))
+                        self.assertEqual(field.value['n_pairs'], 12)
+                        self.assertEqual(field.value['nc'], 72 if auto_multi else 12)
+                        self.assertIs(field.value['is_multivec'], bool(auto_multi))
+                        self.assertEqual(field.value['effective_inner'], 4 if auto_multi else 0)
+                    self.assertEqual(set(field.value), keys)
                     self.assertEqual(field.value['route'], route)
                     self.assertEqual(field.value['policy'], issuer._plan_policy(policy))
                 with patch.object(core.L2, 'check_saved', side_effect=AssertionError('live route on detached')):
@@ -152,16 +217,28 @@ class DirectHeat(unittest.TestCase):
                 def fixture(*args, expected=expected, ref=ref):
                     return dict(expected(*args), fixture_status=ref['fixture_status'])
 
+                def restore(live=live, receipt=receipt, context=context, policy=policy):
+                    return cold.B7._restore(store, receipt, owner, None, None, None, None, None,
+                                            transport, None, {}, execution, target, live.result_id, budget, None,
+                                            context_for=context, binding_type=cold.RestoredHeatBinding,
+                                            collar_value=None, cold=True, coarse_policy=policy)
+
                 with patch.object(cold.B7, '_expected_bindings', fixture), patch.object(
                         core.L2, 'check_saved', wraps=core.L2.check_saved) as checked:
-                    with cold.B7._restore(store, receipt, owner, None, None, None, None, None,
-                                          transport, None, {}, execution, target, live.result_id, budget, None,
-                                          context_for=context, binding_type=cold.RestoredHeatBinding,
-                                          collar_value=None, cold=True, coarse_policy=policy) as opened:
+                    with restore() as opened:
                         self.assertEqual(opened.value.result_id, live.result_id)
                         checked.assert_called_once()
                         self.assertIsInstance(checked.call_args.args[0], joined.HEAT_COLD._LedgerObject)
-                del checked, opened, detached, live, context
+                    if auto_multi is not None:
+                        with patch.object(core.L2, '_root_max_bytes', return_value=budget.max_bytes):
+                            try:
+                                with restore():
+                                    self.fail('changed host route accepted')
+                            except ValueError as error:
+                                self.assertIn('coarse solver differs', str(error))
+                                _drop_preserved_workspaces(error)
+                        return
+                del checked, opened, detached, live, context, restore
             # A committed untagged LOW on the default call still enters the legacy geometry stage.
             prior = saves.SAVES.open_saves(default_id)
             prior.save('low', dict(low=saves.TPS._low()), budget=budget)

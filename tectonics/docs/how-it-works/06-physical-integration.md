@@ -1939,14 +1939,22 @@ keep the issued cell and face order.
    wider pairs retain local low-energy modes and use a K-cycle with
    forward and backward Gauss–Seidel sweeps. A positive inner iteration
    limit selects flexible conjugate gradients on that symmetric hierarchy.
+   Automatic routing allows up to four inner iterations for multilevel
+   systems with wider pairs and zero otherwise. An empty policy or
+   `direct_coarse_policy(inner_maxiter=0)` resolves to the automatic
+   default. A non-default policy (for example, `force_l2=True`) retains
+   its requested limit, including zero, which may fail to converge.
    The hierarchy must shrink below 85% at each step
    and reach the leaf limit within 16 levels. The estimate selects a route
    without guaranteeing admission or convergence.
 
    Live restore compares explicit direct policies before lookup and the
    saved solver route against the current root budget after lookup. Older
-   default records lack dimensions for that comparison. New solver metadata
-   changes the result identifier even for unchanged numerical outputs.
+   default records lack dimensions for that comparison. Algebraic saves
+   now record pair count, multivector selection and the effective inner
+   limit. Live restore checks these together and rejects older algebraic
+   records missing these fields. This changes algebraic result identifiers.
+   Direct factorisation and empty records keep the same fields.
    The iteration restarts every 40 steps. It checks the unscaled
    face equations after each pass and uses the remaining residual for the
    next pass. Failure to reach a backward error of at most `1e-11` within

@@ -16,6 +16,8 @@ from .low_geometry_kernel import _check
 
 _LIMIT = int(np.iinfo(np.int32).max)
 _WORK = 'heat-hho-coarse-work'
+_LEAF_CAP = 1024
+_AUTO_MULTI_INNER = 4
 _KEEP = 'heat-hho-twolevel-coarse'
 
 
@@ -47,6 +49,14 @@ def select_coarse_route(nc, nz, pred_nnz, root_max_bytes, policy):
     return 'splu'
 
 
+def effective_coarse_inner(nc, n_pairs, policy):
+    cap = policy['leaf_cap'] if policy is not None else _LEAF_CAP
+    # Each pair contributes at least one column.
+    multi = nc > cap and nc != n_pairs
+    inner = policy['inner_maxiter'] if policy is not None else (_AUTO_MULTI_INNER if multi else 0)
+    return cap, multi, inner
+
+
 def check_saved(saved, policy, budget):
     # Historical default snapshots have no dimensions for cross-host routing.
     if saved is None and policy is None:
@@ -54,6 +64,14 @@ def check_saved(saved, policy, budget):
     if saved is None or saved.get('policy') != policy or saved['route'] != select_coarse_route(
             saved['nc'], saved['nz'], saved['pred_nnz'], _root_max_bytes(budget), policy):
         raise ValueError('Saved direct heat coarse solver differs')
+    if saved['route'] == 'l2-sa-fgmres':
+        pairs = saved.get('n_pairs')
+        if type(pairs) is not int or not 1 <= pairs <= saved['nc']:
+            raise ValueError('Saved direct heat coarse solver differs')
+        _, multi, inner = effective_coarse_inner(saved['nc'], pairs, policy)
+        recorded = saved.get('effective_inner')
+        if saved.get('is_multivec') is not multi or type(recorded) is not int or recorded != inner:
+            raise ValueError('Saved direct heat coarse solver differs')
 
 
 def _bytes(rows, entries):
@@ -603,16 +621,14 @@ def _next(c, offsets, candidate, inv, omega, budget, cancel, keep, null_lease, d
 def build(inputs, offsets, policy, budget, stack, cancel, matrix_lease, null_lease):
     matrix, candidate = inputs.pop(), inputs.pop()
     n = matrix.shape[0]
-    inner = policy['inner_maxiter'] if policy else 0
-    cap = policy['leaf_cap'] if policy else 1024
+    n_pairs = len(offsets) - 1
+    cap, multi, inner = effective_coarse_inner(n, n_pairs, policy)
     keep = stack.enter_context(_ResizableLease(budget, category=_KEEP))
     with _workspace(budget, 2*_bytes(n, matrix.nnz)+16*n, _WORK):
         a = matrix.tocsr()
         b = a.T.tocsr()
         c = _combine(a, b, True, budget, cancel, keep)
         del a, b
-    # Each upstream pair contributes at least one column.
-    multi = n > cap and n != len(offsets)-1
     if not inner or multi:
         matrix = None
         matrix_lease.resize(0)
@@ -666,7 +682,7 @@ def build(inputs, offsets, policy, budget, stack, cancel, matrix_lease, null_lea
         c = child
     del candidate, offsets
     null_lease.resize(0)
-    return NS(levels=levels, total=total, inner=inner, matrix=matrix, is_multivec=multi)
+    return NS(levels=levels, total=total, inner=inner, matrix=matrix, n_pairs=n_pairs, is_multivec=multi)
 
 
 def _cycle(levels, i, rhs, cancel):
