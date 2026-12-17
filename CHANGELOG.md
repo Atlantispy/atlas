@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev365 - 2026-12-17
+
+### Tectonics
+
+- Reserve heat assembly workspace for live faces and charge polygonal
+  walls by size. Price local factors by eliminated modes and separate
+  preparation stages. Insulated meshes skip boundary stencil reservations.
+  These changes affect budget admission and can change spill decisions.
+
 ## 0.1.0.dev364 - 2026-12-17
 
 ### Tectonics

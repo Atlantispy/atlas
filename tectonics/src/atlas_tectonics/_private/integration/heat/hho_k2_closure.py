@@ -517,12 +517,29 @@ def _key_bytes(value):
     return size
 
 
-def build(geometry,conductivity,append,keys,budget,cancel):
+class _FrontierLease:
+    """Keep headroom for a moving cell boundary without resizing per face."""
+    def __init__(self,lease):
+        self.lease = lease
+
+    def reserve_at_least(self,need):
+        if need>self.lease.count:
+            chunk = 256<<10
+            self.lease.resize((need+chunk-1)//chunk*chunk)
+
+    def trim(self,live):
+        if not live or self.lease.count-live>512<<10:
+            self.lease.resize(live)
+
+
+def build(geometry,conductivity,append,keys,budget,cancel,quad_live,wall_lease):
     """Decode once. Adjacent owners share panels only at matching precision."""
     view = getattr(geometry,'_indexed',None)
     record = None if view is not None else geometry.record()
     faces = {}
     cells, walls, neighbours = [], {}, [set() for _ in geometry._cells]
+    frontier = _FrontierLease(quad_live)
+    live = 0
     arms = {}
     templates = {}
     I = _Directed()
@@ -538,7 +555,12 @@ def build(geometry,conductivity,append,keys,budget,cancel):
             else:
                 owned = view.face(j)
                 raw = owned.value
+            cost = 8192+6144*max(1,len(raw.get('vertices_m',()))-2)
+            live += cost
+            frontier.reserve_at_least(live)
             faces[j] = _face(raw,j,linked,I,cancel)
+            faces[j]._live_bytes = cost
+            faces[j]._prec_mask = 0
             if view is not None:
                 del owned,raw
             faces[j].remaining = len(linked)
@@ -547,9 +569,31 @@ def build(geometry,conductivity,append,keys,budget,cancel):
                 neighbours[a].add(b)
                 neighbours[b].add(a)
         hi,lo,S,links,frame,hp = _cell(cell,faces,I,cancel)
+        # The template key itself can populate a second precision panel.
+        if hp:
+            for idx in range(len(links)):
+                f = links[idx][0]
+                if not f._prec_mask:
+                    extra = 36864*max(1,len(f.tri))
+                    f._prec_mask = 2
+                    f._live_bytes += extra
+                    live += extra
+                del f
+            frontier.reserve_at_least(live)
         key = _template_key(links,frame,hp,conductivity[i],I)
         hit = templates.get(key) if key is not None else None
         if hit is None:
+            max_tri,excess = 1,0
+            for idx in range(len(links)):
+                f = links[idx][0]
+                tri = len(f.tri)
+                max_tri = max(max_tri,tri)
+                if f.wall and f.j not in walls:
+                    excess += 4096*max(0,tri-2)+512*max(0,len(f.ring)-4)
+                del f
+            if excess:
+                wall_lease.resize(wall_lease.count+excess)
+            frontier.reserve_at_least(live+(393216 if hp else 32768)*max_tri)
             with g.context(precision=BITS if hp else 53,round=g.RoundToNearest):
                 if hp not in arms:
                     arms[hp] = _Basis(hp,cancel,I)
@@ -572,12 +616,15 @@ def build(geometry,conductivity,append,keys,budget,cancel):
                 faces[j].remaining -= 1
         cells.append(NS(ids=np.asarray(cell[2],np.int32),m=m,c=hi,lo=lo,
                         mu=S[[0,1,2,0,0,1],[0,1,2,1,2,2]],hp=hp,K=start))
+        del key,links
         for j in cell[2]:
             if not faces[j].remaining:
+                live -= faces[j]._live_bytes
                 del faces[j]
                 for arm in arms.values():
                     arm.faces.pop(j,None)
-        del key,links
+        frontier.trim(live)
+    assert live == 0
     return cells,walls,neighbours
 
 

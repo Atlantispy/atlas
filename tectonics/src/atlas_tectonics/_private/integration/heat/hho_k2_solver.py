@@ -91,12 +91,24 @@ def _positive(values,n):
     return a
 
 
+def _face_counts(nf,inc_total):
+    # A second incidence identifies one interior face.
+    pairs = max(0,min(nf,inc_total-nf))
+    return pairs,nf-pairs
+
+
 @contextmanager
 def assemble(geometry,conductivity,*,budget,cancel=None):
     """Create one local stiffness store. The caller retains the geometry."""
     _check(cancel)
     nc,nf = len(geometry._cells),_face_count(geometry._incidence)
-    retained = 4096*nc + 12288*nf
+    width = inc_total = 0
+    for cell in geometry._cells:
+        degree = len(cell[2])
+        width = max(width,10+6*degree)
+        inc_total += degree
+    pairs,nw = _face_counts(nf,inc_total)
+    retained = 2048*nc + 256*pairs + 32*nf + 16*inc_total + 12288*nw
     with _workspace(budget,retained,'heat-hho-blocks') as stack:
         k = _positive(conductivity,nc)
         blocks = stack.enter_context(_ResizableLease(budget,category='heat-hho-blocks'))
@@ -126,13 +138,15 @@ def assemble(geometry,conductivity,*,budget,cancel=None):
             stream.write(K.ravel())
             return start//8
 
-        width = max(10+6*len(cell[2]) for cell in geometry._cells)
+        walls_excess = stack.enter_context(_ResizableLease(budget,category='heat-hho-blocks'))
         decode = (geometry_inventory.json_decode_inventory(geometry._encoded,cancel=cancel)[0]
                   if geometry._encoded is not None else 0)
-        work = decode + 65536*nf + 384*width**2
+        work = decode + 384*width**2 + 65536 + (512<<10)
         with _workspace(budget,work,'heat-hho-quadrature') as scratch:
             keys = scratch.enter_context(_ResizableLease(budget,category='heat-hho-templates'))
-            cells,walls,neighbours = closure.build(geometry,k,append,keys,budget,cancel)
+            quad_live = scratch.enter_context(_ResizableLease(budget,category='heat-hho-quadrature'))
+            cells,walls,neighbours = closure.build(geometry,k,append,keys,budget,cancel,
+                                                   quad_live,walls_excess)
         store = BoundedMappedArray.from_stream(
             stack, stream, stream.tell()//8, budget=budget, category='heat-hho-mapped-window',
             threshold_bytes=limit, window_bytes=_K_WINDOW, readonly=True)
@@ -942,7 +956,7 @@ def _coarse_matrix(S,d,packed,neighbours,offset,heights,nz,cancel):
     return sparse.csc_matrix((data,idx,ptr),shape=(len(ptr)-1,)*2)
 
 
-def _factors(top,cap,dt,stack,cancel,budget,policy):
+def _factors(top,cap,dt,stack,cancel,budget,policy,op_lease):
     data = _sparse_store(stack,top.ptr[-1],np.float64,budget)
     if data.is_ram:
         with METER.burst(budget,data.nbytes), data.open_window(0,data.shape[0],write=True) as win:
@@ -953,6 +967,7 @@ def _factors(top,cap,dt,stack,cancel,budget,policy):
     groups = [item[-1] for item in top.overlap]
     n,m = top.n,len(groups)
     size = 8*sum(len(g)**2 for g in groups)
+    op_lease.resize(op_lease.count+size+128*m)
     retained = 2*size+4*n+8*n*_K_MAX+2048*m+65536
     stack.enter_context(budget.reserve(retained,category='heat-hho-twolevel-pairs'))
     # Neumann blocks and the largest local complement or eigensolve.
@@ -1034,32 +1049,49 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None,coarse_policy=Non
     dt = float(dt)
     if not math.isfinite(dt) or dt<=0:
         raise Refused('invalid duration')
-    local = slab = width = 0
+    inc_total = slab = width = 0
     for b in a.cells:
-        n = 10+6*len(b.ids)
+        degree = len(b.ids)
+        inc_total += degree
+        n = 10+6*degree
         width = max(width,n)
-        local += 8*n*n + 16*n + 256  # Local factors and two projected borders.
-        slab = max(slab,8*len(b.ids)*n)
-    retained = 4096*(nf+nc) + 8*(6*nf+1) + local
-    with _workspace(a.budget,retained,'heat-hho-operator') as stack:
+        slab = max(slab,8*degree*n)
+    pairs,_ = _face_counts(nf,inc_total)
+    base = 65536+16*(nf+nc)+512*len(a.walls)
+    with _workspace(a.budget,base,'heat-hho-operator') as stack:
+        op_lease = stack.enter_context(_ResizableLease(a.budget,category='heat-hho-operator'))
+        op_lease.resize(2816*nc+160*inc_total+448*pairs+80*nf+16*(10*nc+6*inc_total))
         cap = _positive(capacity,nc)
         kinds = {a.face_ids[j]:boundary_kinds.get(a.face_ids[j],'power') for j in a.walls}
         if boundary_kinds.keys()-kinds.keys() or set(kinds.values())-{'power','temperature'}:
             raise Refused('unknown boundary face or kind')
         mask = np.zeros(nf,bool)
+        n_dir = 0
         for j in a.walls:
-            mask[j] = kinds[a.face_ids[j]]=='temperature'
+            fixed = kinds[a.face_ids[j]]=='temperature'
+            mask[j] = fixed
+            n_dir += fixed
+        with _workspace(a.budget,512*nc+1536*nf+65536,'heat-hho-condense'):
+            top = _topology(a,mask,stack,cancel)
+        # Only eliminated modes need local LU, diagonal and pivots.
+        lengths = (len(b.L) for b in top.blocks)
+        op_lease.resize(op_lease.count+sum(8*k*k+12*k for k in lengths))
         local_stage = 0 if not hasattr(a, 'K_store') or a.K_store.is_ram else 8*width**2
         # Row unions are streamed, resident arrays and live mappings pay
         # their own leases. Scatter and projection staging do not overlap.
         stage = max(_FILL_STAGE_BYTES,_COARSE_STAGE_BYTES,_S_WINDOW//8)
-        scratch = 32768*nf+slab+local_stage+stage+64*width**2
+        scratch = 256*nf+slab+local_stage+stage+64*width**2
         with _workspace(a.budget,scratch,'heat-hho-condense') as work:
-            top = _topology(a,mask,stack,cancel)
             if top.cursor is not None:
                 work.callback(top.cursor.close)
-            S,d,factors = _factors(top,cap,dt,stack,cancel,a.budget,policy)
-            stencils = closure.stencils(a,np.flatnonzero(mask),cancel)
+            S,d,factors = _factors(top,cap,dt,stack,cancel,a.budget,policy,op_lease)
+        if n_dir:
+            stencil_ret = stack.enter_context(_ResizableLease(a.budget,category='heat-hho-operator'))
+            stencil_ret.resize(4096*(nf+nc))
+            with _workspace(a.budget,32768*nf+65536,'heat-hho-condense'):
+                stencils = closure.stencils(a,np.flatnonzero(mask),cancel)
+        else:
+            stencils = {}
         _check(cancel)
         owner = NS(assembly=a,cap=cap,dt=dt,kinds=kinds,mask=mask,stencils=stencils,
                    top=top,S=S,d=d,factors=factors,policy=policy)

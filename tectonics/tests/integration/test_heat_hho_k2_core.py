@@ -802,6 +802,49 @@ class DirectHeat(unittest.TestCase):
               'peak density error',float(err.max()),flush=True)
         return groups
 
+    def check_face_counts(self,geo):
+        counts = core._face_counts(len(geo._incidence),sum(len(c[2]) for c in geo._cells))
+        self.assertEqual(counts,tuple(sum(len(row)==n for row in geo._incidence) for n in (2,1)))
+
+    def check_local_bytes(self,p):
+        blocks = p.top.blocks
+        self.assertEqual(sum(8*len(b.L)**2 for b in blocks),sum(b.ff[0].nbytes for b in blocks))
+        self.assertEqual(sum(12*len(b.L) for b in blocks),
+                         sum(b.d.nbytes+b.ff[1].nbytes for b in blocks))
+
+    def test_frontier_release(self):
+        budget = WorkBudget(1<<20)
+        with core._ResizableLease(budget,category='heat-hho-quadrature') as lease:
+            frontier = core.closure._FrontierLease(lease)
+            frontier.reserve_at_least(700000)
+            high = budget.reserved_bytes
+            self.assertGreaterEqual(high,700000)
+            frontier.trim(600000)
+            self.assertEqual(budget.reserved_bytes,high)
+            with self.assertRaises(MemoryLimitError):
+                frontier.reserve_at_least((1<<20)+1)
+            self.assertEqual(budget.reserved_bytes,high)
+            frontier.trim(12000)
+            self.assertEqual(budget.reserved_bytes,12000)
+            frontier.trim(0)
+            self.assertEqual(budget.reserved_bytes,0)
+
+    def test_staged_workspace_unwind(self):
+        _,geo,cap,walls,budget = uniform._fixture(2,Q(1,4))
+        entry = budget.reserved_bytes
+        for module,name in ((core.closure,'_cell'),(core,'_topology'),
+                            (core,'_fill'),(core.closure,'stencils')):
+            for error in (MemoryLimitError,CancelledError):
+                with self.subTest(stage=name,error=error), patch.object(module,name,side_effect=error):
+                    try:
+                        with core.assemble(geo,1.,budget=budget) as a:
+                            with core.prepare(a,cap,DT,_kinds(walls)):
+                                self.fail('missing stage failure')
+                    except error as exc:
+                        self.assertGreater(budget.reserved_bytes,entry)
+                        _drop_preserved_workspaces(exc)
+                    self.assertEqual(budget.reserved_bytes,entry)
+
     def test_thin_cell_and_closed_source(self):
         grid = _sheared_grid(1,Q(0),indexed=True)
         cell = grid['cells'][0]
@@ -818,9 +861,11 @@ class DirectHeat(unittest.TestCase):
                 f['area_vector_m2'][axis] = MH._enc(thin*MH._q(f['area_vector_m2'][axis]))
         budget = WorkBudget(1<<28)
         geo = MH.MimeticGeometry(grid,budget=budget)
+        self.check_face_counts(geo)
         with core.assemble(geo,1.,budget=budget) as a:
             self.assertTrue(a.cells[0].hp)
             with core.prepare(a,[1.],.5,{}) as p:
+                self.check_local_bytes(p)
                 with core.solve(p,[300.],[2.],{}) as r:
                     self.check_result(r,geo,[300.],np.ones(1),[2.],.5)
                     self.assertEqual(r.direct_coarse_solver['route'], 'empty')
@@ -969,6 +1014,7 @@ class DirectHeat(unittest.TestCase):
 
     def test_leases_masks_and_refusals(self):
         _,geo,cap,walls,budget = uniform._fixture(2,Q(1,4))
+        self.check_face_counts(geo)
         entry = budget.reserved_bytes
         with core.assemble(geo,1.,budget=budget) as a:
             charged = budget.reserved_bytes
@@ -978,6 +1024,7 @@ class DirectHeat(unittest.TestCase):
                                    (DT,np.asarray(cap)*2,{})):
                     with core.prepare(a,c,dt,kinds) as p:
                         self.assertGreater(budget.reserved_bytes,charged)
+                        self.check_local_bytes(p)
                         # Only the projected matrix is factored. Its columns use
                         # the common sorted support of all modes of each pair.
                         size = p.factors.offsets[-1]
