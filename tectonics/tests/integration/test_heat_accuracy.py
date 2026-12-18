@@ -377,10 +377,14 @@ class HeatAccuracyTests(unittest.TestCase):
         # Twelve interior faces, six modes each, five coupled faces per row.
         rows = 12*6
         nnz = rows*5*6
-        # In-place raw/LU and Neumann blocks plus pivots, basis, work vectors and overhead.
-        pairs = 2*12*6**2*8 + (4+8*12+8)*rows + 2*128*12 + 65536 + (16 << 20)
+        # Eight cells, twelve pairs. Charge incidence and its sorting workspace together.
+        cells, pairs = 8, 12
+        incidence = 8*(cells+1) + 8*pairs + 8*cells + 48*pairs
+        # Two squares per pair, pivots, inverse, null candidate and pair offsets.
+        build = 2*pairs*6**2*8 + (4+4+8)*rows + 16*pairs + 65536 + (16 << 20)
+        packed = 8*rows  # One retained mode per pair.
         coarse = factor.call_args.args[0]
-        self.assertEqual(charges, [4*nnz, 8*nnz, pairs,
+        self.assertEqual(charges, [4*nnz, 8*nnz, incidence, build, packed,
                                    128*coarse.nnz+1024*coarse.shape[0], 384*8**2+65536*8])
         self.assertEqual(budget.reserved_bytes, entry)
         del fixture

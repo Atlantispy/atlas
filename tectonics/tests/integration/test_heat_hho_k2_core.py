@@ -1056,7 +1056,7 @@ class DirectHeat(unittest.TestCase):
             packed = p.factors.blocks
             self.assertEqual(max(np.diff(packed.k_offsets)), 7)
             retained, = (v for lease, v in charges.items() if lease.category == 'heat-hho-twolevel-pairs')
-            self.assertGreater(retained[0], retained[1])
+            self.assertLess(retained[0], retained[1])
             self.assertEqual(retained[1], packed.lu_data.nbytes + packed.piv_data.nbytes
                              + packed.P_data.nbytes + 16*len(packed) + 65536)
             m = len(packed)
@@ -1107,6 +1107,35 @@ class DirectHeat(unittest.TestCase):
                         self.assertGreater(budget.reserved_bytes,entry)
                         _drop_preserved_workspaces(exc)
                     self.assertEqual(budget.reserved_bytes,entry)
+
+        # Cancel at the first pack checkpoint, after admitting the packed copy.
+        resize = core._ResizableLease.resize
+        charges = []
+
+        def track(lease, count):
+            resize(lease, count)
+            if lease.category == 'heat-hho-twolevel-pairs':
+                charges.append((lease, count))
+
+        def interrupt():
+            return len(charges) == 2
+
+        with patch.object(core._ResizableLease, 'resize', track):
+            try:
+                with core.assemble(geo, 1., budget=budget) as a:
+                    with core.prepare(a, cap, DT, _kinds(walls), cancel=interrupt, coarse_policy=dict(force_l2=True)):
+                        self.fail('missing pack cancellation')
+            except CancelledError as exc:
+                (lease, before), (grown, after) = charges
+                self.assertIs(lease, grown)
+                self.assertGreater(after, before)
+                self.assertEqual(lease.count, after)
+                self.assertGreater(budget.reserved_bytes, entry)
+                _drop_preserved_workspaces(exc)
+                # The enclosing preparation owns both the base and the growth.
+                self.assertTrue(lease.closed)
+                self.assertEqual(lease.count, 0)
+                self.assertEqual(budget.reserved_bytes, entry)
 
     def test_thin_cell_and_closed_source(self):
         grid = _sheared_grid(1,Q(0),indexed=True)

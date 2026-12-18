@@ -1032,9 +1032,12 @@ def _fill(top,cap,dt,values,cancel,acc):
                 finite &= np.isfinite(win.array).all()
                 diag[lo:hi] = win.array[top.diagonal[lo:hi]-start]
     del top.diagonal
-    if not (np.all(diag>0) and finite):
+    step = _S_WINDOW // 8
+    if not finite or not all((diag[j:j+step] > 0).all() for j in range(0, len(diag), step)):
         raise Refused('Schur diagonal or entries')
-    return S,1/np.sqrt(diag)
+    np.sqrt(diag, out=diag)
+    np.divide(1., diag, out=diag)
+    return S, diag
 
 
 def _fill_cells(top, cap, dt, data, scatter, rows_ram, reader, cancel, acc):
@@ -1132,7 +1135,7 @@ def _pair_modes(acc, d, cancel, candidate=None):
     sq_ptr = ov.sq_ptr
     piv_data = np.empty(int(dof_ptr[-1]), np.int32)
     k_offsets = np.zeros(m+1, np.int64)
-    P_chunks = []
+    p_ptr = np.zeros(m+1, np.int64)
     start = 0
     for j in range(m):
         _check(cancel)
@@ -1169,9 +1172,12 @@ def _pair_modes(acc, d, cancel, candidate=None):
         if not np.shares_memory(lu, B):
             B[:] = lu
         piv_data[d0:d1] = piv
-        P_chunks.append(P)
+        # The eigensolve consumed N. Its square holds all k <= g_dim columns.
+        span = g_dim * k
+        acc.neumann_data[sq0:sq0+span] = P.ravel()
+        p_ptr[j+1] = p_ptr[j] + span
         k_offsets[j+1] = k_offsets[j] + k
-    return k_offsets, piv_data, P_chunks
+    return k_offsets, piv_data, p_ptr
 
 
 def _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offset,heights,widths,nz,cancel):
@@ -1257,31 +1263,33 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
     size = 8 * int(ov.sq_ptr[-1])
     op_lease.resize(op_lease.count + size + m)
     ov.allocate_correction()
-    retained = size + 4 * n + 8 * n * _K_MAX + 128 * m + 65536
+    retained = size + 4 * n + 16 * m + 65536
     pair_ret = stack.enter_context(_ResizableLease(budget, category="heat-hho-twolevel-pairs"))
     pair_ret.resize(retained)
     width = max(t.e_len for t in top.blocks.templates)
-    scratch = size + max(16 << 20, 64 * width ** 2) + 8 * n + 128 * m
+    scratch = size + max(16 << 20, 64 * width ** 2) + ov.group_faces.dtype.itemsize * n
     root = L2._root_max_bytes(budget)
     null_lease = stack.enter_context(_ResizableLease(budget, category="heat-hho-coarse-bnull"))
     incidence = stack.enter_context(_ResizableLease(budget, category="heat-hho-coarse-work"))
     coarse_meta = stack.enter_context(_ResizableLease(budget, category="heat-hho-coarse-work"))
+    nc_cells = len(top.blocks)
+    incidence.resize(8*(nc_cells+1) + 8*m)
+    temporary = 8*nc_cells + 48*m
+    with (_workspace(budget, temporary, "heat-hho-coarse-work"),
+          METER.burst(budget, incidence.count + temporary)):
+        all_cells = np.empty(2 * m, np.int32)
+        all_cells[0::2] = ov.left
+        all_cells[1::2] = ov.right
+        c_ord = np.argsort(all_cells, kind="stable")
+        inc_pairs = (c_ord//2).astype(np.int32)
+        inc_ptr = np.zeros(nc_cells + 1, np.int64)
+        np.cumsum(np.bincount(all_cells, minlength=nc_cells), out=inc_ptr[1:])
+        del all_cells, c_ord
     with _workspace(budget, scratch, "heat-hho-pair-build"):
-        candidate = None
         if root is not None or (policy and policy["force_l2"]):
             null_lease.resize(8 * min(n, m * _K_MAX))
-            candidate = np.empty(null_lease.count // 8)
-        nc_cells = len(top.blocks)
-        incidence.resize(8*(nc_cells+1) + 16*m)
-        with METER.burst(budget, retained + scratch):
-            all_cells = np.empty(2 * m, np.int32)
-            all_cells[0::2] = ov.left
-            all_cells[1::2] = ov.right
-            c_ord = np.argsort(all_cells, kind="stable")
-            inc_pairs = (c_ord//2).astype(np.int32)
-            inc_ptr = np.zeros(nc_cells + 1, np.int64)
-            np.cumsum(np.bincount(all_cells, minlength=nc_cells), out=inc_ptr[1:])
-            del all_cells, c_ord
+        with METER.burst(budget, retained + scratch + null_lease.count):
+            candidate = np.empty(null_lease.count // 8) if null_lease.count else None
             raw_data = np.zeros(int(ov.sq_ptr[-1]), np.float64)
             neumann_data = np.zeros(int(ov.sq_ptr[-1]), np.float64)
             acc = NS(
@@ -1290,28 +1298,29 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
                 raw_data=raw_data, neumann_data=neumann_data,
             )
             S, d = _fill(top, cap, dt, data, cancel, acc)
-            del ov.corr_seen
+            del acc.inverse, ov.corr_seen
             op_lease.resize(op_lease.count - m)
-            offsets, piv_data, P_chunks = _pair_modes(acc, d, cancel, candidate)
-            del acc, neumann_data
+            offsets, piv_data, p_ptr = _pair_modes(acc, d, cancel, candidate)
+            del acc
             nc = int(offsets[-1])
             if nc > _INDEX32_MAX:
                 raise Refused(("coarse SuperLU index range", nc))
-            coarse_meta.resize(8*m + 4096)
-            widths = np.diff(offsets)
-            p_ptr = np.zeros(m+1, np.int64)
-            np.cumsum(np.diff(ov.dof_ptr)*widths, out=p_ptr[1:])
-            P_data = np.empty(int(p_ptr[-1]))
+        p_total = int(p_ptr[-1])
+        p_bytes = 8 * p_total
+        pair_ret.resize(retained + p_bytes)
+        with METER.burst(budget, p_bytes):
+            P_data = np.empty(p_total)
+            sq_ptr = ov.sq_ptr
             for j in range(m):
-                if j % 4096 == 0:
+                if j % 512 == 0:
                     _check(cancel)
-                P_data[p_ptr[j]:p_ptr[j+1]] = P_chunks[j].ravel()
-                P_chunks[j] = None
-            del P_chunks
-            packed = _FactorBlocks(ov, offsets, raw_data, piv_data, P_data, p_ptr)
-            # Each basis has at most g columns for g rows. The freed Neumann
-            # square funds the packed copy until the chunks are gone.
-            pair_ret.resize(size + 4*n + P_data.nbytes + 16*m + 65536)
+                p0, p1 = int(p_ptr[j]), int(p_ptr[j+1])
+                sq0 = int(sq_ptr[j])
+                P_data[p0:p1] = neumann_data[sq0:sq0 + (p1-p0)]
+        del neumann_data
+        packed = _FactorBlocks(ov, offsets, raw_data, piv_data, P_data, p_ptr)
+    coarse_meta.resize(8*m + 4096)
+    widths = np.diff(offsets)
     coarse_meta.resize(8*nc_cells + 48*m + 4096)
     # Only the current directed pair and its reverse touch both cells.
     totals = np.zeros(nc_cells, np.int64)
@@ -1406,7 +1415,7 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None,coarse_policy=Non
         # Row unions are streamed, resident arrays and live mappings pay
         # their own leases. Scatter and projection staging do not overlap.
         stage = max(_FILL_STAGE_BYTES,_COARSE_STAGE_BYTES,_S_WINDOW//8)
-        scratch = 256*nf+slab+local_stage+stage+64*width**2
+        scratch = slab+local_stage+stage+64*width**2
         with _workspace(a.budget,scratch,'heat-hho-condense') as work:
             if top.cursor is not None:
                 work.callback(top.cursor.close)

@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev374 - 2026-12-18
+
+### Tectonics
+
+- Reduce simultaneous memory reservations during heat operator preparation.
+  Stage each spectral basis in its consumed Neumann block and reserve the
+  exact packed size before copying. Release incidence sorting space before
+  building pairs and scale the Schur diagonal in place.
+
 ## 0.1.0.dev373 - 2026-12-18
 
 ### Documentation
