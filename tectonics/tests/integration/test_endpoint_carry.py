@@ -256,9 +256,35 @@ class EndpointCarry(unittest.TestCase):
             child['constraints']['x'].update(constraint=row['constraints']['x'],
                                               angular_velocity_rad_s=D._store_vec((0, 0, 0)))
             support = D._issue(D.DifferentialSupport, child, self.budget)
-            self.assertIsNone(carry.take(support, child['components'][0]))
-            reasons = reader.family_stats('end-carry')['reason_stats']['start_carry']['misses_by_reason']
-            self.assertEqual(reasons['zero_proof_required'], 1)
+            with ALE.ComponentVolumeQueries(support, budget=self.budget) as query:
+                want = query.measure(child['components'][0]['logical_cell_id'], endpoint='start', max_width_m3=Q(2),
+                                     max_leaves=128, positive_witness=True).record()
+            self.assertEqual((want['lower_m3'], want['upper_m3']), (_qenc(0),)*2)
+            self.assertEqual(carry.take(support, child['components'][0]).record(), dict(want, work_units=0))
+            other = EC.EndCarry(reader, self.budget, _ident('parent'), _qenc(1), Q(3), 128)
+            self.assertIsNone(other.take(support, child['components'][0]))
+            stats = reader.family_stats('end-carry')['reason_stats']
+            self.assertEqual(stats['start_carry'], dict(hits=1, misses_by_reason=dict(limits_or_ledger_mismatch=1)))
+            # An empty cell still says nothing about whether its chart is empty.
+            region = dict(kind='inherited', source_key=child['source_key'], radial_layer=child['radial_layer'],
+                          parent_cells={'0,0,0': part['logical_cell_id']}, source_constraint_chart=dict(
+                              constraints=child['constraints'], literals=[['x', -1]]))
+            self.assertFalse(carry.chart(region, Q(1)))
+        ordinary = _bounds(self.funding, child, self.budget)
+        original, calls = ALE.ComponentVolumeQueries.measure, []
+
+        def count(queries, key, **kwargs):
+            calls.append(kwargs['endpoint'])
+            return original(queries, key, **kwargs)
+
+        for controller in (None, _automatic(self.budget)):
+            calls.clear()
+            with self.store() as reader, patch.object(ALE.ComponentVolumeQueries, 'measure', count):
+                actual = _bounds(self.funding, child, self.budget, reader, controller)
+                self.assertEqual(reader.family_stats('end-carry')['reason_stats']['start_carry']['hits'], 1)
+            self.assertEqual(calls, ['end'])
+            self.assertEqual(actual.record(), ordinary.record())
+        with self.store() as reader:
             tiny = WorkBudget(128)
             limited = EC.EndCarry(reader, tiny, _ident('parent'), _qenc(1))
             with patch.object(limited.log, 'put', side_effect=AssertionError):

@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev396 - 2026-12-18
+
+### Tectonics
+
+- A cell certified exactly empty at the end of an interval is carried to
+  the start of the next, as cells with a positive lower bound already are.
+
 ## 0.1.0.dev395 - 2026-12-18
 
 ### Tectonics

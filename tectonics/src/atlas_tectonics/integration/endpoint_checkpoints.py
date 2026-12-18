@@ -359,8 +359,9 @@ class EndCarry:
         def compare(data, measure):
             if data['limits'] != self.limits:
                 return None, 'limits_or_ledger_mismatch'
-            # Wrapping a plane or ray changes which zero certificates can fire.
-            if G.W._decode(measure['lower_m3']) <= 0:
+            # An exact [0, 0] cell is still empty at the shared instant. A zero lower bound with room above proves nothing.
+            lower = G.W._decode(measure['lower_m3'])
+            if lower < 0 or not lower and G.W._decode(measure['upper_m3']):
                 return None, 'zero_proof_required'
             if row is None:
                 owner = self.support_fields(support)
