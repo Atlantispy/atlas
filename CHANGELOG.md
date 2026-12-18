@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev377 - 2026-12-18
+
+### Tectonics
+
+- Reuse the previous cell’s coordinate frame when consecutive basal-reservoir
+  cuts share the same origin and basis.
+
 ## 0.1.0.dev376 - 2026-12-18
 
 ### Tectonics

@@ -234,3 +234,26 @@ class WitnessKnotsAndReservoirCuts(unittest.TestCase):
             self.assertEqual(E._intersection_with_area(a, apart, arena), ((), None))
             self.assertEqual(E._intersection(a, apart, arena), ())
         self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_reservoir_cuts_in_two_frames_each_project_the_face_in_their_own(self):
+        from atlas_tectonics.integration.geometry import differential_pressure as DP
+
+        def face(name, points):
+            return dict(face_id=name, owners=['a'], vertices_m=[
+                [[format(Q(c).numerator, 'x'), format(Q(c).denominator, 'x')] for c in p] for p in points])
+        budget = R.WorkBudget(64 << 20, max_predicate_work_units=1 << 30)
+        native = V.CartesianCell((0, 0, 0), (2, 2, 2), budget=budget)
+        here = V.CartesianCell((0, 0, -1), (1, 1, 0), budget=budget)
+        there = V.CartesianCell((0, 0, -1), (1, 1, 0), (5, 0, 0), budget=budget)   # the same box, moved 5 m along x
+        x_side, y_side, moved = (here, 0, 1), (here, 1, 1), (there, 0, 1)
+        faces = [('x', [(1, 0, -1), (1, 1, -1), (1, 1, 0), (1, 0, 0)]),
+                 ('y', [(0, 1, -1), (1, 1, -1), (1, 1, 0), (0, 1, 0)]),
+                 ('moved', [(6, 0, -1), (6, 1, -1), (6, 1, 0), (6, 0, 0)])]
+        for cuts in ((x_side, y_side, moved), (x_side, moved, y_side), (moved, x_side, y_side)):
+            with self.subTest(order=[('here', 'there')[cell is there] for cell, _, _ in cuts]), \
+                    mock.patch.object(DP, '_cut_faces', return_value=cuts), B._Arena(budget) as arena:
+                rows = [face(*f) for f in faces]
+                self.assertEqual(H._reservoir_thermal_boundaries(rows, None, (native,), dict(excluded_cells=[]),
+                                                                 budget, arena), ['x', 'y', 'moved'])
+                self.assertEqual([r['reservoir_cut']['axis'] for r in rows], [0, 1, 0])
+        self.assertEqual(budget.reserved_bytes, 0)

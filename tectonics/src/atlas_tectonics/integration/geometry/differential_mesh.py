@@ -135,9 +135,14 @@ def _reservoir_thermal_boundaries(faces, cells, native_boxes, basal, budget, are
             continue
         points = tuple(tuple(map(W._decode, p)) for p in face['vertices_m'])
         matches = []
+        prev_cell = local = None
         for cell, axis, end in cuts:
-            local = tuple(tuple(sum(cell.basis[i][j]*(p[i]-cell.origin_m[i]) for i in range(3))
-                                for j in range(3)) for p in points)
+            # Cuts of one grid share a frame: project the face once per run of equal frames.
+            if prev_cell is None or (cell is not prev_cell and (
+                    cell.origin_m != prev_cell.origin_m or cell.basis != prev_cell.basis)):
+                local = tuple(tuple(sum(cell.basis[i][j]*(p[i]-cell.origin_m[i]) for i in range(3))
+                                    for j in range(3)) for p in points)
+            prev_cell = cell
             at = (cell.lower_m, cell.upper_m)[end][axis]
             if not all(p[axis] == at for p in local):
                 continue
