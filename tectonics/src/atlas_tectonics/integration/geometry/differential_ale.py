@@ -967,18 +967,31 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
         _observer._endpoint_checkpoints = interface_saves     # it tells a restored contact from a measured one
 
     def retain(measure, *, save_interface=False):
-        row = support_rows.measure_record(measure)
+        direct = type(measure) is tuple          # a wall this parent enclosed: its id and its own row, never issued
+        if direct:
+            ident, row = measure
+        else:
+            row = support_rows.measure_record(measure)
+
+        def book():
+            try:
+                keep(row)
+            except BaseException:
+                if direct:
+                    row.clear()                  # nothing funds this row once the wall's own arena has gone
+                raise
         if not row['met']:
             # Complete replay inputs use prepaid failure capacity. Their leases
             # remain live with the error/traceback until the writer is finished.
-            keep(row)
+            book()
             raise _unmet_measure_error(row, support_rows, budget)
         if save_interface and interface_saves is not None:
             interface_saves.interface_after(measure, row['work_units'], budget)
         # Retain the numerical evidence once; component/face rows refer to it.
-        ident = D._effort_id(measure, row) if type(measure) is D.DifferentialMeasure else measure.measure_id
+        if not direct:
+            ident = D._effort_id(measure, row) if type(measure) is D.DifferentialMeasure else measure.measure_id
         if ident not in receipts:
-            keep(row)
+            book()
             keep(ident)
             receipts[ident] = row
         return ident, row
@@ -1132,7 +1145,7 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
             max_width_m3=stream_width, max_leaves=max_leaves, budget=budget,
             _funded=getattr(getattr(_observer, 'wall_batches', None), 'claim', None),
             _screened=getattr(getattr(_observer, 'wall_batches', None), 'screen_consumer', None),
-            _box_owner=box_owner)),
+            _box_owner=box_owner, _return_record=True)),
         interface=lambda support, key, name, **pair: retain(_compact_interface(support, key, name,
             max_width_m3=stream_width, max_leaves=max_leaves, budget=budget,
             _funded=_parallel.claim if _parallel is not None and not getattr(_parallel, 'closed', False)

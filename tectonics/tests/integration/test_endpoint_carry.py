@@ -331,6 +331,18 @@ class EndpointCarry(unittest.TestCase):
         self.assertEqual(mine, want)
         self.assertEqual(row['segments'][0]['leaves'], 1)
 
+    def test_wall_row_returned_directly_matches_the_issued_measure(self):
+        row = deepcopy(self.old)
+        del row['current_geometry_id']                       # an interval support, as the enclosure routes
+        support = D._issue(D.DifferentialSupport, row, self.budget)
+        ask = dict(max_width_m3=Q(2), max_leaves=128, budget=self.budget)
+        for axis, end in ((0, 0), (2, 1)):
+            issued = D.enclose_component_wall(support, _ident('ext0'), axis, end, **ask)
+            ident, direct = D.enclose_component_wall(support, _ident('ext0'), axis, end, _return_record=True, **ask)
+            self.assertEqual(ident, D._effort_id(issued))
+            self.assertEqual(direct, issued.record())
+            self.assertIsNot(direct['start_time_s'], D._support_kept(support)[0]['start_time_s'])
+
     def test_refusals(self):
         with self.store() as store:
             support = D._issue(D.DifferentialSupport, self.new, self.budget)

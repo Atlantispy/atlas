@@ -4856,7 +4856,7 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
                                    max_width_m3, max_leaves, budget, moment_polynomials=(),
                                    max_moment_widths=(), endpoint=None, normal_polynomial=None,
                                    moments_only=False, _funded=None, _screen_only=False, _box_owner=None,
-                                   _motion=None, _carry_out=None, _screened=None):
+                                   _motion=None, _carry_out=None, _screened=None, _return_record=False):
     static = 'current_geometry_id' in record
     if _GEOMETRY_PROGRESS is not None:
         _GEOMETRY_PROGRESS.start('wall', support_id, logical_cell_id, (axis, end))
@@ -5161,13 +5161,19 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
             result['query'] = 'spatial moments only; no rate acceptance criterion requested'
     if _GEOMETRY_PROGRESS is not None:
         _GEOMETRY_PROGRESS.end(result)
+    if _return_record:
+        # The caller keeps this row as its own: the id _issue would give it, and no shared time pair of the held decode.
+        for key in ('start_time_s', 'end_time_s', 'evaluation_time_s'):
+            if key in result:
+                result[key] = list(result[key])
+        return _record_hash(content_record(_without(result, DifferentialMeasure._EFFORT[1]))), result
     return _issue(DifferentialMeasure, result, budget)
 
 
 def enclose_component_wall(support, logical_cell_id, axis, end, *, max_width_m3, max_leaves, budget,
                            moment_polynomials=(), max_moment_widths=(), endpoint=None,
                            normal_polynomial=None, moments_only=False, _funded=None, _screen_only=False,
-                           _box_owner=None, _screened=None):
+                           _box_owner=None, _screened=None, _return_record=False):
     """True component-masked Cartesian flux and separately bounded moments.
 
     The chart is identical to the whole-owner face API. With ``endpoint`` the
@@ -5185,13 +5191,14 @@ def enclose_component_wall(support, logical_cell_id, axis, end, *, max_width_m3,
         max_width_m3=max_width_m3, max_leaves=max_leaves, budget=budget,
         moment_polynomials=moment_polynomials, max_moment_widths=max_moment_widths,
         endpoint=endpoint, normal_polynomial=normal_polynomial,
-        moments_only=moments_only, _funded=_funded, _screen_only=_screen_only, _box_owner=_box_owner, _screened=_screened)
+        moments_only=moments_only, _funded=_funded, _screen_only=_screen_only, _box_owner=_box_owner, _screened=_screened,
+        **({'_return_record': True} if _return_record else {}))
 
 
 def _enclose_v2_kept_wall(support, v2_key, admit, logical_cell_id, axis, end, *, max_width_m3, max_leaves, budget,
                           moment_polynomials=(), max_moment_widths=(), endpoint=None,
                           normal_polynomial=None, moments_only=False, _funded=None, _screen_only=False,
-                          _box_owner=None, _screened=None):
+                          _box_owner=None, _screened=None, _return_record=False):
     """Bypass stream materialisation for a proven in-memory PartitionV2 handle whose decode is held."""
     kept = _kept_support_by_key(v2_key)
     if kept is None:
@@ -5203,7 +5210,8 @@ def _enclose_v2_kept_wall(support, v2_key, admit, logical_cell_id, axis, end, *,
             max_width_m3=max_width_m3, max_leaves=max_leaves, budget=budget,
             moment_polynomials=moment_polynomials, max_moment_widths=max_moment_widths,
             endpoint=endpoint, normal_polynomial=normal_polynomial,
-            moments_only=moments_only, _funded=_funded, _screen_only=_screen_only, _box_owner=_box_owner, _screened=_screened)
+            moments_only=moments_only, _funded=_funded, _screen_only=_screen_only, _box_owner=_box_owner, _screened=_screened,
+            **({'_return_record': True} if _return_record else {}))
 
 
 def _moving_interface_leaf(layer, voxel, first, second, outward_sign, omega, constraints,
