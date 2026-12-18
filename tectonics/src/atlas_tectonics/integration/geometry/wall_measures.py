@@ -512,17 +512,32 @@ def _wall_velocities(face, omega):
     return _line(face, O._cross(face[3], omega))
 
 
+def _one_way(linear, bounds):
+    """For a*u+b*v+c on a rectangle: by flow sign, whether nothing flows that way anywhere on it.
+
+    With nothing flowing one way, that side's measure is exactly zero and the other side needs no velocity clip.
+    """
+    a, b, c = linear
+    (u0, u1), (v0, v1) = bounds
+    ends = (a*u0, a*u1), (b*v0, b*v1)
+    return {-1: min(ends[0])+min(ends[1])+c >= 0, 1: max(ends[0])+max(ends[1])+c <= 0}
+
+
 def _wall_leaf(layer, cone_normals, face, bounds, omega, t0, t1, level, arena, prior=()):
     original = _rectangle(bounds)
     velocities = _wall_velocities(face, omega)
+    still = _one_way(velocities, bounds)
     globals_ = tuple(_point(face, p) for p in original)
     absolute = sum(max(abs(p[j]) for p in globals_) for j in range(3))
     normals = tuple(tuple(_pose_vector(n, omega, t0, t1, level, arena, prior)
                           for n in cone) for cone in cone_normals)
     result = []
     for sign in (-1, 1):  # inward, outward relative to the complete native grid
+        if still[sign]:
+            result.append((Q(0), Q(0)))
+            continue
         linear = tuple(sign*v for v in velocities)
-        signed = _clip2(original, linear, arena)
+        signed = original if still[-sign] else _clip2(original, linear, arena)
         whole = _integral(signed, linear, arena)*(t1-t0)
         limits = []
         for inner in (True, False):
@@ -612,9 +627,11 @@ def _whole_face(cell, axis, end, omega, dt):
     face = _face(cell, axis, end)
     normal = _wall_velocities(face, omega)
     polygon = _rectangle(face[4])
-    values = tuple(normal[0]*p[0]+normal[1]*p[1]+normal[2] for p in polygon)
-    return tuple(_integral(_clip2(polygon, tuple(sign*v for v in normal)), tuple(sign*v for v in normal))*dt
-                 for sign in (-1, 1)), min(values)*max(values) >= 0
+    still = _one_way(normal, face[4])
+    return tuple(Q(0) if still[sign] else
+                 _integral(polygon if still[-sign] else _clip2(polygon, tuple(sign*v for v in normal)),
+                           tuple(sign*v for v in normal))*dt
+                 for sign in (-1, 1)), still[-1] or still[1]
 
 
 def _pose_planes(cone_normals, omega, t0, t1, level, cell, arena, prior=()):

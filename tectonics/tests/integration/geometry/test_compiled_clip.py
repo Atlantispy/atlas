@@ -243,7 +243,7 @@ class Clip(unittest.TestCase):
         saved = G._source_planes
         G._source_planes = lambda *args: ()
         try:
-            self._through(lambda: G._wall_leaf(None, face, ((q(0), q(2)), (q(0), q(1))), (q(0), q(1, 5), q(1, 7)),
+            self._through(lambda: G._wall_leaf(None, face, ((q(-1), q(1)), (q(0), q(1))), (q(0), q(1, 5), q(1, 7)),
                                                 (), (), (), (), q(0), q(1), 0, arena,
                                                 fixed_hemisphere=(q(1), q(0), q(0))))
         finally:

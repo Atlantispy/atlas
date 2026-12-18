@@ -1576,11 +1576,16 @@ def _wall_leaf(layer, face, bounds, omega, rays, fans, cones, polynomials, a, b,
         shapes.append(polygons)
     duration = b-a if integration_weight is None else integration_weight
     linear = W._wall_velocities(face, omega)
+    still = W._one_way(linear, bounds)
     result = []
     for sign in (-1, 1):
+        if still[sign]:
+            result.append((Q(0), Q(0)))
+            continue
         velocity = tuple(sign*v for v in linear)
-        whole = W._integral(W._clip2(original, velocity, arena), velocity, arena)
-        pair = tuple(min(whole, sum(W._integral(W._clip2(poly, velocity, arena), velocity, arena) for poly in polygons))*duration
+        cut = (lambda poly: poly) if still[-sign] else (lambda poly: W._clip2(poly, velocity, arena))
+        whole = W._integral(cut(original), velocity, arena)
+        pair = tuple(min(whole, sum(W._integral(cut(poly), velocity, arena) for poly in polygons))*duration
                      for polygons in shapes)
         result.append(pair)
     inner_area = sum(W._integral(poly, (0, 0, 1), arena) for poly in shapes[0])
@@ -5009,10 +5014,15 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
                         poly = chain.clip(poly, line)
                     shapes.append(poly)
                 result = []
+                still = W._one_way(velocity, bounds) if normal is None else None
                 for flow_sign in (-1, 1):
                     if normal is None:
+                        if still[flow_sign]:
+                            result.append((Q(0), Q(0)))
+                            continue
                         linear = tuple(flow_sign*q for q in velocity)
-                        result.append(tuple(chain.integral(chain.clip(poly, linear), linear)*weight for poly in shapes))
+                        result.append(tuple(chain.integral(poly if still[-flow_sign] else chain.clip(poly, linear), linear)*weight
+                                            for poly in shapes))
                     else:
                         # A general native Q2 trace may change sign inside a leaf.
                         # The lower Jensen bound and interval upper bound enclose

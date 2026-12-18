@@ -456,6 +456,20 @@ class KnownAnswers(unittest.TestCase):
                 expected = tuple(O._dot(face[3], O._cross(omega, face[j])) for j in (1, 2, 0))
                 self.assertEqual(W._wall_velocities(face, omega), expected)
 
+    def test_whole_face_skips_a_side_with_no_flow_exactly(self):
+        budget, omega, dt = WorkBudget(64 << 20), (Q(0), Q(1, 5), Q(1, 7)), Q(1, 2)
+        for lower, upper in (((0, 0, 0), (2, 1, 1)), ((1, 0, 0), (2, 1, 1)), ((-1, 0, 0), (1, 1, 1))):   # touching, one way, both
+            cell = V.CartesianCell(lower, upper, budget=budget)
+            for axis in range(3):
+                for end in range(2):
+                    face = W._face(cell, axis, end)
+                    linear, corners = W._wall_velocities(face, omega), W._rectangle(face[4])
+                    sides = tuple(tuple(sign*v for v in linear) for sign in (-1, 1))
+                    values = [linear[0]*p[0]+linear[1]*p[1]+linear[2] for p in corners]
+                    self.assertEqual(W._whole_face(cell, axis, end, omega, dt),
+                                     (tuple(W._integral(W._clip2(corners, side), side)*dt for side in sides),
+                                      min(values)*max(values) >= 0), (lower, axis, end))
+
     def test_worker_measure_leaves_its_id_to_the_adopter(self):
         from unittest.mock import patch
 
