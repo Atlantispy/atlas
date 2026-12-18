@@ -343,6 +343,43 @@ class EndpointCarry(unittest.TestCase):
             self.assertEqual(direct, issued.record())
             self.assertIsNot(direct['start_time_s'], D._support_kept(support)[0]['start_time_s'])
 
+    def test_kept_walls_of_one_box_share_its_id_and_face_rows(self):
+        row = deepcopy(self.old)
+        del row['current_geometry_id']
+        support = D._issue(D.DifferentialSupport, row, self.budget)
+        ask = dict(max_width_m3=Q(2), max_leaves=128, budget=self.budget, _return_record=True)
+        plain = D.enclose_component_wall(support, _ident('ext0'), 0, 0, **ask)
+        owner = D._WallBoxOwner(self.budget, keep_faces=True)
+        grid = D.V.CartesianCell.from_record(row['voxel'], budget=self.budget)
+        elsewhere = D.V.CartesianCell((2, 2, 2), (3, 3, 3), grid.origin_m, grid.basis, budget=self.budget)
+
+        def wall(box, axis=0, end=0):
+            owner._grid_box = box
+            got = D.enclose_component_wall(support, _ident('ext0'), axis, end, _box_owner=owner, **ask)
+            owner._remember_wall(axis, end, got[1])
+            return got
+        first = wall(grid)
+        with patch.object(D.V.CartesianCell, 'cell_id', property(lambda cell: self.fail('the box id is hashed once'))):
+            again = wall(grid)
+        other = wall(grid, 2, 1)
+        apart = wall(elsewhere)
+        self.assertIsNone(owner._slot_box)                    # not the wall's box: nothing kept, and the slot starts again
+        back = wall(grid)
+        owner.close()
+        self.assertEqual((first, again, apart, back), (plain,)*4)
+        self.assertIs(again[1]['face'], first[1]['face'])
+        self.assertIsNot(apart[1]['face'], first[1]['face'])
+        self.assertIsNot(back[1]['face'], first[1]['face'])
+        self.assertEqual(other, D.enclose_component_wall(support, _ident('ext0'), 2, 1, **ask))
+        failure = ALE._missing_neighbour_error('a', 'b', (Q(0), Q(1)), 'face', dict(physical_certificate_id=first[0]),
+                                               {}, {}, {first[0]: first[1]}).physical_stream_failure['measure']
+        self.assertEqual(failure, first[1])
+        for path in ((), ('origin_m',), ('coordinate_bounds_m',), ('coordinate_bounds_m', 0), ('coordinate_bounds_m', 0, 0)):
+            mine, held = failure['face'], first[1]['face']
+            for key in path:
+                mine, held = mine[key], held[key]
+            self.assertIsNot(mine, held)
+
     def test_refusals(self):
         with self.store() as store:
             support = D._issue(D.DifferentialSupport, self.new, self.budget)

@@ -4616,9 +4616,12 @@ class _WallBoxOwner:
     MAX_BYTES = 2 << 20
     HEADROOM_BYTES = 8 << 20
 
-    def __init__(self, budget, *, headroom_bytes=HEADROOM_BYTES):
+    def __init__(self, budget, *, headroom_bytes=HEADROOM_BYTES, keep_faces=False):
         self._budget = V.select_budget(budget)
         self._headroom_bytes = headroom_bytes
+        # With keep_faces: the caller's own grid box for the next wall, and the cell id and six face rows of the
+        # grid box last served, as the caller's kept walls hold them. Nothing of a restored box is kept.
+        self._keep_faces, self._grid_box, self._slot_box, self._slot_cell_id, self._slot_faces = keep_faces, None, None, None, None
         self._stack = ExitStack()
         self._support_key = None
         self._boxes = {}
@@ -4635,7 +4638,21 @@ class _WallBoxOwner:
 
     def close(self):
         self._reset()
-        self._budget = None
+        self._budget = self._grid_box = self._slot_box = self._slot_cell_id = self._slot_faces = None
+
+    def _wall_cached(self, cell, axis, end):
+        box = self._grid_box
+        if box is None or box._geometry() != cell._geometry():
+            self._slot_box = None
+            return None, None
+        if box is not self._slot_box:
+            self._slot_box, self._slot_cell_id, self._slot_faces = box, None, [None]*6
+        return self._slot_cell_id, self._slot_faces[2*axis+end]
+
+    def _remember_wall(self, axis, end, row):
+        """Keep a wall the caller now holds; only straight after that wall's own met call, so the box is the same."""
+        if self._slot_box is not None:
+            self._slot_cell_id, self._slot_faces[2*axis+end] = row['physical_cell_id'], row['face']
 
     def _activate(self, support_id, duration):
         if self._budget is None or support_id is None:
@@ -5107,11 +5124,14 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
             error.component_moment_failure = _wall_failure_payload(record, query, budget, error,
                 budget_scope='component arena still live; failed integration scratch has unwound')
             raise
+        # An unmet wall leaves in an error, so it always gets rows of its own.
+        known_id, known_face = (_box_owner._wall_cached(cell, axis, end)
+                                if met and _box_owner is not None and _box_owner._keep_faces else (None, None))
         result = dict(schema=MEASURE_SCHEMA, kind='component-fixed-voxel-face', support_id=support_id,
             interval_id=record['interval_id'], logical_cell_id=logical_cell_id, axis=axis, end=end,
-            physical_cell_id=cell.cell_id, start_time_s=record['start_time_s'], end_time_s=record['end_time_s'],
+            physical_cell_id=known_id or cell.cell_id, start_time_s=record['start_time_s'], end_time_s=record['end_time_s'],
             inward_volume_bounds_m3=[_qtext(q) for q in values[0]], outward_volume_bounds_m3=[_qtext(q) for q in values[1]],
-            face=dict(origin_m=_store_vec(face[0]), tangent_u=_store_vec(face[1]), tangent_v=_store_vec(face[2]),
+            face=known_face or dict(origin_m=_store_vec(face[0]), tangent_u=_store_vec(face[1]), tangent_v=_store_vec(face[2]),
                 outward_normal=_store_vec(face[3]), coordinate_bounds_m=[list(map(_qtext, b)) for b in face[4]],
                 area_jacobian=_qtext(Q(1))),
             moment_polynomials=[[[i, j, _qtext(q)] for (i, j), q in sorted(poly.items())] for poly in polynomials],

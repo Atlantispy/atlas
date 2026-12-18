@@ -14,6 +14,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from collections import deque
 from contextlib import ExitStack
+from copy import deepcopy
 from fractions import Fraction as Q
 from itertools import islice, product
 from time import perf_counter
@@ -293,10 +294,13 @@ def _missing_neighbour_error(donor, receiver, bounds, identity, metadata, cells,
     present = [cells[key] for key in (donor, receiver) if key in cells]
     support_ids = {cell.get('support_id') for cell in present}
     try:
+        measure = receipts.get(metadata.get('physical_certificate_id'))
+        if type(measure) is dict and 'face' in measure:
+            measure = dict(measure, face=deepcopy(measure['face']))     # kept walls of one box share their face rows
         error.physical_stream_failure = dict(donor=donor, receiver=receiver,
             volume_bounds_m3=list(map(D._qtext, bounds)), face_identity=identity, metadata=metadata,
             cells=present, supports=[supports[key] for key in support_ids if key in supports],
-            measure=receipts.get(metadata.get('physical_certificate_id')))
+            measure=measure)
     except Exception as capture_error:
         _capture_incomplete(error, capture_error)
     error.add_note('face_identity='+str(identity)+' donor='+str(donor)+' receiver='+str(receiver))
@@ -1137,15 +1141,24 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
     if _observer is not None:
         _observer.mark('native-contacts')
 
-    box_owner = D._WallBoxOwner(budget)
-    try:
-        ownership = _route_exterior_surfaces(components, component_keys, boxes, native_at, excluded_at,
-        _physical_boundary_index(step), stocks, streams,
-        wall=lambda support, key, axis, end: retain(_compact_exterior_wall(support, key, axis, end,
+    box_owner = D._WallBoxOwner(budget, keep_faces=True)
+
+    def kept_wall(support, key, axis, end):
+        box_owner._grid_box = boxes.get(tuple(components[key][1]['voxel_index']))
+        measure = _compact_exterior_wall(support, key, axis, end,
             max_width_m3=stream_width, max_leaves=max_leaves, budget=budget,
             _funded=getattr(getattr(_observer, 'wall_batches', None), 'claim', None),
             _screened=getattr(getattr(_observer, 'wall_batches', None), 'screen_consumer', None),
-            _box_owner=box_owner, _return_record=True)),
+            _box_owner=box_owner, _return_record=True)
+        direct = type(measure) is tuple
+        ident, row = retain(measure)
+        if direct:
+            box_owner._remember_wall(axis, end, receipts[ident])    # the row that is held, if this id was met before
+        return ident, row
+    try:
+        ownership = _route_exterior_surfaces(components, component_keys, boxes, native_at, excluded_at,
+        _physical_boundary_index(step), stocks, streams,
+        wall=kept_wall,
         interface=lambda support, key, name, **pair: retain(_compact_interface(support, key, name,
             max_width_m3=stream_width, max_leaves=max_leaves, budget=budget,
             _funded=_parallel.claim if _parallel is not None and not getattr(_parallel, 'closed', False)
