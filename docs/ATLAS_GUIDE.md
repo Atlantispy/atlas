@@ -60,6 +60,8 @@ The detailed heat calculation estimates how temperature varies inside irregular 
 
 An insulated wall lets no heat pass. A wall held at a fixed temperature can supply or absorb heat. A specified power tells the solver how fast energy crosses. These choices affect both the physical experiment and which calculation Atlas uses.
 
+Imagine a temperature estimate that is slightly too warm across a whole region. Fixing one neighbourhood at a time can leave that broad error in place. Atlas can group neighbouring parts of the calculation, estimate a correction across the groups, then apply it back to the individual faces. It can repeat the grouping if the first set of equations is still too large. The original fine-scale equations decide whether the answer is good enough.
+
 **Look deeper** · [Heat and phase changes](../tectonics/docs/I01_PHASE_ENERGY.md) · [Heat through columns](../tectonics/docs/W03_THERMAL_COLUMNS.md) · [Heat solver and rounding](SYSTEMS_REFERENCE.md#heat-from-equations-to-stored-values)
 
 ## Three futures for a coast
@@ -121,7 +123,7 @@ There are three separate questions. Did the program solve the chosen equations c
 
 The main process can look ahead and give a group of upcoming calculations to a worker. While the worker is busy, the main process handles earlier requests. Sending tiny jobs can take longer than doing them locally. Sending too much at once can leave the main process waiting for one slow job or use too much memory. The scheduler uses time and size estimates and responds to the results it sees.
 
-The heat solver can work through a large table on disk a section at a time. This can help a calculation fit on a smaller machine. In one regional comparison it more than doubled the time spent preparing and solving the equations. [The measured trade-off](SYSTEMS_REFERENCE.md#heat-solver-memory-and-time) depends on how the data are stored.
+The heat solver can work through a large table on disk a section at a time. In one regional comparison, forcing this choice more than doubled preparation and solve time. Atlas can also store the directions it has already tried on disk and read them back in strips as it refines the answer. [The regional comparison](SYSTEMS_REFERENCE.md#heat-solver-memory-and-time) predates that second option. How much memory and time a whole planet would need remains open.
 
 A memory reservation is space the program sets aside in its budget. The operating system measures memory differently. Idle workers, result buffers and the main calculation can all need space at once. This helps explain why eight processor cores need not mean eight workers.
 

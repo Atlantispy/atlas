@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev373 - 2026-12-18
+
+### Documentation
+
+- Explain when fixed-wall queries can reuse a proof of zero flux or zero area.
+- Describe multilevel heat correction and how the solver checks the fine-scale equations.
+- Explain how flexible GMRES uses disk storage when memory is tight and why the earlier regional timing excludes this option.
+
 ## 0.1.0.dev372 - 2026-12-18
 
 ### Tectonics
