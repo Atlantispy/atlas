@@ -214,6 +214,20 @@ class DifferentialMeshSupportReuseTests(unittest.TestCase):
         self.assertEqual(reused_budget.statistics()["category_peaks"].get("component-volume-decoder", 0), 0)
         self.assertEqual(reused_budget.reserved_bytes, 0)
 
+    def test_component_volume_queries_uses_the_given_layer_and_box(self):
+        row = self.native.record()
+        asks = [(part["logical_cell_id"], endpoint) for part in row["components"] for endpoint in ("start", "end")]
+        ask = dict(max_width_m3=Q(1, 100), max_leaves=64)
+        with ComponentVolumeQueries(self.native, budget=self.budget) as plain:
+            expected = [plain.measure(key, endpoint=endpoint, **ask)._json for key, endpoint in asks]
+        box = V.CartesianCell.from_record(row["voxel"], budget=self.budget)
+        layer = V.RadialLayer(*(D.W._decode(row["radial_layer"][k]) for k in ("radius_m", "top_depth_m", "bottom_depth_m")), budget=self.budget)
+        with patch.object(V.CartesianCell, "from_record", side_effect=AssertionError("must not restore the box again")):
+            with ComponentVolumeQueries(self.native, budget=self.budget, _record=row, _geometry=(layer, box)) as given:
+                actual = [given.measure(key, endpoint=endpoint, **ask)._json for key, endpoint in asks]
+        self.assertEqual(actual, expected)
+        self.assertIsNone(given._geometry)
+
     def test_materialise_support_presets_support_id_without_rehashing(self):
         from atlas_tectonics._private.integration.geometry import partition_native_patch as PNP
 

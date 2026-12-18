@@ -64,8 +64,9 @@ class ComponentVolumeQueries:
     reused after a query fails (its caller may still retain that failed query).
     """
 
-    def __init__(self, support, *, budget, _record=None, _charge=None):
+    def __init__(self, support, *, budget, _record=None, _charge=None, _geometry=None):
         self._support, self._budget = support, budget
+        self._geometry = _geometry  # with _record: the caller's (layer, box) of that record, used by every query
         self._given = _record       # the caller's decoded record of this support: charged as ours, not decoded again
         # With _record, a callable handing over the caller's live charge of it: adopted, not reserved twice.
         self._charge = _charge
@@ -82,7 +83,7 @@ class ComponentVolumeQueries:
         # Do not forcibly release the owner: a failed query can still own its
         # decoded input after the caller catches it and exits normally here.
         # The finalizer closes its stack as soon as the last owner reference dies.
-        self._record = self._given = self._charge = None
+        self._record = self._given = self._charge = self._geometry = None
         self._owner = None
         self._support = None
         self._budget = None
@@ -96,6 +97,7 @@ class ComponentVolumeQueries:
                 positive_witness=positive_witness, relative_error=relative_error, _funded=_funded, _checkpoint=_checkpoint, _component_index=_component_index)
         except BaseException:
             self._active = False
+            self._geometry = None
             raise
 
     def _measure(self, logical_cell_id, *, endpoint, max_width_m3, max_leaves,
@@ -134,7 +136,8 @@ class ComponentVolumeQueries:
             result = D._component_volume_bounds_decoded(support, logical_cell_id,
                 self._record, arena, endpoint=endpoint, max_width_m3=max_width_m3,
                 max_leaves=max_leaves, positive_witness=positive_witness,
-                budget=budget, relative_error=relative_error, _funded=_funded, _checkpoint=_checkpoint, _component_index=_component_index)
+                budget=budget, relative_error=relative_error, _funded=_funded, _checkpoint=_checkpoint,
+                _component_index=_component_index, _geometry=self._geometry)
             if _checkpoint is not None and positive_witness is True and relative_error is None:
                 _checkpoint.after(result, budget)
             return result

@@ -453,7 +453,7 @@ def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, 
         for k, r in posed['constraints'].items()}
     result = []
     with ComponentVolumeQueries(support, budget=budget, _record=row,
-                                _charge=getattr(support, 'take_charge', None)) as volumes:
+                                _charge=getattr(support, 'take_charge', None), _geometry=(layer, voxel)) as volumes:
         for component in row['components']:
             logical = component['logical_cell_id']
             if _unbooked(booked, logical):
@@ -634,7 +634,7 @@ def _witness_grid(supports, lines, *, endpoint, integration_width, max_leaves,
         layer = V.RadialLayer(*(W._decode(row['radial_layer'][k]) for k in
             ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
         with ComponentVolumeQueries(support, budget=budget, _record=row,
-                                    _charge=getattr(support, 'take_charge', None)) as volumes:
+                                    _charge=getattr(support, 'take_charge', None), _geometry=(layer, box)) as volumes:
             for component in row['components']:
                 logical = component['logical_cell_id']
                 if _unbooked(booked, logical):

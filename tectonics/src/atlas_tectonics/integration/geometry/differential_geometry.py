@@ -7226,7 +7226,8 @@ def _require_component_id(component, logical_cell_id):
 
 
 def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
-        endpoint, max_width_m3, max_leaves, positive_witness, budget, relative_error, _funded=None, _checkpoint=None, _component_index=None):
+        endpoint, max_width_m3, max_leaves, positive_witness, budget, relative_error, _funded=None, _checkpoint=None, _component_index=None,
+        _geometry=None):
     if _component_index is None:
         candidate_id = None
         component = next((c for c in record['components']
@@ -7242,9 +7243,12 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
     if _GEOMETRY_PROGRESS is not None:
         _GEOMETRY_PROGRESS.start('endpoint', support.support_id, logical_cell_id, endpoint,
                                  literals=len(component['constraints']))
-    layer_record = record['radial_layer']
-    layer = V.RadialLayer(*(W._decode(layer_record[key]) for key in ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
-    cell = V.CartesianCell.from_record(record['voxel'], budget=budget)
+    if _geometry is not None:
+        layer, cell = _geometry                     # the caller built this record's layer and box and still holds them
+    else:
+        layer_record = record['radial_layer']
+        layer = V.RadialLayer(*(W._decode(layer_record[key]) for key in ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
+        cell = V.CartesianCell.from_record(record['voxel'], budget=budget)
     time = Q(0) if endpoint == 'start' else W._decode(record['duration_s'])
     quantum = W._quantum(width, max_leaves)
     # Durable completed-query reuse has distinct provenance from a live worker.

@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev392 - 2026-12-18
+
+### Tectonics
+
+- Give the mesh's component volume queries the support's layer and box it
+  has already built, instead of rebuilding both on every query.
+
 ## 0.1.0.dev391 - 2026-12-18
 
 ### Tectonics
