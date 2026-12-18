@@ -948,7 +948,7 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
     stocks = {r['stock_id']: r for r in stock_record['stocks']}
     cells, receipts = {}, {}
     def keep(row):
-        arena.stack.enter_context(budget.reserve(128+_width(row), category='differential-ale-output-views'))
+        arena._retain(128+_width(row), category='differential-ale-output-views')
     support_rows = SupportRoutingRows(partition.supports, budget, arena)
     components, component_keys = {}, {}
     native_boxes = collar.cell_geometries()
