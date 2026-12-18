@@ -1709,6 +1709,21 @@ def local_recover(b,xe,job,i,cancel,K=None):
     return _recover(b, xe, job, i, cancel, K, _border(K), b.m, b.cd, b.d, b.ff, b.fixed)
 
 
+def _scalar_term(cd, mean, off):
+    # exact_terms on plain floats: the terms and order of the NumPy form below, which stays the fallback.
+    if _compiled_errstate_ok():
+        c = -float(cd)
+        terms = [*exact_terms(c, float(mean[0, 0])), *exact_terms(c, float(mean[0, 1])), float(off)]
+        if all(map(math.isfinite, terms)):
+            try:
+                h = math.fsum(terms)
+                terms.append(-h)
+                return h, math.fsum(terms)
+            except (OverflowError, ValueError):
+                pass
+    return dd_rows(*prod(-cd, mean), np.array([off]))[0]
+
+
 def _recover(b, xe, job, i, cancel, K, border, m, cd, d, ff, fixed):
     c0, r0 = border
     L = b.L
@@ -1732,14 +1747,15 @@ def _recover(b, xe, job, i, cancel, K, border, m, cd, d, ff, fixed):
     rows_K = K[b.inner]
     counts = getattr(job, '_action_counts', None)
     y = np.zeros_like(full)
+    m_col, scalar = m[:, None], np.empty((1, 2))
     prev_bw=math.inf
     for t in range(13):
         v = centre(full)
         y[b.inner] = action(rows_K,v,_counts=counts and counts['inner'])
         y[0] = anchor(y[10::6])
         mean = action(m[None,:],full[:10],_counts=counts and counts['mean'])
-        scalar = dd_rows(*prod(-cd,mean),np.array([job.off[i]]))
-        mass = dd_rows(*prod(m,scalar))
+        scalar[0] = _scalar_term(cd, mean, job.off[i])
+        mass = action(m_col, scalar)
         res = -y[L]
         res[:10] = dd_rows(res[:10],mass)
         bw = float(quotient(abs(res[:,0]).max(),(den@abs(full[L,0])+abs(init)).max()))

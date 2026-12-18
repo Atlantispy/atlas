@@ -687,6 +687,23 @@ class DirectHeat(unittest.TestCase):
             with self.assertRaises(CancelledError):
                 core.region_order(mesh, cancel)
 
+    def test_recovery_scalar_term_keeps_the_numpy_bits_and_errors(self):
+        edge = (0., -0., 5e-324, 2.**-600, 1e-160, 1., 1/3, 2.**511, 1.3e300, 1.7e308, np.inf, np.nan)
+        for under in ('ignore', 'raise'):
+            for cd in edge:
+                for high in edge:
+                    for off in (0., -1/3, 1.7e308):
+                        mean = np.array([[high, high * 2.**-53 if np.isfinite(high) else 0.]])
+                        outcomes = []
+                        for form in (lambda: core.dd_rows(*core.prod(-np.float64(cd), mean), np.array([off]))[0],
+                                     lambda: core._scalar_term(np.float64(cd), mean, np.float64(off))):
+                            try:
+                                with np.errstate(under=under, over='raise', invalid='raise'):
+                                    outcomes.append(np.array(form()).tobytes())
+                            except (FloatingPointError, OverflowError, ValueError) as error:
+                                outcomes.append((type(error), error.args))
+                        self.assertEqual(*outcomes, (under, cd, high, off))
+
     def test_action_rounding_and_exception_order(self):
         K = np.ones((1, 2))
         u = np.array([[1., 0.], [2.**-53, 0.]])
