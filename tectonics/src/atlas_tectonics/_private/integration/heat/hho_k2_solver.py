@@ -1404,9 +1404,9 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None,coarse_policy=Non
             S,d,factors = _factors(top,cap,dt,stack,cancel,a.budget,policy,op_lease)
         if n_dir:
             stencil_ret = stack.enter_context(_ResizableLease(a.budget,category='heat-hho-operator'))
-            stencil_ret.resize(4096*(nf+nc))
-            with _workspace(a.budget,32768*nf+65536,'heat-hho-condense'):
-                stencils = closure.stencils(a,np.flatnonzero(mask),cancel)
+            with _workspace(a.budget,8*n_dir+65536,'heat-hho-condense') as work:
+                sten_work = work.enter_context(_ResizableLease(a.budget,category='heat-hho-condense'))
+                stencils = closure.stencils(a,np.flatnonzero(mask),cancel,sten_work,stencil_ret)
         else:
             stencils = {}
         _check(cancel)

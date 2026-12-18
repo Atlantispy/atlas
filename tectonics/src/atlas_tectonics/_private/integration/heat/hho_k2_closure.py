@@ -719,11 +719,25 @@ def derivative_null(f,h,V):
     tangent=grad-(grad*N).sum(-1,keepdims=True)*N
     return np.linalg.norm(tangent,axis=2).max()
 
-def _stencil(j,face,adj,centres,low,mu,first,last,cells,nfaces):
+def _stencil_bytes(k,cols,nq,k_det,same):
+    # Namespace and array header allowance; D keeps its (nq,9) base.
+    need = 1344+(56+8*cols)*k+72*nq
+    if k_det is not None:
+        # Vt and the detector's (k_det,9) design. A shared fit also shares A and support.
+        need += 1280+8*cols*cols+(72 if same else 80+8*cols)*k_det
+    return need
+
+
+def _stencil(j,face,adj,centres,low,mu,first,last,cells,nfaces,frontier,base,admit):
     # Neighbour order is canonical. A detector may look one or more rings
     # further out but may never replace the chosen polynomial.
     seen,front = {j},{j}
     rings = []
+    nq,live = len(face.y),0
+    def fund(extra):
+        # Admit each growth before it happens, over the arrays and sets already live.
+        frontier.reserve_at_least(base+live+sys.getsizeof(seen)+sys.getsizeof(front)+extra)
+
     def design(ids):
         dc = (centres[ids]-centres[j])+(low[ids]-low[j])
         dist = np.linalg.norm(dc,axis=1)
@@ -737,26 +751,37 @@ def _stencil(j,face,adj,centres,low,mu,first,last,cells,nfaces):
         return NS(ids=ids,h=h,X=X,D=D,w=1/np.sqrt(1+(dist/h)**2),fits={})
 
     def ring(depth):
-        nonlocal front
+        nonlocal front,live
         while front and len(rings)<depth:
+            fund(512+32*len(front)+384*min(len(adj),sum(len(adj[k]) for k in front)))
             front = set().union(*(adj[k] for k in front))-seen
+            fund(256+192*(len(seen)+len(front)))
             seen.update(front)
             if front:
+                k = len(seen)-1
+                fund(sys.getsizeof(seen)+4096+384*k+128*nq)
                 rings.append(design(np.asarray(sorted(seen-{j}),int)))
+                if rings[-1] is not None:
+                    live += 1024+96*k+72*nq
         return rings[depth-1] if depth<=len(rings) else None
 
     def fit(r,cols):
+        nonlocal live
         if cols not in r.fits:
+            k = len(r.ids)
+            fund(16384+40*cols*k+24*cols*cols)
             X = r.X[:,:cols]
             U,s,Vt = np.linalg.svd(r.w[:,None]*X,full_matrices=len(r.ids)<cols)
             rank = int(sum(s>RC*s[0]))
             A = (Vt[:rank].T/s[:rank])@(U[:,:rank].T*r.w)
             r.fits[cols] = NS(rank=rank,cond=s[0]/s[rank-1] if rank else math.inf,
                               N=Vt[rank:].T,A=A,X=X)
+            live += 1024+8*cols*k+8*cols*cols
         return r.fits[cols]
 
     def candidate(r,cols,depth):
         b = fit(r,cols)
+        fund(4096+64*len(r.ids)+768*nq)
         D = r.D[:,:cols]
         if b.cond>COND or np.max(abs(D@b.N),initial=0.)>NULL:
             return None
@@ -797,18 +822,29 @@ def _stencil(j,face,adj,centres,low,mu,first,last,cells,nfaces):
         limit = 4
         if face.role[0]=='cartesian':
             # A face has at most two owners, so its ends are the cells across it.
-            donors = ring = {int(first[j])}
+            donors = hop = {int(first[j])}
             for _ in range(2):
+                total = top = 0
+                for i in hop:
+                    n = int(cells.ids_ptr[i+1]-cells.ids_ptr[i])
+                    total,top = total+n,max(top,n)
+                fund(sys.getsizeof(donors)+sys.getsizeof(hop)+4096
+                     +512*min(len(cells)+1,2*total)+224*len(donors)+96*top)
                 reached = set()
-                for i in ring:
+                for i in hop:
                     ids = cells.ids_view(i)
                     reached.update(first[ids].tolist(),last[ids].tolist())
-                ring = reached-donors
-                donors = donors|ring
+                hop = reached-donors
+                donors = donors|hop
             ids = next((r.ids for r in reversed(rings[:4]) if r is not None),())
+            k = len(ids)+len(donors)
+            fund(sys.getsizeof(donors)+sys.getsizeof(hop)+sys.getsizeof(reached)+4096
+                 +96*len(donors)+384*k+128*nq)
             r = design(np.asarray([*ids,*(nfaces+i for i in sorted(donors))],int))
+            del donors,hop,reached
             if r is None:
                 return None
+            live += 1024+96*k+72*nq
             v = candidate(r,9,min(4,len(rings)))
             if v is None or v.b.rank!=9 or v.gain*HALF>1.5e-11:
                 return None
@@ -822,31 +858,65 @@ def _stencil(j,face,adj,centres,low,mu,first,last,cells,nfaces):
         depth += 1
         check = None if augmented or depth>limit else ring(depth)
     detector = fit(check,v.cols) if check is not None else None
+    k = len(v.r.ids)
+    # The retained charge is admitted while the scratch still covers the same arrays.
+    admit(_stencil_bytes(k,v.cols,nq,None if detector is None else len(check.ids),check is v.r))
+    fund(8*nq*k+48*k+1024)
     return NS(ids=v.r.ids, project=face.project@(v.D@v.b.A), D=v.D, A=v.b.A,
               detector=detector, support=None if check is None else check.ids,
               depth=v.depth,route='fcell2' if augmented else ('p2' if v.cols==9 else 'p1'))
 
 
-def stencils(assembly,fixed,cancel):
+def stencils(assembly,fixed,cancel,scratch,retained):
+    """Fit one stencil per fixed wall; scratch stays charged until the caller closes it."""
     if not len(fixed):
         return {}
-    nfaces = len(assembly.first)
-    c = np.empty((nfaces+len(assembly.cells),3))
+    nfaces,cells,walls = len(assembly.first),assembly.cells,assembly.walls
+    frontier = _FrontierLease(scratch)
+    # A dict of n integer keys, with its growth overlap.
+    table = 512+128*len(fixed)
+    live = 96*(nfaces+len(cells))+table
+    frontier.reserve_at_least(live)
+    c = np.empty((nfaces+len(cells),3))
     low,mu = np.empty_like(c),np.empty((len(c),6))
-    vertices = defaultdict(set)
+    vertices,adj = defaultdict(set),{}
+    grown = live
     for j in fixed:
-        f = assembly.walls[j]
+        j = int(j)
+        f = walls[j]
         c[j],low[j],mu[j] = f.c,f.lo,f.mu
+        grown += 512*len(f.ring)
+        frontier.reserve_at_least(grown)
+        adj[j] = None
         for v in f.ring:
             vertices[f.role,v].add(j)
-    adj = {j:set().union(*(vertices[assembly.walls[j].role,v] for v in assembly.walls[j].ring))-{j}
-           for j in fixed}
-    cells = assembly.cells
+    frontier.reserve_at_least(grown+288*len(adj)+192*sum(len(s)**2 for s in vertices.values()))
+    for j in adj:
+        f = walls[j]
+        near = set()
+        for v in f.ring:
+            near.update(vertices[f.role,v])
+        near.discard(j)
+        adj[j] = near
+        live += sys.getsizeof(near)
+    del vertices,f,near
+    frontier.trim(live)
     c[nfaces:],low[nfaces:],mu[nfaces:] = cells.c,cells.lo,cells.mu
+    held = table
+    lease = _FrontierLease(retained)
+    lease.reserve_at_least(held)
+    def admit(extra):
+        nonlocal held
+        held += extra
+        lease.reserve_at_least(held)
+
     result = {}
-    for j in fixed:
+    for j in adj:
         _check(cancel)
-        result[j] = _stencil(j,assembly.walls[j],adj,c,low,mu,assembly.first,assembly.last,cells,nfaces)
+        result[j] = _stencil(j,walls[j],adj,c,low,mu,assembly.first,assembly.last,cells,nfaces,
+                             frontier,live,admit)
+        frontier.trim(live)
+    retained.resize(held)
     return result
 
 

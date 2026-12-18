@@ -3,6 +3,8 @@ from concurrent.futures import CancelledError
 from fractions import Fraction as Q
 import gc
 import math
+import sys
+from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
 
@@ -1063,6 +1065,48 @@ class DirectHeat(unittest.TestCase):
                 with core.solve(p,[300.],[0.],wall) as result:
                     self.assertEqual(result.routes[0],'mean')
         self.assertEqual(budget.reserved_bytes,entry)
+
+    def test_stencil_funding(self):
+        # Sixty-four walls on one vertex: the neighbour sets are admitted before they grow.
+        H,d = core.closure,64
+        wall = NS(ring=(0,),role='hub',c=np.zeros(3),lo=np.zeros(3),mu=np.zeros(6))
+        ends = np.zeros(d,int)
+        assembly = NS(first=ends,last=ends,cells=H._CellTable(1,1,1),walls=[wall]*d)
+        for size,error,cancel in ((1<<19,MemoryLimitError,None),(1<<21,CancelledError,lambda:True),
+                                  (1<<21,None,None)):
+            budget = WorkBudget(size)
+            with (core._ResizableLease(budget,category='heat-hho-condense') as scratch,
+                  core._ResizableLease(budget,category='heat-hho-operator') as kept,
+                  patch.object(H,'_stencil',return_value=None) as fit):
+                if error:
+                    with self.assertRaises(error):
+                        H.stencils(assembly,np.arange(d),cancel,scratch,kept)
+                    fit.assert_not_called()
+                    if cancel:
+                        # Polled at the first wall, with the neighbour sets already charged.
+                        self.assertGreaterEqual(scratch.count,96*(d+1))
+                else:
+                    found = H.stencils(assembly,np.arange(d),None,scratch,kept)
+                    self.assertEqual(list(found),list(range(d)))
+                    # Scratch stays charged for the caller to close; unfitted walls add nothing.
+                    self.assertGreaterEqual(scratch.count,96*(d+1))
+                    self.assertEqual(kept.count,512+128*d)
+                    self.assertGreaterEqual(kept.count,sys.getsizeof(found))
+            self.assertEqual(budget.reserved_bytes,0)
+
+    def test_stencil_retained_refusal(self):
+        # A kept stencil is admitted before it is built; a refusal part-way unwinds both leases.
+        H,budget,small = core.closure,WorkBudget(1<<30),WorkBudget(256<<10)
+        geo = MH.MimeticGeometry(_sheared_grid(4,indexed=True),budget=budget)
+        with core.assemble(geo,1.,budget=budget) as a:
+            entry = budget.reserved_bytes
+            with (core._ResizableLease(budget,category='heat-hho-condense') as scratch,
+                  core._ResizableLease(small,category='heat-hho-operator') as kept,
+                  patch.object(H,'_stencil',wraps=H._stencil) as fit):
+                with self.assertRaises(MemoryLimitError):
+                    H.stencils(a,np.fromiter(a.walls,int),None,scratch,kept)
+                self.assertTrue(0<fit.call_count<len(a.walls))
+            self.assertEqual((budget.reserved_bytes,small.reserved_bytes),(entry,0))
 
     def test_role_isolation_and_load_jump(self):
         grid = _sheared_grid(4,indexed=True)
