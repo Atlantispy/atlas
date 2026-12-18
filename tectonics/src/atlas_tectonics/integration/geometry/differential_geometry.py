@@ -7256,7 +7256,7 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
                 # level and 2*max_leaves bound its depth/serial bit widths.
                 storage.workspace('answer', (*bounds, *packed, packed[0]-packed[1], mask,
                                              witness_volume, *(at or ())), 8)
-                return answer
+                return answer, packed
         except Exception as error:
             # No result is issued. Retain bounded original operands so resource
             # failures can be replayed without rebuilding the accepted parent.
@@ -7308,7 +7308,7 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
                     arena.lease.add(delta, category='component-volume-aggregate')
                 aggregate_peak = size
         detail = {}
-        exact, witness_at, mask, root_witness = measure_leaf(cell, 0, arena, detail)
+        (exact, witness_at, mask, root_witness), (low, high) = measure_leaf(cell, 0, arena, detail)
         leaves, poses = 1, [0]
         if positive_witness and not exact[0] and exact[1]:
             # Neither empty nor given a positive inner subset: undecided by
@@ -7327,14 +7327,15 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
             for finer in (16, 32):
                 if leaves >= max_leaves or not exact[1] or exact[0] or not detail['angular_inner_empty']:
                     break
-                again, at, mask, again_witness = measure_leaf(cell, finer, arena, detail, mask)
+                again, at, mask, again_witness = measure_leaf(cell, finer, arena, detail, mask)[0]
                 leaves += 1; poses.append(finer)
                 if again_witness > root_witness:
                     witness_at = at
                     root_witness = again_witness
                 exact = (max(exact[0], again[0]), min(exact[1], again[1]))
         witness = root_witness if positive_witness else Q(0)
-        low, high = outward(exact)
+        if len(poses) > 1:
+            low, high = outward(exact)   # poses were intersected: round the new pair
         retain_aggregate(low, high, witness)
         # The queue carries depth for pose precision; side lengths select the axis.
         # A leaf at depth d is posed at level d+offset.
@@ -7382,13 +7383,13 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
                 aa, bb = list(parent.lower_m), list(parent.upper_m)
                 (aa if upper else bb)[k] = middle
                 child = V.CartesianCell(tuple(aa), tuple(bb), parent.origin_m, parent.basis, budget=budget)
-                exact, candidate_at, child_mask, candidate_witness = measure_leaf(child, depth+1+offset, arena, mask=mask)
+                (exact, candidate_at, child_mask, candidate_witness), (a, b) = measure_leaf(
+                    child, depth+1+offset, arena, mask=mask)
                 if positive_witness and candidate_witness > witness:
                     witness_at = candidate_at
                 # Keep one explicit certificate, including parents whose
                 # descendants replace them. Never add parent/child witnesses.
                 witness = max(witness, candidate_witness) if positive_witness else witness
-                a, b = outward(exact)
                 serial += 1
                 if a != b:
                     storage.push(queue, (a-b, serial, child, depth+1, a, b, child_mask))
