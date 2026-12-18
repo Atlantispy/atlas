@@ -4,7 +4,6 @@ Borrow results inside their scopes. Each prepared operator owns one mask,
 capacity vector and time step. A new load never changes its factors.
 """
 from contextlib import ExitStack, contextmanager
-from io import BytesIO
 import math
 from tempfile import TemporaryFile
 from types import SimpleNamespace as NS
@@ -33,6 +32,7 @@ _S_WINDOW = 64 << 20
 _FILL_STAGE_BYTES = _COARSE_STAGE_BYTES = 16 << 20
 _K_THRESHOLD = None
 _K_WINDOW = 64 << 20
+_K_TRIM, _K_TAIL = 64 << 20, 16 << 20     # copy a block store this small when its unwritten tail is this large
 _INDEX32_MAX = np.iinfo(np.int32).max
 
 
@@ -93,57 +93,64 @@ def assemble(geometry,conductivity,*,budget,cancel=None):
     """Create one local stiffness store. The caller retains the geometry."""
     _check(cancel)
     nc,nf = len(geometry._cells),_face_count(geometry._incidence)
-    width = inc_total = 0
+    width = inc_total = bound = 0
     for cell in geometry._cells:
         degree = len(cell[2])
         width = max(width,10+6*degree)
         inc_total += degree
+        bound += (10+6*degree)**2      # block entries if no cell reuses a template
     pairs,nw = _face_counts(nf,inc_total)
     # Cell table, owner arrays and wall records. Stiffness blocks have their own lease.
     retained = 4096 + 256*nc + 32*nf + 8*inc_total + 12288*nw
     with _workspace(budget,retained,'heat-hho-blocks') as stack:
         k = _positive(conductivity,nc)
         cells = closure._CellTable(nc,inc_total,(width-10)//6 if nc else 0)
-        blocks = stack.enter_context(_ResizableLease(budget,category='heat-hho-blocks'))
-        pending = stack.enter_context(ExitStack())
-        stream = BytesIO()
-        limit = effective_threshold(budget, threshold_bytes=_K_THRESHOLD)
-
-        def append(K):
-            nonlocal stream
-            start = stream.tell()
-            if isinstance(stream, BytesIO):
-                end = start+K.nbytes
-                if end <= limit and K.nbytes <= budget.available_bytes:
-                    blocks.resize(end)
-                else:
-                    handle = TemporaryFile()
-                    pending.callback(handle.close)
-                    step = min(_K_WINDOW, 16 << 20)
-                    with stream.getbuffer() as buf:
-                        for pos in range(0, start, step):
-                            _check(cancel)
-                            handle.write(buf[pos:pos+step])
-                    stream.close()
-                    stream = handle
-                    blocks.resize(0)
-                    _check(cancel)
-            stream.write(K.ravel())
-            return start//8
-
-        walls_excess = stack.enter_context(_ResizableLease(budget,category='heat-hho-blocks'))
         decode = (geometry_inventory.json_decode_inventory(geometry._encoded,cancel=cancel)[0]
                   if geometry._encoded is not None else 0)
         work = decode + 384*width**2 + 65536 + (512<<10)
+        limit = effective_threshold(budget, threshold_bytes=_K_THRESHOLD)
+        options = dict(budget=budget, category='heat-hho-mapped-window', threshold_bytes=limit,
+                       window_bytes=_K_WINDOW)
+        pending = stack.enter_context(ExitStack())
+        # One allocation of the upper bound, or a file. A buffer that grows holds its old
+        # and new copies at once, which no reading sees coming.
+        store = stream = None
+        if 8*bound <= limit and 8*bound+work <= budget.available_bytes:
+            with METER.burst(budget, 8*bound):
+                store = BoundedMappedArray(pending, bound, **options)
+        else:
+            stream = TemporaryFile()
+            pending.callback(stream.close)
+        used = 0
+
+        def append(K):
+            nonlocal used
+            start = used
+            used += K.size
+            if stream is None:
+                store.write_slice(start, K.ravel())
+            else:
+                stream.write(K.ravel())
+            return start
+
+        walls_excess = stack.enter_context(_ResizableLease(budget,category='heat-hho-blocks'))
         with _workspace(budget,work,'heat-hho-quadrature') as scratch:
             keys = scratch.enter_context(_ResizableLease(budget,category='heat-hho-templates'))
             quad_live = scratch.enter_context(_ResizableLease(budget,category='heat-hho-quadrature'))
             walls = closure.build(geometry,k,append,keys,budget,cancel,quad_live,walls_excess,cells)
-        store = BoundedMappedArray.from_stream(
-            stack, stream, stream.tell()//8, budget=budget, category='heat-hho-mapped-window',
-            threshold_bytes=limit, window_bytes=_K_WINDOW, readonly=True)
-        pending.pop_all()
-        blocks.resize(0)
+        if stream is not None:
+            store = BoundedMappedArray.from_stream(stack, stream, used, readonly=True, **options)
+            pending.pop_all()
+        elif 8*used <= _K_TRIM and 8*(bound-used) > _K_TAIL and 8*used <= budget.available_bytes:
+            # Reused templates left most of the bound unwritten: keep an exact copy instead.
+            with METER.burst(budget, 8*used):
+                exact = BoundedMappedArray(stack, used, **options)
+            exact.write_slice(0, store.ram_view(0, used))
+            pending.close()
+            store = exact
+        if stream is None:
+            store.readonly = True
+            store._ram.flags.writeable = False      # as a store built read-only: no view can be made writable
         _check(cancel)
         cells.bind(store)
         first = np.array([linked[0][0] for linked in geometry._incidence])
@@ -162,9 +169,10 @@ def modes(ids):
 def _sparse_store(stack, count, dtype, budget):
     limit = effective_threshold(budget, threshold_bytes=_MAP_BYTES)
     size = int(count)*np.dtype(dtype).itemsize
-    return BoundedMappedArray(stack, int(count), dtype, budget=budget,
-                              category='heat-hho-mapped-window', threshold_bytes=limit,
-                              window_bytes=max(np.dtype(dtype).itemsize,size) if size <= limit else _S_WINDOW)
+    with METER.burst(budget, size if size <= limit else 0):     # a resident store is committed whole, at once
+        return BoundedMappedArray(stack, int(count), dtype, budget=budget,
+                                  category='heat-hho-mapped-window', threshold_bytes=limit,
+                                  window_bytes=max(np.dtype(dtype).itemsize,size) if size <= limit else _S_WINDOW)
 
 
 class _SparseCursor:
@@ -1337,7 +1345,8 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
     n, m = top.n, len(ov)
     size = 8 * int(ov.sq_ptr[-1])
     op_lease.resize(op_lease.count + size + m)
-    ov.allocate_correction()
+    with METER.burst(budget, size):
+        ov.allocate_correction()
     retained = size + 4 * n + 16 * m + 65536
     pair_ret = stack.enter_context(_ResizableLease(budget, category="heat-hho-twolevel-pairs"))
     pair_ret.resize(retained)
@@ -1485,7 +1494,8 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None,coarse_policy=Non
             top = _topology(a,mask,stack,cancel,op_lease)
         # Only eliminated modes need local LU, diagonal and pivots.
         op_lease.resize(op_lease.count+12*top.blocks.total_l+8*top.blocks.total_lu)
-        top.blocks.allocate()
+        with METER.burst(a.budget, 12*top.blocks.total_l+8*top.blocks.total_lu):
+            top.blocks.allocate()
         local_stage = 0 if not hasattr(a, 'K_store') or a.K_store.is_ram else 8*width**2
         # Row unions are streamed, resident arrays and live mappings pay
         # their own leases. Scatter and projection staging do not overlap.

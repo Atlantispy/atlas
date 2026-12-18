@@ -1442,6 +1442,48 @@ class DirectHeat(unittest.TestCase):
             self.assertTrue(files[1].closed and mm.closed)
         self.assertEqual(budget.reserved_bytes,entry)
 
+    def test_block_store_is_allocated_once(self):
+        # A store past the meter's margin: a buffer that grew to it would be refused at a reading.
+        from atlas_shared.execution import process_meter as METER
+        from atlas_tectonics._private.integration.heat.meter_policy import HEAT
+
+        def geometry(nc, degree):
+            cells = [(None, None, list(range(i*degree, (i+1)*degree))) for i in range(nc)]
+            return NS(_cells=cells, _incidence=[[(j//degree,)] for j in range(nc*degree)], _encoded=None,
+                      _face_ids=list(range(nc*degree)))
+
+        def build(reuse):
+            def run(geo, k, append, *rest):
+                table, start = rest[-1], None
+                for i, cell in enumerate(geo._cells):
+                    n = 10+6*len(cell[2])
+                    if start is None or not reuse:
+                        start = append(np.full((n, n), float(i)))
+                    table.k_off[i], table.ids_ptr[i+1] = start, table.ids_ptr[i]+len(cell[2])
+                    meter.read()
+                return {}
+            return run
+
+        budget = WorkBudget(16 << 30)
+        meter = METER.open(budget, HEAT)
+        if meter is None:
+            self.skipTest('requires a supported heat process meter')
+        try:
+            for nc, reuse in ((45, False), (45, True)):
+                geo = geometry(nc, 150)
+                size = 910*910
+                self.assertGreater(8*nc*size, METER.MARGIN)
+                with patch.object(core.closure, 'build', build(reuse)), core.assemble(geo, 1., budget=budget) as a:
+                    self.assertTrue(a.K_store.is_ram and a.K_store.readonly)
+                    self.assertFalse(a.K_store.ram_view(0, 1).base.flags.writeable)
+                    self.assertEqual(a.K_store.shape[0], size if reuse else nc*size)
+                    for i in (0, nc-1):
+                        self.assertTrue((a.cells.K_view(i) == (0. if reuse else i)).all())
+                self.assertEqual(meter.bursts, [])
+        finally:
+            METER.finish(meter)
+        self.assertEqual(budget.reserved_bytes, 0)
+
     def test_split_stiffness_blocks(self):
         _,geo,cap,_,budget = uniform._fixture(2,Q(1,4))
         entry = budget.reserved_bytes

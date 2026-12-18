@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev400 - 2026-12-18
+
+### Tectonics
+
+- The direct degree-two heat solver allocates its stiffness block store
+  once, at an upper bound, or writes it to a file. The store no longer
+  grows in memory, which stopped a regional interval at the memory
+  meter. Three later allocations in the same solver are declared to the
+  meter before they are made. Results are unchanged.
+
 ## 0.1.0.dev399 - 2026-12-18
 
 ### Tectonics
