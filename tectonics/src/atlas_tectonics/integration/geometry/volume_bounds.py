@@ -97,7 +97,7 @@ def _points(poly):
     return tuple(sorted({p for face in poly for p in face}))
 
 
-def _box(cell):
+def _box(cell, *, _det=False):
     """Exact Cartesian topology under the caller's existing arithmetic lease.
 
     A reflected orthogonal basis reverses winding. Rotating each outward ring
@@ -106,7 +106,8 @@ def _box(cell):
     points = tuple(tuple(o+sum(b*q for b, q in zip(row, point))
                          for o, row in zip(cell.origin_m, cell.basis))
                    for point in product(*zip(cell.lower_m, cell.upper_m)))
-    reflected = O._dot(cell.basis[0], O._cross(cell.basis[1], cell.basis[2])) < 0
+    det = O._dot(cell.basis[0], O._cross(cell.basis[1], cell.basis[2]))
+    reflected = det < 0
     faces = []
     for indices in _BOX_RINGS:
         if reflected:
@@ -114,7 +115,7 @@ def _box(cell):
         ring = tuple(points[i] for i in indices)
         start = min(range(4), key=ring.__getitem__)
         faces.append(ring[start:]+ring[:start])
-    return tuple(faces)
+    return (tuple(faces), bool(det)) if _det else tuple(faces)
 
 
 def _plane_integer_rows(points, plane):
@@ -263,6 +264,12 @@ def _volume(poly, arena, *, _consume=None):
             return result if _consume is None else _consume(result)
 
 
+def _volume_lease(poly, arena):
+    """_volume's work charge, width ceiling and arithmetic admission without the sum, for a caller that only needs them."""
+    arena.work(8+4*sum(map(len, poly)))
+    return V._work(tuple(v for p in _points(poly) for v in p), arena.resource, convert_values=False)
+
+
 # The resident-kernel interface. A complete operation asks _resident() once for
 # the module whose _box/_plane/_clip/_volume/... it uses from its first clip to
 # its last determinant. On this reference route a plane and a value are already
@@ -296,17 +303,17 @@ def _arithmetic(values, resource):
     return V._work(values, resource, convert_values=False)
 
 
-def _owned_box(cell, arena):
+def _owned_box(cell, arena, *, _det=False):
     """Admit construction and transfer retained ownership before release."""
     with _arithmetic(cell._geometry(), arena.resource):
-        poly = _box(cell)
+        poly, det = _box(cell, _det=True)
         values = tuple(v for point in _points(poly) for v in point)
         size = _keep_bytes(values, sum(map(len, poly)))
         with ExitStack() as pending:
             pending.enter_context(arena.resource.reserve(size, category='curved-volume-scratch'))
             _own(poly, arena)
             arena.stack.enter_context(pending.pop_all())
-        return poly
+        return (poly, det) if _det else poly
 
 
 def _scalar_memory(value):

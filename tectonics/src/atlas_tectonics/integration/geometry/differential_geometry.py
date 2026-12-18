@@ -2744,7 +2744,18 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
         # One exact kernel holds every integration polyhedron of this
         # partition; none is returned, stored or encoded.
         K = B._resident()
-        base_poly = K._owned_box(voxel, arena)
+        base_poly, nonsingular = K._owned_box(voxel, arena, _det=True)
+        # Every non-empty clip of a box with volume has volume (a clip that only touches returns nothing), so
+        # there the sum is not needed to know it is positive. A flat or singular box keeps the sum.
+        proper = nonsingular and all(a < b for a, b in zip(voxel.lower_m, voxel.upper_m, strict=True))
+
+        def positive(poly, leaf):
+            if not poly:
+                return False
+            if not proper:
+                return K._volume(poly, leaf) > 0
+            with K._volume_lease(poly, leaf):
+                return True
         parts = []
         angular_frames = {}   # this support's constraints, omega and duration are fixed from here
         # An inherited chart's fan literals are its constraints and the plate's owner rays, whatever the voxel.
@@ -2816,7 +2827,7 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                         poly = K._clip(poly, K._plane(outer_planes[literal]), scratch)
                         if not poly:
                             break
-                    if not poly or K._volume(poly, scratch) <= 0:
+                    if not positive(poly, scratch):
                         continue
                     live = scratch.stack.pop_all()
                 local_parts = [(path, literals, poly)]
@@ -2829,7 +2840,7 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                             inside, prefix = local_poly, []
                             for index, name in enumerate(group):
                                 outside = K._clip(inside, K._plane(outer_planes[name, -1]), scratch)
-                                if outside and K._volume(outside, scratch) > 0:
+                                if positive(outside, scratch):
                                     after.append(((*local_path, 'outside', group_index, index),
                                                   (*local_literals, *prefix, (name, -1)), outside))
                                     if len(parts)+len(after) > max_components:

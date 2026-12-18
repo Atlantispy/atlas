@@ -286,7 +286,7 @@ def _retained_extra(polys):
     return sum(poly.extra for poly in polys if poly)
 
 
-def _box(cell):
+def _box(cell, *, _det=False):
     """integration_volume_bounds._box on the same exact cell geometry.
 
     Low-level constructor: the caller holds an arithmetic lease for the cell
@@ -302,7 +302,8 @@ def _box(cell):
                                    for o, row in zip(origin, basis)))
         fresh[point] = row
         points.append(point)
-    reflected = O._dot(cell.basis[0], O._cross(cell.basis[1], cell.basis[2])) < 0
+    det = O._dot(cell.basis[0], O._cross(cell.basis[1], cell.basis[2]))
+    reflected = det < 0
     faces = []
     for indices in _BOX_RINGS:
         if reflected:
@@ -312,7 +313,7 @@ def _box(cell):
         faces.append(ring[start:]+ring[:start])
     poly = _poly(tuple(faces), {}, fresh)
     poly.unpaid = poly.extra
-    return poly
+    return (poly, bool(det)) if _det else poly
 
 
 def _own(poly, arena):
@@ -327,15 +328,15 @@ def _arithmetic(values, resource):
                      for v in values), len(values), resource)
 
 
-def _owned_box(cell, arena):
+def _owned_box(cell, arena, *, _det=False):
     with _arithmetic(cell._geometry(), arena.resource):
-        poly = _box(cell)
+        poly, det = _box(cell, _det=True)
         size = 1024+384*len(poly.points)+128*sum(map(len, poly))+4*poly.quarters
         with ExitStack() as pending:
             pending.enter_context(arena.resource.reserve(size, category='curved-volume-scratch'))
             _own(poly, arena)
             arena.stack.enter_context(pending.pop_all())
-        return poly
+        return (poly, det) if _det else poly
 
 
 def _scalar_memory(value):
@@ -847,6 +848,13 @@ def _repeat_volume_exact(poly, arena, known):
         storage = 1024+512*len(points)+4*((4*bits+8*len(points)+7)//8)
         with arena.resource.reserve(storage, category='curved-volume-integer-vectors'):
             return known
+
+
+def _volume_lease(poly, arena):
+    """integration_volume_bounds._volume_lease: _volume's ownership, charge and admission from the stored width."""
+    _own(poly, arena)
+    arena.work(8+4*sum(map(len, poly)))
+    return _work(poly.bits, 3*len(poly.points), arena.resource)
 
 
 def _volume(poly, arena, *, _consume=None):
