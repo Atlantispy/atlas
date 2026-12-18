@@ -403,8 +403,10 @@ def _segment_identity(plane):
     return [kind, value.decode('ascii') if kind != 'rigid' else [list(map(D._qtext, vector)) for vector in value]]
 
 
-def _exterior_interface_jobs(components, groups, owned):
+def _exterior_interface_jobs(components, groups, owned, count_only=False):
     """Yield optional metadata in the physical router's unchanged visit order.
+
+    ``count_only`` yields None for each job: the same walk, with nothing looked up or built.
 
     The session bounds consumption and owns any planning storage. No physical
     query or validation is moved here; an upcoming ownership conflict stops
@@ -416,7 +418,6 @@ def _exterior_interface_jobs(components, groups, owned):
             continue
         handled = set()
         for key, name, sign in entries:
-            support = components[key][0]
             if any(s == -sign for _, _, s in entries):
                 if (key, name) in owned:
                     return
@@ -427,12 +428,15 @@ def _exterior_interface_jobs(components, groups, owned):
                     if token in handled:
                         continue
                     handled.add(token)
+                    if count_only:
+                        yield
+                        continue
                     primary, primary_name, secondary = ((key, name, other) if sign == 1 else
                                                         (other, other_name, key))
                     yield components[primary][0], primary, primary_name, dict(
                         other_support=components[secondary][0], other_logical_cell_id=secondary)
                 continue
-            yield support, key, name, {}
+            yield None if count_only else (components[key][0], key, name, {})
 
 
 def _exterior_wall_events(components, component_keys, boxes, native_at, excluded_at, boundaries, _cache=None):
@@ -715,7 +719,7 @@ def _route_exterior_surfaces(components, component_keys, boxes, native_at, exclu
             _parallel.prepare(_exterior_interface_jobs(components, groups, owned))
     # Scheduling only: the rolling batches of this pass read their own instances of that lookahead.
     interface_batches = S.open_interface_batches(
-        _observer, _parallel, lambda: _exterior_interface_jobs(components, groups, owned))
+        _observer, _parallel, lambda count_only=False: _exterior_interface_jobs(components, groups, owned, count_only))
     for (_, _, plane), entries in groups.items():
         handled = set()
         for key, name, sign in entries:

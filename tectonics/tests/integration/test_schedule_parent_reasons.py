@@ -798,13 +798,26 @@ class ColdPlannerTests(unittest.TestCase):
             decision={'binding': dict(record, timing_changed=False), 'reason': None},
         )
         jobs = [(SimpleNamespace(support_id='s0'), 'c0', 'f0', {})]
-        rolling_if = SEL._RollingInterfaces(parent, lambda: iter(jobs))
+        rolling_if = SEL._RollingInterfaces(parent, lambda count_only=False: iter(jobs))
         rolling_if.prefix = [10, 5.0]  # _typical_prefix() is 0.5, yet offers 0.0
         rolling_if.jobs = iter(jobs)
         rolling_if.left = 1
         rolling_if.schedule.ahead.clear()
         rolling_if._fill()
         self.assertEqual(rolling_if.schedule.ahead[-1][1], 0.0)
+
+        # More contacts than the horizon: the total comes from one count-only instance, the rest is read lazily.
+        modes = []
+        short = SimpleNamespace(**{**vars(parent), 'policy': SEL.InterfaceParallelPolicy(
+            mode='auto', workers=2, batch_seconds=10.0, batch_jobs=4, horizon=4)})
+
+        def lookahead(count_only=False):
+            modes.append(count_only)
+            return iter([None]*40 if count_only else jobs*40)
+        counted = SEL._RollingInterfaces(short, lookahead)
+        self.assertEqual(modes, [True, False])
+        self.assertGreater(counted.left, 0)
+        self.assertEqual((counted.left+counted.total, counted._beyond()), (40, counted.left))
 
         # Schedule._price_member: adoption == 0.0 never divides expected by s.
         sched_zero = RB.Schedule(
@@ -834,6 +847,30 @@ class ColdPlannerTests(unittest.TestCase):
         self.assertIsNone(entry[4])    # still calibrates against the class
         self.assertEqual((entry[5], priced[4], priced[5], priced[7]), (2.0, 2.0, 2.0, 0.0))
         self.assertEqual(sched_wall._price_member(entry, priced), priced)
+
+    def test_interface_lookahead_counts_its_jobs_without_reading_components(self):
+        from atlas_tectonics.integration.geometry import differential_ale as DA
+
+        class Unread(dict):
+            def __getitem__(self, key):
+                raise AssertionError('the count read a component')
+
+        pair = [('a', 'fa', 1), ('b', 'fb', -1)]
+        groups = {
+            'empty': [], 'solo': [('s', 'fs', 1)], 'pair': pair, 'reversed': pair[::-1],
+            'repeated key': [('a', 'f1', 1), ('a', 'f2', 1), ('b', 'f3', -1), ('c', 'f4', -1)],
+            'at the scan bound': [(f'p{i}', 'f', 1) for i in range(63)] + [('n', 'f', -1)],
+            'past the scan bound': [(f'q{i}', 'f', 1) for i in range(64)] + [('n', 'f', -1)],
+            'owned after its pair': [('a', 'fa', 1), ('b', 'owned', -1), ('c', 'fc', 1)],
+            'never reached': pair,
+        }
+        components = {key: (key.upper(),) for entries in groups.values() for key, _, _ in entries}
+        for owned in (set(), {('b', 'owned')}, {('a', 'fa')}):
+            jobs = list(DA._exterior_interface_jobs(components, groups, owned))
+            counted = list(DA._exterior_interface_jobs(Unread(), groups, owned, True))
+            self.assertEqual(counted, [None]*len(jobs))
+        self.assertEqual([len(list(DA._exterior_interface_jobs(components, groups, owned)))
+                          for owned in (set(), {('b', 'owned')}, {('a', 'fa')})], [71, 69, 1])
 
     def test_hungry_tail_sight_forward_span_packing_and_micro_batch_deferral(self):
         # 1. hungry() keeps filling when tail behind last held batch has < target sight.

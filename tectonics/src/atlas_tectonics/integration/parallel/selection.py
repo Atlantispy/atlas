@@ -2147,7 +2147,7 @@ class _RollingInterfaces(_Rolling):
             self.schedule, self.reason = None, ('no routing views', 'the router offered no views to label contacts')
         if self.schedule is not None:
             # One instance of the lazy lookahead is only counted, a second is read as the parent moves.
-            self.left = sum(1 for _ in jobs())
+            self.left = sum(1 for _ in jobs(True))
             self.jobs = jobs()
             self._fill()
 
@@ -2354,7 +2354,8 @@ def open_wall_batches(observer, components, boxes):
 
 
 def open_interface_batches(observer, session, jobs):
-    """Attach the rolling interface pass, or None. ``jobs()`` gives a fresh lazy lookahead.
+    """Attach the rolling interface pass, or None. ``jobs()`` gives a fresh lazy lookahead;
+    ``jobs(True)`` gives one that is only counted and may yield anything.
 
     A single-contact session that the enclosure opened and that is still open
     after its one prepare owns this pass, and nothing is attached beside it:
