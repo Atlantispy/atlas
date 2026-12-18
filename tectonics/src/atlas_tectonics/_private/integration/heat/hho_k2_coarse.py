@@ -607,7 +607,7 @@ def _tentative_multi(c, diag_c, offsets, candidate, cancel, is_l0, budget, work,
     return t_mat, b_nxt, new_off
 
 
-def _next(c, offsets, candidate, inv, omega, budget, cancel, keep, null_lease, diag, first):
+def _next(c, offsets, candidate, inv, omega, budget, cancel, keep, null_lease, diag, first, smooth=True):
     n = c.shape[0]
     multi = diag is not None
     scratch = 96*n + 32*(len(offsets)-1) if multi else 128*n
@@ -620,13 +620,19 @@ def _next(c, offsets, candidate, inv, omega, budget, cancel, keep, null_lease, d
             t, following = _tentative(c, offsets, candidate, cancel)
             next_offsets = range(len(following)+1)
         temp = work.enter_context(_ResizableLease(budget, category=_WORK))
-        scaled = _product(c, t, budget, cancel, temp)
-        for i in range(n):
-            if i % 256 == 0:
-                _check(cancel)
-            scaled.data[scaled.indptr[i]:scaled.indptr[i+1]] *= omega*inv[i]
-        p = _combine(t, scaled, False, budget, cancel, keep)
-        del scaled, t
+        if smooth:
+            scaled = _product(c, t, budget, cancel, temp)
+            for i in range(n):
+                if i % 256 == 0:
+                    _check(cancel)
+                scaled.data[scaled.indptr[i]:scaled.indptr[i+1]] *= omega*inv[i]
+            p = _combine(t, scaled, False, budget, cancel, keep)
+            del scaled, t
+        else:
+            # A coarse matrix grew on the way down: smoothing would fill it further, so keep the tentative prolongator.
+            p = t
+            del t
+            keep.resize(keep.count + _storage(p))
         if multi:
             packed.resize(0)
         temp.resize(0)
@@ -662,6 +668,7 @@ def build(inputs, offsets, policy, budget, stack, cancel, matrix_lease, null_lea
         del a, b
     levels = []
     total = 0
+    smooth, prev_nnz = True, None
     while True:
         _check(cancel)
         size = c.shape[0]
@@ -698,10 +705,12 @@ def build(inputs, offsets, policy, budget, stack, cancel, matrix_lease, null_lea
         if len(levels) >= 15:
             raise Refused('coarse level limit')
         omega = 4/(3*scale)
+        smooth = smooth and (prev_nnz is None or c.nnz <= prev_nnz)    # latched: once off, off
+        prev_nnz = c.nnz
         p, r, child, candidate, offsets = _next(
-            c, offsets, candidate, inv, omega, budget, cancel, keep, null_lease, diag, not levels)
+            c, offsets, candidate, inv, omega, budget, cancel, keep, null_lease, diag, not levels, smooth)
         null_lease.resize(candidate.nbytes + (offsets.nbytes if multi else 0))
-        level = NS(c=c, inv=inv, omega=omega, p=p, r=r)
+        level = NS(c=c, inv=inv, omega=omega, p=p, r=r, smooth=smooth)
         if multi:
             level.diag = diag
             level.rho = rho

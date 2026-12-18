@@ -392,6 +392,52 @@ class DirectHeat(unittest.TestCase):
                 self.assertIsNone(matrix_ref())
         self.assertEqual(budget.reserved_bytes, 0)
 
+    def test_smoothing_stops_for_good_once_a_coarse_matrix_grows(self):
+        from contextlib import ExitStack
+        l2 = core.L2
+        # A ring of 600 unknowns, each joined to its neighbours 1 and 23 places away: three coarse levels.
+        at = np.arange(600)
+        joins = core.sparse.coo_matrix((np.ones(2400), (np.tile(at, 4), np.concatenate(
+            [(at+step) % 600 for step in (1, -1, 23, -23)]))), shape=(600, 600))
+        c = (4.1*core.sparse.identity(600) - joins).tocsc()
+        candidate = np.ones(600)
+        real = l2._next
+
+        def run(grow):
+            seen = []
+
+            def watched(*args):
+                seen.append(args[-1])
+                p, r, child, *rest = real(*args)
+                if grow and len(seen) == 1:
+                    # Stored zeros: the same matrix with more entries than its parent, as a filled-in level has.
+                    size = child.shape[0]
+                    child = core.sparse.csr_matrix((child.toarray().ravel(), np.tile(np.arange(size), size),
+                                                    np.arange(0, size*size+1, size)), shape=child.shape)
+                    self.assertGreater(child.nnz, args[0].nnz)
+                return p, r, child, *rest
+            budget = WorkBudget(1 << 26)
+            with ExitStack() as stack, patch.object(l2, '_next', watched):
+                matrix = stack.enter_context(core._ResizableLease(budget, category='input'))
+                null = stack.enter_context(core._ResizableLease(budget, category='candidate'))
+                null.resize(candidate.nbytes)
+                h = l2.build([candidate, c.copy()], range(601), l2.direct_coarse_policy(force_l2=True, leaf_cap=2),
+                             budget, stack, None, matrix, null)
+                x = l2.correction(h, candidate, None)
+                flags = [level.smooth for level in h.levels[:-1]]
+                entries = [level.p.nnz for level in h.levels[:-1]]
+                rows = [level.c.shape[0] for level in h.levels[:-1]]
+                del h
+            return seen, flags, entries, rows, x
+
+        seen, flags, entries, rows, x = run(False)
+        self.assertEqual((seen, flags), ([True]*3, [True]*3))
+        self.assertGreater(entries[1], rows[1])                      # smoothed: more than one entry a row
+        grown, flags, entries, rows, y = run(True)
+        self.assertEqual((grown, flags), ([True, False, False], [True, False, False]))
+        self.assertEqual(entries[1:], rows[1:])                      # tentative: exactly one entry a row
+        self.assertLess(np.linalg.norm(candidate-c@y), np.linalg.norm(candidate))
+
     def test_multivector_basis(self):
         l2 = core.L2
         budget = WorkBudget(1 << 20)

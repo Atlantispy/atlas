@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev381 - 2026-12-18
+
+### Tectonics
+
+- Stop smoothing the multilevel heat coarse transfers once a coarse matrix
+  has more entries than the level above it, and keep the unsmoothed transfer
+  for all deeper levels. Hierarchies whose levels shrink are unchanged.
+
 ## 0.1.0.dev380 - 2026-12-18
 
 ### Tectonics
