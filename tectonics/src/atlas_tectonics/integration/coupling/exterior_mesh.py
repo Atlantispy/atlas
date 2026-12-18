@@ -631,10 +631,11 @@ def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena):
             handle_b, sign_b, poly_b = entries[j]
             a = handle_a['cell_id'] if capture else handle_a
             b = handle_b['cell_id'] if capture else handle_b
-            shared = _intersection(poly_a, poly_b, arena)
+            shared, area = _intersection_with_area(poly_a, poly_b, arena)
             if not shared:
                 continue
             if sign_a == sign_b or a == b:
+                area = None
                 error = V.VolumeError('positive same-side thermal-face overlap reveals overlapping cells')
                 owner = _OVERLAP_OWNER.get()
                 if owner is not None:
@@ -649,16 +650,20 @@ def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena):
                         error.add_note('Overlap witness failed: %s: %s' %
                                        (type(capture_error).__name__, capture_error))
                 raise error
-            arena.work(8*len(shared)+2)
-            with (kernel or B)._arithmetic([q for p in shared for q in p], arena.resource):
-                area = _area(shared)
-            # One rational is shared by the two incident lists. This charge
-            # retains its actual width plus both new list references.
-            if native is None:
-                arena.keep((area,), 2)
-            else:
-                (area,) = native.retain_values((area,), 2)
-            matched_areas[i].append(area); matched_areas[j].append(area)
+            try:
+                arena.work(8*len(shared)+2)
+                with (kernel or B)._arithmetic([q for p in shared for q in p], arena.resource):
+                    pass    # the clip already made the area; this keeps the width ceiling and its admission
+                # One rational is shared by the two incident lists. This charge
+                # retains its actual width plus both new list references.
+                if native is None:
+                    arena.keep((area,), 2)
+                    kept = area
+                else:
+                    (kept,) = native.retain_values((area,), 2)
+            finally:
+                area = None    # unretained until here: no refusal leaves it in this frame
+            matched_areas[i].append(kept); matched_areas[j].append(kept)
             opposite[i].append(poly_b); opposite[j].append(poly_a)
             issue(plane, shared, ((a, sign_a), (b, sign_b)), encoded_plane)
         for i, (handle, sign, poly) in enumerate(entries):
