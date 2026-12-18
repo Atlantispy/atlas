@@ -265,7 +265,7 @@ class _WindowedCSC:
 
 class _BlockTpl:
     __slots__ = ("deg", "W", "E", "L", "free", "inner", "outer", "first", "e_pos",
-                 "local_n", "l_len", "e_len", "w_len")
+                 "fixed_cols", "vary_cols", "local_n", "l_len", "e_len", "w_len")
 
     def __init__(self, interior, mask_local, first_local):
         deg = len(interior)
@@ -285,6 +285,9 @@ class _BlockTpl:
         self.W, self.E, self.L = W, E, L
         self.free, self.inner, self.outer = free, inner, outer
         self.first = first
+        # Recovery never changes the non-mean modes of neighbour and wall faces; every other column can change.
+        self.fixed_cols = _ro((10 + modes(ew_pos)).reshape(-1, 6)[:, 1:].ravel().astype(idx_dtype, copy=False))
+        self.vary_cols = _ro(np.delete(np.arange(10 + 6 * deg, dtype=idx_dtype), self.fixed_cols))
         self.e_pos = _ro(((E[::6] - 10) // 6).astype(np.int32, copy=False))
         self.local_n = 10 + 6 * deg
         self.l_len = len(L)
@@ -293,14 +296,14 @@ class _BlockTpl:
 
     @staticmethod
     def price(interior, fixed):
-        # Eight owning arrays, slots, scalar fields and tuple entry.
+        # Ten owning arrays, slots, scalar fields and tuple entry.
         deg = len(interior)
         e = int(np.count_nonzero(interior))
         w = int(np.count_nonzero(fixed))
         width = 4 if 10 + 6*deg <= _INDEX32_MAX else 8
         local = 10 + 6*(deg-e-w)
         indices = 6*w + 6*e + local + (local+6*e) + (local-1+e+w) + 5*e
-        return 1536 + width*indices + deg + 4*e
+        return 1792 + width*(indices + 10 + 6*deg) + deg + 4*e
 
 
 class _BlockView:
@@ -747,6 +750,77 @@ def _compile_action():
     source = types.Array(types.float64, 2, 'C', readonly=True)
     _apply.compile((source, source, types.float64[:, ::1]))
     _apply.disable_compile()
+
+    def _build_seeded():
+        @njit(nogil=True, fastmath=False, cache=False)
+        def _seeded(K, u, seeds, count, mass, out):
+            # _apply over some of each row's columns, continuing the exact partial sums saved for that row.
+            # With no out rows the sums are saved, not rounded. Status 1 returns the whole pass to action().
+            rows, width = K.shape
+            split = np.empty((width, 4))
+            for j in range(width):
+                for word in range(2):
+                    value = u[j, word]
+                    c = SPLIT * value
+                    if not math.isfinite(c):
+                        return 1
+                    high = c - (c - value)
+                    split[j, 2*word] = high
+                    split[j, 2*word+1] = value - high
+            partials = np.empty(128)
+            rest = np.empty((3, width))
+            for i in range(rows):
+                n = count[i]
+                for j in range(n):
+                    partials[j] = seeds[i, j]
+                total = mass[i]
+                for j in range(width):
+                    k = K[i, j]
+                    a = SPLIT * k
+                    if not math.isfinite(a):
+                        return 1
+                    kh = a - (a - k)
+                    kl = k - kh
+                    p = k * u[j, 0]
+                    n = _fsum_add(partials, n, p)
+                    if n < 0:
+                        return 1
+                    q = k * u[j, 1]
+                    rest[0, j] = _tail(kh, kl, split[j, 0], split[j, 1], p)
+                    rest[1, j] = q
+                    rest[2, j] = _tail(kh, kl, split[j, 2], split[j, 3], q)
+                    total += abs(p) + abs(rest[0, j]) + abs(q) + abs(rest[2, j])
+                # Terms are not added in _apply's order, so no order may overflow.
+                if not total < 2.**1000:
+                    return 1
+                for block in range(3):
+                    for j in range(width):
+                        n = _fsum_add(partials, n, rest[block, j])
+                        if n < 0:
+                            return 1
+                if len(out) == 0:
+                    if n > seeds.shape[1]:
+                        return 1
+                    for j in range(n):
+                        seeds[i, j] = partials[j]
+                    count[i] = n
+                    mass[i] = total
+                else:
+                    h = _fsum_round(partials, n)
+                    n = _fsum_add(partials, n, -h)
+                    if n < 0:
+                        return 1
+                    out[i, 0] = h
+                    out[i, 1] = _fsum_round(partials, n)
+            return 0
+
+        _seeded.compile((source, source, types.float64[:, ::1], types.int64[::1], types.float64[::1],
+                         types.float64[:, ::1]))
+        _seeded.disable_compile()
+        return _seeded
+
+    global _compiled_seeded_action
+    _compiled_seeded_action = L2._compile_route(_build_seeded)[0]
     return _apply
 
 
@@ -816,6 +890,7 @@ def _compile_schur_acc():
     return accumulate
 
 
+_compiled_seeded_action = None
 _compiled_action, _ACTION_ROUTE = L2._compile_route(_compile_action)
 _compiled_schur_acc, _SCHUR_ROUTE = L2._compile_route(_compile_schur_acc)
 
@@ -1744,14 +1819,31 @@ def _recover(b, xe, job, i, cancel, K, border, m, cd, d, ff, fixed):
     del HL
     np.abs(den,out=den)
     den[:10,:10] += cd*np.outer(abs(m),abs(m))
-    rows_K = K[b.inner]
     counts = getattr(job, '_action_counts', None)
+    rows_K = seeds = None
+    if (_compiled_seeded_action is not None and len(b.fixed_cols) and _action_operand(K) and
+            _compiled_errstate_ok()):
+        rows = b.inner[:, None]
+        seeds = np.empty((len(rows), 48)), np.zeros(len(rows), np.int64), np.zeros(len(rows))
+        if _compiled_seeded_action(K[rows, b.fixed_cols], full[b.fixed_cols], *seeds, np.empty((0, 2))):
+            seeds = None
+        else:
+            K_vary, inner_y = K[rows, b.vary_cols], np.empty((len(rows), 2))
     y = np.zeros_like(full)
     m_col, scalar = m[:, None], np.empty((1, 2))
     prev_bw=math.inf
     for t in range(13):
         v = centre(full)
-        y[b.inner] = action(rows_K,v,_counts=counts and counts['inner'])
+        if seeds is not None and _compiled_seeded_action(K_vary, v[b.vary_cols], *seeds, inner_y):
+            seeds = K_vary = None  # this pass and the rest go through action(), which keeps the counts
+        if seeds is None:
+            if rows_K is None:
+                rows_K = K[b.inner]
+            y[b.inner] = action(rows_K,v,_counts=counts and counts['inner'])
+        else:
+            y[b.inner] = inner_y
+            if counts is not None:
+                counts['inner']['compiled_calls'] += 1
         y[0] = anchor(y[10::6])
         mean = action(m[None,:],full[:10],_counts=counts and counts['mean'])
         scalar[0] = _scalar_term(cd, mean, job.off[i])
@@ -1765,6 +1857,7 @@ def _recover(b, xe, job, i, cancel, K, border, m, cd, d, ff, fixed):
         _check(cancel)
         dx = _local(d,ff,res[:,0])
         full[L,0],full[L,1] = dd_add(full[L,0],full[L,1],dx)
+    seeds = K_vary = None
     if not bw<=1e-30: raise Refused(('local_dd_bw',i,bw))
     if len(b.outer):
         y[b.outer] = action(K[b.outer],v,_counts=counts and counts['outer'])
