@@ -287,13 +287,19 @@ def _area(poly):
     return (total+(px*ay-py*ax))/2
 
 
-def _intersection(a, b, arena):
+def _intersection_with_area(a, b, arena):
+    """The clipped polygon and its exact area, or ((), None) when it has no positive area."""
     for line in _lines(b):
         arena.work(16+32*len(a))
         a = W._clip2(a, line, arena)
         if not a:
             break
-    return a if _area(a) > 0 else ()
+    area = _area(a)
+    return (a, area) if area > 0 else ((), None)
+
+
+def _intersection(a, b, arena):
+    return _intersection_with_area(a, b, arena)[0]
 
 
 def _subtract(poly, holes, arena):

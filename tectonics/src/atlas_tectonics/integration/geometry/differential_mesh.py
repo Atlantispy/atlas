@@ -6,7 +6,7 @@ bound; they never supply the physical material volume or erase a sliver.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from fractions import Fraction as Q
-from bisect import bisect_right
+from bisect import bisect_right, insort
 from contextlib import closing, contextmanager, nullcontext
 from itertools import pairwise, product
 from io import BytesIO
@@ -143,14 +143,15 @@ def _reservoir_thermal_boundaries(faces, cells, native_boxes, basal, budget, are
                 continue
             tangents = tuple(j for j in range(3) if j != axis)
             polygon = tuple((p[tangents[0]], p[tangents[1]]) for p in local)
-            if E._area(polygon) < 0:
-                polygon = tuple(reversed(polygon))
+            area = E._area(polygon)
+            if area < 0:
+                polygon, area = tuple(reversed(polygon)), -area    # reversing negates the shoelace sum exactly
             u, v = tangents
             rectangle = ((cell.lower_m[u], cell.lower_m[v]), (cell.upper_m[u], cell.lower_m[v]),
                          (cell.upper_m[u], cell.upper_m[v]), (cell.lower_m[u], cell.upper_m[v]))
-            overlap = E._intersection(polygon, rectangle, arena)
+            overlap, overlap_area = E._intersection_with_area(polygon, rectangle, arena)
             if overlap:
-                if E._area(overlap) != E._area(polygon):
+                if overlap_area != area:
                     raise V.VolumeError('thermal face straddles a reservoir cut; refine its conforming partition')
                 matches.append(dict(cell_id=cell.cell_id, axis=axis, end=end))
         if matches:
@@ -640,8 +641,7 @@ def _witness_grid(supports, lines, *, endpoint, integration_width, max_leaves,
                         max_width_m3=integration_width, max_leaves=max_leaves,
                         positive_witness=True,
                         _funded=(None if endpoints is None else endpoints.claim), _checkpoint=_checkpoint).record()
-                    arena.stack.enter_context(budget.reserve(4096+2*_width(measure),
-                        category='thermal-certified-volume-cache'))
+                    arena._retain(4096+2*_width(measure), category='thermal-certified-volume-cache')
                     measures[key] = measure
                 low, high = map(W._decode, (measure['lower_m3'], measure['upper_m3']))
                 if high == 0:
@@ -652,33 +652,35 @@ def _witness_grid(supports, lines, *, endpoint, integration_width, max_leaves,
                     physical = tuple(box.origin_m[i]+sum(box.basis[i][j]*local[j] for j in range(3))
                                      for i in range(3))
                     square = O._dot(physical, physical)
-                arena.stack.enter_context(budget.reserve(1024+4*sum((V._bits(v)+7)//8 for v in (*physical, *local, square)),
-                    category='thermal-certified-volume-cache'))
+                arena._retain(1024+4*sum((V._bits(v)+7)//8 for v in (*physical, *local, square)),
+                              category='thermal-certified-volume-cache')
                 items.append(((*physical, layer.top_radius_m, layer.bottom_radius_m, *local), values, box, layer,
                               local, square))
     # Geometric order: the greedy insertion below depends on the order of the points, so they are taken in a geometric
     # order (the full key: physical point, the layer's radii, the chart point), never the given order, which
     # follows a hash of names upstream.
     items.sort(key=lambda item: item[0])
+    ordered = [sorted(axis) for axis in knots]    # kept sorted: a witness adds at most three knots
     for _, values, box, layer, local, square in items:
             with V._work((*values, *box._geometry(), *layer._geometry()), budget, convert_values=False):
                 # The interpolation error is separable even for a translated,
                 # rationally rotated orthogonal chart: all cross/linear terms
                 # interpolate exactly. Insert the largest remaining error
                 # term first, and no gratuitous extra knots.
-                shared = tuple(tuple(sorted(axis)) for axis in knots)
-                errors = _radial_interpolation_errors(shared, local)
-                arena.work(32+sum(len(axis) for axis in shared))
+                errors = _radial_interpolation_errors(ordered, local)
+                arena.work(32+sum(map(len, ordered)))
                 for axis in sorted(range(3), key=lambda j: errors[j], reverse=True):
                     if square+sum(errors) < layer.top_radius_m**2:
                         break
-                    knots[axis].add(local[axis])
+                    if local[axis] not in knots[axis]:
+                        knots[axis].add(local[axis])
+                        insort(ordered[axis], local[axis])
                     arena.keep((local[axis],), 1)
                     errors[axis] = Q(0)
                     refined = True
                 if not layer.bottom_radius_m**2 < square+sum(errors) < layer.top_radius_m**2:
                     raise V.VolumeError('certified interior knot failed to produce a positive thermal cell')
-    return tuple(tuple(sorted(axis)) for axis in knots), measures, int(refined)
+    return tuple(map(tuple, ordered)), measures, int(refined)
 
 
 def _radial_interpolation_errors(lines, point):

@@ -9,7 +9,9 @@ from unittest import mock
 from atlas_shared.execution import budgets as R
 from atlas_tectonics._private.integration.geometry import mesh_saves as MS
 from atlas_tectonics._private.integration.heat import functionals_parallel as FP
+from atlas_tectonics.integration.coupling import exterior_mesh as E
 from atlas_tectonics.integration.geometry import differential_mesh as H
+from atlas_tectonics.integration.geometry import volume as V, volume_bounds as B
 from . import test_end_mesh_query_saves as END
 from . import test_pose_rounding_width as POSE
 
@@ -185,3 +187,50 @@ class CompactMeshSaves(unittest.TestCase):
             gc.collect()
             scope.close()
             gc.collect()
+
+
+class WitnessKnotsAndReservoirCuts(unittest.TestCase):
+    def test_inserted_knots_stay_ordered_and_a_repeat_adds_none(self):
+        seen = []
+        real = H._witness_grid
+
+        def twice(passing, lines, **options):
+            first = real(passing, lines, **options)
+            seen.append((lines, first[0], real(passing, first[0], **options)[0]))   # second pass: every knot is there
+            return first
+        with mock.patch.object(H, '_radial_interpolation_errors', side_effect=lambda lines, point: [Q(10)**40]*3), \
+                mock.patch.object(H, '_witness_grid', twice):
+            _build()
+        (lines, first, again), = seen
+        self.assertEqual(again, first)
+        for before, after in zip(lines, first, strict=True):
+            self.assertEqual(len(after), len(before)+1)                         # the witness adds one knot an axis
+            self.assertLess(set(before), set(after))
+            self.assertEqual(after, tuple(sorted(set(after))))
+
+    def test_a_reservoir_cut_takes_whole_faces_either_way_round(self):
+        def face(name, points, owners=('a',)):
+            return dict(face_id=name, owners=list(owners), vertices_m=[
+                [[format(Q(c).numerator, 'x'), format(Q(c).denominator, 'x')] for c in p] for p in points])
+        budget = R.WorkBudget(64 << 20, max_predicate_work_units=1 << 30)
+        native = V.CartesianCell((0, 0, 0), (2, 2, 2), budget=budget)
+        basal = dict(excluded_cells=[V.CartesianCell((0, 0, -1), (1, 1, 0), budget=budget).record()])
+        square = [(1, 0, -1), (1, 1, -1), (1, 1, 0), (1, 0, 0)]                   # the carved box's exposed x = 1 side
+        faces = [face('anticlockwise', square), face('clockwise', square[::-1]),
+                 face('half', [(1, 0, -1), (1, Q(1, 2), -1), (1, Q(1, 2), 0), (1, 0, 0)]),
+                 face('interior', square, ('a', 'b')),
+                 face('beside', [(1, 1, -1), (1, 2, -1), (1, 2, 0), (1, 1, 0)])]
+        with B._Arena(budget) as arena:
+            self.assertEqual(H._reservoir_thermal_boundaries(faces, None, (native,), basal, budget, arena),
+                             ['anticlockwise', 'clockwise', 'half'])
+            straddling = [face('straddling', [(1, 0, -1), (1, 2, -1), (1, 2, 0), (1, 0, 0)])]
+            with self.assertRaisesRegex(V.VolumeError, 'straddles a reservoir cut'):
+                H._reservoir_thermal_boundaries(straddling, None, (native,), basal, budget, arena)
+            a, b = ((0, 0), (2, 0), (2, 2), (0, 2)), ((1, 1), (3, 1), (3, 3), (1, 3))
+            shared, area = E._intersection_with_area(a, b, arena)
+            self.assertEqual((shared, area), (E._intersection(a, b, arena), 1))
+            self.assertEqual(area, E._area(shared))
+            apart = tuple((x+2, y) for x, y in a)                                # touching along an edge: no area
+            self.assertEqual(E._intersection_with_area(a, apart, arena), ((), None))
+            self.assertEqual(E._intersection(a, apart, arena), ())
+        self.assertEqual(budget.reserved_bytes, 0)
