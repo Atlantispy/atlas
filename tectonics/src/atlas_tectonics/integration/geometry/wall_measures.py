@@ -507,9 +507,14 @@ def _radial_planes(face, bounds, layer, inner):
     return _radial_planes_pair(face, bounds, layer, _inner=inner)
 
 
+def _wall_velocities(face, omega):
+    # Exact cyclic product: n · (omega × p) = (n × omega) · p.
+    return _line(face, O._cross(face[3], omega))
+
+
 def _wall_leaf(layer, cone_normals, face, bounds, omega, t0, t1, level, arena, prior=()):
     original = _rectangle(bounds)
-    velocities = tuple(O._dot(face[3], O._cross(omega, direction)) for direction in (face[1], face[2], face[0]))
+    velocities = _wall_velocities(face, omega)
     globals_ = tuple(_point(face, p) for p in original)
     absolute = sum(max(abs(p[j]) for p in globals_) for j in range(3))
     normals = tuple(tuple(_pose_vector(n, omega, t0, t1, level, arena, prior)
@@ -605,7 +610,7 @@ def enclose_rotating_wall(layer, cones, cell, axis, end, *, angular_velocity_rad
 
 def _whole_face(cell, axis, end, omega, dt):
     face = _face(cell, axis, end)
-    normal = tuple(O._dot(face[3], O._cross(omega, p)) for p in (face[1], face[2], face[0]))
+    normal = _wall_velocities(face, omega)
     polygon = _rectangle(face[4])
     values = tuple(normal[0]*p[0]+normal[1]*p[1]+normal[2] for p in polygon)
     return tuple(_integral(_clip2(polygon, tuple(sign*v for v in normal)), tuple(sign*v for v in normal))*dt

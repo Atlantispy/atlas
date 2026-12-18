@@ -2132,8 +2132,8 @@ def integrate(record, component, layer, face, omega, polynomials, widths, durati
     from . import differential_geometry as G
     from . import wall_measures as W
     signs = dict(component['constraints'])
-    velocity = None if moments_only else tuple(O._dot(face[3], O._cross(omega, p)) for p in (face[1], face[2], face[0]))
     velocity_normal = None if moments_only else O._cross(face[3], omega)
+    velocity = None if moments_only else W._line(face, velocity_normal)
     proof_record = {'constraints': {name: record['constraints'][name] for name in signs}}
     for sign in (() if moments_only else (-1, 1)):
         name = 'velocity-sign:'+str(sign)

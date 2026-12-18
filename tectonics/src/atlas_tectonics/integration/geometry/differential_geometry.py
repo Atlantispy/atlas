@@ -1562,7 +1562,7 @@ def _wall_leaf(layer, face, bounds, omega, rays, fans, cones, polynomials, a, b,
                     polygons.append(poly)
         shapes.append(polygons)
     duration = b-a if integration_weight is None else integration_weight
-    linear = tuple(O._dot(face[3], O._cross(omega, direction)) for direction in (face[1], face[2], face[0]))
+    linear = W._wall_velocities(face, omega)
     result = []
     for sign in (-1, 1):
         velocity = tuple(sign*v for v in linear)
@@ -4871,8 +4871,7 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
             with V._work((*omega, *(q for point in face[:4] for q in point)), arena.resource,
                          convert_values=False):
                 if normal is None:
-                    velocity = tuple(O._dot(face[3], O._cross(omega, p))
-                                     for p in (face[1], face[2], face[0]))
+                    velocity = W._wall_velocities(face, omega)
                 zero_flux = not polynomials and not (any(velocity) if normal is None else normal)
             zero_wall = None
             wall_cache = [None]

@@ -409,7 +409,7 @@
     {
       "id": "atlas.geometry.shell-enclosures",
       "module": "tectonics/tests/integration/geometry/test_enclosure_known_answers.py",
-      "entry_point": "measurements and KnownAnswers",
+      "entry_point": "measurements and KnownAnswers including test_wall_velocity_coefficients",
       "purpose": "Compare grouped volumes, certified zeros, signed wall and moving interface sweeps and separate inner and outer facet errors with analytic shell and box results.",
       "process": "Offline geometry comparison",
       "owner": "Atlas tectonics",
@@ -419,7 +419,7 @@
       "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123","tectonics/docs/how-it-works/06-physical-integration.md"],
       "execution": {"stages":["offline comparison","unit tests"],"trigger":"Module invocation for all cases, unittest for small controls","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"Python module and unittest"},
       "on_failure": "Exit 1 for unresolved or missed containment, classification, closure or width. Fail affected unit controls.",
-      "affected_by": ["Support identity, pose and sign conventions, wall and interface integration, physical and facet volume bounds, reference arithmetic"],
+      "affected_by": ["Support identity, pose and sign conventions, wall velocity coefficients, wall and interface integration, physical and facet volume bounds, reference arithmetic"],
       "evidence": ["tectonics/tests/integration/geometry/test_enclosure_known_answers.py","tectonics/docs/how-it-works/06-physical-integration.md"]
     },
     {

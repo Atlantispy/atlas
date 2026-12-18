@@ -423,6 +423,16 @@ class OffsetWall(unittest.TestCase):
 
 
 class KnownAnswers(unittest.TestCase):
+    def test_wall_velocity_coefficients(self):
+        from atlas_tectonics.integration.geometry import volume_overlap as O
+
+        cell = V.CartesianCell((0, 0, 0), (2, 3, 4), (1, -2, 3), budget=WorkBudget(1 << 20))
+        for end in (0, 1):
+            face = W._face(cell, 0, end)
+            for omega in ((Q(1, 3), Q(-2, 5), Q(3, 7)), (0, 0, 0)):
+                expected = tuple(O._dot(face[3], O._cross(omega, face[j])) for j in (1, 2, 0))
+                self.assertEqual(W._wall_velocities(face, omega), expected)
+
     def test_signed_wall_and_moving_edge(self):
         budget = WorkBudget(256 << 20)
         for case in ('box', 'component', 'reverse', 'interface'):
