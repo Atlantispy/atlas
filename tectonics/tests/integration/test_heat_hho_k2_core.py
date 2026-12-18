@@ -520,6 +520,55 @@ class DirectHeat(unittest.TestCase):
                             self.assertLessEqual(result.schur_back, core.TOL)
         self.assertEqual(budget.reserved_bytes, entry)
 
+    def test_stored_krylov_windows_and_unwind(self):
+        from atlas_shared.execution import temp_arrays
+
+        _, geo, cap, _, budget = uniform._fixture(2, Q(1, 4))
+        old = np.arange(len(cap), dtype=float)
+        files = []
+        temporary = temp_arrays.TemporaryFile
+
+        def opened():
+            files.append(temporary())
+            return files[-1]
+
+        with (core.assemble(geo, 1., budget=budget) as a,
+              core.prepare(a, cap, DT, {}, coarse_policy=dict(force_l2=True)) as p):
+            entry = budget.reserved_bytes
+            with core.solve(p, old, np.zeros_like(old), {}) as reference:
+                flux, temperature = reference.F.copy(), reference.linear_T.copy()
+            n = p.top.n
+            self.assertGreater(n, 1)
+            with (patch.object(core, '_Z_THRESHOLD', 1), patch.object(core, '_Z_WINDOW', 8*(n-1)),
+                  patch.object(temp_arrays, 'TemporaryFile', opened)):
+                with core.solve(p, old, np.zeros_like(old), {}) as actual:
+                    np.testing.assert_allclose(actual.F, flux, rtol=1e-12, atol=1e-14)
+                    np.testing.assert_allclose(actual.linear_T, temperature, rtol=1e-12, atol=1e-14)
+                self.assertTrue(files and all(f.closed for f in files))
+                self.assertEqual(budget.reserved_bytes, entry)
+
+                replay = core._ZStore.copy_into
+
+                def stop(store, start, dest):
+                    store.cancel = lambda: True
+                    replay(store, start, dest)
+
+                def refused(error, cancel=None):
+                    files.clear()
+                    before = budget.reserved_bytes
+                    with self.assertRaises(error) as caught:
+                        core._solve_schur(p, np.ones(n), cancel)
+                    _drop_preserved_workspaces(caught.exception)
+                    self.assertTrue(files and all(f.closed for f in files))
+                    self.assertEqual(budget.reserved_bytes, before)
+
+                refused(CancelledError, lambda: True)
+                with patch.object(core._ZStore, 'copy_into', stop):
+                    refused(CancelledError)
+                with budget.reserve(budget.available_bytes-8*81*n):
+                    refused(MemoryLimitError)
+            self.assertEqual(budget.reserved_bytes, entry)
+
     def test_panel_target_identity(self):
         H = core.closure
         g = H.g

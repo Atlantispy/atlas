@@ -140,6 +140,26 @@ class MultigridOperatorTests(unittest.TestCase):
         # Viscosity varies by about e^8 inside and between bricks.
         self.assertLess(len(iterations), 60)
 
+    def test_stored_krylov_restart_and_partial_cycle(self):
+        from contextlib import ExitStack
+        from atlas_shared.execution.temp_arrays import BoundedMappedArray
+
+        n = 139
+        diagonal = np.linspace(1., 5., n)
+        args = (diagonal.__mul__, lambda v: v, np.ones(n), 1e-14, 3, 0, 8)
+        expected = multigrid3d.fgmres_dr(*args)
+        with ExitStack() as stack, mock.patch.object(multigrid3d, '_Z_CHUNK', 64):
+            store = BoundedMappedArray(stack, (3*n,))
+            with mock.patch.object(store, 'write_slice', wraps=store.write_slice) as writes:
+                actual = multigrid3d.fgmres_dr(*args, z_store=store)
+            self.assertEqual([call.args[0] for call in writes.call_args_list], [0, n, 2*n]*2+[0, n])
+            self.assertEqual(actual[1:], (False, 8))
+            assert_allclose(actual[0], expected[0], rtol=1e-12, atol=1e-14)
+            for restart, keep, basis in ((3, 1, store), (0, 0, store), (3, 0, np.empty((3, n))),
+                                         (3, 0, np.empty(3*n, dtype=np.float32))):
+                with self.assertRaises(ValueError):
+                    multigrid3d.fgmres_dr(*args[:2], np.zeros(n), 1e-14, restart, keep, 8, z_store=basis)
+
     def test_flexible_gmres_with_deflation_meets_the_true_residual(self):
         rng = np.random.default_rng(2)
         n = 400

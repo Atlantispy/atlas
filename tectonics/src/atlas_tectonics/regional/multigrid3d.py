@@ -705,7 +705,23 @@ class MultigridStokes:
                          SETTINGS['restart'], SETTINGS['deflation'], maxiter, callback, accept)
 
 
-def fgmres_dr(apply, precondition, b, rtol, restart, deflation, maxiter, callback=None, accept=None):
+_Z_CHUNK = 131072  # Keep full replay strips a positive multiple of 64 for BLAS alignment.
+
+
+def _add_stored(x, store, y, j, n, strip):
+    """Replay the active rows of Z in strips for x += Z[:j].T @ y."""
+    if not j:
+        return
+    for a in range(0, n, _Z_CHUNK):
+        m = min(_Z_CHUNK, n-a)
+        block = strip[:j*m].reshape(j, m)
+        for k in range(j):
+            store.copy_into(k*n+a, block[k])
+        x[a:a+m] += block.T @ y
+
+
+def fgmres_dr(apply, precondition, b, rtol, restart, deflation, maxiter,
+              callback=None, accept=None, z_store=None):
     """Flexible GMRES with deflated restarting; returns (x, converged, iterations).
 
     Right preconditioning keeps ``A Z_j = V_{j+1} Hbar_j`` (Saad 1993), so a
@@ -725,8 +741,18 @@ def fgmres_dr(apply, precondition, b, rtol, restart, deflation, maxiter, callbac
     iteration ceiling) true only if the recomputed true residual is at most
     ``accept ||b||_2`` (default ``rtol``). ``b`` is scaled internally, so no
     norm under- or overflows.
+
+    With positive restart and no deflation, z_store may supply flat float64
+    storage of restart*n elements via write_slice and copy_into. In that mode
+    precondition must return a full (n,) float64 vector. Both operators must
+    preserve their inputs and apply must produce independent writable output.
     """
     n = b.size
+    if z_store is not None:
+        if restart < 1 or deflation:
+            raise ValueError('a stored basis needs restart >= 1 and deflation == 0')
+        if z_store.shape != (restart*n,) or z_store.dtype != np.float64:
+            raise ValueError('stored basis shape or dtype')
     x = np.zeros(n)
     size = float(np.max(np.abs(b))) if n else 0.
     if size == 0.:
@@ -735,7 +761,9 @@ def fgmres_dr(apply, precondition, b, rtol, restart, deflation, maxiter, callbac
     bnorm = float(np.linalg.norm(b))
     target = rtol*bnorm
     acceptable = (rtol if accept is None else max(rtol, accept))*bnorm
-    V = np.empty((restart+1, n)); Z = np.empty((restart, n))
+    V = np.empty((restart+1, n))
+    Z = np.empty((restart, n)) if z_store is None else None
+    strip = None if z_store is None else np.empty(restart*min(_Z_CHUNK, n))
     H = np.zeros((restart+1, restart)); c = np.zeros(restart+1)
     total, start = 0, 0
     r = b.copy()
@@ -755,8 +783,14 @@ def fgmres_dr(apply, precondition, b, rtol, restart, deflation, maxiter, callbac
         breakdown = claimed = False
         estimate = np.inf
         while j < restart and total < maxiter:
-            Z[j] = precondition(V[j])
-            w = apply(Z[j])
+            if Z is None:
+                z = np.asarray(precondition(V[j]), dtype=np.float64)
+                z_store.write_slice(j*n, z)
+                w = apply(z)
+                del z
+            else:
+                Z[j] = precondition(V[j])
+                w = apply(Z[j])
             h = V[:j+1]@w
             w -= V[:j+1].T@h
             correction = V[:j+1]@w                                     # classical Gram-Schmidt, twice
@@ -778,7 +812,10 @@ def fgmres_dr(apply, precondition, b, rtol, restart, deflation, maxiter, callbac
                 claimed = estimate <= inner
                 break
         y = lstsq(H[:j+1, :j], c[:j+1], check_finite=False)[0]
-        x += Z[:j].T@y
+        if Z is None:
+            _add_stored(x, z_store, y, j, n, strip)
+        else:
+            x += Z[:j].T@y
         r = b-apply(x)
         beta = float(np.linalg.norm(r))
         if beta <= target:

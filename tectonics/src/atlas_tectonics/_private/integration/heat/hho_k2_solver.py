@@ -1469,6 +1469,21 @@ def _rhs(p, job, cancel):
     return rhs, loads
 
 
+_KRYLOV_RESTART = 40
+_Z_THRESHOLD = None
+_Z_WINDOW = 64 << 20
+
+
+class _ZStore(BoundedMappedArray):
+    """Poll cancellation on each row of a replay strip."""
+
+    cancel = None
+
+    def copy_into(self, start, dest):
+        _check(self.cancel)
+        super().copy_into(start, dest)
+
+
 def _solve_schur(p,rhs,cancel):
     if not np.any(rhs):
         return np.zeros_like(rhs),0.
@@ -1487,14 +1502,25 @@ def _solve_schur(p,rhs,cancel):
             work += 8*(4*h.total+4*nc)
         if isinstance(p.S,_WindowedCSC):
             work += 8*p.S.step
-        with _workspace(p.assembly.budget,8*81*len(rhs),'heat-hho-krylov-basis'):
-            with _workspace(p.assembly.budget,work+mode_bytes,'heat-hho-krylov'):
-                return _krylov(p,rhs,cancel,flexible=True)
+        from atlas_tectonics.regional import multigrid3d
+        budget = p.assembly.budget
+        n, r = len(rhs), _KRYLOV_RESTART
+        on_disk = 8*r*n > effective_threshold(budget, threshold_bytes=_Z_THRESHOLD)
+        width = min(multigrid3d._Z_CHUNK, n) if on_disk else n
+        basis = 8*((r+1)*n + r*width)
+        with _workspace(budget, basis, 'heat-hho-krylov-basis') as stack:
+            store = None
+            if on_disk:
+                store = _ZStore(stack, (r*n,), budget=budget, category='heat-hho-krylov-basis',
+                                window_bytes=_Z_WINDOW, threshold_bytes=1)
+                store.cancel = cancel
+            with _workspace(budget, work+mode_bytes, 'heat-hho-krylov'):
+                return _krylov(p,rhs,cancel,flexible=True,z_store=store)
     with _workspace(p.assembly.budget,8*(41+40)*len(rhs)+1048576+extra+mode_bytes,'heat-hho-krylov'):
         return _krylov(p,rhs,cancel)
 
 
-def _krylov(p,rhs,cancel,flexible=False):
+def _krylov(p,rhs,cancel,flexible=False,z_store=None):
     S,d,h = p.S,p.d,p.factors
     iterations = 0
 
@@ -1573,8 +1599,8 @@ def _krylov(p,rhs,cancel,flexible=False):
         if not scale or not math.isfinite(scale):
             raise Refused('invalid scaled RHS')
         if flexible:
-            dx,info,_ = fgmres_dr(apply,precondition,b,rtol=1.e-8,restart=40,deflation=0,
-                                  maxiter=300-iterations,callback=count)
+            dx,info,_ = fgmres_dr(apply,precondition,b,rtol=1.e-8,restart=_KRYLOV_RESTART,deflation=0,
+                                  maxiter=300-iterations,callback=count,z_store=z_store)
             x += d*dx
         else:
             y,info = gmres(operator,b/scale,restart=40,maxiter=300-iterations,rtol=1.e-8,atol=0.,
