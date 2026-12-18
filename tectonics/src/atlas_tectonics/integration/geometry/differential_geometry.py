@@ -38,7 +38,7 @@ from atlas_tectonics._exact_runtime import selected as _exact_backend
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
 from atlas_tectonics._private.integration.geometry import live_finite_patch as LIVE_FINITE
 from itertools import chain, pairwise, product
-from contextlib import ExitStack, closing, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 
 import numpy as np
 
@@ -168,6 +168,19 @@ def _effort_hash(record, listed, encoded, budget=None):
     return _record_hash(filtered)
 
 
+_WORKER_MEASURE = threading.local()
+
+
+@contextmanager
+def _defer_worker_measure_id():
+    """A worker returns a measure's bytes only: leave its id to whoever adopts them (_effort_id makes it on demand)."""
+    before, _WORKER_MEASURE.on = getattr(_WORKER_MEASURE, 'on', False), True
+    try:
+        yield
+    finally:
+        _WORKER_MEASURE.on = before
+
+
 def _issue(cls, record, budget, endpoint=None, *, _encoded=None, _supports=None):
     encoded = canonical_json(record) if _encoded is None else _encoded
     # The issued object retains ONE immutable byte buffer, not four decoded
@@ -182,7 +195,7 @@ def _issue(cls, record, budget, endpoint=None, *, _encoded=None, _supports=None)
         object.__setattr__(result, '_json', encoded)
         object.__setattr__(result, '_resource', budget)
         effort = getattr(cls, '_EFFORT', None)
-        if effort is not None:
+        if effort is not None and not (cls is DifferentialMeasure and getattr(_WORKER_MEASURE, 'on', False)):
             object.__setattr__(result, effort[0], _effort_hash(record, effort[1], encoded, budget))
         if cls is DifferentialMeasure and type(record.get('work_units')) is int and type(record.get('met')) is bool:
             object.__setattr__(result, '_work_units', record['work_units'])

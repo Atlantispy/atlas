@@ -433,6 +433,30 @@ class KnownAnswers(unittest.TestCase):
                 expected = tuple(O._dot(face[3], O._cross(omega, face[j])) for j in (1, 2, 0))
                 self.assertEqual(W._wall_velocities(face, omega), expected)
 
+    def test_worker_measure_leaves_its_id_to_the_adopter(self):
+        from unittest.mock import patch
+
+        budget = WorkBudget(64 << 20)
+        supports, keys = _shell((-10, 0, 10), (10, 0, 3), [(3, 4, 0), (-4, 3, 0)], budget)
+        support, key = supports[0], next(iter(keys))
+
+        def measure():
+            return D.component_volume_bounds(support, key, endpoint='start', max_width_m3=Q(10**6),
+                                             max_leaves=256, positive_witness=True, budget=budget)
+        hashes = []
+        real = D._effort_hash
+        with patch.object(D, '_effort_hash', lambda *args: hashes.append(1) or real(*args)):
+            serial = measure()
+            self.assertEqual((len(hashes), hasattr(serial, '_measure_id')), (1, True))
+            with D._defer_worker_measure_id():
+                worker = measure()
+            self.assertEqual((len(hashes), hasattr(worker, '_measure_id')), (1, False))
+            self.assertEqual(worker._json, serial._json)
+            self.assertEqual((worker.measure_id, len(hashes)), (serial.measure_id, 2))     # made once, on demand
+            with self.assertRaises(ZeroDivisionError), D._defer_worker_measure_id():
+                1/0
+            self.assertTrue(hasattr(measure(), '_measure_id'))
+
     def test_signed_wall_and_moving_edge(self):
         budget = WorkBudget(256 << 20)
         for case in ('box', 'component', 'reverse', 'interface'):

@@ -355,7 +355,8 @@ def worker_main(directory):
     with ExecutionContext('reference') as context:
         def run(actual_budget):
             begun = time.perf_counter()
-            result = _call(supports[0], other, request, actual_budget)
+            with G._defer_worker_measure_id():
+                result = _call(supports[0], other, request, actual_budget)
             body.append(time.perf_counter()-begun)
             return result._json
         receipt = _worker_complete(binding, context=context,
@@ -481,7 +482,8 @@ def _complete(directory, binding_bytes, requests, inputs, context, observed, *, 
                         observed['support'] = observed.get('support', 0.0)+time.perf_counter()-begun
                 begun = time.perf_counter()
                 try:
-                    raw = _call(held[2], held[3], request, held[1])._json
+                    with G._defer_worker_measure_id():
+                        raw = _call(held[2], held[3], request, held[1])._json
                 except ValueError:
                     spent = time.perf_counter()-begun
                     if not wall and batch_seconds is not None:
