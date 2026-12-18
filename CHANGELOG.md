@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev397 - 2026-12-18
+
+### Tectonics
+
+- A component volume query splits a cell's longest side, and first cuts
+  each cell back to the part its outer polyhedron still occupies. Issued
+  volume bounds can differ within their requested width.
+
 ## 0.1.0.dev396 - 2026-12-18
 
 ### Tectonics

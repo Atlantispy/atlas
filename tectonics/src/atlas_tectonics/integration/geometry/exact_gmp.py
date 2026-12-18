@@ -919,6 +919,18 @@ def _barycentre_admitted(poly, arena):
         return _barycentre(poly)
 
 
+def _tight_local_bounds(poly, cell, arena):
+    """integration_volume_bounds._tight_local_bounds on native points; the same ends, work and reservations."""
+    points = poly.points
+    arena.work(8+8*len(points))
+    with _work(poly.bits+sum(map(V._bits, cell._geometry())), 3*len(points)+18, arena.resource):
+        tight = V._tight_box(points, cell, tuple(map(_native, cell.origin_m)),
+                             tuple(tuple(map(_native, row)) for row in cell.basis))
+        if tight:
+            arena.keep((*tight[0], *tight[1]), 8)
+        return tight
+
+
 def _all_side(plane, points, resource, poly, desired):
     decision = _filtered_relation(plane, points, resource, desired, poly)
     if decision is not None:

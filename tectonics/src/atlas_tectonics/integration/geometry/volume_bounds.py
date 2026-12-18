@@ -347,6 +347,17 @@ def _barycentre_admitted(poly, arena):
         return _barycentre(poly)
 
 
+def _tight_local_bounds(poly, cell, arena):
+    """V._tight_box of a clipped polyhedron; the ends are kept on the caller's arena."""
+    points = _points(poly)
+    arena.work(8+8*len(points))
+    with _arithmetic((*(v for point in points for v in point), *cell._geometry()), arena.resource):
+        tight = V._tight_box(points, cell, cell.origin_m, cell.basis)
+        if tight:
+            arena.keep((*tight[0], *tight[1]), 8)
+        return tight
+
+
 def _all_beyond(plane, points):
     return all(O._dot(plane[:3], x) >= plane[3] for x in points)
 

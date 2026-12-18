@@ -6622,7 +6622,7 @@ def _component_zero_proofs(cell, literals, constraints, time, level, arena, deta
 
 def _component_volume_leaf(layer, cell, literals, constraints, time, level, arena, *, witness_point=False,
                            detail=None, _clip_arena=None, _posed=None, _mask=0, _radial=None, _cone_query=None,
-                           _loose_witness=False, _bounds_memo=None, _layer_squares=None):
+                           _loose_witness=False, _bounds_memo=None, _layer_squares=None, _tight_out=None):
     clipping = arena if _clip_arena is None else _clip_arena
     minimum, maximum = cell._radial_bounds() if _radial is None else _radial
     lower2 = _layer_square(layer, 0, arena, _layer_squares)
@@ -6753,6 +6753,9 @@ def _component_volume_leaf(layer, cell, literals, constraints, time, level, aren
             if witness_point:
                 point = K._barycentre_admitted(bottom_surrogate_candidate, clipping)
             values[0] = stronger
+    if _tight_out is not None and values[0] != values[1] and poly is not box:
+        # The loop ends on the outer polyhedron, which holds all of the true component in this cell.
+        _tight_out[0] = K._tight_local_bounds(poly, cell, clipping)
     return (tuple(values), point) if witness_point else tuple(values)
 
 
@@ -6789,7 +6792,8 @@ def _padded_box_contained(cell, normal, error, offset, sign, arena):
 
 def _component_volume_certificate(layer, cell, literals, constraints, time, level, arena, *,
                                   detail=None, _clip_arena=None, mask=0, _cone_query=None,
-                                  _loose_witness=False, _radial=None, _bounds_memo=None, _layer_squares=None):
+                                  _loose_witness=False, _radial=None, _bounds_memo=None, _layer_squares=None,
+                                  _tight_out=None):
     """Volume enclosure, explicit point, inherited mask and independent witness.
 
     Bits prove whole-box containment in the TRUE angular halfspace. Descendant
@@ -6802,7 +6806,7 @@ def _component_volume_certificate(layer, cell, literals, constraints, time, leve
         bounds, point = _component_volume_leaf(layer, cell, literals, constraints, time, level,
             arena, witness_point=True, detail=detail, _clip_arena=clipping,
             _cone_query=_cone_query, _loose_witness=_loose_witness, _radial=_radial,
-            _bounds_memo=_bounds_memo, _layer_squares=_layer_squares)
+            _bounds_memo=_bounds_memo, _layer_squares=_layer_squares, _tight_out=_tight_out)
         return bounds, point, mask, bounds[0]
     radial_bounds = cell._radial_bounds() if _radial is None else _radial
     minimum, maximum = radial_bounds
@@ -6862,7 +6866,7 @@ def _component_volume_certificate(layer, cell, literals, constraints, time, leve
                 witness = old[0]
             return bounds, point, mask, witness
     bounds, point = _component_volume_leaf(layer, cell, literals, constraints, time, level,
-        arena, witness_point=True, _clip_arena=clipping, _posed=posed, _mask=mask, _radial=radial_bounds, _cone_query=_cone_query, _loose_witness=_loose_witness, _layer_squares=pair_squares)
+        arena, witness_point=True, _clip_arena=clipping, _posed=posed, _mask=mask, _radial=radial_bounds, _cone_query=_cone_query, _loose_witness=_loose_witness, _layer_squares=pair_squares, _tight_out=_tight_out)
     return bounds, point, mask, bounds[0]
 
 
@@ -7317,14 +7321,15 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
                    W._quantum(relative_error*pair[1], max_leaves))
         return _volume_outward(pair, min(quantum, fine))
     layer_squares = [None, None]
-    def measure_leaf(current_cell, level, arena, detail=None, mask=0):
+    def measure_leaf(current_cell, level, arena, detail=None, mask=0, shrink=True):
+        tight = [None] if shrink else None
         try:
             storage.workspace('cell', (*current_cell._geometry(), level, 2*max_leaves), 12)
             with B._ChildArena(arena) as scratch:
                 answer = _component_volume_certificate(layer, current_cell, component['constraints'],
                     record['constraints'], time, level, arena, detail=detail,
                     _clip_arena=scratch, mask=mask, _cone_query=arena._component_ray_cache, _loose_witness=loose_witness,
-                    _layer_squares=layer_squares)
+                    _layer_squares=layer_squares, _tight_out=tight)
                 bounds, at, mask, witness_volume = answer
                 packed = outward(bounds)
                 # The leaf frame/polygons have returned. Admit every exact
@@ -7333,7 +7338,14 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
                 # level and 2*max_leaves bound its depth/serial bit widths.
                 storage.workspace('answer', (*bounds, *packed, packed[0]-packed[1], mask,
                                              witness_volume, *(at or ())), 8)
-                return answer, packed
+                tight = tight and tight[0]
+                if tight:
+                    # The tighter box takes a local cell slot before the scratch that holds its ends goes.
+                    storage.workspace('cell', (*tight[0], *tight[1], *current_cell._geometry()[6:],
+                                               level, 2*max_leaves), 12)
+            if tight:
+                tight = V.CartesianCell(*tight, current_cell.origin_m, current_cell.basis, budget=budget)
+            return answer, packed, tight
         except Exception as error:
             # No result is issued. Retain bounded original operands so resource
             # failures can be replayed without rebuilding the accepted parent.
@@ -7385,7 +7397,7 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
                     arena.lease.add(delta, category='component-volume-aggregate')
                 aggregate_peak = size
         detail = {}
-        (exact, witness_at, mask, root_witness), (low, high) = measure_leaf(cell, 0, arena, detail)
+        (exact, witness_at, mask, root_witness), (low, high), root = measure_leaf(cell, 0, arena, detail)
         leaves, poses = 1, [0]
         if positive_witness and not exact[0] and exact[1]:
             # Neither empty nor given a positive inner subset: undecided by
@@ -7404,7 +7416,8 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
             for finer in (16, 32):
                 if leaves >= max_leaves or not exact[1] or exact[0] or not detail['angular_inner_empty']:
                     break
-                again, at, mask, again_witness = measure_leaf(cell, finer, arena, detail, mask)[0]
+                again, at, mask, again_witness = measure_leaf(cell, finer, arena, detail, mask, False)[0]
+                root = None  # one pose's box is not shared by the others: the children shrink instead
                 leaves += 1; poses.append(finer)
                 if again_witness > root_witness:
                     witness_at = at
@@ -7421,7 +7434,8 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
         while (not serial or queue) and (high-low > width or positive_witness and not witness and high > 0 or
                 relative_error is not None and high > 0 and (not low or high-low > relative_error*low)) and leaves < max_leaves:
             if not serial:
-                storage.push(queue, (low-high, 0, cell, 0, low, high, mask))
+                storage.push(queue, (low-high, 0, root or cell, 0, low, high, mask))
+                root = None
             if leaves == 16 and positive_witness and relative_error is None and not witness and not low and high:
                 try:
                     proved = (_wp20_corotating_zero(component['constraints'], record['constraints'], arena) is not None or
@@ -7439,7 +7453,7 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
                 _GEOMETRY_PROGRESS.step(leaves, len(queue), low, high, witness, width, positive_witness)
             _, _, parent, depth, lo, hi, mask = storage.pop(queue)
             try:
-                k = depth % 3  # D1: item 11 off (r7 cyclic axis)
+                k = _component_longest_side(parent, arena)
             except Exception as error:
                 # Retain the original owner even when only this traceback is
                 # kept after RoutingArena has detached its exception owner.
@@ -7462,7 +7476,7 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
                 aa, bb = list(parent.lower_m), list(parent.upper_m)
                 (aa if upper else bb)[k] = middle
                 child = V.CartesianCell(tuple(aa), tuple(bb), parent.origin_m, parent.basis, budget=budget)
-                (exact, candidate_at, child_mask, candidate_witness), (a, b) = measure_leaf(
+                (exact, candidate_at, child_mask, candidate_witness), (a, b), tight = measure_leaf(
                     child, depth+1+offset, arena, mask=mask)
                 if positive_witness and candidate_witness > witness:
                     witness_at = candidate_at
@@ -7471,7 +7485,7 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
                 witness = max(witness, candidate_witness) if positive_witness else witness
                 serial += 1
                 if a != b:
-                    storage.push(queue, (a-b, serial, child, depth+1, a, b, child_mask))
+                    storage.push(queue, (a-b, serial, tight or child, depth+1, a, b, child_mask))
                 values.append((a, b))
             low += sum(v[0] for v in values)-lo
             high += sum(v[1] for v in values)-hi

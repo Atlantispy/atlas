@@ -369,6 +369,33 @@ class RadialLayer:
         return _identity(self.record())
 
 
+def _tight_box(points, cell, origin, basis):
+    """Ends of the cell cut back to the points, on a grid of 1/64 to 1/32 of each side, or None.
+
+    The points and the frame arrive in one exact type; the ends leave as Fractions. An end only
+    moves outward from the points, so whatever the old cell and the points' hull share is kept.
+    None unless some side falls to three quarters: a smaller trim does not pay for a new cell.
+    """
+    lower, upper, worth = [], [], False
+    for j, (lo, hi) in enumerate(zip(cell.lower_m, cell.upper_m, strict=True)):
+        column = basis[0][j], basis[1][j], basis[2][j]
+        local = [p[0]*column[0]+p[1]*column[1]+p[2]*column[2] for p in points]
+        shift = origin[0]*column[0]+origin[1]*column[1]+origin[2]*column[2]
+        span = hi-lo
+        power = span.numerator.bit_length()-span.denominator.bit_length()
+        power -= 5+(span < Fraction(2)**power)
+        ends = []
+        for value, sign in ((min(local)-shift, 1), (shift-max(local), -1)):
+            n, d = int(value.numerator), int(value.denominator)
+            n = n//(d << power) if power >= 0 else (n << -power)//d
+            ends.append(sign*(Fraction(n << power) if power >= 0 else Fraction(n, 1 << -power)))
+        a, b = max(lo, ends[0]), min(hi, ends[1])
+        worth = worth or 4*(b-a) <= 3*span
+        lower.append(a)
+        upper.append(b)
+    return (tuple(lower), tuple(upper)) if worth else None
+
+
 @dataclass(frozen=True, slots=True)
 class CartesianCell:
     """A physical box under an exact rational affine isometry.

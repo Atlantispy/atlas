@@ -115,9 +115,15 @@ def _sweep(case, width, leaves, budget):
                   (result['inward'], result['outward'])), **signs)
 
 
-def _shell(lines, radii, normals, budget, *, spin=0):
+def _shell(lines, radii, normals, budget, *, spin=0, snapshot=False):
     layer = V.RadialLayer(*radii, budget=budget)
     constraints = {str(i): _plane(normal, spin) for i, normal in enumerate(normals)}
+    if snapshot:
+        # The same turned planes, met at the start of a later interval.
+        constraints = {name: dict(kind='snapshot-rotated', constraint=plane, snapshot_offset_s=V._encoded(1),
+                                  angular_velocity_rad_s=D._store_vec((0, 0, spin)))
+                       for name, plane in constraints.items()}
+        spin = 0
     groups = list(product((-1, 1), repeat=len(normals)))
     supports, keys = [], {}
     for index in product(range(len(lines)-1), repeat=3):
@@ -175,19 +181,19 @@ def _summarise(keys, rows, unit, width):
                 classified=zero+positive == len(keys))
 
 
-def _quarters(spin, width, budget):
-    supports, keys = _shell((-10, 0, 10), (10, 0, 3), [(3, 4, 0), (-4, 3, 0)], budget, spin=spin)
+def _quarters(spin, width, budget, snapshot=False, exact=False):
+    supports, keys = _shell((-10, 0, 10), (10, 0, 3), [(3, 4, 0), (-4, 3, 0)], budget, spin=spin, snapshot=snapshot)
     rows = {}
     leaves = 0
     met = True
     for support, key in zip(supports, keys, strict=True):
-        r = D.component_volume_bounds(support, key, endpoint='end' if spin else 'start',
+        r = D.component_volume_bounds(support, key, endpoint='end' if spin and not snapshot else 'start',
                                      max_width_m3=width/len(keys), max_leaves=256,
                                      positive_witness=True, budget=budget).record()
         rows[key] = W._decode(r['lower_m3']), W._decode(r['upper_m3'])
         leaves += r['leaves']
         met &= r['met'] and rows[key][1]-rows[key][0] <= width/len(keys)
-    return dict(case='rotated' if spin else 'fixed', met=met, leaves=leaves,
+    return dict(case='rotated' if spin else 'fixed', met=met, leaves=leaves, **dict(rows=rows) if exact else {},
                 **_summarise(keys, rows, _scale(PI, 219), width))
 
 
@@ -445,6 +451,102 @@ class OffsetWall(unittest.TestCase):
         self.assertEqual(budget.reserved_bytes, 0)
 
 
+class BoxTrim(unittest.TestCase):
+    """#50. A split cell is cut back to its outer polyhedron before it is queued."""
+    def test_ends_are_outward_and_the_same_on_both_kernels(self):
+        from atlas_tectonics.integration.geometry import volume_bounds as B
+
+        turned = (Q(3, 5), Q(-4, 5), 0), (Q(4, 5), Q(3, 5), 0), (0, 0, 1)
+        seen = []
+        for kernel in filter(None, (B._python, B._gmp)):
+            budget = WorkBudget(64 << 20)
+            cell = V.CartesianCell((0, 0, 0), (8, 8, Q(1, 3)), (1, 2, 3), turned, budget=budget)
+            row = []
+            for cut in (Q(37, 7), 7):
+                with B._Arena(budget) as arena:
+                    # Local x <= cut, written in the world frame.
+                    poly = kernel._clip(kernel._owned_box(cell, arena), kernel._plane((Q(3, 5), Q(4, 5), 0, cut+Q(11, 5))), arena)
+                    before = arena.work_units
+                    row.append((kernel._tight_local_bounds(poly, cell, arena), arena.work_units-before))
+                self.assertEqual(budget.reserved_bytes, 0)
+            seen.append((row, budget.peak_reserved_bytes))
+        # 37/7 goes out to the next quarter; a third is not on its grid and stays the cell's own end.
+        self.assertEqual(seen[0][0], [(((0, 0, 0), (Q(11, 2), 8, Q(1, 3))), 72), (None, 72)])
+        self.assertEqual(seen[-1][0], seen[0][0])
+        self.assertGreaterEqual(seen[-1][1], seen[0][1])
+
+    def test_trimmed_queries_keep_the_known_volumes(self):
+        from unittest.mock import patch
+        from atlas_tectonics.integration.geometry import volume_bounds as B
+
+        results = []
+        for kernel in filter(None, (B._python, B._gmp)):
+            taken, real = [], kernel._tight_local_bounds
+
+            def watch(poly, cell, arena):
+                tight = real(poly, cell, arena)
+                if tight:
+                    local = [[sum(cell.basis[i][j]*(p[i]-cell.origin_m[i]) for i in range(3)) for j in range(3)]
+                             for p in kernel._points(poly)]
+                    self.assertTrue(all(a <= q <= b for point in local for a, q, b in zip(tight[0], point, tight[1], strict=True)))
+                    self.assertTrue(all(lo <= a < b <= hi for lo, a, b, hi in
+                                        zip(cell.lower_m, *tight, cell.upper_m, strict=True)))
+                    taken.append(tight)
+                return tight
+            budget = WorkBudget(256 << 20)
+            with patch.object(B, '_resident', lambda: kernel), patch.object(kernel, '_tight_local_bounds', watch):
+                # Fixed planes, the same planes turned to an interval end, and those met again as a later start.
+                rows = [_quarters(0, Q(4096), budget), _quarters(Q(1, 10), Q(4096), budget, exact=True),
+                        _quarters(Q(1, 10), Q(4096), budget, snapshot=True, exact=True)]
+                rows.append(_octant(Q(1, 16), budget, Q(1, 16))[1])
+            json.dumps(rows[0])  # the ordinary summary stays printable
+            for row in rows:
+                self.assertTrue(_passed(row), row)
+            self.assertGreater(len(taken), 100)
+            self.assertEqual(budget.reserved_bytes, 0)
+            results.append((rows, taken))
+        self.assertEqual(results[-1], results[0])
+        # The later start is the earlier end's geometry, cell for cell.
+        self.assertEqual(results[0][0][2]['rows'], results[0][0][1]['rows'])
+
+    def test_a_refused_trim_or_new_cell_leaves_nothing_reserved(self):
+        from unittest.mock import patch
+        from atlas_shared.execution.budgets import MemoryLimitError
+        from atlas_tectonics.integration.geometry import volume_bounds as B
+
+        kernel = B._resident()
+        budget = WorkBudget(64 << 20)
+        supports, keys = _shell((-10, 0, 10), (10, 0, 3), [(3, 4, 0), (-4, 3, 0)], budget)
+        held = budget.reserved_bytes
+        real, cell = kernel._tight_local_bounds, V.CartesianCell
+        taken = []
+
+        def refuse(*args):
+            with budget.reserve(1 << 40, category='test'):
+                raise AssertionError('admitted')
+
+        def trim(poly, box, arena):
+            taken.append(real(poly, box, arena))
+            return taken[-1]
+
+        def build(lower, upper, *args, **kwargs):
+            return refuse() if (lower, upper) in taken else cell(lower, upper, *args, **kwargs)
+        build.from_record = cell.from_record
+        # First the trim itself is refused, then the cell built from the first trim taken.
+        for stand_in in (refuse, trim):
+            failed = None
+            with patch.object(kernel, '_tight_local_bounds', stand_in), patch.object(V, 'CartesianCell', build):
+                for support, key in zip(supports, keys, strict=True):
+                    try:
+                        D.component_volume_bounds(support, key, endpoint='start', max_width_m3=Q(128),
+                                                  max_leaves=256, positive_witness=True, budget=budget)
+                    except MemoryLimitError as error:
+                        failed = error.component_volume_failure['exception_type'], hasattr(error, 'component_split_failure')
+                        break
+            self.assertEqual(failed, ('MemoryLimitError', False))
+            self.assertEqual(budget.reserved_bytes, held)
+
+
 class KnownAnswers(unittest.TestCase):
     def test_wall_velocity_coefficients(self):
         from atlas_tectonics.integration.geometry import volume_overlap as O
@@ -478,7 +580,7 @@ class KnownAnswers(unittest.TestCase):
         support, key = supports[0], next(iter(keys))
 
         def measure():
-            return D.component_volume_bounds(support, key, endpoint='start', max_width_m3=Q(10**6),
+            return D.component_volume_bounds(support, key, endpoint='start', max_width_m3=Q(128),
                                              max_leaves=256, positive_witness=True, budget=budget)
         hashes = []
         real = D._effort_hash
@@ -493,6 +595,13 @@ class KnownAnswers(unittest.TestCase):
             with self.assertRaises(ZeroDivisionError), D._defer_worker_measure_id():
                 1/0
             self.assertTrue(hasattr(measure(), '_measure_id'))
+        # The assembled bounds of a subdividing partition carry the same id from a worker's measures.
+        lines = (0, Q(1, 2), 1)
+        cells, names = _shell(lines, (2, Q(11, 10), Q(19, 10)), [(1, -1, 0)], budget)
+        serial = _initial(lines, cells, names, Q(1, 16), budget, relative=Q(1, 16))[1]
+        with D._defer_worker_measure_id():
+            worker = _initial(lines, cells, names, Q(1, 16), budget, relative=Q(1, 16))[1]
+        self.assertEqual((worker.bounds_id, worker.record()), (serial.bounds_id, serial.record()))
 
     def test_signed_wall_and_moving_edge(self):
         budget = WorkBudget(256 << 20)
