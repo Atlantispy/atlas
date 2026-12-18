@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev391 - 2026-12-18
+
+### Tectonics
+
+- Unpack a paired moving contact's support once when both sides share it,
+  and carry the box planes into the interface leaves and Taylor attempt
+  instead of rebuilding them.
+
 ## 0.1.0.dev390 - 2026-12-18
 
 ### Tectonics

@@ -374,6 +374,29 @@ class OffsetWall(unittest.TestCase):
         self.assertIsNone(screen(-1, 5, (-3, -4, 0)))
         self.assertEqual(budget.reserved_bytes, 0)
 
+    def test_paired_interface_on_one_support(self):
+        budget = WorkBudget(256 << 20, max_predicate_work_units=1 << 40)
+        layer = V.RadialLayer(10, 0, 3, budget=budget)
+        box = V.CartesianCell((0, 0, 0), (11, 11, 11), budget=budget)
+        rays = [dict(direction=D._store_vec(ray), angular_velocity_rad_s=D._store_vec((0, 0, Q(1, 40))))
+                for ray in ((1, 1, 0), (0, 0, 1))]
+        support, key = _support(box, layer, {'edge': dict(kind='moving-ray-edge', rays=rays)}, (1,), budget,
+                                duration=Q(1, 2), spin=Q(1, 10))
+        row, far = support.record(), W._hash('far side')
+        row['components'].append(dict(row['components'][0], logical_cell_id=far, constraints=[['edge', -1]]))
+        row.update(max_components=2, interval_id=None)
+        row['interval_id'] = W._hash(row)
+        one, twin, elsewhere = (D._issue(D.DifferentialSupport, r, budget)
+                                for r in (row, row, dict(row, plate_id='fixture:elsewhere')))
+        ask = dict(other_logical_cell_id=far, max_width_m3=100, max_leaves=64, budget=budget)
+        own = D.enclose_component_interface(one, key, 'edge', other_support=one, **ask)
+        self.assertTrue(own.record()['met'])
+        self.assertEqual(D.enclose_component_interface(one, key, 'edge', other_support=twin, **ask)._json, own._json)
+        with self.assertRaisesRegex(V.VolumeError, 'share actual interval, plate, layer and voxel'):
+            D.enclose_component_interface(one, key, 'edge', other_support=elsewhere, **ask)
+        with self.assertRaisesRegex(V.VolumeError, 'opposite sides'):
+            D.enclose_component_interface(one, key, 'edge', other_support=one, **dict(ask, other_logical_cell_id=key))
+
     def test_query(self):
         from concurrent.futures import CancelledError
         from unittest.mock import patch

@@ -932,7 +932,7 @@ _compiled_leaf_factory = None  # set only by _private/integration/geometry/compi
 
 
 def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
-              literals, duration, widths, max_leaves, fallback, arena):
+              literals, duration, widths, max_leaves, fallback, arena, _voxel_planes=None):
     """Enclose both directed physical streams, falling back on each time leaf.
 
     ``fallback(t0,t1,level)`` must enclose the SAME complete two-ray face, all
@@ -988,7 +988,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
         ordered_cuts = tuple(sorted((name for name, _, _ in cuts), key=edge_order))
         unique_ordered_cuts = tuple(dict.fromkeys(ordered_cuts))
         physical_plane_keys={name:_physical_plane_key(item,arena) for name,_,item in cuts}
-        fixed = tuple((tuple(-q for q in p[:3]), -p[3]) for p in O._box_planes(cell)
+        fixed = tuple((tuple(-q for q in p[:3]), -p[3]) for p in (O._box_planes(cell) if _voxel_planes is None else _voxel_planes)
             if not (p[3] >= 0 and p[3]*p[3] >= radius*radius*O._dot(p[:3], p[:3])))
         ordered_voxels = tuple(('voxel', i) for i in range(len(fixed)))
         clip_edges = (('cone', 0), ('cone', 1), *ordered_voxels, *ordered_cuts)

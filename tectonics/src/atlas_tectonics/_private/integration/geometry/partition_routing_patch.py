@@ -617,7 +617,7 @@ def interface(support, logical_cell_id, constraint_name, **kwargs):
     if (saves is not None or funded is not None) and not kwargs.get('_screen_only') and all(
             type(s) is CompactSupport and
             _verified_v2_ref(s._ref, s._resource, s.support_id, s.encoded_size, marked=False)[0]
-            for s in ((support,) if other is None else (support, other))):
+            for s in ((support,) if other is None or other is support else (support, other))):
         D, header, budget = P._native(), support._header.value, kwargs['budget']
         other_cell = kwargs.get('other_logical_cell_id')
         request = D.interface_request(support.support_id, header['interval_id'], header['start_time_s'],

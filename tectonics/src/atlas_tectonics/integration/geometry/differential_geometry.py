@@ -5216,18 +5216,18 @@ def _enclose_v2_kept_wall(support, v2_key, admit, logical_cell_id, axis, end, *,
 
 def _moving_interface_leaf(layer, voxel, first, second, outward_sign, omega, constraints,
                             literals, bounds, t0, t1, level, arena, *,
-                            root_posed_rays=None, root_ray_charges=()):
+                            root_posed_rays=None, root_ray_charges=(), _voxel_planes=None):
     # One clip chain per leaf, chosen at its entry (opt-prep-gmp-chain s3-s4).
     with W._chain(arena) as chain:
         return _moving_interface_chain_leaf(layer, voxel, first, second, outward_sign, omega, constraints,
                                             literals, bounds, t0, t1, level, arena, chain,
                                             root_posed_rays=root_posed_rays,
-                                            root_ray_charges=root_ray_charges)
+                                            root_ray_charges=root_ray_charges, _voxel_planes=_voxel_planes)
 
 
 def _moving_interface_chain_leaf(layer, voxel, first, second, outward_sign, omega, constraints,
                                  literals, bounds, t0, t1, level, arena, chain, *,
-                                 root_posed_rays=None, root_ray_charges=()):
+                                 root_posed_rays=None, root_ray_charges=(), _voxel_planes=None):
     if root_posed_rays is not None:
         _replay(arena, root_ray_charges)
         posed_rays = root_posed_rays
@@ -5266,7 +5266,7 @@ def _moving_interface_chain_leaf(layer, voxel, first, second, outward_sign, omeg
         normal, error, offset = posed[name]
         total_error = error*absolute+position_error*sum(map(abs, normal))+error*position_error
         add_line(tuple(sign*q for q in normal), sign*offset, total_error)
-    for plane in O._box_planes(voxel):
+    for plane in O._box_planes(voxel) if _voxel_planes is None else _voxel_planes:
         normal = tuple(-q for q in plane[:3])
         add_line(normal, -plane[3], position_error*sum(map(abs, normal)))
     radial = None
@@ -5445,7 +5445,8 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
     relative normal flux. Fixed excluded-box walls use their own FV coupling,
     not an invented rigid basal boundary condition.
     """
-    record, component, layer, cell = _support_component(support, logical_cell_id, budget)
+    kept = _support_kept(support)
+    record, component, layer, cell = _unpack_support_component(kept, logical_cell_id, budget)
     _, widths = _query_inputs(layer, cell, max_width_m3, max_leaves, (), ())
     sign = next((s for name, s in component['constraints'] if name == constraint_name), None)
     if _GEOMETRY_PROGRESS is not None:
@@ -5460,10 +5461,20 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
     literals = tuple((name, s) for name, s in component['constraints'] if name != constraint_name)
     other_id = None
     if other_support is not None:
-        other, other_component, other_layer, other_cell = _support_component(other_support, other_logical_cell_id, budget)
-        if (other['interval_id'] != record['interval_id'] or other['plate_id'] != record['plate_id'] or
-                other_layer.layer_id != layer.layer_id or other_cell.cell_id != cell.cell_id):
-            raise V.VolumeError('paired moving faces must share actual interval, plate, layer and voxel')
+        other_kept = kept if other_support is support else _support_kept(other_support)
+        if other_kept is kept and other_support.support_id == support.support_id:
+            # The same held decode: its interval, plate, layer and voxel are this support's, already unpacked.
+            other = record
+            try:
+                other_component = kept[1].get(other_logical_cell_id)
+            except TypeError:
+                other_component = None
+        else:
+            other, other_component, other_layer, other_cell = _unpack_support_component(
+                other_kept, other_logical_cell_id, budget)
+            if (other['interval_id'] != record['interval_id'] or other['plate_id'] != record['plate_id'] or
+                    other_layer.layer_id != layer.layer_id or other_cell.cell_id != cell.cell_id):
+                raise V.VolumeError('paired moving faces must share actual interval, plate, layer and voxel')
         other_id = other_support.support_id
         matched = False
         left_set = False
@@ -5581,7 +5592,7 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
                             layer, cell, first, second, -sign, omega, constraints, literals,
                             box, t0, t1, level, target_arena,
                             root_posed_rays=root_posed_rays if is_root else None,
-                            root_ray_charges=root_ray_counts if is_root else ())
+                            root_ray_charges=root_ray_counts if is_root else (), _voxel_planes=planes)
                         if is_root:
                             root_leaf_memo = (result, tuple(target_arena.counts))
                         return result
@@ -5596,7 +5607,7 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
                             duration=duration, widths=widths, max_leaves=max_leaves,
                             fallback=_cp_gate(lambda t0,t1,level: physical_leaf(bounds,t0,t1,level),
                                               constraint, constraints, literals, duration, arena,
-                                              state=cp_state), arena=arena)
+                                              state=cp_state), arena=arena, _voxel_planes=planes)
                         if attempt[2]:
                             values, leaves, met = attempt
                         else:
